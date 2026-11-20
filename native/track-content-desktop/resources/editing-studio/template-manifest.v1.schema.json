@@ -109,7 +109,26 @@
         "cornerRadiusPx": { "type": "number", "minimum": 0, "maximum": 512 },
         "paddingXPx": { "type": "number", "minimum": 0, "maximum": 512 },
         "paddingYPx": { "type": "number", "minimum": 0, "maximum": 512 },
-        "proceduralFlagPatternParameter": { "type": "string", "minLength": 1 }
+        "proceduralFlagPatternParameter": { "type": "string", "minLength": 1 },
+        "proceduralPattern": {
+          "type": "string",
+          "enum": [
+            "paper_grain_backdrop",
+            "angled_neon_badge",
+            "terminal_window",
+            "typewriter_code",
+            "odometer_counter",
+            "bezier_agent_tree",
+            "node_step_card",
+            "tilt_3d_card",
+            "sphere_card_mosaic",
+            "neural_network_mesh",
+            "ember_campfire_glow",
+            "singularity_rays_curve",
+            "chronology_axis_bar"
+          ]
+        },
+        "proceduralPatternParameter": { "type": "string", "minLength": 1 }
       }
     },
     "keyframe": {

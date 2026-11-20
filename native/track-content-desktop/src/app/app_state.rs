@@ -454,13 +454,22 @@ pub(super) enum EditingStudioLibraryTab {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum EditingStudioCompositionPanel {
+pub(super) enum EditingStudioTemplateCatalogTab {
     #[default]
+    Scenes,
+    Components,
+    WebStyles,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum EditingStudioCompositionPanel {
     Sequences,
+    #[default]
     Media,
     Skills,
     Effects,
     Quiz,
+    Template,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -469,6 +478,7 @@ pub(super) enum EditingStudioCompactCompositionPane {
     Skills,
     Effects,
     Quiz,
+    Template,
     #[default]
     Preview,
     Inspector,
@@ -867,6 +877,12 @@ pub(super) struct EditingStudioUiState {
     pub(super) library_tab: EditingStudioLibraryTab,
     pub(super) composition_panel: EditingStudioCompositionPanel,
     pub(super) composition_compact_pane: EditingStudioCompactCompositionPane,
+    pub(super) template_catalog_tab: EditingStudioTemplateCatalogTab,
+    pub(super) template_overlay_transparent: bool,
+    pub(super) template_search_query: String,
+    pub(super) template_web_url_input: String,
+    pub(super) template_custom_name_draft: String,
+    pub(super) template_inspector_show_native_layer: bool,
     pub(super) recap: super::editing_studio_recap_ui::RecapUiState,
     pub(super) compact_quiz_inspector_clip_id: Option<String>,
     pub(super) timeline_composition_panel: EditingStudioCompositionPanel,

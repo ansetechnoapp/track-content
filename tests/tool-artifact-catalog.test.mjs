@@ -45,19 +45,19 @@ function response() {
   };
 }
 
-test("artifact API accepts every web tool origin while the native catalog remains a separate 13-module inventory", async () => {
+test("artifact API accepts every web tool origin while the native catalog remains a separate 12-module inventory", async () => {
   // L’inventaire natif est celui des invocations module! de tool_catalog.rs. Les écrans
-  // Quiz vidéo, Compilation rapide, Animation des captures et Variations visuelles n’y
+  // Quiz vidéo, Compilation rapide, Animation des captures, Variations visuelles et Comparaison vidéo n’y
   // figurent plus : les nommer ici ferait passer un catalogue fantôme pour la vérité.
   const nativeToolIds = [
-    "speech", "captures", "audio", "capcut", "reuse", "comparison", "motion",
+    "speech", "captures", "audio", "capcut", "reuse", "motion",
     "dynamic-text",
     "hyperframes", "vectorize", "scripts", "dossiers", "media",
   ];
-  assert.equal(new Set(nativeToolIds).size, 13, "the native catalog must contain 13 unique modules");
+  assert.equal(new Set(nativeToolIds).size, 12, "the native catalog must contain 12 unique modules");
   const nativeCatalog = await readFile(new URL("../native/track-content-desktop/src/tool_catalog.rs", import.meta.url), "utf8");
   const catalogIds = [...nativeCatalog.matchAll(/module!\(\s*"([^"]+)"/g)].map((match) => match[1]);
-  assert.equal(catalogIds.length, 13, "the native catalog must expose 13 modules through module! invocations");
+  assert.equal(catalogIds.length, 12, "the native catalog must expose 12 modules through module! invocations");
   assert.deepEqual(new Set(nativeToolIds), new Set(catalogIds), "the declared native inventory must match its Rust catalog");
 
   const domainSource = await readFile(new URL("../app/domain/tools-workspace.ts", import.meta.url), "utf8");

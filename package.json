@@ -30,6 +30,7 @@
     "video:motion-template-render": "node tools/agent-script-manager.mjs run video.motion-template-render --project-id cli-local",
     "video:motion-sequence-preflight": "node tools/agent-script-manager.mjs run video.motion-sequence-preflight --project-id cli-local",
     "video:motion-sequence-render": "node tools/agent-script-manager.mjs run video.motion-sequence-render --project-id cli-local",
+    "motion:style-extractor": "node tools/motion-style-extractor.mjs",
     "capcut:caption-preflight": "node tools/capcut-caption-native-runner.mjs --action preflight",
     "speech:server": "node --env-file-if-exists=.env tools/speech-removal-server.mjs",
     "speech:desktop": "node tools/agent-script-manager.mjs",

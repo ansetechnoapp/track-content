@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildAudioMixPlan } from "./studio-hyperframes-audio.mjs";
-import { makeSceneHtml } from "./studio-hyperframes-scene.mjs";
+import {
+  MOTION_PATTERNS,
+  makeSceneHtml,
+  motionAnimatedText,
+  motionPrimitiveMarkup,
+} from "./studio-hyperframes-scene.mjs";
 import {
   calcFrameRange,
   parseArgs,
@@ -331,4 +336,78 @@ test("HyperFrames bakes clip keyframes onto image and video layers, not only tex
   assert.deepEqual(image.keys.scale_x.map((key) => key.value), [1, 1.05]);
   assert.deepEqual(image.keys.rotation_degrees.map((key) => key.value), [-4]);
   assert.deepEqual(video.keys.opacity.map((key) => key.value), [0, 1]);
+});
+
+const motionSpec = (pattern) => ({
+  pattern,
+  accent: "#f7fbff",
+  surface: "#101d2f",
+  border: "#48d597",
+  strokeWidth: 2,
+});
+
+test("HyperFrames paints every motion primitive without leaking invalid numbers", () => {
+  assert.equal(MOTION_PATTERNS.length, 13);
+  for (const pattern of MOTION_PATTERNS) {
+    for (const progress of [0, 0.37, 1]) {
+      const markup = motionPrimitiveMarkup(motionSpec(pattern), progress, progress);
+      assert.ok(markup.startsWith("<"), `Le motif ${pattern} ne produit aucun élément SVG.`);
+      assert.ok(markup.length > 40, `Le motif ${pattern} produit un balisage trop court.`);
+      assert.doesNotMatch(markup, /NaN|Infinity|undefined/u, `Le motif ${pattern} écrit des coordonnées invalides.`);
+    }
+  }
+});
+
+test("HyperFrames animated text matches the native odometer and typewriter", () => {
+  assert.equal(motionAnimatedText("typewriter_code", "migrate up", 0), "_");
+  assert.equal(motionAnimatedText("typewriter_code", "migrate up", 0.5), "migra_");
+  assert.equal(motionAnimatedText("typewriter_code", "migrate up", 1), "migrate up");
+  assert.equal(motionAnimatedText("odometer_counter", "89,196", 0), "00,000");
+  assert.equal(motionAnimatedText("odometer_counter", "89,196", 1), "89,196");
+  const middle = motionAnimatedText("odometer_counter", "47,152,463,253", 0.5);
+  assert.equal(middle.split(",").length - 1, 3);
+  assert.equal(middle.replace(/\D/gu, "").length, 11);
+  assert.ok(Number(middle.replace(/,/gu, "")) < 47152463253);
+  assert.equal(motionAnimatedText("odometer_counter", "47,152,463,253", 1), "47,152,463,253");
+  assert.equal(motionAnimatedText("odometer_counter", "STEP 03/07", 0.5), null);
+  assert.equal(motionAnimatedText("terminal_window", "deploy()", 0.5), null);
+});
+
+test("HyperFrames hands each motion clip a runtime overlay wired to the scene clock", () => {
+  const layer = (pattern, index) => ({
+    clipId: "motion-" + index,
+    kind: "text",
+    visible: true,
+    trackIndex: 0,
+    order: index,
+    startUs: 0,
+    endUs: 6_000_000,
+    text: "Déployer",
+    color: "#f7fbff",
+    fontSize: 48,
+    alignment: "center",
+    xPercent: 50,
+    yPercent: 50,
+    animations: [],
+    decorations: [],
+    tokens: [],
+    effects: [],
+    boxStyle: {
+      widthPercent: 60, heightPercent: 20, backgroundColor: "#101d2f",
+      borderColor: "#48d597", borderWidthPx: 2, proceduralPattern: pattern,
+    },
+  });
+  const html = makeSceneHtml({
+    compositionId: "motion-parity",
+    width: 1920, height: 1080, fps: 24, durationSeconds: 6,
+    range: { startUs: 0, endUs: 6_000_000 }, costProfile: "balanced",
+    layers: [layer("terminal_window", 0), layer("angled_neon_badge", 1)],
+  }, urlFor);
+  assert.equal((html.match(/data-motion-svg=""/gu) || []).length, 2);
+  assert.equal((html.match(/data-motion-text=""/gu) || []).length, 2);
+  assert.doesNotMatch(html, /background:#101d2f;/u);
+  assert.doesNotMatch(html, /border:2px solid #48d597/u);
+  const script = html.match(/<script>([\s\S]*?)<\/script>/u)[1];
+  assert.match(script, /function motionPrimitiveMarkup\(spec, progress, intro\)/u);
+  assert.match(script, /if\(x\.motion\)updateMotion\(n,x\.motion,progress/u);
 });

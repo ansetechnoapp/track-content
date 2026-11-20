@@ -25,9 +25,9 @@ const REVIEW_SPLITTER_WIDTH: f32 = panel_resize::SPLITTER_WIDTH;
 const REVIEW_PANEL_MIN_WIDTH: f32 = 220.0;
 const FRAME_REVIEW_STAGE_MIN_WIDTH: f32 = 294.0;
 const VIDEO_REVIEW_STAGE_MIN_WIDTH: f32 = 250.0;
-const FRAME_REVIEW_TIMELINE_DEFAULT_HEIGHT: f32 = 190.0;
-const FRAME_REVIEW_TIMELINE_MIN_HEIGHT: f32 = 140.0;
-const FRAME_REVIEW_TIMELINE_MAX_HEIGHT: f32 = 280.0;
+const FRAME_REVIEW_TIMELINE_DEFAULT_HEIGHT: f32 = 240.0;
+const FRAME_REVIEW_TIMELINE_MIN_HEIGHT: f32 = 180.0;
+const FRAME_REVIEW_TIMELINE_MAX_HEIGHT: f32 = 500.0;
 const FRAME_REVIEW_STAGE_MIN_HEIGHT: f32 = 320.0;
 const FRAME_REVIEW_STAGE_SCROLL_MIN_HEIGHT: f32 = 160.0;
 
@@ -553,6 +553,9 @@ pub(super) fn render_editor_workspace(
                     .inner;
             }
             EditingStudioView::FrameReview => {
+                workspace
+                    .composition
+                    .ensure_loaded(&workspace.project_id, ctx);
                 ui.add_space(8.0);
                 if workspace.design.stale_cache {
                     ui.horizontal(|ui| {
@@ -572,7 +575,7 @@ pub(super) fn render_editor_workspace(
                 }
                 let cached_design_read_only = workspace.design.stale_cache;
                 ui.add_enabled_ui(!cached_design_read_only, |ui| {
-                    frame_review_layout(ui, ctx, workspace, editor_ui);
+                    frame_review_layout(ui, ctx, workspace, editor_ui, project_title);
                 });
             }
             EditingStudioView::VideoReview => {
@@ -981,6 +984,7 @@ fn frame_review_layout(
     ctx: &egui::Context,
     workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
+    project_title: &str,
 ) {
     let width = studio_content_width(ui, ctx);
     let available_height = ui.available_height();
@@ -1010,6 +1014,7 @@ fn frame_review_layout(
             width,
             stage_height,
             timeline_height,
+            project_title,
         ))
     } else {
         let max_timeline_height = (available_height
@@ -1045,6 +1050,7 @@ fn frame_review_layout(
             editor_ui,
             width,
             timeline_height,
+            project_title,
         ))
     };
 
@@ -1077,13 +1083,14 @@ fn frame_review_timeline_split(
     width: f32,
     stage_height: f32,
     timeline_height: f32,
+    project_title: &str,
 ) -> Option<f32> {
     ui.allocate_ui_with_layout(
         egui::vec2(width, stage_height),
         egui::Layout::top_down(egui::Align::Min),
         |ui| frame_review_panels_layout(ui, ctx, workspace, editor_ui),
     );
-    frame_review_timeline_panel(ui, ctx, workspace, editor_ui, width, timeline_height)
+    frame_review_timeline_panel(ui, ctx, workspace, editor_ui, width, timeline_height, project_title)
 }
 
 fn frame_review_timeline_panel(
@@ -1093,6 +1100,7 @@ fn frame_review_timeline_panel(
     editor_ui: &mut EditingStudioUiState,
     width: f32,
     timeline_height: f32,
+    project_title: &str,
 ) -> Option<f32> {
     let delta = panel_resize::horizontal_panel_resize_handle(
         ui,
@@ -1105,12 +1113,13 @@ fn frame_review_timeline_panel(
         egui::vec2(width, timeline_height),
         egui::Layout::top_down(egui::Align::Min),
         |ui| {
-            super::editing_studio_design_timeline_ui::design_timeline_panel_ui(
+            super::editing_studio_composition_ui::embedded_timeline_panel_ui(
                 ui,
                 ctx,
                 workspace,
-                &mut editor_ui.design_timeline,
+                editor_ui,
                 timeline_height,
+                project_title,
             );
         },
     );

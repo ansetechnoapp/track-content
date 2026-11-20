@@ -1,0 +1,284 @@
+{
+  "$schema": "../template-manifest.v1.schema.json",
+  "id": "agent-tree-minimal",
+  "version": 1,
+  "category": "motion",
+  "name": "Arbre d'agents minimaliste",
+  "description": "Typographie sérif feutrée, ligne conductrice, arbre Bézier d'orchestration et cartes d'agents en étapes.",
+  "durationSecondsDefault": 16,
+  "durationSecondsRange": [5, 30],
+  "supportedAspectRatios": ["16:9", "9:16"],
+  "parameters": [
+    { "key": "introMuted", "type": "text", "label": "Première ligne", "default": "Complexe au départ.", "targetClipRole": "intro_line_1", "maxChars": 60 },
+    { "key": "introStrong", "type": "text", "label": "Seconde ligne", "default": "Net à l’arrivée.", "targetClipRole": "intro_line_2", "maxChars": 60 },
+    { "key": "orchestratorLabel", "type": "text", "label": "Nœud orchestrateur", "default": "●  FABLE 5.2  —  ORCHESTRATEUR", "targetClipRole": "master_node_label", "maxChars": 80 },
+    { "key": "agentNodes", "type": "string_list", "label": "Agents", "default": ["OPUS 5.5 · 01", "OPUS 5.5 · 02", "OPUS 5.5 · 03", "OPUS 5.5 · 04", "OPUS 5.5 · 05", "OPUS 5.5 · 06"], "targetClipRole": "agent_card", "minItems": 3, "maxItems": 6, "maxChars": 40 },
+    { "key": "conclusionTitle", "type": "text", "label": "Titre de conclusion", "default": "Je n’ai pas réalisé ce film seul.", "targetClipRole": "conclusion_title", "maxChars": 90 },
+    { "key": "conclusionSubtitle", "type": "text", "label": "Sous-titre de conclusion", "default": "Six scènes. Six sous-agents Opus 5.5. Un seul réalisateur.", "targetClipRole": "conclusion_subtitle", "maxChars": 160 },
+    { "key": "backgroundColor", "type": "color_hex", "label": "Fond", "default": "#141413", "targetClipRole": "background" },
+    { "key": "accentColor", "type": "color_hex", "label": "Accent", "default": "#D96B52", "targetClipRole": "master_node_label" },
+    { "key": "secondaryColor", "type": "color_hex", "label": "Couleur secondaire", "default": "#F4F3EF", "targetClipRole": "conclusion_title" },
+    { "key": "durationSeconds", "type": "integer", "label": "Durée globale", "default": 16, "minimum": 5, "maximum": 30, "targetClipRole": "timeline_duration" }
+  ],
+  "timelineRecipe": {
+    "tracks": [
+      { "name": "V_Fond", "kind": "video" },
+      { "name": "V_Ligne_Conductrice", "kind": "video" },
+      { "name": "V_Typo_Serif", "kind": "video" },
+      { "name": "V_Arbre_Bezier", "kind": "video" },
+      { "name": "V_Cartes_Agents", "kind": "video" }
+    ],
+    "clips": [
+      {
+        "role": "background",
+        "kind": "text",
+        "track": "V_Fond",
+        "offsetUs": 0,
+        "durationUs": 16000000,
+        "textTemplate": "",
+        "style": {
+          "fontSizePx": 8,
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 50,
+          "colorHex": "#FFFFFF",
+          "boxStyle": {
+            "widthPercent": 100,
+            "heightPercent": 100,
+            "backgroundColorParameter": "backgroundColor",
+            "proceduralPattern": "paper_grain_backdrop"
+          }
+        }
+      },
+      {
+        "role": "guide_line",
+        "kind": "text",
+        "track": "V_Ligne_Conductrice",
+        "offsetUs": 0,
+        "durationUs": 4200000,
+        "textTemplate": "",
+        "style": {
+          "fontSizePx": 8,
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 64,
+          "colorHex": "#FFFFFF",
+          "boxStyle": {
+            "widthPercent": 78,
+            "heightPercent": 1,
+            "borderColorParameter": "accentColor",
+            "borderWidthPx": 2
+          }
+        },
+        "aspectRatioStyles": { "9:16": { "boxStyle": { "widthPercent": 84 } } },
+        "keyframes": [
+          { "property": "scale_x", "offsetUs": 0, "value": 0.05 },
+          { "property": "scale_x", "offsetUs": 1400000, "value": 1 }
+        ]
+      },
+      {
+        "role": "intro_line_1",
+        "kind": "text",
+        "track": "V_Typo_Serif",
+        "offsetUs": 300000,
+        "durationUs": 3900000,
+        "parameterKey": "introMuted",
+        "textTemplate": "{{introMuted}}",
+        "style": { "fontSizePx": 54, "align": "center", "xPercent": 50, "yPercent": 44, "colorHex": "#8A8781", "boxStyle": { "widthPercent": 76 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 42, "boxStyle": { "widthPercent": 88 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 600000, "value": 1 }
+        ]
+      },
+      {
+        "role": "intro_line_2",
+        "kind": "text",
+        "track": "V_Typo_Serif",
+        "offsetUs": 1100000,
+        "durationUs": 3100000,
+        "parameterKey": "introStrong",
+        "textTemplate": "{{introStrong}}",
+        "style": { "fontSizePx": 54, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 54, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 76 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 42, "boxStyle": { "widthPercent": 88 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 600000, "value": 1 }
+        ]
+      },
+      {
+        "role": "conclusion_title",
+        "kind": "text",
+        "track": "V_Typo_Serif",
+        "offsetUs": 5500000,
+        "durationUs": 10500000,
+        "parameterKey": "conclusionTitle",
+        "textTemplate": "{{conclusionTitle}}",
+        "style": { "fontSizePx": 52, "align": "center", "xPercent": 50, "yPercent": 74, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 80 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 40, "yPercent": 80, "boxStyle": { "widthPercent": 88 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 700000, "value": 1 }
+        ]
+      },
+      {
+        "role": "conclusion_subtitle",
+        "kind": "text",
+        "track": "V_Typo_Serif",
+        "offsetUs": 6100000,
+        "durationUs": 9900000,
+        "parameterKey": "conclusionSubtitle",
+        "textTemplate": "{{conclusionSubtitle}}",
+        "style": { "fontSizePx": 24, "align": "center", "xPercent": 50, "yPercent": 84, "colorHex": "#8A8781", "boxStyle": { "widthPercent": 78 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 20, "yPercent": 88, "boxStyle": { "widthPercent": 88 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 700000, "value": 1 }
+        ]
+      },
+      {
+        "role": "master_node_label",
+        "kind": "text",
+        "track": "V_Arbre_Bezier",
+        "offsetUs": 4200000,
+        "durationUs": 11800000,
+        "parameterKey": "orchestratorLabel",
+        "textTemplate": "{{orchestratorLabel}}",
+        "style": { "fontSizePx": 22, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 16, "colorParameter": "accentColor", "boxStyle": { "widthPercent": 70 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 19, "boxStyle": { "widthPercent": 88 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 300000, "value": 1 }
+        ]
+      },
+      {
+        "role": "bezier_tree",
+        "kind": "text",
+        "track": "V_Arbre_Bezier",
+        "offsetUs": 4300000,
+        "durationUs": 11700000,
+        "textTemplate": "",
+        "style": {
+          "fontSizePx": 8,
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 34,
+          "colorHex": "#FFFFFF",
+          "boxStyle": {
+            "widthPercent": 86,
+            "heightPercent": 30,
+            "borderColorParameter": "accentColor",
+            "proceduralPattern": "bezier_agent_tree"
+          }
+        },
+        "aspectRatioStyles": { "9:16": { "yPercent": 30, "boxStyle": { "widthPercent": 92, "heightPercent": 22 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 500000, "value": 1 }
+        ]
+      },
+      {
+        "role": "agent_card",
+        "kind": "text",
+        "track": "V_Cartes_Agents",
+        "offsetUs": 4600000,
+        "durationUs": 11400000,
+        "listIndex": 0,
+        "textTemplate": "{{agentNodes[0]}}",
+        "style": { "fontSizePx": 18, "fontWeight": "bold", "align": "center", "xPercent": 14, "yPercent": 50, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 13, "heightPercent": 9, "backgroundColorHex": "#1D1C1A", "borderColorParameter": "accentColor", "borderWidthPx": 1, "cornerRadiusPx": 6, "paddingXPx": 10, "paddingYPx": 8, "proceduralPattern": "node_step_card" } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 16, "xPercent": 22, "yPercent": 45, "boxStyle": { "widthPercent": 24, "heightPercent": 6 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 260000, "value": 1 },
+          { "property": "scale_y", "offsetUs": 0, "value": 0.82 },
+          { "property": "scale_y", "offsetUs": 260000, "value": 1 }
+        ]
+      },
+      {
+        "role": "agent_card",
+        "kind": "text",
+        "track": "V_Cartes_Agents",
+        "offsetUs": 4750000,
+        "durationUs": 11250000,
+        "listIndex": 1,
+        "textTemplate": "{{agentNodes[1]}}",
+        "style": { "fontSizePx": 18, "fontWeight": "bold", "align": "center", "xPercent": 28, "yPercent": 50, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 13, "heightPercent": 9, "backgroundColorHex": "#1D1C1A", "borderColorParameter": "accentColor", "borderWidthPx": 1, "cornerRadiusPx": 6, "paddingXPx": 10, "paddingYPx": 8, "proceduralPattern": "node_step_card" } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 16, "xPercent": 50, "yPercent": 45, "boxStyle": { "widthPercent": 24, "heightPercent": 6 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 260000, "value": 1 },
+          { "property": "scale_y", "offsetUs": 0, "value": 0.82 },
+          { "property": "scale_y", "offsetUs": 260000, "value": 1 }
+        ]
+      },
+      {
+        "role": "agent_card",
+        "kind": "text",
+        "track": "V_Cartes_Agents",
+        "offsetUs": 4900000,
+        "durationUs": 11100000,
+        "listIndex": 2,
+        "textTemplate": "{{agentNodes[2]}}",
+        "style": { "fontSizePx": 18, "fontWeight": "bold", "align": "center", "xPercent": 43, "yPercent": 50, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 13, "heightPercent": 9, "backgroundColorHex": "#1D1C1A", "borderColorParameter": "accentColor", "borderWidthPx": 1, "cornerRadiusPx": 6, "paddingXPx": 10, "paddingYPx": 8, "proceduralPattern": "node_step_card" } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 16, "xPercent": 78, "yPercent": 45, "boxStyle": { "widthPercent": 24, "heightPercent": 6 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 260000, "value": 1 },
+          { "property": "scale_y", "offsetUs": 0, "value": 0.82 },
+          { "property": "scale_y", "offsetUs": 260000, "value": 1 }
+        ]
+      },
+      {
+        "role": "agent_card",
+        "kind": "text",
+        "track": "V_Cartes_Agents",
+        "offsetUs": 5050000,
+        "durationUs": 10950000,
+        "listIndex": 3,
+        "textTemplate": "{{agentNodes[3]}}",
+        "style": { "fontSizePx": 18, "fontWeight": "bold", "align": "center", "xPercent": 57, "yPercent": 50, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 13, "heightPercent": 9, "backgroundColorHex": "#1D1C1A", "borderColorParameter": "accentColor", "borderWidthPx": 1, "cornerRadiusPx": 6, "paddingXPx": 10, "paddingYPx": 8, "proceduralPattern": "node_step_card" } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 16, "xPercent": 22, "yPercent": 57, "boxStyle": { "widthPercent": 24, "heightPercent": 6 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 260000, "value": 1 },
+          { "property": "scale_y", "offsetUs": 0, "value": 0.82 },
+          { "property": "scale_y", "offsetUs": 260000, "value": 1 }
+        ]
+      },
+      {
+        "role": "agent_card",
+        "kind": "text",
+        "track": "V_Cartes_Agents",
+        "offsetUs": 5200000,
+        "durationUs": 10800000,
+        "listIndex": 4,
+        "textTemplate": "{{agentNodes[4]}}",
+        "style": { "fontSizePx": 18, "fontWeight": "bold", "align": "center", "xPercent": 72, "yPercent": 50, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 13, "heightPercent": 9, "backgroundColorHex": "#1D1C1A", "borderColorParameter": "accentColor", "borderWidthPx": 1, "cornerRadiusPx": 6, "paddingXPx": 10, "paddingYPx": 8, "proceduralPattern": "node_step_card" } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 16, "xPercent": 50, "yPercent": 57, "boxStyle": { "widthPercent": 24, "heightPercent": 6 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 260000, "value": 1 },
+          { "property": "scale_y", "offsetUs": 0, "value": 0.82 },
+          { "property": "scale_y", "offsetUs": 260000, "value": 1 }
+        ]
+      },
+      {
+        "role": "agent_card",
+        "kind": "text",
+        "track": "V_Cartes_Agents",
+        "offsetUs": 5350000,
+        "durationUs": 10650000,
+        "listIndex": 5,
+        "textTemplate": "{{agentNodes[5]}}",
+        "style": { "fontSizePx": 18, "fontWeight": "bold", "align": "center", "xPercent": 86, "yPercent": 50, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 13, "heightPercent": 9, "backgroundColorHex": "#1D1C1A", "borderColorParameter": "accentColor", "borderWidthPx": 1, "cornerRadiusPx": 6, "paddingXPx": 10, "paddingYPx": 8, "proceduralPattern": "node_step_card" } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 16, "xPercent": 78, "yPercent": 57, "boxStyle": { "widthPercent": 24, "heightPercent": 6 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 260000, "value": 1 },
+          { "property": "scale_y", "offsetUs": 0, "value": 0.82 },
+          { "property": "scale_y", "offsetUs": 260000, "value": 1 }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,337 @@
+{
+  "$schema": "../template-manifest.v1.schema.json",
+  "id": "epic-chronology-glow",
+  "version": 1,
+  "category": "motion",
+  "name": "Chronologie épique lumineuse",
+  "description": "Scène de braises, bascule vers une singularité en rayons, horloge de chapitre et frise chronologique.",
+  "durationSecondsDefault": 20,
+  "durationSecondsRange": [5, 30],
+  "supportedAspectRatios": ["16:9", "9:16"],
+  "parameters": [
+    { "key": "chapterHeader", "type": "text", "label": "En-tête de chapitre", "default": "HUMAN INVENTION, AS ONE DAY", "targetClipRole": "chapter_header", "maxChars": 80 },
+    { "key": "clockLabel", "type": "text", "label": "Libellé d'horloge", "default": "TIME OF DAY", "targetClipRole": "clock_label", "maxChars": 40 },
+    { "key": "clockValue", "type": "text", "label": "Heure", "default": "16:43:38", "targetClipRole": "clock_value", "maxChars": 20 },
+    { "key": "eraDate", "type": "text", "label": "Date de l'époque", "default": "~1,000,000 YEARS AGO", "targetClipRole": "era_date", "maxChars": 40 },
+    { "key": "eraTitle", "type": "text", "label": "Titre de l'époque", "default": "Fire", "targetClipRole": "era_title", "maxChars": 60 },
+    { "key": "eraSubtitle", "type": "text", "label": "Sous-titre de l'époque", "default": "The night gets shorter.", "targetClipRole": "era_subtitle", "maxChars": 90 },
+    { "key": "horizonYear", "type": "text", "label": "Année horizon", "default": "2046", "targetClipRole": "horizon_year", "maxChars": 20 },
+    { "key": "horizonKicker", "type": "text", "label": "Surtitre horizon", "default": "A CENTURY OF PROGRESS", "targetClipRole": "horizon_kicker", "maxChars": 60 },
+    { "key": "horizonPunch", "type": "text", "label": "Punchline horizon", "default": "EVERY MONTH", "targetClipRole": "horizon_punch", "maxChars": 60 },
+    { "key": "paceMultiplier", "type": "text", "label": "Multiplicateur de rythme", "default": "PACE OF DISCOVERY ×10,000", "targetClipRole": "pace_multiplier", "maxChars": 60 },
+    { "key": "milestones", "type": "string_list", "label": "Jalons", "default": ["A city on Mars", "Every genome read at birth", "Room-temperature superconductors"], "targetClipRole": "milestone_item", "minItems": 1, "maxItems": 3, "maxChars": 60 },
+    { "key": "backgroundColor", "type": "color_hex", "label": "Fond", "default": "#08060C", "targetClipRole": "background" },
+    { "key": "accentColor", "type": "color_hex", "label": "Accent", "default": "#E58E3C", "targetClipRole": "era_title" },
+    { "key": "secondaryColor", "type": "color_hex", "label": "Couleur secondaire", "default": "#E8D468", "targetClipRole": "horizon_punch" },
+    { "key": "durationSeconds", "type": "integer", "label": "Durée globale", "default": 20, "minimum": 5, "maximum": 30, "targetClipRole": "timeline_duration" }
+  ],
+  "timelineRecipe": {
+    "tracks": [
+      { "name": "V_Fond", "kind": "video" },
+      { "name": "V_Horloge_Haut", "kind": "video" },
+      { "name": "V_Scene_Particules", "kind": "video" },
+      { "name": "V_Titre_Epoque", "kind": "video" },
+      { "name": "V_Frise_Et_Courbe", "kind": "video" }
+    ],
+    "clips": [
+      {
+        "role": "background",
+        "kind": "text",
+        "track": "V_Fond",
+        "offsetUs": 0,
+        "durationUs": 20000000,
+        "textTemplate": "",
+        "style": {
+          "fontSizePx": 8,
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 50,
+          "colorHex": "#FFFFFF",
+          "boxStyle": {
+            "widthPercent": 100,
+            "heightPercent": 100,
+            "backgroundColorParameter": "backgroundColor",
+            "proceduralPattern": "paper_grain_backdrop"
+          }
+        }
+      },
+      {
+        "role": "chapter_header",
+        "kind": "text",
+        "track": "V_Horloge_Haut",
+        "offsetUs": 0,
+        "durationUs": 20000000,
+        "parameterKey": "chapterHeader",
+        "textTemplate": "{{chapterHeader}}",
+        "style": { "fontSizePx": 20, "fontWeight": "bold", "align": "left", "xPercent": 8, "yPercent": 8, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 54 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 17, "boxStyle": { "widthPercent": 66 } } }
+      },
+      {
+        "role": "clock_label",
+        "kind": "text",
+        "track": "V_Horloge_Haut",
+        "offsetUs": 0,
+        "durationUs": 20000000,
+        "parameterKey": "clockLabel",
+        "textTemplate": "{{clockLabel}}",
+        "style": { "fontSizePx": 14, "align": "right", "xPercent": 84, "yPercent": 6, "colorHex": "#7A7289", "boxStyle": { "widthPercent": 24 } },
+        "aspectRatioStyles": { "9:16": { "xPercent": 88, "boxStyle": { "widthPercent": 34 } } }
+      },
+      {
+        "role": "clock_value",
+        "kind": "text",
+        "track": "V_Horloge_Haut",
+        "offsetUs": 0,
+        "durationUs": 20000000,
+        "parameterKey": "clockValue",
+        "textTemplate": "{{clockValue}}",
+        "style": { "fontSizePx": 30, "fontWeight": "bold", "align": "right", "xPercent": 92, "yPercent": 10, "colorParameter": "accentColor", "boxStyle": { "widthPercent": 20 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 25, "xPercent": 94, "boxStyle": { "widthPercent": 28 } } }
+      },
+      {
+        "role": "campfire_scene",
+        "kind": "text",
+        "track": "V_Scene_Particules",
+        "offsetUs": 0,
+        "durationUs": 9500000,
+        "textTemplate": "",
+        "style": {
+          "fontSizePx": 8,
+          "align": "center",
+          "xPercent": 66,
+          "yPercent": 56,
+          "colorHex": "#FFFFFF",
+          "boxStyle": {
+            "widthPercent": 56,
+            "heightPercent": 62,
+            "borderColorParameter": "accentColor",
+            "proceduralPattern": "ember_campfire_glow"
+          }
+        },
+        "aspectRatioStyles": { "9:16": { "xPercent": 50, "yPercent": 58, "boxStyle": { "widthPercent": 92, "heightPercent": 40 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 900000, "value": 1 },
+          { "property": "opacity", "offsetUs": 9000000, "value": 1 },
+          { "property": "opacity", "offsetUs": 9400000, "value": 0 }
+        ]
+      },
+      {
+        "role": "singularity_scene",
+        "kind": "text",
+        "track": "V_Scene_Particules",
+        "offsetUs": 9500000,
+        "durationUs": 10500000,
+        "textTemplate": "",
+        "style": {
+          "fontSizePx": 8,
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 48,
+          "colorHex": "#FFFFFF",
+          "boxStyle": {
+            "widthPercent": 90,
+            "heightPercent": 68,
+            "borderColorParameter": "secondaryColor",
+            "proceduralPattern": "singularity_rays_curve"
+          }
+        },
+        "aspectRatioStyles": { "9:16": { "yPercent": 54, "boxStyle": { "widthPercent": 96, "heightPercent": 42 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 700000, "value": 1 },
+          { "property": "scale_x", "offsetUs": 0, "value": 0.9 },
+          { "property": "scale_x", "offsetUs": 10000000, "value": 1.06 }
+        ]
+      },
+      {
+        "role": "era_date",
+        "kind": "text",
+        "track": "V_Titre_Epoque",
+        "offsetUs": 200000,
+        "durationUs": 9300000,
+        "parameterKey": "eraDate",
+        "textTemplate": "{{eraDate}}",
+        "style": { "fontSizePx": 18, "align": "left", "xPercent": 10, "yPercent": 34, "colorHex": "#8C8496", "boxStyle": { "widthPercent": 42 } },
+        "aspectRatioStyles": { "9:16": { "yPercent": 26, "boxStyle": { "widthPercent": 74 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 500000, "value": 1 },
+          { "property": "opacity", "offsetUs": 8800000, "value": 1 },
+          { "property": "opacity", "offsetUs": 9200000, "value": 0 }
+        ]
+      },
+      {
+        "role": "era_title",
+        "kind": "text",
+        "track": "V_Titre_Epoque",
+        "offsetUs": 400000,
+        "durationUs": 9100000,
+        "parameterKey": "eraTitle",
+        "textTemplate": "{{eraTitle}}",
+        "style": { "fontSizePx": 88, "fontWeight": "bold", "align": "left", "xPercent": 10, "yPercent": 44, "colorParameter": "accentColor", "boxStyle": { "widthPercent": 44 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 64, "yPercent": 33, "boxStyle": { "widthPercent": 78 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 600000, "value": 1 },
+          { "property": "opacity", "offsetUs": 8600000, "value": 1 },
+          { "property": "opacity", "offsetUs": 9000000, "value": 0 }
+        ]
+      },
+      {
+        "role": "era_subtitle",
+        "kind": "text",
+        "track": "V_Titre_Epoque",
+        "offsetUs": 800000,
+        "durationUs": 8700000,
+        "parameterKey": "eraSubtitle",
+        "textTemplate": "{{eraSubtitle}}",
+        "style": { "fontSizePx": 26, "align": "left", "xPercent": 10, "yPercent": 55, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 44 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 21, "yPercent": 41, "boxStyle": { "widthPercent": 78 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 600000, "value": 1 },
+          { "property": "opacity", "offsetUs": 8200000, "value": 1 },
+          { "property": "opacity", "offsetUs": 8600000, "value": 0 }
+        ]
+      },
+      {
+        "role": "horizon_year",
+        "kind": "text",
+        "track": "V_Titre_Epoque",
+        "offsetUs": 9800000,
+        "durationUs": 10200000,
+        "parameterKey": "horizonYear",
+        "textTemplate": "{{horizonYear}}",
+        "style": { "fontSizePx": 76, "fontWeight": "bold", "align": "left", "xPercent": 10, "yPercent": 30, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 40 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 58, "yPercent": 24, "boxStyle": { "widthPercent": 74 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 500000, "value": 1 }
+        ]
+      },
+      {
+        "role": "horizon_kicker",
+        "kind": "text",
+        "track": "V_Titre_Epoque",
+        "offsetUs": 10000000,
+        "durationUs": 10000000,
+        "parameterKey": "horizonKicker",
+        "textTemplate": "{{horizonKicker}}",
+        "style": { "fontSizePx": 18, "align": "left", "xPercent": 10, "yPercent": 39, "colorHex": "#8C8496", "boxStyle": { "widthPercent": 44 } },
+        "aspectRatioStyles": { "9:16": { "yPercent": 32, "boxStyle": { "widthPercent": 78 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 500000, "value": 1 }
+        ]
+      },
+      {
+        "role": "horizon_punch",
+        "kind": "text",
+        "track": "V_Titre_Epoque",
+        "offsetUs": 10200000,
+        "durationUs": 9800000,
+        "parameterKey": "horizonPunch",
+        "textTemplate": "{{horizonPunch}}",
+        "style": { "fontSizePx": 34, "fontWeight": "bold", "align": "left", "xPercent": 10, "yPercent": 47, "colorParameter": "accentColor", "boxStyle": { "widthPercent": 44 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 27, "yPercent": 38, "boxStyle": { "widthPercent": 78 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 500000, "value": 1 }
+        ]
+      },
+      {
+        "role": "timeline_axis",
+        "kind": "text",
+        "track": "V_Frise_Et_Courbe",
+        "offsetUs": 0,
+        "durationUs": 20000000,
+        "textTemplate": "",
+        "style": {
+          "fontSizePx": 8,
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 90,
+          "colorHex": "#FFFFFF",
+          "boxStyle": {
+            "widthPercent": 86,
+            "heightPercent": 4,
+            "borderColorParameter": "accentColor",
+            "proceduralPattern": "chronology_axis_bar"
+          }
+        },
+        "aspectRatioStyles": { "9:16": { "boxStyle": { "widthPercent": 90, "heightPercent": 2 } } },
+        "keyframes": [
+          { "property": "scale_x", "offsetUs": 0, "value": 0.06 },
+          { "property": "scale_x", "offsetUs": 16000000, "value": 1 }
+        ]
+      },
+      {
+        "role": "pace_multiplier",
+        "kind": "text",
+        "track": "V_Frise_Et_Courbe",
+        "offsetUs": 10500000,
+        "durationUs": 9500000,
+        "parameterKey": "paceMultiplier",
+        "textTemplate": "{{paceMultiplier}}",
+        "style": { "fontSizePx": 20, "fontWeight": "bold", "align": "left", "xPercent": 10, "yPercent": 62, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 46 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 17, "yPercent": 46, "boxStyle": { "widthPercent": 80 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 500000, "value": 1 }
+        ]
+      },
+      {
+        "role": "milestone_item",
+        "kind": "text",
+        "track": "V_Frise_Et_Courbe",
+        "offsetUs": 10800000,
+        "durationUs": 9200000,
+        "listIndex": 0,
+        "textTemplate": "{{milestones[0]}}",
+        "style": { "fontSizePx": 24, "align": "left", "xPercent": 12, "yPercent": 69, "colorHex": "#EDE8F2", "boxStyle": { "widthPercent": 44, "proceduralPattern": "node_step_card" } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 19, "yPercent": 52, "boxStyle": { "widthPercent": 76 } } },
+        "keyframes": [
+          { "property": "position_x", "offsetUs": 0, "value": -40 },
+          { "property": "position_x", "offsetUs": 400000, "value": 0 },
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 300000, "value": 1 }
+        ]
+      },
+      {
+        "role": "milestone_item",
+        "kind": "text",
+        "track": "V_Frise_Et_Courbe",
+        "offsetUs": 11400000,
+        "durationUs": 8600000,
+        "listIndex": 1,
+        "textTemplate": "{{milestones[1]}}",
+        "style": { "fontSizePx": 24, "align": "left", "xPercent": 12, "yPercent": 75, "colorHex": "#EDE8F2", "boxStyle": { "widthPercent": 44, "proceduralPattern": "node_step_card" } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 19, "yPercent": 58, "boxStyle": { "widthPercent": 76 } } },
+        "keyframes": [
+          { "property": "position_x", "offsetUs": 0, "value": -40 },
+          { "property": "position_x", "offsetUs": 400000, "value": 0 },
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 300000, "value": 1 }
+        ]
+      },
+      {
+        "role": "milestone_item",
+        "kind": "text",
+        "track": "V_Frise_Et_Courbe",
+        "offsetUs": 12000000,
+        "durationUs": 8000000,
+        "listIndex": 2,
+        "textTemplate": "{{milestones[2]}}",
+        "style": { "fontSizePx": 24, "align": "left", "xPercent": 12, "yPercent": 81, "colorHex": "#EDE8F2", "boxStyle": { "widthPercent": 44, "proceduralPattern": "node_step_card" } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 19, "yPercent": 64, "boxStyle": { "widthPercent": 76 } } },
+        "keyframes": [
+          { "property": "position_x", "offsetUs": 0, "value": -40 },
+          { "property": "position_x", "offsetUs": 400000, "value": 0 },
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 300000, "value": 1 }
+        ]
+      }
+    ]
+  }
+}

@@ -432,7 +432,400 @@
       paddingXPx: first(source, "paddingXPx", "padding_x_px", null),
       paddingYPx: first(source, "paddingYPx", "padding_y_px", null),
       proceduralFlagPattern: first(source, "proceduralFlagPattern", "procedural_flag_pattern", null),
+      proceduralPattern: first(source, "proceduralPattern", "procedural_pattern", null),
     };
+  }
+
+  const motionPatterns = new Set([
+    "paper_grain_backdrop", "angled_neon_badge", "terminal_window", "typewriter_code",
+    "odometer_counter", "bezier_agent_tree", "node_step_card", "tilt_3d_card",
+    "sphere_card_mosaic", "neural_network_mesh", "ember_campfire_glow",
+    "singularity_rays_curve", "chronology_axis_bar",
+  ]);
+  const MOTION_BADGE_TILT_RADIANS = (-2.2 * Math.PI) / 180;
+
+  function isMotionPattern(pattern) {
+    return typeof pattern === "string" && motionPatterns.has(pattern);
+  }
+
+  function motionEaseOutCubic(value) {
+    const inv = 1 - Math.min(1, Math.max(0, value));
+    return 1 - inv * inv * inv;
+  }
+
+  // Même empreinte que le peintre natif : le grain et les braises se posent au même endroit.
+  function motionNoise(index, salt) {
+    const angle = (index % 4096) * 12.9898 + (salt % 4096) * 78.233;
+    const value = Math.sin(angle) * 43758.5453;
+    return value - Math.floor(value);
+  }
+
+  function motionRotate(cx, cy, x, y, angle) {
+    if (!angle) return [x, y];
+    const sin = Math.sin(angle);
+    const cos = Math.cos(angle);
+    const dx = x - cx;
+    const dy = y - cy;
+    return [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos];
+  }
+
+  function motionAnimatedText(pattern, text, introProgress) {
+    if (pattern === "odometer_counter") return motionOdometerText(text, introProgress);
+    if (pattern === "typewriter_code") return motionTypewriterText(text, introProgress);
+    return null;
+  }
+
+  function motionOdometerText(text, introProgress) {
+    const chars = Array.from(String(text || ""));
+    if (!chars.length) return null;
+    const isDigit = (ch) => ch >= "0" && ch <= "9";
+    if (!isDigit(chars[0]) || !isDigit(chars[chars.length - 1])) return null;
+    const tokens = [];
+    let digits = "";
+    for (const ch of chars) {
+      if (isDigit(ch)) {
+        tokens.push(null);
+        digits += ch;
+      } else if (digits) {
+        tokens.push(ch);
+      }
+    }
+    if (digits.length < 2) return null;
+    const target = Number(digits);
+    if (!Number.isSafeInteger(target)) return null;
+    const rendered = String(Math.round(target * motionEaseOutCubic(introProgress)));
+    const offset = digits.length - rendered.length;
+    let next = 0;
+    let out = "";
+    for (const token of tokens) {
+      if (token === null) {
+        out += next < offset ? "0" : rendered[next - offset] ?? "0";
+        next += 1;
+      } else {
+        out += token;
+      }
+    }
+    return out;
+  }
+
+  function motionTypewriterText(text, introProgress) {
+    const graphemes = Array.from(String(text || ""));
+    if (!graphemes.length) return null;
+    const shown = Math.round(graphemes.length * Math.min(1, Math.max(0, introProgress)));
+    return graphemes.slice(0, shown).join("") + (shown < graphemes.length ? "_" : "");
+  }
+
+  function paintMotionPrimitive(graphics, pattern, box, ink, progress, introProgress) {
+    if (box.w <= 1 || box.h <= 1) return;
+    const painters = {
+      paper_grain_backdrop: paintMotionGrain,
+      angled_neon_badge: paintMotionBadge,
+      terminal_window: paintMotionTerminal,
+      typewriter_code: paintMotionTypewriter,
+      odometer_counter: paintMotionOdometer,
+      bezier_agent_tree: paintMotionBezierTree,
+      node_step_card: paintMotionNodeCard,
+      tilt_3d_card: paintMotionTiltCard,
+      sphere_card_mosaic: paintMotionSphere,
+      neural_network_mesh: paintMotionMesh,
+      ember_campfire_glow: paintMotionCampfire,
+      singularity_rays_curve: paintMotionSingularity,
+      chronology_axis_bar: paintMotionAxis,
+    };
+    const painter = painters[pattern];
+    if (painter) painter(graphics, box, ink, progress, introProgress);
+  }
+
+  function motionPoly(graphics, points, fillColor, fillAlpha, strokeColor, strokeWidth, strokeAlpha) {
+    graphics.poly(points.flat());
+    if (fillColor) graphics.fill({ color: fillColor, alpha: fillAlpha ?? 1 });
+    if (strokeColor && strokeWidth > 0) {
+      graphics.stroke({ color: strokeColor, width: strokeWidth, alpha: strokeAlpha ?? 1 });
+    }
+  }
+
+  function motionLine(graphics, from, to, color, width, alpha) {
+    graphics.moveTo(from[0], from[1]).lineTo(to[0], to[1])
+      .stroke({ color, width, alpha: alpha ?? 1 });
+  }
+
+  function paintMotionGrain(graphics, box, ink, progress, intro) {
+    graphics.rect(box.x, box.y, box.w, box.h).fill(ink.surface);
+    const columns = 14;
+    const rows = 14;
+    for (let row = 0; row < rows; row += 1) {
+      for (let column = 0; column < columns; column += 1) {
+        const index = row * columns + column;
+        const speckle = motionNoise(index, 7);
+        const gate = motionNoise(index, 13);
+        if (gate < 0.62) continue;
+        const size = (1 + speckle * 2) * Math.max(0.15, intro);
+        graphics.rect(
+          box.x + box.w * ((column + speckle) / columns),
+          box.y + box.h * ((row + gate) / rows),
+          size,
+          size,
+        ).fill({ color: "#ffffff", alpha: 0.05 + speckle * 0.07 });
+      }
+    }
+    for (let ring = 0; ring < 4; ring += 1) {
+      graphics.circle(box.x + box.w / 2, box.y + box.h / 2,
+        Math.max(box.w, box.h) * (0.65 - ring * 0.12) * Math.max(0.2, intro))
+        .stroke({ color: ink.accent, width: Math.max(0.6, ink.width * 0.8), alpha: 0.05 });
+    }
+  }
+
+  function badgeCorners(box, inset) {
+    const cx = box.x + box.w / 2;
+    const cy = box.y + box.h / 2;
+    const w = Math.max(1, box.w - inset);
+    const h = Math.max(1, box.h - inset);
+    return [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]]
+      .map(([dx, dy]) => motionRotate(cx, cy, cx + dx, cy + dy, MOTION_BADGE_TILT_RADIANS));
+  }
+
+  function paintMotionBadge(graphics, box, ink, progress, intro) {
+    motionPoly(graphics, badgeCorners(box, 0), ink.surface, 0.94, ink.border, ink.width * 1.4, 1);
+    for (let glow = 1; glow <= 2; glow += 1) {
+      motionPoly(graphics, badgeCorners(box, glow * 3.5), null, 0, ink.border,
+        Math.max(0.6, ink.width * 0.9), 0.45 / glow);
+    }
+    const cx = box.x + box.w / 2;
+    const cy = box.y + box.h / 2;
+    motionLine(graphics,
+      motionRotate(cx, cy, box.x, cy, MOTION_BADGE_TILT_RADIANS),
+      motionRotate(cx, cy, box.x + box.w * 0.84, cy + box.h * 0.28, MOTION_BADGE_TILT_RADIANS),
+      ink.border, Math.max(0.6, ink.width * 0.7), 0.7 * intro);
+  }
+
+  function paintMotionTerminal(graphics, box, ink, progress, intro) {
+    const header = Math.max(12, box.h * 0.1);
+    graphics.roundRect(box.x, box.y, box.w, box.h, box.r).fill(ink.surface);
+    graphics.roundRect(box.x, box.y, box.w, header, Math.min(box.r, header / 2)).fill({ color: ink.accent, alpha: 0.12 });
+    for (let dot = 0; dot < 3; dot += 1) {
+      graphics.circle(box.x + header * (0.75 + dot * 0.85), box.y + header / 2, header * 0.16)
+        .fill({ color: ink.accent, alpha: 0.45 + dot * 0.2 });
+    }
+    graphics.roundRect(box.x, box.y, box.w, box.h, box.r)
+      .stroke({ color: ink.border, width: Math.max(0.6, ink.width * 1.2) });
+    motionLine(graphics, [box.x + 2, box.y + box.h * intro], [box.x + box.w - 2, box.y + box.h * intro],
+      ink.accent, Math.max(0.6, ink.width * 0.8), 0.18);
+  }
+
+  function paintMotionTypewriter(graphics, box, ink, progress, intro) {
+    const gutterX = box.x + box.w * 0.02;
+    motionLine(graphics, [gutterX, box.y], [gutterX, box.y + box.h], ink.accent,
+      Math.max(0.6, ink.width * 0.8), 0.35);
+    for (let line = 1; line < 6; line += 1) {
+      const y = box.y + (box.h * line) / 6;
+      motionLine(graphics, [gutterX - 3, y], [gutterX + 3, y], ink.accent,
+        Math.max(0.5, ink.width * 0.7), 0.25);
+    }
+    motionLine(graphics, [box.x, box.y + box.h - 1], [box.x + box.w * intro, box.y + box.h - 1],
+      ink.accent, Math.max(0.6, ink.width * 1.1), 0.55);
+  }
+
+  function paintMotionOdometer(graphics, box, ink, progress, intro) {
+    const digits = (String(ink.text || "").match(/[0-9]/g) || []).length || 1;
+    const cell = box.w / digits;
+    for (let index = 0; index <= digits; index += 1) {
+      const x = box.x + cell * index;
+      const rolling = Math.min(1, Math.max(0, intro * digits - index));
+      const half = box.h * (0.5 - 0.5 * rolling);
+      motionLine(graphics, [x, box.y + box.h / 2 - half], [x, box.y + box.h / 2 + half],
+        ink.accent, Math.max(0.5, ink.width * 0.8), 0.28 + 0.25 * rolling);
+    }
+    motionLine(graphics, [box.x, box.y + box.h], [box.x + box.w * intro, box.y + box.h],
+      ink.accent, Math.max(0.8, ink.width * 1.6), 1);
+  }
+
+  function cubicAt(points, t) {
+    const mt = 1 - t;
+    const lerp = (a, b) => [a[0] * mt + b[0] * t, a[1] * mt + b[1] * t];
+    const a = lerp(points[0], points[1]);
+    const b = lerp(points[1], points[2]);
+    const c = lerp(points[2], points[3]);
+    const d = lerp(a, b);
+    const e = lerp(b, c);
+    return lerp(d, e);
+  }
+
+  function paintMotionBezierTree(graphics, box, ink, progress, intro) {
+    const master = [box.x + box.w / 2, box.y + box.h * 0.08];
+    const leaves = 6;
+    for (let leaf = 0; leaf < leaves; leaf += 1) {
+      const share = (leaf + 0.5) / leaves;
+      const target = [box.x + box.w * share, box.y + box.h];
+      const control = [
+        master,
+        [master[0], master[1] + box.h * 0.45],
+        [target[0], target[1] - box.h * 0.45],
+        target,
+      ];
+      const local = Math.min(1, Math.max(0, intro * 1.35 - share * 0.3));
+      if (local <= 0) continue;
+      let previous = control[0];
+      for (let step = 1; step <= 18; step += 1) {
+        const next = cubicAt(control, (step / 18) * local);
+        motionLine(graphics, previous, next, ink.accent, Math.max(0.6, ink.width), 0.75);
+        previous = next;
+      }
+      graphics.circle(target[0], target[1], box.h * 0.035).fill({ color: ink.accent, alpha: 0.9 * local });
+    }
+    graphics.circle(master[0], master[1], box.h * 0.06).fill(ink.accent);
+    graphics.circle(master[0], master[1], box.h * (0.06 + 0.05 * intro))
+      .stroke({ color: ink.accent, width: Math.max(0.6, ink.width), alpha: 0.4 * (1 - intro) });
+  }
+
+  function paintMotionNodeCard(graphics, box, ink, progress, intro) {
+    graphics.roundRect(box.x, box.y, box.w, box.h, box.r).fill({ color: ink.surface, alpha: 0.85 });
+    graphics.roundRect(box.x, box.y, box.w, box.h * 0.16, 0)
+      .stroke({ color: ink.accent, width: Math.max(0.6, ink.width), alpha: 0.8 });
+    const bullet = box.h * 0.24;
+    graphics.rect(box.x - bullet * 1.8, box.y + box.h / 2 - bullet / 2, bullet, bullet)
+      .fill({ color: ink.accent, alpha: intro });
+    graphics.roundRect(box.x, box.y, box.w, box.h, box.r)
+      .stroke({ color: ink.accent, width: Math.max(0.6, ink.width), alpha: 0.7 });
+  }
+
+  function paintMotionTiltCard(graphics, box, ink, progress, intro) {
+    const sway = Math.sin(progress * Math.PI * 2) * 0.06;
+    const corners = [
+      [box.x + box.w * (0.06 + sway), box.y],
+      [box.x + box.w, box.y + box.h * 0.1 * (1 - sway)],
+      [box.x + box.w - box.w * (0.06 + sway), box.y + box.h],
+      [box.x, box.y + box.h - box.h * 0.1 * (1 - sway)],
+    ];
+    const cx = box.x + box.w / 2;
+    const cy = box.y + box.h / 2;
+    motionPoly(graphics, corners.map(([x, y]) => {
+      const [rx, ry] = motionRotate(cx, cy, x, y, sway * 0.4);
+      return [rx + 6, ry + 10];
+    }), "#000000", 0.45 * intro, null, 0, 1);
+    motionPoly(graphics, corners, ink.accent, 0.08, ink.accent, Math.max(0.6, ink.width * 1.3), 0.85);
+    for (let row = 1; row < 3; row += 1) {
+      const t = row / 3;
+      const from = [corners[0][0] + (corners[3][0] - corners[0][0]) * t, corners[0][1] + (corners[3][1] - corners[0][1]) * t];
+      const to = [corners[1][0] + (corners[2][0] - corners[1][0]) * t, corners[1][1] + (corners[2][1] - corners[1][1]) * t];
+      motionLine(graphics, from, to, ink.accent, Math.max(0.5, ink.width * 0.8), 0.22);
+    }
+  }
+
+  function paintMotionSphere(graphics, box, ink, progress) {
+    const cx = box.x + box.w / 2;
+    const cy = box.y + box.h / 2;
+    const radius = Math.min(box.w, box.h) * 0.46;
+    const spin = progress * Math.PI * 2 * 0.6;
+    graphics.circle(cx, cy, radius).stroke({ color: ink.accent, width: Math.max(0.6, ink.width * 0.9), alpha: 0.25 });
+    for (let latIndex = 0; latIndex < 5; latIndex += 1) {
+      const lat = ((-60 + latIndex * 30) * Math.PI) / 180;
+      for (let lonIndex = 0; lonIndex < 12; lonIndex += 1) {
+        const lon = (lonIndex * 30 * Math.PI) / 180 + spin;
+        const depth = Math.cos(lat) * Math.cos(lon);
+        if (depth <= 0.05) continue;
+        const x = cx + Math.cos(lat) * Math.sin(lon) * radius;
+        const y = cy - Math.sin(lat) * radius;
+        const size = radius * 0.13 * (0.55 + 0.45 * depth);
+        graphics.roundRect(x - size * 0.75, y - size / 2, size * 1.5, size, 2)
+          .fill({ color: ink.accent, alpha: 0.15 + 0.55 * depth });
+      }
+    }
+  }
+
+  function paintMotionMesh(graphics, box, ink, progress, intro) {
+    const layers = [3, 5, 5, 2];
+    const positions = layers.map((count, layerIndex) => Array.from({ length: count },
+      (_unused, node) => [
+        box.x + box.w * ((layerIndex + 0.5) / layers.length),
+        box.y + box.h * ((node + 0.5) / count),
+      ]));
+    for (let layerIndex = 0; layerIndex < positions.length - 1; layerIndex += 1) {
+      const live = Math.min(1, Math.max(0, intro * 1.4 - layerIndex * 0.2));
+      positions[layerIndex].forEach((from, fromIndex) => {
+        positions[layerIndex + 1].forEach((to, toIndex) => {
+          const seed = motionNoise(layerIndex * 31 + fromIndex * 7 + toIndex, 3);
+          if (seed > live) return;
+          const pulse = 0.18 + 0.5 * Math.abs(Math.sin(progress * 4 + seed * 6.28));
+          motionLine(graphics, from, to, ink.accent, Math.max(0.5, ink.width * 0.7), pulse * live);
+        });
+      });
+    }
+    for (const layer of positions) {
+      for (const node of layer) {
+        graphics.circle(node[0], node[1], box.h * 0.022 + 1.5).fill(ink.accent);
+      }
+    }
+  }
+
+  function paintMotionCampfire(graphics, box, ink, progress, intro) {
+    const base = [box.x + box.w / 2, box.y + box.h * 0.88];
+    for (let ring = 0; ring < 6; ring += 1) {
+      graphics.circle(base[0], base[1], box.h * (0.1 + ring * 0.11) * (0.6 + 0.4 * intro))
+        .fill({ color: ring % 2 ? "#ffd166" : ink.accent, alpha: 0.1 });
+    }
+    for (let log = 0; log < 2; log += 1) {
+      const tilt = log === 0 ? 0.35 : -0.35;
+      const half = box.w * 0.18;
+      const dx = Math.cos(tilt) * half;
+      const dy = Math.sin(tilt) * half;
+      motionLine(graphics, [base[0] - dx, base[1] - dy], [base[0] + dx, base[1] + dy],
+        ink.surface, Math.max(1.5, ink.width * 3.4), 0.9);
+    }
+    for (let ember = 0; ember < 22; ember += 1) {
+      const phase = motionNoise(ember, 21);
+      const drift = motionNoise(ember, 29) - 0.5;
+      const travel = ((progress * (0.35 + phase * 0.55) + phase) % 1 + 1) % 1;
+      const x = base[0] + drift * box.w * 0.35 + Math.sin(travel * 22) * 6;
+      const y = base[1] - travel * box.h * 0.95;
+      const alpha = (1 - travel) * intro;
+      graphics.circle(x, y, 1 + (1 - travel) * 2.2)
+        .fill({ color: travel > 0.5 ? ink.accent : "#ffd166", alpha: alpha * 0.9 });
+    }
+  }
+
+  function paintMotionSingularity(graphics, box, ink, progress, intro) {
+    const cx = box.x + box.w / 2;
+    const cy = box.y + box.h / 2;
+    const reach = Math.max(box.w, box.h) * 0.5;
+    for (let ring = 0; ring < 4; ring += 1) {
+      graphics.circle(cx, cy, reach * (0.06 + ring * 0.05) * intro).fill({ color: ink.accent, alpha: 0.12 });
+    }
+    for (let ray = 0; ray < 28; ray += 1) {
+      const angle = (ray / 28) * Math.PI * 2;
+      const wobble = 0.55 + 0.45 * Math.abs(Math.sin(progress * 3 + ray));
+      const inner = reach * 0.12;
+      const outer = reach * (0.35 + 0.65 * wobble) * intro;
+      motionLine(graphics,
+        [cx + Math.cos(angle) * inner, cy + Math.sin(angle) * inner],
+        [cx + Math.cos(angle) * outer, cy + Math.sin(angle) * outer],
+        ink.accent, Math.max(0.5, ink.width * 0.8), 0.35 + 0.4 * wobble);
+    }
+    let previous = null;
+    const steps = 40;
+    for (let step = 0; step <= steps; step += 1) {
+      const t = step / steps;
+      const growth = (Math.exp(7 * t) - 1) / (Math.exp(7) - 1);
+      const point = [box.x + box.w * t, box.y + box.h - box.h * growth * intro];
+      if (previous && t <= progress) motionLine(graphics, previous, point, ink.accent, Math.max(0.8, ink.width * 1.6), 1);
+      previous = point;
+    }
+  }
+
+  function paintMotionAxis(graphics, box, ink, progress, intro) {
+    const y = box.y + box.h / 2;
+    const head = box.x + box.w * intro;
+    motionLine(graphics, [box.x, y], [head, y], ink.accent, Math.max(0.8, ink.width * 1.6), 1);
+    for (let tick = 0; tick < 11; tick += 1) {
+      const x = box.x + box.w * (tick / 10);
+      if (x > head) continue;
+      const tall = tick % 5 === 0;
+      const half = box.h * (tall ? 0.45 : 0.22);
+      motionLine(graphics, [x, y - half], [x, y + half], ink.accent,
+        Math.max(0.5, ink.width), tall ? 0.95 : 0.5);
+      if (tall) graphics.circle(x, y, half * 0.35).fill({ color: ink.accent, alpha: 0.9 });
+    }
+    motionPoly(graphics, [[head, y - box.h * 0.4], [head + box.h * 0.5, y], [head, y + box.h * 0.4]],
+      ink.accent, 1, null, 0, 1);
   }
 
   function activeVideoClipsAt(clips, timeUs) {
@@ -1402,6 +1795,7 @@
     function buildTextRuntime(clip) {
       const treatment = composition.textAudio.treatments.find((item) => item.clipId === clip.id) || null;
       const maxWidth = composition.width * Math.max(0.2, Math.min(1, Number(treatment?.maxWidthPercent ?? 84) / 100));
+      let plainTextNode = null;
       const shadow = treatment?.shadow;
       const style = new PIXI.TextStyle({
         fontFamily: treatment?.fontFamily || "Arial, sans-serif",
@@ -1562,9 +1956,11 @@
         const text = new PIXI.Text({ text: clip.text, style });
         text.anchor.set(clip.alignment === "left" ? 0 : clip.alignment === "right" ? 1 : 0.5, 0.5);
         textContent.addChild(text);
+        plainTextNode = text;
       }
 
       const bounds = content.getLocalBounds();
+      let procedural = null;
       const background = treatment?.background;
       const frame = treatment?.frame;
       const boxStyle = clip.boxStyle;
@@ -1584,6 +1980,7 @@
         const y = Number.isFinite(explicitHeight) && explicitHeight > 0 ? -height / 2 : bounds.y - paddingY;
         const radius = Number(boxStyle?.cornerRadiusPx ?? background?.radiusPx ?? frame?.radiusPx ?? 0);
         const flagPattern = boxStyle?.proceduralFlagPattern;
+        const motionPattern = isMotionPattern(boxStyle?.proceduralPattern) ? boxStyle.proceduralPattern : null;
         if (flagPattern === "ghana") {
           shape.rect(x, y, width, height / 3).fill("#d64a51");
           shape.rect(x, y + height / 3, width, height / 3).fill("#f3c84b");
@@ -1596,13 +1993,15 @@
           shape.rect(x, y, width / 3, height).fill("#16834b");
           shape.rect(x + width / 3, y, width / 3, height).fill("#f7f7ef");
           shape.rect(x + width * 2 / 3, y, width / 3, height).fill("#16834b");
+        } else if (motionPattern) {
+          // Le motif procédural peint lui-même son fond et sa bordure image par image.
         } else if (boxStyle?.backgroundColor) {
           shape.roundRect(x, y, width, height, radius).fill(boxStyle.backgroundColor);
         }
         if (background) shape.roundRect(x, y, width, height, radius).fill(background.colorHex);
         const borderColor = boxStyle?.borderColor || frame?.colorHex;
         const borderWidth = Number(boxStyle?.borderWidthPx ?? frame?.widthPx ?? 0);
-        if (borderColor && borderWidth > 0) {
+        if (!motionPattern && borderColor && borderWidth > 0) {
           shape.roundRect(x, y, width, height, radius).stroke({ color: borderColor, width: borderWidth });
         }
         if (flagPattern && flagPattern !== "nigeria") {
@@ -1620,6 +2019,22 @@
         }
         if (frame) shape.roundRect(x, y, width, height, Number(frame.radiusPx || radius)).stroke({ color: frame.colorHex, width: Number(frame.widthPx || 1) });
         content.addChildAt(shape, 0);
+        if (motionPattern) {
+          const node = new PIXI.Graphics();
+          content.addChildAt(node, 0);
+          procedural = {
+            pattern: motionPattern,
+            node,
+            box: { x, y, w: width, h: height, r: radius },
+            ink: {
+              accent: clip.color || "#ffffff",
+              surface: boxStyle?.backgroundColor || "#0a0c10",
+              border: boxStyle?.borderColor || clip.color || "#ffffff",
+              width: Number(boxStyle?.borderWidthPx ?? 1.5),
+              text: clip.text || "",
+            },
+          };
+        }
       }
       for (const decoration of composition.textAudio.decorations.filter((item) => item.clipId === clip.id)) {
         for (const tokenId of decoration.tokenIds) {
@@ -1646,6 +2061,9 @@
         blockBounds: content.getLocalBounds(),
         tokenNodes,
         treatment,
+        procedural,
+        plainTextNode,
+        originalText: clip.text,
         baseX: composition.width * clip.xPercent / 100,
         baseY: composition.height * clip.yPercent / 100,
       };
@@ -1944,6 +2362,27 @@
       return Math.max(0, (clip.sourceInUs + Math.round(Math.max(0, timeUs - clip.startUs) * clip.playbackRate)) / 1000000);
     }
 
+    function updateProceduralMotion(runtime, clip, timeUs) {
+      const { procedural, plainTextNode } = runtime;
+      const elapsed = Math.max(0, timeUs - clip.startUs);
+      const duration = Math.max(1, clip.durationUs);
+      const progress = Math.min(1, Math.max(0, elapsed / duration));
+      const introProgress = Math.min(1, Math.max(0, elapsed / Math.max(duration * 0.45, 400000)));
+      procedural.node.clear();
+      paintMotionPrimitive(
+        procedural.node,
+        procedural.pattern,
+        procedural.box,
+        procedural.ink,
+        progress,
+        introProgress,
+      );
+      if (!plainTextNode) return;
+      if (procedural.pattern === "angled_neon_badge") plainTextNode.rotation = MOTION_BADGE_TILT_RADIANS;
+      const animated = motionAnimatedText(procedural.pattern, procedural.ink.text, introProgress);
+      if (animated !== null) plainTextNode.text = animated;
+    }
+
     function updateText(timeUs) {
       const activeClips = textSprites.filter((r) => {
         const { clip } = r;
@@ -1967,6 +2406,7 @@
         wrapper.rotation += block.rotation_degrees * Math.PI / 180;
         wrapper.alpha *= block.opacity;
         applyRevealMask(runtime.content, blockMask, blockBounds, block.reveal_progress);
+        if (runtime.procedural) updateProceduralMotion(runtime, clip, timeUs);
         for (const [tokenId, item] of tokenNodes) {
           const targets = [{ kind: "token", id: tokenId }];
           if (item.token.groupId) targets.unshift({ kind: "group", id: item.token.groupId });

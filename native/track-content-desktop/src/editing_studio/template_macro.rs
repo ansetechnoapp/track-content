@@ -11,7 +11,7 @@ use super::composition::{
 };
 use super::template_manifest::{
     TemplateManifest, TemplateParameterKind, TemplateRecipeClip, TemplateRecipeClipKind,
-    TemplateRecipeKeyframe, aspect_ratio_allowed, find_manifest, parameter_object,
+    TemplateRecipeKeyframe, aspect_ratio_allowed, find_any_manifest, parameter_object,
     resolve_parameters,
 };
 use super::text_audio::{TextRole, TextTreatment};
@@ -45,7 +45,7 @@ fn apply_template_inner(
     provided_parameters: &Map<String, Value>,
     requested_instance_id: Option<&str>,
 ) -> Result<TemplateInstanceMetadata, String> {
-    let manifest = find_manifest(template_id)?;
+    let manifest = find_any_manifest(template_id)?;
     if start_us < 0 {
         return Err("Le début d’un template doit être positif ou nul.".into());
     }
@@ -120,6 +120,7 @@ fn apply_template_inner(
         return Err("Le template dépasserait les six heures autorisées.".into());
     }
 
+    composition.prune_empty_template_tracks();
     let mut track_ids = BTreeMap::new();
     for track_recipe in &manifest.timeline_recipe.tracks {
         let retained_id = previous
@@ -340,67 +341,10 @@ fn apply_template_inner(
     let mut role_clip_ids = BTreeMap::<String, Vec<String>>::new();
     let mut generated_keyframes = Vec::new();
     for generated_clip in generated {
-        let clip_id = generated_clip.clip_id().to_owned();
-        let role = generated_clip.role().to_owned();
+        let (clip_id, role, keyframes) = insert_generated_clip(composition, generated_clip)?;
         member_clip_ids.push(clip_id.clone());
         role_clip_ids.entry(role).or_default().push(clip_id);
-        match generated_clip {
-            GeneratedTemplateClip::Text {
-                clip,
-                keyframes,
-                line_height_px,
-                ..
-            } => {
-                let max_width_percent = clip
-                    .box_style
-                    .as_ref()
-                    .and_then(|style| style.width_percent);
-                let mut treatment = composition
-                    .text_audio
-                    .treatments
-                    .iter()
-                    .find(|existing| existing.clip_id == clip.clip_id)
-                    .cloned()
-                    .unwrap_or_else(|| {
-                        let mut treatment = TextTreatment::neutral_for_clip(clip.clip_id.clone());
-                        treatment.shadow = None;
-                        treatment
-                    });
-                treatment.role = TextRole::Graphic;
-                treatment.font_weight = if clip.bold { 700 } else { 400 };
-                treatment.line_height = line_height_px
-                    .unwrap_or(clip.font_size_px * 1.08)
-                    / clip.font_size_px.max(1.0);
-                treatment.max_width_percent = max_width_percent.unwrap_or(84.0);
-                composition
-                    .text_audio
-                    .treatments
-                    .retain(|existing| existing.clip_id != clip.clip_id);
-                composition.text_audio.treatments.push(treatment);
-                composition.text_clips.push(clip);
-                generated_keyframes.extend(keyframes);
-            }
-            GeneratedTemplateClip::Image {
-                clip, keyframes, ..
-            } => {
-                composition.image_clips.push(clip);
-                generated_keyframes.extend(keyframes);
-            }
-            GeneratedTemplateClip::Video {
-                clip, keyframes, ..
-            } => {
-                let id = clip.clip_id.clone();
-                composition.video_clips.push(clip);
-                composition.set_video_fit_mode(&id, MediaFitMode::Contain)?;
-                generated_keyframes.extend(keyframes);
-            }
-            GeneratedTemplateClip::Audio {
-                clip, keyframes, ..
-            } => {
-                composition.audio_clips.push(clip);
-                generated_keyframes.extend(keyframes);
-            }
-        }
+        generated_keyframes.extend(keyframes);
     }
     if member_clip_ids.len() < 2 {
         return Err(
@@ -436,11 +380,205 @@ fn apply_template_inner(
         parameters,
         start_us,
         duration_us,
-        is_collapsed: true,
+        is_collapsed: previous.as_ref().is_none_or(|previous| previous.is_collapsed),
     };
     composition.template_instances.push(metadata.clone());
     composition.normalize_linked_clip_groups();
     Ok(metadata)
+}
+
+/// Insère une piste sémantique d’un gabarit comme brique autonome et librement éditable.
+pub fn apply_template_component(
+    composition: &mut Composition,
+    template_id: &str,
+    component_track_name: &str,
+    target_track_id: Option<&str>,
+    start_us: i64,
+    provided_parameters: &Map<String, Value>,
+) -> Result<Vec<String>, String> {
+    let mut candidate = composition.clone();
+    let created = apply_template_component_inner(
+        &mut candidate,
+        template_id,
+        component_track_name,
+        target_track_id,
+        start_us,
+        provided_parameters,
+    )?;
+    candidate.validate()?;
+    *composition = candidate;
+    Ok(created)
+}
+
+fn apply_template_component_inner(
+    composition: &mut Composition,
+    template_id: &str,
+    component_track_name: &str,
+    target_track_id: Option<&str>,
+    start_us: i64,
+    provided_parameters: &Map<String, Value>,
+) -> Result<Vec<String>, String> {
+    let manifest = find_any_manifest(template_id)?;
+    if start_us < 0 {
+        return Err("Le début d’une brique doit être positif ou nul.".into());
+    }
+    let Some(aspect_ratio) =
+        CompositionAspectRatio::from_dimensions(composition.width, composition.height)
+    else {
+        return Err("Le format de cette composition n’est pas accepté par le template.".into());
+    };
+    if !aspect_ratio_allowed(&manifest, aspect_ratio) {
+        return Err("Le format de cette composition n’est pas accepté par le template.".into());
+    }
+    let aspect_ratio_key = match aspect_ratio {
+        CompositionAspectRatio::Landscape16x9 => "16:9",
+        CompositionAspectRatio::Portrait9x16 => "9:16",
+    };
+    let recipe_clips = manifest
+        .timeline_recipe
+        .clips
+        .iter()
+        .filter(|clip| clip.track == component_track_name)
+        .cloned()
+        .collect::<Vec<_>>();
+    if recipe_clips.is_empty() {
+        return Err(format!(
+            "Le template « {template_id} » ne contient pas de brique « {component_track_name} »."
+        ));
+    }
+    let parameters = resolve_parameters(&manifest, provided_parameters)?;
+    let duration_seconds = parameters
+        .get("durationSeconds")
+        .and_then(Value::as_u64)
+        .and_then(|seconds| u32::try_from(seconds).ok())
+        .unwrap_or(manifest.duration_seconds_default);
+    let [minimum_duration, maximum_duration] = manifest.duration_seconds_range;
+    if !(minimum_duration..=maximum_duration).contains(&duration_seconds) {
+        return Err("La durée demandée est hors des limites du template.".into());
+    }
+    let duration_us = i64::from(duration_seconds) * 1_000_000;
+    let scale =
+        duration_us as f64 / (i64::from(manifest.duration_seconds_default) * 1_000_000) as f64;
+    let min_offset_us = recipe_clips
+        .iter()
+        .map(|clip| clip.offset_us)
+        .min()
+        .unwrap_or(0);
+
+    let track_id = resolve_brick_track(composition, &manifest.id, component_track_name, target_track_id)?;
+
+    let mut generated = Vec::with_capacity(recipe_clips.len());
+    for recipe in &recipe_clips {
+        if let Some(expected_index) = recipe.list_index {
+            let Some((list_key, _)) = first_list_token(&recipe.text_template) else {
+                return Err(format!(
+                    "Le rôle « {} » déclare listIndex sans placeholder de liste.",
+                    recipe.role
+                ));
+            };
+            let items = parameters
+                .get(&list_key)
+                .and_then(Value::as_array)
+                .ok_or_else(|| format!("Le paramètre de liste « {list_key} » est invalide."))?;
+            if expected_index >= items.len() {
+                continue;
+            }
+        }
+        if recipe.kind != TemplateRecipeClipKind::Text
+            && recipe
+                .parameter_key
+                .as_ref()
+                .and_then(|key| parameters.get(key))
+                .is_some_and(Value::is_null)
+        {
+            continue;
+        }
+        let rel_offset_us =
+            ((recipe.offset_us - min_offset_us) as f64 * scale).round() as i64;
+        let clip_duration_us = ((recipe.duration_us as f64) * scale)
+            .round()
+            .min((duration_us - rel_offset_us) as f64) as i64;
+        if clip_duration_us <= 0 {
+            continue;
+        }
+        let clip_start_us = start_us.saturating_add(rel_offset_us);
+        if clip_start_us.saturating_add(clip_duration_us) > super::MAX_COMPOSITION_DURATION_US {
+            return Err(format!(
+                "Le rôle « {} » dépasse la durée maximale du montage.",
+                recipe.role
+            ));
+        }
+        generated.push(build_recipe_clip(
+            composition,
+            &manifest,
+            recipe,
+            &parameters,
+            uuid::Uuid::new_v4().to_string(),
+            &track_id,
+            clip_start_us,
+            clip_duration_us,
+            scale,
+            aspect_ratio_key,
+        )?);
+    }
+
+    let mut created_clip_ids = Vec::with_capacity(generated.len());
+    let mut generated_keyframes = Vec::new();
+    for clip in generated {
+        let (clip_id, _, keyframes) = insert_generated_clip(composition, clip)?;
+        created_clip_ids.push(clip_id);
+        generated_keyframes.extend(keyframes);
+    }
+    if created_clip_ids.is_empty() {
+        return Err("Cette brique ne produit aucun calque avec les paramètres fournis.".into());
+    }
+    composition.keyframes.extend(generated_keyframes);
+    if created_clip_ids.len() >= 2 {
+        composition.link_clip_group(created_clip_ids.clone())?;
+    }
+    composition.normalize_linked_clip_groups();
+    Ok(created_clip_ids)
+}
+
+/// Réutilise la piste demandée, sinon la piste propre à la brique, sinon en crée une.
+fn resolve_brick_track(
+    composition: &mut Composition,
+    template_id: &str,
+    component_track_name: &str,
+    target_track_id: Option<&str>,
+) -> Result<String, String> {
+    if let Some(track_id) = target_track_id {
+        let track = composition
+            .tracks
+            .iter()
+            .find(|track| track.track_id == track_id)
+            .ok_or("La piste de destination de la brique n’existe plus.")?;
+        if track.locked {
+            return Err("La piste de destination de la brique est verrouillée.".into());
+        }
+        return Ok(track_id.to_owned());
+    }
+    let stable_name = format!("brique/{}/{}", template_id, component_track_name);
+    if let Some(track) = composition
+        .tracks
+        .iter()
+        .find(|track| track.name == stable_name && !track.locked && track.visible)
+    {
+        return Ok(track.track_id.clone());
+    }
+    composition.prune_empty_template_tracks();
+    if composition.tracks.len() >= super::MAX_COMPOSITION_TRACKS {
+        return Err("La composition a atteint sa limite de 32 pistes.".into());
+    }
+    let track_id = uuid::Uuid::new_v4().to_string();
+    composition.tracks.push(CompositionTrack {
+        track_id: track_id.clone(),
+        name: stable_name,
+        locked: false,
+        visible: true,
+        muted: false,
+    });
+    Ok(track_id)
 }
 
 fn legacy_generated_keyframe_ids(
@@ -552,6 +690,66 @@ impl GeneratedTemplateClip {
             | Self::Audio { role, .. } => role,
         }
     }
+}
+
+/// Place une couche de recette dans la composition et renvoie son identifiant, son rôle et ses images-clés générées.
+fn insert_generated_clip(
+    composition: &mut Composition,
+    generated: GeneratedTemplateClip,
+) -> Result<(String, String, Vec<CompositionKeyframe>), String> {
+    let clip_id = generated.clip_id().to_owned();
+    let role = generated.role().to_owned();
+    let keyframes = match generated {
+        GeneratedTemplateClip::Text {
+            clip,
+            keyframes,
+            line_height_px,
+            ..
+        } => {
+            let max_width_percent = clip
+                .box_style
+                .as_ref()
+                .and_then(|style| style.width_percent);
+            let mut treatment = composition
+                .text_audio
+                .treatments
+                .iter()
+                .find(|existing| existing.clip_id == clip.clip_id)
+                .cloned()
+                .unwrap_or_else(|| {
+                    let mut treatment = TextTreatment::neutral_for_clip(clip.clip_id.clone());
+                    treatment.shadow = None;
+                    treatment
+                });
+            treatment.role = TextRole::Graphic;
+            treatment.font_weight = if clip.bold { 700 } else { 400 };
+            treatment.line_height =
+                line_height_px.unwrap_or(clip.font_size_px * 1.08) / clip.font_size_px.max(1.0);
+            treatment.max_width_percent = max_width_percent.unwrap_or(84.0);
+            composition
+                .text_audio
+                .treatments
+                .retain(|existing| existing.clip_id != clip.clip_id);
+            composition.text_audio.treatments.push(treatment);
+            composition.text_clips.push(clip);
+            keyframes
+        }
+        GeneratedTemplateClip::Image { clip, keyframes, .. } => {
+            composition.image_clips.push(clip);
+            keyframes
+        }
+        GeneratedTemplateClip::Video { clip, keyframes, .. } => {
+            let id = clip.clip_id.clone();
+            composition.video_clips.push(clip);
+            composition.set_video_fit_mode(&id, MediaFitMode::Contain)?;
+            keyframes
+        }
+        GeneratedTemplateClip::Audio { clip, keyframes, .. } => {
+            composition.audio_clips.push(clip);
+            keyframes
+        }
+    };
+    Ok((clip_id, role, keyframes))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -804,9 +1002,15 @@ fn render_text_template(
             let value = parameters
                 .get(token)
                 .ok_or_else(|| format!("Le placeholder « {token} » n’existe pas."))?;
-            rendered.push_str(value.as_str().ok_or_else(|| {
-                format!("Le paramètre « {token} » ne peut pas remplir un texte.")
-            })?);
+            if let Some(text) = value.as_str() {
+                rendered.push_str(text);
+            } else if let Some(number) = value.as_i64() {
+                rendered.push_str(&number.to_string());
+            } else if let Some(number) = value.as_u64() {
+                rendered.push_str(&number.to_string());
+            } else {
+                return Err(format!("Le paramètre « {token} » ne peut pas remplir un texte."));
+            }
         }
         remainder = &after_open[close + 2..];
     }
@@ -879,6 +1083,34 @@ fn build_box_style(
         }
         None => None,
     };
+    let procedural_pattern = match style.procedural_pattern_parameter.as_deref() {
+        Some(key) => {
+            let pattern = parameters
+                .get(key)
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("Le paramètre de motif motion « {key} » est absent ou invalide."))?;
+            if super::composition::is_supported_procedural_motion_pattern(pattern) {
+                Some(pattern.to_owned())
+            } else {
+                return Err(format!(
+                    "Le motif motion « {pattern} » n’est pas pris en charge."
+                ));
+            }
+        }
+        None => match style.procedural_pattern.as_deref() {
+            Some(pattern)
+                if super::composition::is_supported_procedural_motion_pattern(pattern) =>
+            {
+                Some(pattern.to_owned())
+            }
+            Some(pattern) => {
+                return Err(format!(
+                    "Le motif motion « {pattern} » n’est pas pris en charge."
+                ));
+            }
+            None => None,
+        },
+    };
     Ok(TextClipBoxStyle {
         width_percent: style.width_percent,
         height_percent: style.height_percent,
@@ -889,6 +1121,7 @@ fn build_box_style(
         padding_x_px: style.padding_x_px,
         padding_y_px: style.padding_y_px,
         procedural_flag_pattern,
+        procedural_pattern,
     })
 }
 
@@ -1014,10 +1247,12 @@ pub fn template_instance_summary(instance: &TemplateInstanceMetadata) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::apply_template;
+    use super::{
+        GeneratedTemplateClip, apply_template, apply_template_component, build_recipe_clip,
+    };
     use crate::editing_studio::{
         AnimationProperty, Composition, CompositionAspectRatio, CompositionAsset,
-        CompositionAssetKind,
+        CompositionAssetKind, TextAlignment, TextClip, TextClipBoxStyle,
     };
     use serde_json::{Map, json};
 
@@ -1336,5 +1571,359 @@ mod tests {
         )
         .is_err());
         assert_eq!(composition, original);
+    }
+
+    fn motion_manifests() -> Vec<crate::editing_studio::TemplateManifest> {
+        crate::editing_studio::bundled_manifests()
+            .unwrap()
+            .into_iter()
+            .filter(|manifest| manifest.category == "motion")
+            .collect()
+    }
+
+    #[test]
+    fn motion_templates_are_bounded_decomposable_and_support_both_ratios() {
+        let manifests = motion_manifests();
+        assert!(
+            !manifests.is_empty(),
+            "Le catalogue motion doit être enregistré dans BUILTIN_MANIFESTS."
+        );
+        for manifest in &manifests {
+            assert_eq!(manifest.duration_seconds_range, [5, 30]);
+            assert_eq!(manifest.supported_aspect_ratios, ["16:9", "9:16"]);
+            assert!(
+                manifest.timeline_recipe.tracks.len() <= 5,
+                "{} dépasse les 5 pistes sémantiques.",
+                manifest.id
+            );
+            assert!(
+                manifest
+                    .timeline_recipe
+                    .tracks
+                    .first()
+                    .is_some_and(|track| track.name == "V_Fond"),
+                "{} doit ouvrir sa recette sur la piste V_Fond.",
+                manifest.id
+            );
+        }
+    }
+
+    #[test]
+    fn motion_templates_apply_in_both_ratios_with_supported_procedural_patterns() {
+        for manifest in motion_manifests() {
+            for ratio in [
+                CompositionAspectRatio::Landscape16x9,
+                CompositionAspectRatio::Portrait9x16,
+            ] {
+                let mut composition =
+                    Composition::blank_with_aspect_ratio("motion-test-project", "Motion", ratio);
+                let instance = apply_template(&mut composition, &manifest.id, 0, &Map::new(), None)
+                    .unwrap_or_else(|error| panic!("{} ({ratio:?}) : {error}", manifest.id));
+                composition.validate().unwrap();
+                assert_eq!(instance.member_clip_ids.len(), instance.role_clip_ids.values().map(Vec::len).sum::<usize>());
+                assert_eq!(instance.is_collapsed, true);
+                let patterned = composition
+                    .text_clips
+                    .iter()
+                    .filter_map(|clip| clip.box_style.as_ref()?.procedural_pattern.clone())
+                    .collect::<Vec<_>>();
+                assert!(
+                    !patterned.is_empty(),
+                    "{} ne pose aucun motif procédural.",
+                    manifest.id
+                );
+                for pattern in patterned {
+                    assert!(
+                        crate::editing_studio::is_supported_procedural_motion_pattern(&pattern),
+                        "{} pose un motif inconnu.",
+                        manifest.id
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn motion_template_update_preserves_collapsed_state_and_hidden_backdrop() {
+        let manifest = motion_manifests().remove(0);
+        let mut composition = Composition::blank_with_aspect_ratio(
+            "motion-test-project",
+            "Motion",
+            CompositionAspectRatio::Landscape16x9,
+        );
+        let instance = apply_template(&mut composition, &manifest.id, 0, &Map::new(), None).unwrap();
+        let backdrop_track_id = instance.track_ids["V_Fond"].clone();
+        composition
+            .tracks
+            .iter_mut()
+            .find(|track| track.track_id == backdrop_track_id)
+            .unwrap()
+            .visible = false;
+        let mut updated = instance.clone();
+        updated.is_collapsed = false;
+        composition.template_instances = vec![updated.clone()];
+
+        let parameters = json!({ "durationSeconds": 8 }).as_object().unwrap().clone();
+        let reapplied = apply_template(
+            &mut composition,
+            &manifest.id,
+            0,
+            &parameters,
+            Some(&instance.instance_id),
+        )
+        .unwrap();
+
+        assert!(!reapplied.is_collapsed);
+        assert_eq!(
+            composition
+                .tracks
+                .iter()
+                .find(|track| track.track_id == backdrop_track_id)
+                .map(|track| track.visible),
+            Some(false),
+            "Le repli Overlay doit survivre à une mise à jour paramétrique."
+        );
+        assert_eq!(reapplied.duration_us, 8_000_000);
+        composition.validate().unwrap();
+    }
+
+    #[test]
+    fn apply_template_component_poses_one_brick_without_its_backdrop() {
+        let manifest = motion_manifests().remove(0);
+        let brick = manifest
+            .timeline_recipe
+            .tracks
+            .iter()
+            .find(|track| track.name != "V_Fond")
+            .unwrap()
+            .name
+            .clone();
+        let mut composition = Composition::blank_with_aspect_ratio(
+            "motion-test-project",
+            "Motion",
+            CompositionAspectRatio::Landscape16x9,
+        );
+        let before_tracks = composition.tracks.len();
+
+        let clip_ids = apply_template_component(
+            &mut composition,
+            &manifest.id,
+            &brick,
+            None,
+            1_500_000,
+            &Map::new(),
+        )
+        .unwrap();
+
+        assert!(!clip_ids.is_empty());
+        composition.validate().unwrap();
+        assert!(composition.template_instances.is_empty());
+        assert_eq!(composition.tracks.len(), before_tracks + 1);
+        assert!(
+            composition
+                .tracks
+                .iter()
+                .any(|track| track.name == format!("brique/{}/{}", manifest.id, brick))
+        );
+        assert!(
+            composition
+                .text_clips
+                .iter()
+                .all(|clip| clip.start_us >= 1_500_000)
+        );
+        assert_eq!(
+            composition
+                .text_clips
+                .iter()
+                .map(|clip| clip.start_us)
+                .min()
+                .unwrap(),
+            1_500_000,
+            "La brique doit démarrer exactement à l'instant demandé."
+        );
+        if clip_ids.len() >= 2 {
+            assert_eq!(composition.linked_clip_groups.len(), 1);
+        }
+
+        let reused = apply_template_component(
+            &mut composition,
+            &manifest.id,
+            &brick,
+            None,
+            6_000_000,
+            &Map::new(),
+        )
+        .unwrap();
+        assert_eq!(reused.len(), clip_ids.len());
+        assert_eq!(composition.tracks.len(), before_tracks + 1);
+        composition.validate().unwrap();
+    }
+
+    #[test]
+    fn apply_template_component_rejects_unknown_bricks_and_locked_targets() {
+        let manifest = motion_manifests().remove(0);
+        let mut composition = Composition::blank_with_aspect_ratio(
+            "motion-test-project",
+            "Motion",
+            CompositionAspectRatio::Landscape16x9,
+        );
+        let original = composition.clone();
+        assert!(
+            apply_template_component(
+                &mut composition,
+                &manifest.id,
+                "V_Inexistante",
+                None,
+                0,
+                &Map::new(),
+            )
+            .is_err()
+        );
+        assert_eq!(composition, original);
+
+        composition.tracks[0].locked = true;
+        let locked_id = composition.tracks[0].track_id.clone();
+        assert!(
+            apply_template_component(
+                &mut composition,
+                &manifest.id,
+                &manifest.timeline_recipe.tracks[1].name,
+                Some(&locked_id),
+                0,
+                &Map::new(),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn integer_parameters_can_fill_a_text_template() {
+        let mut composition = Composition::blank_with_aspect_ratio(
+            "template-test-project",
+            "Template test",
+            CompositionAspectRatio::Portrait9x16,
+        );
+        let instance = apply_template(
+            &mut composition,
+            "title-card-basic",
+            0,
+            &Map::new(),
+            None,
+        )
+        .unwrap();
+        let manifest = crate::editing_studio::find_manifest("title-card-basic").unwrap();
+        let recipe = manifest
+            .timeline_recipe
+            .clips
+            .iter()
+            .find(|clip| clip.role == "title_text")
+            .unwrap();
+        let mut parameters = Map::new();
+        parameters.insert("durationSeconds".into(), json!(9));
+        let resolved = crate::editing_studio::resolve_parameters(&manifest, &parameters).unwrap();
+        let clip = build_recipe_clip(
+            &composition,
+            &manifest,
+            recipe,
+            &resolved,
+            "integer-token".into(),
+            &instance.track_ids["V_Titre"],
+            0,
+            3_000_000,
+            1.0,
+            "9:16",
+        );
+        assert!(clip.is_ok());
+
+        let mut manifest_with_number = manifest.clone();
+        manifest_with_number
+            .timeline_recipe
+            .clips
+            .iter_mut()
+            .find(|clip| clip.role == "title_text")
+            .unwrap()
+            .text_template = "T{{durationSeconds}}".into();
+        let recipe = manifest_with_number
+            .timeline_recipe
+            .clips
+            .iter()
+            .find(|clip| clip.role == "title_text")
+            .unwrap();
+        let generated = build_recipe_clip(
+            &composition,
+            &manifest_with_number,
+            recipe,
+            &resolved,
+            "integer-token".into(),
+            &instance.track_ids["V_Titre"],
+            0,
+            3_000_000,
+            1.0,
+            "9:16",
+        )
+        .unwrap();
+        match generated {
+            GeneratedTemplateClip::Text { clip, .. } => assert_eq!(clip.text, "T9"),
+            _ => panic!("Le rôle titre doit rester un calque texte."),
+        }
+    }
+
+    #[test]
+    fn unknown_procedural_motion_patterns_are_rejected() {
+        let mut composition = Composition::blank_with_aspect_ratio(
+            "motion-test-project",
+            "Motion",
+            CompositionAspectRatio::Landscape16x9,
+        );
+        composition.text_clips.push(TextClip {
+            clip_id: "bad-pattern".into(),
+            track_id: composition.tracks[0].track_id.clone(),
+            start_us: 0,
+            duration_us: 1_000_000,
+            text: "X".into(),
+            font_size_px: 40.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+            box_style: Some(TextClipBoxStyle {
+                procedural_pattern: Some("not_a_real_pattern".into()),
+                ..TextClipBoxStyle::default()
+            }),
+        });
+        assert!(composition.validate().is_err());
+    }
+
+    #[test]
+    fn prune_empty_template_tracks_keeps_referenced_and_occupied_tracks() {
+        let manifest = motion_manifests().remove(0);
+        let mut composition = Composition::blank_with_aspect_ratio(
+            "motion-test-project",
+            "Motion",
+            CompositionAspectRatio::Landscape16x9,
+        );
+        let before_tracks = composition.tracks.len();
+        let clip_ids = apply_template_component(
+            &mut composition,
+            &manifest.id,
+            &manifest.timeline_recipe.tracks[1].name,
+            None,
+            0,
+            &Map::new(),
+        )
+        .unwrap();
+        assert_eq!(composition.tracks.len(), before_tracks + 1);
+
+        composition.text_clips.clear();
+        composition.keyframes.clear();
+        for group in &mut composition.linked_clip_groups {
+            group.clear();
+        }
+        composition.linked_clip_groups.clear();
+        let _ = clip_ids;
+        composition.prune_empty_template_tracks();
+        assert_eq!(composition.tracks.len(), before_tracks);
+        assert!(!composition.tracks.is_empty());
     }
 }

@@ -24,7 +24,7 @@ import { terminateProcessTree } from "./local-process.mjs";
 import { resolveDesktopDataRoot } from "./hyperframes-native-runner.mjs";
 import { renderOutputDimensions, validateRenderSourceDimensions, validateRenderedDimensions } from "./render-dimensions.mjs";
 import { validateRenderedDuration } from "./render-duration.mjs";
-import { makeSceneHtml as makeHyperFramesSceneHtml } from "./studio-hyperframes-scene.mjs";
+import { makeSceneHtml as makeHyperFramesSceneHtml, MOTION_PATTERNS } from "./studio-hyperframes-scene.mjs";
 import { buildAudioMixPlan } from "./studio-hyperframes-audio.mjs";
 import { summarizeAppliedVideoVariations } from "./studio-video-variations.mjs";
 
@@ -780,8 +780,9 @@ async function prepare(args, desktop) {
         || (cornerRadiusPx !== null && (!Number.isFinite(cornerRadiusPx) || cornerRadiusPx < 0 || cornerRadiusPx > 512))
         || (boxStyle.background_color_hex && !/^#[0-9a-f]{6}$/iu.test(String(boxStyle.background_color_hex)))
         || (boxStyle.border_color_hex && !/^#[0-9a-f]{6}$/iu.test(String(boxStyle.border_color_hex)))
-        || (boxStyle.procedural_flag_pattern && !["ghana", "senegal", "nigeria"].includes(String(boxStyle.procedural_flag_pattern)))) {
-        fail("Le style de cadre ou le motif de drapeau du clip texte est invalide.");
+        || (boxStyle.procedural_flag_pattern && !["ghana", "senegal", "nigeria"].includes(String(boxStyle.procedural_flag_pattern)))
+        || (boxStyle.procedural_pattern && !MOTION_PATTERNS.includes(String(boxStyle.procedural_pattern)))) {
+        fail("Le style de cadre, le motif de drapeau ou le motif motion du clip texte est invalide.");
       }
     }
     if (clipAnimations.some((animation) => ["word_reveal", "word_emphasis", "group_reveal"].includes(animation.recipe))
@@ -814,6 +815,7 @@ async function prepare(args, desktop) {
           paddingXPx: boxStyle.padding_x_px,
           paddingYPx: boxStyle.padding_y_px,
           proceduralFlagPattern: boxStyle.procedural_flag_pattern,
+          proceduralPattern: boxStyle.procedural_pattern,
         } : null,
         treatment: treatments.get(clipId) || null,
         decorations: decorationsByClip.get(clipId) || [],

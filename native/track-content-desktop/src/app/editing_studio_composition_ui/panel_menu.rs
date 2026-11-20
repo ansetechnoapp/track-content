@@ -10,6 +10,7 @@ enum PanelChoice {
     Media,
     Sequences,
     Skills,
+    Template,
     Inspector,
     Library,
 }
@@ -26,6 +27,8 @@ pub(super) fn timeline_panel_menu_button(
         && editor_ui.timeline_composition_panel == EditingStudioCompositionPanel::Sequences;
     let skills_selected = editor_ui.timeline_workspace_panel_open
         && editor_ui.timeline_composition_panel == EditingStudioCompositionPanel::Skills;
+    let template_selected = editor_ui.timeline_workspace_panel_open
+        && editor_ui.timeline_composition_panel == EditingStudioCompositionPanel::Template;
     let inspector_selected = editor_ui.timeline_inspector_panel_open;
     let library_selected = editor_ui.library_drawer_open;
 
@@ -103,6 +106,14 @@ pub(super) fn timeline_panel_menu_button(
                 menu.close();
             }
             if menu
+                .selectable_label(template_selected, egui::RichText::new("Templates").color(TEXT))
+                .on_hover_text("Afficher ou masquer les gabarits motion design et leurs briques")
+                .clicked()
+            {
+                action = Some(PanelChoice::Template);
+                menu.close();
+            }
+            if menu
                 .selectable_label(
                     inspector_selected,
                     egui::RichText::new("Inspecteur").color(TEXT),
@@ -139,6 +150,9 @@ pub(super) fn timeline_panel_menu_button(
         }
         Some(PanelChoice::Skills) => {
             toggle_workspace_panel(editor_ui, EditingStudioCompositionPanel::Skills)
+        }
+        Some(PanelChoice::Template) => {
+            toggle_workspace_panel(editor_ui, EditingStudioCompositionPanel::Template)
         }
         Some(PanelChoice::Inspector) => toggle_inspector_panel(editor_ui),
         Some(PanelChoice::Library) => {

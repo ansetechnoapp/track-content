@@ -20,6 +20,301 @@ function seconds(microseconds) {
   return Number((microseconds / 1_000_000).toFixed(6));
 }
 
+const motionPatterns = new Set([
+  "paper_grain_backdrop", "angled_neon_badge", "terminal_window", "typewriter_code",
+  "odometer_counter", "bezier_agent_tree", "node_step_card", "tilt_3d_card",
+  "sphere_card_mosaic", "neural_network_mesh", "ember_campfire_glow",
+  "singularity_rays_curve", "chronology_axis_bar",
+]);
+
+export const MOTION_PATTERNS = [...motionPatterns];
+
+
+function isMotionPattern(pattern) {
+  return typeof pattern === "string" && motionPatterns.has(pattern);
+}
+
+function boxColorOr(value, fallback) {
+  return typeof value === "string" && value.trim() ? color(value, "La couleur du cadre du motif") : fallback;
+}
+
+// Ces deux fonctions sont injectées telles quelles dans le runtime de la scène : elles doivent rester autonomes.
+export function motionPrimitiveMarkup(spec, progress, intro) {
+  const clamp = (value) => Math.min(1, Math.max(0, Number(value) || 0));
+  const round = (value) => Number(value).toFixed(2);
+  const accent = spec.accent || "#ffffff";
+  const surface = spec.surface || "#0a0c10";
+  const border = spec.border || accent;
+  const width = Math.max(0.5, Number(spec.strokeWidth) || 1.5);
+  const line = (x1, y1, x2, y2, alpha) => "<line x1=\"" + round(x1) + "\" y1=\"" + round(y1)
+    + "\" x2=\"" + round(x2) + "\" y2=\"" + round(y2) + "\" stroke=\"" + border + "\" stroke-width=\""
+    + round(width) + "\" stroke-opacity=\"" + round(clamp(alpha ?? 1)) + "\" vector-effect=\"non-scaling-stroke\"/>";
+  const dot = (cx, cy, r, fill, alpha) => "<circle cx=\"" + round(cx) + "\" cy=\"" + round(cy)
+    + "\" r=\"" + round(r) + "\" fill=\"" + (fill || accent) + "\" fill-opacity=\"" + round(clamp(alpha ?? 1)) + "\"/>";
+  const box = (x, y, w, h, fill, alpha, rx) => "<rect x=\"" + round(x) + "\" y=\"" + round(y)
+    + "\" width=\"" + round(w) + "\" height=\"" + round(h) + "\" rx=\"" + round(rx || 0)
+    + "\" fill=\"" + (fill || accent) + "\" fill-opacity=\"" + round(clamp(alpha ?? 1)) + "\"/>";
+  const poly = (points, fill, fillAlpha, strokeColor, strokeAlpha) => "<polygon points=\""
+    + points.map(([x, y]) => round(x) + "," + round(y)).join(" ") + "\" fill=\"" + (fill || "none")
+    + "\" fill-opacity=\"" + round(clamp(fillAlpha ?? 1)) + "\"" + (strokeColor
+      ? " stroke=\"" + strokeColor + "\" stroke-width=\"" + round(width) + "\" stroke-opacity=\""
+        + round(clamp(strokeAlpha ?? 1)) + "\" vector-effect=\"non-scaling-stroke\"" : "") + "/>";
+  const path = (d, strokeColor, alpha) => "<path d=\"" + d + "\" fill=\"none\" stroke=\"" + strokeColor
+    + "\" stroke-width=\"" + round(width) + "\" stroke-opacity=\"" + round(clamp(alpha ?? 1))
+    + "\" vector-effect=\"non-scaling-stroke\"/>";
+  const noise = (index, salt) => {
+    const angle = (index % 4096) * 12.9898 + (salt % 4096) * 78.233;
+    const value = Math.sin(angle) * 43758.5453;
+    return value - Math.floor(value);
+  };
+  const easeOut = (value) => { const inv = 1 - clamp(value); return 1 - inv * inv * inv; };
+  const tilt = (-2.2 * Math.PI) / 180;
+  const rotate = (x, y, angle) => {
+    const dx = x - 50, dy = y - 50, cos = Math.cos(angle), sin = Math.sin(angle);
+    return [50 + dx * cos - dy * sin, 50 + dx * sin + dy * cos];
+  };
+  const p = clamp(progress), i = clamp(intro);
+  switch (spec.pattern) {
+    case "paper_grain_backdrop": {
+      let out = box(0, 0, 100, 100, surface, 1);
+      for (let row = 0; row < 14; row += 1) {
+        for (let column = 0; column < 14; column += 1) {
+          const index = row * 14 + column;
+          const speckle = noise(index, 7), gate = noise(index, 13);
+          if (gate < 0.62) continue;
+          out += box((column + speckle) / 14 * 100, (row + gate) / 14 * 100, 0.7, 0.7, "#ffffff", 0.05 + speckle * 0.07);
+        }
+      }
+      for (let ring = 0; ring < 4; ring += 1) {
+        out += "<circle cx=\"50\" cy=\"50\" r=\"" + round((65 - ring * 12) * Math.max(0.2, i))
+          + "\" fill=\"none\" stroke=\"" + accent + "\" stroke-width=\"" + round(width)
+          + "\" stroke-opacity=\"0.05\" vector-effect=\"non-scaling-stroke\"/>";
+      }
+      return out;
+    }
+    case "angled_neon_badge": {
+      const corners = (inset) => [[inset, inset], [100 - inset, inset], [100 - inset, 100 - inset], [inset, 100 - inset]]
+        .map(([x, y]) => rotate(x, y, tilt));
+      let out = poly(corners(0), surface, 0.94, border, 1);
+      for (let glow = 1; glow <= 2; glow += 1) out += poly(corners(glow * 2), "none", 0, border, 0.45 / glow);
+      const tail = rotate(84, 78, tilt), start = rotate(0, 50, tilt);
+      return out + line(start[0], start[1], tail[0], tail[1], 0.7 * i);
+    }
+    case "terminal_window": {
+      const header = 9;
+      let out = box(0, 0, 100, 100, surface, 1, 1.5) + box(0, 0, 100, header, accent, 0.12);
+      for (let dotIndex = 0; dotIndex < 3; dotIndex += 1) {
+        out += dot(header * (0.75 + dotIndex * 0.85), header / 2, header * 0.16, accent, 0.45 + dotIndex * 0.2);
+      }
+      out += "<rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" rx=\"1.5\" fill=\"none\" stroke=\"" + border
+        + "\" stroke-width=\"" + round(width * 1.2) + "\" vector-effect=\"non-scaling-stroke\"/>";
+      return out + line(1, i * 100, 99, i * 100, 0.18);
+    }
+    case "typewriter_code": {
+      const gutter = 2;
+      let out = line(gutter, 0, gutter, 100, 0.35);
+      for (let tick = 1; tick < 6; tick += 1) out += line(gutter - 1.5, tick * 100 / 6, gutter + 1.5, tick * 100 / 6, 0.25);
+      return out + line(0, 99, i * 100, 99, 0.55);
+    }
+    case "odometer_counter": {
+      const digits = (String(spec.text || "").match(/[0-9]/g) || []).length || 1;
+      const cell = 100 / digits;
+      let out = "";
+      for (let index = 0; index <= digits; index += 1) {
+        const rolling = clamp(i * digits - index);
+        const half = 50 - 50 * rolling;
+        out += line(index * cell, 50 - half, index * cell, 50 + half, 0.28 + 0.25 * rolling);
+      }
+      return out + line(0, 100, i * 100, 100, 1);
+    }
+    case "bezier_agent_tree": {
+      const master = [50, 8];
+      let out = "";
+      for (let leaf = 0; leaf < 6; leaf += 1) {
+        const share = (leaf + 0.5) / 6;
+        const target = [share * 100, 100];
+        const control = [master, [master[0], master[1] + 45], [target[0], target[1] - 45], target];
+        const local = clamp(i * 1.35 - share * 0.3);
+        if (local <= 0) continue;
+        const cubic = (t) => {
+          const mt = 1 - t;
+          const lerp = (a, b) => [a[0] * mt + b[0] * t, a[1] * mt + b[1] * t];
+          return lerp(lerp(lerp(control[0], control[1]), lerp(control[1], control[2])),
+            lerp(lerp(control[1], control[2]), lerp(control[2], control[3])));
+        };
+        let d = "M " + round(control[0][0]) + " " + round(control[0][1]);
+        for (let step = 1; step <= 18; step += 1) {
+          const point = cubic((step / 18) * local);
+          d += " L " + round(point[0]) + " " + round(point[1]);
+        }
+        out += path(d, accent, 0.75) + dot(target[0], target[1], 3.5, accent, 0.9 * local);
+      }
+      return out + dot(50, 8, 5, accent, 1)
+        + "<circle cx=\"50\" cy=\"8\" r=\"" + round(5 + 4 * i) + "\" fill=\"none\" stroke=\"" + accent
+        + "\" stroke-width=\"" + round(width) + "\" stroke-opacity=\"" + round(0.4 * (1 - i))
+        + "\" vector-effect=\"non-scaling-stroke\"/>";
+    }
+    case "node_step_card": {
+      return box(0, 0, 100, 100, surface, 0.85)
+        + "<rect x=\"0\" y=\"0\" width=\"100\" height=\"16\" fill=\"none\" stroke=\"" + accent
+        + "\" stroke-width=\"" + round(width) + "\" stroke-opacity=\"0.8\" vector-effect=\"non-scaling-stroke\"/>"
+        + box(-16, 42, 12, 12, accent, i)
+        + "<rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"none\" stroke=\"" + accent
+        + "\" stroke-width=\"" + round(width) + "\" stroke-opacity=\"0.7\" vector-effect=\"non-scaling-stroke\"/>";
+    }
+    case "tilt_3d_card": {
+      const sway = Math.sin(p * Math.PI * 2) * 0.06;
+      const corners = [[6 + sway * 100, 0], [100, 10 * (1 - sway)], [94 - sway * 100, 100], [0, 90 * (1 - sway)]];
+      let out = poly(corners.map(([x, y]) => {
+        const [rx, ry] = rotate(x, y, sway * 0.4);
+        return [rx + 2, ry + 3];
+      }), "#000000", 0.45 * i, null, 1) + poly(corners, accent, 0.08, accent, 0.85);
+      for (let row = 1; row < 3; row += 1) {
+        const t = row / 3;
+        out += line(corners[0][0] + (corners[3][0] - corners[0][0]) * t, corners[0][1] + (corners[3][1] - corners[0][1]) * t,
+          corners[1][0] + (corners[2][0] - corners[1][0]) * t, corners[1][1] + (corners[2][1] - corners[1][1]) * t, 0.22);
+      }
+      return out;
+    }
+    case "sphere_card_mosaic": {
+      const spin = p * Math.PI * 2 * 0.6;
+      let out = "<circle cx=\"50\" cy=\"50\" r=\"46\" fill=\"none\" stroke=\"" + accent
+        + "\" stroke-width=\"" + round(width) + "\" stroke-opacity=\"0.25\" vector-effect=\"non-scaling-stroke\"/>";
+      for (let latIndex = 0; latIndex < 5; latIndex += 1) {
+        const lat = ((-60 + latIndex * 30) * Math.PI) / 180;
+        for (let lonIndex = 0; lonIndex < 12; lonIndex += 1) {
+          const lon = (lonIndex * 30 * Math.PI) / 180 + spin;
+          const depth = Math.cos(lat) * Math.cos(lon);
+          if (depth <= 0.05) continue;
+          const x = 50 + Math.cos(lat) * Math.sin(lon) * 46;
+          const y = 50 - Math.sin(lat) * 46;
+          const size = 46 * 0.13 * (0.55 + 0.45 * depth);
+          out += box(x - size * 0.75, y - size * 0.5, size * 1.5, size, accent, 0.15 + 0.55 * depth, 1);
+        }
+      }
+      return out;
+    }
+    case "neural_network_mesh": {
+      const layers = [3, 5, 5, 2];
+      const positions = layers.map((count, layerIndex) => Array.from({ length: count },
+        (_unused, node) => [((layerIndex + 0.5) / layers.length) * 100, ((node + 0.5) / count) * 100]));
+      let out = "";
+      for (let layerIndex = 0; layerIndex < positions.length - 1; layerIndex += 1) {
+        const live = clamp(i * 1.4 - layerIndex * 0.2);
+        positions[layerIndex].forEach((from, fromIndex) => {
+          positions[layerIndex + 1].forEach((to, toIndex) => {
+            const seed = noise(layerIndex * 31 + fromIndex * 7 + toIndex, 3);
+            if (seed > live) return;
+            out += line(from[0], from[1], to[0], to[1], (0.18 + 0.5 * Math.abs(Math.sin(p * 4 + seed * 6.28))) * live);
+          });
+        });
+      }
+      for (const layer of positions) for (const node of layer) out += dot(node[0], node[1], 1.6, accent, 1);
+      return out;
+    }
+    case "ember_campfire_glow": {
+      const base = [50, 88];
+      let out = "";
+      for (let ring = 0; ring < 6; ring += 1) {
+        out += dot(base[0], base[1], (10 + ring * 11) * (0.6 + 0.4 * i), ring % 2 ? "#ffd166" : accent, 0.1);
+      }
+      for (let log = 0; log < 2; log += 1) {
+        const tiltAngle = log === 0 ? 0.35 : -0.35;
+        const half = 18;
+        out += "<line x1=\"" + round(base[0] - Math.cos(tiltAngle) * half) + "\" y1=\""
+          + round(base[1] - Math.sin(tiltAngle) * half) + "\" x2=\"" + round(base[0] + Math.cos(tiltAngle) * half)
+          + "\" y2=\"" + round(base[1] + Math.sin(tiltAngle) * half) + "\" stroke=\"" + surface
+          + "\" stroke-width=\"" + round(width * 3.4) + "\" stroke-opacity=\"0.9\" vector-effect=\"non-scaling-stroke\"/>";
+      }
+      for (let ember = 0; ember < 22; ember += 1) {
+        const phase = noise(ember, 21), drift = noise(ember, 29) - 0.5;
+        const travel = (((p * (0.35 + phase * 0.55) + phase) % 1) + 1) % 1;
+        out += dot(base[0] + drift * 35 + Math.sin(travel * 22) * 2, base[1] - travel * 95,
+          0.4 + (1 - travel) * 0.9, travel > 0.5 ? accent : "#ffd166", (1 - travel) * i * 0.9);
+      }
+      return out;
+    }
+    case "singularity_rays_curve": {
+      let out = "";
+      for (let ring = 0; ring < 4; ring += 1) out += dot(50, 50, (6 + ring * 5) * i, accent, 0.12);
+      for (let ray = 0; ray < 28; ray += 1) {
+        const angle = (ray / 28) * Math.PI * 2;
+        const wobble = 0.55 + 0.45 * Math.abs(Math.sin(p * 3 + ray));
+        const outer = (35 + 65 * wobble) * i;
+        out += "<line x1=\"" + round(50 + Math.cos(angle) * 12) + "\" y1=\"" + round(50 + Math.sin(angle) * 12)
+          + "\" x2=\"" + round(50 + Math.cos(angle) * outer) + "\" y2=\"" + round(50 + Math.sin(angle) * outer)
+          + "\" stroke=\"" + accent + "\" stroke-width=\"" + round(width * 0.8) + "\" stroke-opacity=\""
+          + round(0.35 + 0.4 * wobble) + "\" vector-effect=\"non-scaling-stroke\"/>";
+      }
+      let d = "";
+      let previous = null;
+      for (let step = 0; step <= 40; step += 1) {
+        const t = step / 40;
+        const growth = (Math.exp(7 * t) - 1) / (Math.exp(7) - 1);
+        const point = [t * 100, 100 - growth * 100 * i];
+        if (previous && t <= p) d += (d ? " L " : "M ") + round(previous[0]) + " " + round(previous[1])
+          + " L " + round(point[0]) + " " + round(point[1]);
+        previous = point;
+      }
+      return out + (d ? path(d, accent, 1) : "");
+    }
+    case "chronology_axis_bar": {
+      const head = i * 100;
+      let out = line(0, 50, head, 50, 1);
+      for (let tick = 0; tick < 11; tick += 1) {
+        const x = tick * 10;
+        if (x > head) continue;
+        const tall = tick % 5 === 0;
+        out += line(x, 50 - (tall ? 45 : 22), x, 50 + (tall ? 45 : 22), tall ? 0.95 : 0.5);
+        if (tall) out += dot(x, 50, 2.2, accent, 0.9);
+      }
+      return out + poly([[head, 5], [head + 5, 50], [head, 95]], accent, 1, null, 1);
+    }
+    default:
+      return "";
+  }
+}
+
+export function motionAnimatedText(pattern, text, introProgress) {
+  if (pattern === "typewriter_code") {
+    const graphemes = Array.from(String(text || ""));
+    if (!graphemes.length) return null;
+    const shown = Math.round(graphemes.length * Math.min(1, Math.max(0, introProgress)));
+    return graphemes.slice(0, shown).join("") + (shown < graphemes.length ? "_" : "");
+  }
+  if (pattern !== "odometer_counter") return null;
+  const chars = Array.from(String(text || ""));
+  const isDigit = (ch) => ch >= "0" && ch <= "9";
+  if (!chars.length || !isDigit(chars[0]) || !isDigit(chars[chars.length - 1])) return null;
+  const tokens = [];
+  let digits = "";
+  for (const ch of chars) {
+    if (isDigit(ch)) {
+      tokens.push(null);
+      digits += ch;
+    } else if (digits) {
+      tokens.push(ch);
+    }
+  }
+  if (digits.length < 2) return null;
+  const target = Number(digits);
+  if (!Number.isSafeInteger(target)) return null;
+  const inv = 1 - Math.min(1, Math.max(0, introProgress));
+  const rendered = String(Math.round(target * (1 - inv * inv * inv)));
+  const offset = digits.length - rendered.length;
+  let next = 0;
+  let out = "";
+  for (const token of tokens) {
+    if (token === null) {
+      out += next < offset ? "0" : (rendered[next - offset] ?? "0");
+      next += 1;
+    } else {
+      out += token;
+    }
+  }
+  return out;
+}
+
 function quizVideoTiming(durationSeconds, fps) {
   const rate = Math.max(1, Number(fps) || 30);
   const exactFrames = Math.max(0, durationSeconds) * rate;
@@ -172,14 +467,16 @@ function textStyle(layer, zIndex) {
     "z-index:" + zIndex,
   ];
   if (boxStyle) {
+    const motionPattern = isMotionPattern(boxStyle.proceduralPattern) ? boxStyle.proceduralPattern : null;
     if (boxStyle.widthPercent !== undefined && boxStyle.widthPercent !== null) {
       styles.push("width:" + number(boxStyle.widthPercent, 0.01, 100, "La largeur du cadre texte") + "%");
     }
     if (boxStyle.heightPercent !== undefined && boxStyle.heightPercent !== null) {
       styles.push("height:" + number(boxStyle.heightPercent, 0.01, 100, "La hauteur du cadre texte") + "%");
     }
-    if (boxStyle.backgroundColor) styles.push("background:" + color(boxStyle.backgroundColor, "Le fond du cadre texte"));
-    if (boxStyle.borderColor && Number(boxStyle.borderWidthPx) > 0) {
+    if (motionPattern) styles.push("overflow:visible");
+    if (!motionPattern && boxStyle.backgroundColor) styles.push("background:" + color(boxStyle.backgroundColor, "Le fond du cadre texte"));
+    if (!motionPattern && boxStyle.borderColor && Number(boxStyle.borderWidthPx) > 0) {
       styles.push("border:" + number(boxStyle.borderWidthPx, 0, 64, "La bordure du cadre texte") + "px solid "
         + color(boxStyle.borderColor, "La bordure du cadre texte"));
     }
@@ -379,6 +676,7 @@ export function makeSceneHtml(prepared, assetUrl) {
     let html = "";
     let extraHtml = "";
     let quiz = null;
+    let motion = null;
     if (layer.kind === "quiz") {
       const draft = layer.draft || {};
       const durationSeconds = Number(draft.durationSeconds ?? draft.duration_seconds);
@@ -457,6 +755,7 @@ export function makeSceneHtml(prepared, assetUrl) {
       }).join("");
       const styles = textStyle(layer, zIndex);
       const flagPattern = layer.boxStyle?.proceduralFlagPattern;
+      const motionPattern = isMotionPattern(layer.boxStyle?.proceduralPattern) ? layer.boxStyle.proceduralPattern : null;
       const flagStar = flagPattern && flagPattern !== "nigeria"
         ? "<span aria-hidden=\"true\" style=\"position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:clamp(32px,12vw,108px);line-height:1;color:"
           + (flagPattern === "ghana" ? "#182033" : "#158447") + ";text-shadow:0 4px 4px #0003\">★</span>"
@@ -465,14 +764,32 @@ export function makeSceneHtml(prepared, assetUrl) {
         "<span aria-hidden=\"true\" style=\"position:absolute;right:-.8em;top:-.5em;color:"
           + color(item.color_hex, "La couleur de la flèche") + ";font-size:"
           + number(item.thickness_px * 8, 4, 256, "La taille de la flèche") + "px\">↗</span>").join("");
+      const motionSvg = motionPattern
+        ? "<svg data-motion-svg=\"\" aria-hidden=\"true\" viewBox=\"0 0 100 100\" preserveAspectRatio=\"none\""
+          + " style=\"position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible\"></svg>"
+        : "";
+      motion = motionPattern
+        ? (() => {
+            const accent = color(layer.color, "La couleur du texte");
+            return {
+              pattern: motionPattern,
+              text: String(layer.text ?? ""),
+              accent,
+              surface: boxColorOr(layer.boxStyle?.backgroundColor, "#0a0c10"),
+              border: boxColorOr(layer.boxStyle?.borderColor, accent),
+              strokeWidth: Number(layer.boxStyle?.borderWidthPx) > 0 ? Number(layer.boxStyle.borderWidthPx) : 1.5,
+            };
+          })()
+        : null;
       html = "<div id=\"" + escapeHtml(layer.clipId) + "\" class=\"clip\" data-start=\"" + timing.start
         + "\" data-duration=\"" + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" style=\""
-        + styles.join(";") + "\"><span>" + body + "</span>" + flagStar + arrow + "</div>";
+        + styles.join(";") + "\">" + motionSvg
+        + "<span" + (motionPattern ? " data-motion-text=\"\"" : "") + ">" + body + "</span>" + flagStar + arrow + "</div>";
       base.words = words;
     } else {
-      const motion = motionMarkup(layer, timing, htmlTrack, zIndex, maxDepthLayers);
-      html = motion.html;
-      base.transform = motion.baseTransform;
+      const motionShape = motionMarkup(layer, timing, htmlTrack, zIndex, maxDepthLayers);
+      html = motionShape.html;
+      base.transform = motionShape.baseTransform;
     }
     const frameOffset = Math.max(0, (renderStartUs - layer.startUs) * prepared.fps / 1_000_000);
     timelineLayers.push({
@@ -486,6 +803,7 @@ export function makeSceneHtml(prepared, assetUrl) {
       keys: collectKeys(layer, prepared.fps),
       base,
       quiz,
+      motion,
     });
     return extraHtml + html;
   }).join("");
@@ -505,11 +823,16 @@ export function makeSceneHtml(prepared, assetUrl) {
     + "header.style.opacity=String(intro);header.style.transform='translateY('+((1-intro)*-18)+'px)';question.style.opacity=String(intro);question.style.transform='translateY('+((1-intro)*28)+'px)';clue.style.opacity=String(flagIn);clue.style.transform='translateY('+((1-flagIn)*24)+'px) scale('+(0.96+reveal*.04)+')';outline.style.opacity=reveal>.15?String(reveal):'0';instruction.style.opacity=String(Math.min(1,options*1.4));optionsWrap.style.opacity=String(optionsVisible);timer.style.opacity=String(Math.max(options,1-reveal));timerFill.style.width=((1-timerProgress)*100)+'%';countdown.textContent=reveal>.05?'RÉPONSE':'0'+count;"
     + "root.querySelectorAll('[data-qvh-choice]').forEach((card,index)=>{const delay=index*.1,local=quizClamp((options-delay)/Math.max(.01,1-delay)),correct=index===q.correctIndex,revealed=reveal>.1,wrong=revealed&&!correct;let transform;if(q.variant==='scanner-reveal')transform='translateX('+((1-local)*42)+'px)';else if(q.variant==='score-punch')transform='translateY('+((1-local)*30)+'px) scale('+(0.96+local*.04)+')';else transform='translateY('+((1-local)*26)+'px) scale('+(0.96+local*.04)+')';card.style.opacity=String((wrong?.52:1)*local);card.style.transform=transform;card.style.borderColor=correct&&revealed?'#48d597':wrong?'#ff6f6866':'#f7fbff25';card.style.background=correct&&revealed?'#48d5971c':wrong?'#ff6f680a':'#101d2f';const letter=card.querySelector('.qvh-choice-letter'),check=card.querySelector('.qvh-choice-check');letter.style.background=correct&&revealed?'#48d597':wrong?'#ff6f6888':'#14263a';letter.style.color=correct&&revealed?'#08111f':'#f7fbff';check.textContent=correct&&revealed?'✓':'';});"
     + "wait.style.display=revealShown?'none':'flex';answer.style.display=revealShown?'block':'none';wait.style.opacity=String(bottomVisible*(revealShown?0:1));wait.style.transform='translateY('+((1-bottomVisible)*24)+'px)';answer.style.opacity=String(bottomVisible*(revealShown?Math.max(reveal,explanationIn):0));answer.style.transform='translateY('+((1-bottomVisible)*24)+'px)';explanation.style.transform='scale('+(0.97+answerSpring*.03)+')';cta.style.opacity=String(Math.max(ctaIn,reveal));progress.style.width=(frame/Math.max(1,t.frameCount-1)*100)+'%';grid.style.transform='translate('+((1-intro)*12)+'px,'+((1-intro)*-12)+'px)';}"
+    + "const motionMarkup=(" + motionPrimitiveMarkup.toString() + ");const motionText=(" + motionAnimatedText.toString() + ");"
+    + "function updateMotion(root,x,progress,intro){const svg=root.querySelector('[data-motion-svg]');if(svg)svg.innerHTML=motionMarkup(x,progress,intro);"
+    + "const label=root.querySelector('[data-motion-text]');if(!label)return;if(x.pattern==='angled_neon_badge'){label.style.display='inline-block';label.style.transform='rotate(-2.2deg)';}"
+    + "const animated=motionText(x.pattern,x.text,intro);if(animated!==null)label.textContent=animated;}"
     + "function apply(v){current=Math.max(0,Math.min(c.duration,Number(v)||0));for(const x of c.layers){const n=nodes.get(x.id);if(!n)continue;const frame=Math.max(0,(current-x.start)*x.fps+x.frameOffset);"
     + "const k=x.keys||{},b=x.base,v=x.visualVariations||{},progress=x.clipDurationSeconds>0?Math.min(1,Math.max(0,(x.clipProgressStart+current-x.start)/x.clipDurationSeconds)):0,variationScale=(v.reframe_crop?1.04:1)*(v.slow_zoom?1+.05*progress:1);const px=value(k.position_x,frame,b.x||0),py=value(k.position_y,frame,b.y||0);const sx=value(k.scale_x,frame,b.scaleX||1)*variationScale*(v.flip_horizontal?-1:1),sy=value(k.scale_y,frame,b.scaleY||1)*variationScale;"
     + "const r=value(k.rotation_degrees,frame,b.rotation||0),o=value(k.opacity,frame,b.opacity===undefined?1:b.opacity);"
     + "const anchor=b.transform===undefined?'translate(-50%,-50%)':(b.transform||'');if(k.opacity)n.style.opacity=String(Math.max(0,Math.min(1,o)));"
     + "n.style.transform=(anchor?anchor+' ':'')+'translate('+px+'px,'+py+'px) scale('+sx+','+sy+') rotate('+r+'deg)';if(x.quiz)updateQuiz(n,x.quiz,current-x.start+x.frameOffset/x.fps);"
+    + "if(x.motion)updateMotion(n,x.motion,progress,Math.min(1,Math.max(0,(x.clipProgressStart+current-x.start)/Math.max(x.clipDurationSeconds*.45,.4))));"
     + "for(const w of b.words||[]){const t=document.getElementById(w.id);if(!t)continue;const active=current>=w.start&&current<w.end;"
     + "if(w.reveal)t.style.opacity=current>=w.start?'1':'0';if(w.emphasize)t.style.transform=active?'scale(1.06)':'scale(1)';"
     + "if(active){for(const d of w.decorations){t.style.color=d.color;if(d.kind==='underline'){t.style.textDecoration='underline';t.style.textDecorationColor=d.color;t.style.textDecorationThickness=d.thickness+'px';}}}"

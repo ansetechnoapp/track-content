@@ -26,6 +26,8 @@ use crate::editing_studio::{
     MediaFitMode, TextAlignment, Version, evaluate_property, parse_color,
 };
 
+#[path = "engine/motion_painter.rs"]
+mod motion_painter;
 #[path = "engine/quiz_painter.rs"]
 mod quiz_painter;
 
@@ -2450,7 +2452,17 @@ fn paint_text_clip(
     let animation = preview_animation(composition, &clip.clip_id, clip.start_us, time_us);
     let scale_x = animation.scale_x;
     let scale_y = animation.scale_y;
-    let font_scale = (scale_x * scale_y).sqrt();
+    let box_style = clip.box_style.as_ref();
+    let motion_pattern = box_style.and_then(|style| style.procedural_pattern.as_deref());
+    // Un gabarit motion porte des tailles en pixels de composition : sa police suit
+    // l'échelle du moniteur. Les clips existants gardent l'échelle historique, sinon le
+    // lecteur natif des quiz se met à diverger de tout ce qui a été livré jusqu'ici.
+    let view_scale = if motion_pattern.is_some() {
+        (rect.width() / composition.width.max(1) as f32).max(0.0001)
+    } else {
+        1.0
+    };
+    let font_scale = (scale_x * scale_y).sqrt() * view_scale;
     let x = rect.left()
         + rect.width() * (clip.x_percent.clamp(0.0, 100.0) / 100.0 + animation.position_x);
     let y = rect.top()
@@ -2460,19 +2472,36 @@ fn paint_text_clip(
     let font = egui::FontId::proportional((clip.font_size_px * font_scale).max(1.0));
     let mut animated_painter = painter.clone();
     animated_painter.multiply_opacity(animation.opacity);
-    let galley = painter.layout_no_wrap(clip.text.clone(), font.clone(), color);
-    let box_style = clip.box_style.as_ref();
+    let elapsed_us = time_us.saturating_sub(clip.start_us).max(0);
+    let progress = (elapsed_us as f32 / clip.duration_us.max(1) as f32).clamp(0.0, 1.0);
+    let intro_progress =
+        (elapsed_us as f32 / (clip.duration_us as f32 * 0.45).max(400_000.0)).clamp(0.0, 1.0);
+    let display_text = motion_pattern
+        .and_then(|pattern| motion_painter::animated_text(pattern, &clip.text, intro_progress))
+        .unwrap_or_else(|| clip.text.clone());
+    let galley = painter.layout_no_wrap(display_text, font.clone(), color);
     if let Some(style) = box_style {
         let width = style
             .width_percent
             .map(|percent| rect.width() * percent.clamp(0.0, 100.0) / 100.0 * scale_x)
-            .unwrap_or(galley.size().x + style.padding_x_px.unwrap_or(14.0) * scale_x * 2.0);
+            .unwrap_or(galley.size().x + style.padding_x_px.unwrap_or(14.0) * view_scale * scale_x * 2.0);
         let height = style
             .height_percent
             .map(|percent| rect.height() * percent.clamp(0.0, 100.0) / 100.0 * scale_y)
-            .unwrap_or(galley.size().y + style.padding_y_px.unwrap_or(8.0) * scale_y * 2.0);
+            .unwrap_or(galley.size().y + style.padding_y_px.unwrap_or(8.0) * view_scale * scale_y * 2.0);
         let box_rect = egui::Rect::from_center_size(anchor, egui::vec2(width, height));
-        if let Some(pattern) = style.procedural_flag_pattern.as_deref() {
+        if let Some(pattern) = motion_pattern {
+            motion_painter::paint(
+                &animated_painter,
+                box_rect,
+                pattern,
+                style,
+                color,
+                &clip.text,
+                progress,
+                intro_progress,
+            );
+        } else if let Some(pattern) = style.procedural_flag_pattern.as_deref() {
             paint_procedural_flag(&animated_painter, box_rect, pattern);
         } else if let Some(background) = style
             .background_color_hex
@@ -2487,7 +2516,11 @@ fn paint_text_clip(
                 background,
             );
         }
-        if let Some(border) = style.border_color_hex.as_deref().and_then(color_from_hex) {
+        let border = motion_pattern
+            .is_none()
+            .then(|| style.border_color_hex.as_deref().and_then(color_from_hex))
+            .flatten();
+        if let Some(border) = border {
             animated_painter.rect_stroke(
                 box_rect,
                 egui::CornerRadius::same(
@@ -2503,8 +2536,11 @@ fn paint_text_clip(
         TextAlignment::Center => egui::vec2(-galley.size().x * 0.5, -galley.size().y * 0.5),
         TextAlignment::Right => egui::vec2(-galley.size().x, -galley.size().y * 0.5),
     };
+    let tilt_degrees = motion_pattern
+        .and_then(motion_painter::text_angle_degrees)
+        .unwrap_or(0.0);
     let text_shape = egui::epaint::TextShape::new(anchor + offset, galley, color)
-        .with_angle(animation.rotation_degrees.to_radians());
+        .with_angle((animation.rotation_degrees + tilt_degrees).to_radians());
     animated_painter.add(text_shape);
 }
 

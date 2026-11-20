@@ -1,5 +1,35 @@
 # Référence UI/UX — Track Content Desktop
 
+## Refonte Parité CapCut — Visuel, Structure, Espacements, Icônes et Affichage Contextuel — 19 novembre 2026
+
+L'utilisateur a confronté la présentation vidéo de l'application **CapCut Desktop** (`C:\Users\kevin\Downloads\Enregistrement 2026-11-19 212809.mp4`, 2 min 56 s) à son logiciel Track Content via 4 captures annotées (`media_...dc7e5917.png` et `media_...9474a10c.png`). Les défauts critiques d'interface relevés ont été résolus selon les 6 piliers suivants :
+
+1. **Structure & Architecture (Agencement à 4 quadrants professionnels) :**
+   - Haut Gauche (440 px) : Bac Ressources & Séquences avec onglets unifiés, barre de recherche et cartes séquentielles denses.
+   - Haut Centre (1020 px) : Moniteur 16:9 dans son letterbox sombre avec barre de transport intégrée (timecode monospace, commandes rondes, vumètre stéréo -12 dB).
+   - Haut Droite (460 px) : Inspecteur contextuel à double état (Fiche Détails du projet si rien n'est sélectionné, Propriétés du clip en sélection).
+   - Bas (532 px) : Timeline multipiste avec toolbar d'outils dédiée (38 px) et règle temporelle immédiate sans bandeau parasite.
+
+2. **Suppression du bandeau parasite « Zone In/Out » (`work_area.rs`) :**
+   - La ligne textuelle passante `Zone In/Out • 0 • x Marque une plage pour afficher ses actions rapides.` (encadrée en jaune dans la capture utilisateur) a été retirée du rendu passif.
+   - Si `workspace.composition.work_area.is_none()`, `work_area::draw_hud` retourne immédiatement sans allouer d'espace. La barre contextuelle violette n'apparaît que lorsqu'une plage In ou Out est explicitement posée (`I` ou `O`).
+
+3. **Inspecteur « Détails du projet » quand rien n'est sélectionné (« Ne rien laisser vide ») :**
+   - Remplacement des 3 lignes de texte brut par une fiche technique complète en grille 2 colonnes dans `editing_studio_composition_ui.rs` :
+     - **SPÉCIFICATIONS DU MONTAGE** : Format & Ratio (16:9/9:16), Résolution (1920 × 1080), Cadence (60 i/s), Espace colorimétrique (Rec. 709 SDR).
+     - **RESSOURCES & STRUCTURE** : Médias utilisés et éléments totaux, nombre de pistes actives, moteur de sortie HyperFrames (Pixi / WebGL2).
+     - **Astuce contextuelle** : invite discrète à sélectionner un clip pour afficher ses réglages.
+
+4. **Harmonisation des icônes de zoom (`editing_studio_rush_ui.rs`) :**
+   - Suppression du tracé circulaire avec manche qui ressemblait à la lettre `Q` de part et d'autre du slider (`Q [---O---] Q`).
+   - Remplacement par de vrais symboles graphiques centrés : trait horizontal `−` pour `ZoomOut`, croix `+` pour `ZoomIn`, et ajustement `↔` (`Fit`).
+
+5. **Espacements, Bordures et Système de Jetons :**
+   - Séparateurs subtils 1px `#26262B` (au lieu de bordures épaisses ou contrastes criards).
+   - Marges et paddings uniformes : 12px interne pour les panneaux, 8px pour les cartes, coins arrondis à 6px pour les conteneurs et 4px pour les boutons.
+
+**Livrables de conception :** Dossier `design/native-desktop-mockups/studio-capcut-parity-refonte-2026-11-19/` contenant le script Sharp `render-mockup.mjs`, la maquette source vectorielle `mockup-proposal-1920x1080.svg`, le rendu PNG de référence `mockup-proposal-1920x1080.png`, la spécification technique `implementation-spec.md` et le bilan comparatif `README.md`.
+
 ## Générateur de teaser natif de Montage vidéo — 18 novembre 2026
 
 Le Studio de montage produit désormais ses récapitulatifs animés sans CapCut : **Montage vidéo → menu « + » → Teaser / Récapitulatif animé**, et, en sélection multiple, le bouton de l’inspecteur **Générer un teaser à partir de ces N rushs**. La modale native présente quatre périmètres explicites (toute la timeline visible, sélection uniquement, piste précise), quatre styles à intention — **Flash TikTok/Zapping**, **Planche contact/Pellicule**, **Mosaïque dynamique**, **Dossier d’enquête** —, une durée 2/3/5 s, les bruitages intégrés et la destination (à la tête de lecture ou au début). Elle affiche le nombre de rushs réellement retenus avant de lancer **Générer et insérer sur la timeline**.

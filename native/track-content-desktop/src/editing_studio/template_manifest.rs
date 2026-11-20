@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
+use std::path::PathBuf;
 
 use super::{CompositionAspectRatio, TextAlignment};
 
@@ -152,6 +153,8 @@ impl TemplateRecipeClip {
             override_box_if_present!(padding_x_px);
             override_box_if_present!(padding_y_px);
             override_box_if_present!(procedural_flag_pattern_parameter);
+            override_box_if_present!(procedural_pattern);
+            override_box_if_present!(procedural_pattern_parameter);
         }
 
         style
@@ -205,6 +208,9 @@ pub struct TemplateRecipeBoxStyle {
     pub padding_x_px: Option<f32>,
     pub padding_y_px: Option<f32>,
     pub procedural_flag_pattern_parameter: Option<String>,
+    /// Motif motion littéral, gardé à côté de la forme paramétrée pour qu’une recette fige un rendu.
+    pub procedural_pattern: Option<String>,
+    pub procedural_pattern_parameter: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -223,6 +229,26 @@ const BUILTIN_MANIFESTS: &[(&str, &str)] = &[
     (
         "title-card-basic",
         include_str!("../../resources/editing-studio/template-manifests/title-card.v1.json"),
+    ),
+    (
+        "tech-terminal-punch",
+        include_str!("../../resources/editing-studio/template-manifests/tech-terminal-punch.v1.json"),
+    ),
+    (
+        "agent-tree-minimal",
+        include_str!("../../resources/editing-studio/template-manifests/agent-tree-minimal.v1.json"),
+    ),
+    (
+        "product-tilt-sphere",
+        include_str!("../../resources/editing-studio/template-manifests/product-tilt-sphere.v1.json"),
+    ),
+    (
+        "neural-metric-explainer",
+        include_str!("../../resources/editing-studio/template-manifests/neural-metric-explainer.v1.json"),
+    ),
+    (
+        "epic-chronology-glow",
+        include_str!("../../resources/editing-studio/template-manifests/epic-chronology-glow.v1.json"),
     ),
 ];
 
@@ -247,6 +273,99 @@ pub fn find_manifest(template_id: &str) -> Result<TemplateManifest, String> {
         .into_iter()
         .find(|manifest| manifest.id == template_id)
         .ok_or_else(|| format!("Aucun template intégré ne porte l’identifiant « {template_id} »."))
+}
+
+/// Dossier où l’utilisateur et les agents enregistrent leurs propres manifestes, à côté du catalogue livré.
+pub fn custom_templates_dir() -> Option<PathBuf> {
+    Some(
+        crate::desktop_data::root()
+            .ok()?
+            .join("editing-studio")
+            .join("custom-templates"),
+    )
+}
+
+pub fn custom_manifests() -> Vec<TemplateManifest> {
+    let Some(dir) = custom_templates_dir() else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let bundled_ids = bundled_manifests()
+        .map(|manifests| {
+            manifests
+                .into_iter()
+                .map(|manifest| manifest.id)
+                .collect::<HashSet<String>>()
+        })
+        .unwrap_or_default();
+    let mut seen_ids = HashSet::new();
+    let mut manifests = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_json = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(".json"));
+        if !is_json {
+            continue;
+        }
+        let Ok(source) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(manifest) = serde_json::from_str::<TemplateManifest>(&source) else {
+            continue;
+        };
+        if validate_manifest(&manifest).is_err()
+            || bundled_ids.contains(&manifest.id)
+            || !seen_ids.insert(manifest.id.clone())
+        {
+            continue;
+        }
+        manifests.push(manifest);
+    }
+    manifests
+}
+
+pub fn all_manifests() -> Result<Vec<TemplateManifest>, String> {
+    let mut manifests = bundled_manifests()?;
+    manifests.extend(custom_manifests());
+    Ok(manifests)
+}
+
+pub fn find_any_manifest(template_id: &str) -> Result<TemplateManifest, String> {
+    all_manifests()?
+        .into_iter()
+        .find(|manifest| manifest.id == template_id)
+        .ok_or_else(|| format!("Aucun template ne porte l’identifiant « {template_id} »."))
+}
+
+pub fn save_custom_manifest(manifest: &TemplateManifest) -> Result<PathBuf, String> {
+    validate_manifest(manifest)?;
+    if find_manifest(&manifest.id).is_ok() {
+        return Err(format!(
+            "L’identifiant « {} » appartient déjà à un template intégré.",
+            manifest.id
+        ));
+    }
+    let dir = custom_templates_dir().ok_or("Le dossier des données Desktop est indisponible.")?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| format!("Impossible de créer le dossier des templates : {error}"))?;
+    let file_name = format!("{}.v{}.json", manifest.id, manifest.version);
+    let destination = dir.join(&file_name);
+    let staging = dir.join(format!("{file_name}.staging"));
+    let serialized = serde_json::to_string_pretty(manifest)
+        .map_err(|error| format!("Le manifeste ne peut pas être sérialisé : {error}"))?;
+    std::fs::write(&staging, format!("{serialized}\n"))
+        .map_err(|error| format!("Impossible d’écrire le template : {error}"))?;
+    match std::fs::rename(&staging, &destination) {
+        Ok(()) => Ok(destination),
+        Err(error) => {
+            let _ = std::fs::remove_file(&staging);
+            Err(format!("Impossible d’enregistrer le template : {error}"))
+        }
+    }
 }
 
 pub fn validate_manifest(manifest: &TemplateManifest) -> Result<(), String> {
@@ -590,6 +709,26 @@ fn validate_recipe_style(
         {
             return Err(format!(
                 "Le motif de drapeau du rôle « {} » doit pointer vers un paramètre texte.",
+                clip.role
+            ));
+        }
+        if let Some(pattern) = box_style.procedural_pattern.as_ref()
+            && (clip.kind != TemplateRecipeClipKind::Text
+                || !super::composition::is_supported_procedural_motion_pattern(pattern))
+        {
+            return Err(format!(
+                "Le motif motion du rôle « {} » n’est pas pris en charge.",
+                clip.role
+            ));
+        }
+        if let Some(key) = box_style.procedural_pattern_parameter.as_ref()
+            && (clip.kind != TemplateRecipeClipKind::Text
+                || !manifest.parameters.iter().any(|parameter| {
+                    parameter.key == *key && parameter.kind == TemplateParameterKind::Text
+                }))
+        {
+            return Err(format!(
+                "Le motif motion du rôle « {} » doit pointer vers un paramètre texte.",
                 clip.role
             ));
         }

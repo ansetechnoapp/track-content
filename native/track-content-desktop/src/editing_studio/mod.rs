@@ -75,11 +75,12 @@ pub use composition::{
     CanvasBackgroundMode, ClipVisualVariation, ClipVisualVariations, CompositionAssetKind,
     CompositionClipEffect, CompositionClipEffectKind,
     CompositionRenderEngine, CompositionTrack, ImageClip, MAX_COMPOSITION_DURATION_US,
-    MAX_COMPOSITION_TRACKS, MediaFitMode, QuizClip, TemplateInstanceMetadata, TextAlignment,
+    MAX_COMPOSITION_TRACKS, MediaFitMode, QuizClip, SUPPORTED_PROCEDURAL_MOTION_PATTERNS,
+    TemplateInstanceMetadata, TextAlignment,
     TextClip, TextClipBoxStyle, TimelineMarker, VideoClip, VoiceoverCandidateStatus,
     VoiceoverGenerationMetadata, VoiceoverProvider, composition_canvas_size,
-    composition_frame_rate, import_composition_asset, parse_color, scale_video_time_us,
-    validate_video_playback_rate,
+    composition_frame_rate, import_composition_asset, is_supported_procedural_motion_pattern,
+    parse_color, scale_video_time_us, validate_video_playback_rate,
 };
 pub(crate) use composition::{CompositionAssetMediaMetadata, inspect_composition_asset_media};
 #[cfg(test)]
@@ -135,13 +136,15 @@ pub use store::{
     Comment, CommentDraft, CorrectionBatch, CorrectionResult, PresentRequest, Render, StudioStore,
     Version,
 };
-pub use template_macro::{apply_template, template_instance_summary};
+#[allow(unused_imports)]
+pub use template_macro::{apply_template, apply_template_component, template_instance_summary};
 #[allow(unused_imports)]
 pub use template_manifest::{
     TemplateAudioKind, TemplateManifest, TemplateParameter, TemplateParameterKind,
     TemplateRecipeBoxStyle, TemplateRecipeClip, TemplateRecipeClipKind, TemplateRecipeKeyframe,
     TemplateRecipeStyle, TemplateRecipeTrack, TemplateRecipeTrackKind, TemplateTimelineRecipe,
-    bundled_manifests, find_manifest, resolve_parameters, validate_manifest,
+    all_manifests, bundled_manifests, custom_manifests, custom_templates_dir, find_any_manifest,
+    find_manifest, resolve_parameters, save_custom_manifest, validate_manifest,
 };
 #[allow(unused_imports)]
 pub use text_audio::{

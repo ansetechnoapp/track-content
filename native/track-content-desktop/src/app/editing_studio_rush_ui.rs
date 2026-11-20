@@ -199,6 +199,7 @@ pub(super) fn video_inspector(
     workspace: &mut Workspace,
     in_montage_video: bool,
     show_pause_panel: bool,
+    active_tab: usize,
 ) {
     let Some(snapshot) = video_inspector_snapshot(workspace) else {
         return;
@@ -221,8 +222,6 @@ pub(super) fn video_inspector(
         frame,
         playhead_inside_clip,
     } = snapshot;
-    super::editing_studio_composition_ui::inspector_visual_framing_selector(ui, workspace);
-    ui.add_space(8.0);
     let id = egui::Id::new(("studio-video-bounds", &composition_id, &clip_id));
     let mut draft = ui
         .data_mut(|data| data.get_temp::<VideoBoundsDraft>(id))
@@ -233,12 +232,6 @@ pub(super) fn video_inspector(
         });
     let track_sub = format!("Clip sélectionné · {track_name}");
 
-    egui::Frame::new()
-        .fill(PANEL_RAISED)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
-        .corner_radius(egui::CornerRadius::same(RADIUS_CONTROL))
-        .inner_margin(egui::Margin::symmetric(10, 8))
-        .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("▶").size(11.0).color(ACCENT));
                 ui.add(
@@ -258,109 +251,19 @@ pub(super) fn video_inspector(
                     .size(TEXT_SMALL)
                     .color(TEXT_MUTED),
             );
-        });
+
 
     let can_apply = !track_locked && draft.values != original;
     let mut apply = false;
-    egui::Frame::new()
-        .fill(PANEL_RAISED)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
-        .corner_radius(egui::CornerRadius::same(RADIUS_CONTROL))
-        .inner_margin(egui::Margin::same(10))
-        .show(ui, |ui| {
-            ui.label(
-                egui::RichText::new("BORNES TEMPORELLES DU CLIP")
-                    .small()
-                    .strong()
-                    .color(ACCENT),
-            );
-            ui.add_space(6.0);
-            ui.add_enabled_ui(!track_locked, |ui| {
-                seconds_field(ui, "Position timeline", &mut draft.values.0, false);
-                ui.add_space(4.0);
-                seconds_field(ui, "Entrée source", &mut draft.values.1, false);
-                ui.add_space(4.0);
-                seconds_field(ui, "Durée", &mut draft.values.2, true);
-            });
+
+    // Rendu selon l'onglet de domaine actif (Parité CapCut: Vidéo, Audio, Vitesse, Animation)
+    match active_tab {
+        0 => {
+            // ── Onglet 0: Vidéo (Cadrage & Transformation) ──
+            super::editing_studio_composition_ui::inspector_visual_framing_selector(ui, workspace);
             ui.add_space(8.0);
-            let button_width =
-                (ui.available_width() - ui.spacing().button_padding.x * 2.0).max(0.0);
-            let button = ui.add_enabled(
-                can_apply,
-                egui::Button::new(
-                    egui::RichText::new("Appliquer les bornes")
-                        .size(TEXT_BODY)
-                        .color(if can_apply { ACCENT } else { TEXT_DISABLED }),
-                )
-                .small()
-                .min_size(egui::vec2(button_width, 26.0))
-                .fill(PANEL_HEADER)
-                .stroke(egui::Stroke::new(1.0, SEPARATOR)),
-            );
-            if button
-                .on_hover_text(
-                    "Le fichier source reste intact. Annuler restaure le montage précédent.",
-                )
-                .clicked()
-            {
-                apply = true;
-            }
-        });
-    if apply {
-        workspace.composition.apply_edit(TimelineEdit::SetBounds {
-            clip_id: clip_id.clone(),
-            start_us: draft.values.0,
-            source_in_us: draft.values.1,
-            duration_us: draft.values.2,
-        });
-    }
-    let read_only = workspace.composition.read_only();
-    let playback_rate_applied = video_playback_rate_panel(
-        ui,
-        workspace,
-        &composition_id,
-        &clip_id,
-        original.2,
-        playback_rate,
-        render_engine,
-        track_locked,
-        read_only,
-    );
-    if playback_rate_applied
-        && let Some(bounds) = workspace
-            .composition
-            .active
-            .as_ref()
-            .and_then(|composition| {
-                composition
-                    .video_clips
-                    .iter()
-                    .find(|clip| clip.clip_id == clip_id)
-            })
-            .map(|clip| (clip.start_us, clip.source_in_us, clip.duration_us))
-    {
-        if draft.values.0 == original.0 {
-            draft.values.0 = bounds.0;
-        }
-        if draft.values.1 == original.1 {
-            draft.values.1 = bounds.1;
-        }
-        if draft.values.2 == original.2 {
-            draft.values.2 = bounds.2;
-        }
-        draft.original = bounds;
-    }
-    if show_pause_panel {
-        super::editing_studio_pause_ui::pause_review_panel(ui, workspace);
-    }
-    ui.data_mut(|data| data.insert_temp(id, draft.clone()));
-    ui.add_space(10.0);
-    egui::Frame::new()
-        .fill(PANEL_RAISED)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
-        .corner_radius(egui::CornerRadius::same(RADIUS_CONTROL))
-        .inner_margin(egui::Margin::same(10))
-        .show(ui, |ui| {
+            ui.separator();
+            ui.add_space(6.0);
             ui.label(
                 egui::RichText::new("CADRAGE & TRANSFORMATION")
                     .small()
@@ -504,8 +407,145 @@ pub(super) fn video_inspector(
             } else if !playhead_inside_clip {
                 ui.small("Place le curseur dans le clip sélectionné pour modifier son cadrage.");
             }
+            if show_pause_panel {
+                super::editing_studio_pause_ui::pause_review_panel(ui, workspace);
+            }
+            super::editing_studio_speech_ui::classification_panel(ui, workspace, in_montage_video);
+        }
+        1 => {
+            // ── Onglet 1: Audio ──
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new("FLUX AUDIO ASSOCIÉ")
+                    .small()
+                    .strong()
+                    .color(ACCENT),
+            );
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Piste").color(TEXT_MUTED).size(TEXT_BODY));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new(&track_name).color(TEXT).size(TEXT_BODY));
+                });
+            });
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("État de la piste").color(TEXT_MUTED).size(TEXT_BODY));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let status = if track_locked { "Verrouillée" } else { "Active" };
+                    ui.label(egui::RichText::new(status).color(if track_locked { TEXT_MUTED } else { ACCENT }).size(TEXT_BODY));
+                });
+            });
+            ui.add_space(6.0);
+            ui.small("Le flux audio de ce rush est synchronisé nativement avec le flux vidéo.");
+        }
+        2 => {
+            // ── Onglet 2: Vitesse ──
+            let read_only = workspace.composition.read_only();
+            let playback_rate_applied = video_playback_rate_panel(
+                ui,
+                workspace,
+                &composition_id,
+                &clip_id,
+                original.2,
+                playback_rate,
+                render_engine,
+                track_locked,
+                read_only,
+            );
+            if playback_rate_applied
+                && let Some(bounds) = workspace
+                    .composition
+                    .active
+                    .as_ref()
+                    .and_then(|composition| {
+                        composition
+                            .video_clips
+                            .iter()
+                            .find(|clip| clip.clip_id == clip_id)
+                    })
+                    .map(|clip| (clip.start_us, clip.source_in_us, clip.duration_us))
+            {
+                if draft.values.0 == original.0 {
+                    draft.values.0 = bounds.0;
+                }
+                if draft.values.1 == original.1 {
+                    draft.values.1 = bounds.1;
+                }
+                if draft.values.2 == original.2 {
+                    draft.values.2 = bounds.2;
+                }
+                draft.original = bounds;
+            }
+
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new("BORNES TEMPORELLES DU CLIP")
+                    .small()
+                    .strong()
+                    .color(ACCENT),
+            );
+            ui.add_space(6.0);
+            ui.add_enabled_ui(!track_locked, |ui| {
+                seconds_field(ui, "Position timeline", &mut draft.values.0, false);
+                ui.add_space(4.0);
+                seconds_field(ui, "Entrée source", &mut draft.values.1, false);
+                ui.add_space(4.0);
+                seconds_field(ui, "Durée", &mut draft.values.2, true);
+            });
+            ui.add_space(8.0);
+            let button_width =
+                (ui.available_width() - ui.spacing().button_padding.x * 2.0).max(0.0);
+            let button = ui.add_enabled(
+                can_apply,
+                egui::Button::new(
+                    egui::RichText::new("Appliquer les bornes")
+                        .size(TEXT_BODY)
+                        .color(if can_apply { ACCENT } else { TEXT_DISABLED }),
+                )
+                .small()
+                .min_size(egui::vec2(button_width, 26.0))
+                .fill(PANEL_HEADER)
+                .stroke(egui::Stroke::new(1.0, SEPARATOR)),
+            );
+            if button
+                .on_hover_text(
+                    "Le fichier source reste intact. Annuler restaure le montage précédent.",
+                )
+                .clicked()
+            {
+                apply = true;
+            }
+        }
+        _ => {
+            // ── Onglet 3+: Animation ──
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new("ANIMATION & TRAJECTOIRES")
+                    .small()
+                    .strong()
+                    .color(ACCENT),
+            );
+            ui.add_space(6.0);
+            ui.small("Utilise la timeline d'animation et de trajectoires ci-dessous pour insérer des points clés sur l'échelle, la position et l'opacité.");
+        }
+    }
+
+    if apply {
+        workspace.composition.apply_edit(TimelineEdit::SetBounds {
+            clip_id: clip_id.clone(),
+            start_us: draft.values.0,
+            source_in_us: draft.values.1,
+            duration_us: draft.values.2,
         });
-    super::editing_studio_speech_ui::classification_panel(ui, workspace, in_montage_video);
+    }
+    ui.data_mut(|data| data.insert_temp(id, draft.clone()));
 }
 
 fn video_playback_rate_panel(
@@ -535,13 +575,9 @@ fn video_playback_rate_panel(
     let mut commit_numeric_rate = false;
     let mut rate_applied = false;
 
-    egui::Frame::new()
-        .fill(PANEL_RAISED)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
-        .corner_radius(egui::CornerRadius::same(RADIUS_CONTROL))
-        .inner_margin(egui::Margin::same(10))
-        .show(ui, |ui| {
-            ui.label(
+    ui.add_space(8.0);
+    ui.separator();
+    ui.add_space(6.0);            ui.label(
                 egui::RichText::new("LECTURE VIDÉO")
                     .small()
                     .strong()
@@ -661,7 +697,7 @@ fn video_playback_rate_panel(
                     .color(WARNING),
                 );
             }
-        });
+
     ui.data_mut(|data| data.insert_temp(id, draft));
     rate_applied
 }
@@ -993,6 +1029,27 @@ pub(super) fn toolbar(
             ui.separator();
         }
 
+        let can_assemble_broll = workspace.composition.active.is_some()
+            && !workspace.composition.read_only()
+            && !editor_ui.video_ab_assembly.active;
+        if ui
+            .add_enabled(
+                can_assemble_broll,
+                egui::Button::new(egui::RichText::new("B-roll").strong())
+                    .small()
+                    .fill(egui::Color32::from_rgb(28, 55, 58))
+                    .stroke(egui::Stroke::new(1.0, ACCENT)),
+            )
+            .on_hover_text("Habiller une plage de la timeline avec des sources B-roll")
+            .clicked()
+        {
+            super::editing_studio_broll_modal_ui::open_broll_assembly(
+                &mut editor_ui.broll_assembly,
+                &workspace.composition,
+                ctx,
+            );
+        }
+        ui.separator();
         if timeline_toggle_icon_button(
             ui,
             "timeline-pointer",
@@ -1035,26 +1092,6 @@ pub(super) fn toolbar(
             workspace.composition.can_split_selected(),
         ) {
             workspace.composition.split_selected();
-        }
-        let can_assemble_broll = workspace.composition.active.is_some()
-            && !workspace.composition.read_only()
-            && !editor_ui.video_ab_assembly.active;
-        if ui
-            .add_enabled(
-                can_assemble_broll,
-                egui::Button::new(egui::RichText::new("B-roll").strong())
-                    .small()
-                    .fill(egui::Color32::from_rgb(28, 55, 58))
-                    .stroke(egui::Stroke::new(1.0, ACCENT)),
-            )
-            .on_hover_text("Habiller une plage de la timeline avec des sources B-roll")
-            .clicked()
-        {
-            super::editing_studio_broll_modal_ui::open_broll_assembly(
-                &mut editor_ui.broll_assembly,
-                &workspace.composition,
-                ctx,
-            );
         }
         if timeline_icon_button(
             ui,
@@ -1532,22 +1569,12 @@ fn paint_timeline_icon(
                 stroke,
             ));
         }
-        TimelineIcon::ZoomOut | TimelineIcon::ZoomIn => {
-            painter.circle_stroke(egui::pos2(c.x - 1.0, c.y - 1.0), 5.0, stroke);
-            line(
-                egui::pos2(c.x + 3.0, c.y + 3.0),
-                egui::pos2(c.x + 7.0, c.y + 7.0),
-            );
-            line(
-                egui::pos2(c.x - 3.0, c.y - 1.0),
-                egui::pos2(c.x + 1.0, c.y - 1.0),
-            );
-            if matches!(icon, TimelineIcon::ZoomIn) {
-                line(
-                    egui::pos2(c.x - 1.0, c.y - 3.0),
-                    egui::pos2(c.x - 1.0, c.y + 1.0),
-                );
-            }
+        TimelineIcon::ZoomOut => {
+            line(egui::pos2(c.x - 4.5, c.y), egui::pos2(c.x + 4.5, c.y));
+        }
+        TimelineIcon::ZoomIn => {
+            line(egui::pos2(c.x - 4.5, c.y), egui::pos2(c.x + 4.5, c.y));
+            line(egui::pos2(c.x, c.y - 4.5), egui::pos2(c.x, c.y + 4.5));
         }
         TimelineIcon::Fit => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {

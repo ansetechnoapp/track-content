@@ -77,7 +77,16 @@ Le catalogue déclaratif courant est consultable sans modifier la composition :
 
     node native/track-content-desktop/agent-control.mjs template-list
 
-`editing-studio template apply <request.json>` applique une recette `TemplateManifest` en une transaction avec contrôle de `expected_revision`. L’opération crée des `TextClip`, `ImageClip`, `VideoClip` ou `AudioClip` ordinaires, les regroupe et enregistre leurs rôles, paramètres et pistes sur la composition. Les recettes intégrées sont `quiz-scanner-dynamic` et `title-card-basic`.
+`editing-studio template apply <request.json>` applique une recette `TemplateManifest` en une transaction avec contrôle de `expected_revision`. L’opération crée des `TextClip`, `ImageClip`, `VideoClip` ou `AudioClip` ordinaires, les regroupe et enregistre leurs rôles, paramètres et pistes sur la composition. Les recettes intégrées couvrent les gabarits quiz et titre (`quiz-scanner-dynamic`, `title-card-basic`) et les scènes motion décomposables (`tech-terminal-punch`, `agent-tree-minimal`, `product-tilt-sphere`, `neural-metric-explainer`, `epic-chronology-glow`).
+
+Outre les champs de base, la demande accepte trois options :
+
+- `component_track` (nom d’une piste sémantique, hors `V_Fond`) pose une seule brique du gabarit au lieu de la scène entière ; il accepte alors `target_track_id` pour viser une piste existante et la réponse rend `created_clip_ids`.
+- `target_track_id` (avec `component_track`) identifie la piste de destination ; absent, la brique crée sa propre piste.
+- `transparent_background: true` masque la piste `V_Fond` de la scène complète posée, pour la lire en superposition sur un rush.
+
+`editing-studio template list` expose `decomposable_components` (les pistes posables brique par brique) pour chaque manifeste, y compris personnalisé.
+
 
 Exemple de demande pour un quiz généraliste :
 

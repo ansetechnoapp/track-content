@@ -32,11 +32,6 @@ pub(super) fn draw_hud(
     project_title: &str,
 ) {
     if workspace.composition.work_area.is_none() {
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Zone In/Out").color(TEXT_MUTED));
-            ui.label(egui::RichText::new("I · O · X").monospace().color(TEXT_DISABLED));
-            ui.label("Marque une plage pour afficher ses actions rapides.");
-        });
         return;
     }
 

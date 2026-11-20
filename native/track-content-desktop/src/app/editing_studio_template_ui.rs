@@ -1,0 +1,1699 @@
+use eframe::egui;
+use serde_json::{Map, Value, json};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use super::app_state::{EditingStudioTemplateCatalogTab, EditingStudioUiState};
+use super::editing_studio_theme::*;
+use crate::editing_studio::{
+    TemplateManifest, TemplateParameter, TemplateParameterKind, TemplateInstanceMetadata,
+    Workspace as StudioWorkspace, all_manifests, find_any_manifest, parse_color,
+};
+
+const BACKDROP_TRACK: &str = "V_Fond";
+const SCENE_CATEGORIES: [&str; 2] = ["motion", "title"];
+
+/// Ce que transporte le glisser-déposer depuis le panneau Templates.
+#[derive(Clone, Debug)]
+pub(super) struct MotionTemplateDragPayload {
+    pub template_id: String,
+    pub duration_seconds: u32,
+    pub component_track: Option<String>,
+    pub transparent_background: bool,
+}
+
+/// Les gabarits personnalisés apparaissent dès qu’ils sont écrits sur disque.
+static SCENE_TEMPLATE_CACHE: OnceLock<Mutex<Option<(Instant, Vec<TemplateManifest>)>>> =
+    OnceLock::new();
+
+fn scene_templates() -> Vec<TemplateManifest> {
+    let cache = SCENE_TEMPLATE_CACHE.get_or_init(|| Mutex::new(None));
+    let mut guard = match cache.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    let fresh = guard
+        .as_ref()
+        .is_some_and(|(cached_at, _)| cached_at.elapsed() < Duration::from_millis(750));
+    if !fresh {
+        let mut manifests = all_manifests()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|manifest| SCENE_CATEGORIES.contains(&manifest.category.as_str()))
+            .collect::<Vec<_>>();
+        manifests.sort_by(|left, right| left.name.cmp(&right.name));
+        guard.replace((Instant::now(), manifests));
+    }
+    guard.as_ref().map(|(_, manifests)| manifests.clone()).unwrap_or_default()
+}
+
+/// Oublie le catalogue retenu : un gabarit qui vient d’être enregistré doit être posable sur-le-champ.
+fn invalidate_scene_templates() {
+    if let Some(cache) = SCENE_TEMPLATE_CACHE.get() {
+        if let Ok(mut guard) = cache.lock() {
+            *guard = None;
+        }
+    }
+}
+
+fn matches_query(query: &str, manifest: &TemplateManifest) -> bool {
+    let query = query.trim().to_lowercase();
+    query.is_empty()
+        || manifest.name.to_lowercase().contains(&query)
+        || manifest.id.contains(&query)
+        || manifest.description.to_lowercase().contains(&query)
+}
+
+pub(super) fn brick_label(template_id: &str, track_name: &str) -> String {
+    const LABELS: [(&str, &str, &str); 20] = [
+        ("tech-terminal-punch", "V_Titre_Badge", "Titre + badge fluo"),
+        ("tech-terminal-punch", "V_Terminal", "Terminal de commande"),
+        ("tech-terminal-punch", "V_Compteur", "Compteur odomètre"),
+        ("tech-terminal-punch", "V_Tableau", "Tableau de lignes"),
+        ("agent-tree-minimal", "V_Ligne_Conductrice", "Ligne conductrice"),
+        ("agent-tree-minimal", "V_Typo_Serif", "Typographie serif"),
+        ("agent-tree-minimal", "V_Arbre_Bezier", "Arbre Bézier des agents"),
+        ("agent-tree-minimal", "V_Cartes_Agents", "Cartes des agents"),
+        ("product-tilt-sphere", "V_Titre_Bicolore", "Titre bicolore"),
+        ("product-tilt-sphere", "V_Carte_3D_Tilt", "Carte 3D en tilt"),
+        ("product-tilt-sphere", "V_Badges_Actions", "Badges d’actions"),
+        ("product-tilt-sphere", "V_Sphere_Mosaique", "Sphère mosaïque"),
+        ("neural-metric-explainer", "V_Stepper_Haut", "Stepper d’introduction"),
+        ("neural-metric-explainer", "V_Nuage_Mots_Flou", "Nuage de mots flous"),
+        ("neural-metric-explainer", "V_Reseau_Neurones", "Réseau de neurones"),
+        ("neural-metric-explainer", "V_Boite_Compteur", "Boîte métrique"),
+        ("epic-chronology-glow", "V_Horloge_Haut", "Horloge d’époque"),
+        ("epic-chronology-glow", "V_Scene_Particules", "Scène de particules"),
+        ("epic-chronology-glow", "V_Titre_Epoque", "Titre d’époque"),
+        ("epic-chronology-glow", "V_Frise_Et_Courbe", "Frise et courbe"),
+    ];
+    LABELS
+        .iter()
+        .find(|(id, track, _)| *id == template_id && *track == track_name)
+        .map(|(_, _, label)| (*label).to_owned())
+        .unwrap_or_else(|| {
+            track_name
+                .trim_start_matches("V_")
+                .replace('_', " ")
+                .trim()
+                .to_owned()
+        })
+}
+
+fn manifest_parameter<'a>(
+    manifest: &'a TemplateManifest,
+    key: &str,
+) -> Option<&'a TemplateParameter> {
+    manifest
+        .parameters
+        .iter()
+        .find(|parameter| parameter.key == key)
+}
+
+fn manifest_color(manifest: &TemplateManifest, key: &str, fallback: egui::Color32) -> egui::Color32 {
+    manifest_parameter(manifest, key)
+        .and_then(|parameter| parameter.default.as_str())
+        .and_then(parse_color)
+        .map_or(fallback, |rgb| egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]))
+}
+
+fn to_hex(color: egui::Color32) -> String {
+    format!("#{:02X}{:02X}{:02X}", color.r(), color.g(), color.b())
+}
+
+fn from_hex(hex: &str, fallback: egui::Color32) -> egui::Color32 {
+    parse_color(hex).map_or(fallback, |rgb| egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]))
+}
+
+/// Rangée d’onglets segmentés à hauteur fixe : reste compacte et ne consomme pas
+/// toute la hauteur verticale du panneau gauche.
+fn segment_tabs<T: Clone + Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    _id: &str,
+    tabs: &[(T, &str, &str)],
+    selected: T,
+) -> Option<T> {
+    const GAP: f32 = 6.0;
+    let count = tabs.len().max(1) as f32;
+    let width = ((ui.available_width() - GAP * (count - 1.0)) / count).max(40.0);
+    let mut clicked = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        for (tab, label, tooltip) in tabs {
+            let response = ui
+                .add_sized(
+                    egui::vec2(width, 28.0),
+                    egui::Button::selectable(
+                        *tab == selected,
+                        egui::RichText::new(*label).small(),
+                    ),
+                )
+                .on_hover_text(*tooltip);
+            if response.clicked() {
+                clicked = Some(*tab);
+            }
+        }
+    });
+    clicked
+}
+
+pub(super) fn motion_templates_panel(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+) {
+    ui.label(
+        egui::RichText::new("TEMPLATES MOTION")
+            .small()
+            .strong()
+            .color(ACCENT),
+    );
+    ui.label(
+        egui::RichText::new(
+            "Scènes décomposables de 30 s et briques superposables, posées en calques natifs.",
+        )
+        .small()
+        .color(TEXT_MUTED),
+    );
+    ui.add_space(8.0);
+
+    let tabs = [
+        (
+            EditingStudioTemplateCatalogTab::Scenes,
+            "Scènes (30 s max)",
+            "Gabarits complets à glisser sur la timeline",
+        ),
+        (
+            EditingStudioTemplateCatalogTab::Components,
+            "Briques",
+            "Un seul composant, en overlay transparent",
+        ),
+        (
+            EditingStudioTemplateCatalogTab::WebStyles,
+            "Styles web",
+            "Gabarits personnalisés et extracteur de style",
+        ),
+    ];
+    if let Some(tab) = segment_tabs(
+        ui,
+        "studio-template-catalog-tabs",
+        &tabs,
+        editor_ui.template_catalog_tab,
+    ) {
+        editor_ui.template_catalog_tab = tab;
+    }
+    ui.add_space(8.0);
+
+    match editor_ui.template_catalog_tab {
+        EditingStudioTemplateCatalogTab::Scenes => {
+            scenes_tab(ui, ctx, workspace, editor_ui);
+        }
+        EditingStudioTemplateCatalogTab::Components => {
+            components_tab(ui, ctx, workspace, editor_ui);
+        }
+        EditingStudioTemplateCatalogTab::WebStyles => {
+            web_styles_tab(ui, ctx, workspace, editor_ui);
+        }
+    }
+}
+
+fn scenes_tab(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+) {
+    let can_edit = workspace.composition.active.is_some() && !workspace.composition.read_only();
+    ui.checkbox(
+        &mut editor_ui.template_overlay_transparent,
+        "Fond transparent (Overlay)",
+    )
+    .on_hover_text(
+        "Pose la scène sans sa piste V_Fond pour superposer le gabarit à un rush existant.",
+    );
+    search_field(ui, &mut editor_ui.template_search_query, "Rechercher une scène");
+    ui.add_space(6.0);
+
+    let templates = scene_templates()
+        .into_iter()
+        .filter(|manifest| matches_query(&editor_ui.template_search_query, manifest))
+        .collect::<Vec<_>>();
+    if templates.is_empty() {
+        ui.label(
+            egui::RichText::new("Aucun gabarit motion disponible.")
+                .small()
+                .color(TEXT_MUTED),
+        );
+        return;
+    }
+
+    let mut insert: Option<(String, bool)> = None;
+    egui::ScrollArea::vertical()
+        .id_salt("studio-motion-template-scenes")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let available_w = ui.available_width();
+            const GAP: f32 = 8.0;
+            const TARGET_W: f32 = 165.0;
+            let cols = (((available_w + GAP) / (TARGET_W + GAP)).floor() as usize).clamp(1, 3);
+            let card_w = ((available_w - (cols - 1) as f32 * GAP) / cols as f32)
+                .floor()
+                .max(110.0);
+            for chunk in templates.chunks(cols) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = GAP;
+                    for manifest in chunk {
+                        let transparent = editor_ui.template_overlay_transparent;
+                        scene_card(ui, ctx, manifest, card_w, can_edit, transparent, &mut insert);
+                    }
+                });
+                ui.add_space(GAP);
+            }
+        });
+
+    if let Some((template_id, transparent)) = insert {
+        insert_scene_at_playhead(workspace, &template_id, transparent);
+    }
+}
+
+fn scene_card(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    manifest: &TemplateManifest,
+    width: f32,
+    can_edit: bool,
+    transparent: bool,
+    insert: &mut Option<(String, bool)>,
+) {
+    let brick_count = manifest
+        .timeline_recipe
+        .tracks
+        .iter()
+        .filter(|track| track.name != BACKDROP_TRACK)
+        .count();
+    let formats = manifest.supported_aspect_ratios.join(" · ");
+    let inner_w = (width - 12.0).max(80.0);
+
+    egui::Frame::new()
+        .fill(PANEL_RAISED)
+        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .corner_radius(egui::CornerRadius::same(6))
+        .inner_margin(egui::Margin::same(6))
+        .show(ui, |ui| {
+            ui.set_width(inner_w);
+            let thumb_rect = {
+                let (rect, _) = ui.allocate_exact_size(
+                    egui::vec2(inner_w, (inner_w * 0.56).max(48.0)),
+                    egui::Sense::hover(),
+                );
+                rect
+            };
+            paint_scene_thumbnail(ui.painter(), thumb_rect, manifest);
+            let drag_response = ui
+                .interact(
+                    thumb_rect,
+                    egui::Id::new(("studio-motion-card", manifest.id.as_str())),
+                    egui::Sense::click_and_drag(),
+                )
+                .on_hover_cursor(if can_edit {
+                    egui::CursorIcon::Grab
+                } else {
+                    egui::CursorIcon::NotAllowed
+                })
+                .on_hover_ui(|ui| {
+                    ui.label(egui::RichText::new(&manifest.name).strong().color(TEXT));
+                    ui.label(
+                        egui::RichText::new(&manifest.description)
+                            .size(TEXT_SMALL)
+                            .color(TEXT_MUTED),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} s · {} briques · {} · Glisser vers la timeline ou double-cliquer",
+                            manifest.duration_seconds_default, brick_count, formats
+                        ))
+                        .size(TEXT_TINY)
+                        .color(ACCENT),
+                    );
+                });
+            if drag_response.drag_started() && can_edit {
+                egui::DragAndDrop::set_payload(
+                    ctx,
+                    MotionTemplateDragPayload {
+                        template_id: manifest.id.clone(),
+                        duration_seconds: manifest.duration_seconds_default,
+                        component_track: None,
+                        transparent_background: transparent,
+                    },
+                );
+            }
+            if drag_response.double_clicked() && can_edit {
+                *insert = Some((manifest.id.clone(), transparent));
+            }
+            ui.add_space(4.0);
+            // Troncation explicite : sans elle, un nom long déborde de la carte et se superpose
+            // à la carte voisine quand le panneau est étroit.
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(&manifest.name)
+                        .small()
+                        .strong()
+                        .color(if drag_response.hovered() { ACCENT } else { TEXT }),
+                )
+                .truncate(),
+            );
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(format!(
+                        "{} · {} s · {} briques",
+                        formats, manifest.duration_seconds_default, brick_count
+                    ))
+                    .size(TEXT_TINY)
+                    .color(TEXT_MUTED),
+                )
+                .truncate(),
+            );
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let insert_response = ui
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new("+ Insérer").size(TEXT_TINY).color(if can_edit {
+                                ACCENT
+                            } else {
+                                TEXT_DISABLED
+                            }),
+                        )
+                        .frame(false),
+                    )
+                    .on_hover_text("Insérer la scène complète à la tête de lecture");
+                if insert_response.clicked() && can_edit {
+                    *insert = Some((manifest.id.clone(), transparent));
+                }
+                let handle_response = ui
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new("⇄ Glisser")
+                                .size(TEXT_TINY)
+                                .color(if can_edit { TEXT_MUTED } else { TEXT_DISABLED }),
+                        )
+                        .frame(false)
+                        .sense(egui::Sense::click_and_drag()),
+                    )
+                    .on_hover_cursor(if can_edit {
+                        egui::CursorIcon::Grab
+                    } else {
+                        egui::CursorIcon::NotAllowed
+                    })
+                    .on_hover_text("Glisser sur la timeline à l’instant voulu");
+                if handle_response.drag_started() && can_edit {
+                    egui::DragAndDrop::set_payload(
+                        ctx,
+                        MotionTemplateDragPayload {
+                            template_id: manifest.id.clone(),
+                            duration_seconds: manifest.duration_seconds_default,
+                            component_track: None,
+                            transparent_background: transparent,
+                        },
+                    );
+                }
+            });
+        });
+}
+
+fn insert_scene_at_playhead(workspace: &mut StudioWorkspace, template_id: &str, transparent: bool) {
+    let playhead_us = workspace.composition.playhead_us;
+    if !workspace.composition.drop_motion_template_on_timeline(
+        template_id,
+        None,
+        playhead_us,
+        &Map::new(),
+    ) {
+        return;
+    }
+    if transparent {
+        hide_backdrop_of_posed_scene(workspace, template_id);
+    }
+}
+
+/// Masque le fond opaque de la scène qui vient d’être posée, pour la lire en superposition.
+///
+/// L’instance visée est celle dont le calque maître vient d’être sélectionné : la normalisation
+/// des groupes liés reconstruit `template_instances` dans un ordre de hachage où le dépôt le plus
+/// récent n’est pas forcément le dernier.
+pub(super) fn hide_backdrop_of_posed_scene(workspace: &mut StudioWorkspace, template_id: &str) {
+    let Some(master_clip_id) = workspace.composition.selected_clip_id.clone() else {
+        return;
+    };
+    let instance_id = workspace.composition.active.as_ref().and_then(|composition| {
+        composition
+            .template_instances
+            .iter()
+            .find(|instance| {
+                instance.template_id == template_id && instance.master_clip_id == master_clip_id
+            })
+            .map(|instance| instance.instance_id.clone())
+    });
+    if let Some(instance_id) = instance_id {
+        workspace
+            .composition
+            .set_template_component_track_visibility(&instance_id, BACKDROP_TRACK, false);
+    }
+}
+
+fn components_tab(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+) {
+    let can_edit = workspace.composition.active.is_some() && !workspace.composition.read_only();
+    ui.label(
+        egui::RichText::new(
+            "Une brique = une piste sémantique du gabarit, posée seule et sans fond.",
+        )
+        .small()
+        .color(TEXT_MUTED),
+    );
+    search_field(ui, &mut editor_ui.template_search_query, "Rechercher une brique");
+    ui.add_space(6.0);
+
+    let bricks = scene_templates()
+        .into_iter()
+        .flat_map(|manifest| {
+            manifest
+                .timeline_recipe
+                .tracks
+                .iter()
+                .filter(|track| track.name != BACKDROP_TRACK)
+                .map(|track| (manifest.clone(), track.name.clone()))
+                .collect::<Vec<_>>()
+        })
+        .filter(|(manifest, track_name)| {
+            matches_query(&editor_ui.template_search_query, manifest)
+                || brick_label(&manifest.id, track_name)
+                    .to_lowercase()
+                    .contains(editor_ui.template_search_query.trim().to_lowercase().as_str())
+        })
+        .collect::<Vec<_>>();
+
+    let mut overlay: Option<(String, String)> = None;
+    egui::ScrollArea::vertical()
+        .id_salt("studio-motion-template-bricks")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            for (manifest, track_name) in bricks {
+                let clip_count = manifest
+                    .timeline_recipe
+                    .clips
+                    .iter()
+                    .filter(|clip| clip.track == track_name)
+                    .count();
+                let row_id = format!("{}::{}", manifest.id, track_name);
+                egui::Frame::new()
+                    .fill(PANEL_RAISED)
+                    .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                    .corner_radius(egui::CornerRadius::same(6))
+                    .inner_margin(egui::Margin::same(6))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            let (rect, _) = ui.allocate_exact_size(
+                                egui::vec2(52.0, 30.0),
+                                egui::Sense::hover(),
+                            );
+                            paint_brick_thumbnail(ui.painter(), rect, &manifest, &track_name);
+                            let drag_response = ui
+                                .interact(
+                                    rect,
+                                    egui::Id::new(("studio-motion-brick", row_id.as_str())),
+                                    egui::Sense::click_and_drag(),
+                                )
+                                .on_hover_cursor(if can_edit {
+                                    egui::CursorIcon::Grab
+                                } else {
+                                    egui::CursorIcon::NotAllowed
+                                })
+                                .on_hover_text(if can_edit {
+                                    "Glisse sur la piste de ton choix : la brique arrive sans fond."
+                                } else {
+                                    "Le montage est en lecture seule."
+                                });
+                            if drag_response.drag_started() && can_edit {
+                                egui::DragAndDrop::set_payload(
+                                    ctx,
+                                    MotionTemplateDragPayload {
+                                        template_id: manifest.id.clone(),
+                                        duration_seconds: manifest.duration_seconds_default,
+                                        component_track: Some(track_name.clone()),
+                                        transparent_background: true,
+                                    },
+                                );
+                            }
+                            // Le bloc texte ne prend que la place restante moins la réserve du
+                            // bouton, et ses libellés se tronquent : sinon, dans un panneau étroit,
+                            // « + Superposer » se retrouve recouvert par le nom du gabarit.
+                            const BRICK_BUTTON_RESERVE: f32 = 84.0;
+                            let label_width =
+                                (ui.available_width() - BRICK_BUTTON_RESERVE).max(40.0);
+                            ui.allocate_ui(egui::vec2(label_width, 30.0), |ui| {
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 1.0;
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(brick_label(
+                                                &manifest.id,
+                                                &track_name,
+                                            ))
+                                            .small()
+                                            .strong()
+                                            .color(if drag_response.hovered() {
+                                                ACCENT
+                                            } else {
+                                                TEXT
+                                            }),
+                                        )
+                                        .truncate(),
+                                    );
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(format!(
+                                                "{} · {} calque{}",
+                                                manifest.name,
+                                                clip_count,
+                                                if clip_count > 1 { "s" } else { "" }
+                                            ))
+                                            .size(TEXT_TINY)
+                                            .color(TEXT_MUTED),
+                                        )
+                                        .truncate(),
+                                    );
+                                });
+                            });
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let response = ui
+                                    .add(
+                                        egui::Button::new(
+                                            egui::RichText::new("+ Superposer")
+                                                .size(TEXT_TINY)
+                                                .color(if can_edit { ACCENT } else { TEXT_DISABLED }),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .on_hover_text(
+                                        "Pose cette brique seule, sans fond, à la tête de lecture",
+                                    );
+                                if response.clicked() && can_edit {
+                                    overlay = Some((manifest.id.clone(), track_name.clone()));
+                                }
+                            });
+                        });
+                    });
+                ui.add_space(4.0);
+            }
+        });
+
+    if let Some((template_id, track_name)) = overlay {
+        let target_track_id = workspace
+            .composition
+            .selected_track_id
+            .clone()
+            .filter(|track_id| {
+                workspace
+                    .composition
+                    .active
+                    .as_ref()
+                    .is_some_and(|composition| composition.track_accepts_motion_brick(track_id))
+            });
+        let playhead_us = workspace.composition.playhead_us;
+        workspace.composition.extract_motion_template_component(
+            &template_id,
+            &track_name,
+            target_track_id.as_deref(),
+            playhead_us,
+            &Map::new(),
+        );
+    }
+}
+
+fn web_styles_tab(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+) {
+    let selected_ids = {
+        let mut ids = workspace.composition.selected_clip_ids.clone();
+        if let Some(clip_id) = workspace.composition.selected_clip_id.clone() {
+            ids.insert(clip_id);
+        }
+        ids
+    };
+    let has_composition = workspace.composition.active.is_some();
+    let selected_text_count = workspace
+        .composition
+        .active
+        .as_ref()
+        .map(|composition| {
+            composition
+                .text_clips
+                .iter()
+                .filter(|clip| selected_ids.contains(&clip.clip_id))
+                .count()
+        })
+        .unwrap_or(0);
+    let media_selected = selected_ids.len() > selected_text_count;
+    let save_hint = if !has_composition {
+        "Ouvre un montage avant d’enregistrer un gabarit."
+    } else if media_selected {
+        "Un gabarit ne contient que des calques texte : retire les médias de la sélection."
+    } else if selected_text_count < 2 {
+        "Sélectionne au moins deux calques texte puis nomme le gabarit."
+    } else {
+        "Crée un gabarit motion réutilisable avec son fond et ses couleurs."
+    };
+    egui::Frame::new()
+        .fill(PANEL_RAISED)
+        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .corner_radius(egui::CornerRadius::same(6))
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                egui::RichText::new("ENREGISTRER LA SÉLECTION")
+                    .small()
+                    .strong()
+                    .color(ACCENT),
+            );
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} calque{} texte sélectionné{}. Le gabarit est écrit dans tes templates personnels.",
+                    selected_text_count,
+                    if selected_text_count > 1 { "s" } else { "" },
+                    if selected_text_count > 1 { "s" } else { "" }
+                ))
+                .small()
+                .color(TEXT_MUTED),
+            );
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut editor_ui.template_custom_name_draft)
+                        .hint_text("Nom du gabarit")
+                        .desired_width((ui.available_width() - 8.0).max(40.0)),
+                );
+            });
+            let can_save = has_composition
+                && !media_selected
+                && selected_text_count >= 2
+                && !editor_ui.template_custom_name_draft.trim().is_empty()
+                && !workspace.composition.read_only();
+            let response = ui
+                .add_enabled(can_save, egui::Button::new("Enregistrer comme template"))
+                .on_hover_text(save_hint);
+            if response.clicked() {
+                let name = editor_ui.template_custom_name_draft.trim().to_owned();
+                if workspace
+                    .composition
+                    .save_selection_as_motion_template(&name, &name)
+                {
+                    invalidate_scene_templates();
+                    editor_ui.template_custom_name_draft.clear();
+                }
+            }
+        });
+    ui.add_space(10.0);
+
+    egui::Frame::new()
+        .fill(PANEL_RAISED)
+        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .corner_radius(egui::CornerRadius::same(6))
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                egui::RichText::new("EXTRACTEUR DE STYLE WEB")
+                    .small()
+                    .strong()
+                    .color(ACCENT),
+            );
+            ui.label(
+                egui::RichText::new(
+                    "Analyse une vidéo de référence (30 s max) et produit un blueprint JSON réutilisable.",
+                )
+                .small()
+                .color(TEXT_MUTED),
+            );
+            ui.add_space(6.0);
+            ui.add(
+                egui::TextEdit::singleline(&mut editor_ui.template_web_url_input)
+                    .hint_text("URL ou chemin .mp4")
+                    .desired_width(ui.available_width()),
+            );
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let url = editor_ui.template_web_url_input.trim().to_owned();
+                let response = ui
+                    .add_enabled(!url.is_empty(), egui::Button::new("Copier commande extracteur"))
+                    .on_hover_text(if url.is_empty() {
+                        "Colle d’abord l’adresse de la vidéo de référence."
+                    } else {
+                        "Copie la commande node tools/motion-style-extractor.mjs à confier à l’agent."
+                    });
+                if response.clicked() {
+                    ctx.copy_text(format!(
+                        "node tools/motion-style-extractor.mjs \"{url}\""
+                    ));
+                }
+            });
+        });
+    ui.add_space(10.0);
+
+    let Some(instance) = selected_motion_instance(workspace) else {
+        return;
+    };
+    if ui
+        .button("Copier requête CLI template apply")
+        .on_hover_text("Copie la requête JSON du gabarit sélectionné pour l’agent CLI.")
+        .clicked()
+    {
+        let request = json!({
+            "schema_version": 1,
+            "project_id": workspace.project_id,
+            "composition_id": workspace.composition.active.as_ref().map(|composition| composition.composition_id.clone()).unwrap_or_default(),
+            "expected_revision": workspace.composition.active.as_ref().map(|composition| composition.revision).unwrap_or_default(),
+            "template_id": instance.template_id,
+            "start_us": instance.start_us,
+            "parameters": instance.parameters,
+        });
+        ctx.copy_text(serde_json::to_string_pretty(&request).unwrap_or_default());
+    }
+}
+
+fn search_field(ui: &mut egui::Ui, query: &mut String, hint: &str) {
+    ui.add(
+        egui::TextEdit::singleline(query)
+            .hint_text(hint)
+            .desired_width(ui.available_width()),
+    );
+}
+
+fn paint_scene_thumbnail(painter: &egui::Painter, rect: egui::Rect, manifest: &TemplateManifest) {
+    let background = manifest_color(manifest, "backgroundColor", PANEL);
+    let accent = manifest_color(manifest, "accentColor", ACCENT);
+    let secondary = manifest_color(manifest, "secondaryColor", accent);
+    painter.rect_filled(rect, egui::CornerRadius::same(4), background);
+    match manifest.id.as_str() {
+        "tech-terminal-punch" => {
+            painter.rect_filled(
+                egui::Rect::from_min_max(
+                    rect.left_top() + egui::vec2(rect.width() * 0.08, rect.height() * 0.12),
+                    rect.left_top() + egui::vec2(rect.width() * 0.52, rect.height() * 0.34),
+                ),
+                egui::CornerRadius::same(2),
+                accent,
+            );
+            let terminal = egui::Rect::from_min_max(
+                rect.left_top() + egui::vec2(rect.width() * 0.08, rect.height() * 0.42),
+                rect.right_bottom() - egui::vec2(rect.width() * 0.3, rect.height() * 0.16),
+            );
+            painter.rect_filled(terminal, egui::CornerRadius::same(2), PANEL_HEADER);
+            for line in 0..3 {
+                painter.line_segment(
+                    [
+                        egui::pos2(
+                            terminal.left() + 4.0,
+                            terminal.top() + 6.0 + line as f32 * 7.0,
+                        ),
+                        egui::pos2(
+                            terminal.left() + 4.0 + terminal.width() * (0.7 - line as f32 * 0.18),
+                            terminal.top() + 6.0 + line as f32 * 7.0,
+                        ),
+                    ],
+                    egui::Stroke::new(1.4, accent),
+                );
+            }
+            painter.circle_stroke(
+                rect.center() + egui::vec2(rect.width() * 0.3, 0.0),
+                rect.height() * 0.16,
+                egui::Stroke::new(1.6, secondary),
+            );
+        }
+        "agent-tree-minimal" => {
+            let root = rect.center() + egui::vec2(0.0, -rect.height() * 0.24);
+            painter.circle_filled(root, rect.height() * 0.09, accent);
+            for step in 0..6 {
+                let t = step as f32 / 5.0;
+                let leaf = egui::pos2(
+                    rect.left() + rect.width() * (0.14 + t * 0.72),
+                    rect.bottom() - rect.height() * 0.2,
+                );
+                painter.line_segment(
+                    [root, leaf],
+                    egui::Stroke::new(1.0, alpha(secondary, 190)),
+                );
+                painter.circle_filled(leaf, rect.height() * 0.06, secondary);
+            }
+        }
+        "product-tilt-sphere" => {
+            let card = egui::Rect::from_min_size(
+                rect.left_top() + egui::vec2(rect.width() * 0.12, rect.height() * 0.2),
+                egui::vec2(rect.width() * 0.42, rect.height() * 0.6),
+            );
+            let tilted = vec![
+                card.center() + egui::vec2(-card.width() * 0.5, -card.height() * 0.5 + 6.0),
+                card.center() + egui::vec2(card.width() * 0.5, -card.height() * 0.5),
+                card.center() + egui::vec2(card.width() * 0.5, card.height() * 0.5 - 6.0),
+                card.center() + egui::vec2(-card.width() * 0.5, card.height() * 0.5),
+            ];
+            painter.add(egui::Shape::convex_polygon(
+                tilted,
+                PANEL_HEADER,
+                egui::Stroke::new(1.2, accent),
+            ));
+            let center = rect.left_top() + egui::vec2(rect.width() * 0.74, rect.height() * 0.52);
+            for row in 0..4 {
+                for column in 0..3 {
+                    let offset = egui::vec2(
+                        (column as f32 - 1.0) * 7.0,
+                        (row as f32 - 1.5) * 7.0,
+                    );
+                    painter.circle_filled(
+                        center + offset,
+                        2.4,
+                        if (row + column) % 2 == 0 { accent } else { secondary },
+                    );
+                }
+            }
+        }
+        "neural-metric-explainer" => {
+            let mut nodes = Vec::new();
+            for index in 0..7 {
+                let angle = index as f32 * std::f32::consts::TAU / 7.0;
+                nodes.push(
+                    rect.center()
+                        + egui::vec2(
+                            angle.cos() * rect.width() * 0.24,
+                            angle.sin() * rect.height() * 0.26,
+                        ),
+                );
+            }
+            for (index, node) in nodes.iter().enumerate() {
+                let next = nodes[(index + 1) % nodes.len()];
+                painter.line_segment([*node, next], egui::Stroke::new(0.9, alpha(accent, 150)));
+                painter.line_segment(
+                    [*node, rect.center()],
+                    egui::Stroke::new(0.7, alpha(secondary, 90)),
+                );
+                painter.circle_filled(*node, 2.6, accent);
+            }
+            painter.rect_filled(
+                egui::Rect::from_min_size(
+                    rect.right_bottom() - egui::vec2(rect.width() * 0.34, rect.height() * 0.34),
+                    egui::vec2(rect.width() * 0.28, rect.height() * 0.24),
+                ),
+                egui::CornerRadius::same(2),
+                alpha(secondary, 120),
+            );
+        }
+        "epic-chronology-glow" => {
+            painter.circle_filled(
+                egui::pos2(rect.center().x, rect.bottom() + rect.height() * 0.2),
+                rect.height() * 0.55,
+                alpha(accent, 120),
+            );
+            for step in 0..5 {
+                let x = rect.left() + rect.width() * (0.12 + step as f32 * 0.19);
+                let y = rect.bottom() - rect.height() * (0.3 + (step as f32 * 0.08).sin() * 0.3);
+                painter.circle_filled(egui::pos2(x, y), 2.2, secondary);
+                painter.line_segment(
+                    [egui::pos2(x, y), egui::pos2(x, rect.bottom() - 4.0)],
+                    egui::Stroke::new(0.8, alpha(secondary, 120)),
+                );
+            }
+            painter.line_segment(
+                [
+                    egui::pos2(rect.left() + 4.0, rect.bottom() - 4.0),
+                    egui::pos2(rect.right() - 4.0, rect.bottom() - 4.0),
+                ],
+                egui::Stroke::new(1.3, accent),
+            );
+        }
+        _ => {
+            let bars = manifest.timeline_recipe.tracks.len().max(1);
+            for (index, track) in manifest.timeline_recipe.tracks.iter().enumerate() {
+                let top =
+                    rect.top() + 3.0 + index as f32 * ((rect.height() - 6.0) / bars as f32);
+                let height = ((rect.height() - 6.0) / bars as f32 * 0.62).max(1.5);
+                let color = if track.name == BACKDROP_TRACK {
+                    alpha(accent, 60)
+                } else {
+                    accent
+                };
+                painter.rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(rect.left() + 4.0, top),
+                        egui::pos2(rect.right() - 4.0, top + height),
+                    ),
+                    egui::CornerRadius::same(1),
+                    color,
+                );
+            }
+        }
+    }
+    painter.rect_stroke(
+        rect,
+        egui::CornerRadius::same(4),
+        egui::Stroke::new(1.0, SEPARATOR),
+        egui::StrokeKind::Inside,
+    );
+}
+
+fn paint_brick_thumbnail(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    manifest: &TemplateManifest,
+    track_name: &str,
+) {
+    let accent = manifest_color(manifest, "accentColor", ACCENT);
+    painter.rect_filled(rect, egui::CornerRadius::same(3), PANEL);
+    let clips = manifest
+        .timeline_recipe
+        .clips
+        .iter()
+        .filter(|clip| clip.track == track_name)
+        .collect::<Vec<_>>();
+    let span = i64::from(manifest.duration_seconds_default).saturating_mul(1_000_000).max(1);
+    for clip in &clips {
+        let left = rect.left() + rect.width() * (clip.offset_us.max(0) as f32 / span as f32);
+        let right = (rect.left()
+            + rect.width()
+                * ((clip.offset_us + clip.duration_us).max(0) as f32 / span as f32))
+            .min(rect.right());
+        let top = rect.top() + 3.0 + (rect.height() - 6.0) * 0.5 - 3.0;
+        painter.rect_filled(
+            egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right.max(left + 2.0), top + 6.0)),
+            egui::CornerRadius::same(2),
+            accent,
+        );
+    }
+    if clips.is_empty() {
+        painter.line_segment(
+            [
+                egui::pos2(rect.left() + 4.0, rect.center().y),
+                egui::pos2(rect.right() - 4.0, rect.center().y),
+            ],
+            egui::Stroke::new(1.4, accent),
+        );
+    }
+    painter.rect_stroke(
+        rect,
+        egui::CornerRadius::same(3),
+        egui::Stroke::new(1.0, SEPARATOR),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// Instance motion du clip sélectionné, quiz exclu.
+pub(super) fn selected_motion_instance(
+    workspace: &StudioWorkspace,
+) -> Option<TemplateInstanceMetadata> {
+    let selected = workspace.composition.selected_clip_id.as_deref()?;
+    workspace
+        .composition
+        .active
+        .as_ref()?
+        .template_instances
+        .iter()
+        .find(|instance| {
+            instance.category != "quiz"
+                && instance
+                    .member_clip_ids
+                    .iter()
+                    .any(|member| member == selected)
+        })
+        .cloned()
+}
+
+pub(super) fn motion_template_inspector(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+) -> bool {
+    let Some(instance) = selected_motion_instance(workspace) else {
+        return false;
+    };
+    let manifest = find_any_manifest(&instance.template_id).ok();
+    let read_only = workspace.composition.read_only();
+
+    ui.label(
+        egui::RichText::new(format!(
+            "GABARIT MOTION · {}",
+            manifest
+                .as_ref()
+                .map(|manifest| manifest.name.clone())
+                .unwrap_or_else(|| instance.template_id.clone())
+                .to_uppercase()
+        ))
+        .small()
+        .strong()
+        .color(ACCENT),
+    );
+    let component_total = instance.track_ids.len();
+    let hidden_tracks = workspace
+        .composition
+        .active
+        .as_ref()
+        .map(|composition| composition.folded_template_hidden_track_ids())
+        .unwrap_or_default();
+    ui.label(
+        egui::RichText::new(format!(
+            "{} s · {} calques natifs · {}",
+            instance.duration_us / 1_000_000,
+            instance.member_clip_ids.len(),
+            if instance.is_collapsed {
+                format!("replié ({component_total} pistes masquées)")
+            } else {
+                "déplié".to_owned()
+            }
+        ))
+        .small()
+        .color(TEXT_MUTED),
+    );
+    ui.add_space(8.0);
+
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let fold_label = if instance.is_collapsed {
+            format!("Déplier les {component_total} pistes")
+        } else {
+            "Replier en piste maître".to_owned()
+        };
+        let fold_response = ui.button(egui::RichText::new(fold_label).small()).on_hover_text(
+            "Le gabarit garde ses calques natifs : seules les lignes de la timeline changent.",
+        );
+        if fold_response.clicked() {
+            workspace
+                .composition
+                .set_template_instance_collapsed(&instance.instance_id, !instance.is_collapsed);
+        }
+        let backdrop_visible = instance
+            .track_ids
+            .get(BACKDROP_TRACK)
+            .and_then(|track_id| {
+                workspace
+                    .composition
+                    .active
+                    .as_ref()
+                    .and_then(|composition| {
+                        composition
+                            .tracks
+                            .iter()
+                            .find(|track| &track.track_id == track_id)
+                            .map(|track| track.visible)
+                    })
+            })
+            .unwrap_or(false);
+        let overlay_response = ui
+            .button(egui::RichText::new(if backdrop_visible {
+                "Fond visible"
+            } else {
+                "Fond transparent"
+            })
+            .small())
+            .on_hover_text("Masque ou ramène la piste V_Fond du gabarit.");
+        if overlay_response.clicked() {
+            workspace.composition.set_template_component_track_visibility(
+                &instance.instance_id,
+                BACKDROP_TRACK,
+                !backdrop_visible,
+            );
+        }
+    });
+    ui.add_space(6.0);
+
+    if let Some(manifest) = manifest.as_ref() {
+        components_block(ui, workspace, manifest, &instance, &hidden_tracks, read_only);
+    }
+
+    ui.add_space(8.0);
+    ui.label(
+        egui::RichText::new("STRUCTURE")
+            .small()
+            .strong()
+            .color(TEXT_MUTED),
+    );
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let detach_response = ui
+            .add_enabled(
+                !read_only,
+                egui::Button::new(egui::RichText::new("Décomposer").small()),
+            )
+            .on_hover_text(
+                "Garde tous les calques et retire le lien du gabarit : réglage libre ensuite.",
+            );
+        if detach_response.clicked() {
+            workspace.composition.detach_template_instance(&instance.instance_id);
+        }
+        let remove_response = ui
+            .add_enabled(
+                !read_only,
+                egui::Button::new(egui::RichText::new("Supprimer le template").small()),
+            )
+            .on_hover_text("Retire tous les calques du gabarit et ses pistes devenues vides.");
+        if remove_response.clicked() {
+            workspace.composition.remove_template_instance(&instance.instance_id);
+        }
+    });
+    ui.add_space(8.0);
+
+    palette_row(ui, workspace, manifest.as_ref(), &instance, read_only);
+    ui.add_space(8.0);
+
+    if let Some(manifest) = manifest.as_ref() {
+        parameter_form(ui, workspace, manifest, instance, read_only);
+    }
+
+    ui.add_space(8.0);
+    ui.checkbox(
+        &mut editor_ui.template_inspector_show_native_layer,
+        "Réglage fin du calque sélectionné",
+    )
+    .on_hover_text("Affiche les contrôles natifs du calque sous le gabarit, sans casser le lien.");
+    let _ = ctx;
+    editor_ui.template_inspector_show_native_layer
+}
+
+fn components_block(
+    ui: &mut egui::Ui,
+    workspace: &mut StudioWorkspace,
+    manifest: &TemplateManifest,
+    instance: &TemplateInstanceMetadata,
+    hidden_tracks: &std::collections::HashSet<String>,
+    read_only: bool,
+) {
+    ui.label(
+        egui::RichText::new("COMPOSANTS DÉCOMPOSABLES")
+            .small()
+            .strong()
+            .color(TEXT_MUTED),
+    );
+    let tracks = manifest
+        .timeline_recipe
+        .tracks
+        .iter()
+        .filter_map(|track| {
+            instance
+                .track_ids
+                .get(&track.name)
+                .map(|track_id| (track.name.clone(), track_id.clone()))
+        })
+        .collect::<Vec<_>>();
+    let mut action: Option<(&'static str, String)> = None;
+    for (track_name, track_id) in &tracks {
+        let visible = workspace
+            .composition
+            .active
+            .as_ref()
+            .and_then(|composition| {
+                composition
+                    .tracks
+                    .iter()
+                    .find(|track| &track.track_id == track_id)
+                    .map(|track| track.visible)
+            })
+            .unwrap_or(true);
+        let count = instance
+            .member_clip_ids
+            .iter()
+            .filter(|clip_id| {
+                workspace
+                    .composition
+                    .active
+                    .as_ref()
+                    .is_some_and(|composition| clip_lives_on_track(composition, clip_id, track_id))
+            })
+            .count();
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(
+                egui::RichText::new(brick_label(&manifest.id, track_name))
+                    .small()
+                    .color(if visible { TEXT } else { TEXT_MUTED }),
+            );
+            ui.label(
+                egui::RichText::new(format!("{count}"))
+                    .size(TEXT_TINY)
+                    .color(TEXT_DISABLED),
+            );
+            if hidden_tracks.contains(track_id) {
+                ui.label(
+                    egui::RichText::new("repliée")
+                        .size(TEXT_TINY)
+                        .color(TEXT_DISABLED),
+                );
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let remove_response = ui
+                    .add_enabled(
+                        !read_only,
+                        egui::Button::new(egui::RichText::new("Retirer").size(TEXT_TINY)).frame(false),
+                    )
+                    .on_hover_text("Supprime les calques de ce composant et sa piste.");
+                if remove_response.clicked() {
+                    action = Some(("remove", track_name.clone()));
+                }
+                let isolate_response = ui
+                    .add_enabled(
+                        !read_only,
+                        egui::Button::new(egui::RichText::new("Isoler").size(TEXT_TINY)).frame(false),
+                    )
+                    .on_hover_text("Masque tous les autres composants du gabarit.");
+                if isolate_response.clicked() {
+                    action = Some(("isolate", track_name.clone()));
+                }
+                let target_response = ui
+                    .add_enabled(
+                        !read_only,
+                        egui::Button::new(egui::RichText::new("Cibler").size(TEXT_TINY)).frame(false),
+                    )
+                    .on_hover_text("Sélectionne les calques de ce composant.");
+                if target_response.clicked() {
+                    action = Some(("target", track_name.clone()));
+                }
+                let eye_response = ui
+                    .add_enabled(
+                        !read_only,
+                        egui::Button::new(
+                            egui::RichText::new(if visible { "Affiché" } else { "Masqué" })
+                                .size(TEXT_TINY)
+                                .color(if visible { ACCENT } else { TEXT_DISABLED }),
+                        )
+                        .frame(false),
+                    )
+                    .on_hover_text(if visible {
+                        "Masquer ce composant"
+                    } else {
+                        "Afficher ce composant"
+                    });
+                if eye_response.clicked() {
+                    action = Some(("visibility", track_name.clone()));
+                }
+            });
+        });
+    }
+    let action = action
+        .as_ref()
+        .map(|(kind, track_name)| (*kind, track_name.as_str()));
+    match action {
+        Some(("remove", track_name)) => {
+            workspace
+                .composition
+                .remove_motion_template_component(&instance.instance_id, track_name);
+        }
+        Some(("isolate", track_name)) => {
+            workspace
+                .composition
+                .isolate_motion_template_component(&instance.instance_id, track_name);
+        }
+        Some(("visibility", track_name)) => {
+            let visible = tracks
+                .iter()
+                .find(|(name, _)| name == track_name)
+                .and_then(|(_, track_id)| {
+                    workspace.composition.active.as_ref().and_then(|composition| {
+                        composition
+                            .tracks
+                            .iter()
+                            .find(|track| &track.track_id == track_id)
+                            .map(|track| track.visible)
+                    })
+                })
+                .unwrap_or(true);
+            workspace
+                .composition
+                .set_template_component_track_visibility(
+                    &instance.instance_id,
+                    track_name,
+                    !visible,
+                );
+        }
+        Some(("target", track_name)) => {
+            let clip_ids = instance
+                .member_clip_ids
+                .iter()
+                .filter(|clip_id| {
+                    workspace.composition.active.as_ref().is_some_and(|composition| {
+                        tracks
+                            .iter()
+                            .find(|(name, _)| name == track_name)
+                            .is_some_and(|(_, track_id)| {
+                                clip_lives_on_track(composition, clip_id, track_id)
+                            })
+                    })
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            if let Some((first, rest)) = clip_ids.split_first() {
+                workspace.composition.select_clip(Some(first.clone()));
+                for clip_id in rest {
+                    workspace.composition.toggle_clip_selection(clip_id);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn clip_lives_on_track(
+    composition: &crate::editing_studio::Composition,
+    clip_id: &str,
+    track_id: &str,
+) -> bool {
+    composition
+        .clip_timing_on_track(clip_id)
+        .is_some_and(|(_, _, clip_track_id)| clip_track_id == track_id)
+}
+
+const WEB_PALETTES: [(&str, &str, &str, &str); 5] = [
+    ("Fable Néon", "#101216", "#C6FF33", "#EF4444"),
+    ("Grafikcem Serif", "#141413", "#D96B52", "#F4F3EF"),
+    ("Claude Ambre 3D", "#0D0B07", "#F2B728", "#FFF7E6"),
+    ("Neural Cyber", "#05060A", "#9B72FF", "#38BDF8"),
+    ("Ember Docu", "#08060C", "#E58E3C", "#E8D468"),
+];
+
+fn palette_row(
+    ui: &mut egui::Ui,
+    workspace: &mut StudioWorkspace,
+    manifest: Option<&TemplateManifest>,
+    instance: &TemplateInstanceMetadata,
+    read_only: bool,
+) {
+    ui.label(
+        egui::RichText::new("PALETTES DE RÉFÉRENCE")
+            .small()
+            .strong()
+            .color(TEXT_MUTED),
+    );
+    let mut applied: Option<Map<String, Value>> = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for (label, background, accent, secondary) in WEB_PALETTES {
+            let mut parameters = instance
+                .parameters
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect::<Map<String, Value>>();
+            let mut has = false;
+            for (key, hex) in [
+                ("backgroundColor", background),
+                ("accentColor", accent),
+                ("secondaryColor", secondary),
+            ] {
+                let declared = manifest
+                    .and_then(|manifest| manifest_parameter(manifest, key))
+                    .is_some_and(|parameter| parameter.kind == TemplateParameterKind::ColorHex);
+                if declared && parameters.contains_key(key) {
+                    parameters.insert(key.to_owned(), Value::String((*hex).to_owned()));
+                    has = true;
+                }
+            }
+            if !has {
+                continue;
+            }
+            let response = ui
+                .add_enabled(
+                    !read_only,
+                    egui::Button::new(
+                        egui::RichText::new(label).size(TEXT_TINY).color(TEXT),
+                    )
+                    .fill(from_hex(accent, PANEL_RAISED)),
+                )
+                .on_hover_text(format!("Fond {background} · accent {accent} · secondaire {secondary}"));
+            if response.clicked() {
+                applied = Some(parameters);
+            }
+        }
+    });
+    if let Some(parameters) = applied {
+        workspace
+            .composition
+            .update_template_instance_parameters(&instance.instance_id, &parameters);
+    }
+}
+
+fn parameter_form(
+    ui: &mut egui::Ui,
+    workspace: &mut StudioWorkspace,
+    manifest: &TemplateManifest,
+    instance: TemplateInstanceMetadata,
+    read_only: bool,
+) {
+    ui.label(
+        egui::RichText::new("PARAMÈTRES DU GABARIT")
+            .small()
+            .strong()
+            .color(TEXT_MUTED),
+    );
+    let mut parameters = instance
+        .parameters
+        .iter()
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect::<Map<String, Value>>();
+    let mut changed = false;
+    let image_assets = workspace
+        .composition
+        .active
+        .as_ref()
+        .map(|composition| {
+            composition
+                .assets
+                .iter()
+                .filter(|asset| {
+                    asset.kind != crate::editing_studio::CompositionAssetKind::Audio
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
+    ui.add_enabled_ui(!read_only, |ui| {
+        for parameter in &manifest.parameters {
+            match parameter.kind {
+                TemplateParameterKind::Text => {
+                    let multiline = parameter.max_chars.unwrap_or(0) > 120;
+                    changed |= text_parameter(
+                        ui,
+                        &instance.instance_id,
+                        parameter,
+                        &mut parameters,
+                        multiline,
+                    );
+                }
+                TemplateParameterKind::StringList => {
+                    changed |= list_parameter(ui, &instance.instance_id, parameter, &mut parameters);
+                }
+                TemplateParameterKind::Integer => {
+                    let minimum = parameter.minimum.unwrap_or(1);
+                    let maximum = parameter.maximum.unwrap_or(600);
+                    let mut value = parameters
+                        .get(&parameter.key)
+                        .and_then(Value::as_i64)
+                        .unwrap_or(minimum);
+                    ui.add_space(4.0);
+                    ui.label(&parameter.label);
+                    if ui
+                        .add(
+                            egui::Slider::new(&mut value, minimum..=maximum)
+                                .suffix(if parameter.key.contains("Seconds") { " s" } else { "" }),
+                        )
+                        .changed()
+                    {
+                        parameters.insert(parameter.key.clone(), json!(value));
+                        changed = true;
+                    }
+                }
+                TemplateParameterKind::ColorHex => {
+                    let hex = parameters
+                        .get(&parameter.key)
+                        .and_then(Value::as_str)
+                        .unwrap_or("#101216")
+                        .to_owned();
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.label(&parameter.label);
+                        let mut color = from_hex(&hex, PANEL_RAISED);
+                        if ui.color_edit_button_srgba(&mut color).changed() {
+                            parameters.insert(parameter.key.clone(), Value::String(to_hex(color)));
+                            changed = true;
+                        }
+                    });
+                }
+                TemplateParameterKind::AssetId => {
+                    let current = parameters
+                        .get(&parameter.key)
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    ui.add_space(4.0);
+                    ui.label(&parameter.label);
+                    let selected_name = image_assets
+                        .iter()
+                        .find(|asset| asset.asset_id == current)
+                        .map(|asset| asset.name.clone())
+                        .unwrap_or_else(|| "Aucun média".to_owned());
+                    let mut selection = current.clone();
+                    egui::ComboBox::from_id_salt((
+                        "motion-template-asset",
+                        instance.instance_id.as_str(),
+                        parameter.key.as_str(),
+                    ))
+                    .selected_text(selected_name)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut selection, String::new(), "Aucun");
+                        for asset in &image_assets {
+                            ui.selectable_value(
+                                &mut selection,
+                                asset.asset_id.clone(),
+                                &asset.name,
+                            );
+                        }
+                    });
+                    if selection != current {
+                        parameters.insert(
+                            parameter.key.clone(),
+                            if selection.is_empty() {
+                                Value::Null
+                            } else {
+                                Value::String(selection)
+                            },
+                        );
+                        changed = true;
+                    }
+                }
+            }
+        }
+    });
+
+    if changed {
+        workspace
+            .composition
+            .update_template_instance_parameters(&instance.instance_id, &parameters);
+    }
+}
+
+fn text_parameter(
+    ui: &mut egui::Ui,
+    instance_id: &str,
+    parameter: &TemplateParameter,
+    parameters: &mut Map<String, Value>,
+    multiline: bool,
+) -> bool {
+    let mut text = parameters
+        .get(&parameter.key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    ui.add_space(4.0);
+    ui.label(&parameter.label);
+    let response = if multiline {
+        ui.add(
+            egui::TextEdit::multiline(&mut text)
+                .id_salt(("motion-template-text", instance_id, parameter.key.as_str()))
+                .desired_rows(2)
+                .desired_width(ui.available_width())
+                .char_limit(parameter.max_chars.unwrap_or(2_000)),
+        )
+    } else {
+        ui.add(
+            egui::TextEdit::singleline(&mut text)
+                .id_salt(("motion-template-text", instance_id, parameter.key.as_str()))
+                .desired_width(ui.available_width())
+                .char_limit(parameter.max_chars.unwrap_or(240)),
+        )
+    };
+    if response.changed() {
+        parameters.insert(parameter.key.clone(), Value::String(text));
+        true
+    } else {
+        false
+    }
+}
+
+fn list_parameter(
+    ui: &mut egui::Ui,
+    instance_id: &str,
+    parameter: &TemplateParameter,
+    parameters: &mut Map<String, Value>,
+) -> bool {
+    let mut values = parameters
+        .get(&parameter.key)
+        .and_then(Value::as_array)
+        .map(|entries| {
+            entries
+                .iter()
+                .map(|entry| entry.as_str().unwrap_or_default().to_owned())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    ui.add_space(4.0);
+    ui.label(&parameter.label);
+    let minimum = parameter.min_items.unwrap_or(0);
+    let maximum = parameter.max_items.unwrap_or(12);
+    let mut changed = false;
+    let mut remove_index = None;
+    let row_count = values.len();
+    for (index, value) in values.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let removed = row_count > minimum
+                && ui
+                    .add(
+                        egui::Button::new(egui::RichText::new("-").size(TEXT_SMALL))
+                            .min_size(egui::vec2(20.0, 0.0)),
+                    )
+                    .on_hover_text("Retirer cette ligne")
+                    .clicked();
+            if removed {
+                remove_index = Some(index);
+            }
+            // Le champ prend la largeur réellement restante : soustraire une constante figée
+            // faisait déborder le texte hors du panneau dès qu’il rétrécissait.
+            changed |= ui
+                .add(
+                    egui::TextEdit::singleline(value)
+                        .id_salt(("motion-template-list", instance_id, parameter.key.as_str(), index))
+                        .desired_width(ui.available_width().max(40.0)),
+                )
+                .changed();
+        });
+    }
+    if let Some(index) = remove_index {
+        values.remove(index);
+        changed = true;
+    }
+    if values.len() < maximum
+        && ui
+            .add(
+                egui::Button::new(egui::RichText::new("+ Ajouter").size(TEXT_TINY).color(ACCENT))
+                    .frame(false),
+            )
+            .clicked()
+    {
+        values.push(String::new());
+        changed = true;
+    }
+    if changed {
+        parameters.insert(
+            parameter.key.clone(),
+            Value::Array(values.into_iter().map(Value::String).collect()),
+        );
+    }
+    changed
+}

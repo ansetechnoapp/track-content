@@ -198,7 +198,7 @@ test("le modèle Studio porte la liaison Audacity avec unicité et titre exact",
   assert.match(domain, /audacityLink: AudacityProjectLink \| null/);
   assert.match(domain, /export function audacityLinkInvariantError/);
   assert.match(domain, /doit être exactement identique au titre du projet Audacity lié/);
-  assert.match(domain, /audacityLink,\n {4}scenes,/);
+  assert.match(domain, /audacityLink,\r?\n {4}scenes,/);
   assert.match(service, /audacityLinkInvariantError/);
   assert.match(service, /idx_content_production_audacity_path_owner/);
   assert.match(service, /Ce projet Audacity est déjà lié au projet Studio/);

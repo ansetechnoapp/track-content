@@ -103,7 +103,17 @@ test("the status CLI recovers an offline snapshot without claiming a session own
     response.writeHead(503, { "content-type": "application/json" });
     response.end(JSON.stringify({ error: "fixture offline" }));
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = await new Promise((resolve, reject) => {
+    function tryPort(candidate) {
+      const srv = createServer();
+      srv.once("error", () => tryPort(candidate + 1));
+      srv.listen(candidate, "127.0.0.1", () => {
+        srv.close((error) => (error ? reject(error) : resolve(candidate)));
+      });
+    }
+    tryPort(9200 + Math.floor(Math.random() * 500));
+  });
+  await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const result = await execFileAsync(process.execPath, ["tools/agent-script-manager.mjs", "status", "run-1", "--project-id", "project-a"], {
     windowsHide: true,

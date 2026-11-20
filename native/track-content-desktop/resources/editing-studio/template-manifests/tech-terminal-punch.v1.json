@@ -1,0 +1,293 @@
+{
+  "$schema": "../template-manifest.v1.schema.json",
+  "id": "tech-terminal-punch",
+  "version": 1,
+  "category": "motion",
+  "name": "Terminal technique",
+  "description": "Accroche typographiée, badge néon incliné, fenêtre terminal, compteur odomètre et journal de migration.",
+  "durationSecondsDefault": 15,
+  "durationSecondsRange": [5, 30],
+  "supportedAspectRatios": ["16:9", "9:16"],
+  "parameters": [
+    { "key": "hookTitle", "type": "text", "label": "Accroche", "default": "frontend?", "targetClipRole": "hook_question", "maxChars": 60 },
+    { "key": "hookBadge", "type": "text", "label": "Badge d'accroche", "default": "light work.", "targetClipRole": "hook_badge", "maxChars": 40 },
+    { "key": "sectionKicker", "type": "text", "label": "Surtitre de section", "default": "BACKEND · 2/4", "targetClipRole": "section_kicker", "maxChars": 60 },
+    { "key": "sectionTitle", "type": "text", "label": "Titre de section", "default": "a database migration", "targetClipRole": "section_title", "maxChars": 80 },
+    { "key": "terminalCommand", "type": "text", "label": "Commande du terminal", "default": "$ migrate up 0042_users_v2", "targetClipRole": "terminal_cmd", "maxChars": 120 },
+    { "key": "counterTarget", "type": "text", "label": "Valeur du compteur", "default": "89,196", "targetClipRole": "counter_value", "maxChars": 24 },
+    { "key": "counterLabel", "type": "text", "label": "Libellé du compteur", "default": "ROWS MIGRATED", "targetClipRole": "counter_label", "maxChars": 40 },
+    { "key": "tableRows", "type": "string_list", "label": "Lignes du journal", "default": ["48211 · user_a91f · v2 ✓", "48248 · user_c80e · v1", "48285 · user_e6fd · v1", "48322 · user_105ec · v1"], "targetClipRole": "table_row", "minItems": 2, "maxItems": 4, "maxChars": 60 },
+    { "key": "backgroundColor", "type": "color_hex", "label": "Fond", "default": "#101216", "targetClipRole": "background" },
+    { "key": "accentColor", "type": "color_hex", "label": "Accent", "default": "#C6FF33", "targetClipRole": "hook_badge" },
+    { "key": "secondaryColor", "type": "color_hex", "label": "Couleur secondaire", "default": "#EF4444", "targetClipRole": "section_kicker" },
+    { "key": "durationSeconds", "type": "integer", "label": "Durée globale", "default": 15, "minimum": 5, "maximum": 30, "targetClipRole": "timeline_duration" }
+  ],
+  "timelineRecipe": {
+    "tracks": [
+      { "name": "V_Fond", "kind": "video" },
+      { "name": "V_Titre_Badge", "kind": "video" },
+      { "name": "V_Terminal", "kind": "video" },
+      { "name": "V_Compteur", "kind": "video" },
+      { "name": "V_Tableau", "kind": "video" }
+    ],
+    "clips": [
+      {
+        "role": "background",
+        "kind": "text",
+        "track": "V_Fond",
+        "offsetUs": 0,
+        "durationUs": 15000000,
+        "textTemplate": "",
+        "style": {
+          "fontSizePx": 8,
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 50,
+          "colorHex": "#FFFFFF",
+          "boxStyle": {
+            "widthPercent": 100,
+            "heightPercent": 100,
+            "backgroundColorParameter": "backgroundColor",
+            "proceduralPattern": "paper_grain_backdrop"
+          }
+        }
+      },
+      {
+        "role": "hook_question",
+        "kind": "text",
+        "track": "V_Titre_Badge",
+        "offsetUs": 0,
+        "durationUs": 3500000,
+        "parameterKey": "hookTitle",
+        "textTemplate": "{{hookTitle}}",
+        "style": { "fontSizePx": 76, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 40, "colorHex": "#F2F4F7", "boxStyle": { "widthPercent": 70 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 64, "boxStyle": { "widthPercent": 86 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 260000, "value": 1 }
+        ]
+      },
+      {
+        "role": "hook_badge",
+        "kind": "text",
+        "track": "V_Titre_Badge",
+        "offsetUs": 350000,
+        "durationUs": 3150000,
+        "parameterKey": "hookBadge",
+        "textTemplate": "{{hookBadge}}",
+        "style": {
+          "fontSizePx": 30,
+          "fontWeight": "bold",
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 56,
+          "colorParameter": "accentColor",
+          "boxStyle": {
+            "widthPercent": 30,
+            "heightPercent": 8,
+            "backgroundColorHex": "#0B0D10",
+            "borderColorParameter": "accentColor",
+            "borderWidthPx": 2,
+            "cornerRadiusPx": 8,
+            "paddingXPx": 18,
+            "paddingYPx": 10,
+            "proceduralPattern": "angled_neon_badge"
+          }
+        },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 26, "boxStyle": { "widthPercent": 52 } } },
+        "keyframes": [
+          { "property": "scale_x", "offsetUs": 0, "value": 0.85 },
+          { "property": "scale_x", "offsetUs": 300000, "value": 1 },
+          { "property": "scale_y", "offsetUs": 0, "value": 0.85 },
+          { "property": "scale_y", "offsetUs": 300000, "value": 1 },
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 200000, "value": 1 }
+        ]
+      },
+      {
+        "role": "section_kicker",
+        "kind": "text",
+        "track": "V_Terminal",
+        "offsetUs": 3500000,
+        "durationUs": 11500000,
+        "parameterKey": "sectionKicker",
+        "textTemplate": "{{sectionKicker}}",
+        "style": { "fontSizePx": 22, "align": "left", "xPercent": 14, "yPercent": 14, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 60 } },
+        "aspectRatioStyles": { "9:16": { "xPercent": 8, "fontSizePx": 20, "boxStyle": { "widthPercent": 84 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 220000, "value": 1 }
+        ]
+      },
+      {
+        "role": "section_title",
+        "kind": "text",
+        "track": "V_Terminal",
+        "offsetUs": 3500000,
+        "durationUs": 11500000,
+        "parameterKey": "sectionTitle",
+        "textTemplate": "{{sectionTitle}}",
+        "style": { "fontSizePx": 46, "fontWeight": "bold", "align": "left", "xPercent": 14, "yPercent": 20, "colorHex": "#F2F4F7", "boxStyle": { "widthPercent": 66 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 38, "xPercent": 8, "boxStyle": { "widthPercent": 84 } } },
+        "keyframes": [
+          { "property": "position_y", "offsetUs": 0, "value": 26 },
+          { "property": "position_y", "offsetUs": 320000, "value": 0 },
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 320000, "value": 1 }
+        ]
+      },
+      {
+        "role": "terminal_frame",
+        "kind": "text",
+        "track": "V_Terminal",
+        "offsetUs": 3600000,
+        "durationUs": 11400000,
+        "textTemplate": "",
+        "style": {
+          "fontSizePx": 8,
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 60,
+          "colorHex": "#FFFFFF",
+          "boxStyle": {
+            "widthPercent": 78,
+            "heightPercent": 62,
+            "backgroundColorHex": "#0B0D10",
+            "borderColorHex": "#23272F",
+            "borderWidthPx": 2,
+            "cornerRadiusPx": 14,
+            "proceduralPattern": "terminal_window"
+          }
+        },
+        "aspectRatioStyles": { "9:16": { "boxStyle": { "widthPercent": 90, "heightPercent": 46 } } },
+        "keyframes": [
+          { "property": "scale_x", "offsetUs": 0, "value": 0.96 },
+          { "property": "scale_x", "offsetUs": 260000, "value": 1 },
+          { "property": "scale_y", "offsetUs": 0, "value": 0.9 },
+          { "property": "scale_y", "offsetUs": 260000, "value": 1 },
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 160000, "value": 1 }
+        ]
+      },
+      {
+        "role": "terminal_cmd",
+        "kind": "text",
+        "track": "V_Terminal",
+        "offsetUs": 3900000,
+        "durationUs": 11100000,
+        "parameterKey": "terminalCommand",
+        "textTemplate": "{{terminalCommand}}",
+        "style": { "fontSizePx": 26, "align": "left", "xPercent": 17, "yPercent": 35, "colorParameter": "accentColor", "boxStyle": { "widthPercent": 62, "proceduralPattern": "typewriter_code" } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 22, "xPercent": 9, "boxStyle": { "widthPercent": 78 } } }
+      },
+      {
+        "role": "counter_value",
+        "kind": "text",
+        "track": "V_Compteur",
+        "offsetUs": 4200000,
+        "durationUs": 10800000,
+        "parameterKey": "counterTarget",
+        "textTemplate": "{{counterTarget}}",
+        "style": { "fontSizePx": 64, "fontWeight": "bold", "align": "left", "xPercent": 17, "yPercent": 45, "colorHex": "#FFFFFF", "boxStyle": { "widthPercent": 46, "proceduralPattern": "odometer_counter" } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 56, "xPercent": 9, "boxStyle": { "widthPercent": 68 } } }
+      },
+      {
+        "role": "counter_label",
+        "kind": "text",
+        "track": "V_Compteur",
+        "offsetUs": 4200000,
+        "durationUs": 10800000,
+        "parameterKey": "counterLabel",
+        "textTemplate": "{{counterLabel}}",
+        "style": { "fontSizePx": 18, "align": "left", "xPercent": 17, "yPercent": 51, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 46 } },
+        "aspectRatioStyles": { "9:16": { "xPercent": 9, "boxStyle": { "widthPercent": 68 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 300000, "value": 1 }
+        ]
+      },
+      {
+        "role": "table_header",
+        "kind": "text",
+        "track": "V_Tableau",
+        "offsetUs": 4600000,
+        "durationUs": 10400000,
+        "textTemplate": "ID            USER                 SCHEMA",
+        "style": { "fontSizePx": 18, "align": "left", "xPercent": 17, "yPercent": 58, "colorHex": "#5C6470", "boxStyle": { "widthPercent": 64 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 15, "xPercent": 9, "boxStyle": { "widthPercent": 82 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 240000, "value": 1 }
+        ]
+      },
+      {
+        "role": "table_row",
+        "kind": "text",
+        "track": "V_Tableau",
+        "offsetUs": 4900000,
+        "durationUs": 10100000,
+        "listIndex": 0,
+        "textTemplate": "{{tableRows[0]}}",
+        "style": { "fontSizePx": 20, "align": "left", "xPercent": 17, "yPercent": 64, "colorHex": "#C9CFD8", "boxStyle": { "widthPercent": 64 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 18, "xPercent": 9, "yPercent": 64, "boxStyle": { "widthPercent": 82 } } },
+        "keyframes": [
+          { "property": "position_x", "offsetUs": 0, "value": -28 },
+          { "property": "position_x", "offsetUs": 220000, "value": 0 },
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 180000, "value": 1 }
+        ]
+      },
+      {
+        "role": "table_row",
+        "kind": "text",
+        "track": "V_Tableau",
+        "offsetUs": 5200000,
+        "durationUs": 9800000,
+        "listIndex": 1,
+        "textTemplate": "{{tableRows[1]}}",
+        "style": { "fontSizePx": 20, "align": "left", "xPercent": 17, "yPercent": 70, "colorHex": "#C9CFD8", "boxStyle": { "widthPercent": 64 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 18, "xPercent": 9, "yPercent": 70, "boxStyle": { "widthPercent": 82 } } },
+        "keyframes": [
+          { "property": "position_x", "offsetUs": 0, "value": -28 },
+          { "property": "position_x", "offsetUs": 220000, "value": 0 },
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 180000, "value": 1 }
+        ]
+      },
+      {
+        "role": "table_row",
+        "kind": "text",
+        "track": "V_Tableau",
+        "offsetUs": 5500000,
+        "durationUs": 9500000,
+        "listIndex": 2,
+        "textTemplate": "{{tableRows[2]}}",
+        "style": { "fontSizePx": 20, "align": "left", "xPercent": 17, "yPercent": 76, "colorHex": "#C9CFD8", "boxStyle": { "widthPercent": 64 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 18, "xPercent": 9, "yPercent": 76, "boxStyle": { "widthPercent": 82 } } },
+        "keyframes": [
+          { "property": "position_x", "offsetUs": 0, "value": -28 },
+          { "property": "position_x", "offsetUs": 220000, "value": 0 },
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 180000, "value": 1 }
+        ]
+      },
+      {
+        "role": "table_row",
+        "kind": "text",
+        "track": "V_Tableau",
+        "offsetUs": 5800000,
+        "durationUs": 9200000,
+        "listIndex": 3,
+        "textTemplate": "{{tableRows[3]}}",
+        "style": { "fontSizePx": 20, "align": "left", "xPercent": 17, "yPercent": 82, "colorHex": "#C9CFD8", "boxStyle": { "widthPercent": 64 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 18, "xPercent": 9, "yPercent": 82, "boxStyle": { "widthPercent": 82 } } },
+        "keyframes": [
+          { "property": "position_x", "offsetUs": 0, "value": -28 },
+          { "property": "position_x", "offsetUs": 220000, "value": 0 },
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 180000, "value": 1 }
+        ]
+      }
+    ]
+  }
+}

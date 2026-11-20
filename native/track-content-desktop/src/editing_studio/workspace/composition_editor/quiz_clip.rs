@@ -168,10 +168,10 @@ impl CompositionEditorState {
         let Some(instance) = candidate
             .template_instances
             .iter()
-            .find(|instance| instance.instance_id == instance_id && instance.category == "quiz")
+            .find(|instance| instance.instance_id == instance_id)
             .cloned()
         else {
-            self.error = Some("Le gabarit Quiz sélectionné n’existe plus.".into());
+            self.error = Some("Le gabarit sélectionné n’existe plus.".into());
             return false;
         };
         if instance
@@ -179,9 +179,15 @@ impl CompositionEditorState {
             .values()
             .any(|track_id| candidate.track_is_locked(track_id))
         {
-            self.error = Some("Une piste du gabarit Quiz est verrouillée.".into());
+            self.error = Some("Une piste du gabarit est verrouillée.".into());
             return false;
         }
+        let track_visibility: std::collections::HashMap<String, bool> = candidate
+            .tracks
+            .iter()
+            .filter(|track| instance.track_ids.values().any(|id| id == &track.track_id))
+            .map(|track| (track.track_id.clone(), track.visible))
+            .collect();
         if let Err(error) = crate::editing_studio::apply_template(
             &mut candidate,
             &instance.template_id,
@@ -192,6 +198,11 @@ impl CompositionEditorState {
             self.error = Some(error);
             return false;
         }
+        for track in &mut candidate.tracks {
+            if let Some(&visible) = track_visibility.get(&track.track_id) {
+                track.visible = visible;
+            }
+        }
         if let Err(error) = candidate.validate() {
             self.error = Some(error);
             return false;
@@ -201,6 +212,63 @@ impl CompositionEditorState {
         self.active = Some(candidate);
         self.mark_changed();
         true
+    }
+
+    pub fn set_template_instance_collapsed(&mut self, instance_id: &str, collapsed: bool) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return false;
+        }
+        let folded = self
+            .active
+            .as_ref()
+            .and_then(|composition| {
+                composition
+                    .template_instances
+                    .iter()
+                    .find(|instance| instance.instance_id == instance_id)
+                    .map(|instance| instance.is_collapsed)
+            });
+        match folded {
+            None => {
+                self.error = Some("Le gabarit sélectionné n’existe plus.".into());
+                false
+            }
+            Some(current) if current == collapsed => false,
+            Some(_) => {
+                self.snapshot_undo_coalesced(&format!("template-collapse:{instance_id}"));
+                if let Some(composition) = self.active.as_mut() {
+                    for instance in &mut composition.template_instances {
+                        if instance.instance_id == instance_id {
+                            instance.is_collapsed = collapsed;
+                        }
+                    }
+                }
+                self.mark_changed();
+                true
+            }
+        }
+    }
+
+    /// Calques masqués sur la timeline tant que leur gabarit reste plié : tous sauf le calque maître.
+    pub fn folded_template_member_ids(&self) -> HashSet<String> {
+        self.active
+            .as_ref()
+            .map(|composition| {
+                composition
+                    .template_instances
+                    .iter()
+                    .filter(|instance| instance.is_collapsed)
+                    .flat_map(|instance| {
+                        instance
+                            .member_clip_ids
+                            .iter()
+                            .filter(move |clip_id| **clip_id != instance.master_clip_id)
+                            .cloned()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     pub fn detach_template_instance(&mut self, instance_id: &str) -> bool {
@@ -214,10 +282,10 @@ impl CompositionEditorState {
         let Some(instance) = candidate
             .template_instances
             .iter()
-            .find(|instance| instance.instance_id == instance_id && instance.category == "quiz")
+            .find(|instance| instance.instance_id == instance_id)
             .cloned()
         else {
-            self.error = Some("Le gabarit Quiz sélectionné n’existe plus.".into());
+            self.error = Some("Le gabarit sélectionné n’existe plus.".into());
             return false;
         };
         candidate.template_instances.retain(|entry| entry.instance_id != instance_id);

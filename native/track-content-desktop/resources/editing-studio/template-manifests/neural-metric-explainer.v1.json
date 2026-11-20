@@ -1,0 +1,264 @@
+{
+  "$schema": "../template-manifest.v1.schema.json",
+  "id": "neural-metric-explainer",
+  "version": 1,
+  "category": "motion",
+  "name": "Vulgarisation par métrique neuronale",
+  "description": "Nuage de fragments flottants, maillage de neurones, boîte de compteur odomètre et axe de progression.",
+  "durationSecondsDefault": 18,
+  "durationSecondsRange": [5, 30],
+  "supportedAspectRatios": ["16:9", "9:16"],
+  "parameters": [
+    { "key": "seriesTitle", "type": "text", "label": "Titre de série", "default": "HOW A LANGUAGE MODEL IS MADE", "targetClipRole": "doc_header", "maxChars": 80 },
+    { "key": "stepLabel", "type": "text", "label": "Étape", "default": "STEP 03/07 · NETWORK", "targetClipRole": "step_indicator", "maxChars": 60 },
+    { "key": "floatingSnippets", "type": "string_list", "label": "Fragments flottants", "default": ["a² + b² = c²", "import numpy as np", "Bonjour le monde", "{\"key\": \"value\"}"], "targetClipRole": "floating_snippet", "minItems": 2, "maxItems": 4, "maxChars": 60 },
+    { "key": "metricLabel", "type": "text", "label": "Libellé de la métrique", "default": "PARAMETERS", "targetClipRole": "metric_label", "maxChars": 40 },
+    { "key": "metricTarget", "type": "text", "label": "Valeur de la métrique", "default": "47,152,463,253", "targetClipRole": "metric_value", "maxChars": 24 },
+    { "key": "punchlineText", "type": "text", "label": "Punchline", "default": "BILLIONS OF PARAMETERS. ALL RANDOM. FOR NOW.", "targetClipRole": "bottom_punchline", "maxChars": 120 },
+    { "key": "backgroundColor", "type": "color_hex", "label": "Fond", "default": "#05060A", "targetClipRole": "background" },
+    { "key": "accentColor", "type": "color_hex", "label": "Accent", "default": "#9B72FF", "targetClipRole": "neural_mesh" },
+    { "key": "secondaryColor", "type": "color_hex", "label": "Couleur secondaire", "default": "#38BDF8", "targetClipRole": "floating_snippet" },
+    { "key": "durationSeconds", "type": "integer", "label": "Durée globale", "default": 18, "minimum": 5, "maximum": 30, "targetClipRole": "timeline_duration" }
+  ],
+  "timelineRecipe": {
+    "tracks": [
+      { "name": "V_Fond", "kind": "video" },
+      { "name": "V_Stepper_Haut", "kind": "video" },
+      { "name": "V_Nuage_Mots_Flou", "kind": "video" },
+      { "name": "V_Reseau_Neurones", "kind": "video" },
+      { "name": "V_Boite_Compteur", "kind": "video" }
+    ],
+    "clips": [
+      {
+        "role": "background",
+        "kind": "text",
+        "track": "V_Fond",
+        "offsetUs": 0,
+        "durationUs": 18000000,
+        "textTemplate": "",
+        "style": {
+          "fontSizePx": 8,
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 50,
+          "colorHex": "#FFFFFF",
+          "boxStyle": {
+            "widthPercent": 100,
+            "heightPercent": 100,
+            "backgroundColorParameter": "backgroundColor",
+            "proceduralPattern": "paper_grain_backdrop"
+          }
+        }
+      },
+      {
+        "role": "doc_header",
+        "kind": "text",
+        "track": "V_Stepper_Haut",
+        "offsetUs": 0,
+        "durationUs": 18000000,
+        "parameterKey": "seriesTitle",
+        "textTemplate": "{{seriesTitle}}",
+        "style": { "fontSizePx": 20, "fontWeight": "bold", "align": "left", "xPercent": 8, "yPercent": 7, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 50 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 17, "boxStyle": { "widthPercent": 62 } } }
+      },
+      {
+        "role": "step_indicator",
+        "kind": "text",
+        "track": "V_Stepper_Haut",
+        "offsetUs": 0,
+        "durationUs": 18000000,
+        "parameterKey": "stepLabel",
+        "textTemplate": "{{stepLabel}}",
+        "style": { "fontSizePx": 18, "align": "right", "xPercent": 92, "yPercent": 7, "colorHex": "#7C8496", "boxStyle": { "widthPercent": 30 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 15, "xPercent": 94, "boxStyle": { "widthPercent": 40 } } }
+      },
+      {
+        "role": "step_progress_bar",
+        "kind": "text",
+        "track": "V_Stepper_Haut",
+        "offsetUs": 0,
+        "durationUs": 18000000,
+        "textTemplate": "",
+        "style": {
+          "fontSizePx": 8,
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 95,
+          "colorHex": "#FFFFFF",
+          "boxStyle": {
+            "widthPercent": 88,
+            "heightPercent": 2,
+            "borderColorParameter": "accentColor",
+            "borderWidthPx": 2,
+            "proceduralPattern": "chronology_axis_bar"
+          }
+        },
+        "keyframes": [
+          { "property": "scale_x", "offsetUs": 0, "value": 0.04 },
+          { "property": "scale_x", "offsetUs": 15000000, "value": 1 }
+        ]
+      },
+      {
+        "role": "floating_snippet",
+        "kind": "text",
+        "track": "V_Nuage_Mots_Flou",
+        "offsetUs": 0,
+        "durationUs": 8500000,
+        "listIndex": 0,
+        "textTemplate": "{{floatingSnippets[0]}}",
+        "style": { "fontSizePx": 26, "align": "center", "xPercent": 22, "yPercent": 34, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 24 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 21, "xPercent": 26, "yPercent": 30, "boxStyle": { "widthPercent": 44 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 900000, "value": 0.55 },
+          { "property": "position_y", "offsetUs": 0, "value": 0 },
+          { "property": "position_y", "offsetUs": 8000000, "value": -70 }
+        ]
+      },
+      {
+        "role": "floating_snippet",
+        "kind": "text",
+        "track": "V_Nuage_Mots_Flou",
+        "offsetUs": 400000,
+        "durationUs": 8100000,
+        "listIndex": 1,
+        "textTemplate": "{{floatingSnippets[1]}}",
+        "style": { "fontSizePx": 26, "align": "center", "xPercent": 76, "yPercent": 26, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 24 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 21, "xPercent": 70, "yPercent": 24, "boxStyle": { "widthPercent": 44 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 900000, "value": 0.45 },
+          { "property": "position_y", "offsetUs": 0, "value": 0 },
+          { "property": "position_y", "offsetUs": 7600000, "value": 60 }
+        ]
+      },
+      {
+        "role": "floating_snippet",
+        "kind": "text",
+        "track": "V_Nuage_Mots_Flou",
+        "offsetUs": 800000,
+        "durationUs": 7700000,
+        "listIndex": 2,
+        "textTemplate": "{{floatingSnippets[2]}}",
+        "style": { "fontSizePx": 26, "align": "center", "xPercent": 30, "yPercent": 72, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 24 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 21, "xPercent": 34, "yPercent": 62, "boxStyle": { "widthPercent": 44 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 900000, "value": 0.4 },
+          { "property": "position_y", "offsetUs": 0, "value": 0 },
+          { "property": "position_y", "offsetUs": 7200000, "value": -50 }
+        ]
+      },
+      {
+        "role": "floating_snippet",
+        "kind": "text",
+        "track": "V_Nuage_Mots_Flou",
+        "offsetUs": 1200000,
+        "durationUs": 7300000,
+        "listIndex": 3,
+        "textTemplate": "{{floatingSnippets[3]}}",
+        "style": { "fontSizePx": 26, "align": "center", "xPercent": 70, "yPercent": 78, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 24 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 21, "xPercent": 66, "yPercent": 68, "boxStyle": { "widthPercent": 44 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 900000, "value": 0.5 },
+          { "property": "position_y", "offsetUs": 0, "value": 0 },
+          { "property": "position_y", "offsetUs": 6800000, "value": 45 }
+        ]
+      },
+      {
+        "role": "neural_mesh",
+        "kind": "text",
+        "track": "V_Reseau_Neurones",
+        "offsetUs": 400000,
+        "durationUs": 17600000,
+        "textTemplate": "",
+        "style": {
+          "fontSizePx": 8,
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 54,
+          "colorHex": "#FFFFFF",
+          "boxStyle": {
+            "widthPercent": 92,
+            "heightPercent": 64,
+            "borderColorParameter": "accentColor",
+            "proceduralPattern": "neural_network_mesh"
+          }
+        },
+        "aspectRatioStyles": { "9:16": { "yPercent": 52, "boxStyle": { "widthPercent": 94, "heightPercent": 40 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 1200000, "value": 1 }
+        ]
+      },
+      {
+        "role": "counter_box",
+        "kind": "text",
+        "track": "V_Boite_Compteur",
+        "offsetUs": 400000,
+        "durationUs": 17600000,
+        "textTemplate": "",
+        "style": {
+          "fontSizePx": 8,
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 22,
+          "colorHex": "#FFFFFF",
+          "boxStyle": {
+            "widthPercent": 46,
+            "heightPercent": 18,
+            "backgroundColorHex": "#080A14",
+            "borderColorParameter": "accentColor",
+            "borderWidthPx": 2,
+            "cornerRadiusPx": 14
+          }
+        },
+        "aspectRatioStyles": { "9:16": { "boxStyle": { "widthPercent": 84, "heightPercent": 11 } } },
+        "keyframes": [
+          { "property": "scale_y", "offsetUs": 0, "value": 0.86 },
+          { "property": "scale_y", "offsetUs": 400000, "value": 1 },
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 300000, "value": 1 }
+        ]
+      },
+      {
+        "role": "metric_label",
+        "kind": "text",
+        "track": "V_Boite_Compteur",
+        "offsetUs": 500000,
+        "durationUs": 17500000,
+        "parameterKey": "metricLabel",
+        "textTemplate": "{{metricLabel}}",
+        "style": { "fontSizePx": 18, "align": "center", "xPercent": 50, "yPercent": 17, "colorHex": "#7C8496", "boxStyle": { "widthPercent": 40 } },
+        "aspectRatioStyles": { "9:16": { "yPercent": 18, "boxStyle": { "widthPercent": 70 } } }
+      },
+      {
+        "role": "metric_value",
+        "kind": "text",
+        "track": "V_Boite_Compteur",
+        "offsetUs": 500000,
+        "durationUs": 17500000,
+        "parameterKey": "metricTarget",
+        "textTemplate": "{{metricTarget}}",
+        "style": { "fontSizePx": 48, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 24, "colorParameter": "accentColor", "boxStyle": { "widthPercent": 44, "proceduralPattern": "odometer_counter" } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 40, "yPercent": 22, "boxStyle": { "widthPercent": 80 } } }
+      },
+      {
+        "role": "bottom_punchline",
+        "kind": "text",
+        "track": "V_Boite_Compteur",
+        "offsetUs": 1000000,
+        "durationUs": 17000000,
+        "parameterKey": "punchlineText",
+        "textTemplate": "{{punchlineText}}",
+        "style": { "fontSizePx": 36, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 80, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 76 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 26, "yPercent": 76, "boxStyle": { "widthPercent": 88 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 600000, "value": 1 }
+        ]
+      }
+    ]
+  }
+}

@@ -11,6 +11,7 @@ use std::{
 
 mod quiz_clip;
 mod recap_clip;
+mod motion_template_clip;
 pub use recap_clip::{RECAP_TRACK_NAME, PreparedRecapClip, RecapClipReceipt, import_recap_media};
 
 use super::timeline_tools::{RecordingEvent, TimelineToolsState};
@@ -5476,6 +5477,7 @@ fn move_linked_group(
             clip.start_us = new_start_us;
         }
     }
+    composition.normalize_linked_clip_groups();
     true
 }
 

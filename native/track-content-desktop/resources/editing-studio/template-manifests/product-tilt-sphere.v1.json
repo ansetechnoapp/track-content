@@ -1,0 +1,257 @@
+{
+  "$schema": "../template-manifest.v1.schema.json",
+  "id": "product-tilt-sphere",
+  "version": 1,
+  "category": "motion",
+  "name": "Produit en tilt 3D et mosaïque sphérique",
+  "description": "Titre bicolore, carte produit inclinée en 3D recevant une image, badges d'action puis mosaïque de vignettes en sphère.",
+  "durationSecondsDefault": 16,
+  "durationSecondsRange": [5, 30],
+  "supportedAspectRatios": ["16:9", "9:16"],
+  "parameters": [
+    { "key": "headlinePrimary", "type": "text", "label": "Accroche claire", "default": "Quelques mots en entrée.", "targetClipRole": "headline_white", "maxChars": 70 },
+    { "key": "headlineAccent", "type": "text", "label": "Accroche accentuée", "default": "Une miniature en sortie.", "targetClipRole": "headline_accent", "maxChars": 70 },
+    { "key": "cardTag", "type": "text", "label": "Étiquette de carte", "default": "LAVA PARKOUR", "targetClipRole": "tag_badge", "maxChars": 40 },
+    { "key": "ratioTag", "type": "text", "label": "Étiquette de format", "default": "16:9", "targetClipRole": "ratio_badge", "maxChars": 12 },
+    { "key": "actionFooter", "type": "text", "label": "Barre d'actions", "default": "IMAGE GÉNÉRÉE · 1920 × 1080   |   ÉDITER / RÉUTILISER", "targetClipRole": "action_bar", "maxChars": 120 },
+    { "key": "previewImage", "type": "asset_id", "label": "Aperçu du produit", "required": false, "default": null, "targetClipRole": "preview_media" },
+    { "key": "worldKicker", "type": "text", "label": "Surtitre", "default": "POURQUOI ÇA COMPTE", "targetClipRole": "world_kicker", "maxChars": 60 },
+    { "key": "worldTitle", "type": "text", "label": "Titre", "default": "Votre projet mérite", "targetClipRole": "world_title", "maxChars": 70 },
+    { "key": "worldAccent", "type": "text", "label": "Titre accentué", "default": "son propre univers.", "targetClipRole": "world_accent", "maxChars": 70 },
+    { "key": "backgroundColor", "type": "color_hex", "label": "Fond", "default": "#0D0B07", "targetClipRole": "background" },
+    { "key": "accentColor", "type": "color_hex", "label": "Accent", "default": "#F2B728", "targetClipRole": "headline_accent" },
+    { "key": "secondaryColor", "type": "color_hex", "label": "Couleur secondaire", "default": "#FFF7E6", "targetClipRole": "headline_white" },
+    { "key": "durationSeconds", "type": "integer", "label": "Durée globale", "default": 16, "minimum": 5, "maximum": 30, "targetClipRole": "timeline_duration" }
+  ],
+  "timelineRecipe": {
+    "tracks": [
+      { "name": "V_Fond", "kind": "video" },
+      { "name": "V_Titre_Bicolore", "kind": "video" },
+      { "name": "V_Carte_3D_Tilt", "kind": "video" },
+      { "name": "V_Badges_Actions", "kind": "video" },
+      { "name": "V_Sphere_Mosaique", "kind": "video" }
+    ],
+    "clips": [
+      {
+        "role": "background",
+        "kind": "text",
+        "track": "V_Fond",
+        "offsetUs": 0,
+        "durationUs": 16000000,
+        "textTemplate": "",
+        "style": {
+          "fontSizePx": 8,
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 50,
+          "colorHex": "#FFFFFF",
+          "boxStyle": {
+            "widthPercent": 100,
+            "heightPercent": 100,
+            "backgroundColorParameter": "backgroundColor",
+            "proceduralPattern": "paper_grain_backdrop"
+          }
+        }
+      },
+      {
+        "role": "headline_white",
+        "kind": "text",
+        "track": "V_Titre_Bicolore",
+        "offsetUs": 0,
+        "durationUs": 7500000,
+        "parameterKey": "headlinePrimary",
+        "textTemplate": "{{headlinePrimary}}",
+        "style": { "fontSizePx": 54, "fontWeight": "bold", "align": "left", "xPercent": 10, "yPercent": 14, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 62 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 40, "boxStyle": { "widthPercent": 82 } } },
+        "keyframes": [
+          { "property": "position_y", "offsetUs": 0, "value": 30 },
+          { "property": "position_y", "offsetUs": 500000, "value": 0 },
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 400000, "value": 1 }
+        ]
+      },
+      {
+        "role": "headline_accent",
+        "kind": "text",
+        "track": "V_Titre_Bicolore",
+        "offsetUs": 300000,
+        "durationUs": 7200000,
+        "parameterKey": "headlineAccent",
+        "textTemplate": "{{headlineAccent}}",
+        "style": { "fontSizePx": 54, "fontWeight": "bold", "align": "left", "xPercent": 10, "yPercent": 22, "colorParameter": "accentColor", "boxStyle": { "widthPercent": 62 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 40, "boxStyle": { "widthPercent": 82 } } },
+        "keyframes": [
+          { "property": "position_y", "offsetUs": 0, "value": 30 },
+          { "property": "position_y", "offsetUs": 500000, "value": 0 },
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 400000, "value": 1 }
+        ]
+      },
+      {
+        "role": "tilt_card_frame",
+        "kind": "text",
+        "track": "V_Carte_3D_Tilt",
+        "offsetUs": 500000,
+        "durationUs": 7000000,
+        "textTemplate": "",
+        "style": {
+          "fontSizePx": 8,
+          "align": "center",
+          "xPercent": 68,
+          "yPercent": 58,
+          "colorHex": "#FFFFFF",
+          "boxStyle": {
+            "widthPercent": 50,
+            "heightPercent": 54,
+            "backgroundColorHex": "#171310",
+            "borderColorParameter": "accentColor",
+            "borderWidthPx": 2,
+            "cornerRadiusPx": 18,
+            "proceduralPattern": "tilt_3d_card"
+          }
+        },
+        "aspectRatioStyles": { "9:16": { "xPercent": 50, "yPercent": 52, "boxStyle": { "widthPercent": 84, "heightPercent": 34 } } },
+        "keyframes": [
+          { "property": "rotation_degrees", "offsetUs": 0, "value": -7 },
+          { "property": "rotation_degrees", "offsetUs": 900000, "value": 5 },
+          { "property": "rotation_degrees", "offsetUs": 2200000, "value": -3 },
+          { "property": "rotation_degrees", "offsetUs": 3600000, "value": 3 },
+          { "property": "rotation_degrees", "offsetUs": 5200000, "value": -2 },
+          { "property": "rotation_degrees", "offsetUs": 6600000, "value": 0 },
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 300000, "value": 1 }
+        ]
+      },
+      {
+        "role": "preview_media",
+        "kind": "image",
+        "track": "V_Carte_3D_Tilt",
+        "offsetUs": 600000,
+        "durationUs": 6900000,
+        "parameterKey": "previewImage",
+        "style": { "xPercent": 68, "yPercent": 56, "boxStyle": { "widthPercent": 42, "heightPercent": 40 } },
+        "aspectRatioStyles": { "9:16": { "xPercent": 50, "yPercent": 52, "boxStyle": { "widthPercent": 74, "heightPercent": 24 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 400000, "value": 1 }
+        ]
+      },
+      {
+        "role": "tag_badge",
+        "kind": "text",
+        "track": "V_Badges_Actions",
+        "offsetUs": 800000,
+        "durationUs": 6700000,
+        "parameterKey": "cardTag",
+        "textTemplate": "{{cardTag}}",
+        "style": { "fontSizePx": 20, "fontWeight": "bold", "align": "center", "xPercent": 30, "yPercent": 88, "colorParameter": "accentColor", "boxStyle": { "widthPercent": 22, "heightPercent": 6, "backgroundColorHex": "#171310", "borderColorParameter": "accentColor", "borderWidthPx": 1, "cornerRadiusPx": 6, "paddingXPx": 12, "paddingYPx": 6, "proceduralPattern": "angled_neon_badge" } },
+        "aspectRatioStyles": { "9:16": { "xPercent": 28, "yPercent": 76, "boxStyle": { "widthPercent": 34, "heightPercent": 4 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 300000, "value": 1 }
+        ]
+      },
+      {
+        "role": "ratio_badge",
+        "kind": "text",
+        "track": "V_Badges_Actions",
+        "offsetUs": 900000,
+        "durationUs": 6600000,
+        "parameterKey": "ratioTag",
+        "textTemplate": "{{ratioTag}}",
+        "style": { "fontSizePx": 20, "fontWeight": "bold", "align": "center", "xPercent": 52, "yPercent": 88, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 10, "heightPercent": 6, "backgroundColorHex": "#171310", "borderColorParameter": "secondaryColor", "borderWidthPx": 1, "cornerRadiusPx": 6, "paddingXPx": 10, "paddingYPx": 6, "proceduralPattern": "angled_neon_badge" } },
+        "aspectRatioStyles": { "9:16": { "xPercent": 58, "yPercent": 76, "boxStyle": { "widthPercent": 16, "heightPercent": 4 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 300000, "value": 1 }
+        ]
+      },
+      {
+        "role": "action_bar",
+        "kind": "text",
+        "track": "V_Badges_Actions",
+        "offsetUs": 1100000,
+        "durationUs": 6400000,
+        "parameterKey": "actionFooter",
+        "textTemplate": "{{actionFooter}}",
+        "style": { "fontSizePx": 16, "align": "center", "xPercent": 50, "yPercent": 95, "colorHex": "#8A8378", "boxStyle": { "widthPercent": 80 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 14, "yPercent": 84, "boxStyle": { "widthPercent": 88 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 400000, "value": 1 }
+        ]
+      },
+      {
+        "role": "sphere_globe",
+        "kind": "text",
+        "track": "V_Sphere_Mosaique",
+        "offsetUs": 7500000,
+        "durationUs": 8500000,
+        "textTemplate": "",
+        "style": {
+          "fontSizePx": 8,
+          "align": "center",
+          "xPercent": 72,
+          "yPercent": 52,
+          "colorHex": "#FFFFFF",
+          "boxStyle": {
+            "widthPercent": 48,
+            "heightPercent": 72,
+            "proceduralPattern": "sphere_card_mosaic",
+            "borderColorParameter": "accentColor"
+          }
+        },
+        "aspectRatioStyles": { "9:16": { "xPercent": 50, "yPercent": 66, "boxStyle": { "widthPercent": 86, "heightPercent": 44 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 600000, "value": 1 }
+        ]
+      },
+      {
+        "role": "world_kicker",
+        "kind": "text",
+        "track": "V_Sphere_Mosaique",
+        "offsetUs": 7700000,
+        "durationUs": 8300000,
+        "parameterKey": "worldKicker",
+        "textTemplate": "{{worldKicker}}",
+        "style": { "fontSizePx": 20, "fontWeight": "bold", "align": "left", "xPercent": 10, "yPercent": 22, "colorParameter": "accentColor", "boxStyle": { "widthPercent": 40 } },
+        "aspectRatioStyles": { "9:16": { "yPercent": 18, "boxStyle": { "widthPercent": 80 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 400000, "value": 1 }
+        ]
+      },
+      {
+        "role": "world_title",
+        "kind": "text",
+        "track": "V_Sphere_Mosaique",
+        "offsetUs": 7900000,
+        "durationUs": 8100000,
+        "parameterKey": "worldTitle",
+        "textTemplate": "{{worldTitle}}",
+        "style": { "fontSizePx": 50, "fontWeight": "bold", "align": "left", "xPercent": 10, "yPercent": 32, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 42 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 38, "yPercent": 27, "boxStyle": { "widthPercent": 82 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 400000, "value": 1 }
+        ]
+      },
+      {
+        "role": "world_accent",
+        "kind": "text",
+        "track": "V_Sphere_Mosaique",
+        "offsetUs": 8200000,
+        "durationUs": 7800000,
+        "parameterKey": "worldAccent",
+        "textTemplate": "{{worldAccent}}",
+        "style": { "fontSizePx": 50, "fontWeight": "bold", "align": "left", "xPercent": 10, "yPercent": 41, "colorParameter": "accentColor", "boxStyle": { "widthPercent": 42 } },
+        "aspectRatioStyles": { "9:16": { "fontSizePx": 38, "yPercent": 35, "boxStyle": { "widthPercent": 82 } } },
+        "keyframes": [
+          { "property": "opacity", "offsetUs": 0, "value": 0 },
+          { "property": "opacity", "offsetUs": 400000, "value": 1 }
+        ]
+      }
+    ]
+  }
+}

@@ -15,16 +15,23 @@ pub(super) fn interact(
     let center_y = top + row_height * 0.5;
     let lock_response =
         control_response(ui, track, "track-lock", left + 34.0, center_y, share_mode);
+    let (show_eye, show_speaker) = applicable_state_controls(workspace, track);
     let eye_response = control_response(
         ui,
         track,
         "track-visibility",
         left + 53.0,
         center_y,
-        share_mode,
+        share_mode || !show_eye,
     );
-    let speaker_response =
-        control_response(ui, track, "track-mute", left + 73.0, center_y, share_mode);
+    let speaker_response = control_response(
+        ui,
+        track,
+        "track-mute",
+        left + 73.0,
+        center_y,
+        share_mode || !show_speaker,
+    );
     let menu_response =
         control_response(ui, track, "track-menu", left + 92.0, center_y, share_mode);
 
@@ -64,16 +71,24 @@ pub(super) fn interact(
     } else {
         &lock_label
     });
-    let eye_response = eye_response.on_hover_text(if share_mode {
-        "Les commandes de piste sont indisponibles pendant la sélection de passages."
+    let eye_response = if show_eye {
+        eye_response.on_hover_text(if share_mode {
+            "Les commandes de piste sont indisponibles pendant la sélection de passages."
+        } else {
+            &visibility_label
+        })
     } else {
-        &visibility_label
-    });
-    let speaker_response = speaker_response.on_hover_text(if share_mode {
-        "Les commandes de piste sont indisponibles pendant la sélection de passages."
+        eye_response
+    };
+    let speaker_response = if show_speaker {
+        speaker_response.on_hover_text(if share_mode {
+            "Les commandes de piste sont indisponibles pendant la sélection de passages."
+        } else {
+            &mute_label
+        })
     } else {
-        &mute_label
-    });
+        speaker_response
+    };
     let menu_response = menu_response.on_hover_text(if share_mode {
         "Les commandes de piste sont indisponibles pendant la sélection de passages."
     } else {
@@ -89,6 +104,8 @@ pub(super) fn interact(
         track.locked,
         track.visible,
         track.muted,
+        show_eye,
+        show_speaker,
         if share_mode { TEXT_DISABLED } else { TEXT_ICON },
         popup_open || menu_response.hovered(),
     );
@@ -245,7 +262,7 @@ pub(super) fn interact(
 
 pub(super) fn paint_placeholder(painter: &egui::Painter, left: f32, top: f32, row_height: f32) {
     paint_icons(
-        painter, left, top, row_height, false, true, false, TEXT_ICON, false,
+        painter, left, top, row_height, false, true, false, true, true, TEXT_ICON, false,
     );
 }
 
@@ -310,6 +327,29 @@ pub(super) fn rename_dialog(
     }
 }
 
+/// Œil et haut-parleur ne s'affichent que s'ils ont un sens pour le contenu de la piste :
+/// piste audio seule → haut-parleur ; visuels sans son (texte, image, quiz) → œil ;
+/// vidéo ou piste vide → les deux.
+fn applicable_state_controls(
+    workspace: &StudioWorkspace,
+    track: &CompositionTrack,
+) -> (bool, bool) {
+    let Some(composition) = workspace.composition.active.as_ref() else {
+        return (true, true);
+    };
+    let id = track.track_id.as_str();
+    let has_video = composition.video_clips.iter().any(|c| c.track_id == id);
+    let has_audio = composition.audio_clips.iter().any(|c| c.track_id == id);
+    let has_silent_visual = composition.text_clips.iter().any(|c| c.track_id == id)
+        || composition.image_clips.iter().any(|c| c.track_id == id)
+        || composition.quiz_clips.iter().any(|c| c.track_id == id);
+    if has_video || !(has_audio || has_silent_visual) {
+        (true, true)
+    } else {
+        (has_silent_visual, has_audio)
+    }
+}
+
 fn apply_track_state(
     workspace: &mut StudioWorkspace,
     track: &CompositionTrack,
@@ -354,6 +394,8 @@ fn paint_icons(
     locked: bool,
     visible: bool,
     muted: bool,
+    show_eye: bool,
+    show_speaker: bool,
     base_color: egui::Color32,
     menu_highlighted: bool,
 ) {
@@ -403,73 +445,77 @@ fn paint_icons(
         lock_stroke,
     ));
 
-    let eye_x = left + 53.0;
-    let eye_color = if visible { base_color } else { ACCENT };
-    let eye_stroke = egui::Stroke::new(1.1, eye_color);
-    painter.add(egui::Shape::line(
-        vec![
-            egui::pos2(eye_x - 6.0, y),
-            egui::pos2(eye_x - 3.0, y - 3.0),
-            egui::pos2(eye_x, y - 4.0),
-            egui::pos2(eye_x + 3.0, y - 3.0),
-            egui::pos2(eye_x + 6.0, y),
-            egui::pos2(eye_x + 3.0, y + 3.0),
-            egui::pos2(eye_x, y + 4.0),
-            egui::pos2(eye_x - 3.0, y + 3.0),
-            egui::pos2(eye_x - 6.0, y),
-        ],
-        eye_stroke,
-    ));
-    painter.circle_stroke(egui::pos2(eye_x, y), 1.5, eye_stroke);
-    if !visible {
-        painter.line_segment(
-            [
-                egui::pos2(eye_x - 6.0, y + 6.0),
-                egui::pos2(eye_x + 6.0, y - 6.0),
-            ],
-            eye_stroke,
-        );
-    }
-
-    let speaker_x = left + 73.0;
-    let speaker_color = if muted { ACCENT } else { base_color };
-    let speaker_stroke = egui::Stroke::new(1.1, speaker_color);
-    painter.add(egui::Shape::convex_polygon(
-        vec![
-            egui::pos2(speaker_x - 5.0, y - 2.0),
-            egui::pos2(speaker_x - 2.0, y - 2.0),
-            egui::pos2(speaker_x + 2.0, y - 5.0),
-            egui::pos2(speaker_x + 2.0, y + 5.0),
-            egui::pos2(speaker_x - 2.0, y + 2.0),
-            egui::pos2(speaker_x - 5.0, y + 2.0),
-        ],
-        speaker_color,
-        egui::Stroke::NONE,
-    ));
-    if muted {
-        painter.line_segment(
-            [
-                egui::pos2(speaker_x + 4.0, y - 3.0),
-                egui::pos2(speaker_x + 9.0, y + 3.0),
-            ],
-            speaker_stroke,
-        );
-        painter.line_segment(
-            [
-                egui::pos2(speaker_x + 9.0, y - 3.0),
-                egui::pos2(speaker_x + 4.0, y + 3.0),
-            ],
-            speaker_stroke,
-        );
-    } else {
+    if show_eye {
+        let eye_x = left + 53.0;
+        let eye_color = if visible { base_color } else { ACCENT };
+        let eye_stroke = egui::Stroke::new(1.1, eye_color);
         painter.add(egui::Shape::line(
             vec![
-                egui::pos2(speaker_x + 4.0, y - 3.0),
-                egui::pos2(speaker_x + 6.0, y),
-                egui::pos2(speaker_x + 4.0, y + 3.0),
+                egui::pos2(eye_x - 6.0, y),
+                egui::pos2(eye_x - 3.0, y - 3.0),
+                egui::pos2(eye_x, y - 4.0),
+                egui::pos2(eye_x + 3.0, y - 3.0),
+                egui::pos2(eye_x + 6.0, y),
+                egui::pos2(eye_x + 3.0, y + 3.0),
+                egui::pos2(eye_x, y + 4.0),
+                egui::pos2(eye_x - 3.0, y + 3.0),
+                egui::pos2(eye_x - 6.0, y),
             ],
-            speaker_stroke,
+            eye_stroke,
         ));
+        painter.circle_stroke(egui::pos2(eye_x, y), 1.5, eye_stroke);
+        if !visible {
+            painter.line_segment(
+                [
+                    egui::pos2(eye_x - 6.0, y + 6.0),
+                    egui::pos2(eye_x + 6.0, y - 6.0),
+                ],
+                eye_stroke,
+            );
+        }
+    }
+
+    if show_speaker {
+        let speaker_x = left + 73.0;
+        let speaker_color = if muted { ACCENT } else { base_color };
+        let speaker_stroke = egui::Stroke::new(1.1, speaker_color);
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                egui::pos2(speaker_x - 5.0, y - 2.0),
+                egui::pos2(speaker_x - 2.0, y - 2.0),
+                egui::pos2(speaker_x + 2.0, y - 5.0),
+                egui::pos2(speaker_x + 2.0, y + 5.0),
+                egui::pos2(speaker_x - 2.0, y + 2.0),
+                egui::pos2(speaker_x - 5.0, y + 2.0),
+            ],
+            speaker_color,
+            egui::Stroke::NONE,
+        ));
+        if muted {
+            painter.line_segment(
+                [
+                    egui::pos2(speaker_x + 4.0, y - 3.0),
+                    egui::pos2(speaker_x + 9.0, y + 3.0),
+                ],
+                speaker_stroke,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(speaker_x + 9.0, y - 3.0),
+                    egui::pos2(speaker_x + 4.0, y + 3.0),
+                ],
+                speaker_stroke,
+            );
+        } else {
+            painter.add(egui::Shape::line(
+                vec![
+                    egui::pos2(speaker_x + 4.0, y - 3.0),
+                    egui::pos2(speaker_x + 6.0, y),
+                    egui::pos2(speaker_x + 4.0, y + 3.0),
+                ],
+                speaker_stroke,
+            ));
+        }
     }
 
     let menu_center = egui::pos2(left + 92.0, y);

@@ -259,6 +259,23 @@ Le quiz se conçoit maintenant uniquement dans le **Studio de montage**. Le pann
 
 Dans une composition du Studio, le markup et le timing HyperFrames du quiz viennent de `tools/studio-hyperframes-scene.mjs` (`quizVideoTiming`, `quizMarkup` et ses styles `.qvh-*` embarqués dans la scène) ; le moteur de rendu natif reste `native/track-content-desktop/src/editing_studio/composition-renderer.js`.
 
+## Extraire le style d’une vidéo de référence pour un gabarit motion
+
+```powershell
+node tools/motion-style-extractor.mjs <url-ou-chemin-mp4> [--out <dossier>] [--max-seconds 30]
+# ou, depuis package.json
+pnpm run motion:style-extractor -- "https://exemple.tld/ref.mp4" --out output/tmp/motion-style
+```
+
+L’outil accepte une URL `http`/`https` (téléchargement `fetch` avec User-Agent standard, limite 180 s) ou un chemin local, et borne toujours l’analyse à 30 secondes, quelle que soit la durée de la source. Il sonde la vidéo avec `ffprobe`, détecte les changements de plan (`select='gt(scene,0.28)'`), prélève jusqu’à six images clés — les plans détectés d’abord, un pas régulier ensuite — et échantillonne la palette en RGB brut via un `scale=16x16` interne, sans dépendance npm.
+
+Deux fichiers sortent du dossier `--out` :
+
+* `style-blueprint.json` : canevas mesuré, durée, i/s, horodatages des plans, palette (fond, surface, accents, texte lisible), images clés et recettes motion suggérées parmi les treize primitives procédurales.
+* `template-draft.v1.json` : squelette `TemplateManifest` de catégorie `motion`, déjà conforme à `native/track-content-desktop/resources/editing-studio/template-manifest.v1.schema.json` (`V_Fond` en première piste, paramètres `titre`, `indicateur`, `couleurAccent`), à affiner avant application.
+
+Le script est enregistré comme `video.motion-style-extractor` dans `tools/agent-script-registry.mjs` (`risk: "write"`, profil `light`, 384 Mio, une file d’exécution) et s’exécute sous le bail de l’ordonnanceur partagé `tools/resource-scheduler.mjs`, que la commande vienne du terminal ou d’un agent. Une planche de contact optionnelle accompagne les images clés quand le filtre `tile` de FFmpeg est disponible. L’étape suivante est éditoriale : l’agent ajuste le brouillon, puis le pose avec `editing-studio template apply` (scène complète ou `component_track` pour une brique seule).
+
 ## Convertir les légendes Pro depuis Track Content Desktop
 
 Le module natif **Convertir les légendes CapCut** utilise les deux commandes allowlistées `capcut.caption-conversion-preflight` et `capcut.caption-conversion-apply`. Le précontrôle est en lecture seule : il vérifie le schéma du brouillon, les miroirs, l’empreinte, CapCut ouvert/fermé et l’état idempotent. L’écriture est accessible depuis Desktop après confirmation humaine; elle crée une sauvegarde vérifiée sous `%LOCALAPPDATA%\\TrackContent\\Desktop\\backups\\capcut`, ajoute la piste de textes standards, masque les segments Pro source et audite les miroirs. La commande exige le `draftId` déjà lié au `projectId` actif; la CLI refuse une autre cible.

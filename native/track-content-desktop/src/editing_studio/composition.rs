@@ -14,6 +14,27 @@ pub const MAX_COMPOSITION_TRACKS: usize = 32;
 const MAX_COMPOSITION_SEQUENCES: usize = 1_000;
 pub const DEFAULT_TRACK_ID: &str = "track-1";
 
+/// Primitives vectorielles de motion design peintes par les moteurs natif, PixiJS et HyperFrames.
+pub const SUPPORTED_PROCEDURAL_MOTION_PATTERNS: &[&str] = &[
+    "paper_grain_backdrop",
+    "angled_neon_badge",
+    "terminal_window",
+    "typewriter_code",
+    "odometer_counter",
+    "bezier_agent_tree",
+    "node_step_card",
+    "tilt_3d_card",
+    "sphere_card_mosaic",
+    "neural_network_mesh",
+    "ember_campfire_glow",
+    "singularity_rays_curve",
+    "chronology_axis_bar",
+];
+
+pub fn is_supported_procedural_motion_pattern(pattern: &str) -> bool {
+    SUPPORTED_PROCEDURAL_MOTION_PATTERNS.contains(&pattern)
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CompositionAssetKind {
@@ -374,6 +395,8 @@ pub struct TextClipBoxStyle {
     pub padding_y_px: Option<f32>,
     /// Optional native CSS-style flag primitive used by exploded quiz layers.
     pub procedural_flag_pattern: Option<String>,
+    /// Motif procédural de motion design optionnel, rendu à l’identique par les trois moteurs.
+    pub procedural_pattern: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -1411,6 +1434,17 @@ impl Composition {
             .is_some_and(|track| track.locked)
     }
 
+    /// Indique si une piste peut recevoir directement une brique motion (non verrouillée et sans séquence narrative).
+    pub fn track_accepts_motion_brick(&self, track_id: &str) -> bool {
+        !self.track_is_locked(track_id)
+            && !self.sequences.iter().any(|sequence| {
+                sequence.clip_ids.iter().any(|clip_id| {
+                    self.clip_timing_on_track(clip_id)
+                        .is_some_and(|(_, _, owner_track_id)| owner_track_id == track_id)
+                })
+            })
+    }
+
     #[cfg(test)]
     pub fn track_is_visible(&self, track_id: &str) -> bool {
         self.tracks
@@ -1427,7 +1461,6 @@ impl Composition {
             .is_some_and(|track| track.muted)
     }
 
-    #[allow(dead_code)]
     pub fn track_has_clips(&self, track_id: &str) -> bool {
         self.video_clips
             .iter()
@@ -1442,6 +1475,116 @@ impl Composition {
                 .audio_clips
                 .iter()
                 .any(|clip| clip.track_id == track_id)
+    }
+
+    /// Identifiants de tous les calques posés sur une piste, quel que soit leur type.
+    fn clip_ids_on_track(&self, track_id: &str) -> Vec<&str> {
+        self.video_clips
+            .iter()
+            .filter(|clip| clip.track_id == track_id)
+            .map(|clip| clip.clip_id.as_str())
+            .chain(
+                self.image_clips
+                    .iter()
+                    .filter(|clip| clip.track_id == track_id)
+                    .map(|clip| clip.clip_id.as_str()),
+            )
+            .chain(
+                self.text_clips
+                    .iter()
+                    .filter(|clip| clip.track_id == track_id)
+                    .map(|clip| clip.clip_id.as_str()),
+            )
+            .chain(
+                self.quiz_clips
+                    .iter()
+                    .filter(|clip| clip.track_id == track_id)
+                    .map(|clip| clip.clip_id.as_str()),
+            )
+            .chain(
+                self.audio_clips
+                    .iter()
+                    .filter(|clip| clip.track_id == track_id)
+                    .map(|clip| clip.clip_id.as_str()),
+            )
+            .collect()
+    }
+
+    /// Pistes d’un gabarit motion ou quiz repliées sous leur piste maître : la timeline ne les montre pas.
+    ///
+    /// Une piste ne se plie que lorsque tout ce qu’elle porte appartient à des gabarits repliés.
+    /// Deux dépôts du même gabarit partagent leurs pistes, et un calque posé à la main sur l’une
+    /// d’elles survivrait sinon au pli d’un gabarit voisin.
+    pub fn folded_template_hidden_track_ids(&self) -> HashSet<String> {
+        let folded: Vec<&TemplateInstanceMetadata> = self
+            .template_instances
+            .iter()
+            .filter(|instance| instance.is_collapsed)
+            .collect();
+        if folded.is_empty() {
+            return HashSet::new();
+        }
+        let owned: HashSet<&str> = folded
+            .iter()
+            .flat_map(|instance| instance.member_clip_ids.iter().map(String::as_str))
+            .collect();
+        let master_tracks: HashSet<String> = self
+            .template_instances
+            .iter()
+            .filter_map(|instance| {
+                self.clip_timing_on_track(&instance.master_clip_id)
+                    .map(|(_, _, track_id)| track_id.to_owned())
+            })
+            .collect();
+        self.tracks
+            .iter()
+            .filter(|track| !master_tracks.contains(&track.track_id))
+            .filter(|track| {
+                let clips = self.clip_ids_on_track(&track.track_id);
+                !clips.is_empty() && clips.iter().all(|clip_id| owned.contains(clip_id))
+            })
+            .map(|track| track.track_id.clone())
+            .collect()
+    }
+
+    /// Gabarit motion ou quiz porté par une piste, qu’il soit plié ou déplié.
+    pub fn template_instance_on_track(&self, track_id: &str) -> Option<&TemplateInstanceMetadata> {
+        self.template_instances.iter().find(|instance| {
+            instance
+                .track_ids
+                .values()
+                .any(|instance_track_id| instance_track_id == track_id)
+        })
+    }
+
+    /// Supprime les pistes de gabarit restées sans calque après une extraction, un retrait ou un détachement.
+    pub fn prune_empty_template_tracks(&mut self) {
+        let referenced_by_instance = self
+            .template_instances
+            .iter()
+            .flat_map(|instance| instance.track_ids.values())
+            .cloned()
+            .collect::<HashSet<_>>();
+        let kept = self
+            .tracks
+            .iter()
+            .filter(|track| !Self::is_empty_template_track(track, &referenced_by_instance, self))
+            .cloned()
+            .collect::<Vec<_>>();
+        if !kept.is_empty() {
+            self.tracks = kept;
+        }
+    }
+
+    fn is_empty_template_track(
+        track: &CompositionTrack,
+        referenced_by_instance: &HashSet<String>,
+        composition: &Composition,
+    ) -> bool {
+        (track.name.starts_with("template/") || track.name.starts_with("brique/"))
+            && !track.locked
+            && !referenced_by_instance.contains(&track.track_id)
+            && !composition.track_has_clips(&track.track_id)
     }
 
     pub fn track_id_for_clip(&self, clip_id: &str) -> Option<&str> {
@@ -1975,6 +2118,15 @@ impl Composition {
                 {
                     return Err(
                         "Le motif du drapeau du cadre texte n’est pas pris en charge.".into(),
+                    );
+                }
+                if style
+                    .procedural_pattern
+                    .as_deref()
+                    .is_some_and(|pattern| !is_supported_procedural_motion_pattern(pattern))
+                {
+                    return Err(
+                        "Le motif procédural motion du cadre texte n’est pas pris en charge.".into(),
                     );
                 }
             }
