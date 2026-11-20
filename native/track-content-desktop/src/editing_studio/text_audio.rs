@@ -41,6 +41,9 @@ pub struct TextAudioStudio {
     pub animations: Vec<TextAnimation>,
     #[serde(default)]
     pub audio: Vec<AudioTreatment>,
+    /// Gains des bus de la console de mixage.
+    #[serde(default)]
+    pub buses: AudioBusGains,
     #[serde(default)]
     pub reviews: Vec<ReviewRecord>,
     #[serde(default)]
@@ -67,6 +70,7 @@ impl Default for TextAudioStudio {
             decorations: Vec::new(),
             animations: Vec::new(),
             audio: Vec::new(),
+            buses: AudioBusGains::default(),
             reviews: Vec::new(),
             creative: CreativeDirection::default(),
             motion_elements: Vec::new(),
@@ -396,6 +400,53 @@ pub struct DuckingSettings {
     pub release_us: i64,
 }
 
+/// Bus de la console de mixage : les trois familles de clips audio, plus le bus
+/// Master qui les somme. Ce sont des familles sémantiques, pas les pistes du
+/// plan de montage.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioBus {
+    Voice,
+    Music,
+    Effects,
+    Master,
+}
+
+/// Course de fader : -60 dB à +6 dB, soit 0 à 2 en amplitude linéaire.
+pub const MAX_AUDIO_BUS_GAIN: f32 = 2.0;
+
+/// Gains linéaires des quatre bus. `Default` vaut 1 partout, jamais 0 : un bus
+/// absent du fichier doit rester au niveau normal, pas réduire le mix au silence.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct AudioBusGains {
+    pub voice: f32,
+    pub music: f32,
+    pub effects: f32,
+    pub master: f32,
+}
+
+impl Default for AudioBusGains {
+    fn default() -> Self {
+        Self {
+            voice: 1.0,
+            music: 1.0,
+            effects: 1.0,
+            master: 1.0,
+        }
+    }
+}
+
+impl AudioBusGains {
+    pub fn set_gain(&mut self, bus: AudioBus, gain: f32) {
+        match bus {
+            AudioBus::Voice => self.voice = gain,
+            AudioBus::Music => self.music = gain,
+            AudioBus::Effects => self.effects = gain,
+            AudioBus::Master => self.master = gain,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct AudioTreatment {
     pub clip_id: String,
@@ -535,6 +586,10 @@ pub enum TextAudioEdit {
     },
     RemoveAudioTreatment {
         clip_id: String,
+    },
+    SetAudioBusGain {
+        bus: AudioBus,
+        gain: f32,
     },
     AddReview {
         record: ReviewRecord,
@@ -2894,6 +2949,15 @@ impl Composition {
                     item.clip_id.clone()
                 })
             }
+            TextAudioEdit::SetAudioBusGain { bus, gain } => {
+                if !gain.is_finite() || !(0.0..=MAX_AUDIO_BUS_GAIN).contains(gain) {
+                    return Err(format!(
+                        "Le gain du bus doit rester entre 0 et {MAX_AUDIO_BUS_GAIN}."
+                    ));
+                }
+                self.text_audio.buses.set_gain(*bus, *gain);
+                Ok(serde_json::json!({"bus": bus, "gain": gain}))
+            }
             TextAudioEdit::AddReview { record } => {
                 if record.review_id.trim().is_empty() || record.observation.len() > 20_000 {
                     return Err("Cette observation de revue est invalide.".into());
@@ -4057,6 +4121,49 @@ mod tests {
         assert!(diagnostics.iter().any(|item| {
             item["code"] == "audio_envelope_outside_clip" && item["item_id"] == "sfx"
         }));
+    }
+
+    #[test]
+    fn a_bus_gain_edit_persists_and_stays_inside_the_console_limits() {
+        let mut composition = Composition::blank("project", "Console de mixage");
+        assert_eq!(
+            composition.text_audio.buses,
+            AudioBusGains::default(),
+            "une composition écrite avant la console reste au niveau normal"
+        );
+
+        composition
+            .apply_text_audio_edit(&TextAudioEdit::SetAudioBusGain {
+                bus: AudioBus::Music,
+                gain: 0.5,
+            })
+            .unwrap();
+        assert!((composition.text_audio.buses.music - 0.5).abs() < 0.0001);
+        assert_eq!(
+            composition.text_audio.buses.voice, 1.0,
+            "un seul bus bouge à la fois"
+        );
+
+        for gain in [-0.1, 2.5, f32::NAN] {
+            assert!(
+                composition
+                    .apply_text_audio_edit(&TextAudioEdit::SetAudioBusGain {
+                        bus: AudioBus::Voice,
+                        gain,
+                    })
+                    .is_err(),
+                "le gain {gain} devrait être refusé"
+            );
+        }
+
+        let mut json = serde_json::to_value(&composition).unwrap();
+        json["text_audio"].as_object_mut().unwrap().remove("buses");
+        let decoded: Composition = serde_json::from_value(json).unwrap();
+        assert_eq!(
+            decoded.text_audio.buses,
+            AudioBusGains::default(),
+            "le fichier d'un autre atelier se relit sans la console"
+        );
     }
 
     #[test]

@@ -130,7 +130,7 @@ const executable = values.get("--executable");
 const outputDir = values.get("--output-dir");
 const cwd = values.get("--working-dir");
 const studioFixture = values.get("--studio-fixture") || "empty";
-if (!["empty", "review", "composition", "creative", "missing-media", "broll-assembly", "motion-templates", "script-visuals", "script-source", "audio-sources", "audio-empty", "audio-candidate"].includes(studioFixture)) throw new Error("Fixtures Studio prises en charge : empty, review, composition, creative, missing-media, broll-assembly, motion-templates, script-visuals, script-source, audio-sources, audio-empty ou audio-candidate.");
+if (!["empty", "review", "composition", "creative", "missing-media", "broll-assembly", "motion-templates", "script-visuals", "script-source", "audio-sources", "audio-mix", "audio-empty", "audio-candidate"].includes(studioFixture)) throw new Error("Fixtures Studio prises en charge : empty, review, composition, creative, missing-media, broll-assembly, motion-templates, script-visuals, script-source, audio-sources, audio-mix, audio-empty ou audio-candidate.");
 const voiceGeneratorProvider = process.env.TRACK_GUI_VOICE_GENERATOR_PROVIDER;
 if (voiceGeneratorProvider && !["edge_tts", "gemini"].includes(voiceGeneratorProvider)) throw new Error("Moteurs de voix diagnostiques pris en charge : edge_tts ou gemini.");
 const scriptSourceScenario = process.env.TRACK_GUI_SCRIPT_SOURCE_SCENARIO;
@@ -144,6 +144,7 @@ if (studioFixture === "motion-templates" && values.get("--surface") !== "editing
 if (studioFixture === "script-visuals" && !["editing-studio-script-visuals", "editing-studio-script-visuals-compact", "editing-studio-script-visuals-research"].includes(values.get("--surface"))) throw new Error("La fixture script-visuals exige une surface Visuels du script.");
 if (studioFixture === "script-source" && !["editing-studio-text-audio", "editing-studio-text-audio-compact"].includes(values.get("--surface"))) throw new Error("La fixture script-source exige une surface Texte & audio.");
 if (studioFixture === "audio-sources" && !["editing-studio-audio", "editing-studio-audio-compact"].includes(values.get("--surface"))) throw new Error("La fixture audio-sources exige une surface Audio.");
+if (studioFixture === "audio-mix" && !["editing-studio-audio", "editing-studio-audio-compact"].includes(values.get("--surface"))) throw new Error("La fixture audio-mix exige une surface Audio.");
 if (studioFixture === "audio-empty" && !["editing-studio-audio", "editing-studio-audio-compact"].includes(values.get("--surface"))) throw new Error("La fixture audio-empty exige une surface Audio.");
 if (studioFixture === "audio-candidate" && !["editing-studio-audio", "editing-studio-audio-compact", "editing-studio-montage-video"].includes(values.get("--surface"))) throw new Error("La fixture audio-candidate exige une surface Audio ou Montage vidéo.");
 if (![executable, outputDir, cwd].every((value) => value && path.isAbsolute(value))) throw new Error("Trois chemins absolus sont requis.");
@@ -204,6 +205,27 @@ if (studioFixture === "audio-candidate") {
   await mkdir(audioCacheDir, { recursive: true });
   await writeFile(candidateWaveformPath, syntheticVoiceoverWaveformPng());
 }
+// Deux vraies sources pour la fixture audio-mix : une nappe de 12 s que le
+// canard fait descendre, et un impact de 2 s lu à partir de 0,8 s — seul un
+// fichier décodé peut montrer à la fois l'onde et le recadrage de la source.
+const audioMixAssetsDir = path.join(data, "editing-studio", "gui-fixture", "audio-mix-assets");
+if (studioFixture === "audio-mix") {
+  await mkdir(audioMixAssetsDir, { recursive: true });
+  for (const [file, source] of [
+    ["nappe.wav", "aevalsrc=0.55*sin(2*PI*220*t)+0.3*sin(2*PI*330*t)+0.22*sin(2*PI*880*t)*sin(2*PI*0.35*t):sample_rate=48000:duration=12"],
+    ["impact.wav", "aevalsrc=exp(-3*t)*sin(2*PI*740*t):sample_rate=48000:duration=2"],
+  ]) {
+    const generated = await runLocalCommand("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y",
+      "-f", "lavfi", "-i", source, "-ac", "1", "-c:a", "pcm_s16le",
+      path.join(audioMixAssetsDir, file)], {
+      cwd, timeoutMs: 30_000, maxStdoutBytes: 256 * 1024,
+      resources: { profile: "light", memoryMiB: 256, cpuThreads: 1, locks: ["native:editing-studio-media"] },
+    });
+    if (generated.code !== 0) {
+      throw new Error(`Création de la source audio-mix « ${file} » impossible : ${generated.stderr}`);
+    }
+  }
+}
 const canonicalProjectRoot = path.join(profile, "canonical-projects");
 const canonicalProjectId = "00000099";
 const canonicalProject = path.join(canonicalProjectRoot, canonicalProjectId);
@@ -238,12 +260,19 @@ const additionalEnv = {
   TRACK_GUI_SNAPSHOT_DESKTOP_DATA_DIR: data,
   TRACK_CONTENT_PROJECT_ROOT: canonicalProjectRoot,
   TRACK_GUI_SNAPSHOT_PROJECT_TITLE: projectTitle,
+  // Les crêtes dessinées dans un clip ne sortent que d'un fichier réellement
+  // décodable, et le décodeur refuse toute source hors du dossier Desktop du
+  // Studio : la fixture audio-mix pose donc ses deux waves sous `data`.
+  ...(studioFixture === "audio-mix" ? { TRACK_GUI_AUDIO_MIX_ASSETS_DIR: audioMixAssetsDir } : {}),
   ...(scriptVisualMediaPath ? { TRACK_GUI_SCRIPT_VISUAL_MEDIA_PATH: scriptVisualMediaPath } : {}),
   ...(studioFixture === "audio-candidate" ? { TRACK_GUI_AUDIO_CANDIDATE_WAVEFORM_PATH: candidateWaveformPath } : {}),
   TRACK_GUI_MISSING_MEDIA_FIXTURE: studioFixture === "missing-media" ? "1" : "0",
   ...(studioFixture === "broll-assembly" ? { TRACK_GUI_BROLL_MODAL_FIXTURE: "1" } : {}),
   ...(studioFixture === "motion-templates" ? { TRACK_GUI_STUDIO_MOTION_FIXTURE: "1" } : {}),
-  ...(studioFixture === "audio-sources" ? { TRACK_GUI_AUDIO_SOURCES_FIXTURE: "1" } : {}),
+  ...(studioFixture === "audio-sources" || studioFixture === "audio-mix"
+    ? { TRACK_GUI_AUDIO_SOURCES_FIXTURE: "1" }
+    : {}),
+  ...(studioFixture === "audio-mix" ? { TRACK_GUI_AUDIO_MIX_FIXTURE: "1" } : {}),
   ...(studioFixture === "audio-candidate" ? {
     TRACK_GUI_AUDIO_CANDIDATE_FIXTURE: "1",
     TRACK_GUI_AUDIO_CANDIDATE_WAVEFORM_PATH: candidateWaveformPath,
@@ -262,8 +291,14 @@ const additionalEnv = {
   ...(process.env.TRACK_GUI_STUDIO_QUIZ_INSPECTOR_FIXTURE === "1" ? { TRACK_GUI_STUDIO_QUIZ_INSPECTOR_FIXTURE: "1" } : {}),
   ...(process.env.TRACK_GUI_PROJECT_PANEL === "1" ? { TRACK_GUI_PROJECT_PANEL: "1" } : {}),
   ...(process.env.TRACK_GUI_SNAPSHOT_DELAY_MS ? { TRACK_GUI_SNAPSHOT_DELAY_MS: process.env.TRACK_GUI_SNAPSHOT_DELAY_MS } : {}) };
+// Le calcul des crêtes d'une onde est sous-traité par le worker natif au
+// scheduler partagé, avec 1536 Mio et 2 threads déjà demandés : un bail parent
+// plus petit refuse la demande et le clip se dessine nu. Seule audio-mix pose
+// de vraies sources à décoder.
+const appLease = { profile: "light", memoryMiB: 1024, cpuThreads: 1, locks: ["native-gui-diagnostic", "native:editing-studio-media"] };
+if (studioFixture === "audio-mix") { appLease.memoryMiB = 2048; appLease.cpuThreads = 2; }
 const run = (args, overrides = {}) => runLocalCommand(executable, args, { cwd, additionalEnv,
-  resources: { profile: "light", memoryMiB: 1024, cpuThreads: 1, locks: ["native-gui-diagnostic", "native:editing-studio-media"] }, timeoutMs: 60_000, waitTimeoutMs: 30_000, maxStdoutBytes: 2 * 1024 * 1024,
+  resources: appLease, timeoutMs: 60_000, waitTimeoutMs: 30_000, maxStdoutBytes: 2 * 1024 * 1024,
   ...overrides });
 const cleanupDiagnosticBrowserProcesses = async () => {
   const result = await runLocalCommand("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
@@ -407,6 +442,15 @@ if (studioFixture === "composition" || studioFixture === "creative") {
   if (generatedWaveform.code !== 0) throw new Error(`Création de la forme d’onde synthétique impossible : ${generatedWaveform.stderr}`);
   const videoHash = createHash("sha256").update(await readFile(videoPath)).digest("hex");
   const audioHash = createHash("sha256").update(await readFile(audioPath)).digest("hex");
+  // Overlay de mix audio : même projet synthétique, plus une musique en ducking,
+  // un effet et deux passages. Sans cette variable, les captures restent telles
+  // qu'avant ; elle sert à voir les en-têtes de piste et la courbe d'atténuation.
+  const audioMixFixture = process.env.TRACK_GUI_STUDIO_AUDIO_MIX_FIXTURE === "1";
+  const voiceClipId = "c0000000-0000-4000-8000-000000000006";
+  const musicAssetId = "c0000000-0000-4000-8000-000000000008";
+  const musicClipId = "c0000000-0000-4000-8000-000000000009";
+  const effectClipId = "c0000000-0000-4000-8000-00000000000a";
+  const ducking = { voice_clip_ids: [voiceClipId], target_gain: 0.28, attack_us: 120_000, release_us: 350_000 };
   const composition = {
     schema_version: 1,
     composition_id: compositionId,
@@ -422,6 +466,10 @@ if (studioFixture === "composition" || studioFixture === "creative") {
         sha256: videoHash, duration_us: 6_000_000, width: 640, height: 360, fps_num: 24, fps_den: 1, waveform_path: null },
       { asset_id: audioAssetId, kind: "audio", name: "Voix off de démonstration", path: audioPath,
         sha256: audioHash, duration_us: 6_000_000, width: 0, height: 0, fps_num: 0, fps_den: 1, waveform_path: waveformPath },
+      ...(audioMixFixture ? [
+        { asset_id: musicAssetId, kind: "audio", name: "Nappe musicale de démonstration", path: audioPath,
+          sha256: audioHash, duration_us: 6_000_000, width: 0, height: 0, fps_num: 0, fps_den: 1, waveform_path: waveformPath },
+      ] : []),
     ],
     video_clips: [{ clip_id: "c0000000-0000-4000-8000-000000000004", asset_id: videoAssetId,
       start_us: 0, source_in_us: 0, duration_us: 6_000_000 }],
@@ -430,7 +478,13 @@ if (studioFixture === "composition" || studioFixture === "creative") {
       x_percent: 50, y_percent: 42, alignment: "center", bold: true }],
     audio_clips: [{ clip_id: "c0000000-0000-4000-8000-000000000006", asset_id: audioAssetId, kind: "voiceover",
       start_us: 0, source_in_us: 0, duration_us: 6_000_000, gain: 1, fade_in_us: 250_000, fade_out_us: 500_000,
-      narration_text: "Voix de démonstration issue d’un signal audio synthétique." }],
+      narration_text: "Voix de démonstration issue d’un signal audio synthétique." },
+      ...(audioMixFixture ? [
+        { clip_id: musicClipId, asset_id: musicAssetId, kind: "music", start_us: 0, source_in_us: 500_000,
+          duration_us: 5_500_000, gain: 0.8, fade_in_us: 400_000, fade_out_us: 600_000, narration_text: "" },
+        { clip_id: effectClipId, asset_id: musicAssetId, kind: "effect", start_us: 2_000_000, source_in_us: 1_000_000,
+          duration_us: 2_500_000, gain: 1.15, fade_in_us: 0, fade_out_us: 250_000, narration_text: "" },
+      ] : [])],
     ...(studioFixture === "creative" ? {
       text_audio: {
         script: "Expérience Mirinda. La réaction en temps réel. Le résultat est surprenant.",
@@ -449,6 +503,27 @@ if (studioFixture === "composition" || studioFixture === "creative") {
           { element_id: "creative-depth", label: "Texte résultat", anchor: { kind: "time", clip_id: null, passage_id: null, token_id: null, start_us: 4_000_000, end_us: 6_000_000, offset_us: 0 }, style: { kind: "depth_text", text: "SURPRENANT", font_size_px: 48, color_hex: "#FFFFFF", extrusion_color_hex: "#A45CEB", depth_px: 8, rotation_x_deg: 4, rotation_y_deg: -6, perspective_px: 900 }, x_percent: 50, y_percent: 82, keys: [], note: "" },
           { element_id: "creative-accent", label: "Accent lumineux", anchor: { kind: "time", clip_id: null, passage_id: null, token_id: null, start_us: 1_000_000, end_us: 3_000_000, offset_us: 0 }, style: { kind: "accent", shape: "line", color_hex: "#F0AB28", thickness_px: 4, length_percent: 16 }, x_percent: 84, y_percent: 16, keys: [], note: "" },
         ],
+      },
+    } : audioMixFixture ? {
+      text_audio: {
+        script: "Un montage se construit dans le temps, puis s'affine piste par piste.",
+        script_revision: 1,
+        passages: [
+          { passage_id: "passage-a", text: "Un montage se construit dans le temps", script_start_char: 0, script_end_char: 33,
+            start_us: 0, end_us: 2_600_000, timing_source: "estimated", intent: "Annonce", accents: [], placement_notes: "" },
+          { passage_id: "passage-b", text: "puis s'affine piste par piste", script_start_char: 35, script_end_char: 64,
+            start_us: 3_000_000, end_us: 5_600_000, timing_source: "estimated", intent: "Détail", accents: [], placement_notes: "" },
+        ],
+        treatments: [],
+        decorations: [],
+        animations: [],
+        audio: [
+          { clip_id: voiceClipId, envelope: [{ time_us: 1_500_000, gain: 1.3 }, { time_us: 4_000_000, gain: 0.7 }],
+            anchor: null, ducking: null, muted: false, solo: false, locked: false },
+          { clip_id: musicClipId, envelope: [], anchor: null, ducking, muted: false, solo: false, locked: false },
+          { clip_id: effectClipId, envelope: [], anchor: null, ducking, muted: false, solo: false, locked: false },
+        ],
+        reviews: [],
       },
     } : {}),
     created_at_ms: now,
@@ -525,7 +600,9 @@ const manifest = { schemaVersion: 1, purpose: "native-read-only-framebuffer-diag
             : studioFixture === "composition"
               ? quizFixture
                 ? "synthetic-project-with-native-QuizClip-selected-in-the-montage-inspector"
-                : "synthetic-project-with-persisted-composition-and-generated-voiceover"
+                : process.env.TRACK_GUI_STUDIO_AUDIO_MIX_FIXTURE === "1"
+                  ? "synthetic-project-with-persisted-composition-and-generated-voiceover-plus-music-effects-ducking-and-passages"
+                  : "synthetic-project-with-persisted-composition-and-generated-voiceover"
               : studioFixture === "creative"
                 ? "synthetic-composition-with-pending-rendering-and-failed-creative-proposals; no previews completed"
                 : studioFixture === "missing-media"

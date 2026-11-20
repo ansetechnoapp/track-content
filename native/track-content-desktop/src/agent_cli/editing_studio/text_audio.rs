@@ -89,6 +89,7 @@ pub fn catalogue() -> serde_json::Value {
             {"action":"remove_animation","parameters":{"animation_id":"stable ID"}},
             {"action":"set_audio_treatment","parameters":{"treatment":"AudioTreatment"},"fields":["envelope","anchor","ducking"]},
             {"action":"remove_audio_treatment","parameters":{"clip_id":"audio clip ID"}},
+            {"action":"set_audio_bus_gain","parameters":{"bus":"voice|music|effects|master","gain":"linear gain, 0 to 2"},"effect":"Moves one mixer bus fader; the composition keeps the four bus gains."},
             {"action":"add_review","parameters":{"record":"ReviewRecord with revision equal to expected_revision"}},
             {"action":"resolve_issue","parameters":{"review_id":"stable ID","issue_id":"stable ID","resolved":"boolean"}}
         ],
@@ -97,7 +98,7 @@ pub fn catalogue() -> serde_json::Value {
             "font_weight": [100,900], "font_size_px": [8,240], "font_width_percent": [20,100],
             "frame_and_outline_width_px": [0,64], "animation_frame": [0,1000000],
             "animation_values": {"opacity":[0,1],"reveal_progress":[0,1],"scale":[0,20]},
-            "audio_gain": [0,4], "anchor_offset_us": [-30000000,30000000], "ducking_target_gain": [0,1]
+            "audio_gain": [0,4], "audio_bus_gain": [0,2], "anchor_offset_us": [-30000000,30000000], "ducking_target_gain": [0,1]
         },
         "recipe_catalogue": [
             {"recipe":"fade","target":"block/group/token","generated_properties":["opacity"],"states":["enter","hold","exit"]},
@@ -177,6 +178,7 @@ pub fn capabilities() -> Result<(), String> {
             {"action":"remove_animation","fields":["animation_id"]},
             {"action":"set_audio_treatment","fields":["treatment"]},
             {"action":"remove_audio_treatment","fields":["clip_id"]},
+            {"action":"set_audio_bus_gain","fields":["bus","gain"]},
             {"action":"add_review","fields":["record"]},
             {"action":"resolve_issue","fields":["review_id","issue_id","resolved"]}
         ],

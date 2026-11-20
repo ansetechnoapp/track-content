@@ -4663,6 +4663,7 @@ pub(super) fn apply_edits(workspace: &mut StudioWorkspace, operations: Vec<TextA
                         | TextAudioEdit::RemoveAnimation { .. } => "text-audio-animation",
                         TextAudioEdit::SetAudioTreatment { .. }
                         | TextAudioEdit::RemoveAudioTreatment { .. } => "text-audio-audio",
+                        TextAudioEdit::SetAudioBusGain { .. } => "text-audio-mixer",
                         TextAudioEdit::AddTextClip { .. }
                         | TextAudioEdit::UpdateTextClip { .. }
                         | TextAudioEdit::RemoveTextClip { .. } => "text-audio-clip",

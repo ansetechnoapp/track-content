@@ -41,7 +41,7 @@ fn find_selected_clip(workspace: &StudioWorkspace) -> Option<crate::editing_stud
         .cloned()
 }
 
-fn find_treatment(workspace: &StudioWorkspace, clip_id: &str) -> AudioTreatment {
+pub(super) fn find_treatment(workspace: &StudioWorkspace, clip_id: &str) -> AudioTreatment {
     workspace
         .composition
         .active
@@ -54,6 +54,91 @@ fn find_treatment(workspace: &StudioWorkspace, clip_id: &str) -> AudioTreatment 
                 .cloned()
         })
         .unwrap_or_else(|| default_treatment(clip_id))
+}
+
+/// Règle unique du ducking : la musique s'efface à −11 dB sous la voix, en
+/// 120 ms d'attaque et 350 ms de relâchement. La pilule de piste, la barre
+/// d'outils et l'inspecteur écrivent tous ces trois nombres.
+pub(super) const DUCK_TARGET_GAIN: f32 = 0.28;
+pub(super) const DUCK_ATTACK_US: i64 = 120_000;
+pub(super) const DUCK_RELEASE_US: i64 = 350_000;
+
+/// Une piste est « en ducking » quand tous ses clips le sont ; `None` quand
+/// elle est vide et que la commande n'a rien à régler.
+pub(super) fn track_ducking_active(
+    workspace: &StudioWorkspace,
+    kind: AudioClipKind,
+) -> Option<bool> {
+    let clips: Vec<String> = workspace
+        .composition
+        .active
+        .as_ref()?
+        .audio_clips
+        .iter()
+        .filter(|clip| clip.kind == kind)
+        .map(|clip| clip.clip_id.clone())
+        .collect();
+    if clips.is_empty() {
+        return None;
+    }
+    Some(clips.iter().all(|clip_id| {
+        find_treatment(workspace, clip_id)
+            .ducking
+            .as_ref()
+            .is_some_and(|ducking| !ducking.voice_clip_ids.is_empty())
+    }))
+}
+
+/// Active ou coupe l'auto-ducking de chaque clip d'une piste. Une piste sans
+/// voix à se mettre sous la dent ne peut rien promettre : elle reste inchangée.
+pub(super) fn set_track_ducking(
+    workspace: &mut StudioWorkspace,
+    kind: AudioClipKind,
+    enabled: bool,
+) {
+    set_track_ducking_at_level(workspace, kind, enabled, DUCK_TARGET_GAIN);
+}
+
+/// Même commande avec un niveau d'atténuation choisi par l'appelant, pour que
+/// les paliers « Discret / Standard / Fort » de la console écrivent le gain
+/// qu'ils affichent plutôt que celui par défaut.
+pub(super) fn set_track_ducking_at_level(
+    workspace: &mut StudioWorkspace,
+    kind: AudioClipKind,
+    enabled: bool,
+    target_gain: f32,
+) {
+    let (clip_ids, voice_clip_ids) = workspace
+        .composition
+        .active
+        .as_ref()
+        .map(|composition| {
+            (
+                composition
+                    .audio_clips
+                    .iter()
+                    .filter(|clip| clip.kind == kind)
+                    .map(|clip| clip.clip_id.clone())
+                    .collect::<Vec<_>>(),
+                composition
+                    .audio_clips
+                    .iter()
+                    .filter(|clip| clip.kind == AudioClipKind::Voiceover)
+                    .map(|clip| clip.clip_id.clone())
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .unwrap_or_default();
+    for clip_id in clip_ids {
+        let mut treatment = find_treatment(workspace, &clip_id);
+        treatment.ducking = (enabled && !voice_clip_ids.is_empty()).then_some(DuckingSettings {
+            voice_clip_ids: voice_clip_ids.clone(),
+            target_gain,
+            attack_us: DUCK_ATTACK_US,
+            release_us: DUCK_RELEASE_US,
+        });
+        apply_edit(workspace, TextAudioEdit::SetAudioTreatment { treatment });
+    }
 }
 
 fn update_clip_mut<F>(workspace: &mut StudioWorkspace, clip_id: &str, undo_label: &str, f: F)
@@ -251,6 +336,54 @@ fn set_section_open(ui: &mut egui::Ui, id: &str, open: bool) {
     ui.data_mut(|d| d.insert_temp(key, open));
 }
 
+/// En-tête repliable d'une section. Le chevron est dessiné, pas composé : la
+/// police embarquée du logiciel ne garantit pas les glyphes « ▼ » et « ▶ », et
+/// un triangle réduit à un carré de tofu ne dit plus si la section est ouverte.
+fn collapsible_section_header(ui: &mut egui::Ui, id: &str, title: &str, default: bool) -> bool {
+    let is_open = section_is_open(ui, id, default);
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 18.0), egui::Sense::click());
+    let painter = ui.painter_at(rect.expand(2.0));
+    if response.hovered() {
+        painter.rect_filled(
+            rect,
+            egui::CornerRadius::same(3),
+            egui::Color32::from_rgba_unmultiplied(HOVER.r(), HOVER.g(), HOVER.b(), 120),
+        );
+    }
+    let tip = egui::pos2(rect.left() + 6.0, rect.center().y);
+    let points = if is_open {
+        vec![
+            tip + egui::vec2(-3.5, -2.0),
+            tip + egui::vec2(3.5, -2.0),
+            tip + egui::vec2(0.0, 2.5),
+        ]
+    } else {
+        vec![
+            tip + egui::vec2(-2.0, -3.5),
+            tip + egui::vec2(-2.0, 3.5),
+            tip + egui::vec2(2.5, 0.0),
+        ]
+    };
+    painter.add(egui::Shape::convex_polygon(
+        points,
+        TEXT,
+        egui::Stroke::NONE,
+    ));
+    painter.text(
+        egui::pos2(rect.left() + 14.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        title,
+        bold_font(ui.ctx(), TEXT_SMALL),
+        TEXT,
+    );
+    if response.clicked() {
+        set_section_open(ui, id, !is_open);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    is_open
+}
+
 // ── Clip summary card ────────────────────────────────────────────────────────
 
 fn clip_summary_card(
@@ -353,6 +486,21 @@ pub(super) fn audio_inspector_panel(
                     .id_salt("audio-inspector-scroll")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                        // La console et ses mesures parlent du mix entier, pas de
+                        // la sélection : elles restent en tête du panneau.
+                        if collapsible_section_header(
+                            ui,
+                            "console",
+                            "Console & Mesures (Bus Audio)",
+                            true,
+                        ) {
+                            let ctx = ui.ctx().clone();
+                            super::mixer_console::mixer_console_panel(ui, &ctx, workspace);
+                        }
+                        ui.add_space(6.0);
+                        ui.separator();
+                        ui.add_space(6.0);
+
                         let clip = find_selected_clip(workspace);
 
                         if let Some(ref c) = clip {
@@ -374,28 +522,7 @@ pub(super) fn audio_inspector_panel(
 // ── Mixing section ───────────────────────────────────────────────────────────
 
 fn audio_mixing_section(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
-    let section_id = "mixing";
-    let is_open = section_is_open(ui, section_id, true);
-
-    let header_clicked = ui
-        .add(
-            egui::Button::new(
-                egui::RichText::new(format!(
-                    "{}  Mixage & Dynamique",
-                    if is_open { "\u{25bc}" } else { "\u{25b6}" }
-                ))
-                .small()
-                .strong()
-                .color(TEXT),
-            )
-            .frame(false),
-        )
-        .clicked();
-    if header_clicked {
-        set_section_open(ui, section_id, !is_open);
-    }
-
-    if !is_open {
+    if !collapsible_section_header(ui, "mixing", "Mixage & Dynamique", true) {
         return;
     }
 
@@ -482,9 +609,9 @@ fn audio_mixing_section(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
                     .collect::<Vec<_>>();
                 Some(DuckingSettings {
                     voice_clip_ids: voices,
-                    target_gain: 0.28,
-                    attack_us: 120_000,
-                    release_us: 300_000,
+                    target_gain: DUCK_TARGET_GAIN,
+                    attack_us: DUCK_ATTACK_US,
+                    release_us: DUCK_RELEASE_US,
                 })
             } else {
                 None
@@ -497,7 +624,10 @@ fn audio_mixing_section(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
 
         // Show presets when ducking is active
         if duck {
-            let current_target = treatment.ducking.as_ref().map_or(0.28, |d| d.target_gain);
+            let current_target = treatment
+                .ducking
+                .as_ref()
+                .map_or(DUCK_TARGET_GAIN, |d| d.target_gain);
             let mut preset_idx: i32 = if (current_target - 0.5).abs() < 0.01 {
                 0
             } else if (current_target - 0.15).abs() < 0.01 {
@@ -513,7 +643,7 @@ fn audio_mixing_section(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
                 let target_gain = match preset_idx {
                     0 => 0.5,
                     2 => 0.15,
-                    _ => 0.28,
+                    _ => DUCK_TARGET_GAIN,
                 };
                 let voices = workspace
                     .composition
@@ -529,8 +659,8 @@ fn audio_mixing_section(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
                 updated.ducking = Some(DuckingSettings {
                     voice_clip_ids: voices,
                     target_gain,
-                    attack_us: 120_000,
-                    release_us: 300_000,
+                    attack_us: DUCK_ATTACK_US,
+                    release_us: DUCK_RELEASE_US,
                 });
                 apply_edit(
                     workspace,
@@ -582,28 +712,7 @@ fn audio_anchor_section(
     workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
 ) {
-    let section_id = "anchor";
-    let is_open = section_is_open(ui, section_id, true);
-
-    let header_clicked = ui
-        .add(
-            egui::Button::new(
-                egui::RichText::new(format!(
-                    "{}  Ancrage temporel & Script",
-                    if is_open { "\u{25bc}" } else { "\u{25b6}" }
-                ))
-                .small()
-                .strong()
-                .color(TEXT),
-            )
-            .frame(false),
-        )
-        .clicked();
-    if header_clicked {
-        set_section_open(ui, section_id, !is_open);
-    }
-
-    if !is_open {
+    if !collapsible_section_header(ui, "anchor", "Ancrage temporel & Script", true) {
         return;
     }
 
@@ -733,28 +842,7 @@ fn audio_anchor_section(
 // ── Pauses section ───────────────────────────────────────────────────────────
 
 fn audio_pauses_section(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
-    let section_id = "pauses";
-    let is_open = section_is_open(ui, section_id, false);
-
-    let header_clicked = ui
-        .add(
-            egui::Button::new(
-                egui::RichText::new(format!(
-                    "{}  Pauses, Silences & Rythme vocal",
-                    if is_open { "\u{25bc}" } else { "\u{25b6}" }
-                ))
-                .small()
-                .strong()
-                .color(TEXT),
-            )
-            .frame(false),
-        )
-        .clicked();
-    if header_clicked {
-        set_section_open(ui, section_id, !is_open);
-    }
-
-    if !is_open {
+    if !collapsible_section_header(ui, "pauses", "Pauses, Silences & Rythme vocal", false) {
         return;
     }
 

@@ -1,6 +1,42 @@
 use super::super::editing_studio_theme::*;
 use super::egui;
 
+/// Coupe un libellé à la place restante, pointe de suspension comprise. Règle
+/// unique pour la timeline, ses en-têtes et la console : un texte tronqué se lit
+/// toujours de la même façon d'un panneau à l'autre.
+pub(super) fn truncate_to_width(
+    painter: &egui::Painter,
+    text: &str,
+    font: egui::FontId,
+    max_width: f32,
+) -> String {
+    if max_width <= 0.0 || text.is_empty() {
+        return String::new();
+    }
+    if glyph_width(painter, text, &font) <= max_width {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut kept = chars.len() - 1;
+    while kept > 0 && glyph_width(painter, &with_ellipsis(&chars, kept), &font) > max_width {
+        kept -= 1;
+    }
+    with_ellipsis(&chars, kept)
+}
+
+pub(super) fn glyph_width(painter: &egui::Painter, text: &str, font: &egui::FontId) -> f32 {
+    painter
+        .layout_no_wrap(text.to_owned(), font.clone(), TEXT)
+        .size()
+        .x
+}
+
+fn with_ellipsis(chars: &[char], kept: usize) -> String {
+    let mut out: String = chars.iter().take(kept).collect();
+    out.push('\u{2026}');
+    out
+}
+
 pub(super) fn segmented<T: Copy + PartialEq>(
     ui: &mut egui::Ui,
     current: &mut T,

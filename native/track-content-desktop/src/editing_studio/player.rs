@@ -1,12 +1,11 @@
-use std::{
-    collections::VecDeque,
-    path::Path,
-    sync::mpsc::Receiver,
-};
+use std::{collections::VecDeque, path::Path, sync::mpsc::Receiver};
 
 use eframe::egui;
 
-use super::{Composition, CompositionPreviewAsset, Version, native_playback::NativePlaybackEngine};
+use super::{
+    Composition, CompositionPreviewAsset, Version,
+    native_playback::{AudioMeterReadout, NativePlaybackEngine},
+};
 
 #[derive(Clone, Copy)]
 pub enum PlayerMedia<'a> {
@@ -104,9 +103,7 @@ impl Player {
     }
 
     pub fn error(&self) -> Option<&str> {
-        self.error
-            .as_deref()
-            .or_else(|| self.engine.error())
+        self.error.as_deref().or_else(|| self.engine.error())
     }
 
     pub fn composition_media_loading(&self) -> bool {
@@ -165,7 +162,9 @@ impl Player {
                 self.pending_seek_us = Some(time_us);
                 self.seek_generation = self.seek_generation.saturating_add(1);
             }
-            "mute" => self.engine.set_master_muted(value.is_some_and(|value| value > 0.5)),
+            "mute" => self
+                .engine
+                .set_master_muted(value.is_some_and(|value| value > 0.5)),
             "volume" => {
                 let volume = value
                     .filter(|value| value.is_finite())
@@ -175,12 +174,62 @@ impl Player {
             }
             "actual" => self.engine.set_review_actual_size(true),
             "fit" => self.engine.set_review_actual_size(false),
+            // Écoute seulement : le volume de sortie et la mesure restent ce
+            // qu'ils sont, seule la destination change.
+            "mono" => self
+                .engine
+                .set_monitor_mono(value.is_some_and(|value| value > 0.5)),
+            "dim" => self
+                .engine
+                .set_monitor_dim(value.is_some_and(|value| value > 0.5)),
             _ => return Err(format!("Commande lecteur inconnue : {name}")),
         }
         if let Some(context) = &self.context {
             context.request_repaint();
         }
         Ok(())
+    }
+
+    /// Mesure live du mix, pour la console de mixage et les badges.
+    pub(crate) fn meter_readout(&self) -> AudioMeterReadout {
+        self.engine.meter_readout()
+    }
+
+    /// État réel de l'écoute mono, lu sur le moteur : une capsule d'interface
+    /// ne peut pas afficher un état que le son ne suit pas.
+    pub(crate) fn monitor_mono_enabled(&self) -> bool {
+        self.engine.monitor_mono_enabled()
+    }
+
+    pub(crate) fn set_monitor_mono(&mut self, enabled: bool) {
+        let _ = self.command("mono", Some(if enabled { 1.0 } else { 0.0 }));
+    }
+
+    /// État réel de l'écoute atténuée.
+    pub(crate) fn monitor_dim_enabled(&self) -> bool {
+        self.engine.monitor_dim_enabled()
+    }
+
+    pub(crate) fn set_monitor_dim(&mut self, enabled: bool) {
+        let _ = self.command("dim", Some(if enabled { 1.0 } else { 0.0 }));
+    }
+
+    /// Niveau d'écoute du moteur, tel que le slider doit le montrer.
+    pub(crate) fn listen_level(&self) -> f32 {
+        self.engine.master_volume()
+    }
+
+    pub(crate) fn set_listen_level(&mut self, level: f32) {
+        let _ = self.command("volume", Some(f64::from(level)));
+    }
+
+    /// Coupure du bus master, pour la tranche Master de la console.
+    pub(crate) fn listen_muted(&self) -> bool {
+        self.engine.master_muted()
+    }
+
+    pub(crate) fn set_listen_muted(&mut self, muted: bool) {
+        let _ = self.command("mute", Some(if muted { 1.0 } else { 0.0 }));
     }
 
     pub fn sync(
@@ -193,9 +242,8 @@ impl Player {
         media: Option<PlayerMedia<'_>>,
     ) {
         self.context = Some(ctx.clone());
-        let rect = rect.filter(|rect| {
-            rect.is_positive() && rect.width() >= 40.0 && rect.height() >= 40.0
-        });
+        let rect =
+            rect.filter(|rect| rect.is_positive() && rect.width() >= 40.0 && rect.height() >= 40.0);
         let visible = studio_active && rect.is_some() && !occluded_by_popup && media.is_some();
         if !visible {
             if self.current_playing == Some(true) {
@@ -278,7 +326,7 @@ impl Player {
                     frame_count: ((asset.duration_us().max(0) as u128
                         * u128::from(asset.fps_num.max(1)))
                         / (1_000_000_u128 * u128::from(asset.fps_den.max(1))))
-                        .min(u128::from(u64::MAX)) as u64,
+                    .min(u128::from(u64::MAX)) as u64,
                     fps_num: asset.fps_num,
                     fps_den: asset.fps_den.max(1),
                     time_base_num: 1,
@@ -304,7 +352,12 @@ impl Player {
                     playing,
                     self.seek_generation,
                 );
-                self.publish_metadata(&key, version.duration_seconds(), version.width, version.height);
+                self.publish_metadata(
+                    &key,
+                    version.duration_seconds(),
+                    version.width,
+                    version.height,
+                );
                 self.publish_play_state(playing);
                 if time_us >= version.duration_us && playing {
                     self.engine.set_position(version.duration_us, false);
@@ -454,10 +507,9 @@ mod tests {
             } if duration == 12.5
         ));
 
-        let frame: PlayerEvent = serde_json::from_str(
-            r#"{"type":"presented","mediaTime":1.25,"generation":4}"#,
-        )
-        .unwrap();
+        let frame: PlayerEvent =
+            serde_json::from_str(r#"{"type":"presented","mediaTime":1.25,"generation":4}"#)
+                .unwrap();
         assert!(matches!(
             frame,
             PlayerEvent::Presented {
