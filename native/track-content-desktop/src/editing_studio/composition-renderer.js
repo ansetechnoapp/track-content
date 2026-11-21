@@ -156,6 +156,9 @@
     const sourceAudioMutedClipIds = new Set(
       first(source, "sourceAudioMutedClipIds", "source_audio_muted_clip_ids", []) || [],
     );
+    const disabledClipIds = new Set(
+      first(source, "disabledClipIds", "disabled_clip_ids", []) || [],
+    );
     const sourceVisualVariations = first(source, "clipVisualVariations", "clip_visual_variations", {}) || {};
     if (typeof sourceVisualVariations !== "object" || Array.isArray(sourceVisualVariations)) {
       throw new Error("Les variations des clips vidéo de la composition sont invalides.");
@@ -206,10 +209,13 @@
     const trackState = (clip) => {
       const trackIndex = Number(first(clip, "trackIndex", "track_index", 0));
       const track = tracks[trackIndex] || {};
+      const disabled = disabledClipIds.has(first(clip, "id", "clip_id", ""));
       return {
         trackIndex,
-        visible: first(clip, "visible", "visible", track.visible ?? true) !== false,
-        muted: first(clip, "muted", "muted", false) === true
+        visible: !disabled
+          && first(clip, "visible", "visible", track.visible ?? true) !== false,
+        muted: disabled
+          || first(clip, "muted", "muted", false) === true
           || track.muted === true,
       };
     };

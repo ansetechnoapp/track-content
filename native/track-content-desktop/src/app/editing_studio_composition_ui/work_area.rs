@@ -241,13 +241,13 @@ fn run_action(
 }
 
 #[derive(Clone, Copy)]
-enum PromptKind {
+pub(super) enum PromptKind {
     AnimateStill,
     FindBroll,
     AudioCuts,
 }
 
-fn copy_action_prompt(
+pub(super) fn copy_action_prompt(
     ctx: &egui::Context,
     workspace: &mut StudioWorkspace,
     project_title: &str,
@@ -528,7 +528,7 @@ fn copy_full_context(ctx: &egui::Context, workspace: &mut StudioWorkspace, proje
     }
 }
 
-fn absolutize_manifest_paths(value: &mut Value) {
+pub(super) fn absolutize_manifest_paths(value: &mut Value) {
     match value {
         Value::Array(values) => values.iter_mut().for_each(absolutize_manifest_paths),
         Value::Object(values) => {

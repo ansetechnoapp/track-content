@@ -251,6 +251,40 @@ test("HyperFrames previews scale the whole source canvas to match Pixi proportio
   assert.match(html, /object-fit:cover/u);
 });
 
+test("HyperFrames keeps invisible layers out of the baked scene", () => {
+  const prepared = {
+    compositionId: "disabled-clip-scene",
+    width: 1920,
+    height: 1080,
+    sourceWidth: 1920,
+    sourceHeight: 1080,
+    renderScale: 1,
+    fps: 30,
+    durationSeconds: 1,
+    costProfile: "balanced",
+    range: { startUs: 0, endUs: 1_000_000 },
+    assets: new Map([["video", { path: "video.mp4" }], ["poster", { path: "poster.png" }]]),
+    layers: [
+      {
+        kind: "video", clipId: "active-shot", assetId: "video", startUs: 0, endUs: 1_000_000,
+        sourceInUs: 0, trackIndex: 0, visible: true, order: 0, fitMode: "contain", keyframes: [],
+      },
+      {
+        kind: "video", clipId: "switched-off-shot", assetId: "video", startUs: 0, endUs: 1_000_000,
+        sourceInUs: 0, trackIndex: 1, visible: false, order: 0, fitMode: "contain", keyframes: [],
+      },
+      {
+        kind: "image", clipId: "switched-off-poster", assetId: "poster", startUs: 0, endUs: 1_000_000,
+        trackIndex: 2, visible: false, order: 0, fitMode: "contain", keyframes: [],
+      },
+    ],
+  };
+
+  const html = makeSceneHtml(prepared, urlFor);
+  assert.match(html, /active-shot/u);
+  assert.doesNotMatch(html, /switched-off/u);
+});
+
 test("HyperFrames audio plan trims previews and mixes voice, music, effects, envelopes and ducking", () => {
   const prepared = {
     range: { startUs: 1_500_000, endUs: 4_000_000 },

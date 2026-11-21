@@ -566,6 +566,9 @@ async function prepare(args, desktop) {
   const dimensions = renderOutputDimensions(width, height, isPreview, { maxShortSidePx: previewShortSidePx });
 
   const trackFor = trackVisibility(composition);
+  const disabledClipIds = new Set(
+    (composition.disabled_clip_ids ?? composition.disabledClipIds ?? []).map(String),
+  );
   const assets = new Map();
   const usedAssetIds = new Set();
   let totalAssetBytes = 0;
@@ -609,6 +612,7 @@ async function prepare(args, desktop) {
   };
   const addAudioSource = async (clip, kind, track, sourceKind) => {
     if (track.muted) return;
+    if (disabledClipIds.has(String(clip.clip_id || ""))) return;
     const clipId = String(clip.clip_id || "");
     const assetId = String(clip.asset_id || "");
     const asset = await registerAsset(assetId, kind);
@@ -697,7 +701,7 @@ async function prepare(args, desktop) {
       startUs: timing.startUs,
       endUs: timing.endUs,
       trackIndex: track.index,
-      visible: track.visible,
+      visible: track.visible && !disabledClipIds.has(clipId),
       order: index,
       fitMode: composition.visual_fit_modes?.[clipId] === "cover" ? "cover" : "contain",
       canvasBackgroundMode: composition.canvas_background_modes?.[clipId] || "none",
@@ -729,7 +733,7 @@ async function prepare(args, desktop) {
       endUs: timing.endUs,
       sourceInUs,
       trackIndex: track.index,
-      visible: track.visible,
+      visible: track.visible && !disabledClipIds.has(clipId),
       muted: true,
       order: index,
       playbackRate,
@@ -797,7 +801,7 @@ async function prepare(args, desktop) {
         startUs: timing.startUs,
         endUs: timing.endUs,
         trackIndex: track.index,
-        visible: track.visible,
+        visible: track.visible && !disabledClipIds.has(clipId),
         order: index,
         fontSize,
         xPercent,
@@ -869,7 +873,7 @@ async function prepare(args, desktop) {
         startUs: timing.startUs,
         endUs: timing.endUs,
         trackIndex: track.index,
-        visible: track.visible,
+        visible: track.visible && !disabledClipIds.has(clipId),
         order: index,
         keyframes: keyframesByClip.get(clipId) || [],
       });

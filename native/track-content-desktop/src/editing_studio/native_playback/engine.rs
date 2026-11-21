@@ -527,7 +527,8 @@ impl NativePlaybackEngine {
                 .quiz_clips
                 .iter()
                 .filter(|clip| {
-                    clip.start_us <= render_time_us
+                    !composition.clip_is_disabled(&clip.clip_id)
+                        && clip.start_us <= render_time_us
                         && render_time_us < clip.start_us.saturating_add(clip.duration_us)
                         && composition.canvas_background_mode(&clip.clip_id)
                             == CanvasBackgroundMode::Blur
@@ -572,11 +573,11 @@ impl NativePlaybackEngine {
         let has_visual_at_time = composition.video_clips.iter().any(|clip| {
             clip.start_us <= render_time_us
                 && render_time_us < clip.start_us.saturating_add(clip.duration_us)
-                && track_visible(composition, &clip.track_id, solo_track_id)
+                && clip_renders(composition, &clip.clip_id, &clip.track_id, solo_track_id)
         }) || composition.image_clips.iter().any(|clip| {
             clip.start_us <= render_time_us
                 && render_time_us < clip.start_us.saturating_add(clip.duration_us)
-                && track_visible(composition, &clip.track_id, solo_track_id)
+                && clip_renders(composition, &clip.clip_id, &clip.track_id, solo_track_id)
         });
         if !has_visual_at_time || !self.preview_layers.is_empty() {
             self.last_frame_ready = true;
@@ -780,7 +781,7 @@ impl NativePlaybackEngine {
                     .filter(|clip| {
                         clip.start_us <= time_us
                             && time_us < clip.start_us.saturating_add(clip.duration_us)
-                            && track_visible(composition, &clip.track_id, solo_track_id)
+                            && clip_renders(composition, &clip.clip_id, &clip.track_id, solo_track_id)
                     })
                     .map(|clip| {
                         (
@@ -797,7 +798,7 @@ impl NativePlaybackEngine {
                     .filter(|clip| {
                         clip.start_us <= time_us
                             && time_us < clip.start_us.saturating_add(clip.duration_us)
-                            && track_visible(composition, &clip.track_id, solo_track_id)
+                            && clip_renders(composition, &clip.clip_id, &clip.track_id, solo_track_id)
                     })
                     .map(|clip| {
                         (
@@ -1200,6 +1201,7 @@ impl NativePlaybackEngine {
         let treatments = composition.text_audio.audio.clone();
         let buses = composition.text_audio.buses;
         let source_muted = composition.source_audio_muted_clip_ids.clone();
+        let disabled = composition.disabled_clip_ids.clone();
         let playback_rates = composition.video_playback_rates.clone();
         let composition_audio_starts = composition
             .audio_clips
@@ -1233,6 +1235,7 @@ impl NativePlaybackEngine {
                     &treatments,
                     buses,
                     &source_muted,
+                    &disabled,
                     &playback_rates,
                     &composition_audio_starts,
                     solo.as_deref(),
@@ -1376,7 +1379,7 @@ impl NativePlaybackEngine {
             let Some(asset_id) = clip.clue_asset_id.as_deref() else {
                 continue;
             };
-            if !track_visible(composition, &clip.track_id, solo_track_id) {
+            if !clip_renders(composition, &clip.clip_id, &clip.track_id, solo_track_id) {
                 continue;
             }
             let active = playhead_us >= clip.start_us
@@ -1510,7 +1513,7 @@ impl NativePlaybackEngine {
                 if only_clip_ids.is_some_and(|ids| !ids.contains(&clip.clip_id)) {
                     return None;
                 }
-                if !track_visible(composition, &clip.track_id, solo_track_id) {
+                if !clip_renders(composition, &clip.clip_id, &clip.track_id, solo_track_id) {
                     return None;
                 }
                 let clip_end_us = clip.start_us.saturating_add(clip.duration_us);
@@ -1733,7 +1736,7 @@ impl NativePlaybackEngine {
         for clip in composition.video_clips.iter().filter(|clip| {
             clip.start_us <= time_us
                 && time_us < clip.start_us.saturating_add(clip.duration_us)
-                && track_visible(composition, &clip.track_id, solo_track_id)
+                && clip_renders(composition, &clip.clip_id, &clip.track_id, solo_track_id)
         }) {
             if let Some(texture) = self.video_textures.get(&clip.clip_id) {
                 layers.push(PreviewLayer {
@@ -1757,7 +1760,7 @@ impl NativePlaybackEngine {
         for clip in composition.image_clips.iter().filter(|clip| {
             clip.start_us <= time_us
                 && time_us < clip.start_us.saturating_add(clip.duration_us)
-                && track_visible(composition, &clip.track_id, solo_track_id)
+                && clip_renders(composition, &clip.clip_id, &clip.track_id, solo_track_id)
         }) {
             if let Some(texture) = self.image_textures.get(&clip.asset_id) {
                 layers.push(PreviewLayer {
@@ -1802,6 +1805,7 @@ fn build_audio_plan(
     treatments: &[crate::editing_studio::AudioTreatment],
     buses: crate::editing_studio::AudioBusGains,
     source_muted_clip_ids: &std::collections::BTreeSet<String>,
+    disabled_clip_ids: &std::collections::BTreeSet<String>,
     playback_rates: &std::collections::BTreeMap<String, f64>,
     audio_starts: &HashMap<String, i64>,
     solo_track_id: Option<&str>,
@@ -1815,6 +1819,9 @@ fn build_audio_plan(
     for clip in audio_clips {
         if cancel.is_cancelled() {
             return Err("Décodage audio annulé.".to_owned());
+        }
+        if disabled_clip_ids.contains(&clip.clip_id) {
+            continue;
         }
         let Some(asset) = assets.iter().find(|asset| asset.asset_id == clip.asset_id) else {
             continue;
@@ -1888,6 +1895,7 @@ fn build_audio_plan(
             return Err("Décodage audio annulé.".to_owned());
         }
         if source_muted_clip_ids.contains(&clip.clip_id)
+            || disabled_clip_ids.contains(&clip.clip_id)
             || solo_track_id.is_some_and(|track_id| track_id != clip.track_id)
             || tracks
                 .iter()
@@ -2232,6 +2240,17 @@ fn track_visible(composition: &Composition, track_id: &str, solo_track_id: Optio
     visible && solo_track_id.is_none_or(|solo| solo == track_id)
 }
 
+/// A clip reaches the rendered output only when its track is visible and the user has not
+/// switched it off (`V` / "Désactiver le clip").
+fn clip_renders(
+    composition: &Composition,
+    clip_id: &str,
+    track_id: &str,
+    solo_track_id: Option<&str>,
+) -> bool {
+    !composition.clip_is_disabled(clip_id) && track_visible(composition, track_id, solo_track_id)
+}
+
 fn asset_metadata_fingerprint(composition: &Composition) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for asset in &composition.assets {
@@ -2265,7 +2284,7 @@ fn select_top_video(
         .filter(|clip| {
             clip.start_us <= time_us
                 && time_us < clip.start_us.saturating_add(clip.duration_us)
-                && track_visible(composition, &clip.track_id, None)
+                && clip_renders(composition, &clip.clip_id, &clip.track_id, None)
         })
         .max_by_key(|clip| composition.track_index(&clip.track_id).unwrap_or_default())
         .and_then(|clip| composition.asset(&clip.asset_id).map(|asset| (clip, asset)))
@@ -2281,7 +2300,7 @@ fn select_top_image(
         .filter(|clip| {
             clip.start_us <= time_us
                 && time_us < clip.start_us.saturating_add(clip.duration_us)
-                && track_visible(composition, &clip.track_id, None)
+                && clip_renders(composition, &clip.clip_id, &clip.track_id, None)
         })
         .max_by_key(|clip| composition.track_index(&clip.track_id).unwrap_or_default())
 }
@@ -2351,7 +2370,12 @@ fn lower_video_for_quiz<'a>(
             video.start_us <= time_us
                 && time_us < video.start_us.saturating_add(video.duration_us)
                 && composition.track_index(&video.track_id).unwrap_or_default() < quiz_track_index
-                && track_visible(composition, &video.track_id, solo_track_id)
+                && clip_renders(
+                    composition,
+                    &video.clip_id,
+                    &video.track_id,
+                    solo_track_id,
+                )
         })
         .max_by_key(|video| {
             (

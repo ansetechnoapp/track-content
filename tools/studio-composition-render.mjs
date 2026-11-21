@@ -157,10 +157,11 @@ export function resolveQuizVisualProbeFrames(composition, range, fpsNum, fpsDen)
     || !Number.isSafeInteger(denominator) || denominator < 1) return [];
 
   const probes = [];
+  const isDisabled = createClipDisabledPredicate(composition);
   for (const clip of clips) {
     const trackId = clip.track_id ?? clip.trackId;
     const track = tracks.get(trackId);
-    if (clip.visible === false || track?.visible === false) continue;
+    if (isDisabled(clip) || clip.visible === false || track?.visible === false) continue;
     const clipStartUs = Number(clip.start_us ?? clip.startUs);
     const durationUs = Number(clip.duration_us ?? clip.durationUs);
     if (!Number.isSafeInteger(clipStartUs) || !Number.isSafeInteger(durationUs) || durationUs <= 0) continue;
@@ -317,15 +318,23 @@ function validateMotionRenderBudget(elements) {
   }
 }
 
+export function createClipDisabledPredicate(composition) {
+  const disabledClipIds = new Set((composition?.disabled_clip_ids ?? composition?.disabledClipIds ?? [])
+    .map(String));
+  return (clip) => disabledClipIds.has(String(clip.clip_id ?? clip.clipId ?? ""));
+}
+
 export function createTrackMutePredicate(composition) {
   const mutedTrackIds = new Set((composition.tracks || [])
     .filter((track) => track.muted === true)
     .map((track) => String(track.track_id ?? track.trackId ?? "")));
   const mutedSourceAudioClipIds = new Set((composition.source_audio_muted_clip_ids
     ?? composition.sourceAudioMutedClipIds ?? []).map(String));
+  const isDisabled = createClipDisabledPredicate(composition);
   return (clip) => clip.muted === true
     || mutedTrackIds.has(String(clip.track_id ?? clip.trackId ?? ""))
-    || mutedSourceAudioClipIds.has(String(clip.clip_id ?? clip.clipId ?? ""));
+    || mutedSourceAudioClipIds.has(String(clip.clip_id ?? clip.clipId ?? ""))
+    || isDisabled(clip);
 }
 
 export function resolveTextAudioAnchorTimeUs(composition, clipId, fallbackUs) {

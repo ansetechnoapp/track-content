@@ -573,6 +573,11 @@ pub struct Composition {
     /// Missing values preserve the legacy behavior (source audio enabled).
     #[serde(default)]
     pub source_audio_muted_clip_ids: BTreeSet<String>,
+    /// Clip occurrences temporarily disabled by the user (`V` / "Désactiver le clip").
+    /// A disabled clip keeps its slot on the timeline but produces no video, image, text, quiz,
+    /// or audio output during playback, work-area preview, and export.
+    #[serde(default)]
+    pub disabled_clip_ids: BTreeSet<String>,
     /// Per-video occurrence presentation toggles. Missing values preserve the legacy image.
     #[serde(default)]
     pub clip_visual_variations: BTreeMap<String, ClipVisualVariations>,
@@ -1142,6 +1147,7 @@ impl Composition {
             canvas_background_modes: BTreeMap::new(),
             canvas_background_colors: BTreeMap::new(),
             source_audio_muted_clip_ids: BTreeSet::new(),
+            disabled_clip_ids: BTreeSet::new(),
             clip_visual_variations: BTreeMap::new(),
             clip_effects: BTreeMap::new(),
             video_clips: Vec::new(),
@@ -1731,6 +1737,22 @@ impl Composition {
         self.source_audio_muted_clip_ids.contains(clip_id)
     }
 
+    pub fn clip_is_disabled(&self, clip_id: &str) -> bool {
+        self.disabled_clip_ids.contains(clip_id)
+    }
+
+    pub fn set_clip_disabled(&mut self, clip_id: &str, disabled: bool) -> Result<(), String> {
+        if !self.clip_exists(clip_id) {
+            return Err("Le clip ciblé n’existe pas dans cette composition.".into());
+        }
+        if disabled {
+            self.disabled_clip_ids.insert(clip_id.to_owned());
+        } else {
+            self.disabled_clip_ids.remove(clip_id);
+        }
+        Ok(())
+    }
+
     pub fn clip_visual_variations(&self, clip_id: &str) -> ClipVisualVariations {
         self.clip_visual_variations
             .get(clip_id)
@@ -1925,6 +1947,13 @@ impl Composition {
             .any(|clip_id| !self.video_clips.iter().any(|clip| &clip.clip_id == clip_id))
         {
             return Err("Une sourdine audio pointe vers un clip vidéo absent.".into());
+        }
+        for clip_id in &self.disabled_clip_ids {
+            if !self.clip_exists(clip_id) {
+                return Err(format!(
+                    "L’état désactivé référence un clip introuvable ({clip_id})."
+                ));
+            }
         }
         if self
             .clip_visual_variations

@@ -11,6 +11,7 @@ import {
   audioFilter,
   calculateCompositionDurationUs,
   calculateFrameRange,
+  createClipDisabledPredicate,
   createTrackMutePredicate,
   cropAudioTrackToRange,
   isQuizFrameVisuallyBlank,
@@ -374,6 +375,7 @@ test("Pixi preview composes frames, badges, checklists, accents and depth text",
 test("export audio filtering follows track mute state and clip overrides", () => {
   const isMuted = createTrackMutePredicate({
     source_audio_muted_clip_ids: ["video-ab"],
+    disabled_clip_ids: ["video-off"],
     tracks: [
       { track_id: "music", muted: true },
       { trackId: "voice", muted: false },
@@ -385,6 +387,17 @@ test("export audio filtering follows track mute state and clip overrides", () =>
   assert.equal(isMuted({ clip_id: "video-ab", track_id: "footage" }), true);
   assert.equal(isMuted({ clip_id: "ordinary-video", track_id: "footage" }), false);
   assert.equal(isMuted({ clip_id: "voice-1", track_id: "voice" }), false);
+  assert.equal(isMuted({ clip_id: "video-off", track_id: "footage" }), true);
+});
+
+test("the disabled-clip predicate reads both field spellings and never mutates the composition", () => {
+  const isDisabled = createClipDisabledPredicate({ disabled_clip_ids: ["a", "b"] });
+  assert.equal(isDisabled({ clip_id: "a" }), true);
+  assert.equal(isDisabled({ clipId: "b" }), true);
+  assert.equal(isDisabled({ clip_id: "c" }), false);
+  assert.equal(isDisabled({}), false);
+  assert.equal(createClipDisabledPredicate({ disabledClipIds: ["a"] })({ clip_id: "a" }), true);
+  assert.equal(createClipDisabledPredicate(undefined)({ clip_id: "a" }), false);
 });
 
 test("frame-rate verification falls back to the MP4 nominal cadence when average cadence is absent", () => {
@@ -767,6 +780,42 @@ test("renderer keeps A/B source-audio mute separate from independent track audio
     context.window.TCCompositionRenderer.videoSourceAudioMuted({ muted: false, sourceAudioMuted: false }),
     false,
   );
+});
+
+test("a disabled clip loses its picture and its sound in the shared renderer", () => {
+  const context = { window: {} };
+  const rendererSource = readFileSync(new URL("../native/track-content-desktop/src/editing_studio/composition-renderer.js", import.meta.url), "utf8");
+  vm.runInNewContext(rendererSource, context);
+  const normalized = context.window.TCCompositionRenderer.normalizeComposition({
+    width: 1280,
+    height: 720,
+    duration_us: 3_000_000,
+    disabled_clip_ids: ["video-off", "image-off", "text-off", "quiz-off", "audio-off"],
+    tracks: [{ locked: false, visible: true, muted: false }],
+    video_clips: [
+      { clip_id: "video-off", track_index: 0, start_us: 0, duration_us: 3_000_000 },
+      { clip_id: "video-on", track_index: 0, start_us: 0, duration_us: 3_000_000 },
+    ],
+    image_clips: [{ clip_id: "image-off", track_index: 0, start_us: 0, duration_us: 3_000_000 }],
+    text_clips: [{ clip_id: "text-off", track_index: 0, start_us: 0, duration_us: 3_000_000, text: "Titre" }],
+    quiz_clips: [{ clip_id: "quiz-off", track_index: 0, start_us: 0, duration_us: 3_000_000 }],
+    audio_clips: [
+      { clip_id: "audio-off", track_index: 0, start_us: 0, duration_us: 3_000_000 },
+      { clip_id: "music-on", track_index: 0, start_us: 0, duration_us: 3_000_000 },
+    ],
+  });
+
+  assert.equal(normalized.videoClips[0].visible, false);
+  assert.equal(normalized.videoClips[0].muted, true);
+  assert.equal(normalized.videoClips[1].visible, true);
+  assert.equal(normalized.videoClips[1].muted, false);
+  assert.equal(normalized.imageClips[0].visible, false);
+  assert.equal(normalized.textClips[0].visible, false);
+  assert.equal(normalized.quizClips[0].visible, false);
+  assert.equal(normalized.audioClips[0].muted, true);
+  assert.equal(normalized.audioClips[0].visible, false);
+  assert.equal(normalized.audioClips[1].muted, false);
+  assert.equal(normalized.audioClips[1].visible, true);
 });
 
 test("the CEF H.264 upload accepts Annex B start codes and rejects length-prefixed data", () => {

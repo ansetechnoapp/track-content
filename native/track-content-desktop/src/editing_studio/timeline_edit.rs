@@ -214,6 +214,22 @@ pub enum TimelineEdit {
         clip_id: String,
         effect_id: String,
     },
+    /// Enables or disables several clip occurrences as one undoable edit (`V`).
+    SetClipsEnabled {
+        clip_ids: Vec<String>,
+        enabled: bool,
+    },
+    /// Copies the embedded audio of a video clip onto an audio track and silences its source.
+    ExtractVideoAudio {
+        video_clip_id: String,
+        audio_clip_id: String,
+        target_track_id: String,
+    },
+    /// Points one clip at another media asset, leaving sibling clips on the old asset untouched.
+    ReplaceClipAsset {
+        clip_id: String,
+        new_asset_id: String,
+    },
     AddTrack {
         track_id: String,
         name: String,
@@ -719,6 +735,39 @@ impl Composition {
                 ensure_clip_track_unlocked(self, clip_id)?;
             }
         }
+        if let TimelineEdit::SetClipsEnabled { clip_ids, .. } = edit {
+            if clip_ids.is_empty() {
+                return Err("Sélectionne au moins un clip pour l’activer ou le désactiver.".into());
+            }
+            let mut seen = HashSet::with_capacity(clip_ids.len());
+            for clip_id in clip_ids {
+                if !seen.insert(clip_id.as_str()) {
+                    return Err("La sélection contient plusieurs fois le même clip.".into());
+                }
+                if !self.clip_exists(clip_id) {
+                    return Err("Un des clips sélectionnés n’existe plus dans ce montage.".into());
+                }
+                ensure_clip_track_unlocked(self, clip_id)?;
+            }
+        }
+        if let TimelineEdit::ExtractVideoAudio {
+            video_clip_id,
+            target_track_id,
+            ..
+        } = edit
+        {
+            if !self
+                .video_clips
+                .iter()
+                .any(|clip| clip.clip_id == *video_clip_id)
+            {
+                return Err("Seul un clip vidéo permet d’extraire le son.".into());
+            }
+            ensure_clip_track_unlocked(self, video_clip_id)?;
+            if self.track_is_locked(target_track_id) {
+                return Err("La piste audio de destination est verrouillée.".into());
+            }
+        }
         let clip_id = match edit {
             TimelineEdit::Split { clip_id, .. }
             | TimelineEdit::Trim { clip_id, .. }
@@ -736,6 +785,7 @@ impl Composition {
             | TimelineEdit::SetClipEffectIntensity { clip_id, .. }
             | TimelineEdit::SetClipEffectEnabled { clip_id, .. }
             | TimelineEdit::RemoveClipEffect { clip_id, .. }
+            | TimelineEdit::ReplaceClipAsset { clip_id, .. }
             | TimelineEdit::SetClipTrack { clip_id, .. }
             | TimelineEdit::SetKeyframe { clip_id, .. }
             | TimelineEdit::RemoveKeyframe { clip_id, .. } => Some(clip_id.as_str()),
@@ -793,6 +843,9 @@ impl Composition {
                 | TimelineEdit::SetClipEffectEnabled { .. }
                 | TimelineEdit::RemoveClipEffect { .. }
                 | TimelineEdit::SetClipVariation { .. }
+                | TimelineEdit::SetClipsEnabled { .. }
+                | TimelineEdit::ExtractVideoAudio { .. }
+                | TimelineEdit::ReplaceClipAsset { .. }
         );
         let linked_clip_ids = self
             .text_audio
@@ -814,6 +867,9 @@ impl Composition {
             match edit {
                 TimelineEdit::Split { clip_id, at_us } => {
                     let second_id = split_clip(&mut candidate, clip_id, *at_us)?;
+                    if candidate.disabled_clip_ids.contains(clip_id) {
+                        candidate.disabled_clip_ids.insert(second_id.clone());
+                    }
                     if let Some(sequence) = candidate
                         .sequences
                         .iter_mut()
@@ -998,6 +1054,32 @@ impl Composition {
                         candidate.set_clip_variation(clip_id, *variation, *enabled)?;
                     }
                     None
+                }
+                TimelineEdit::SetClipsEnabled { clip_ids, enabled } => {
+                    for clip_id in clip_ids {
+                        candidate.set_clip_disabled(clip_id, !*enabled)?;
+                    }
+                    None
+                }
+                TimelineEdit::ExtractVideoAudio {
+                    video_clip_id,
+                    audio_clip_id,
+                    target_track_id,
+                } => {
+                    extract_video_audio(
+                        &mut candidate,
+                        video_clip_id,
+                        audio_clip_id,
+                        target_track_id,
+                    )?;
+                    Some(video_clip_id.clone())
+                }
+                TimelineEdit::ReplaceClipAsset {
+                    clip_id,
+                    new_asset_id,
+                } => {
+                    replace_clip_asset(&mut candidate, clip_id, new_asset_id)?;
+                    Some(clip_id.clone())
                 }
                 TimelineEdit::RemoveRanges { clip_id, ranges } => {
                     remove_ranges_with_ripple(&mut candidate, clip_id, ranges)?;
@@ -2250,6 +2332,170 @@ fn prune_video_playback_rates(composition: &mut Composition) {
     composition
         .clip_effects
         .retain(|clip_id, _| visual_clip_ids.contains(clip_id));
+    let disabled_ids = composition
+        .disabled_clip_ids
+        .iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    for clip_id in disabled_ids {
+        if !composition.clip_exists(&clip_id) {
+            composition.disabled_clip_ids.remove(&clip_id);
+        }
+    }
+}
+
+/// Places the embedded audio of a video occurrence on an audio track and silences its source.
+/// The new clip keeps the timeline slot of the rush; an audio clip has no playback rate, so a
+/// sped-up rush can only yield the sound that fits that slot.
+fn extract_video_audio(
+    composition: &mut Composition,
+    video_clip_id: &str,
+    audio_clip_id: &str,
+    target_track_id: &str,
+) -> Result<(), String> {
+    if composition.clip_exists(audio_clip_id) {
+        return Err("L’identifiant du clip audio extrait est déjà utilisé.".into());
+    }
+    if composition.track_index(target_track_id).is_none() {
+        return Err("La piste audio de destination n’existe pas.".into());
+    }
+    let video_clip = composition
+        .video_clips
+        .iter()
+        .find(|clip| clip.clip_id == video_clip_id)
+        .ok_or("Seul un clip vidéo permet d’extraire le son.")?
+        .clone();
+    let source_asset = composition
+        .asset(&video_clip.asset_id)
+        .ok_or("Le média du clip vidéo est absent de la composition.")?
+        .clone();
+
+    let audio_asset = match composition
+        .assets
+        .iter()
+        .find(|asset| {
+            asset.kind == CompositionAssetKind::Audio
+                && asset.path == source_asset.path
+                && asset.sha256.eq_ignore_ascii_case(&source_asset.sha256)
+        })
+        .cloned()
+    {
+        Some(asset) => asset,
+        None => {
+            let asset = CompositionAsset {
+                asset_id: uuid::Uuid::new_v4().to_string(),
+                kind: CompositionAssetKind::Audio,
+                name: format!("{} (son extrait)", source_asset.name),
+                path: source_asset.path.clone(),
+                sha256: source_asset.sha256.clone(),
+                duration_us: source_asset.duration_us,
+                width: 0,
+                height: 0,
+                fps_num: 0,
+                fps_den: 0,
+                waveform_path: None,
+            };
+            composition.assets.push(asset.clone());
+            asset
+        }
+    };
+
+    let available_us = audio_asset
+        .duration_us
+        .saturating_sub(video_clip.source_in_us)
+        .max(0);
+    let duration_us = video_clip.duration_us.min(available_us);
+    if duration_us <= 0 {
+        return Err("Ce fichier ne fournit pas de son exploitable à la position du rush.".into());
+    }
+
+    composition.audio_clips.push(AudioClip {
+        clip_id: audio_clip_id.to_owned(),
+        asset_id: audio_asset.asset_id,
+        track_id: target_track_id.to_owned(),
+        kind: AudioClipKind::Effect,
+        start_us: video_clip.start_us,
+        source_in_us: video_clip.source_in_us,
+        duration_us,
+        gain: 1.0,
+        fade_in_us: 0,
+        fade_out_us: 0,
+        narration_text: String::new(),
+        voiceover_generation: None,
+    });
+    composition
+        .source_audio_muted_clip_ids
+        .insert(video_clip_id.to_owned());
+    Ok(())
+}
+
+/// Rebinds one clip to another media asset without touching the clips that still use the old one.
+fn replace_clip_asset(
+    composition: &mut Composition,
+    clip_id: &str,
+    new_asset_id: &str,
+) -> Result<(), String> {
+    let new_asset = composition
+        .asset(new_asset_id)
+        .ok_or("Le média de remplacement est absent de la composition.")?
+        .clone();
+    let max_source_in_us = new_asset.duration_us.saturating_sub(1).max(0);
+
+    if let Some(index) = composition
+        .video_clips
+        .iter()
+        .position(|clip| clip.clip_id == clip_id)
+    {
+        if new_asset.kind != CompositionAssetKind::Video {
+            return Err("Un clip vidéo doit être remplacé par un fichier vidéo.".into());
+        }
+        let playback_rate = composition.video_playback_rate(clip_id);
+        let clip = &mut composition.video_clips[index];
+        clip.asset_id = new_asset.asset_id.clone();
+        clip.source_in_us = clip.source_in_us.clamp(0, max_source_in_us);
+        // A rush reads `duration × rate` source seconds, so how much of the slot the
+        // replacement still covers depends on the speed the user set on that clip.
+        let remaining_source_us = new_asset.duration_us.saturating_sub(clip.source_in_us).max(0);
+        let maximum_timeline_us = (remaining_source_us as f64 / playback_rate).floor() as i64;
+        clip.duration_us = clip.duration_us.min(maximum_timeline_us.max(1));
+        return Ok(());
+    }
+
+    if let Some(index) = composition
+        .image_clips
+        .iter()
+        .position(|clip| clip.clip_id == clip_id)
+    {
+        if new_asset.kind != CompositionAssetKind::Image {
+            return Err("Une image doit être remplacée par un fichier image.".into());
+        }
+        let clip = &mut composition.image_clips[index];
+        clip.asset_id = new_asset.asset_id.clone();
+        return Ok(());
+    }
+
+    if let Some(index) = composition
+        .audio_clips
+        .iter()
+        .position(|clip| clip.clip_id == clip_id)
+    {
+        if new_asset.kind != CompositionAssetKind::Audio {
+            return Err("Un clip audio doit être remplacé par un fichier audio.".into());
+        }
+        let clip = &mut composition.audio_clips[index];
+        clip.asset_id = new_asset.asset_id.clone();
+        clip.source_in_us = clip.source_in_us.clamp(0, max_source_in_us);
+        clip.duration_us = clip
+            .duration_us
+            .min(new_asset.duration_us.saturating_sub(clip.source_in_us).max(1));
+        clip.fade_in_us = clip.fade_in_us.min(clip.duration_us);
+        clip.fade_out_us = clip.fade_out_us.min(clip.duration_us);
+        // The generation provenance describes the previous file, not the replacement.
+        clip.voiceover_generation = None;
+        return Ok(());
+    }
+
+    Err("Ce type de clip ne possède pas de fichier média remplaçable.".into())
 }
 
 fn add_clip_effect(
@@ -2472,6 +2718,7 @@ fn delete_track(composition: &mut Composition, track_id: &str) -> Result<(), Str
         composition.video_playback_rates.remove(id);
         composition.clip_effects.remove(id);
         composition.source_audio_muted_clip_ids.remove(id);
+        composition.disabled_clip_ids.remove(id);
         composition.teaser_recipes.remove(id);
         composition
             .linked_clip_groups
@@ -3087,6 +3334,7 @@ fn delete_clip_with_scope(
         .ok_or("Le clip à supprimer est absent de cette composition.")?;
     let end_us = start_us.saturating_add(duration_us);
     composition.source_audio_muted_clip_ids.remove(clip_id);
+    composition.disabled_clip_ids.remove(clip_id);
 
     if ripple {
         let mut keyframe_plan = KeyframeRipplePlan::default();
@@ -3137,6 +3385,9 @@ fn delete_clip_with_scope(
             copy_visual_framing(composition, original_id, suffix_id);
             if let Some(effects) = composition.clip_effects.get(original_id).cloned() {
                 composition.clip_effects.insert(suffix_id.clone(), effects);
+            }
+            if composition.disabled_clip_ids.contains(original_id) {
+                composition.disabled_clip_ids.insert(suffix_id.clone());
             }
         }
         for (clip_id, offset_us) in keyframe_plan.rebases {
@@ -6663,5 +6914,348 @@ mod tests {
             )
         );
         assert_eq!(composition, before);
+    }
+
+    #[test]
+    fn clip_disable_toggle_roundtrips_and_follows_split_and_delete() {
+        let mut composition = sample_composition();
+        assert!(!composition.clip_is_disabled("video-a"));
+
+        composition
+            .apply_timeline_edit(&TimelineEdit::SetClipsEnabled {
+                clip_ids: vec!["video-a".into(), "audio-a".into()],
+                enabled: false,
+            })
+            .unwrap();
+        assert!(composition.clip_is_disabled("video-a"));
+        assert!(composition.clip_is_disabled("audio-a"));
+
+        let second_id = composition
+            .apply_timeline_edit(&TimelineEdit::Split {
+                clip_id: "video-a".into(),
+                at_us: 4_000_000,
+            })
+            .unwrap()
+            .expect("une scission renvoie l’identifiant du second segment");
+        assert!(composition.clip_is_disabled(&second_id));
+
+        composition
+            .apply_timeline_edit(&TimelineEdit::Delete {
+                clip_id: "video-a".into(),
+                ripple: false,
+            })
+            .unwrap();
+        assert!(
+            !composition.disabled_clip_ids.contains("video-a"),
+            "un clip supprimé ne doit pas laisser d’état orphelin"
+        );
+        assert!(composition.clip_is_disabled(&second_id));
+
+        composition
+            .apply_timeline_edit(&TimelineEdit::SetClipsEnabled {
+                clip_ids: vec!["audio-a".into()],
+                enabled: true,
+            })
+            .unwrap();
+        assert!(!composition.clip_is_disabled("audio-a"));
+    }
+
+    #[test]
+    fn clip_disable_rejects_empty_and_unknown_selection() {
+        let mut composition = sample_composition();
+        let error = composition
+            .apply_timeline_edit(&TimelineEdit::SetClipsEnabled {
+                clip_ids: Vec::new(),
+                enabled: false,
+            })
+            .unwrap_err();
+        assert_eq!(
+            error,
+            "Sélectionne au moins un clip pour l’activer ou le désactiver."
+        );
+
+        let before = composition.clone();
+        let error = composition
+            .apply_timeline_edit(&TimelineEdit::SetClipsEnabled {
+                clip_ids: vec!["missing-clip".into()],
+                enabled: false,
+            })
+            .unwrap_err();
+        assert_eq!(
+            error,
+            "Un des clips sélectionnés n’existe plus dans ce montage."
+        );
+        assert_eq!(composition, before);
+    }
+
+    #[test]
+    fn extract_video_audio_adds_synced_clip_and_silences_source() {
+        let mut composition = sample_composition();
+        let asset_count = composition.assets.len();
+
+        composition
+            .apply_timeline_edit(&TimelineEdit::ExtractVideoAudio {
+                video_clip_id: "video-a".into(),
+                audio_clip_id: "extracted-a".into(),
+                target_track_id: "track-1".into(),
+            })
+            .unwrap();
+
+        let extracted = composition
+            .audio_clips
+            .iter()
+            .find(|clip| clip.clip_id == "extracted-a")
+            .expect("le clip audio extrait existe sur la timeline");
+        assert_eq!(extracted.start_us, 2_000_000);
+        assert_eq!(extracted.source_in_us, 5_000_000);
+        assert_eq!(extracted.duration_us, 4_000_000);
+        assert_eq!(composition.assets.len(), asset_count + 1);
+        let extracted_asset = composition
+            .asset(&extracted.asset_id)
+            .expect("le média audio extrait est enregistré");
+        assert_eq!(extracted_asset.kind, CompositionAssetKind::Audio);
+        assert_eq!(extracted_asset.path, "source.mp4");
+        assert!(composition.source_audio_is_muted("video-a"));
+    }
+
+    #[test]
+    fn extract_video_audio_keeps_the_timeline_slot_of_a_sped_up_clip() {
+        let mut composition = sample_composition();
+        composition
+            .apply_timeline_edit(&TimelineEdit::SetPlaybackRate {
+                clip_id: "video-a".into(),
+                playback_rate: 2.0,
+            })
+            .unwrap();
+        let video_a = composition
+            .video_clips
+            .iter()
+            .find(|clip| clip.clip_id == "video-a")
+            .expect("video-a est toujours présent");
+        // Speeding up keeps the consumed source span and halves the timeline duration.
+        assert_eq!(video_a.duration_us, 2_000_000);
+        let slot_us = (video_a.start_us, video_a.duration_us);
+
+        composition
+            .apply_timeline_edit(&TimelineEdit::ExtractVideoAudio {
+                video_clip_id: "video-a".into(),
+                audio_clip_id: "extracted-a".into(),
+                target_track_id: "track-1".into(),
+            })
+            .unwrap();
+
+        let extracted = composition
+            .audio_clips
+            .iter()
+            .find(|clip| clip.clip_id == "extracted-a")
+            .expect("le clip audio extrait existe sur la timeline");
+        assert_eq!(extracted.start_us, slot_us.0);
+        assert_eq!(extracted.duration_us, slot_us.1);
+    }
+
+    #[test]
+    fn extract_video_audio_rejects_non_video_and_duplicate_ids() {
+        let mut composition = sample_composition();
+        let error = composition
+            .apply_timeline_edit(&TimelineEdit::ExtractVideoAudio {
+                video_clip_id: "audio-a".into(),
+                audio_clip_id: "extracted-a".into(),
+                target_track_id: "track-1".into(),
+            })
+            .unwrap_err();
+        assert_eq!(error, "Seul un clip vidéo permet d’extraire le son.");
+
+        let error = composition
+            .apply_timeline_edit(&TimelineEdit::ExtractVideoAudio {
+                video_clip_id: "video-a".into(),
+                audio_clip_id: "audio-a".into(),
+                target_track_id: "track-1".into(),
+            })
+            .unwrap_err();
+        assert_eq!(
+            error,
+            "L’identifiant du clip audio extrait est déjà utilisé."
+        );
+    }
+
+    #[test]
+    fn replace_clip_asset_rebinds_only_the_target_clip() {
+        let mut composition = sample_composition();
+        composition.video_clips.push(VideoClip {
+            clip_id: "video-b".into(),
+            asset_id: "video-asset".into(),
+            track_id: "track-1".into(),
+            start_us: 6_000_000,
+            source_in_us: 0,
+            duration_us: 3_000_000,
+        });
+        composition.assets.push(CompositionAsset {
+            asset_id: "video-short".into(),
+            kind: CompositionAssetKind::Video,
+            name: "replacement.mp4".into(),
+            path: "replacement.mp4".into(),
+            sha256: "2".repeat(64),
+            duration_us: 10_000_000,
+            width: 1920,
+            height: 1080,
+            fps_num: 30,
+            fps_den: 1,
+            waveform_path: None,
+        });
+        composition.validate().unwrap();
+
+        composition
+            .apply_timeline_edit(&TimelineEdit::ReplaceClipAsset {
+                clip_id: "video-a".into(),
+                new_asset_id: "video-short".into(),
+            })
+            .unwrap();
+
+        let video_a = composition
+            .video_clips
+            .iter()
+            .find(|clip| clip.clip_id == "video-a")
+            .expect("video-a est toujours présent");
+        assert_eq!(video_a.asset_id, "video-short");
+        assert_eq!(video_a.start_us, 2_000_000);
+        assert_eq!(video_a.track_id, "track-1");
+        assert_eq!(video_a.duration_us, 4_000_000);
+        let video_b = composition
+            .video_clips
+            .iter()
+            .find(|clip| clip.clip_id == "video-b")
+            .expect("video-b est toujours présent");
+        assert_eq!(
+            video_b.asset_id, "video-asset",
+            "un clip frère doit garder l’ancien média"
+        );
+        assert!(composition.asset("video-asset").is_some());
+    }
+
+    #[test]
+    fn replace_clip_asset_enforces_kind_and_media_bounds() {
+        let mut composition = sample_composition();
+        composition.assets.push(CompositionAsset {
+            asset_id: "video-tiny".into(),
+            kind: CompositionAssetKind::Video,
+            name: "tiny.mp4".into(),
+            path: "tiny.mp4".into(),
+            sha256: "3".repeat(64),
+            duration_us: 6_000_000,
+            width: 1920,
+            height: 1080,
+            fps_num: 30,
+            fps_den: 1,
+            waveform_path: None,
+        });
+
+        let error = composition
+            .apply_timeline_edit(&TimelineEdit::ReplaceClipAsset {
+                clip_id: "text-a".into(),
+                new_asset_id: "video-tiny".into(),
+            })
+            .unwrap_err();
+        assert_eq!(
+            error,
+            "Ce type de clip ne possède pas de fichier média remplaçable."
+        );
+
+        let error = composition
+            .apply_timeline_edit(&TimelineEdit::ReplaceClipAsset {
+                clip_id: "audio-a".into(),
+                new_asset_id: "video-tiny".into(),
+            })
+            .unwrap_err();
+        assert_eq!(
+            error,
+            "Un clip audio doit être remplacé par un fichier audio."
+        );
+
+        composition
+            .apply_timeline_edit(&TimelineEdit::ReplaceClipAsset {
+                clip_id: "video-a".into(),
+                new_asset_id: "video-tiny".into(),
+            })
+            .unwrap();
+        let video_a = composition
+            .video_clips
+            .iter()
+            .find(|clip| clip.clip_id == "video-a")
+            .expect("video-a est toujours présent");
+        // The source offset 5 s plus the original 4 s would overshoot a 6 s file.
+        assert_eq!(video_a.source_in_us, 5_000_000);
+        assert_eq!(video_a.duration_us, 1_000_000);
+    }
+
+    #[test]
+    fn replace_clip_asset_scales_the_slot_with_the_playback_rate() {
+        fn with_short_rush() -> Composition {
+            let mut composition = sample_composition();
+            composition.assets.push(CompositionAsset {
+                asset_id: "video-short".into(),
+                kind: CompositionAssetKind::Video,
+                name: "short.mp4".into(),
+                path: "short.mp4".into(),
+                sha256: "4".repeat(64),
+                duration_us: 6_000_000,
+                width: 1920,
+                height: 1080,
+                fps_num: 30,
+                fps_den: 1,
+                waveform_path: None,
+            });
+            composition
+        }
+        let replace = TimelineEdit::ReplaceClipAsset {
+            clip_id: "video-a".into(),
+            new_asset_id: "video-short".into(),
+        };
+
+        // Half speed: the 4 s of consumed source now occupy 8 s, and the single remaining
+        // second of the replacement file only covers 2 s of slow-motion picture.
+        let mut slowed = with_short_rush();
+        slowed
+            .apply_timeline_edit(&TimelineEdit::SetPlaybackRate {
+                clip_id: "video-a".into(),
+                playback_rate: 0.5,
+            })
+            .unwrap();
+        assert_eq!(
+            slowed
+                .video_clips
+                .iter()
+                .find(|clip| clip.clip_id == "video-a")
+                .expect("video-a est toujours présent")
+                .duration_us,
+            8_000_000
+        );
+        slowed.apply_timeline_edit(&replace).unwrap();
+        assert_eq!(
+            slowed
+                .video_clips
+                .iter()
+                .find(|clip| clip.clip_id == "video-a")
+                .expect("video-a est toujours présent")
+                .duration_us,
+            2_000_000
+        );
+
+        // Double speed: the same remaining second only covers half a second of timeline.
+        let mut sped = with_short_rush();
+        sped
+            .apply_timeline_edit(&TimelineEdit::SetPlaybackRate {
+                clip_id: "video-a".into(),
+                playback_rate: 2.0,
+            })
+            .unwrap();
+        sped.apply_timeline_edit(&replace).unwrap();
+        assert_eq!(
+            sped.video_clips
+                .iter()
+                .find(|clip| clip.clip_id == "video-a")
+                .expect("video-a est toujours présent")
+                .duration_us,
+            500_000
+        );
     }
 }

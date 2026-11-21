@@ -28,6 +28,8 @@ use crate::editing_studio::{
 
 #[path = "editing_studio_composition_ui/animation.rs"]
 mod animation;
+#[path = "editing_studio_composition_ui/clip_context_menu.rs"]
+mod clip_context_menu;
 #[path = "editing_studio_composition_ui/flat_ui.rs"]
 mod flat_ui;
 #[path = "editing_studio_composition_ui/format_controls.rs"]
@@ -40,6 +42,9 @@ mod share_selection;
 mod track_controls;
 #[path = "editing_studio_composition_ui/work_area.rs"]
 mod work_area;
+
+// Le rendu des lignes de menu est partagé avec l’onglet Audio, qui affiche le même contrat.
+pub(crate) use clip_context_menu::{begin_clip_menu, menu_row};
 
 use super::editing_studio_theme::*;
 
@@ -6075,6 +6080,7 @@ fn draw_timeline_panel(
                 create_track_drop_active,
                 tracks_scrollable,
                 expanded,
+                project_title,
             );
             if create_track_drop_active
                 && let Some(position) = ctx.input(|input| input.pointer.hover_pos())
@@ -6578,6 +6584,7 @@ fn paint_timeline(
     create_track_drop_active: bool,
     tracks_scrollable: bool,
     composition_layers: bool,
+    project_title: &str,
 ) {
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, egui::CornerRadius::ZERO, CANVAS);
@@ -7081,11 +7088,16 @@ fn paint_timeline(
                             row: track_row(track_layout, &clip.track_id),
                             fill: CLIP_VIDEO_BODY,
                             kind: TimelineClipKind::Video,
+                            disabled: composition.clip_is_disabled(&clip.clip_id),
                             effect_count: composition
                                 .clip_effects
                                 .get(&clip.clip_id)
                                 .map_or(0, Vec::len),
-                            variation_labels,
+                            variation_labels: clip_state_labels(
+                                composition,
+                                &clip.clip_id,
+                                variation_labels,
+                            ),
                             media: asset.map(|asset| TimelineClipMedia::Video {
                                 asset_id: asset.asset_id.clone(),
                                 path: asset.path.clone(),
@@ -7116,11 +7128,12 @@ fn paint_timeline(
                             row: track_row(track_layout, &clip.track_id),
                             fill: CLIP_IMAGE_BODY,
                             kind: TimelineClipKind::Image,
+                            disabled: composition.clip_is_disabled(&clip.clip_id),
                             effect_count: composition
                                 .clip_effects
                                 .get(&clip.clip_id)
                                 .map_or(0, Vec::len),
-                            variation_labels: Vec::new(),
+                            variation_labels: clip_state_labels(composition, &clip.clip_id, Vec::new()),
                             media: asset.map(|asset| TimelineClipMedia::Image {
                                 asset_id: asset.asset_id.clone(),
                                 path: asset.path.clone(),
@@ -7164,8 +7177,9 @@ fn paint_timeline(
                                 row: track_row(track_layout, &clip.track_id),
                                 fill: CLIP_TEXT_BODY,
                                 kind: TimelineClipKind::Text,
+                                disabled: composition.clip_is_disabled(&clip.clip_id),
                                 effect_count: 0,
-                                variation_labels: Vec::new(),
+                                variation_labels: clip_state_labels(composition, &clip.clip_id, Vec::new()),
                                 media: None,
                             }
                         } else {
@@ -7178,8 +7192,9 @@ fn paint_timeline(
                                 row: track_row(track_layout, &clip.track_id),
                                 fill: CLIP_TEXT_BODY,
                                 kind: TimelineClipKind::Text,
+                                disabled: composition.clip_is_disabled(&clip.clip_id),
                                 effect_count: 0,
-                                variation_labels: Vec::new(),
+                                variation_labels: clip_state_labels(composition, &clip.clip_id, Vec::new()),
                                 media: None,
                             }
                         }
@@ -7196,8 +7211,9 @@ fn paint_timeline(
                     row: track_row(track_layout, &clip.track_id),
                     fill: CLIP_VIDEO_BODY,
                     kind: TimelineClipKind::Quiz,
+                    disabled: composition.clip_is_disabled(&clip.clip_id),
                     effect_count: 0,
-                    variation_labels: Vec::new(),
+                    variation_labels: clip_state_labels(composition, &clip.clip_id, Vec::new()),
                     media: None,
                 }
             }));
@@ -7228,8 +7244,9 @@ fn paint_timeline(
                                 CLIP_AUDIO_BODY
                             },
                             kind: TimelineClipKind::Audio,
+                            disabled: composition.clip_is_disabled(&clip.clip_id),
                             effect_count: 0,
-                            variation_labels: Vec::new(),
+                            variation_labels: clip_state_labels(composition, &clip.clip_id, Vec::new()),
                             media: asset.map(|asset| TimelineClipMedia::Audio {
                                 asset_id: asset.asset_id.clone(),
                                 waveform_path: asset.waveform_path.clone(),
@@ -7305,47 +7322,21 @@ fn paint_timeline(
                 egui::Sense::click_and_drag()
             },
         );
-        if is_voiceover_candidate && response.secondary_clicked() {
-            workspace.composition.select_timeline_clip(&clip.id);
-            any_clip_interacted = true;
-        }
-        if is_voiceover_candidate {
-            response.clone().context_menu(|menu| {
-                if menu.button("Valider la prise").clicked() {
-                    workspace.composition.validate_voiceover_candidate(&clip.id);
-                    menu.close();
-                }
-                if menu.button("Régénérer…").clicked() {
-                    super::editing_studio_audio_ui::start_voiceover_regeneration(
-                        workspace, editor_ui, &clip.id, ctx,
-                    );
-                    menu.close();
-                }
-                if menu
-                    .button(
-                        if workspace
-                            .composition
-                            .voiceover_candidate_track_is_soloed(&clip.id)
-                        {
-                            "Arrêter le solo de la piste Voix"
-                        } else {
-                            "Écoute solo de la piste Voix"
-                        },
-                    )
-                    .clicked()
-                {
-                    workspace
-                        .composition
-                        .toggle_temporary_voiceover_solo(&clip.id);
-                    menu.close();
-                }
-                menu.separator();
-                if menu.button("Rejeter / supprimer").clicked() {
-                    workspace.composition.select_timeline_clip(&clip.id);
-                    workspace.composition.remove_selected();
-                    menu.close();
-                }
-            });
+        if !share_mode && !ab_mode {
+            clip_context_menu::attach(
+                project_title,
+                ctx,
+                &response,
+                workspace,
+                editor_ui,
+                &clip,
+                track_layout,
+                start,
+                timeline_left,
+                px_per_second,
+                is_voiceover_candidate,
+                &mut any_clip_interacted,
+            );
         }
         if response.clicked() || response.drag_started() || response.dragged() {
             any_clip_interacted = true;
@@ -7591,6 +7582,13 @@ fn paint_timeline(
                 track_hidden_clip_tint(),
             );
         }
+        if clip.disabled {
+            painter.rect_filled(
+                clip_rect,
+                egui::CornerRadius::same(RADIUS_CLIP),
+                egui::Color32::from_black_alpha(150),
+            );
+        }
         let label_band = egui::Rect::from_min_max(
             egui::pos2(clip_rect.left() + 1.0, clip_rect.top() + head_height),
             egui::pos2(
@@ -7655,7 +7653,7 @@ fn paint_timeline(
             egui::Align2::LEFT_TOP,
             format!("{} · {}", clip.kind_label, clip.label),
             ui_font(ui.ctx(), TEXT_SMALL),
-            if track_visible { TEXT } else { TEXT_MUTED },
+            if track_visible && !clip.disabled { TEXT } else { TEXT_MUTED },
         );
         if let Some(badge_rect) = candidate_badge {
             clip_painter.rect_filled(
@@ -7884,6 +7882,9 @@ fn paint_timeline(
                 clip.kind_label, clip.label, clip_start, clip_end
             )
         };
+        if clip.disabled {
+            hover_text.push_str("\nClip désactivé (V pour réactiver)");
+        }
         if narrative_sequence.is_some() {
             hover_text.push_str(
                 "\nMembre de la séquence : glisser le centre horizontalement le réordonne; glisser verticalement le place sur une autre piste. Les bords rognent.",
@@ -9086,6 +9087,19 @@ fn timeline_clip_drag_mode(
     })
 }
 
+/// Les états du clip reprennent la liste des variations, qui pilote déjà son badge et son
+/// infobulle : la désactivation s'y pose devant les variations.
+fn clip_state_labels(
+    composition: &Composition,
+    clip_id: &str,
+    mut labels: Vec<&'static str>,
+) -> Vec<&'static str> {
+    if composition.clip_is_disabled(clip_id) {
+        labels.insert(0, "Désactivé");
+    }
+    labels
+}
+
 struct TimelineClip {
     id: String,
     label: String,
@@ -9095,12 +9109,13 @@ struct TimelineClip {
     row: usize,
     fill: egui::Color32,
     kind: TimelineClipKind,
+    disabled: bool,
     effect_count: usize,
     variation_labels: Vec<&'static str>,
     media: Option<TimelineClipMedia>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TimelineClipKind {
     Video,
     Image,
@@ -9214,6 +9229,10 @@ fn handle_shortcuts(ctx: &egui::Context, workspace: &mut StudioWorkspace) {
     }
     if redo {
         workspace.composition.redo();
+    }
+    if let Some(shortcut) = clip_context_menu::pressed_clip_shortcut(ctx) {
+        shortcut.apply(&mut workspace.composition);
+        ctx.request_repaint();
     }
 }
 
@@ -9437,6 +9456,7 @@ mod sequence_drag_tests {
                             create_track_drop_active,
                             false,
                             false,
+                            "test-projet",
                         );
                     });
                 });

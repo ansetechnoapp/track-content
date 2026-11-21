@@ -210,11 +210,24 @@ fn scope_preview_composition(
             .iter()
             .any(|selected| selected.as_str() == track_id)
     };
-    scoped.video_clips.retain(|clip| is_in_scope(&clip.track_id));
-    scoped.image_clips.retain(|clip| is_in_scope(&clip.track_id));
-    scoped.text_clips.retain(|clip| is_in_scope(&clip.track_id));
-    scoped.quiz_clips.retain(|clip| is_in_scope(&clip.track_id));
-    scoped.audio_clips.retain(|clip| is_in_scope(&clip.track_id));
+    // Disabled clips are dropped rather than flagged: every renderer, current or legacy, then
+    // excludes them without having to understand `disabled_clip_ids`.
+    scoped
+        .video_clips
+        .retain(|clip| is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id));
+    scoped.image_clips.retain(|clip| {
+        is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id)
+    });
+    scoped.text_clips.retain(|clip| {
+        is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id)
+    });
+    scoped.quiz_clips.retain(|clip| {
+        is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id)
+    });
+    scoped.audio_clips.retain(|clip| {
+        is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id)
+    });
+    scoped.disabled_clip_ids.clear();
 
     let video_clip_ids = scoped
         .video_clips
@@ -295,10 +308,22 @@ fn scope_preview_composition(
 
 fn has_visible_visual_content(composition: &Composition) -> bool {
     composition.tracks.iter().filter(|track| track.visible).any(|track| {
-        composition.video_clips.iter().any(|clip| clip.track_id == track.track_id)
-            || composition.image_clips.iter().any(|clip| clip.track_id == track.track_id)
-            || composition.text_clips.iter().any(|clip| clip.track_id == track.track_id)
-            || composition.quiz_clips.iter().any(|clip| clip.track_id == track.track_id)
+        composition
+            .video_clips
+            .iter()
+            .any(|clip| clip.track_id == track.track_id && !composition.clip_is_disabled(&clip.clip_id))
+            || composition
+                .image_clips
+                .iter()
+                .any(|clip| clip.track_id == track.track_id && !composition.clip_is_disabled(&clip.clip_id))
+            || composition
+                .text_clips
+                .iter()
+                .any(|clip| clip.track_id == track.track_id && !composition.clip_is_disabled(&clip.clip_id))
+            || composition
+                .quiz_clips
+                .iter()
+                .any(|clip| clip.track_id == track.track_id && !composition.clip_is_disabled(&clip.clip_id))
     })
 }
 

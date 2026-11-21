@@ -1,12 +1,13 @@
 use super::super::{
     app_state::EditingStudioUiState,
+    editing_studio_composition_ui::{begin_clip_menu, menu_row},
     editing_studio_text_audio_ui::{apply_edit, set_playhead},
     editing_studio_theme::*,
     egui,
 };
 use super::timeline::{AudioTimelineItem, paint_dotted_border, snap_clip_edge};
 use super::widgets::truncate_to_width;
-use crate::editing_studio::{GainPoint, TextAudioEdit, Workspace as StudioWorkspace};
+use crate::editing_studio::{GainPoint, TextAudioEdit, TimelineEdit, Workspace as StudioWorkspace};
 
 /// Bandeau d’en-tête du clip : le titre et les pastilles y vivent, l’onde en
 /// dessous garde toute sa hauteur utile.
@@ -498,9 +499,7 @@ fn draw_one_clip(
             pixels_per_second,
         );
     }
-    if item.is_candidate {
-        candidate_context_menu(ctx, workspace, editor_ui, &response, item);
-    }
+    clip_context_menu(ctx, workspace, editor_ui, &response, item);
     if response.hovered() {
         response.on_hover_text(clip_tooltip(view));
     }
@@ -1325,43 +1324,251 @@ fn drag_move_clip(
     }
 }
 
-fn candidate_context_menu(
+/// La piste d’un clip audio se lit dans le montage : son verrouillage coupe les gestes d’édition.
+fn clip_track_is_locked(workspace: &StudioWorkspace, clip_id: &str) -> bool {
+    workspace
+        .composition
+        .active
+        .as_ref()
+        .and_then(|composition| {
+            composition
+                .audio_clips
+                .iter()
+                .find(|clip| clip.clip_id == clip_id)
+                .map(|clip| composition.track_is_locked(&clip.track_id))
+        })
+        .unwrap_or(false)
+}
+
+fn clip_has_media(workspace: &StudioWorkspace, asset_id: &str) -> bool {
+    workspace
+        .composition
+        .active
+        .as_ref()
+        .is_some_and(|composition| composition.asset(asset_id).is_some())
+}
+
+/// Clic droit d’un clip audio : les gestes du ruban composition, sur le même contrat.
+fn clip_context_menu(
     ctx: &egui::Context,
     workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
     response: &egui::Response,
     item: &AudioTimelineItem,
 ) {
+    let clip_id = item.id.clone();
+    // Le clic droit désigne la cible de l’action sans casser une multi-sélection en cours.
+    if response.secondary_clicked() {
+        if workspace.composition.is_clip_selected(&clip_id) {
+            workspace.composition.selected_clip_id = Some(clip_id.clone());
+        } else {
+            workspace.composition.select_timeline_clip(&clip_id);
+        }
+    }
     response.clone().context_menu(|menu| {
-        if menu.button("Valider la prise").clicked() {
-            workspace.composition.validate_voiceover_candidate(&item.id);
-            menu.close();
-        }
-        if menu.button("Régénérer…").clicked() {
-            super::start_voiceover_regeneration(workspace, editor_ui, &item.id, ctx);
-            menu.close();
-        }
-        if menu
-            .button(
-                if workspace
-                    .composition
-                    .voiceover_candidate_track_is_soloed(&item.id)
-                {
-                    "Arrêter le solo de la piste Voix"
-                } else {
-                    "Écoute solo de la piste Voix"
-                },
-            )
-            .clicked()
-        {
-            workspace
+        begin_clip_menu(menu);
+        let editable = !workspace.composition.read_only()
+            && !workspace.composition.media_import_pending();
+        let locked = clip_track_is_locked(workspace, &clip_id);
+        let has_selection = workspace.composition.is_clip_selected(&clip_id);
+        let can_delete = workspace.composition.can_delete_selected();
+        let has_clipboard = workspace.composition.has_clipboard_clips();
+        let has_attributes = workspace.composition.has_copied_attributes();
+        let disabled = workspace
+            .composition
+            .active
+            .as_ref()
+            .is_some_and(|composition| composition.clip_is_disabled(&clip_id));
+        let playhead_us = workspace.composition.playhead_us;
+        let can_split =
+            editable && !locked && playhead_us > item.start_us && playhead_us < item.end_us;
+        let has_media = clip_has_media(workspace, &item.asset_id);
+        if item.is_candidate {
+            if menu_row(
+                menu,
+                "Valider la prise",
+                Some("Entrée"),
+                None,
+                editable,
+                Some("Remplace la prise candidate par la voix définitive."),
+            ) {
+                workspace.composition.validate_voiceover_candidate(&clip_id);
+                menu.close();
+            }
+            if menu_row(
+                menu,
+                "Régénérer…",
+                None,
+                None,
+                true,
+                Some("Relance une génération de voix sur ce clip."),
+            ) {
+                super::start_voiceover_regeneration(workspace, editor_ui, &clip_id, ctx);
+                menu.close();
+            }
+            let solo_label = if workspace
                 .composition
-                .toggle_temporary_voiceover_solo(&item.id);
+                .voiceover_candidate_track_is_soloed(&clip_id)
+            {
+                "Arrêter le solo de la piste Voix"
+            } else {
+                "Écoute solo de la piste Voix"
+            };
+            if menu_row(
+                menu,
+                solo_label,
+                None,
+                None,
+                true,
+                Some("N’écoute que la piste Voix, sans modifier le montage."),
+            ) {
+                workspace
+                    .composition
+                    .toggle_temporary_voiceover_solo(&clip_id);
+                menu.close();
+            }
+            menu.separator();
+        }
+        if menu_row(
+            menu,
+            "Copier",
+            Some("Ctrl+C"),
+            None,
+            has_selection,
+            Some("Copie la sélection dans le presse-papiers du montage."),
+        ) {
+            workspace.composition.copy_selected_clips();
+            menu.close();
+        }
+        if menu_row(menu, "Couper", Some("Ctrl+X"), None, editable && !locked, None) {
+            workspace.composition.cut_selected_clips();
+            menu.close();
+        }
+        if menu_row(
+            menu,
+            "Coller",
+            Some("Ctrl+V"),
+            None,
+            editable && !locked && has_clipboard,
+            Some("Colle à la position du curseur, en décalant si la place est prise."),
+        ) {
+            workspace.composition.paste_clips_at_playhead();
+            menu.close();
+        }
+        if menu_row(
+            menu,
+            "Dupliquer",
+            Some("Ctrl+D"),
+            None,
+            editable && !locked && has_selection,
+            None,
+        ) {
+            workspace.composition.duplicate_selected_clips();
+            menu.close();
+        }
+        if menu_row(
+            menu,
+            "Copier les attributs",
+            Some("Ctrl+Maj+C"),
+            None,
+            has_selection,
+            Some("Copie vitesse, effets et variations, sans le média."),
+        ) {
+            workspace.composition.copy_selected_clip_attributes();
+            menu.close();
+        }
+        if menu_row(
+            menu,
+            "Coller les attributs",
+            Some("Ctrl+Maj+V"),
+            None,
+            editable && !locked && has_attributes,
+            None,
+        ) {
+            workspace.composition.paste_attributes_to_selected_clips();
             menu.close();
         }
         menu.separator();
-        if menu.button("Rejeter / supprimer").clicked() {
-            workspace.composition.select_clip(Some(item.id.clone()));
+        if menu_row(
+            menu,
+            "Couper au curseur",
+            Some("Ctrl+B"),
+            None,
+            can_split,
+            Some("Scinde le clip à la tête de lecture."),
+        ) {
+            workspace
+                .composition
+                .apply_edit(TimelineEdit::Split {
+                    clip_id: clip_id.clone(),
+                    at_us: playhead_us,
+                });
+            menu.close();
+        }
+        if menu_row(
+            menu,
+            if disabled {
+                "Activer le clip"
+            } else {
+                "Désactiver le clip"
+            },
+            Some("V"),
+            None,
+            editable && !locked,
+            Some("Un clip désactivé reste en place mais ne se lit ni ne s’exporte."),
+        ) {
+            workspace.composition.toggle_selected_clips_enabled();
+            menu.close();
+        }
+        if menu_row(
+            menu,
+            "Remplacer le clip",
+            None,
+            None,
+            editable && !locked,
+            Some("Choisit un autre fichier audio pour ce clip, durée adaptée."),
+        ) {
+            workspace
+                .composition
+                .request_single_clip_replacement(&clip_id, ctx);
+            menu.close();
+        }
+        if menu_row(
+            menu,
+            "Analyser les silences…",
+            None,
+            None,
+            editable && !locked,
+            Some("Analyse les pauses acoustiques de ce clip."),
+        ) {
+            if let Err(message) = workspace
+                .composition_silence
+                .start_analysis(&workspace.composition, &workspace.project_id)
+            {
+                workspace.composition.notice = Some(message);
+            }
+            menu.close();
+        }
+        if menu_row(
+            menu,
+            "Ouvrir l’emplacement du fichier",
+            None,
+            None,
+            has_media,
+            None,
+        ) {
+            workspace.composition.open_clip_file_location(&clip_id);
+            menu.close();
+        }
+        menu.separator();
+        if menu_row(
+            menu,
+            "Supprimer",
+            Some("Suppr"),
+            None,
+            editable && can_delete,
+            None,
+        ) {
             workspace.composition.remove_selected();
             menu.close();
         }

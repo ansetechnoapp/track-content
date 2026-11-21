@@ -9,9 +9,11 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+mod clip_clipboard;
 mod motion_template_clip;
 mod quiz_clip;
 mod recap_clip;
+use clip_clipboard::{ClipClipboardPayload, CopiedClipAttributes, SceneSplitWorkerMessage};
 pub use recap_clip::{PreparedRecapClip, RECAP_TRACK_NAME, RecapClipReceipt, import_recap_media};
 
 use super::timeline_tools::{RecordingEvent, TimelineToolsState};
@@ -106,6 +108,13 @@ pub struct CompositionEditorState {
     peak_rx: Option<Receiver<PeakProfileMessage>>,
     sync_rx: Option<(u64, Receiver<CompositionLoadMessage>)>,
     sync_at: Instant,
+    /// Sélection `Ctrl+C`/`Ctrl+X`, indépendante du presse-papiers système.
+    pub(crate) clip_clipboard: Option<ClipClipboardPayload>,
+    /// Présentation `Ctrl+Maj+C`, appliquée aux clips compatibles par `Ctrl+Maj+V`.
+    pub(crate) attribute_clipboard: Option<CopiedClipAttributes>,
+    scene_split_rx: Option<Receiver<SceneSplitWorkerMessage>>,
+    /// Clip visé par le dialogue d'ouverture de « Remplacer le clip ».
+    pending_clip_replace_id: Option<String>,
 }
 
 struct CompositionProjectCache {
@@ -255,6 +264,8 @@ struct AssetImportMessage {
     voiceover_generation: Option<VoiceoverGenerationMetadata>,
     replace_candidate_clip_id: Option<String>,
     voiceover_track_to_create: Option<crate::editing_studio::CompositionTrack>,
+    /// Clip que le média importé doit repointer (« Remplacer le clip »), jamais un nouveau clip.
+    replace_clip_id: Option<String>,
     result: Result<CompositionAsset, String>,
 }
 
@@ -322,6 +333,10 @@ impl Default for CompositionEditorState {
             peak_rx: None,
             sync_rx: None,
             sync_at: Instant::now(),
+            clip_clipboard: None,
+            attribute_clipboard: None,
+            scene_split_rx: None,
+            pending_clip_replace_id: None,
         }
     }
 }
@@ -989,6 +1004,7 @@ impl CompositionEditorState {
         self.poll_video_preview(ctx);
         self.poll_waveform(ctx);
         self.poll_peaks(ctx);
+        self.poll_scene_split(ctx);
         self.poll_file_dialog(ctx);
         self.poll_recording(ctx);
         self.poll_asset_import(ctx);
@@ -2413,6 +2429,7 @@ impl CompositionEditorState {
                             | TimelineEdit::SetFitMode { .. }
                             | TimelineEdit::SetFramingMode { .. }
                             | TimelineEdit::SetClipVariation { .. }
+                            | TimelineEdit::SetClipsEnabled { .. }
                             | TimelineEdit::AddMarker { .. }
                             | TimelineEdit::DeleteMarker { .. }
                     ) =>
@@ -4727,6 +4744,7 @@ impl CompositionEditorState {
                 let target_track_id = self.file_dialog_track_id.take();
                 let dialog_context = self.file_dialog_context.take();
                 let new_composition_aspect_ratio = self.pending_new_composition_aspect_ratio.take();
+                let clip_replace_id = self.pending_clip_replace_id.take();
                 self.file_dialog_rx = None;
                 if let (Some(path), Some(intent)) = (path, intent) {
                     let mut replacement_source = None;
@@ -4760,6 +4778,7 @@ impl CompositionEditorState {
                         );
                         self.set_active(composition, false);
                     }
+                    self.pending_clip_replace_id = clip_replace_id;
                     self.start_asset_import_at(
                         path,
                         intent,
@@ -4778,6 +4797,7 @@ impl CompositionEditorState {
                 self.file_dialog_track_id = None;
                 self.file_dialog_context = None;
                 self.pending_new_composition_aspect_ratio = None;
+                self.pending_clip_replace_id = None;
                 self.error = Some("Le sélecteur de médias s’est interrompu.".into());
                 ctx.request_repaint();
             }
@@ -4805,6 +4825,7 @@ impl CompositionEditorState {
         let voiceover_generation = self.pending_voiceover_generation.take();
         let replace_candidate_clip_id = self.pending_voiceover_replace_clip_id.take();
         let voiceover_track_to_create = self.pending_voiceover_track_to_create.take();
+        let replace_clip_id = self.pending_clip_replace_id.take();
         let kind = match intent {
             ImportIntent::Image => CompositionAssetKind::Image,
             ImportIntent::Video | ImportIntent::OpenToonzAnimation => CompositionAssetKind::Video,
@@ -4841,6 +4862,7 @@ impl CompositionEditorState {
                     voiceover_generation,
                     replace_candidate_clip_id,
                     voiceover_track_to_create,
+                    replace_clip_id,
                     result,
                 }) {
                     if let Ok(asset) = message.result {
@@ -4929,6 +4951,7 @@ impl CompositionEditorState {
                     voiceover_generation,
                     replace_candidate_clip_id,
                     voiceover_track_to_create,
+                    replace_clip_id,
                     result,
                 } = message;
                 if let (Some(expected), Ok(asset)) = (&expected_gemini_sha256, &result) {
@@ -4979,6 +5002,14 @@ impl CompositionEditorState {
                             );
                         }
                         (Err(error), _) => self.error = Some(error),
+                    }
+                    ctx.request_repaint();
+                    return;
+                }
+                if let Some(clip_id) = replace_clip_id {
+                    match result {
+                        Ok(asset) => self.commit_single_clip_replacement(asset, &clip_id),
+                        Err(error) => self.error = Some(error),
                     }
                     ctx.request_repaint();
                     return;
@@ -7966,6 +7997,7 @@ mod tests {
                     voiceover_generation: None,
                     replace_candidate_clip_id: None,
                     voiceover_track_to_create: None,
+                    replace_clip_id: None,
                     result: Ok(asset),
                 })
                 .is_ok()
