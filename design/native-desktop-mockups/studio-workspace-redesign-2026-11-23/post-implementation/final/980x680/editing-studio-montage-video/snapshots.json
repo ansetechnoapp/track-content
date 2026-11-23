@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\AppData\\Local\\Temp\\tc-capture-studiopro\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 980,
+    "height": 680
+  },
+  "projectState": "active",
+  "projectTitle": "Diagnostic natif — fixture synthétique",
+  "scriptSourceScenario": null,
+  "scriptSourceWidthOverridePoints": null,
+  "selectedClipKind": null,
+  "selectedClipKindOverride": null,
+  "scriptSourceSelectedClipId": null,
+  "studioQuizFixture": false,
+  "executableSha256": "8adcd48bd3ac26bae213ad3dd9c0e390cb7ee46b62f6c2c1f8b4df7bc740e37b",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-BFe8e7",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "studioFixture": "empty",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "editing-studio-montage-video",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-workspace-redesign-2026-11-23\\post-implementation\\final\\980x680\\editing-studio-montage-video\\editing-studio-montage-video.png",
+      "sha256": "1ed74b51dc1226480f056c73e96fb5a7e77e3e6dd455e478fe95067cbb63827f",
+      "width": 980,
+      "height": 680
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

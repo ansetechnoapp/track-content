@@ -7,28 +7,29 @@ use super::egui;
 pub(super) const TITLEBAR_CAPSULE_BG: egui::Color32 = egui::Color32::from_rgb(40, 40, 46);
 pub(super) const TITLEBAR_CAPSULE_STROKE: egui::Color32 = egui::Color32::from_rgb(54, 54, 62);
 
-pub(super) const SIDEBAR_BG: egui::Color32 = egui::Color32::from_rgb(24, 24, 28);
-pub(super) const ROW_HOVER_BG: egui::Color32 = egui::Color32::from_rgb(32, 32, 36);
-pub(super) const ACTIVE_CAPSULE_BG: egui::Color32 = egui::Color32::from_rgb(40, 40, 48);
-pub(super) const ACTIVE_CAPSULE_STROKE: egui::Color32 = egui::Color32::from_rgb(56, 56, 68);
-pub(super) const PROJECT_ROW_BG: egui::Color32 = egui::Color32::from_rgb(36, 36, 44);
-pub(super) const PROJECT_ROW_STROKE: egui::Color32 = egui::Color32::from_rgb(50, 50, 62);
-pub(super) const PRIMARY_BUTTON_BG: egui::Color32 = egui::Color32::from_rgb(34, 34, 40);
-pub(super) const PRIMARY_BUTTON_STROKE: egui::Color32 = egui::Color32::from_rgb(50, 50, 58);
+pub(super) const SIDEBAR_BG: egui::Color32 = egui::Color32::from_rgb(23, 25, 28);
+pub(super) const ROW_HOVER_BG: egui::Color32 = egui::Color32::from_rgb(42, 47, 53);
+pub(super) const ACTIVE_CAPSULE_BG: egui::Color32 = egui::Color32::from_rgb(20, 57, 61);
+pub(super) const ACTIVE_CAPSULE_STROKE: egui::Color32 = egui::Color32::from_rgb(8, 110, 119);
+pub(super) const PROJECT_ROW_BG: egui::Color32 = egui::Color32::from_rgb(35, 39, 44);
+pub(super) const PROJECT_ROW_STROKE: egui::Color32 = egui::Color32::from_rgb(54, 60, 67);
+pub(super) const PRIMARY_BUTTON_BG: egui::Color32 = egui::Color32::from_rgb(35, 39, 44);
+pub(super) const PRIMARY_BUTTON_STROKE: egui::Color32 = egui::Color32::from_rgb(54, 60, 67);
 
 pub(super) const ACCENT: egui::Color32 = egui::Color32::from_rgb(0, 193, 205);
 pub(super) const TEXT_PRIMARY: egui::Color32 = egui::Color32::from_rgb(240, 240, 245);
-pub(super) const TEXT_SECONDARY: egui::Color32 = egui::Color32::from_rgb(176, 176, 186);
-pub(super) const TEXT_MUTED: egui::Color32 = egui::Color32::from_rgb(126, 126, 138);
-pub(super) const SEPARATOR: egui::Color32 = egui::Color32::from_rgb(38, 38, 43);
+pub(super) const TEXT_SECONDARY: egui::Color32 = egui::Color32::from_rgb(160, 169, 178);
+pub(super) const TEXT_MUTED: egui::Color32 = egui::Color32::from_rgb(145, 153, 161);
+pub(super) const SEPARATOR: egui::Color32 = egui::Color32::from_rgb(54, 60, 67);
 
 pub(super) const CAPSULE_RADIUS: egui::CornerRadius = egui::CornerRadius::same(6);
-pub(super) const VIEW_ROW_HEIGHT: f32 = 28.0;
+pub(super) const VIEW_ROW_HEIGHT: f32 = 31.0;
 pub(super) const PROJECT_ROW_HEIGHT: f32 = 28.0;
 pub(super) const PRIMARY_BUTTON_HEIGHT: f32 = 32.0;
 /// Largeur réservée à droite de la barre de titre pour le bloc d'actions du Studio
-/// (état d'enregistrement, menu des vues, export). Estimation bornée par les libellés réels.
-pub(super) const TITLEBAR_STUDIO_ACTIONS_WIDTH: f32 = 318.0;
+/// (état d'enregistrement, compteur Copilote, menu des vues, export). Estimation
+/// bornée par les libellés réels : « Copilote · 999 » est le plus long des quatre.
+pub(super) const TITLEBAR_STUDIO_ACTIONS_WIDTH: f32 = 440.0;
 
 /// Libellé de section peint (VUES DU STUDIO, PROJETS) : aucun widget, donc aucun vol de hit-test.
 pub(super) fn sidebar_section_label(ui: &mut egui::Ui, text: &str) {
@@ -180,7 +181,7 @@ pub(super) fn sidebar_button_ui(
             let galley = super::native_titlebar::truncate_single_line(
                 ui.painter(),
                 label,
-                super::editing_studio_theme::bold_font(ui.ctx(), 12.5),
+                super::editing_studio_theme::bold_font(ui.ctx(), 11.0),
                 TEXT_PRIMARY,
                 (rect.right() - rect.left() - icon_size - 26.0).max(1.0),
             );
@@ -194,11 +195,18 @@ pub(super) fn sidebar_button_ui(
             );
         }
         None => {
-            let color = if response.hovered() { TEXT_PRIMARY } else { TEXT_SECONDARY };
+            let color = if response.hovered() {
+                TEXT_PRIMARY
+            } else {
+                TEXT_SECONDARY
+            };
             crate::shell_icons::paint(
                 ui.painter(),
                 egui::Rect::from_min_size(
-                    egui::pos2(rect.center().x - icon_size / 2.0, rect.center().y - icon_size / 2.0),
+                    egui::pos2(
+                        rect.center().x - icon_size / 2.0,
+                        rect.center().y - icon_size / 2.0,
+                    ),
                     egui::vec2(icon_size, icon_size),
                 ),
                 icon,

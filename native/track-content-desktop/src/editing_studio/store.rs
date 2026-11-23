@@ -1053,7 +1053,7 @@ mod tests {
     use super::*;
     use crate::{
         editing_studio::{
-            Composition, SCHEMA_VERSION, TextAudioEdit,
+            Composition, CompositionAsset, CompositionAssetKind, SCHEMA_VERSION, TextAudioEdit,
             media::{FrameIndex, FramePoint, MediaInfo, hash_file},
         },
         storage::Database,
@@ -1202,6 +1202,205 @@ mod tests {
                 .script,
             "Le script est corrigé."
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn composition_load_rejects_oversize_json_before_deserialization() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-studio-payload-limit-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut store = test_store(&root);
+        let composition = Composition::blank("studio-fixture", "Payload borne");
+        let saved = store.save_composition(&composition).unwrap();
+        let stored_bytes: i64 = store
+            .database
+            .connection
+            .query_row(
+                "SELECT length(CAST(payload_json AS BLOB)) FROM studio_compositions WHERE project_id = ?1",
+                ["studio-fixture"],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(stored_bytes > 1);
+
+        let error = store
+            .list_compositions_with_payload_limit("studio-fixture", 1)
+            .unwrap_err();
+        assert!(error.contains("limite autorisée de 1 octets"));
+        assert!(saved.revision > 0);
+        drop(store);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn composition_pages_use_a_stable_keyset_and_preserve_all_rows() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-studio-composition-pages-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut store = test_store(&root);
+        for composition_id in ["page-a", "page-b", "page-c"] {
+            let mut composition = Composition::blank("studio-fixture", composition_id);
+            composition.composition_id = composition_id.to_owned();
+            store.save_composition(&composition).unwrap();
+            store
+                .database
+                .connection
+                .execute(
+                    "UPDATE studio_compositions
+                     SET created_at_ms = 100, updated_at_ms = 100
+                     WHERE composition_id = ?1",
+                    [composition_id],
+                )
+                .unwrap();
+        }
+        for index in 0..49 {
+            let composition_id = format!("zz-page-{index:02}");
+            let mut composition = Composition::blank("studio-fixture", &composition_id);
+            composition.composition_id = composition_id.clone();
+            if index == 48 {
+                composition.assets.push(CompositionAsset {
+                    asset_id: "asset-on-second-page".into(),
+                    kind: CompositionAssetKind::Audio,
+                    name: "Deuxième page".into(),
+                    path: "fixture-audio.wav".into(),
+                    sha256: "a".repeat(64),
+                    duration_us: 1,
+                    width: 0,
+                    height: 0,
+                    fps_num: 0,
+                    fps_den: 1,
+                    waveform_path: None,
+                });
+            }
+            store.save_composition(&composition).unwrap();
+            store
+                .database
+                .connection
+                .execute(
+                    "UPDATE studio_compositions
+                     SET created_at_ms = 100, updated_at_ms = 100
+                     WHERE composition_id = ?1",
+                    [&composition_id],
+                )
+                .unwrap();
+        }
+
+        let first = store
+            .list_composition_page("studio-fixture", None, 2)
+            .unwrap();
+        let next_cursor = first.next_cursor.clone().unwrap();
+        assert_eq!(
+            first
+                .items
+                .iter()
+                .map(|composition| composition.composition_id.as_str())
+                .collect::<Vec<_>>(),
+            ["page-a", "page-b"]
+        );
+        let second = store
+            .list_composition_page("studio-fixture", Some(&next_cursor), 2)
+            .unwrap();
+        assert_eq!(
+            second
+                .items
+                .iter()
+                .map(|composition| composition.composition_id.as_str())
+                .collect::<Vec<_>>(),
+            ["page-c", "zz-page-00"]
+        );
+        assert!(second.next_cursor.is_some());
+        let mut next_cursor = second.next_cursor.clone();
+        let mut paged_items = first.items;
+        paged_items.extend(second.items);
+        while let Some(cursor) = next_cursor {
+            let page = store
+                .list_composition_page("studio-fixture", Some(&cursor), 2)
+                .unwrap();
+            next_cursor = page.next_cursor.clone();
+            paged_items.extend(page.items);
+        }
+        crate::editing_studio::composition_store::merge_project_composition_assets(
+            &mut paged_items,
+        );
+        let complete_list = store.list_compositions("studio-fixture").unwrap();
+        assert_eq!(paged_items, complete_list);
+        assert_eq!(complete_list.len(), 52);
+        assert_eq!(complete_list.first().unwrap().composition_id, "page-a");
+        assert_eq!(complete_list.last().unwrap().composition_id, "zz-page-48");
+        assert!(complete_list.iter().all(|composition| {
+            composition
+                .assets
+                .iter()
+                .any(|asset| asset.asset_id == "asset-on-second-page")
+        }));
+        assert!(
+            store
+                .list_composition_page("studio-fixture", None, 0)
+                .is_err()
+        );
+        assert!(
+            store
+                .list_composition_page("studio-fixture", None, 101)
+                .is_err()
+        );
+        drop(store);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn complete_composition_list_preserves_most_recently_updated_order() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-studio-composition-order-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut store = test_store(&root);
+        for (composition_id, updated_at_ms) in [
+            ("a-created-first", 100_i64),
+            ("b-updated-latest", 300),
+            ("c-updated-middle", 200),
+        ] {
+            let mut composition = Composition::blank("studio-fixture", composition_id);
+            composition.composition_id = composition_id.to_owned();
+            store.save_composition(&composition).unwrap();
+            store
+                .database
+                .connection
+                .execute(
+                    "UPDATE studio_compositions
+                     SET created_at_ms = 100, updated_at_ms = ?2
+                     WHERE composition_id = ?1",
+                    rusqlite::params![composition_id, updated_at_ms],
+                )
+                .unwrap();
+        }
+
+        let paged = store
+            .list_composition_page("studio-fixture", None, 3)
+            .unwrap();
+        assert_eq!(
+            paged
+                .items
+                .iter()
+                .map(|composition| composition.composition_id.as_str())
+                .collect::<Vec<_>>(),
+            ["a-created-first", "b-updated-latest", "c-updated-middle"]
+        );
+        let complete = store.list_compositions("studio-fixture").unwrap();
+        assert_eq!(
+            complete
+                .iter()
+                .map(|composition| composition.composition_id.as_str())
+                .collect::<Vec<_>>(),
+            ["b-updated-latest", "c-updated-middle", "a-created-first"]
+        );
+
+        drop(store);
         let _ = std::fs::remove_dir_all(root);
     }
 

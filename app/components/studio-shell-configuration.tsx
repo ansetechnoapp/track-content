@@ -72,7 +72,6 @@ const TOOL_OPTION_DETAILS: Record<StudioTool, { label: string; detail: string }>
   voice: { label: "Nettoyage voix off", detail: "Préparer une narration claire" },
   audio: { label: "Pipeline audio Audacity", detail: "Prises Audacity → variantes → CapCut" },
   capcut: { label: "Transitions CapCut", detail: "Auditer et appliquer les transitions" },
-  reuse: { label: "Convertir les légendes CapCut", detail: "Créer une copie avec des textes standards" },
   motion: { label: "Motion", detail: "Créer des séquences et overlays animés" },
   "motion-hyperframes": { label: "Motion HyperFrames · historique", detail: "Reprendre une réalisation Motion HyperFrames existante" },
   "frame-animation": { label: "Animation des captures CapCut", detail: "Capturer les plans, créer un MP4 et l’insérer" },
@@ -97,8 +96,7 @@ export const HISTORICAL_TOOL_OPTIONS = TOOL_OPTIONS.filter((item) => isHistorica
 
 export function isToolsDashboardSearch(search: URLSearchParams): boolean {
   const requestedTool = search.get("tool");
-  const normalizedTool = requestedTool === "export" ? "reuse" : requestedTool;
-  return !normalizedTool || (normalizedTool !== "analyse-cto" && !TOOL_OPTIONS.some((item) => item.key === normalizedTool));
+  return !requestedTool || (requestedTool !== "analyse-cto" && !TOOL_OPTIONS.some((item) => item.key === requestedTool));
 }
 
 export type SidebarStatusTone = "local" | "saving" | "offline" | "conflict" | "remote";

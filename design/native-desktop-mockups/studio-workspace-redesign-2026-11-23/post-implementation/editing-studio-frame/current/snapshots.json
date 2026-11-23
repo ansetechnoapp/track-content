@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\AppData\\Local\\Temp\\tc-capture-studiopro\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1280,
+    "height": 820
+  },
+  "projectState": "active",
+  "projectTitle": "Diagnostic natif — fixture synthétique",
+  "scriptSourceScenario": null,
+  "scriptSourceWidthOverridePoints": null,
+  "selectedClipKind": null,
+  "selectedClipKindOverride": null,
+  "scriptSourceSelectedClipId": null,
+  "studioQuizFixture": false,
+  "executableSha256": "fd5129d90cc694879f0118675a420559f81022060328c8e36cb4b8ddfb3325ad",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-SQiBRy",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-generated-h264-aac-video-and-frame-review",
+  "studioFixture": "review",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "editing-studio-frame",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-workspace-redesign-2026-11-23\\post-implementation\\editing-studio-frame\\current\\editing-studio-frame.png",
+      "sha256": "8fa6c72e4ab8119477fd9186546be3db415587114ce04cc06c7c377c9d5e9e30",
+      "width": 1280,
+      "height": 820
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

@@ -227,6 +227,9 @@ fn scope_preview_composition(
     scoped.audio_clips.retain(|clip| {
         is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id)
     });
+    scoped.image_sequencers.retain(|instance| {
+        is_in_scope(&instance.track_id) && !composition.clip_is_disabled(&instance.instance_id)
+    });
     scoped.disabled_clip_ids.clear();
 
     let video_clip_ids = scoped
@@ -249,6 +252,12 @@ fn scope_preview_composition(
         .chain(scoped.text_clips.iter().map(|clip| clip.clip_id.clone()))
         .chain(scoped.quiz_clips.iter().map(|clip| clip.clip_id.clone()))
         .chain(scoped.audio_clips.iter().map(|clip| clip.clip_id.clone()))
+        .chain(
+            scoped
+                .image_sequencers
+                .iter()
+                .map(|instance| instance.instance_id.clone()),
+        )
         .collect::<HashSet<_>>();
     scoped
         .video_playback_rates
@@ -324,6 +333,10 @@ fn has_visible_visual_content(composition: &Composition) -> bool {
                 .quiz_clips
                 .iter()
                 .any(|clip| clip.track_id == track.track_id && !composition.clip_is_disabled(&clip.clip_id))
+            || composition.image_sequencers.iter().any(|instance| {
+                instance.track_id == track.track_id
+                    && !composition.clip_is_disabled(&instance.instance_id)
+            })
     })
 }
 
@@ -523,6 +536,7 @@ impl CompositionRenderState {
             return Err("Attends la fin de l’import du média avant de rendre le montage.".into());
         }
         composition.validate()?;
+        composition.validate_render_support()?;
         if let Some(preview) = &mut preview_spec {
             resolve_preview_range(&composition, preview)?;
         }
@@ -536,6 +550,7 @@ impl CompositionRenderState {
             && composition.image_clips.is_empty()
             && composition.text_clips.is_empty()
             && composition.quiz_clips.is_empty()
+            && composition.image_sequencers.is_empty()
         {
             return Err("Ajoute une image, une vidéo ou un titre avant de lancer le rendu.".into());
         }
@@ -3030,6 +3045,7 @@ mod work_area_preview_scope_tests {
         CompositionRenderEngine, CompositionTrack, KeyframeInterpolation, MediaFitMode,
         MotionAnchor, MotionAnchorKind, MotionElement, MotionElementStyle, TextAlignment,
         TextAnimation, TextAnimationTarget, TextClip, VideoClip,
+        image_sequencer::{ImageSequencerInstance, SequencerSlot},
     };
 
     fn motion_element(
@@ -3120,6 +3136,62 @@ mod work_area_preview_scope_tests {
         assert!(has_visible_visual_content(&preview));
         assert!(composition.tracks[1].visible);
         assert!(!composition.tracks[1].muted);
+    }
+
+    #[test]
+    fn work_area_preview_scopes_and_recognizes_image_sequencers() {
+        let mut composition = Composition::blank("project", "Séquenceur preview");
+        let selected_track_id = composition.tracks[0].track_id.clone();
+        composition.tracks.push(CompositionTrack {
+            track_id: "other-visuals".into(),
+            name: "Autres visuels".into(),
+            locked: false,
+            visible: true,
+            muted: false,
+        });
+        composition
+            .image_sequencers
+            .push(ImageSequencerInstance::new(
+                "sequence-selected",
+                selected_track_id.clone(),
+                0,
+                1_000_000,
+                vec![SequencerSlot::new("selected-slot", 0, None, 1_000_000)],
+            ));
+        composition
+            .image_sequencers
+            .push(ImageSequencerInstance::new(
+                "sequence-excluded",
+                "other-visuals",
+                0,
+                2_000_000,
+                vec![SequencerSlot::new("excluded-slot", 0, None, 2_000_000)],
+            ));
+        composition
+            .image_sequencers
+            .push(ImageSequencerInstance::new(
+                "sequence-disabled",
+                selected_track_id.clone(),
+                0,
+                1_000_000,
+                vec![SequencerSlot::new("disabled-slot", 0, None, 1_000_000)],
+            ));
+        composition
+            .disabled_clip_ids
+            .insert("sequence-disabled".into());
+
+        let scoped = scope_preview_composition(&composition, &[selected_track_id]).unwrap();
+
+        assert_eq!(
+            scoped
+                .image_sequencers
+                .iter()
+                .map(|instance| instance.instance_id.as_str())
+                .collect::<Vec<_>>(),
+            ["sequence-selected"]
+        );
+        assert!(scoped.disabled_clip_ids.is_empty());
+        assert!(has_visible_visual_content(&scoped));
     }
 
     #[test]

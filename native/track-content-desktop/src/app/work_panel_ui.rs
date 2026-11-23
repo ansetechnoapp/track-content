@@ -17,9 +17,7 @@ impl TrackContentApp {
         ctx: &egui::Context,
         sites_browser_rect: &mut Option<egui::Rect>,
     ) -> Option<WorkPanelLayout> {
-        // Outils web uses the full work area and leaves shared dock preferences intact.
-        if self.shell.screen == super::Screen::Tools || !self.shell.layout_preferences.panel_visible
-        {
+        if !self.shell.layout_preferences.panel_visible {
             return None;
         }
 
@@ -127,8 +125,7 @@ impl TrackContentApp {
             }
             crate::layout::DockPosition::Bottom => {
                 let available_height = ctx.available_rect().height().max(0.0);
-                let expanded =
-                    self.workspaces.panel.expanded && self.shell.screen != super::Screen::Tools;
+                let expanded = self.workspaces.panel.expanded;
                 let max_height = if matches!(
                     self.shell.screen,
                     super::Screen::EditingStudio | super::Screen::HyperframesStudio
@@ -187,13 +184,6 @@ impl TrackContentApp {
         let mut toggle_expanded = false;
         let active = self.workspaces.panel.active_tab;
 
-        if self.shell.screen == super::Screen::Tools
-            && self.workspaces.tools_web_workspace.header_visible()
-        {
-            self.workspaces.tools_web_workspace.show_panel_status_ui(ui);
-            ui.separator();
-        }
-
         let active_content = self.workspaces.panel.active_tab;
         if self.workspaces.panel.is_tab_open(active_content) {
             match active_content {
@@ -202,10 +192,7 @@ impl TrackContentApp {
                 }
                 RightPanelTab::Terminal => {
                     let panel_expanded = self.workspaces.panel.expanded;
-                    let show_focus = !matches!(
-                        self.shell.screen,
-                        super::Screen::Tools | super::Screen::Browser
-                    );
+                    let show_focus = self.shell.screen != super::Screen::Browser;
                     if self.shell.screen == super::Screen::EditingStudio {
                         super::editing_studio_editor_ui::apply_studio_theme(ui);
                     }
@@ -216,29 +203,32 @@ impl TrackContentApp {
                         show_focus,
                     );
                 }
-                RightPanelTab::Journal | RightPanelTab::Ports | RightPanelTab::Output => {
+                RightPanelTab::Journal | RightPanelTab::Ports => {
                     *open_history = self.workspaces.panel.utility_views.show(
                         ui,
                         ctx,
-                        &mut self.workspaces.tools_web_workspace,
                         self.scripts.run.as_ref(),
-                        false,
                         active,
                     );
                 }
-                RightPanelTab::Browser => {
-                    if self.shell.screen == super::Screen::Tools
-                        && self.workspaces.panel.pending_tab != Some(RightPanelTab::Browser)
-                    {
-                        ui.label("Le navigateur intégré s’affiche dans l’atelier natif après la transition /tools.");
-                    } else if self.workspaces.panel.pending_tab == Some(RightPanelTab::Browser)
-                        && self.shell.screen == super::Screen::Tools
-                    {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label("Préparation de /tools avant l’ouverture du navigateur…");
+                RightPanelTab::Output => {
+                    egui::CollapsingHeader::new("Scripts agents")
+                        .default_open(true)
+                        .show(ui, |ui| self.work_panel_scripts_contents(ui));
+                    ui.separator();
+                    egui::CollapsingHeader::new("Sorties du panneau")
+                        .default_open(false)
+                        .show(ui, |ui| {
+                            *open_history = self.workspaces.panel.utility_views.show(
+                                ui,
+                                ctx,
+                                self.scripts.run.as_ref(),
+                                active,
+                            );
                         });
-                    } else if self.shell.screen == super::Screen::HyperframesStudio {
+                }
+                RightPanelTab::Browser => {
+                    if self.shell.screen == super::Screen::HyperframesStudio {
                         ui.heading("Navigateur partagé en pause");
                         ui.small(
                         "HyperFrames Studio utilise la WebView intégrée. Le navigateur partagé sera disponible après avoir quitté cette section.",
@@ -262,6 +252,12 @@ impl TrackContentApp {
                         .id_salt("work-panel-media-viewer")
                         .auto_shrink([false, false])
                         .show(ui, |ui| self.render_media_viewer(ui));
+                }
+                RightPanelTab::Dossier => {
+                    if self.shell.screen == super::Screen::EditingStudio {
+                        super::editing_studio_editor_ui::apply_studio_theme(ui);
+                    }
+                    self.work_panel_dossier_contents(ui);
                 }
             }
         } else {
@@ -331,19 +327,7 @@ impl TrackContentApp {
             .iter()
             .find(|project| project.project_id == self.shell.project_id)
             .cloned();
-        let dashboard_plan = self
-            .shell
-            .current_plan
-            .as_ref()
-            .filter(|plan| self.plan_matches_active_project(plan))
-            .cloned()
-            .or_else(|| {
-                self.shell
-                    .home_latest_plan
-                    .as_ref()
-                    .filter(|plan| self.plan_matches_active_project(plan))
-                    .cloned()
-            });
+        let dashboard_plan = self.dashboard_plan();
         let recent_plan_runs = self
             .shell
             .history
@@ -495,11 +479,14 @@ fn work_panel_view_card(ui: &mut egui::Ui, tab: RightPanelTab) -> egui::Response
         RightPanelTab::Agents => "Accueil du panneau",
         RightPanelTab::Browser => "Ouvrir le navigateur intégré",
         RightPanelTab::Terminal => "Accéder au shell système et aux services intégrés",
-        RightPanelTab::Journal => "Suivre le journal de /tools",
+        RightPanelTab::Journal => "Suivre le journal des services",
         RightPanelTab::Ports => "Repérer les ports locaux actifs",
         RightPanelTab::Output => "Consulter les sorties d’exécution",
         RightPanelTab::ArtifactPreview => "Reprendre l’aperçu vidéo",
         RightPanelTab::MediaViewer => "Revenir à l’image ou la vidéo",
+        RightPanelTab::Dossier => {
+            "Consulter le plan, les prompts et le script éditorial en vis-à-vis de la timeline"
+        }
     };
     let frame = egui::Frame::new()
         .fill(ui.visuals().faint_bg_color)

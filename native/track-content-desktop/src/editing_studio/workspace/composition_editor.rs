@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+mod capcut_captions;
 mod clip_clipboard;
 mod motion_template_clip;
 mod quiz_clip;
@@ -23,6 +24,7 @@ use eframe::egui;
 use crate::editing_studio::composition::{
     DEFAULT_TRACK_ID, VoiceoverCandidateStatus, VoiceoverGenerationMetadata,
 };
+use crate::editing_studio::image_sequencer::ImageSequencerInstance;
 use crate::editing_studio::peak_profile::{self, PeakProfile};
 use crate::editing_studio::{
     AudioClip, AudioClipKind, BrollAssemblyReceipt, CanvasBackgroundMode, Composition,
@@ -34,6 +36,11 @@ use crate::editing_studio::{
 
 const MAX_UNDO_STEPS: usize = 100;
 const DEFAULT_TEXT_DURATION_US: i64 = 3_000_000;
+const EXTERNAL_SYNC_ERROR_PREFIX: &str = "Erreur d’actualisation externe du montage :";
+const CHRONOLOGY_DELETE_PENDING_MESSAGE: &str =
+    "Attends la fin de la suppression en cours avant d’en supprimer une autre.";
+const CHRONOLOGY_REORDER_PENDING_MESSAGE: &str =
+    "Attends la fin de la suppression avant de réordonner les chronologies.";
 #[allow(dead_code)]
 const MIN_DESIGN_CLIP_DURATION_US: i64 = 10_000;
 const DEFAULT_IMAGE_DURATION_US: i64 = 5_000_000;
@@ -43,15 +50,27 @@ const MAX_ACTIVE_MEDIA_METADATA_WORKERS: usize = 8;
 
 static ACTIVE_MEDIA_METADATA_WORKERS: AtomicUsize = AtomicUsize::new(0);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackContentRole {
+    Empty,
+    Visual,
+    Text,
+    Audio,
+    Mixed,
+}
+
 pub struct CompositionEditorState {
     pub project_id: String,
     pub compositions: Vec<Composition>,
     pub active: Option<Composition>,
     pub selected_clip_id: Option<String>,
     pub selected_clip_ids: HashSet<String>,
+    pub selected_media_asset_ids: HashSet<String>,
     pub selected_track_id: Option<String>,
     pub track_rename_target: Option<String>,
     pub track_rename_draft: String,
+    pub chronology_rename_target: Option<String>,
+    pub chronology_rename_draft: String,
     pub playhead_us: i64,
     /// Ephemeral work-area bounds. Timeline edits keep these absolute time anchors intact.
     pub work_area: Option<WorkAreaRange>,
@@ -69,6 +88,8 @@ pub struct CompositionEditorState {
     loaded_project_id: String,
     load_rx: Option<Receiver<CompositionLoadMessage>>,
     save_rx: Option<Receiver<CompositionSaveMessage>>,
+    chronology_save_rx: Vec<(String, Receiver<Result<Composition, String>>)>,
+    chronology_delete_rx: Vec<(usize, Composition, Receiver<Result<(), String>>)>,
     file_dialog_rx: Option<Receiver<Option<PathBuf>>>,
     file_dialog_intent: Option<ImportIntent>,
     file_dialog_track_id: Option<String>,
@@ -106,7 +127,7 @@ pub struct CompositionEditorState {
     peak_profiles: HashMap<String, PeakProfile>,
     peak_attempted: HashSet<String>,
     peak_rx: Option<Receiver<PeakProfileMessage>>,
-    sync_rx: Option<(u64, Receiver<CompositionLoadMessage>)>,
+    sync_rx: Option<(String, u64, Receiver<CompositionLoadMessage>)>,
     sync_at: Instant,
     /// Sélection `Ctrl+C`/`Ctrl+X`, indépendante du presse-papiers système.
     pub(crate) clip_clipboard: Option<ClipClipboardPayload>,
@@ -163,6 +184,7 @@ enum TimelineClipData {
     Text(TextClip),
     Quiz(QuizClip),
     Audio(AudioClip),
+    Sequencer(ImageSequencerInstance),
 }
 
 struct WaveformPreviewMessage {
@@ -255,6 +277,8 @@ struct AssetImportMessage {
     project_id: String,
     composition_id: String,
     intent: ImportIntent,
+    insert_on_timeline: bool,
+    expected_source_sha256: Option<String>,
     insert_start_us: Option<i64>,
     target_track_id: Option<String>,
     source_cleanup_path: Option<PathBuf>,
@@ -277,9 +301,12 @@ impl Default for CompositionEditorState {
             active: None,
             selected_clip_id: None,
             selected_clip_ids: HashSet::new(),
+            selected_media_asset_ids: HashSet::new(),
             selected_track_id: None,
             track_rename_target: None,
             track_rename_draft: String::new(),
+            chronology_rename_target: None,
+            chronology_rename_draft: String::new(),
             playhead_us: 0,
             work_area: None,
             dirty: false,
@@ -294,6 +321,8 @@ impl Default for CompositionEditorState {
             loaded_project_id: String::new(),
             load_rx: None,
             save_rx: None,
+            chronology_save_rx: Vec::new(),
+            chronology_delete_rx: Vec::new(),
             file_dialog_rx: None,
             file_dialog_intent: None,
             file_dialog_track_id: None,
@@ -454,6 +483,8 @@ impl CompositionEditorState {
             insert_start_us,
             Some(track_id),
             false,
+            None,
+            true,
             None,
             ctx,
         );
@@ -630,6 +661,8 @@ impl CompositionEditorState {
             Some(insert_start_us),
             Some(track_id),
             false,
+            None,
+            true,
             None,
             ctx,
         );
@@ -1061,30 +1094,56 @@ impl CompositionEditorState {
                         self.saving_revision = None;
                         match message.result {
                             Ok(saved) => {
-                                if let Some(active) = &mut self.active
-                                    && active.composition_id == message.composition_id
-                                {
-                                    active.revision = saved.revision;
-                                    active.updated_at_ms = saved.updated_at_ms;
-                                }
+                                let active_matches = self.active.as_ref().is_some_and(|active| {
+                                    active.composition_id == message.composition_id
+                                });
+                                let mut latest_off_active = None;
                                 if let Some(item) = self
                                     .compositions
                                     .iter_mut()
                                     .find(|item| item.composition_id == message.composition_id)
                                 {
-                                    *item = saved.clone();
+                                    if composition_payload_matches(item, &saved) {
+                                        *item = saved.clone();
+                                    } else {
+                                        item.revision = saved.revision;
+                                        if !active_matches {
+                                            latest_off_active = Some(item.clone());
+                                        }
+                                    }
                                 }
-                                if self.edit_revision == message.edit_revision {
+                                let active_has_newer_content = if let Some(active) =
+                                    &mut self.active
+                                    && active.composition_id == message.composition_id
+                                {
+                                    let changed = !composition_payload_matches(active, &saved);
+                                    active.revision = saved.revision;
+                                    if !changed {
+                                        active.updated_at_ms = saved.updated_at_ms;
+                                    }
+                                    changed
+                                } else {
+                                    false
+                                };
+                                if active_matches
+                                    && self.edit_revision == message.edit_revision
+                                    && !active_has_newer_content
+                                {
                                     self.dirty = false;
                                     self.error = None;
                                     self.notice = Some("Montage enregistré".into());
-                                } else {
+                                } else if active_matches {
                                     self.dirty = true;
-                                    self.start_save();
+                                } else if let Some(latest) = latest_off_active {
+                                    self.start_chronology_save(latest);
                                 }
                             }
                             Err(error) => {
-                                self.dirty = true;
+                                if self.active.as_ref().is_some_and(|active| {
+                                    active.composition_id == message.composition_id
+                                }) {
+                                    self.dirty = true;
+                                }
                                 self.error = Some(error);
                             }
                         }
@@ -1107,20 +1166,150 @@ impl CompositionEditorState {
                 Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(150)),
             }
         }
+
+        let mut pending_chronology_saves = Vec::new();
+        for (composition_id, rx) in std::mem::take(&mut self.chronology_save_rx) {
+            match rx.try_recv() {
+                Ok(Ok(saved)) => {
+                    if let Some(slot) = self
+                        .compositions
+                        .iter_mut()
+                        .find(|composition| composition.composition_id == composition_id)
+                    {
+                        *slot = saved.clone();
+                    }
+                    if let Some(active) = self
+                        .active
+                        .as_mut()
+                        .filter(|active| active.composition_id == composition_id)
+                    {
+                        active.revision = saved.revision;
+                        active.updated_at_ms = saved.updated_at_ms;
+                    }
+                    ctx.request_repaint();
+                }
+                Ok(Err(error)) => {
+                    self.error = Some(error);
+                    ctx.request_repaint();
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.error =
+                        Some("L’enregistrement du nom de chronologie s’est interrompu.".into());
+                    ctx.request_repaint();
+                }
+                Err(TryRecvError::Empty) => {
+                    pending_chronology_saves.push((composition_id, rx));
+                    ctx.request_repaint_after(Duration::from_millis(150));
+                }
+            }
+        }
+        self.chronology_save_rx = pending_chronology_saves;
+
+        let mut pending_chronology_deletes = Vec::new();
+        for (index, removed, rx) in std::mem::take(&mut self.chronology_delete_rx) {
+            match rx.try_recv() {
+                Ok(Ok(())) => {
+                    if removed.project_id == self.project_id {
+                        self.compositions
+                            .retain(|item| item.composition_id != removed.composition_id);
+                    }
+                    if self.error.as_deref().is_some_and(|message| {
+                        message == CHRONOLOGY_DELETE_PENDING_MESSAGE
+                            || message == CHRONOLOGY_REORDER_PENDING_MESSAGE
+                    }) {
+                        self.error = None;
+                    }
+                    ctx.request_repaint();
+                }
+                Ok(Err(error)) => {
+                    if removed.project_id == self.project_id
+                        && !self
+                            .compositions
+                            .iter()
+                            .any(|item| item.composition_id == removed.composition_id)
+                    {
+                        self.compositions
+                            .insert(index.min(self.compositions.len()), removed);
+                    }
+                    self.error = Some(error);
+                    ctx.request_repaint();
+                }
+                Err(TryRecvError::Disconnected) => {
+                    if removed.project_id == self.project_id
+                        && !self
+                            .compositions
+                            .iter()
+                            .any(|item| item.composition_id == removed.composition_id)
+                    {
+                        self.compositions
+                            .insert(index.min(self.compositions.len()), removed);
+                    }
+                    self.error = Some("La suppression de la chronologie s’est interrompue.".into());
+                    ctx.request_repaint();
+                }
+                Err(TryRecvError::Empty) => {
+                    pending_chronology_deletes.push((index, removed, rx));
+                    ctx.request_repaint_after(Duration::from_millis(150));
+                }
+            }
+        }
+        self.chronology_delete_rx = pending_chronology_deletes;
+    }
+
+    fn sync_result_is_current(&self, project_id: &str, revision: u64) -> bool {
+        project_id == self.project_id
+            && revision == self.edit_revision
+            && !self.dirty
+            && !self.saving
+            && !self.loading
+            && !self.load_failed
+            && !self.proposal_preview_read_only
+            && !self.media_import_pending()
+            && self.timeline_drag.is_none()
+            // External snapshots must not replace a list while deletion is pending.
+            && self.chronology_delete_rx.is_empty()
+    }
+
+    fn clear_external_sync_error(&mut self) {
+        if self
+            .error
+            .as_deref()
+            .is_some_and(|message| message.starts_with(EXTERNAL_SYNC_ERROR_PREFIX))
+        {
+            self.error = None;
+        }
+        if self
+            .notice
+            .as_deref()
+            .is_some_and(|message| message.starts_with(EXTERNAL_SYNC_ERROR_PREFIX))
+        {
+            self.notice = None;
+        }
+    }
+
+    fn report_external_sync_error(&mut self, message: String) {
+        self.error.get_or_insert_with(|| message.clone());
+        self.notice = Some(message);
     }
 
     fn poll_external_compositions(&mut self, ctx: &egui::Context) {
-        if let Some((revision, rx)) = &self.sync_rx {
+        if let Some((sync_project_id, revision, rx)) = &self.sync_rx {
             match rx.try_recv() {
                 Ok(message) => {
-                    if message.project_id == self.project_id
-                        && *revision == self.edit_revision
-                        && !self.dirty
-                        && !self.saving
-                        && !self.proposal_preview_read_only
-                        && self.timeline_drag.is_none()
-                        && let Ok(compositions) = message.result
+                    if message.project_id == *sync_project_id
+                        && self.sync_result_is_current(sync_project_id, *revision)
                     {
+                        let compositions = match message.result {
+                            Ok(compositions) => compositions,
+                            Err(error) => {
+                                let message = format!("{EXTERNAL_SYNC_ERROR_PREFIX} {error:#}");
+                                self.report_external_sync_error(message);
+                                self.sync_rx = None;
+                                self.sync_at = Instant::now();
+                                ctx.request_repaint();
+                                return;
+                            }
+                        };
                         let next = self
                             .active
                             .as_ref()
@@ -1139,19 +1328,60 @@ impl CompositionEditorState {
                             });
                         let changed = match (&self.active, &next) {
                             (Some(a), Some(b)) => a.revision != b.revision,
-                            (None, Some(_)) => true,
+                            (Some(_), None) | (None, Some(_)) => true,
                             _ => false,
                         };
+                        let same_active_composition =
+                            self.active.as_ref().zip(next.as_ref()).is_some_and(
+                                |(current, updated)| {
+                                    current.composition_id == updated.composition_id
+                                },
+                            );
                         self.compositions = compositions;
+                        self.clear_external_sync_error();
                         if changed {
                             let playhead = self.playhead_us;
                             let selection = self.selected_clip_id.clone();
+                            let selected_track = self.selected_track_id.clone();
+                            let work_area = self.work_area.clone();
+                            let active_was_removed = self.active.is_some() && next.is_none();
                             self.set_active_after_load(next);
                             self.selected_clip_id = selection;
                             self.clear_stale_selection();
                             self.set_playhead_us(playhead);
-                            self.notice =
-                                Some("Montage actualisé depuis les modifications externes.".into());
+                            if same_active_composition {
+                                if selected_track.as_ref().is_some_and(|track_id| {
+                                    self.active.as_ref().is_some_and(|active| {
+                                        active
+                                            .tracks
+                                            .iter()
+                                            .any(|track| &track.track_id == track_id)
+                                    })
+                                }) {
+                                    self.selected_track_id = selected_track;
+                                }
+                                let work_area_tracks_still_exist = work_area
+                                    .as_ref()
+                                    .and_then(|area| area.track_ids.as_ref())
+                                    .is_none_or(|track_ids| {
+                                        self.active.as_ref().is_some_and(|active| {
+                                            track_ids.iter().all(|track_id| {
+                                                active
+                                                    .tracks
+                                                    .iter()
+                                                    .any(|track| &track.track_id == track_id)
+                                            })
+                                        })
+                                    });
+                                if work_area_tracks_still_exist {
+                                    self.work_area = work_area;
+                                }
+                            }
+                            self.notice = Some(if active_was_removed {
+                                "Le montage actif a été supprimé depuis une autre session.".into()
+                            } else {
+                                "Montage actualisé depuis les modifications externes.".into()
+                            });
                         }
                     }
                     self.sync_rx = None;
@@ -1159,8 +1389,15 @@ impl CompositionEditorState {
                     ctx.request_repaint();
                 }
                 Err(TryRecvError::Disconnected) => {
+                    if self.sync_result_is_current(sync_project_id, *revision) {
+                        let message = format!(
+                            "{EXTERNAL_SYNC_ERROR_PREFIX} le worker s’est interrompu avant de renvoyer un résultat."
+                        );
+                        self.report_external_sync_error(message);
+                    }
                     self.sync_rx = None;
                     self.sync_at = Instant::now();
+                    ctx.request_repaint();
                 }
                 Err(TryRecvError::Empty) => {
                     ctx.request_repaint_after(Duration::from_millis(150));
@@ -1175,22 +1412,28 @@ impl CompositionEditorState {
             && !self.proposal_preview_read_only
             && !self.media_import_pending()
             && self.timeline_drag.is_none()
+            && self.chronology_delete_rx.is_empty()
             && !self.project_id.is_empty()
             && self.loaded_project_id == self.project_id
             && self.sync_at.elapsed() >= Duration::from_secs(2)
         {
             let project_id = self.project_id.clone();
+            let worker_project_id = project_id.clone();
             let (tx, rx) = mpsc::channel();
-            if thread::Builder::new()
+            match thread::Builder::new()
                 .name("studio-timeline-sync".into())
                 .spawn(move || {
-                    let result =
-                        StudioStore::open().and_then(|store| store.list_compositions(&project_id));
-                    let _ = tx.send(CompositionLoadMessage { project_id, result });
-                })
-                .is_ok()
-            {
-                self.sync_rx = Some((self.edit_revision, rx));
+                    let result = StudioStore::open()
+                        .and_then(|store| store.list_compositions(&worker_project_id));
+                    let _ = tx.send(CompositionLoadMessage {
+                        project_id: worker_project_id,
+                        result,
+                    });
+                }) {
+                Ok(_) => self.sync_rx = Some((project_id, self.edit_revision, rx)),
+                Err(error) => self.report_external_sync_error(format!(
+                    "{EXTERNAL_SYNC_ERROR_PREFIX} impossible de démarrer le worker : {error}"
+                )),
             }
             self.sync_at = Instant::now();
         }
@@ -1263,6 +1506,103 @@ impl CompositionEditorState {
             return;
         }
         self.request_file_import(ImportIntent::Image, ctx);
+    }
+
+    pub fn request_image_import_from_path(
+        &mut self,
+        path: PathBuf,
+        ctx: &egui::Context,
+    ) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return false;
+        }
+        if self.media_import_pending() {
+            self.error = Some("Attends la fin de l’enregistrement ou de l’import en cours.".into());
+            return false;
+        }
+        if self.project_id.trim().is_empty() || self.active.is_none() {
+            self.error = Some("Ouvre un montage actif avant d’ajouter ce média.".into());
+            return false;
+        }
+        self.start_asset_import_at(
+            path,
+            ImportIntent::Image,
+            Some(self.playhead_us),
+            self.selected_track_id.clone(),
+            false,
+            None,
+            true,
+            None,
+            ctx,
+        );
+        self.import_rx.is_some()
+    }
+
+    /// Jumeau vidéo de `request_image_import_from_path` : le sourcing distant
+    /// (Pixabay / Pexels) fournit un MP4 déjà posé dans le hub projet, il n'y a
+    /// donc pas de boîte de dialogue à ouvrir.
+    pub fn request_video_import_from_path(
+        &mut self,
+        path: PathBuf,
+        ctx: &egui::Context,
+    ) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return false;
+        }
+        if self.media_import_pending() {
+            self.error = Some("Attends la fin de l’enregistrement ou de l’import en cours.".into());
+            return false;
+        }
+        if self.project_id.trim().is_empty() || self.active.is_none() {
+            self.error = Some("Ouvre un montage actif avant d’ajouter ce média.".into());
+            return false;
+        }
+        self.start_asset_import_at(
+            path,
+            ImportIntent::Video,
+            Some(self.playhead_us),
+            self.selected_track_id.clone(),
+            false,
+            None,
+            true,
+            None,
+            ctx,
+        );
+        self.import_rx.is_some()
+    }
+
+    pub fn request_image_asset_import_from_path(
+        &mut self,
+        path: PathBuf,
+        expected_sha256: Option<String>,
+        ctx: &egui::Context,
+    ) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return false;
+        }
+        if self.media_import_pending() {
+            self.error = Some("Attends la fin de l’enregistrement ou de l’import en cours.".into());
+            return false;
+        }
+        if self.project_id.trim().is_empty() || self.active.is_none() {
+            self.error = Some("Ouvre un montage actif avant d’ajouter ce média.".into());
+            return false;
+        }
+        self.start_asset_import_at(
+            path,
+            ImportIntent::Image,
+            None,
+            None,
+            false,
+            None,
+            false,
+            expected_sha256,
+            ctx,
+        );
+        self.import_rx.is_some()
     }
 
     pub fn request_audio_import(&mut self, kind: AudioClipKind, ctx: &egui::Context) {
@@ -1450,6 +1790,17 @@ impl CompositionEditorState {
                 track.locked = true;
             }
         }
+        let cleared_sequencer_slots = match updated
+            .clear_image_sequencer_asset_references(&source.asset_id)
+        {
+            Ok(cleared) => cleared,
+            Err(error) => {
+                self.error = Some(format!(
+                    "Impossible de retirer les références du séquenceur à cette source : {error}"
+                ));
+                return false;
+            }
+        };
         updated
             .assets
             .retain(|current| current.asset_id != source.asset_id);
@@ -1474,8 +1825,9 @@ impl CompositionEditorState {
         self.pending_missing_asset_removal = None;
         self.mark_changed();
         self.notice = Some(format!(
-            "Source retirée avec {} clip(s). Le fichier reste sur le disque; Annuler restaure le montage.",
-            clip_ids.len()
+            "Source retirée avec {} clip(s) et {} emplacement(s) de séquenceur libéré(s). Le fichier reste sur le disque; Annuler restaure le montage.",
+            clip_ids.len(),
+            cleared_sequencer_slots
         ));
         true
     }
@@ -1761,15 +2113,427 @@ impl CompositionEditorState {
         self.set_active(composition, true);
     }
 
-    pub fn select_composition(&mut self, composition_id: &str) -> bool {
-        if self.read_only()
-            || self.dirty
-            || self.saving
-            || self.file_dialog_rx.is_some()
-            || self.import_rx.is_some()
-            || self.missing_asset_removal_rx.is_some()
+    pub fn chronology_display_name(&self, composition_id: &str) -> String {
+        let index = self
+            .compositions
+            .iter()
+            .position(|composition| composition.composition_id == composition_id)
+            .unwrap_or(0);
+        let raw_name = self
+            .compositions
+            .iter()
+            .find(|composition| composition.composition_id == composition_id)
+            .or_else(|| {
+                self.active
+                    .as_ref()
+                    .filter(|composition| composition.composition_id == composition_id)
+            })
+            .map(|composition| composition.name.as_str())
+            .unwrap_or("");
+        if raw_name.is_empty()
+            || raw_name == "Montage sans titre"
+            || raw_name == "Montage principal"
         {
+            format!("Chronologie {:02}", index + 1)
+        } else {
+            raw_name.to_owned()
+        }
+    }
+
+    fn next_chronology_created_at_ms(&self) -> i64 {
+        self.compositions
+            .iter()
+            .map(|composition| composition.created_at_ms)
+            .max()
+            .map_or_else(now_ms, |latest| now_ms().max(latest.saturating_add(1)))
+    }
+
+    pub fn next_chronology_name(&self) -> String {
+        let mut number = self.compositions.len().max(1) + 1;
+        loop {
+            let candidate = format!("Chronologie {number:02}");
+            let exists = self
+                .compositions
+                .iter()
+                .enumerate()
+                .any(|(index, composition)| {
+                    composition.name.eq_ignore_ascii_case(&candidate)
+                        || self
+                            .chronology_display_name(&composition.composition_id)
+                            .eq_ignore_ascii_case(&candidate)
+                        || index + 1 == number
+                });
+            if !exists {
+                return candidate;
+            }
+            number += 1;
+        }
+    }
+
+    pub fn can_create_chronology(&self) -> bool {
+        !self.read_only()
+            && !self.loading
+            && !self.media_import_pending()
+            && !self.project_id.trim().is_empty()
+    }
+
+    pub fn create_new_chronology(&mut self) -> Option<String> {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return None;
+        }
+        if self.loading || self.media_import_pending() {
+            self.error = Some("Attends la fin de l’opération média en cours.".into());
+            return None;
+        }
+        if self.project_id.trim().is_empty() {
+            self.error = Some("Sélectionne un projet avant de créer une chronologie.".into());
+            return None;
+        }
+
+        if let Some(active) = self.active.clone() {
+            if let Some(slot) = self
+                .compositions
+                .iter_mut()
+                .find(|composition| composition.composition_id == active.composition_id)
+            {
+                *slot = active;
+            } else {
+                self.compositions.push(active);
+            }
+        }
+        let normalized = if let Some(first) = self.compositions.first_mut()
+            && (first.name == "Montage sans titre" || first.name == "Montage principal")
+        {
+            first.name = "Chronologie 01".into();
+            Some(first.composition_id.clone())
+        } else {
+            None
+        };
+        if let Some(first_id) = normalized.as_deref() {
+            if let Some(active) = self
+                .active
+                .as_mut()
+                .filter(|active| active.composition_id == first_id)
+            {
+                active.name = "Chronologie 01".into();
+            }
+            self.dirty = true;
+            self.edit_revision = self.edit_revision.wrapping_add(1);
+        }
+        let name = if self.compositions.is_empty() {
+            "Chronologie 01".to_owned()
+        } else {
+            self.next_chronology_name()
+        };
+        if self.dirty && !self.saving {
+            self.start_save();
+        }
+
+        let mut next = Composition::blank(&self.project_id, &name);
+        next.created_at_ms = self.next_chronology_created_at_ms();
+        next.updated_at_ms = next.created_at_ms;
+        if let Some(reference) = self.active.as_ref().or_else(|| self.compositions.first()) {
+            next.width = reference.width;
+            next.height = reference.height;
+            next.aspect_ratio = reference.aspect_ratio;
+            next.fps_num = reference.fps_num;
+            next.fps_den = reference.fps_den;
+            next.render_engine = reference.render_engine;
+            next.assets = reference.assets.clone();
+        }
+        let id = next.composition_id.clone();
+        self.set_active(next, true);
+        self.notice = Some(format!("Nouvelle chronologie « {name} » créée."));
+        Some(id)
+    }
+
+    pub fn duplicate_chronology(&mut self, composition_id: &str) -> Option<String> {
+        if !self.can_create_chronology() {
+            return None;
+        }
+        let source = self
+            .active
+            .as_ref()
+            .filter(|composition| composition.composition_id == composition_id)
+            .cloned()
+            .or_else(|| {
+                self.compositions
+                    .iter()
+                    .find(|composition| composition.composition_id == composition_id)
+                    .cloned()
+            })?;
+        let mut duplicated = source;
+        let now = self.next_chronology_created_at_ms();
+        duplicated.composition_id = uuid::Uuid::new_v4().to_string();
+        duplicated.revision = 0;
+        duplicated.name = self.next_chronology_name();
+        duplicated.created_at_ms = now;
+        duplicated.updated_at_ms = now;
+        for clip in &mut duplicated.image_clips {
+            clip.design_frame_id = None;
+        }
+        let new_id = duplicated.composition_id.clone();
+        self.set_active(duplicated, true);
+        Some(new_id)
+    }
+
+    pub fn set_primary_chronology(&mut self, composition_id: &str) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
             return false;
+        }
+        if !self.chronology_delete_rx.is_empty() {
+            self.error = Some(CHRONOLOGY_REORDER_PENDING_MESSAGE.into());
+            return false;
+        }
+        let Some(index) = self
+            .compositions
+            .iter()
+            .position(|composition| composition.composition_id == composition_id)
+        else {
+            return false;
+        };
+        if index == 0 {
+            return true;
+        }
+        let item = self.compositions.remove(index);
+        self.compositions.insert(0, item);
+        true
+    }
+
+    pub fn delete_chronology(&mut self, composition_id: &str) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return false;
+        }
+        if !self.chronology_delete_rx.is_empty() {
+            self.error = Some(CHRONOLOGY_DELETE_PENDING_MESSAGE.into());
+            return false;
+        }
+        if (self.saving
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|active| active.composition_id == composition_id))
+            || self
+                .chronology_save_rx
+                .iter()
+                .any(|(pending_id, _)| pending_id == composition_id)
+        {
+            self.error = Some(
+                "Attends la fin de l’enregistrement avant de supprimer cette chronologie.".into(),
+            );
+            return false;
+        }
+        if self.compositions.len() <= 1 {
+            self.error = Some("Le projet doit conserver au moins une chronologie.".into());
+            return false;
+        }
+        let Some(index) = self
+            .compositions
+            .iter()
+            .position(|composition| composition.composition_id == composition_id)
+        else {
+            return false;
+        };
+        // Discard any snapshot read before this removal; poll again after deletion settles.
+        self.sync_rx = None;
+        self.sync_at = Instant::now();
+        let removed = self.compositions.remove(index);
+        if removed.revision > 0 && !self.project_id.trim().is_empty() {
+            let project_id = self.project_id.clone();
+            let composition_id = removed.composition_id.clone();
+            let (tx, rx) = mpsc::channel();
+            self.chronology_delete_rx.push((index, removed.clone(), rx));
+            if let Err(error) = thread::Builder::new()
+                .name("studio-composition-delete".into())
+                .spawn(move || {
+                    let result = StudioStore::open().and_then(|mut store| {
+                        store.delete_composition(&project_id, &composition_id)
+                    });
+                    let _ = tx.send(result);
+                })
+            {
+                self.chronology_delete_rx
+                    .retain(|(_, item, _)| item.composition_id != removed.composition_id);
+                self.error = Some(format!("Impossible de lancer la suppression : {error}"));
+                self.compositions.insert(index, removed);
+                return false;
+            }
+        }
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.composition_id == composition_id)
+        {
+            let next_index = index.min(self.compositions.len().saturating_sub(1));
+            if let Some(next) = self.compositions.get(next_index).cloned() {
+                self.set_active(next, false);
+            }
+        }
+        self.notice = Some(format!("Chronologie « {} » supprimée.", removed.name));
+        true
+    }
+
+    pub fn begin_chronology_rename(&mut self, composition_id: &str) {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return;
+        }
+        if !self
+            .compositions
+            .iter()
+            .any(|composition| composition.composition_id == composition_id)
+            && !self
+                .active
+                .as_ref()
+                .is_some_and(|active| active.composition_id == composition_id)
+        {
+            return;
+        }
+        self.chronology_rename_target = Some(composition_id.to_owned());
+        self.chronology_rename_draft = self.chronology_display_name(composition_id);
+    }
+
+    pub fn cancel_chronology_rename(&mut self) {
+        self.chronology_rename_target = None;
+        self.chronology_rename_draft.clear();
+    }
+
+    pub fn finish_chronology_rename(&mut self) -> bool {
+        let Some(target_id) = self.chronology_rename_target.clone() else {
+            return false;
+        };
+        let name = self.chronology_rename_draft.trim().to_owned();
+        if name.is_empty() || name.chars().count() > 80 {
+            self.error =
+                Some("Le nom de la chronologie doit contenir de 1 à 80 caractères.".into());
+            return false;
+        }
+        let Some(mut target) = self
+            .compositions
+            .iter()
+            .find(|composition| composition.composition_id == target_id)
+            .cloned()
+            .or_else(|| {
+                self.active
+                    .as_ref()
+                    .filter(|active| active.composition_id == target_id)
+                    .cloned()
+            })
+        else {
+            self.cancel_chronology_rename();
+            return false;
+        };
+        target.name = name;
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.composition_id == target_id)
+        {
+            self.active = Some(target.clone());
+            self.mark_changed();
+        } else if self
+            .chronology_save_rx
+            .iter()
+            .any(|(pending_id, _)| pending_id == &target_id)
+        {
+            self.error =
+                Some("Attends la fin de l’enregistrement du nom de cette chronologie.".into());
+            return false;
+        } else if self
+            .compositions
+            .iter()
+            .any(|composition| composition.composition_id == target_id)
+        {
+            if let Some(slot) = self
+                .compositions
+                .iter_mut()
+                .find(|composition| composition.composition_id == target_id)
+            {
+                *slot = target.clone();
+            }
+            self.start_chronology_save(target);
+        }
+        self.cancel_chronology_rename();
+        true
+    }
+
+    fn start_chronology_save(&mut self, composition: Composition) {
+        if composition.revision == 0
+            || self.project_id.trim().is_empty()
+            || composition.project_id != self.project_id
+            || self
+                .chronology_save_rx
+                .iter()
+                .any(|(composition_id, _)| composition_id == &composition.composition_id)
+        {
+            return;
+        }
+        let composition_id = composition.composition_id.clone();
+        let (tx, rx) = mpsc::channel();
+        self.chronology_save_rx.push((composition_id.clone(), rx));
+        if let Err(error) = thread::Builder::new()
+            .name("studio-chronology-save".into())
+            .spawn(move || {
+                let result =
+                    StudioStore::open().and_then(|mut store| store.save_composition(&composition));
+                let _ = tx.send(result);
+            })
+        {
+            self.chronology_save_rx
+                .retain(|(pending_id, _)| pending_id != &composition_id);
+            self.error = Some(format!(
+                "Impossible de lancer l’enregistrement de la chronologie : {error}"
+            ));
+        }
+    }
+
+    pub fn select_composition(&mut self, composition_id: &str) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return false;
+        }
+        let blocked = if self.loading {
+            Some("Attends la fin du chargement avant de changer de chronologie.")
+        } else if self.file_dialog_rx.is_some() {
+            Some("Termine ou annule la sélection du fichier avant de changer de chronologie.")
+        } else if self.import_rx.is_some() {
+            Some("Attends la fin de l’import avant de changer de chronologie.")
+        } else if self.missing_asset_removal_rx.is_some() {
+            Some("Attends la fin du retrait du média avant de changer de chronologie.")
+        } else if self
+            .chronology_save_rx
+            .iter()
+            .any(|(pending_id, _)| pending_id == composition_id)
+        {
+            Some("Attends la fin de l’enregistrement de cette chronologie.")
+        } else {
+            None
+        };
+        if let Some(reason) = blocked {
+            self.error = Some(reason.into());
+            return false;
+        }
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.composition_id == composition_id)
+        {
+            return true;
+        }
+        if let Some(active) = self.active.clone() {
+            if let Some(slot) = self
+                .compositions
+                .iter_mut()
+                .find(|item| item.composition_id == active.composition_id)
+            {
+                *slot = active;
+            }
+            if self.dirty && !self.saving {
+                self.start_save();
+            }
         }
         let Some(composition) = self
             .compositions
@@ -1777,6 +2541,7 @@ impl CompositionEditorState {
             .find(|composition| composition.composition_id == composition_id)
             .cloned()
         else {
+            self.error = Some("Cette chronologie n’existe plus dans le projet actif.".into());
             return false;
         };
         self.set_active(composition, false);
@@ -1812,6 +2577,7 @@ impl CompositionEditorState {
         self.undo_edit_deadline = None;
         self.undo_edit_key = None;
         self.pending_missing_asset_removal = None;
+        self.cancel_chronology_rename();
         self.video_preview_textures.clear();
         self.video_preview_attempted.clear();
         self.video_preview_errors.clear();
@@ -1828,7 +2594,7 @@ impl CompositionEditorState {
         {
             *item = composition;
         } else {
-            self.compositions.insert(0, composition);
+            self.compositions.push(composition);
         }
         self.dirty = persist || source_sync_changed;
         self.error = None;
@@ -2026,6 +2792,10 @@ impl CompositionEditorState {
         self.edit_revision
     }
 
+    pub fn bump_edit_revision(&mut self) {
+        self.edit_revision = self.edit_revision.wrapping_add(1);
+    }
+
     /// Force le lecteur à transmettre un manifeste temporaire ou restauré,
     /// sans marquer la composition modifiée ni déclencher une sauvegarde.
     #[cfg(test)]
@@ -2048,10 +2818,13 @@ impl CompositionEditorState {
             self.reject_read_only_edit();
             return;
         }
-        let Some(active) = &mut self.active else {
+        let Some(active) = self.active.as_mut() else {
             return;
         };
+        let active_project_id = active.project_id.clone();
         let source_sync_notice = active.sync_text_audio_from_source_track().err();
+        active.updated_at_ms = now_ms();
+        let active_snapshot = active.clone();
         let share_notice = {
             let selection = self.timeline_tools.share_selection_mut();
             selection.invalidate_for_edit();
@@ -2063,11 +2836,49 @@ impl CompositionEditorState {
         if source_sync_notice.is_some() {
             self.notice = source_sync_notice;
         }
-        active.updated_at_ms = now_ms();
+        if let Some(slot) = self
+            .compositions
+            .iter_mut()
+            .find(|composition| composition.composition_id == active_snapshot.composition_id)
+        {
+            *slot = active_snapshot.clone();
+        } else {
+            self.compositions.push(active_snapshot.clone());
+        }
+        for composition in self
+            .compositions
+            .iter_mut()
+            .filter(|composition| composition.project_id == active_project_id)
+        {
+            for asset in &active_snapshot.assets {
+                if !composition
+                    .assets
+                    .iter()
+                    .any(|existing| existing.asset_id == asset.asset_id)
+                {
+                    composition.assets.push(asset.clone());
+                }
+            }
+        }
         self.dirty = true;
         self.error = None;
         self.edit_revision = self.edit_revision.wrapping_add(1);
         self.start_save();
+    }
+
+    pub fn can_add_text_clip(&self) -> bool {
+        let Some(composition) = self.active.as_ref() else {
+            return false;
+        };
+        !self.read_only()
+            && !self.media_import_pending()
+            && (composition.tracks.iter().any(|track| {
+                !track.locked
+                    && matches!(
+                        track_content_role(composition, &track.track_id),
+                        TrackContentRole::Text | TrackContentRole::Empty
+                    )
+            }) || self.can_add_track())
     }
 
     pub fn add_text_clip(&mut self) -> Option<String> {
@@ -2075,34 +2886,50 @@ impl CompositionEditorState {
             self.reject_read_only_edit();
             return None;
         }
-        let track_id = self.active_track_id()?;
-        if self
-            .active
-            .as_ref()
-            .is_some_and(|composition| composition.track_is_locked(&track_id))
-        {
-            self.error = Some("La piste sélectionnée est verrouillée.".into());
+        if self.media_import_pending() {
+            self.error = Some("Attends la fin de l’opération média en cours.".into());
+            return None;
+        }
+        let preferred_track_id = self.active_track_id();
+        self.add_text_clip_at(preferred_track_id.as_deref(), self.playhead_us)
+    }
+
+    pub fn add_text_clip_at(
+        &mut self,
+        preferred_track_id: Option<&str>,
+        requested_start_us: i64,
+    ) -> Option<String> {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return None;
+        }
+        if self.media_import_pending() {
+            self.error = Some("Attends la fin de l’opération média en cours.".into());
             return None;
         }
         let active = self.active.as_ref()?;
-        let remaining = active.duration_us().saturating_sub(self.playhead_us.max(0));
-        let duration_us = if remaining > 0 {
-            DEFAULT_TEXT_DURATION_US.min(remaining)
-        } else {
-            DEFAULT_TEXT_DURATION_US
-        };
-        let Some(start_us) =
-            nearest_track_insert_start(active, &track_id, self.playhead_us, duration_us, false)
-        else {
-            self.error =
-                Some("Aucun intervalle libre sur cette piste ne peut accueillir le texte.".into());
+        let requested_start_us = requested_start_us.max(0);
+        let duration_us = DEFAULT_TEXT_DURATION_US.min(
+            crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US
+                .saturating_sub(requested_start_us),
+        );
+        let mut candidate = active.clone();
+        let Some((track_id, start_us)) = resolve_or_create_capcut_track(
+            &mut candidate,
+            preferred_track_id,
+            TrackContentRole::Text,
+            requested_start_us,
+            duration_us,
+        ) else {
+            self.error = Some(
+                "Aucune piste texte disponible; le nombre maximal de pistes est atteint.".into(),
+            );
             return None;
         };
-        let mut candidate = active.clone();
         let clip_id = uuid::Uuid::new_v4().to_string();
         candidate.text_clips.push(TextClip {
             clip_id: clip_id.clone(),
-            track_id,
+            track_id: track_id.clone(),
             start_us,
             duration_us,
             text: "Votre texte".into(),
@@ -2120,12 +2947,84 @@ impl CompositionEditorState {
         }
         self.snapshot_undo();
         self.active = Some(candidate);
+        self.selected_track_id = Some(track_id);
         self.selected_clip_id = Some(clip_id.clone());
         self.mark_changed();
-        self.notice = (start_us != self.playhead_us.max(0)).then(|| {
-            "Le texte a été placé dans le créneau libre le plus proche sur cette piste.".into()
-        });
+        self.notice = (start_us != requested_start_us)
+            .then(|| "Le texte a été placé dans le créneau libre le plus proche.".into());
         Some(clip_id)
+    }
+
+    pub fn drop_default_text_on_track(
+        &mut self,
+        target_track_id: &str,
+        requested_start_us: i64,
+    ) -> Option<String> {
+        self.add_text_clip_at(Some(target_track_id), requested_start_us)
+    }
+
+    pub fn insert_asset_at_playhead(
+        &mut self,
+        asset_id: &str,
+        audio_kind: Option<AudioClipKind>,
+    ) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return false;
+        }
+        if self.media_import_pending() {
+            self.error = Some("Attends la fin de l’opération média en cours.".into());
+            return false;
+        }
+        let Some(active) = self.active.as_ref() else {
+            return false;
+        };
+        let Some(asset) = active.asset(asset_id).cloned() else {
+            self.error = Some("Cette source n’existe plus dans le chutier du projet.".into());
+            return false;
+        };
+        let intent = match asset.kind {
+            CompositionAssetKind::Image => ImportIntent::Image,
+            CompositionAssetKind::Video => ImportIntent::Video,
+            CompositionAssetKind::Audio => {
+                ImportIntent::Audio(audio_kind.unwrap_or(AudioClipKind::Music))
+            }
+        };
+        let preferred_track_id = self
+            .active_track_id()
+            .unwrap_or_else(|| DEFAULT_TRACK_ID.to_owned());
+        let insertion = build_imported_asset_composition(
+            active,
+            &asset,
+            intent,
+            &preferred_track_id,
+            self.playhead_us,
+        );
+        match insertion {
+            Ok((candidate, clip_id, start_us, shifted)) => {
+                let inserted_track_id = candidate
+                    .clip_timing_on_track(&clip_id)
+                    .map(|(_, _, track_id)| track_id.to_owned());
+                self.snapshot_undo();
+                self.active = Some(candidate);
+                self.selected_track_id = inserted_track_id;
+                self.selected_clip_id = Some(clip_id);
+                self.mark_changed();
+                self.notice = Some(if shifted {
+                    format!(
+                        "Le média a été placé dans un intervalle libre à {:.3} s.",
+                        start_us as f64 / 1_000_000.0
+                    )
+                } else {
+                    "Média ajouté au montage à la tête de lecture.".into()
+                });
+                true
+            }
+            Err(error) => {
+                self.error = Some(error);
+                false
+            }
+        }
     }
 
     pub fn can_split_selected(&self) -> bool {
@@ -2149,6 +3048,10 @@ impl CompositionEditorState {
                     .quiz_clips
                     .iter()
                     .any(|clip| clip.clip_id == *clip_id)
+                    && !composition
+                        .image_sequencers
+                        .iter()
+                        .any(|instance| instance.instance_id == *clip_id)
                     && composition.clip_timing_on_track(clip_id).is_some_and(
                         |(start, duration, track_id)| {
                             !composition.track_is_locked(track_id)
@@ -2473,6 +3376,11 @@ impl CompositionEditorState {
                     .unwrap_or_else(|| "Le montage est temporairement en lecture seule.".into()),
                 &prepared.copied_paths,
             ));
+        }
+        if self.loading || self.saving || self.media_import_pending() {
+            let error = "Attends la fin du chargement, de l’enregistrement ou de l’import avant d’appliquer le B-roll.";
+            self.error = Some(error.into());
+            return Err(reject(error.into(), &prepared.copied_paths));
         }
         if self.edit_revision != prepared.edit_revision {
             return Err(reject(
@@ -2967,6 +3875,12 @@ impl CompositionEditorState {
             .and_then(|composition| composition.tracks.first())
             .map(|track| track.track_id.clone());
         let main_track_magnet_enabled = self.timeline_tools.main_track_magnet_enabled();
+        let image_sequencers_present = self
+            .active
+            .as_ref()
+            .is_some_and(|composition| !composition.image_sequencers.is_empty());
+        let magnet_ripple_deferred =
+            !ripple && main_track_magnet_enabled && image_sequencers_present;
         let edits: Vec<TimelineEdit> = targets
             .into_iter()
             .map(|clip_id| {
@@ -2978,7 +3892,7 @@ impl CompositionEditorState {
                                 .is_some_and(|(_, _, clip_track_id)| clip_track_id == main_track_id)
                         })
                     });
-                if !ripple && selected_is_main_track {
+                if !ripple && selected_is_main_track && !image_sequencers_present {
                     if let Some(track_id) = main_track_id.clone() {
                         TimelineEdit::DeleteWithTrackRipple { clip_id, track_id }
                     } else {
@@ -2996,6 +3910,11 @@ impl CompositionEditorState {
             }
             self.selected_clip_ids.clear();
             self.selected_clip_id = None;
+            if magnet_ripple_deferred {
+                self.notice = Some(
+                    "La suppression a été appliquée sans ripple : le ripple multi-piste reste bloqué tant qu’un séquenceur d’images est présent.".into(),
+                );
+            }
         }
         success
     }
@@ -3006,6 +3925,207 @@ impl CompositionEditorState {
         if let Some(id) = clip_id {
             self.selected_clip_ids.insert(id);
         }
+    }
+
+    pub fn toggle_media_asset_selection(&mut self, asset_id: &str, additive: bool) {
+        if !additive {
+            self.selected_media_asset_ids.clear();
+        }
+        if additive && self.selected_media_asset_ids.contains(asset_id) {
+            self.selected_media_asset_ids.remove(asset_id);
+        } else {
+            self.selected_media_asset_ids.insert(asset_id.to_owned());
+        }
+    }
+
+    /// Replaces one sequencer slot with an image from the composition media panel.
+    pub fn assign_image_sequencer_slot_asset(
+        &mut self,
+        instance_id: &str,
+        slot_id: &str,
+        asset_id: &str,
+    ) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return false;
+        }
+        if self.media_import_pending() {
+            self.error = Some("Attends la fin de l’import avant de remplacer cette image.".into());
+            return false;
+        }
+        let Some(mut updated) = self.active.clone() else {
+            self.error = Some("Aucun montage actif ne peut recevoir cette image.".into());
+            return false;
+        };
+        let Some(instance) = updated
+            .image_sequencers
+            .iter()
+            .find(|instance| instance.instance_id == instance_id)
+        else {
+            self.error = Some("Le séquenceur ciblé n’existe plus.".into());
+            return false;
+        };
+        if updated.track_is_locked(&instance.track_id) {
+            self.error = Some("La piste du séquenceur est verrouillée.".into());
+            return false;
+        }
+        let track_id = instance.track_id.clone();
+        let Some(asset) = updated.asset(asset_id) else {
+            self.error = Some("L’image déposée n’appartient plus à ce montage.".into());
+            return false;
+        };
+        if asset.kind != CompositionAssetKind::Image {
+            self.error = Some("Un slot de séquenceur accepte uniquement une image.".into());
+            return false;
+        }
+        let asset_name = asset.name.clone();
+        let Some(slot_index) = instance
+            .slots
+            .iter()
+            .position(|slot| slot.slot_id == slot_id)
+        else {
+            self.error = Some("Le slot ciblé n’existe plus dans ce séquenceur.".into());
+            return false;
+        };
+        if instance.slots[slot_index].asset_id.as_deref() == Some(asset_id) {
+            return false;
+        }
+        if let Err(error) = updated.update_sequencer_slot(instance_id, slot_index, |slot| {
+            slot.asset_id = Some(asset_id.to_owned());
+            slot.custom_label = asset_name;
+        }) {
+            self.error = Some(error);
+            return false;
+        }
+
+        self.snapshot_undo();
+        self.active = Some(updated);
+        self.selected_track_id = Some(track_id);
+        self.select_clip(Some(instance_id.to_owned()));
+        self.mark_changed();
+        self.error = None;
+        self.notice = Some("L’image du slot a été remplacée depuis le panneau Médias.".into());
+        true
+    }
+
+    /// Creates one undoable image-sequencer container from the selected image assets.
+    /// An empty selection creates one unassigned slot that can be filled in the inspector.
+    pub fn create_image_sequencer(&mut self, asset_ids: &[String]) -> bool {
+        self.create_image_sequencer_with_config(
+            asset_ids,
+            crate::editing_studio::image_sequencer::SequencerLayout::default(),
+            crate::editing_studio::image_sequencer::DEFAULT_SEQUENCER_CADENCE_US,
+        )
+    }
+
+    /// Creates one image-sequencer container with its initial layout and cadence in one undo step.
+    pub fn create_image_sequencer_with_config(
+        &mut self,
+        asset_ids: &[String],
+        layout: crate::editing_studio::image_sequencer::SequencerLayout,
+        cadence_us: i64,
+    ) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return false;
+        }
+        if self.media_import_pending() {
+            self.error = Some("Attends la fin de l’import avant de créer un séquenceur.".into());
+            return false;
+        }
+        let Some(mut updated) = self.active.clone() else {
+            self.error = Some("Aucun montage actif ne peut recevoir ce séquenceur.".into());
+            return false;
+        };
+        let track_id = self
+            .active_track_id()
+            .unwrap_or_else(|| "track-v1".to_owned());
+        if updated.track_index(&track_id).is_none() {
+            self.error = Some("La piste cible du séquenceur n’existe plus.".into());
+            return false;
+        }
+        if updated.track_is_locked(&track_id) {
+            self.error = Some("La piste cible du séquenceur est verrouillée.".into());
+            return false;
+        }
+
+        let mut ordered_asset_ids = Vec::new();
+        let mut seen_asset_ids = HashSet::new();
+        for asset_id in asset_ids {
+            if !seen_asset_ids.insert(asset_id.as_str()) {
+                continue;
+            }
+            let Some(asset) = updated.asset(asset_id) else {
+                self.error = Some("Une image sélectionnée n’appartient plus à ce montage.".into());
+                return false;
+            };
+            if asset.kind != CompositionAssetKind::Image {
+                self.error = Some("Un séquenceur d’images accepte uniquement des images.".into());
+                return false;
+            }
+            ordered_asset_ids.push(asset_id.clone());
+        }
+
+        let instance_id = format!("sequencer-{}", uuid::Uuid::new_v4().simple());
+        let cadence_us = cadence_us.clamp(
+            crate::editing_studio::image_sequencer::MIN_SEQUENCER_CADENCE_US,
+            crate::editing_studio::image_sequencer::MAX_SEQUENCER_CADENCE_US,
+        );
+        let slot_count = ordered_asset_ids.len().max(1);
+        let duration_us = cadence_us.saturating_mul(slot_count as i64);
+        let start_us = self.playhead_us.clamp(
+            0,
+            crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US
+                .saturating_sub(duration_us),
+        );
+        let slots = ordered_asset_ids
+            .iter()
+            .enumerate()
+            .map(|(index, asset_id)| {
+                let mut slot = crate::editing_studio::image_sequencer::SequencerSlot::new(
+                    format!("{instance_id}-slot-{}", index + 1),
+                    index,
+                    Some(asset_id.clone()),
+                    cadence_us,
+                );
+                slot.custom_label = updated
+                    .asset(asset_id)
+                    .map_or_else(String::new, |asset| asset.name.clone());
+                slot
+            })
+            .chain((ordered_asset_ids.is_empty()).then(|| {
+                crate::editing_studio::image_sequencer::SequencerSlot::new(
+                    format!("{instance_id}-slot-1"),
+                    0,
+                    None,
+                    duration_us,
+                )
+            }))
+            .collect::<Vec<_>>();
+        let instance = crate::editing_studio::image_sequencer::ImageSequencerInstance::new(
+            &instance_id,
+            &track_id,
+            start_us,
+            duration_us,
+            slots,
+        );
+        let mut instance = instance;
+        instance.layout = layout;
+        instance.cadence_us = cadence_us;
+        if let Err(error) = updated.add_image_sequencer(instance) {
+            self.error = Some(error);
+            return false;
+        }
+
+        self.snapshot_undo();
+        self.active = Some(updated);
+        self.selected_media_asset_ids.clear();
+        self.selected_track_id = Some(track_id);
+        self.select_clip(Some(instance_id));
+        self.mark_changed();
+        self.error = None;
+        self.notice = Some("Séquenceur d’images créé sur la piste active.".into());
+        true
     }
 
     pub fn is_clip_selected(&self, clip_id: &str) -> bool {
@@ -3326,7 +4446,11 @@ impl CompositionEditorState {
             })
     }
 
-    pub fn add_track(&mut self) -> Option<String> {
+    pub fn insert_track_relative(
+        &mut self,
+        reference_track_id: &str,
+        above: bool,
+    ) -> Option<String> {
         if self.read_only() {
             self.reject_read_only_edit();
             return None;
@@ -3334,8 +4458,21 @@ impl CompositionEditorState {
         if !self.can_add_track() {
             return None;
         }
+        let mut candidate = self.active.clone()?;
+        let reference_index = candidate.track_index(reference_track_id)?;
+        let track_id = candidate.add_track()?;
+        let appended_index = candidate.track_index(&track_id)?;
+        let new_track = candidate.tracks.remove(appended_index);
+        let insertion_index = reference_index + usize::from(!above);
+        candidate
+            .tracks
+            .insert(insertion_index.min(candidate.tracks.len()), new_track);
+        if let Err(error) = candidate.validate() {
+            self.error = Some(error);
+            return None;
+        }
         self.snapshot_undo();
-        let track_id = self.active.as_mut()?.add_track()?;
+        self.active = Some(candidate);
         self.selected_track_id = Some(track_id.clone());
         self.mark_changed();
         Some(track_id)
@@ -3995,6 +5132,48 @@ impl CompositionEditorState {
                         clip.fade_out_us = clip.fade_out_us.min(clip.duration_us);
                     }
                 }
+                TimelineClipData::Sequencer(original) => {
+                    let (start_us, duration_us) = image_sequencer_drag_bounds(
+                        original.start_us,
+                        original.duration_us,
+                        drag.mode,
+                        delta_us,
+                        minimum_duration_us,
+                    );
+                    let mut candidate = active.clone();
+                    let edit = if matches!(drag.mode, TimelineDragMode::Move) {
+                        TimelineEdit::Move {
+                            clip_id: original.instance_id.clone(),
+                            start_us,
+                        }
+                    } else {
+                        TimelineEdit::SetBounds {
+                            clip_id: original.instance_id.clone(),
+                            start_us,
+                            source_in_us: 0,
+                            duration_us,
+                        }
+                    };
+                    let result = candidate.apply_timeline_edit(&edit).and_then(|_| {
+                        if matches!(drag.mode, TimelineDragMode::Move)
+                            && let Some(track_id) = target_track_id
+                            && track_id != original.track_id
+                        {
+                            candidate.apply_timeline_edit(&TimelineEdit::SetClipTrack {
+                                clip_id: original.instance_id.clone(),
+                                track_id: track_id.to_owned(),
+                            })?;
+                        }
+                        Ok(())
+                    });
+                    match result {
+                        Ok(()) => *active = candidate,
+                        Err(error) => {
+                            move_applied = false;
+                            self.error = Some(error);
+                        }
+                    }
+                }
             }
         }
         if matches!(drag.mode, TimelineDragMode::Move)
@@ -4025,6 +5204,12 @@ impl CompositionEditorState {
                 .audio_clips
                 .iter_mut()
                 .find(|clip| clip.clip_id == drag.clip_id)
+            {
+                clip.track_id = target_track_id.to_owned();
+            } else if let Some(clip) = active
+                .image_sequencers
+                .iter_mut()
+                .find(|clip| clip.instance_id == drag.clip_id)
             {
                 clip.track_id = target_track_id.to_owned();
             }
@@ -4634,12 +5819,6 @@ impl CompositionEditorState {
             self.error = Some("Attends la fin de l’enregistrement ou de l’import en cours.".into());
             return;
         }
-        if let (Some(composition), Some(track_id)) = (self.active.as_ref(), self.active_track_id())
-            && composition.track_is_locked(&track_id)
-        {
-            self.error = Some("La piste sélectionnée est verrouillée.".into());
-            return;
-        }
         if self.project_id.trim().is_empty() {
             self.error = Some("Sélectionne un projet avant d’importer un média.".into());
             return;
@@ -4786,6 +5965,8 @@ impl CompositionEditorState {
                         target_track_id,
                         false,
                         replacement_source,
+                        true,
+                        None,
                         ctx,
                     );
                 }
@@ -4813,6 +5994,8 @@ impl CompositionEditorState {
         target_track_id: Option<String>,
         delete_source_after_import: bool,
         replacement_source: Option<ReplacementSourceIdentity>,
+        insert_on_timeline: bool,
+        expected_source_sha256: Option<String>,
         ctx: &egui::Context,
     ) {
         let Some(composition) = self.active.as_ref() else {
@@ -4853,6 +6036,8 @@ impl CompositionEditorState {
                     project_id,
                     composition_id,
                     intent,
+                    insert_on_timeline,
+                    expected_source_sha256,
                     insert_start_us,
                     target_track_id,
                     source_cleanup_path,
@@ -4916,6 +6101,8 @@ impl CompositionEditorState {
                             Some(track_id),
                             true,
                             None,
+                            true,
+                            None,
                             ctx,
                         );
                     }
@@ -4942,6 +6129,8 @@ impl CompositionEditorState {
                     project_id,
                     composition_id,
                     intent,
+                    insert_on_timeline,
+                    expected_source_sha256,
                     insert_start_us,
                     target_track_id,
                     source_cleanup_path,
@@ -4961,6 +6150,19 @@ impl CompositionEditorState {
                         }
                         self.error = Some(
                             "Le rendu importé diffère de la génération vocale attendue ; insertion annulée."
+                                .into(),
+                        );
+                        ctx.request_repaint();
+                        return;
+                    }
+                }
+                if let (Some(expected), Ok(asset)) = (&expected_source_sha256, &result) {
+                    if !asset.sha256.eq_ignore_ascii_case(expected) {
+                        if let Ok(asset) = result {
+                            remove_imported_asset(asset);
+                        }
+                        self.error = Some(
+                            "L’artefact SVG a changé depuis son enregistrement; son import a été annulé."
                                 .into(),
                         );
                         ctx.request_repaint();
@@ -5009,6 +6211,54 @@ impl CompositionEditorState {
                 if let Some(clip_id) = replace_clip_id {
                     match result {
                         Ok(asset) => self.commit_single_clip_replacement(asset, &clip_id),
+                        Err(error) => self.error = Some(error),
+                    }
+                    ctx.request_repaint();
+                    return;
+                }
+                if !insert_on_timeline {
+                    match result {
+                        Ok(asset) => {
+                            let updated = self.active.as_ref().map(|active| {
+                                let mut candidate = active.clone();
+                                if candidate.asset(&asset.asset_id).is_some() {
+                                    return Err(
+                                        "Ce média existe déjà dans la bibliothèque du montage."
+                                            .to_owned(),
+                                    );
+                                }
+                                candidate.assets.push(asset.clone());
+                                candidate.validate().map(|()| candidate)
+                            });
+                            match updated {
+                                Some(Ok(candidate)) => {
+                                    self.snapshot_undo();
+                                    self.active = Some(candidate);
+                                    self.asset_path_statuses
+                                        .insert(asset.asset_id.clone(), (asset.path.clone(), None));
+                                    if let Some(fingerprint) = imported_asset_fingerprint {
+                                        self.asset_path_fingerprints
+                                            .insert(asset.asset_id.clone(), fingerprint);
+                                    }
+                                    self.mark_changed();
+                                    self.notice = Some(
+                                        "Le SVG Vectorize a été ajouté aux médias du montage; place-le ensuite sur la timeline.".into(),
+                                    );
+                                }
+                                Some(Err(error)) => {
+                                    self.error = Some(format!(
+                                        "Le média ne peut pas être ajouté à la bibliothèque : {error}"
+                                    ));
+                                    remove_imported_asset(asset);
+                                }
+                                None => {
+                                    self.error = Some(
+                                        "Le montage actif a disparu avant l’ajout du média.".into(),
+                                    );
+                                    remove_imported_asset(asset);
+                                }
+                            }
+                        }
                         Err(error) => self.error = Some(error),
                     }
                     ctx.request_repaint();
@@ -5077,17 +6327,10 @@ impl CompositionEditorState {
                         });
                         match insertion {
                             Some(Ok((candidate, selected_clip_id, inserted_start_us, shifted))) => {
-                                let inserted_track_id =
-                                    if matches!(intent, ImportIntent::OpenToonzAnimation) {
-                                        candidate
-                                            .video_clips
-                                            .iter()
-                                            .find(|clip| clip.clip_id == selected_clip_id)
-                                            .map(|clip| clip.track_id.clone())
-                                            .unwrap_or(track_id)
-                                    } else {
-                                        track_id
-                                    };
+                                let inserted_track_id = candidate
+                                    .clip_timing_on_track(&selected_clip_id)
+                                    .map(|(_, _, track_id)| track_id.to_owned())
+                                    .unwrap_or(track_id);
                                 self.snapshot_undo();
                                 self.active = Some(candidate);
                                 self.asset_path_statuses
@@ -5188,6 +6431,9 @@ impl CompositionEditorState {
         self.pending_voiceover_track_to_create = None;
         self.temporary_soloed_voiceover_clip_id = None;
         self.cancel_track_rename();
+        self.cancel_chronology_rename();
+        self.chronology_save_rx.clear();
+        self.chronology_delete_rx.clear();
         self.active = composition;
         self.selected_clip_id = None;
         self.selected_track_id = self
@@ -5291,6 +6537,14 @@ fn timeline_clip_data(composition: &Composition, clip_id: &str) -> Option<Timeli
                 .cloned()
                 .map(TimelineClipData::Audio)
         })
+        .or_else(|| {
+            composition
+                .image_sequencers
+                .iter()
+                .find(|instance| instance.instance_id == clip_id)
+                .cloned()
+                .map(TimelineClipData::Sequencer)
+        })
 }
 
 fn timeline_clip_track_id(clip: &TimelineClipData) -> &str {
@@ -5300,6 +6554,7 @@ fn timeline_clip_track_id(clip: &TimelineClipData) -> &str {
         TimelineClipData::Text(clip) => &clip.track_id,
         TimelineClipData::Quiz(clip) => &clip.track_id,
         TimelineClipData::Audio(clip) => &clip.track_id,
+        TimelineClipData::Sequencer(clip) => &clip.track_id,
     }
 }
 
@@ -5310,6 +6565,7 @@ fn timeline_clip_id(clip: &TimelineClipData) -> &str {
         TimelineClipData::Text(clip) => &clip.clip_id,
         TimelineClipData::Quiz(clip) => &clip.clip_id,
         TimelineClipData::Audio(clip) => &clip.clip_id,
+        TimelineClipData::Sequencer(clip) => &clip.instance_id,
     }
 }
 
@@ -5320,6 +6576,49 @@ fn timeline_clip_bounds(clip: &TimelineClipData) -> (i64, i64) {
         TimelineClipData::Text(clip) => (clip.start_us, clip.duration_us),
         TimelineClipData::Quiz(clip) => (clip.start_us, clip.duration_us),
         TimelineClipData::Audio(clip) => (clip.start_us, clip.duration_us),
+        TimelineClipData::Sequencer(clip) => (clip.start_us, clip.duration_us),
+    }
+}
+
+fn image_sequencer_drag_bounds(
+    original_start_us: i64,
+    original_duration_us: i64,
+    mode: TimelineDragMode,
+    delta_us: i64,
+    minimum_duration_us: i64,
+) -> (i64, i64) {
+    use crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US;
+
+    let minimum_duration_us = minimum_duration_us.max(1).min(original_duration_us.max(1));
+    match mode {
+        TimelineDragMode::Move => (
+            original_start_us.saturating_add(delta_us).clamp(
+                0,
+                MAX_COMPOSITION_DURATION_US.saturating_sub(original_duration_us),
+            ),
+            original_duration_us,
+        ),
+        TimelineDragMode::TrimStart => {
+            let actual_delta = delta_us.clamp(
+                -original_start_us,
+                original_duration_us.saturating_sub(minimum_duration_us),
+            );
+            (
+                original_start_us.saturating_add(actual_delta),
+                original_duration_us.saturating_sub(actual_delta),
+            )
+        }
+        TimelineDragMode::TrimEnd => {
+            let maximum_duration = MAX_COMPOSITION_DURATION_US.saturating_sub(original_start_us);
+            let duration_us = if maximum_duration >= minimum_duration_us {
+                original_duration_us
+                    .saturating_add(delta_us)
+                    .clamp(minimum_duration_us, maximum_duration)
+            } else {
+                original_duration_us
+            };
+            (original_start_us, duration_us)
+        }
     }
 }
 
@@ -5457,6 +6756,22 @@ fn timeline_drag_range_overlaps_sequence(
                 source_duration_us,
                 minimum_duration_us,
             );
+            if matches!(drag.mode, TimelineDragMode::Move)
+                && let Some(target_track_id) = target_track_id
+            {
+                clip.track_id = target_track_id.to_owned();
+            }
+        }
+        TimelineClipData::Sequencer(clip) => {
+            let (start_us, duration_us) = image_sequencer_drag_bounds(
+                clip.start_us,
+                clip.duration_us,
+                drag.mode,
+                delta_us,
+                minimum_duration_us,
+            );
+            clip.start_us = start_us;
+            clip.duration_us = duration_us;
             if matches!(drag.mode, TimelineDragMode::Move)
                 && let Some(target_track_id) = target_track_id
             {
@@ -6120,35 +7435,204 @@ fn nearest_track_insert_start(
     track_id: &str,
     requested_us: i64,
     duration_us: i64,
-    avoid_video_overlaps: bool,
+    _avoid_video_overlaps: bool,
 ) -> Option<i64> {
     if composition.track_index(track_id).is_none() {
         return None;
     }
+    nearest_unblocked_start(
+        &track_all_clip_blockers(composition, track_id),
+        requested_us,
+        duration_us,
+    )
+}
 
-    let mut blockers = composition
-        .sequences
+pub fn track_content_role(composition: &Composition, track_id: &str) -> TrackContentRole {
+    let has_visual = composition
+        .video_clips
         .iter()
-        .flat_map(|sequence| sequence.clip_ids.iter())
-        .filter_map(|clip_id| composition.clip_timing_on_track(clip_id))
-        .filter(|(_, _, member_track_id)| *member_track_id == track_id)
-        .map(|(start_us, duration_us, _)| (start_us, start_us.saturating_add(duration_us)))
-        .collect::<Vec<_>>();
-    if avoid_video_overlaps {
-        blockers.extend(
-            composition
-                .video_clips
-                .iter()
-                .filter(|clip| clip.track_id == track_id)
-                .map(|clip| {
-                    (
-                        clip.start_us,
-                        clip.start_us.saturating_add(clip.duration_us),
-                    )
-                }),
-        );
+        .any(|clip| clip.track_id == track_id)
+        || composition
+            .image_clips
+            .iter()
+            .any(|clip| clip.track_id == track_id)
+        || composition
+            .quiz_clips
+            .iter()
+            .any(|clip| clip.track_id == track_id)
+        || composition
+            .image_sequencers
+            .iter()
+            .any(|instance| instance.track_id == track_id);
+    let has_text = composition
+        .text_clips
+        .iter()
+        .any(|clip| clip.track_id == track_id);
+    let has_audio = composition
+        .audio_clips
+        .iter()
+        .any(|clip| clip.track_id == track_id);
+    match (has_visual, has_text, has_audio) {
+        (false, false, false) => TrackContentRole::Empty,
+        (true, false, false) => TrackContentRole::Visual,
+        (false, true, false) => TrackContentRole::Text,
+        (false, false, true) => TrackContentRole::Audio,
+        _ => TrackContentRole::Mixed,
     }
-    nearest_unblocked_start(&blockers, requested_us, duration_us)
+}
+
+fn track_all_clip_blockers(composition: &Composition, track_id: &str) -> Vec<(i64, i64)> {
+    let mut blockers = Vec::new();
+    for clip in &composition.video_clips {
+        if clip.track_id == track_id {
+            blockers.push((
+                clip.start_us,
+                clip.start_us.saturating_add(clip.duration_us),
+            ));
+        }
+    }
+    for clip in &composition.image_clips {
+        if clip.track_id == track_id {
+            blockers.push((
+                clip.start_us,
+                clip.start_us.saturating_add(clip.duration_us),
+            ));
+        }
+    }
+    for clip in &composition.text_clips {
+        if clip.track_id == track_id {
+            blockers.push((
+                clip.start_us,
+                clip.start_us.saturating_add(clip.duration_us),
+            ));
+        }
+    }
+    for clip in &composition.audio_clips {
+        if clip.track_id == track_id {
+            let start_us = composition.effective_audio_clip_start_us(&clip.clip_id, clip.start_us);
+            blockers.push((start_us, start_us.saturating_add(clip.duration_us)));
+        }
+    }
+    for clip in &composition.quiz_clips {
+        if clip.track_id == track_id {
+            blockers.push((
+                clip.start_us,
+                clip.start_us.saturating_add(clip.duration_us),
+            ));
+        }
+    }
+    for instance in &composition.image_sequencers {
+        if instance.track_id == track_id {
+            blockers.push((
+                instance.start_us,
+                instance.start_us.saturating_add(instance.duration_us),
+            ));
+        }
+    }
+    for sequence in &composition.sequences {
+        for clip_id in &sequence.clip_ids {
+            if let Some((start_us, duration_us, member_track_id)) =
+                composition.clip_timing_on_track(clip_id)
+                && member_track_id == track_id
+                && !blockers.iter().any(|(start, end)| {
+                    *start == start_us && *end == start_us.saturating_add(duration_us)
+                })
+            {
+                blockers.push((start_us, start_us.saturating_add(duration_us)));
+            }
+        }
+    }
+    blockers
+}
+
+fn track_range_is_free(
+    composition: &Composition,
+    track_id: &str,
+    start_us: i64,
+    duration_us: i64,
+) -> bool {
+    let end_us = start_us.saturating_add(duration_us);
+    !track_all_clip_blockers(composition, track_id)
+        .into_iter()
+        .any(|(blocker_start, blocker_end)| start_us < blocker_end && end_us > blocker_start)
+}
+
+fn track_accepts_role(actual: TrackContentRole, wanted: TrackContentRole) -> bool {
+    matches!(actual, TrackContentRole::Empty) || actual == wanted
+}
+
+fn track_is_compatible(
+    composition: &Composition,
+    track_id: &str,
+    wanted_role: TrackContentRole,
+) -> bool {
+    !composition.track_is_locked(track_id)
+        && track_accepts_role(track_content_role(composition, track_id), wanted_role)
+}
+
+fn resolve_or_create_capcut_track(
+    composition: &mut Composition,
+    preferred_track_id: Option<&str>,
+    wanted_role: TrackContentRole,
+    requested_us: i64,
+    duration_us: i64,
+) -> Option<(String, i64)> {
+    use crate::editing_studio::composition::{MAX_COMPOSITION_DURATION_US, MAX_COMPOSITION_TRACKS};
+    if duration_us <= 0 || duration_us > MAX_COMPOSITION_DURATION_US {
+        return None;
+    }
+    let requested_us = requested_us.clamp(0, MAX_COMPOSITION_DURATION_US - duration_us);
+    let tracks = composition
+        .tracks
+        .iter()
+        .map(|track| track.track_id.clone())
+        .collect::<Vec<_>>();
+    let mut ordered = Vec::with_capacity(tracks.len());
+    if let Some(preferred) = preferred_track_id
+        && tracks.iter().any(|track_id| track_id == preferred)
+    {
+        ordered.push(preferred.to_owned());
+    }
+    ordered.extend(
+        tracks
+            .into_iter()
+            .filter(|track_id| Some(track_id.as_str()) != preferred_track_id),
+    );
+
+    if let Some(track_id) = ordered.iter().find(|track_id| {
+        track_is_compatible(composition, track_id, wanted_role)
+            && track_range_is_free(composition, track_id, requested_us, duration_us)
+    }) {
+        return Some((track_id.clone(), requested_us));
+    }
+
+    if wanted_role == TrackContentRole::Visual
+        && let Some(preferred) = preferred_track_id
+            .filter(|track_id| track_is_compatible(composition, track_id, wanted_role))
+        && let Some(start_us) =
+            nearest_track_insert_start(composition, preferred, requested_us, duration_us, true)
+    {
+        return Some((preferred.to_owned(), start_us));
+    }
+
+    if composition.tracks.len() < MAX_COMPOSITION_TRACKS {
+        let track_id = composition.add_track()?;
+        if wanted_role != TrackContentRole::Audio {
+            let index = composition.track_index(&track_id)?;
+            let new_track = composition.tracks.remove(index);
+            composition.tracks.insert(0, new_track);
+        }
+        return Some((track_id, requested_us));
+    }
+
+    ordered
+        .into_iter()
+        .filter(|track_id| track_is_compatible(composition, track_id, wanted_role))
+        .filter_map(|track_id| {
+            nearest_track_insert_start(composition, &track_id, requested_us, duration_us, true)
+                .map(|start_us| (track_id.to_owned(), start_us))
+        })
+        .min_by_key(|(_, start_us)| (start_us.abs_diff(requested_us), *start_us))
 }
 
 struct MediaMetadataWorkerPermit;
@@ -6392,15 +7876,6 @@ fn build_imported_asset_composition(
     requested_start_us: i64,
 ) -> Result<(Composition, String, i64, bool), String> {
     let is_opentoonz = matches!(intent, ImportIntent::OpenToonzAnimation);
-    if !is_opentoonz {
-        if composition.track_index(track_id).is_none() {
-            return Err("La piste ciblée n’existe plus; le média n’a pas été ajouté.".into());
-        }
-        if composition.track_is_locked(track_id) {
-            return Err("La piste ciblée est verrouillée.".into());
-        }
-    }
-
     use crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US;
     let duration_us = match intent {
         ImportIntent::Image => {
@@ -6426,7 +7901,13 @@ fn build_imported_asset_composition(
     let bounded_request =
         requested_start_us.clamp(0, MAX_COMPOSITION_DURATION_US.saturating_sub(1));
     let mut candidate = composition.clone();
-    let insertion_track_id = if is_opentoonz {
+    let normalized_request = if intent.is_video() {
+        let (fps_num, fps_den) = asset_drop_frame_rate(composition, asset);
+        snap_to_frame(bounded_request, fps_num, fps_den)
+    } else {
+        bounded_request
+    };
+    let (insertion_track_id, resolved_start_us) = if is_opentoonz {
         let Some(track_id) = candidate.add_track() else {
             return Err(
                 "Le montage a atteint sa limite de pistes; l’animation n’a pas été ajoutée.".into(),
@@ -6439,21 +7920,35 @@ fn build_imported_asset_composition(
         {
             track.name = "Personnage".into();
         }
-        track_id
+        let index = candidate
+            .track_index(&track_id)
+            .ok_or_else(|| "La piste d’animation n’a pas pu être créée.".to_owned())?;
+        let character_track = candidate.tracks.remove(index);
+        candidate.tracks.insert(0, character_track);
+        (track_id, normalized_request)
     } else {
-        track_id.to_owned()
-    };
-    let normalized_request = if intent.is_video() {
-        let (fps_num, fps_den) = asset_drop_frame_rate(composition, asset);
-        snap_to_frame(bounded_request, fps_num, fps_den)
-    } else {
-        bounded_request
+        let role = match intent {
+            ImportIntent::Image | ImportIntent::Video => TrackContentRole::Visual,
+            ImportIntent::Audio(_) => TrackContentRole::Audio,
+            ImportIntent::OpenToonzAnimation => unreachable!(),
+        };
+        resolve_or_create_capcut_track(
+            &mut candidate,
+            Some(track_id),
+            role,
+            normalized_request,
+            duration_us,
+        )
+        .ok_or_else(|| {
+            "Aucune piste compatible disponible; le nombre maximal de pistes est atteint."
+                .to_owned()
+        })?
     };
     let start_us = if matches!(intent, ImportIntent::Audio(AudioClipKind::Voiceover)) {
         nearest_voiceover_candidate_start(
             &candidate,
             &insertion_track_id,
-            normalized_request,
+            resolved_start_us,
             duration_us,
             None,
         )
@@ -6461,9 +7956,9 @@ fn build_imported_asset_composition(
         nearest_track_insert_start(
             &candidate,
             &insertion_track_id,
-            normalized_request,
+            resolved_start_us,
             duration_us,
-            intent.is_video(),
+            true,
         )
     };
     let Some(start_us) = start_us else {
@@ -6473,7 +7968,13 @@ fn build_imported_asset_composition(
     };
 
     let clip_id = uuid::Uuid::new_v4().to_string();
-    candidate.assets.push(asset.clone());
+    if !candidate
+        .assets
+        .iter()
+        .any(|existing| existing.asset_id == asset.asset_id)
+    {
+        candidate.assets.push(asset.clone());
+    }
     match intent {
         ImportIntent::Image => {
             if candidate.should_adopt_first_visual_media_canvas() {
@@ -6755,6 +8256,21 @@ fn read_image_preview(path: &std::path::Path) -> Result<egui::ColorImage, String
     if !path.is_file() || !path.starts_with(&studio_root) {
         return Err("Le média image se trouve hors du dossier Desktop du Studio.".into());
     }
+    let is_svg = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"));
+    if is_svg {
+        const MAX_SVG_PREVIEW_BYTES: u64 = 20 * 1024 * 1024;
+        let metadata = std::fs::metadata(&path)
+            .map_err(|error| format!("Impossible de lire la taille du SVG : {error}"))?;
+        if metadata.len() > MAX_SVG_PREVIEW_BYTES {
+            return Err("Le SVG dépasse la limite d’aperçu de 20 Mio.".into());
+        }
+        let bytes = std::fs::read(&path)
+            .map_err(|error| format!("La vignette SVG est illisible : {error}"))?;
+        return crate::artifact_access::decode_svg_bytes(&bytes);
+    }
     let image = image::open(&path)
         .map_err(|error| format!("La vignette image est illisible : {error}"))?
         .thumbnail(320, 180)
@@ -6773,6 +8289,16 @@ fn now_ms() -> i64 {
         .min(i64::MAX as u128) as i64
 }
 
+fn composition_payload_matches(left: &Composition, right: &Composition) -> bool {
+    let mut left = left.clone();
+    let mut right = right.clone();
+    left.revision = 0;
+    right.revision = 0;
+    left.updated_at_ms = 0;
+    right.updated_at_ms = 0;
+    left == right
+}
+
 fn asset_drop_frame_rate(composition: &Composition, asset: &CompositionAsset) -> (u32, u32) {
     if asset.kind == CompositionAssetKind::Video
         && composition.video_clips.is_empty()
@@ -6785,8 +8311,150 @@ fn asset_drop_frame_rate(composition: &Composition, asset: &CompositionAsset) ->
 }
 
 #[cfg(test)]
+#[path = "composition_editor/capcut_chronologies.rs"]
+mod capcut_chronology_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_image_asset(asset_id: &str) -> CompositionAsset {
+        CompositionAsset {
+            asset_id: asset_id.into(),
+            kind: CompositionAssetKind::Image,
+            name: format!("{asset_id}.png"),
+            path: format!("C:/fixture/{asset_id}.png"),
+            sha256: "a".repeat(64),
+            duration_us: 1_000_000,
+            width: 1280,
+            height: 720,
+            fps_num: 0,
+            fps_den: 1,
+            waveform_path: None,
+        }
+    }
+
+    #[test]
+    fn selected_images_create_one_undoable_sequencer_in_selection_order() {
+        let mut composition = Composition::blank("project", "Images sélectionnées");
+        composition.assets = vec![test_image_asset("image-a"), test_image_asset("image-b")];
+        let before = composition.clone();
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+        editor.playhead_us = 2_000_000;
+        let selected = vec!["image-b".to_owned(), "image-a".to_owned()];
+
+        assert!(editor.create_image_sequencer(&selected));
+        let sequence = &editor.active.as_ref().unwrap().image_sequencers[0];
+        assert_eq!(sequence.start_us, 2_000_000);
+        assert_eq!(
+            sequence
+                .slots
+                .iter()
+                .map(|slot| slot.asset_id.as_deref())
+                .collect::<Vec<_>>(),
+            [Some("image-b"), Some("image-a")]
+        );
+        assert!(editor.can_undo());
+
+        editor.undo();
+        let restored = editor.active.as_ref().unwrap();
+        assert!(restored.image_sequencers.is_empty());
+        assert_eq!(restored.assets, before.assets);
+    }
+
+    #[test]
+    fn dropping_an_image_replaces_one_sequencer_slot_and_is_undoable() {
+        let mut composition = Composition::blank("project", "Remplacement de slot");
+        composition.assets.push(test_image_asset("image-a"));
+        composition
+            .image_sequencers
+            .push(ImageSequencerInstance::new(
+                "sequence-a",
+                "track-1",
+                0,
+                1_000_000,
+                vec![crate::editing_studio::image_sequencer::SequencerSlot::new(
+                    "slot-a", 0, None, 1_000_000,
+                )],
+            ));
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+
+        assert!(editor.assign_image_sequencer_slot_asset("sequence-a", "slot-a", "image-a"));
+        let assigned = &editor.active.as_ref().unwrap().image_sequencers[0].slots[0];
+        assert_eq!(assigned.asset_id.as_deref(), Some("image-a"));
+        assert_eq!(assigned.custom_label, "image-a.png");
+        assert!(editor.can_undo());
+
+        editor.undo();
+        assert_eq!(
+            editor.active.as_ref().unwrap().image_sequencers[0].slots[0].asset_id,
+            None
+        );
+    }
+
+    #[test]
+    fn sequencer_timeline_drag_moves_trims_both_edges_and_undoes_atomically() {
+        let mut composition = Composition::blank("project", "Timeline séquenceur");
+        let second_track_id = composition.add_track().unwrap();
+        let slots = (0..2)
+            .map(|index| {
+                crate::editing_studio::image_sequencer::SequencerSlot::new(
+                    format!("slot-{index}"),
+                    index,
+                    None,
+                    500_000,
+                )
+            })
+            .collect();
+        composition
+            .add_image_sequencer(ImageSequencerInstance::new(
+                "sequence-a",
+                "track-1",
+                2_000_000,
+                1_000_000,
+                slots,
+            ))
+            .unwrap();
+        let original = composition.clone();
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+
+        editor.begin_timeline_drag("sequence-a", TimelineDragMode::Move);
+        editor.update_timeline_drag(1_500_000, Some(&second_track_id));
+        editor.finish_timeline_drag();
+        let moved = &editor.active.as_ref().unwrap().image_sequencers[0];
+        assert_eq!(moved.start_us, 3_500_000);
+        assert_eq!(moved.track_id, second_track_id);
+
+        editor.undo();
+        let restored = editor.active.as_ref().unwrap();
+        assert_eq!(restored.image_sequencers, original.image_sequencers);
+
+        editor.begin_timeline_drag("sequence-a", TimelineDragMode::TrimStart);
+        editor.update_timeline_drag(200_000, None);
+        editor.finish_timeline_drag();
+        let left_trimmed = &editor.active.as_ref().unwrap().image_sequencers[0];
+        assert_eq!(left_trimmed.start_us, 2_200_000);
+        assert_eq!(left_trimmed.duration_us, 800_000);
+        assert_eq!(left_trimmed.slots[0].duration_us, 300_000);
+        assert_eq!(left_trimmed.slots[1].duration_us, 500_000);
+
+        editor.begin_timeline_drag("sequence-a", TimelineDragMode::TrimEnd);
+        editor.update_timeline_drag(300_000, None);
+        editor.finish_timeline_drag();
+        let right_trimmed = &editor.active.as_ref().unwrap().image_sequencers[0];
+        assert_eq!(right_trimmed.duration_us, 1_100_000);
+        assert_eq!(
+            right_trimmed
+                .slots
+                .iter()
+                .map(|slot| slot.duration_us)
+                .sum::<i64>(),
+            1_100_000
+        );
+    }
 
     #[test]
     fn broll_assembly_commits_once_and_undo_restores_the_original_composition() {
@@ -6866,6 +8534,42 @@ mod tests {
         assert!(restored.video_clips.is_empty());
         assert!(restored.assets.is_empty());
         assert_eq!(restored.tracks, composition.tracks);
+        assert!(!editor.can_undo());
+    }
+
+    #[test]
+    fn broll_assembly_is_rejected_while_a_media_import_is_pending() {
+        let composition = Composition::blank("broll-pending-project", "B-roll import en cours");
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition.clone());
+        let (_sender, receiver) = mpsc::channel();
+        editor.import_rx = Some(receiver);
+        let prepared = PreparedBrollAssembly {
+            project_id: composition.project_id.clone(),
+            composition_id: composition.composition_id.clone(),
+            edit_revision: editor.edit_revision(),
+            assets: Vec::new(),
+            plan: crate::editing_studio::BrollPlan {
+                project_id: composition.project_id.clone(),
+                composition_id: composition.composition_id.clone(),
+                target_track_id: "track-1".into(),
+                start_us: 0,
+                requested_end_us: 1_000_000,
+                coverage_end_us: 1_000_000,
+                requested_duration_us: 1_000_000,
+                coverage_us: 1_000_000,
+                clips: Vec::new(),
+                warnings: Vec::new(),
+            },
+            copied_paths: Vec::new(),
+        };
+
+        let error = editor
+            .apply_broll_assembly(prepared, VideoScalingMode::CenterCrop)
+            .unwrap_err();
+
+        assert!(error.contains("import"), "{error}");
+        assert_eq!(editor.active.as_ref(), Some(&composition));
         assert!(!editor.can_undo());
     }
 
@@ -7764,6 +9468,13 @@ mod tests {
         editor.project_id = "project".into();
         editor.set_active_after_load(Some(original.clone()));
         editor.selected_clip_id = Some("text".into());
+        let selected_track = original.tracks.first().unwrap().track_id.clone();
+        editor.selected_track_id = Some(selected_track.clone());
+        editor.work_area = Some(WorkAreaRange {
+            in_us: Some(1_000_000),
+            out_us: Some(4_000_000),
+            track_ids: Some(vec![selected_track.clone()]),
+        });
         editor.playhead_us = 2_000_000;
         let mut updated = original;
         updated.revision = 2;
@@ -7774,11 +9485,172 @@ mod tests {
             result: Ok(vec![updated]),
         })
         .unwrap();
-        editor.sync_rx = Some((editor.edit_revision, rx));
+        editor.sync_rx = Some(("project".into(), editor.edit_revision, rx));
         editor.poll_external_compositions(&egui::Context::default());
         assert_eq!(editor.active.as_ref().unwrap().revision, 2);
         assert_eq!(editor.playhead_us, 2_000_000);
         assert_eq!(editor.selected_clip_id.as_deref(), Some("text"));
+        assert_eq!(
+            editor.selected_track_id.as_deref(),
+            Some(selected_track.as_str())
+        );
+        assert_eq!(
+            editor.work_area,
+            Some(WorkAreaRange {
+                in_us: Some(1_000_000),
+                out_us: Some(4_000_000),
+                track_ids: Some(vec![selected_track]),
+            })
+        );
+    }
+
+    #[test]
+    fn timeline_external_refresh_reports_failure_without_replacing_composition() {
+        let mut editor = CompositionEditorState::default();
+        let original = Composition::blank("project", "Current");
+        editor.project_id = "project".into();
+        editor.set_active_after_load(Some(original.clone()));
+        let (tx, rx) = mpsc::channel();
+        tx.send(CompositionLoadMessage {
+            project_id: "project".into(),
+            result: Err("sqlite unavailable".into()),
+        })
+        .unwrap();
+        editor.sync_rx = Some(("project".into(), editor.edit_revision, rx));
+
+        editor.poll_external_compositions(&egui::Context::default());
+
+        assert_eq!(editor.active.as_ref().unwrap().name, "Current");
+        assert!(
+            editor
+                .notice
+                .as_deref()
+                .unwrap()
+                .contains("sqlite unavailable")
+        );
+        assert!(
+            editor
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("sqlite unavailable")
+        );
+        assert!(editor.sync_rx.is_none());
+    }
+
+    #[test]
+    fn timeline_external_refresh_preserves_existing_error_when_reporting_failure() {
+        let mut editor = CompositionEditorState::default();
+        editor.project_id = "project".into();
+        editor.error = Some("Une erreur prioritaire existe déjà.".into());
+        let (tx, rx) = mpsc::channel();
+        tx.send(CompositionLoadMessage {
+            project_id: "project".into(),
+            result: Err("sqlite unavailable".into()),
+        })
+        .unwrap();
+        editor.sync_rx = Some(("project".into(), editor.edit_revision, rx));
+
+        editor.poll_external_compositions(&egui::Context::default());
+
+        assert_eq!(
+            editor.error.as_deref(),
+            Some("Une erreur prioritaire existe déjà.")
+        );
+        assert!(
+            editor
+                .notice
+                .as_deref()
+                .unwrap()
+                .contains("sqlite unavailable")
+        );
+    }
+
+    #[test]
+    fn timeline_external_refresh_reports_disconnected_worker() {
+        let mut editor = CompositionEditorState::default();
+        editor.project_id = "project".into();
+        let (_tx, rx) = mpsc::channel::<CompositionLoadMessage>();
+        editor.sync_rx = Some(("project".into(), editor.edit_revision, rx));
+        drop(_tx);
+
+        editor.poll_external_compositions(&egui::Context::default());
+
+        assert!(
+            editor
+                .notice
+                .as_deref()
+                .unwrap()
+                .contains("worker s’est interrompu")
+        );
+        assert!(editor.sync_rx.is_none());
+    }
+
+    #[test]
+    fn timeline_external_refresh_ignores_disconnected_stale_worker() {
+        let mut editor = CompositionEditorState::default();
+        editor.project_id = "current-project".into();
+        editor.notice = Some("Notice du projet actif".into());
+        let (tx, rx) = mpsc::channel::<CompositionLoadMessage>();
+        editor.sync_rx = Some(("previous-project".into(), editor.edit_revision, rx));
+        drop(tx);
+
+        editor.poll_external_compositions(&egui::Context::default());
+
+        assert_eq!(editor.notice.as_deref(), Some("Notice du projet actif"));
+        assert!(editor.error.is_none());
+        assert!(editor.sync_rx.is_none());
+    }
+
+    #[test]
+    fn timeline_external_refresh_clears_its_error_after_success() {
+        let mut editor = CompositionEditorState::default();
+        let composition = Composition::blank("project", "Current");
+        editor.project_id = "project".into();
+        editor.set_active_after_load(Some(composition.clone()));
+        let sync_error = format!("{EXTERNAL_SYNC_ERROR_PREFIX} sqlite unavailable");
+        editor.error = Some(sync_error.clone());
+        editor.notice = Some(sync_error);
+        let (tx, rx) = mpsc::channel();
+        tx.send(CompositionLoadMessage {
+            project_id: "project".into(),
+            result: Ok(vec![composition]),
+        })
+        .unwrap();
+        editor.sync_rx = Some(("project".into(), editor.edit_revision, rx));
+
+        editor.poll_external_compositions(&egui::Context::default());
+
+        assert!(editor.error.is_none());
+        assert!(editor.notice.is_none());
+    }
+
+    #[test]
+    fn timeline_external_refresh_clears_active_composition_removed_remotely() {
+        let mut editor = CompositionEditorState::default();
+        let composition = Composition::blank("project", "Removed remotely");
+        editor.project_id = "project".into();
+        editor.compositions = vec![composition.clone()];
+        editor.set_active_after_load(Some(composition));
+        let (tx, rx) = mpsc::channel();
+        tx.send(CompositionLoadMessage {
+            project_id: "project".into(),
+            result: Ok(Vec::new()),
+        })
+        .unwrap();
+        editor.sync_rx = Some(("project".into(), editor.edit_revision, rx));
+
+        editor.poll_external_compositions(&egui::Context::default());
+
+        assert!(editor.active.is_none());
+        assert!(editor.compositions.is_empty());
+        assert!(
+            editor
+                .notice
+                .as_deref()
+                .unwrap()
+                .contains("supprimé depuis une autre session")
+        );
     }
 
     #[test]
@@ -7797,7 +9669,7 @@ mod tests {
             result: Ok(vec![remote]),
         })
         .unwrap();
-        editor.sync_rx = Some((editor.edit_revision, rx));
+        editor.sync_rx = Some(("project".into(), editor.edit_revision, rx));
         editor.poll_external_compositions(&egui::Context::default());
         assert_eq!(editor.active.as_ref().unwrap().name, "Local edit");
         assert!(editor.dirty);
@@ -7988,6 +9860,8 @@ mod tests {
                     project_id: "gemini-project".into(),
                     composition_id,
                     intent: ImportIntent::Audio(AudioClipKind::Voiceover),
+                    insert_on_timeline: true,
+                    expected_source_sha256: None,
                     insert_start_us: Some(0),
                     target_track_id: None,
                     source_cleanup_path: None,
@@ -8774,6 +10648,7 @@ mod tests {
     fn narrative_sequence_blocks_only_its_own_clip_ranges_and_track() {
         let mut composition = Composition::blank("project", "Timeline");
         let other_track_id = composition.add_track().unwrap();
+        let empty_track_id = composition.add_track().unwrap();
         composition.text_clips.push(TextClip {
             clip_id: "sequence-title".into(),
             track_id: "track-1".into(),
@@ -8815,7 +10690,7 @@ mod tests {
             "a new clip is moved to the nearest free interval around a sequence member"
         );
         assert_eq!(
-            nearest_track_insert_start(&composition, &other_track_id, 0, 5_000_000, false),
+            nearest_track_insert_start(&composition, &empty_track_id, 0, 5_000_000, false),
             Some(0),
             "a sequence on one track does not reserve the same time on a different track"
         );
@@ -8933,17 +10808,29 @@ mod tests {
 
         let mut locked = composition.clone();
         locked.tracks[0].locked = true;
+        let (locked_import, locked_clip_id, locked_start_us, _) = build_imported_asset_composition(
+            &locked,
+            &free_asset,
+            ImportIntent::Video,
+            "track-1",
+            0,
+        )
+        .unwrap();
+        let locked_destination = locked_import
+            .clip_timing_on_track(&locked_clip_id)
+            .map(|(_, _, track_id)| track_id.to_owned())
+            .unwrap();
+        assert_ne!(locked_destination, "track-1");
+        assert_eq!(locked_start_us, 0);
         assert!(
-            build_imported_asset_composition(
-                &locked,
-                &free_asset,
-                ImportIntent::Video,
-                "track-1",
-                0,
-            )
-            .unwrap_err()
-            .contains("verrouillée")
+            !locked_import
+                .tracks
+                .iter()
+                .find(|track| track.track_id == locked_destination)
+                .unwrap()
+                .locked
         );
+        locked_import.validate().unwrap();
 
         let mut shelf_composition = composition;
         shelf_composition.assets.push(free_asset);
@@ -8974,7 +10861,8 @@ mod tests {
             .iter()
             .find(|clip| clip.clip_id == text_clip_id)
             .unwrap();
-        assert_eq!(text_clip.start_us, 7_000_000);
+        assert_ne!(text_clip.track_id, "track-1");
+        assert_eq!(text_clip.start_us, 10_000_000);
         editor.active.as_ref().unwrap().validate().unwrap();
     }
 

@@ -52,7 +52,7 @@ pub(crate) use flow_browser::embed::protocol::{
     Event as CefSurfaceEvent, SurfacePolicy as CefSurfacePolicy,
 };
 #[cfg(windows)]
-pub(crate) use flow_browser::{CefBridgeEvent, CefLocalSurface};
+pub(crate) use flow_browser::CefLocalSurface;
 
 const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
 const MAX_DOWNLOAD_BYTES: u64 = 1024 * 1024 * 1024;
@@ -76,7 +76,6 @@ const NAVIGATOR_MUTED: egui::Color32 = egui::Color32::from_rgb(112, 101, 114);
 pub(crate) enum BrowserSurface {
     #[default]
     Navigator,
-    Tools,
     HyperframesStudio,
 }
 
@@ -91,13 +90,6 @@ pub(crate) fn browser_workspace_surface_picker(
             "Navigateur",
             "Web et sessions",
             "Profils, onglets, favoris et navigation web.",
-        ),
-        (
-            BrowserSurface::Tools,
-            crate::shell_icons::Icon::Tools,
-            "Outils web",
-            "Production web",
-            "Supervision locale et interface /tools.",
         ),
         (
             BrowserSurface::HyperframesStudio,
@@ -213,7 +205,6 @@ pub(crate) fn browser_workspace_surface_picker(
         let font_id = egui::FontId::proportional(11.8);
         let labels: &[&str] = match active_surface {
             BrowserSurface::Navigator => &["Navigateur", "Nav."],
-            BrowserSurface::Tools => &["Outils web", "Outils", "Web"],
             BrowserSurface::HyperframesStudio => {
                 &["HyperFrames Studio", "HyperFrames", "HF Studio", "HF"]
             }
@@ -5956,36 +5947,26 @@ mod tests {
     #[test]
     fn integrated_surface_feedback_keeps_source_and_resolution_semantics() {
         let mut sites = Workspace::default();
-        let message = "Téléchargement refusé depuis Outils web.".to_owned();
+        let message = "Erreur de rendu vidéo.".to_owned();
 
         sites.push_integrated_browser_error_event(
-            IntegratedBrowserErrorSource::Tools,
+            IntegratedBrowserErrorSource::HyperframesStudio,
             message.clone(),
         );
         assert!(!sites.push_integrated_browser_error_event(
-            IntegratedBrowserErrorSource::Tools,
+            IntegratedBrowserErrorSource::HyperframesStudio,
             message.clone(),
         ));
-        sites.replace_integrated_browser_error_state(
-            IntegratedBrowserErrorSource::HyperframesStudio,
-            [message.clone()],
-        );
         assert_eq!(
             sites
                 .browser_error_messages()
                 .iter()
                 .filter(|candidate| candidate.message == message)
                 .count(),
-            2,
-            "identical text from separate surfaces must preserve both sources"
+            1
         );
 
         let visible = sites.visible_browser_error_messages().0;
-        assert!(
-            visible
-                .iter()
-                .any(|entry| entry.display_text().starts_with("Outils web"))
-        );
         assert!(
             visible
                 .iter()
@@ -5997,24 +5978,7 @@ mod tests {
                 .visible_browser_error_messages()
                 .0
                 .iter()
-                .any(|entry| {
-                    matches!(
-                        entry.source,
-                        BrowserErrorSource::Tools | BrowserErrorSource::HyperframesStudio
-                    )
-                })
-        );
-
-        sites.push_integrated_browser_error_event(
-            IntegratedBrowserErrorSource::Tools,
-            message.clone(),
-        );
-        assert!(
-            sites
-                .visible_browser_error_messages()
-                .0
-                .iter()
-                .any(|entry| entry.source == BrowserErrorSource::Tools)
+                .any(|entry| entry.source == BrowserErrorSource::HyperframesStudio)
         );
 
         sites.replace_integrated_browser_error_state(
@@ -6036,10 +6000,10 @@ mod tests {
 
     #[test]
     fn browser_retry_is_offered_only_for_visible_retryable_flow_errors() {
-        let tools_error = BrowserErrorMessage {
-            source: BrowserErrorSource::Tools,
-            key: "tools-event".to_owned(),
-            message: "Session /tools interrompue.".to_owned(),
+        let navigator_error = BrowserErrorMessage {
+            source: BrowserErrorSource::Navigator,
+            key: "nav-event".to_owned(),
+            message: "Navigation interrompue.".to_owned(),
             persistence: BrowserErrorPersistence::Event,
         };
         let flow_error = BrowserErrorMessage {
@@ -6052,7 +6016,7 @@ mod tests {
         assert!(!should_show_browser_retry(
             true,
             std::slice::from_ref(&flow_error.message),
-            std::slice::from_ref(&tools_error),
+            std::slice::from_ref(&navigator_error),
         ));
         assert!(should_show_browser_retry(
             true,

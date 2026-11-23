@@ -17,7 +17,6 @@ const loadVideoCapture = () => import("./video-capture");
 const loadVoicePolishPanel = () => import("./voice-polish-panel");
 const loadAudioPipelineWorkspace = () => import("./audio-pipeline-workspace");
 const loadCapCutControlRoom = () => import("./capcut-control-room");
-const loadCapCutReuseStudio = () => import("./capcut-reuse-studio");
 const loadCapCutSpeechStudio = () => import("./capcut-speech-studio");
 const loadCapCutFrameAnimationStudio = () => import("./capcut-frame-animation-studio");
 const loadHyperFramesWorkspace = () => import("./hyperframes-workspace");
@@ -38,7 +37,6 @@ export const VideoCapture = dynamic(loadVideoCapture, { ssr: false, loading: Stu
 export const VoicePolishPanel = dynamic(loadVoicePolishPanel, { ssr: false, loading: StudioModuleLoading });
 export const AudioPipelineWorkspace = dynamic(loadAudioPipelineWorkspace, { ssr: false, loading: StudioModuleLoading });
 export const CapCutControlRoom = dynamic(loadCapCutControlRoom, { ssr: false, loading: StudioModuleLoading });
-export const CapCutReuseStudio = dynamic(loadCapCutReuseStudio, { ssr: false, loading: StudioModuleLoading });
 export const CapCutSpeechStudio = dynamic(loadCapCutSpeechStudio, { ssr: false, loading: StudioModuleLoading });
 export const CapCutFrameAnimationStudio = dynamic(loadCapCutFrameAnimationStudio, { ssr: false, loading: StudioModuleLoading });
 export const HyperFramesWorkspace = dynamic(loadHyperFramesWorkspace, { ssr: false, loading: StudioModuleLoading });

@@ -232,13 +232,15 @@ pub const MODULES: &[ToolModule] = &[
         "Adaptateurs locaux CapCut",
         "Adaptateur natif partiel : audit exact, inspecteur des raccords, remarques SQLite liées au couple projet/brouillon et aperçus JPEG avant/après FFmpeg inscrits comme artefacts; templates personnalisés éditables, importables/exportables et précontrôlés avant l’approbation d’application; audit/plan/aperçu CLI fermé; écritures allowlistées avec verrou partagé, sauvegarde, rapport détaillé et vérification des miroirs. Import de l’historique métier web, essai sur copie CapCut et validation GUI/installation restent à faire"
     ),
+    // Preserve the public CLI module id after its standalone web surface was
+    // folded into the Studio's Texte workflow.
     module!(
         "reuse",
         "Convertir les légendes CapCut",
         "CapCut",
         "Convertir les légendes Pro en textes standards sur une nouvelle piste idempotente.",
-        "/tools?tool=reuse",
-        "app/components/capcut-reuse-studio.tsx",
+        "native://editing-studio/text",
+        "native/track-content-desktop/src/app/editing_studio_capcut_ui.rs",
         true,
         [
             "Brouillon CapCut lié/sélectionné",
@@ -265,7 +267,7 @@ pub const MODULES: &[ToolModule] = &[
             "Rapport reconsultable et vérification relançable"
         ],
         "tools/capcut-caption-conversion-service.mjs",
-        "adaptateur natif partiel : précontrôle en lecture seule et conversion avec sauvegarde vérifiée, confirmation Desktop, liaison projectId/draftId exacte, rapport affiché dans le module et enregistré avec opération/artefact SQLite; services et installateur r22 testés sur fixtures; essai sur copie réelle et validation visuelle GUI restent à faire"
+        "Alias CLI historique conservé; la conversion des légendes est intégrée au Studio Texte avec précontrôle en lecture seule, sauvegarde vérifiée, confirmation Desktop, liaison projectId/draftId exacte et résultat inscrit dans Opérations et résultats"
     ),
     module!(
         "motion",
@@ -434,7 +436,7 @@ pub const MODULES: &[ToolModule] = &[
             "Artefact sauvegardé"
         ],
         "Python, outils SVG, FFmpeg et adaptateur CapCut",
-        "Adaptateur natif partiel : inspection/aperçu des photos CapCut liées, profil et prompt réglables, préflight lié à la révision exacte sans installation automatique, rendu SVG/MP4 approuvé avec progression/empreintes et 9 poses dans SQLite, export append-only approuvé vers une nouvelle piste; rendu réel, retour sur copie et paquet runtime restent à valider"
+        "Intégration native directe dans le Studio : action contextuelle depuis chaque image bitmap du bac Médias, source vérifiée contre le brouillon CapCut lié, précontrôle lié à la révision exacte sans installation automatique, rendu SVG/MP4 soumis à confirmation Desktop avec progression et empreintes, puis SVG optimisé proposé dans les médias du montage; export append-only approuvé vers une nouvelle piste CapCut"
     ),
     module!(
         "scripts",
@@ -926,6 +928,21 @@ mod tests {
             find_module("comparison").is_none(),
             "l’écran Assembler Vidéo A + Vidéo B (comparison) doit rester absent du catalogue natif"
         );
+        let reuse = find_module("reuse").expect("l’identifiant CLI historique doit rester résolu");
+        assert_eq!(reuse.source_route, "native://editing-studio/text");
+        assert_eq!(
+            reuse.source_component,
+            "native/track-content-desktop/src/app/editing_studio_capcut_ui.rs"
+        );
+        assert_eq!(execution_status("reuse"), "native_adapter_partial");
+        assert_eq!(
+            available_script_ids("reuse"),
+            &[
+                "capcut.caption-conversion-preflight",
+                "capcut.caption-conversion-apply"
+            ]
+        );
+        assert!(reuse.native_status.contains("Alias CLI historique conservé"));
 
         let ids: HashSet<_> = MODULES.iter().map(|module| module.id).collect();
         assert_eq!(
@@ -950,6 +967,8 @@ mod tests {
                 assert!(module.native_status.contains("opération distincte"));
             } else if module.id == "captures" {
                 assert!(module.native_status.contains("Portage natif partiel"));
+            } else if module.id == "reuse" {
+                assert!(module.native_status.contains("Alias CLI historique conservé"));
             } else if module.id == "dynamic-text" {
                 assert!(
                     module
@@ -959,6 +978,9 @@ mod tests {
                 );
             } else if module.id == "motion" {
                 assert!(module.native_status.contains("Portage natif partiel"));
+            } else if module.id == "vectorize" {
+                assert!(module.native_status.contains("action contextuelle"));
+                assert!(module.native_status.contains("SVG optimisé proposé"));
             } else {
                 assert!(
                     module.native_status.to_lowercase().contains("adaptateur"),
@@ -1176,6 +1198,9 @@ mod tests {
             ]
         );
         assert_eq!(execution_status("vectorize"), "native_adapter_partial");
+        let vectorize_status = find_module("vectorize").unwrap().native_status;
+        assert!(vectorize_status.contains("action contextuelle"));
+        assert!(vectorize_status.contains("SVG optimisé proposé"));
     }
 
     #[test]

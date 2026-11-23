@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:/Users/kevin/AppData/Local/Temp/tc-capture-studiopro/track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1280,
+    "height": 820
+  },
+  "projectState": "active",
+  "projectTitle": "Diagnostic natif — fixture synthétique",
+  "scriptSourceScenario": null,
+  "scriptSourceWidthOverridePoints": null,
+  "selectedClipKind": null,
+  "selectedClipKindOverride": null,
+  "scriptSourceSelectedClipId": null,
+  "studioQuizFixture": false,
+  "executableSha256": "42677d97dd015a422f7787766c13825ad2841c0849e4aafd10fbc0519de7cc9f",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-COSdoU",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic two-step creation modal opened on the title step; no dossier manager launched and no project created",
+  "studioFixture": "project-creation-details",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "projects",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-pro-hub-creation-sourcing-2026-11-23\\post-build\\creation-modal-details-1280x820\\projects.png",
+      "sha256": "d450a99d89001c0a774dcbf8945a9921b22494d6927bdb6186ad7a90f4901357",
+      "width": 1280,
+      "height": 820
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

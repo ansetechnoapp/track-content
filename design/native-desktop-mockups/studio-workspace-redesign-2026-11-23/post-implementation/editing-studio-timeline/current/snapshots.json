@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\AppData\\Local\\Temp\\tc-capture-studiopro\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1280,
+    "height": 820
+  },
+  "projectState": "active",
+  "projectTitle": "Diagnostic natif — fixture synthétique",
+  "scriptSourceScenario": null,
+  "scriptSourceWidthOverridePoints": null,
+  "selectedClipKind": null,
+  "selectedClipKindOverride": null,
+  "scriptSourceSelectedClipId": null,
+  "studioQuizFixture": false,
+  "executableSha256": "fd5129d90cc694879f0118675a420559f81022060328c8e36cb4b8ddfb3325ad",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-2Qpq6A",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-persisted-composition-and-generated-voiceover",
+  "studioFixture": "composition",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "editing-studio-timeline",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-workspace-redesign-2026-11-23\\post-implementation\\editing-studio-timeline\\current\\editing-studio-timeline.png",
+      "sha256": "17cdefd7cbee21cbb7945df93fb59fef7e47b3661351c6c6f896a277cb99ebed",
+      "width": 1280,
+      "height": 820
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

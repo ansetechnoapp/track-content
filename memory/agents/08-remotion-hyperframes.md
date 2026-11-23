@@ -1,5 +1,9 @@
 # Moteur de rendu vidéo officiel et historique de migration
 
+### Cible Canvas courante et usage web — 22 novembre 2026
+
+Le moteur Canvas/WebCodecs utilise exclusivement la surface CEF native `CanvasRenderer` en mode windowless `cef_osr`; aucun rendu ne dépend de la page `/tools` intégrée. Outils web reste une application web autonome : démarrer manuellement `pnpm dev` et l’utiliser dans le navigateur. Les anciens passages qui décrivent un rendu Canvas dans Outils web ou un mode `tools_iframe` sont historiques; la compatibilité iframe est retirée.
+
 Consignes permanentes extraites de la racine et classées par thème. Voir [l’index des consignes](./INDEX.md) pour les frontières de responsabilité.
 
 ## Architecture cible du système créatif : HyperFrames + PixiJS 8 + WebGL 2 + WebCodecs

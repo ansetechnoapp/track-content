@@ -7,10 +7,62 @@ use std::path::PathBuf;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
-    mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
+    mpsc::{self, Receiver, TryRecvError},
 };
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const PROFILE_LOCK_WAIT: Duration = Duration::from_secs(5);
+const PROFILE_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(100);
+
+fn acquire_profile_lock(
+    lock: &std::fs::File,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    acquire_profile_lock_with_timeout(lock, cancel, PROFILE_LOCK_WAIT)
+}
+
+fn acquire_profile_lock_with_timeout(
+    lock: &std::fs::File,
+    cancel: &AtomicBool,
+    timeout: Duration,
+) -> Result<(), String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            return Err("Démarrage CEF local annulé.".to_owned());
+        }
+        if Instant::now() >= deadline {
+            return Err(profile_lock_timeout_message(timeout));
+        }
+        match lock.try_lock() {
+            Ok(()) if Instant::now() < deadline => return Ok(()),
+            Ok(()) => {
+                let _ = lock.unlock();
+                return Err(profile_lock_timeout_message(timeout));
+            }
+            Err(TryLockError::WouldBlock) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(profile_lock_timeout_message(timeout));
+                }
+                thread::sleep(PROFILE_LOCK_RETRY_INTERVAL.min(remaining));
+            }
+            Err(TryLockError::Error(error)) => return Err(error.to_string()),
+        }
+    }
+}
+
+fn profile_lock_timeout_message(timeout: Duration) -> String {
+    let duration = if timeout.as_secs() > 0 {
+        format!("{} s", timeout.as_secs())
+    } else {
+        format!("{} ms", timeout.as_millis())
+    };
+    format!(
+        "Le profil CEF reste verrouillé après {duration}. Ferme l’autre fenêtre Track Content ou attends sa fermeture, puis réessaie."
+    )
+}
 
 pub(crate) struct CefLocalSurface {
     profile: Option<PathBuf>,
@@ -21,7 +73,6 @@ pub(crate) struct CefLocalSurface {
     start_cancel: Option<Arc<AtomicBool>>,
     exit_receiver: Option<Receiver<String>>,
     events: VecDeque<embed::protocol::Event>,
-    bridge: Option<CdpBridge>,
     error: Option<String>,
     restart_blocked: bool,
     closing: bool,
@@ -48,7 +99,6 @@ impl Default for CefLocalSurface {
             start_cancel: None,
             exit_receiver: None,
             events: VecDeque::new(),
-            bridge: None,
             error: None,
             restart_blocked: false,
             closing: false,
@@ -188,13 +238,7 @@ impl CefLocalSurface {
                         .truncate(false)
                         .open(worker_profile.join("surface.lock"))
                         .map_err(|error| error.to_string())?;
-                    match lock.try_lock() {
-                        Ok(()) => {}
-                        Err(TryLockError::WouldBlock) => {
-                            return Err("Le profil CEF local est encore utilisé par sa fermeture précédente.".into());
-                        }
-                        Err(TryLockError::Error(error)) => return Err(error.to_string()),
-                    }
+                    acquire_profile_lock(&lock, &worker_cancel)?;
                     if worker_cancel.load(Ordering::Acquire) {
                         drop(lock);
                         return Err("Démarrage CEF local annulé.".to_owned());
@@ -395,49 +439,6 @@ impl CefLocalSurface {
             .flatten()
     }
 
-    pub fn ensure_ipc_bridge(&mut self, origin: &str, script: &str) -> Result<(), String> {
-        if self.closing {
-            return Ok(());
-        }
-        let (Some(profile), Some(target_id)) =
-            (self.profile.clone(), self.target_id().map(str::to_owned))
-        else {
-            return Ok(());
-        };
-        if self.bridge.as_ref().is_some_and(|bridge| {
-            bridge.target_id == target_id && bridge.origin == origin && bridge.script == script
-        }) {
-            return Ok(());
-        }
-        if let Some(bridge) = self.bridge.take() {
-            bridge.stop();
-        }
-        self.bridge = Some(CdpBridge::start(
-            profile,
-            target_id,
-            origin.to_owned(),
-            script.to_owned(),
-        )?);
-        Ok(())
-    }
-
-    pub fn take_bridge_events(&mut self) -> Vec<CefBridgeEvent> {
-        let events = self
-            .bridge
-            .as_mut()
-            .map(CdpBridge::take_events)
-            .unwrap_or_default();
-        if events
-            .iter()
-            .any(|event| matches!(event, CefBridgeEvent::Failed(_)))
-        {
-            if let Some(bridge) = self.bridge.take() {
-                bridge.stop();
-            }
-        }
-        events
-    }
-
     pub fn can_go_back(&self) -> bool {
         self.component
             .as_ref()
@@ -496,22 +497,6 @@ impl CefLocalSurface {
         })
     }
 
-    pub fn execute_javascript(&mut self, script: &str) -> Result<(), String> {
-        let Some(component) = self.component.as_ref() else {
-            return Err("La page CEF locale n’est pas encore prête.".into());
-        };
-        let Some(page_id) = component.active_page_id() else {
-            return Err("La page CEF locale n’est pas encore prête.".into());
-        };
-        if script.is_empty() || script.len() > embed::protocol::MAX_MESSAGE / 2 {
-            return Err("Le script CEF local est trop volumineux.".into());
-        }
-        component.send(embed::protocol::Command::ExecuteJavaScript {
-            page_id,
-            script: script.to_owned(),
-        })
-    }
-
     pub fn set_offscreen_renderer_authorization(
         &self,
         request_id: &str,
@@ -546,9 +531,6 @@ impl CefLocalSurface {
             return;
         }
         self.closing = true;
-        if let Some(bridge) = self.bridge.take() {
-            bridge.stop();
-        }
         if let Some(cancel) = &self.start_cancel {
             cancel.store(true, Ordering::Release);
         }
@@ -573,9 +555,6 @@ impl CefLocalSurface {
     }
 
     fn finish_close(&mut self) {
-        if let Some(bridge) = self.bridge.take() {
-            bridge.stop();
-        }
         self.component = None;
         self.start_receiver = None;
         self.start_cancel = None;
@@ -593,264 +572,49 @@ impl Drop for CefLocalSurface {
     }
 }
 
-#[derive(Clone, Debug)]
-pub(crate) enum CefBridgeEvent {
-    Connected,
-    Message { url: String, body: String },
-    Failed(String),
-}
-
-struct CdpBridge {
-    target_id: String,
-    origin: String,
-    script: String,
-    cancel: Arc<AtomicBool>,
-    receiver: Receiver<CefBridgeEvent>,
-}
-
-impl CdpBridge {
-    fn start(
-        profile: PathBuf,
-        target_id: String,
-        origin: String,
-        script: String,
-    ) -> Result<Self, String> {
-        let (sender, receiver) = mpsc::sync_channel(64);
-        let cancel = Arc::new(AtomicBool::new(false));
-        let worker_cancel = Arc::clone(&cancel);
-        let worker_profile = profile;
-        let worker_target = target_id.clone();
-        let worker_origin = origin.clone();
-        let worker_script = script.clone();
-        thread::Builder::new()
-            .name("cef-tools-ipc".to_owned())
-            .spawn(move || {
-                if let Err(error) = run_cdp_bridge(
-                    &worker_profile,
-                    &worker_target,
-                    &worker_origin,
-                    &worker_script,
-                    &worker_cancel,
-                    &sender,
-                ) {
-                    if !worker_cancel.load(Ordering::Acquire) {
-                        let _ = sender.try_send(CefBridgeEvent::Failed(error));
-                    }
-                }
-            })
-            .map_err(|error| format!("Impossible de démarrer le pont CDP Tools : {error}"))?;
-        Ok(Self {
-            target_id,
-            origin,
-            script,
-            cancel,
-            receiver,
-        })
-    }
-
-    fn take_events(&mut self) -> Vec<CefBridgeEvent> {
-        self.receiver.try_iter().take(64).collect()
-    }
-
-    fn stop(self) {
-        self.cancel.store(true, Ordering::Release);
-    }
-}
-
-fn run_cdp_bridge(
-    profile: &std::path::Path,
-    target_id: &str,
-    expected_origin: &str,
-    script: &str,
-    cancel: &AtomicBool,
-    sender: &SyncSender<CefBridgeEvent>,
-) -> Result<(), String> {
-    let started = std::time::Instant::now();
-    let mut client = loop {
-        if cancel.load(Ordering::Acquire) {
-            return Ok(());
-        }
-        let connected = super::cdp::endpoint(profile)
-            .and_then(|endpoint| super::cdp::Client::connect(&endpoint));
-        match connected {
-            Ok(client) => break client,
-            Err(_) if started.elapsed() < Duration::from_secs(90) => {
-                thread::sleep(Duration::from_millis(150));
-            }
-            Err(error) => return Err(error),
-        }
-    };
-
-    let attached = loop {
-        if cancel.load(Ordering::Acquire) {
-            return Ok(());
-        }
-        match client.call(
-            "Target.getTargetInfo",
-            serde_json::json!({"targetId": target_id}),
-        ) {
-            Ok(info) => {
-                let url = info["targetInfo"]["url"]
-                    .as_str()
-                    .ok_or("La cible CEF Tools n’expose pas son origine.")?;
-                let parsed = url::Url::parse(url)
-                    .map_err(|_| "La cible CEF Tools expose une URL invalide.")?;
-                if parsed.origin().ascii_serialization() != expected_origin
-                    || !matches!(parsed.path(), "/tools" | "/tools/")
-                {
-                    return Err("Le pont CDP Tools a refusé une origine inattendue.".into());
-                }
-                let attached = client.call(
-                    "Target.attachToTarget",
-                    serde_json::json!({"targetId": target_id, "flatten": true}),
-                )?;
-                break attached["sessionId"]
-                    .as_str()
-                    .filter(|session| !session.is_empty() && session.len() <= 128)
-                    .ok_or("La session CDP Tools est invalide.")?
-                    .to_owned();
-            }
-            Err(_) if started.elapsed() < Duration::from_secs(90) => {
-                thread::sleep(Duration::from_millis(150));
-            }
-            Err(error) => return Err(error),
-        }
-    };
-
-    client.call_in_session("Runtime.enable", serde_json::json!({}), Some(&attached))?;
-    client.call_in_session(
-        "Runtime.addBinding",
-        serde_json::json!({"name": "trackContentPostMessage"}),
-        Some(&attached),
-    )?;
-    client.call_in_session("Page.enable", serde_json::json!({}), Some(&attached))?;
-    let frame_tree =
-        client.call_in_session("Page.getFrameTree", serde_json::json!({}), Some(&attached))?;
-    let mut frame_urls = frame_urls_from_tree(&frame_tree);
-    client.call_in_session(
-        "Page.addScriptToEvaluateOnNewDocument",
-        serde_json::json!({"source": script}),
-        Some(&attached),
-    )?;
-    client.call_in_session(
-        "Runtime.evaluate",
-        serde_json::json!({"expression": script, "returnByValue": false}),
-        Some(&attached),
-    )?;
-    let _ = sender.try_send(CefBridgeEvent::Connected);
-
-    let mut execution_frames = std::collections::HashMap::<i64, String>::new();
-    while !cancel.load(Ordering::Acquire) {
-        let Some(event) = client.next_event()? else {
-            continue;
-        };
-        if event["sessionId"].as_str() != Some(&attached) {
-            continue;
-        }
-        match event["method"].as_str() {
-            Some("Page.frameNavigated") => {
-                if let (Some(id), Some(url)) = (
-                    event["params"]["frame"]["id"].as_str(),
-                    event["params"]["frame"]["url"].as_str(),
-                ) {
-                    frame_urls.insert(id.to_owned(), url.to_owned());
-                }
-            }
-            Some("Page.frameDetached") => {
-                if let Some(id) = event["params"]["frameId"].as_str() {
-                    frame_urls.remove(id);
-                    execution_frames.retain(|_, frame_id| frame_id != id);
-                }
-            }
-            Some("Runtime.executionContextCreated") => {
-                let context = &event["params"]["context"];
-                if let (Some(id), Some(frame_id)) = (
-                    context["id"].as_i64(),
-                    context["auxData"]["frameId"].as_str(),
-                ) {
-                    execution_frames.insert(id, frame_id.to_owned());
-                }
-            }
-            Some("Runtime.executionContextDestroyed") => {
-                if let Some(id) = event["params"]["executionContextId"].as_i64() {
-                    execution_frames.remove(&id);
-                }
-            }
-            Some("Runtime.executionContextsCleared") => execution_frames.clear(),
-            Some("Runtime.bindingCalled")
-                if event["params"]["name"].as_str() == Some("trackContentPostMessage") =>
-            {
-                let Some(context_id) = event["params"]["executionContextId"].as_i64() else {
-                    continue;
-                };
-                let Some(frame_id) = execution_frames.get(&context_id) else {
-                    continue;
-                };
-                let Some(url) = frame_urls.get(frame_id) else {
-                    continue;
-                };
-                let Ok(parsed_url) = url::Url::parse(url) else {
-                    continue;
-                };
-                if parsed_url.origin().ascii_serialization() != expected_origin
-                    || !matches!(parsed_url.path(), "/tools" | "/tools/")
-                {
-                    continue;
-                }
-                let Some(body) = event["params"]["payload"]
-                    .as_str()
-                    .filter(|body| body.len() <= 4096)
-                else {
-                    continue;
-                };
-                match sender.try_send(CefBridgeEvent::Message {
-                    url: url.clone(),
-                    body: body.to_owned(),
-                }) {
-                    Ok(()) | Err(TrySendError::Full(_)) => {}
-                    Err(TrySendError::Disconnected(_)) => return Ok(()),
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-fn frame_urls_from_tree(tree: &serde_json::Value) -> std::collections::HashMap<String, String> {
-    fn collect(
-        node: &serde_json::Value,
-        frame_urls: &mut std::collections::HashMap<String, String>,
-    ) {
-        if let (Some(id), Some(url)) = (
-            node.pointer("/frame/id")
-                .and_then(serde_json::Value::as_str),
-            node.pointer("/frame/url")
-                .and_then(serde_json::Value::as_str),
-        ) {
-            frame_urls.insert(id.to_owned(), url.to_owned());
-        }
-        if let Some(children) = node
-            .get("childFrames")
-            .and_then(serde_json::Value::as_array)
-        {
-            for child in children {
-                collect(child, frame_urls);
-            }
-        }
-    }
-
-    let mut frame_urls = std::collections::HashMap::new();
-    if let Some(frame_tree) = tree.get("frameTree") {
-        collect(frame_tree, &mut frame_urls);
-    }
-    frame_urls
-}
-
 #[cfg(test)]
 mod lifecycle_tests {
-    use super::CefLocalSurface;
+    use super::{CefLocalSurface, acquire_profile_lock_with_timeout};
+    use std::fs::OpenOptions;
     use std::sync::mpsc;
+    use std::sync::atomic::AtomicBool;
+    use std::thread;
+    use std::time::Duration;
+
+    #[test]
+    fn profile_lock_timeout_does_not_acquire_after_its_deadline() {
+        let path = std::env::temp_dir().join(format!(
+            "track-content-cef-profile-lock-{}.tmp",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let owner = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        owner.lock().unwrap();
+        let contender = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+
+        let release = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(60));
+            drop(owner);
+        });
+        let result = acquire_profile_lock_with_timeout(
+            &contender,
+            &AtomicBool::new(false),
+            Duration::from_millis(25),
+        );
+        release.join().unwrap();
+        drop(contender);
+        std::fs::remove_file(path).unwrap();
+
+        assert!(result.unwrap_err().contains("reste verrouillé"));
+    }
 
     #[test]
     fn closing_an_unused_surface_does_not_wait_for_a_nonexistent_process() {
@@ -908,45 +672,5 @@ mod lifecycle_tests {
         assert!(!surface.closing);
         assert!(surface.exit_receiver.is_none());
         assert!(surface.failure().is_none());
-    }
-}
-
-#[cfg(test)]
-mod cdp_frame_tree_tests {
-    use super::frame_urls_from_tree;
-    use serde_json::json;
-
-    #[test]
-    fn frame_tree_seeds_main_and_nested_child_urls() {
-        let tree = json!({
-            "frameTree": {
-                "frame": {"id": "main", "url": "http://127.0.0.1:3100/tools"},
-                "childFrames": [{
-                    "frame": {"id": "child", "url": "http://127.0.0.1:3100/tools/embed"},
-                    "childFrames": [{
-                        "frame": {"id": "nested", "url": "http://127.0.0.1:3100/tools/nested"}
-                    }]
-                }]
-            }
-        });
-
-        let frame_urls = frame_urls_from_tree(&tree);
-        assert_eq!(
-            frame_urls.get("main").map(String::as_str),
-            Some("http://127.0.0.1:3100/tools")
-        );
-        assert_eq!(
-            frame_urls.get("child").map(String::as_str),
-            Some("http://127.0.0.1:3100/tools/embed")
-        );
-        assert_eq!(
-            frame_urls.get("nested").map(String::as_str),
-            Some("http://127.0.0.1:3100/tools/nested")
-        );
-    }
-
-    #[test]
-    fn frame_tree_without_frame_tree_returns_an_empty_map() {
-        assert!(frame_urls_from_tree(&json!({})).is_empty());
     }
 }

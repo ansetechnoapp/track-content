@@ -130,7 +130,9 @@ const executable = values.get("--executable");
 const outputDir = values.get("--output-dir");
 const cwd = values.get("--working-dir");
 const studioFixture = values.get("--studio-fixture") || "empty";
-if (!["empty", "review", "composition", "creative", "missing-media", "broll-assembly", "motion-templates", "script-visuals", "script-source", "audio-sources", "audio-mix", "audio-empty", "audio-candidate"].includes(studioFixture)) throw new Error("Fixtures Studio prises en charge : empty, review, composition, creative, missing-media, broll-assembly, motion-templates, script-visuals, script-source, audio-sources, audio-mix, audio-empty ou audio-candidate.");
+if (!["empty", "review", "composition", "creative", "missing-media", "broll-assembly", "broll-empty", "motion-templates", "script-visuals", "script-source", "audio-sources", "audio-mix", "audio-empty", "audio-candidate", "chronologies", "projects-hub", "project-creation-format", "project-creation-details", "media-sourcing"].includes(studioFixture)) throw new Error("Fixtures Studio prises en charge : empty, review, composition, creative, missing-media, broll-assembly, broll-empty, motion-templates, script-visuals, script-source, audio-sources, audio-mix, audio-empty, audio-candidate, chronologies, projects-hub, project-creation-format, project-creation-details ou media-sourcing.");
+if (["projects-hub", "project-creation-format", "project-creation-details"].includes(studioFixture) && values.get("--surface") !== "projects") throw new Error("Les fixtures du Hub Projets exigent --surface projects.");
+if (studioFixture === "media-sourcing" && values.get("--surface") !== "editing-studio-timeline") throw new Error("La fixture media-sourcing exige --surface editing-studio-timeline (le panneau Médias y est déjà ouvert).");
 const voiceGeneratorProvider = process.env.TRACK_GUI_VOICE_GENERATOR_PROVIDER;
 if (voiceGeneratorProvider && !["edge_tts", "gemini"].includes(voiceGeneratorProvider)) throw new Error("Moteurs de voix diagnostiques pris en charge : edge_tts ou gemini.");
 const scriptSourceScenario = process.env.TRACK_GUI_SCRIPT_SOURCE_SCENARIO;
@@ -139,7 +141,7 @@ const scriptSourceWidth = process.env.TRACK_GUI_SCRIPT_SOURCE_WIDTH;
 if (scriptSourceWidth && (!Number.isFinite(Number(scriptSourceWidth)) || Number(scriptSourceWidth) < 180 || Number(scriptSourceWidth) > 520)) throw new Error("La largeur de stress Script source doit être comprise entre 180 et 520 points.");
 if (scriptSourceWidth && (studioFixture !== "script-source" || values.get("--surface") !== "editing-studio-text-audio" || values.get("--size") !== "1920x1028")) throw new Error("La largeur forcée Script source exige la fixture script-source, la surface large et le viewport 1920 × 1028; la disposition empilée et les autres fixtures ignorent ce réglage.");
 if (studioFixture === "missing-media" && values.get("--surface") !== "editing-studio-montage-video") throw new Error("La fixture missing-media exige --surface editing-studio-montage-video.");
-if (studioFixture === "broll-assembly" && values.get("--surface") !== "editing-studio-montage-video") throw new Error("La fixture broll-assembly exige --surface editing-studio-montage-video.");
+if (["broll-assembly", "broll-empty"].includes(studioFixture) && values.get("--surface") !== "editing-studio-montage-video") throw new Error("Les fixtures B-roll exigent --surface editing-studio-montage-video.");
 if (studioFixture === "motion-templates" && values.get("--surface") !== "editing-studio-montage-video") throw new Error("La fixture motion-templates exige --surface editing-studio-montage-video.");
 if (studioFixture === "script-visuals" && !["editing-studio-script-visuals", "editing-studio-script-visuals-compact", "editing-studio-script-visuals-research"].includes(values.get("--surface"))) throw new Error("La fixture script-visuals exige une surface Visuels du script.");
 if (studioFixture === "script-source" && !["editing-studio-text-audio", "editing-studio-text-audio-compact"].includes(values.get("--surface"))) throw new Error("La fixture script-source exige une surface Texte & audio.");
@@ -147,6 +149,7 @@ if (studioFixture === "audio-sources" && !["editing-studio-audio", "editing-stud
 if (studioFixture === "audio-mix" && !["editing-studio-audio", "editing-studio-audio-compact"].includes(values.get("--surface"))) throw new Error("La fixture audio-mix exige une surface Audio.");
 if (studioFixture === "audio-empty" && !["editing-studio-audio", "editing-studio-audio-compact"].includes(values.get("--surface"))) throw new Error("La fixture audio-empty exige une surface Audio.");
 if (studioFixture === "audio-candidate" && !["editing-studio-audio", "editing-studio-audio-compact", "editing-studio-montage-video"].includes(values.get("--surface"))) throw new Error("La fixture audio-candidate exige une surface Audio ou Montage vidéo.");
+if (studioFixture === "chronologies" && values.get("--surface") !== "editing-studio-montage-video") throw new Error("La fixture chronologies exige --surface editing-studio-montage-video.");
 if (![executable, outputDir, cwd].every((value) => value && path.isAbsolute(value))) throw new Error("Trois chemins absolus sont requis.");
 const projectTitle = values.get("--project-title")?.trim() || "Diagnostic natif — fixture synthétique";
 if (projectTitle.length > 200 || /[\r\n\u0000-\u001f]/u.test(projectTitle)) throw new Error("Le titre du projet doit tenir sur une ligne et faire 200 caractères au plus.");
@@ -200,6 +203,12 @@ const data = isPrimaryWorktree || !worktreeId
   ? path.join(userProfile, ".track-content/TrackContent/Desktop")
   : path.join(userProfile, ".track-content/worktrees", worktreeId, "TrackContent/Desktop");
 const candidateWaveformPath = path.join(data, "editing-studio", "audio-cache", "edge-tts-fr-FR-VivienneMultilingualNeural-01b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7.png");
+const brollFixture = ["broll-assembly", "broll-empty"].includes(studioFixture);
+const brollAssetsDir = path.join(data, "editing-studio", "gui-fixture", "broll-assets");
+const brollVideoPath = path.join(brollAssetsDir, "plan-synthetique.mp4");
+const brollImagePath = path.join(brollAssetsDir, "visuel-synthetique.png");
+const brollAudioPath = path.join(brollAssetsDir, "voix-synthetique.wav");
+const brollWaveformPath = path.join(brollAssetsDir, "voix-synthetique-waveform.png");
 if (studioFixture === "audio-candidate") {
   const audioCacheDir = path.join(data, "editing-studio", "audio-cache");
   await mkdir(audioCacheDir, { recursive: true });
@@ -235,6 +244,31 @@ const scriptVisualMediaPath = studioFixture === "script-visuals"
 await mkdir(local, { recursive: true });
 await mkdir(userProfile, { recursive: true });
 await mkdir(data, { recursive: true });
+let brollMediaHashes = null;
+if (brollFixture) {
+  await mkdir(brollAssetsDir, { recursive: true });
+  const generatedVideo = await runLocalCommand("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y",
+    "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=12", "-t", "4", "-an",
+    "-c:v", "libopenh264", "-b:v", "500k", "-pix_fmt", "yuv420p", brollVideoPath], {
+    cwd, timeoutMs: 60_000, maxStdoutBytes: 256 * 1024,
+    resources: { profile: "light", memoryMiB: 512, cpuThreads: 1, locks: ["native:editing-studio-media"] },
+  });
+  if (generatedVideo.code !== 0) throw new Error(`Création de la vidéo B-roll synthétique impossible : ${generatedVideo.stderr}`);
+  const generatedAudio = await runLocalCommand("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y",
+    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "16",
+    "-c:a", "pcm_s16le", brollAudioPath], {
+    cwd, timeoutMs: 30_000, maxStdoutBytes: 256 * 1024,
+    resources: { profile: "light", memoryMiB: 256, cpuThreads: 1, locks: ["native:editing-studio-media"] },
+  });
+  if (generatedAudio.code !== 0) throw new Error(`Création de la voix B-roll synthétique impossible : ${generatedAudio.stderr}`);
+  await writeFile(brollImagePath, makeVisualFixturePng());
+  await writeFile(brollWaveformPath, syntheticVoiceoverWaveformPng(1400, 64));
+  brollMediaHashes = {
+    video: createHash("sha256").update(await readFile(brollVideoPath)).digest("hex"),
+    image: createHash("sha256").update(await readFile(brollImagePath)).digest("hex"),
+    audio: createHash("sha256").update(await readFile(brollAudioPath)).digest("hex"),
+  };
+}
 if (studioFixture === "audio-candidate") {
   await mkdir(path.dirname(candidateWaveformPath), { recursive: true });
   await writeFile(candidateWaveformPath, syntheticVoiceoverWaveformPng());
@@ -267,8 +301,20 @@ const additionalEnv = {
   ...(scriptVisualMediaPath ? { TRACK_GUI_SCRIPT_VISUAL_MEDIA_PATH: scriptVisualMediaPath } : {}),
   ...(studioFixture === "audio-candidate" ? { TRACK_GUI_AUDIO_CANDIDATE_WAVEFORM_PATH: candidateWaveformPath } : {}),
   TRACK_GUI_MISSING_MEDIA_FIXTURE: studioFixture === "missing-media" ? "1" : "0",
-  ...(studioFixture === "broll-assembly" ? { TRACK_GUI_BROLL_MODAL_FIXTURE: "1" } : {}),
+  ...(brollFixture ? {
+    TRACK_GUI_BROLL_TIMELINE_FIXTURE: "1",
+    TRACK_GUI_BROLL_VIDEO_PATH: brollVideoPath,
+    TRACK_GUI_BROLL_VIDEO_SHA256: brollMediaHashes.video,
+    TRACK_GUI_BROLL_IMAGE_PATH: brollImagePath,
+    TRACK_GUI_BROLL_IMAGE_SHA256: brollMediaHashes.image,
+    TRACK_GUI_BROLL_AUDIO_PATH: brollAudioPath,
+    TRACK_GUI_BROLL_AUDIO_SHA256: brollMediaHashes.audio,
+    TRACK_GUI_BROLL_WAVEFORM_PATH: brollWaveformPath,
+  } : {}),
+  TRACK_GUI_BROLL_TIMELINE_EMPTY_FIXTURE: studioFixture === "broll-empty" ? "1" : "0",
   ...(studioFixture === "motion-templates" ? { TRACK_GUI_STUDIO_MOTION_FIXTURE: "1" } : {}),
+  ...(studioFixture === "chronologies" ? { TRACK_GUI_STUDIO_CHRONOLOGY_FIXTURE: "1" } : {}),
+  ...(process.env.TRACK_GUI_STUDIO_TEXT_PANEL_FIXTURE === "1" ? { TRACK_GUI_STUDIO_TEXT_PANEL_FIXTURE: "1" } : {}),
   ...(studioFixture === "audio-sources" || studioFixture === "audio-mix"
     ? { TRACK_GUI_AUDIO_SOURCES_FIXTURE: "1" }
     : {}),
@@ -290,6 +336,11 @@ const additionalEnv = {
   ...(process.env.TRACK_GUI_STUDIO_QUIZ_FIXTURE === "1" ? { TRACK_GUI_STUDIO_QUIZ_FIXTURE: "1" } : {}),
   ...(process.env.TRACK_GUI_STUDIO_QUIZ_INSPECTOR_FIXTURE === "1" ? { TRACK_GUI_STUDIO_QUIZ_INSPECTOR_FIXTURE: "1" } : {}),
   ...(process.env.TRACK_GUI_PROJECT_PANEL === "1" ? { TRACK_GUI_PROJECT_PANEL: "1" } : {}),
+  ...(studioFixture === "projects-hub" ? { TRACK_GUI_PROJECTS_HUB_FIXTURE: "1" } : {}),
+  ...(studioFixture === "project-creation-format" || studioFixture === "project-creation-details"
+    ? { TRACK_GUI_PROJECT_CREATION_FIXTURE: studioFixture === "project-creation-details" ? "details" : "format" }
+    : {}),
+  ...(studioFixture === "media-sourcing" ? { TRACK_GUI_MEDIA_SOURCING_FIXTURE: "1" } : {}),
   ...(process.env.TRACK_GUI_SNAPSHOT_DELAY_MS ? { TRACK_GUI_SNAPSHOT_DELAY_MS: process.env.TRACK_GUI_SNAPSHOT_DELAY_MS } : {}) };
 // Le calcul des crêtes d'une onde est sous-traité par le worker natif au
 // scheduler partagé, avec 1536 Mio et 2 threads déjà demandés : un bail parent
@@ -316,8 +367,8 @@ if (initialized.code !== 0) throw new Error(initialized.stderr);
 const catalog = await run(["tools"]);
 if (catalog.code !== 0) throw new Error(catalog.stderr);
 const tools = JSON.parse(catalog.stdout);
-const surfaces = ["home", "primary-section-open", "browser-workspace-hyperframes-studio", "browser-workspace-hyperframes-studio-primary-section-open", "work-panel-bottom", "work-panel-right", "work-panel-home-bottom", "work-panel-home-right", "work-panel-home-compact-right", "work-panel-agents-right", "work-panel-agents-bottom", "work-panel-tabs-bottom", "work-panel-tabs-right", "work-panel-tabs-compact-right", "projects", "history", "production", "production-brief", "import", "sites", "sites-media-search", "sites-browser-dock", "sites-bookmarks-dock", "sites-browser-tabs-wide-dock", "sites-browser-tabs-wide-dock-overlay", "sites-flow-dock", "settings", "tools", "tools-recovery", "tools-terminal", "editing-studio", "editing-studio-compact", "editing-studio-terminal", "editing-studio-home-panel", "editing-studio-project-picker", "editing-studio-design", "editing-studio-text-audio", "editing-studio-text-audio-compact", "editing-studio-audio", "editing-studio-audio-compact", "editing-studio-script-visuals", "editing-studio-script-visuals-compact", "editing-studio-timeline", "editing-studio-frame", "motion-templates", ...tools.modules.map((module) => module.id), ...tools.reference_pages.map((reference) => reference.id)];
-surfaces.push("editing-studio-video", "editing-studio-montage-video", "editing-studio-script-visuals-research");
+const surfaces = ["home", "primary-section-open", "browser-workspace-hyperframes-studio", "browser-workspace-hyperframes-studio-primary-section-open", "work-panel-bottom", "work-panel-right", "work-panel-home-bottom", "work-panel-home-right", "work-panel-home-compact-right", "work-panel-agents-right", "work-panel-agents-bottom", "work-panel-tabs-bottom", "work-panel-tabs-right", "work-panel-tabs-compact-right", "projects", "history", "production", "production-brief", "import", "sites", "sites-media-search", "sites-browser-dock", "sites-bookmarks-dock", "sites-browser-tabs-wide-dock", "sites-browser-tabs-wide-dock-overlay", "sites-flow-dock", "settings",  "editing-studio", "editing-studio-compact", "editing-studio-terminal", "editing-studio-home-panel", "editing-studio-project-picker", "editing-studio-design", "editing-studio-text-audio", "editing-studio-text-audio-compact", "editing-studio-audio", "editing-studio-audio-compact", "editing-studio-script-visuals", "editing-studio-script-visuals-compact", "editing-studio-timeline", "editing-studio-frame", "motion-templates", ...tools.modules.map((module) => module.id), ...tools.reference_pages.map((reference) => reference.id)];
+surfaces.push("editing-studio-video", "editing-studio-montage-video", "editing-studio-rhythm", "editing-studio-script-visuals-research");
 const requestedSurface = values.get("--surface");
 if (requestedSurface && !surfaces.includes(requestedSurface)) throw new Error("Surface absente du catalogue.");
 const requestedSize = values.get("--size") || "1280x820";
@@ -605,11 +656,21 @@ const manifest = { schemaVersion: 1, purpose: "native-read-only-framebuffer-diag
                   : "synthetic-project-with-persisted-composition-and-generated-voiceover"
               : studioFixture === "creative"
                 ? "synthetic-composition-with-pending-rendering-and-failed-creative-proposals; no previews completed"
+                : studioFixture === "chronologies"
+                  ? "synthetic twelve-chronology montage with long final name; no user projects or media"
                 : studioFixture === "missing-media"
                   ? "synthetic-composition-with-missing-media; no user files"
                   : studioFixture === "broll-assembly"
-                    ? "synthetic B-roll assembly modal with in-memory source rows; no user files"
-                  : "synthetic-project-with-no-media-or-real-draft", studioFixture,
+                    ? "synthetic B-roll timeline with generated video, image, voice, and waveform; no user files"
+                    : studioFixture === "broll-empty"
+                      ? "synthetic B-roll empty state with generated project media and no selected sources; no user files"
+                  : studioFixture === "projects-hub"
+                    ? "synthetic Hub Projets: four active registry rows plus one archived, held in memory only; no canonical project/ or CapCut read, no identity write"
+                    : ["project-creation-format", "project-creation-details"].includes(studioFixture)
+                      ? `synthetic two-step creation modal opened on the ${studioFixture === "project-creation-details" ? "title" : "format"} step; no dossier manager launched and no project created`
+                      : studioFixture === "media-sourcing"
+                        ? "synthetic Pixabay result list with placeholder hub paths; no API key read, no network call, nothing inserted into the timeline"
+                        : "synthetic-project-with-no-media-or-real-draft", studioFixture,
   humanApprovalTested: false, actionParityTested: false, visualInspectionComplete: false, snapshots };
 for (const surface of requestedSurface ? [requestedSurface] : surfaces) {
   const destination = path.join(outputDir, `${surface}.png`);

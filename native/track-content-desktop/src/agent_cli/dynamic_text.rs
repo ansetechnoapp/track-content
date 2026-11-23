@@ -19,7 +19,7 @@ struct DynamicTextRequest {
     show_progress: Option<bool>,
 }
 
-fn read_request(request_path: &str) -> Result<(String, crate::dynamic_text::Draft), String> {
+fn read_request(request_path: &str) -> Result<(String, crate::dynamic_text_cli_support::Draft), String> {
     let bytes = fs::read(request_path)
         .map_err(|error| format!("Impossible de lire la demande Texte dynamique : {error}"))?;
     if bytes.len() as u64 > MAX_REQUEST_BYTES {
@@ -44,13 +44,13 @@ fn read_request(request_path: &str) -> Result<(String, crate::dynamic_text::Draf
     if request.text.chars().count() > 5000 {
         return Err("text est limité à 5 000 caractères.".to_owned());
     }
-    if !(crate::dynamic_text::MIN_DURATION_SECONDS..=crate::dynamic_text::MAX_DURATION_SECONDS)
+    if !(crate::dynamic_text_cli_support::MIN_DURATION_SECONDS..=crate::dynamic_text_cli_support::MAX_DURATION_SECONDS)
         .contains(&request.duration_seconds)
     {
         return Err("duration_seconds doit être compris entre 3 et 180.".to_owned());
     }
-    let mut draft = crate::dynamic_text::Draft::default();
-    if !crate::dynamic_text::TEMPLATES
+    let mut draft = crate::dynamic_text_cli_support::Draft::default();
+    if !crate::dynamic_text_cli_support::TEMPLATES
         .iter()
         .any(|template| template.id == request.template_id)
     {
@@ -103,7 +103,7 @@ pub(super) fn validate(request_path: &str) -> Result<(), String> {
 
 pub(super) fn export(request_path: &str) -> Result<(), String> {
     let (project_id, draft) = read_request(request_path)?;
-    let saved = crate::dynamic_text::save_outputs(&project_id, None, &draft)?;
+    let saved = crate::dynamic_text_cli_support::save_outputs(&project_id, None, &draft)?;
     print_json(&json!({
         "schema_version": 1,
         "tool_id": "dynamic-text",

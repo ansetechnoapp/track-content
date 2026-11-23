@@ -97,18 +97,12 @@ test("Canvas style-frame proof records a visible isolated OSR target", () => {
   });
 });
 
-test("Canvas style-frame proof identifies the tools iframe host and preserves unknown visibility", () => {
-  assert.deepEqual(canvasStyleFrameRenderProof({
+test("Canvas style-frame proof rejects the retired tools iframe mode", () => {
+  assert.throws(() => canvasStyleFrameRenderProof({
     renderMode: "tools_iframe",
     targetId: "tools-host",
     rendererHostTargetId: "tools-host",
-  }, "tools_iframe"), {
-    renderMode: "tools_iframe",
-    renderSurface: "Outils web CEF iframe",
-    renderTargetId: "tools-host",
-    rendererHostTargetId: "tools-host",
-    rendererVisibilityState: null,
-  });
+  }, "tools_iframe"), /mode de rendu de la preuve.*ne correspond pas à la surface sélectionnée/u);
 });
 
 test("Canvas style-frame proof rejects mismatched mode, target, or hidden OSR surface", () => {
@@ -121,7 +115,4 @@ test("Canvas style-frame proof rejects mismatched mode, target, or hidden OSR su
   assert.throws(() => canvasStyleFrameRenderProof({
     renderMode: "cef_osr", targetId: "page", rendererHostTargetId: "host", visibilityState: "hidden",
   }, "cef_osr"), /distincte de son hôte/u);
-  assert.throws(() => canvasStyleFrameRenderProof({
-    renderMode: "tools_iframe", targetId: "other-page", rendererHostTargetId: "tools-host",
-  }, "tools_iframe"), /héberge son iframe/u);
 });

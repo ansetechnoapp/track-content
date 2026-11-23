@@ -2,11 +2,16 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-test("les actions de récupération Reuse rendent les échecs de copie et téléchargement visibles", async () => {
-  const reuse = await readFile(new URL("../app/components/capcut-reuse-studio.tsx", import.meta.url), "utf8");
+test("le panneau CapCut de Studio expose les erreurs, la reprise et les fichiers de résultat", async () => {
+  const [panel, worker] = await Promise.all([
+    readFile(new URL("../native/track-content-desktop/src/app/editing_studio_capcut_ui.rs", import.meta.url), "utf8"),
+    readFile(new URL("../native/track-content-desktop/src/app/editing_studio_capcut_conversion.rs", import.meta.url), "utf8"),
+  ]);
 
-  assert.match(reuse, /setRecoveryError\("La copie de l’identifiant a échoué/);
-  assert.match(reuse, /setRecoveryError\("La copie du rapport JSON a échoué/);
-  assert.match(reuse, /if \(blobUrl\) URL\.revokeObjectURL\(blobUrl\);[\s\S]*?setRecoveryError\("Le téléchargement du rapport JSON a échoué/);
-  assert.match(reuse, /recoveryError,[\s\S]*?role="alert"/);
+  assert.match(panel, /state\.result_error/);
+  assert.match(panel, /Réessayer la lecture du résultat/);
+  assert.match(panel, /Ouvrir le rapport JSON/);
+  assert.match(panel, /Ouvrir la sauvegarde CapCut/);
+  assert.match(worker, /caption_conversion_context_is_current/);
+  assert.match(worker, /Le rapport disque ne correspond pas au reçu du run/);
 });

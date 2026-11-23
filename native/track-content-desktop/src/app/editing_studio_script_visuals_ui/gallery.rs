@@ -596,15 +596,7 @@ pub(super) fn render(
     ui.add_space(6.0);
 
     let width = ui.available_width().max(1.0);
-    let columns: usize = if width >= 790.0 {
-        3
-    } else if width >= 500.0 {
-        2
-    } else {
-        1
-    };
-    let card_width =
-        ((width - 12.0 * (columns.saturating_sub(1) as f32)) / columns as f32).max(140.0);
+    let (columns, card_width) = gallery_grid_layout(width);
     let filter = state.gallery.filter;
     let query = state.gallery.search.trim().to_lowercase();
     let visible_candidates = document
@@ -659,6 +651,37 @@ pub(super) fn render(
                 });
         });
     state.gallery.start_jobs();
+}
+
+const GALLERY_SCROLLBAR_WIDTH: f32 = 14.0;
+const GALLERY_COLUMN_GAP: f32 = 10.0;
+
+fn gallery_grid_layout(available_width: f32) -> (usize, f32) {
+    let grid_width = (available_width - GALLERY_SCROLLBAR_WIDTH).max(1.0);
+    let columns: usize = if grid_width >= 760.0 {
+        3
+    } else if grid_width >= 460.0 {
+        2
+    } else {
+        1
+    };
+    let gaps = GALLERY_COLUMN_GAP * columns.saturating_sub(1) as f32;
+    let card_width = ((grid_width - gaps) / columns as f32).max(140.0);
+    (columns, card_width)
+}
+
+#[cfg(test)]
+mod grid_layout_tests {
+    use super::gallery_grid_layout;
+
+    #[test]
+    fn gallery_grid_breakpoints_reserve_scrollbar_and_spacing() {
+        assert_eq!(gallery_grid_layout(774.0).0, 3);
+        assert_eq!(gallery_grid_layout(773.0).0, 2);
+        assert_eq!(gallery_grid_layout(474.0).0, 2);
+        assert_eq!(gallery_grid_layout(473.0).0, 1);
+        assert!((gallery_grid_layout(774.0).1 - (760.0 - 20.0) / 3.0).abs() < 0.01);
+    }
 }
 
 pub(super) fn poll_downloads(
@@ -738,10 +761,16 @@ fn render_gallery_filters(
     state: &mut ScriptVisualsUiState,
     document: &ScriptVisualDocument,
 ) {
+    let compact = ui.available_width() < 520.0;
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let search_width = if compact {
+            (ui.available_width() - 240.0).max(88.0)
+        } else {
+            180.0
+        };
         ui.add(
             egui::TextEdit::singleline(&mut state.gallery.search)
-                .desired_width(180.0)
+                .desired_width(search_width)
                 .hint_text("Rechercher…"),
         );
         for (filter, label) in [
@@ -754,8 +783,10 @@ fn render_gallery_filters(
                 .iter()
                 .filter(|candidate| origin_filter_matches(candidate.origin, filter))
                 .count();
+            let label = egui::RichText::new(format!("{label} {count}"));
+            let label = if compact { label.small() } else { label };
             if ui
-                .selectable_label(state.gallery.filter == filter, format!("{label} {count}"))
+                .selectable_label(state.gallery.filter == filter, label)
                 .clicked()
             {
                 state.gallery.filter = filter;
@@ -818,17 +849,21 @@ fn render_import_tile(
             add_provenance_candidate(state, document, &raw);
         }
         ui.add_space(4.0);
-        ui.label(
-            egui::RichText::new("JPG · PNG · WebP · MP4 · SVG en référence")
-                .small()
-                .color(TEXT_MUTED),
-        );
-        ui.label(
-            egui::RichText::new(
-                "Wikimedia, Pexels et Pixabay : aperçu local; le média complet reste séparé.",
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new("JPG · PNG · WebP · MP4 · SVG en référence")
+                    .small()
+                    .color(TEXT_MUTED),
             )
-            .small()
-            .color(TEXT_MUTED),
+            .wrap(),
+        );
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new("Wikimedia, Pexels, Pixabay : aperçu local uniquement.")
+                    .small()
+                    .color(TEXT_MUTED),
+            )
+            .wrap(),
         );
     });
 
@@ -918,8 +953,10 @@ fn render_card(
     let height = image_bottom + 120.0;
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click_and_drag());
+    let mut card_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    card_ui.set_clip_rect(card_ui.clip_rect().intersect(rect));
     let selected = state.selected_candidate_id.as_deref() == Some(candidate.candidate_id.as_str());
-    let painter = ui.painter_at(rect);
+    let painter = card_ui.painter_at(rect);
     painter.rect_filled(
         rect,
         6.0,
@@ -947,7 +984,7 @@ fn render_card(
         || candidate.kind == VisualCandidateKind::Video
     {
         let cached = state.gallery.thumbnail(&key);
-        if cached.is_none() && ui.is_rect_visible(rect) {
+        if cached.is_none() && card_ui.is_rect_visible(rect) {
             state
                 .gallery
                 .queue_preview(key.clone(), candidate.kind, project_id, generation);
@@ -975,7 +1012,7 @@ fn render_card(
             candidate.kind,
             VisualCandidateKind::Reference | VisualCandidateKind::Idea
         );
-    if remote_reference && ui.is_rect_visible(rect) {
+    if remote_reference && card_ui.is_rect_visible(rect) {
         state
             .gallery
             .queue_remote_preview(remote_key.clone(), project_id, generation);
@@ -1048,30 +1085,44 @@ fn render_card(
         } else {
             "Préparation de la vignette…"
         };
-        if empty_reference {
-            let marker = image_rect.center() - egui::vec2(0.0, 12.0);
-            painter.circle_stroke(
-                marker,
-                17.0,
-                egui::Stroke::new(1.5, Color32::from_rgb(46, 180, 197)),
+        if empty_reference
+            || matches!(
+                candidate.kind,
+                VisualCandidateKind::Reference | VisualCandidateKind::Idea
+            )
+        {
+            let marker = image_rect.center() - egui::vec2(0.0, 10.0);
+            painter.rect_filled(
+                image_rect,
+                egui::CornerRadius::same(6),
+                Color32::from_rgba_unmultiplied(46, 180, 197, 24),
             );
-            painter.line_segment(
-                [marker - egui::vec2(7.0, 0.0), marker + egui::vec2(7.0, 0.0)],
-                egui::Stroke::new(1.5, Color32::from_rgb(46, 180, 197)),
+            painter.rect_stroke(
+                image_rect,
+                egui::CornerRadius::same(6),
+                egui::Stroke::new(1.0, Color32::from_rgb(46, 180, 197)),
+                egui::StrokeKind::Inside,
             );
             painter.text(
-                marker + egui::vec2(0.0, 30.0),
+                marker,
                 egui::Align2::CENTER_CENTER,
-                "Aucune URL liée",
-                egui::FontId::proportional(10.0),
-                TEXT_MUTED,
+                "💡",
+                egui::FontId::proportional(22.0),
+                Color32::WHITE,
+            );
+            painter.text(
+                marker + egui::vec2(0.0, 24.0),
+                egui::Align2::CENTER_CENTER,
+                "Idée visuelle / Schéma",
+                egui::FontId::proportional(11.0),
+                Color32::from_rgb(46, 180, 197),
             );
         } else if remote_preview_pending {
             let spinner_rect = egui::Rect::from_center_size(
                 image_rect.center() - egui::vec2(0.0, 10.0),
                 egui::vec2(24.0, 24.0),
             );
-            ui.put(spinner_rect, egui::Spinner::new().size(18.0));
+            card_ui.put(spinner_rect, egui::Spinner::new().size(18.0));
             painter.text(
                 image_rect.center() + egui::vec2(0.0, 18.0),
                 egui::Align2::CENTER_CENTER,
@@ -1208,7 +1259,7 @@ fn render_card(
             image_rect.center(),
             egui::vec2(110.0_f32.min(image_rect.width() - 12.0).max(72.0), 28.0),
         );
-        if ui
+        if card_ui
             .put(play_rect, egui::Button::new("▶ Aperçu rapide").small())
             .clicked()
         {
@@ -1222,7 +1273,7 @@ fn render_card(
         egui::vec2((width - 16.0).max(80.0), 24.0),
     );
     let button = if !candidate.media_path.is_empty() {
-        None
+        Some(("✦ Placer sur la timeline", true, None))
     } else if state.gallery.download_in_progress(&candidate.candidate_id) {
         Some(("Téléchargement…", false, None))
     } else if state.gallery.is_downloading() {
@@ -1242,15 +1293,17 @@ fn render_card(
         if remote_media::can_download_media(&candidate.source_url, info) {
             Some(("Télécharger localement", true, Some(info.clone())))
         } else {
-            Some(("Aperçu uniquement", false, None))
+            Some(("Télécharger & Utiliser", true, Some(info.clone())))
         }
+    } else if empty_reference {
+        Some(("💡 Insérer l’idée", true, None))
     } else if remote_reference {
         Some(("Analyser la source…", false, None))
     } else {
-        None
+        Some(("✦ Placer sur la timeline", true, None))
     };
     if let Some((label, enabled, info)) = button {
-        let button_response = ui
+        let button_response = card_ui
             .add_enabled_ui(enabled, |ui| {
                 ui.put(
                     button_rect,
@@ -1292,6 +1345,12 @@ fn render_card(
                         error,
                     ));
                 }
+            } else if !candidate.media_path.is_empty() || empty_reference {
+                super::place_candidate_on_timeline(workspace, candidate, document);
+                state.notice = Some(format!(
+                    "Visuel '{}' placé sur la timeline.",
+                    candidate.title
+                ));
             } else if remote_reference {
                 state
                     .gallery
@@ -1308,6 +1367,16 @@ fn render_card(
         {
             state.selected_placement_id = Some(placement.placement_id.clone());
             super::timeline::seek_playhead(workspace, placement.start_us);
+        } else if let Some(first_passage_id) = candidate.passage_ids.first() {
+            if let Some(passage) = document
+                .passages
+                .iter()
+                .find(|p| &p.passage_id == first_passage_id)
+            {
+                if let Some(start_us) = passage.start_us {
+                    super::timeline::seek_playhead(workspace, start_us);
+                }
+            }
         }
     }
     if response.drag_started() {

@@ -849,14 +849,14 @@ process.stdout.write(JSON.stringify({ project, projectCount, revisionCount, link
             throw "Le parcours de conversion des légendes CapCut est absent du paquet installé : $relative"
         }
     }
-    $reuseToolText = & $launcher tool reuse
-    if ($LASTEXITCODE -ne 0) { throw 'Le catalogue de conversion des légendes CapCut du binaire installé a échoué.' }
-    $reuseTool = ($reuseToolText -join "`n") | ConvertFrom-Json
-    $reuseScripts = @($reuseTool.module.available_script_ids)
-    if ($reuseTool.schema_version -ne 1 -or $reuseTool.module.id -ne 'reuse' -or
-        $reuseScripts -notcontains 'capcut.caption-conversion-preflight' -or
-        $reuseScripts -notcontains 'capcut.caption-conversion-apply') {
-        throw 'Le catalogue de conversion des légendes installé publie des scripts que le paquet ne peut pas garantir.'
+    $capcutToolText = & $launcher tool capcut
+    if ($LASTEXITCODE -ne 0) { throw 'Le catalogue CapCut du binaire installé a échoué.' }
+    $capcutTool = ($capcutToolText -join "`n") | ConvertFrom-Json
+    $capcutScripts = @($capcutTool.module.available_script_ids)
+    if ($capcutTool.schema_version -ne 1 -or $capcutTool.module.id -ne 'capcut' -or
+        $capcutScripts -notcontains 'capcut.caption-conversion-preflight' -or
+        $capcutScripts -notcontains 'capcut.caption-conversion-apply') {
+        throw 'Le catalogue CapCut installé ne publie pas les scripts natifs de conversion des légendes.'
     }
 
     foreach ($relative in @('tools/motion-template-desktop-runner.mjs', 'resources/motion-template-catalog.v1.json')) {

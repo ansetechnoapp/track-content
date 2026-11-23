@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\f5f7a55f9c9d9a9dad3fb7fa5c22bfddc17d403ad270495b7a2e25b1a21f454e\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 980,
+    "height": 680
+  },
+  "projectState": "active",
+  "projectTitle": "Audit Visuels compact · fixture synthétique",
+  "scriptSourceScenario": null,
+  "scriptSourceWidthOverridePoints": null,
+  "selectedClipKind": null,
+  "selectedClipKindOverride": null,
+  "scriptSourceSelectedClipId": null,
+  "studioQuizFixture": false,
+  "executableSha256": "73c240ca79fbb21f791850707c623bfa0b0e83eceb09c7ebfbd1958132c57437",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-zQg3aS",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-in-memory-script-visuals-document-and-independent-timeline; generated PNG in temporary profile; no user script, media, or composition data",
+  "studioFixture": "script-visuals",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "snapshots": [
+    {
+      "surface": "editing-studio-script-visuals-compact",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-visuals-text-audio-workspace-2026-11-21\\post-audit-correction-2026-11-22\\visuals-980x680\\editing-studio-script-visuals-compact.png",
+      "sha256": "bd32c0de1065e05481a7093eb08a6dc50aceb26cfd56ead307f831a79241e741",
+      "width": 980,
+      "height": 680
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false,
+  "visualInspectionNotes": "Visually inspected: right preview/details column remains visible and gallery content stays clipped within its pane. Lower inspector content continues in its vertical scroll area."
+}

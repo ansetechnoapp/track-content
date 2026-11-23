@@ -19,13 +19,14 @@ use super::{
     egui,
 };
 use crate::editing_studio::{
-    AudioClipKind, Composition, ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualOrigin,
+    AudioClipKind, Composition, CompositionAsset, CompositionAssetKind, CompositionTrack,
+    ImageClip, ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualOrigin,
     ScriptVisualPassage, ScriptVisualPlacement, ScriptVisualPlacementReviewState,
     ScriptVisualRecommendationRole, ScriptVisualSource, ScriptVisualToken,
     ScriptVisualTransferProvenance, ScriptVisualTransferReconciliation,
-    ScriptVisualTransferRequest, ScriptVisualVoiceReference, StudioStore, VisualCandidateKind,
-    VisualDecision, VisualTimingBasis, Workspace as StudioWorkspace,
-    cancel_script_visual_transfer_operation, char_slice, hash_file,
+    ScriptVisualTransferRequest, ScriptVisualVoiceReference, StudioStore, TextAlignment, TextClip,
+    TextClipBoxStyle, VideoClip, VisualCandidateKind, VisualDecision, VisualTimingBasis,
+    Workspace as StudioWorkspace, cancel_script_visual_transfer_operation, char_slice, hash_file,
     reconcile_script_visual_transfer_operation, resume_script_visual_transfer_operation,
     script_sha256, snap_script_visual_time_to_frame, tokenize_script,
     transfer_script_visual_placement, undo_script_visual_transfer,
@@ -37,6 +38,14 @@ pub(super) mod candidate_video_preview;
 pub(super) mod gallery;
 #[path = "editing_studio_script_visuals_ui/timeline.rs"]
 pub(super) mod timeline;
+#[path = "editing_studio_script_visuals_ui/timeline_headers.rs"]
+pub(super) mod timeline_headers;
+#[path = "editing_studio_script_visuals_ui/timeline_pip.rs"]
+pub(super) mod timeline_pip;
+#[path = "editing_studio_script_visuals_ui/timeline_toolbar.rs"]
+pub(super) mod timeline_toolbar;
+#[path = "editing_studio_script_visuals_ui/timeline_tracks.rs"]
+pub(super) mod timeline_tracks;
 
 const WORDS_PER_PAGE: usize = 90;
 const SCRIPT_PREVIEW_HEIGHT: f32 = 220.0;
@@ -44,6 +53,46 @@ const MAX_LOCAL_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_LOCAL_IMAGE_PIXELS: u64 = 24_000_000;
 const MAX_LOCAL_VIDEO_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const MAX_LOCAL_REFERENCE_BYTES: u64 = 32 * 1024 * 1024;
+const EXTERNAL_REVISION_CONFLICT_ERROR: &str =
+    "Une révision externe est disponible; le brouillon local est conservé.";
+
+#[derive(Debug, PartialEq, Eq)]
+enum ExternalRevisionAction {
+    Reload,
+    Wait,
+    PreserveLocalDraft,
+}
+
+fn external_revision_action(
+    state: &ScriptVisualsUiState,
+    keyboard_input_active: bool,
+) -> ExternalRevisionAction {
+    if state.dirty {
+        return ExternalRevisionAction::PreserveLocalDraft;
+    }
+
+    if busy_state(state)
+        || state.loading
+        || state.timeline_drag.is_some()
+        || state.dragging_candidate_id.is_some()
+        || state.candidate_video_preview.is_active()
+        || state.transfer_journal_refresh_required
+        || has_prepared_transfer_operation(state)
+        || has_reconcile_transfer_operation(state)
+        || keyboard_input_active
+    {
+        ExternalRevisionAction::Wait
+    } else {
+        ExternalRevisionAction::Reload
+    }
+}
+
+fn script_visuals_preview_height(right_width: f32, top_height: f32) -> f32 {
+    let minimum_height = 160.0;
+    let maximum_height = (top_height.max(0.0) * 0.55).min(260.0).max(minimum_height);
+    let desired_height = (right_width - 16.0).max(0.0) / (16.0 / 9.0) + 38.0;
+    desired_height.clamp(minimum_height, maximum_height)
+}
 
 fn retained_placement_selection(
     placements: &[ScriptVisualPlacement],
@@ -117,6 +166,59 @@ mod script_visuals_ui_tests {
         .err()
         .expect("cancellation should stop candidate inspection");
         assert!(error.contains("annulée"));
+    }
+
+    #[test]
+    fn external_revision_waits_for_edits_and_reloadable_state() {
+        let mut state = ScriptVisualsUiState::default();
+        assert_eq!(
+            external_revision_action(&state, false),
+            ExternalRevisionAction::Reload
+        );
+
+        state.loading = true;
+        assert_eq!(
+            external_revision_action(&state, false),
+            ExternalRevisionAction::Wait
+        );
+        state.loading = false;
+
+        state.dirty = true;
+        assert_eq!(
+            external_revision_action(&state, false),
+            ExternalRevisionAction::PreserveLocalDraft
+        );
+        state.dirty = false;
+
+        assert_eq!(
+            external_revision_action(&state, true),
+            ExternalRevisionAction::Wait
+        );
+    }
+
+    #[test]
+    fn dirty_state_keeps_conflict_visible_and_cancels_autosave() {
+        let mut state = ScriptVisualsUiState::default();
+        state.external_revision_pending = true;
+
+        mark_dirty(&mut state);
+
+        assert!(state.dirty);
+        assert_eq!(state.save_due, None);
+        assert_eq!(
+            state.error.as_deref(),
+            Some(EXTERNAL_REVISION_CONFLICT_ERROR)
+        );
+    }
+
+    #[test]
+    fn preview_height_clamp_is_valid_for_short_panels() {
+        for top_height in [160.0, 200.0, 230.0, 290.0, 320.0, 473.0, 820.0] {
+            let height = script_visuals_preview_height(380.0, top_height);
+            let maximum_height = (top_height * 0.55).min(260.0).max(160.0);
+            assert!(height.is_finite());
+            assert!(height >= 160.0 && height <= maximum_height);
+        }
     }
 
     #[test]
@@ -199,7 +301,7 @@ pub(super) fn script_visuals_ui(
                 .as_ref()
                 .map(|d| d.script_text().trim().is_empty() && d.passages.is_empty())
                 .unwrap_or(true);
-            if doc_is_empty {
+            if doc_is_empty && !state.external_revision_pending {
                 if let Some(composition) = workspace.composition.active.as_ref() {
                     if !composition.text_audio.script.trim().is_empty()
                         || !composition.text_audio.passages.is_empty()
@@ -238,16 +340,74 @@ pub(super) fn script_visuals_ui(
         }
     }
 
-    render_header(ui, workspace, editor_ui, project_title, ctx);
     if editor_ui.view != EditingStudioView::ScriptVisuals {
         return None;
     }
 
-    let state = &mut editor_ui.script_visuals;
-    let view = &mut editor_ui.view;
-    let pending_open_composition_id = &mut editor_ui.script_visuals_pending_open_composition_id;
+    let mut state = std::mem::take(&mut editor_ui.script_visuals);
+    let mut view = editor_ui.view;
+    let mut pending_open_composition_id =
+        editor_ui.script_visuals_pending_open_composition_id.clone();
 
-    if let Some(error) = state.error.as_deref() {
+    let available_rect = ui.available_rect_before_wrap();
+    let visible_bounds = ui.clip_rect().intersect(ctx.viewport_rect());
+    let content_min = egui::pos2(
+        available_rect.left().max(visible_bounds.left()),
+        available_rect.top().max(visible_bounds.top()),
+    );
+    let content_size = egui::vec2(
+        super::editing_studio_editor_ui::studio_content_width(ui, ctx),
+        super::editing_studio_editor_ui::studio_content_height(ui, ctx),
+    );
+    let mut content_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(egui::Rect::from_min_size(content_min, content_size))
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    let reader_rect = render_script_visuals_body(
+        &mut content_ui,
+        workspace,
+        editor_ui,
+        &mut state,
+        &mut view,
+        &mut pending_open_composition_id,
+        &project_id,
+        project_title,
+        ctx,
+    );
+
+    editor_ui.script_visuals = state;
+    editor_ui.view = view;
+    editor_ui.script_visuals_pending_open_composition_id = pending_open_composition_id;
+    reader_rect
+}
+
+fn render_script_visuals_body(
+    ui: &mut egui::Ui,
+    workspace: &mut StudioWorkspace,
+    editor_ui: &mut super::app_state::EditingStudioUiState,
+    state: &mut ScriptVisualsUiState,
+    view: &mut EditingStudioView,
+    pending_open_composition_id: &mut Option<String>,
+    project_id: &str,
+    project_title: &str,
+    ctx: &egui::Context,
+) -> Option<egui::Rect> {
+    let save_shortcut =
+        ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::S));
+    if save_shortcut
+        && state.dirty
+        && state.save_rx.is_none()
+        && !busy_state(state)
+        && !has_prepared_transfer_operation(state)
+        && !state.external_revision_pending
+    {
+        start_save(project_id, state, ctx);
+    }
+    render_dirty_save_error(ui, state, project_id, ctx);
+    if !state.dirty
+        && let Some(error) = state.error.as_deref()
+    {
         ui.colored_label(ERROR, error);
     }
     if let Some(notice) = state.notice.as_deref() {
@@ -292,7 +452,6 @@ pub(super) fn script_visuals_ui(
     let transfer_pins_document = has_prepared_transfer_operation(state)
         || has_reconcile_transfer_operation(state)
         || state.transfer_journal_refresh_required;
-    render_external_revision_conflict(ui, state, &project_id, ctx);
     ui.horizontal_wrapped(|ui| {
         for (section, label) in [
             (ScriptVisualsSection::Visuals, "Visuels"),
@@ -336,69 +495,79 @@ pub(super) fn script_visuals_ui(
     });
     let mut reader_rect = None;
     ui.add_enabled_ui(!busy && !transfer_pins_document, |ui| {
-        let section_height = (ui.available_height() - 214.0).max(220.0);
-        let available_width = ui.available_width();
+        let total_height = super::editing_studio_editor_ui::studio_content_height(ui, ctx);
+        let available_width = super::editing_studio_editor_ui::studio_content_width(ui, ctx);
+        ui.set_max_width(available_width);
+        ui.set_max_height(total_height);
+        let minimum_timeline_height = 190.0;
+        let maximum_timeline_height = (total_height - 240.0).max(minimum_timeline_height);
+        let timeline_h = state
+            .timeline_height
+            .clamp(minimum_timeline_height, maximum_timeline_height);
+        state.timeline_height = timeline_h;
+        let top_height = (total_height - timeline_h - 10.0).max(160.0);
         if state.section == ScriptVisualsSection::ScriptPassages {
             ui.allocate_ui_with_layout(
-                egui::vec2(available_width, section_height),
+                egui::vec2(available_width, top_height),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| render_script_panel(ui, state, view),
             );
-        // The three-column gallery needs about 1,200 px; keep the inspector
-        // stacked until both it and the 314 px inspector can fit without overflow.
-        } else if available_width < 1_600.0 {
-            let inspector_height = ((section_height - 8.0) * 0.42).clamp(96.0, 220.0);
-            let gallery_height = (section_height - inspector_height - 8.0).max(112.0);
-            ui.vertical(|ui| {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(available_width, gallery_height),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| render_gallery_panel(ui, state, workspace, &project_id, ctx),
-                );
-                ui.add_space(8.0);
-                ui.allocate_ui_with_layout(
-                    egui::vec2(available_width, inspector_height),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        render_narrative_inspector(
-                            ui,
-                            state,
-                            workspace,
-                            view,
-                            pending_open_composition_id,
-                            ctx,
-                        )
-                    },
-                );
-            });
         } else {
-            let inspector_width = 314.0_f32.min(available_width * 0.42);
-            let gallery_width = (available_width - inspector_width - 12.0).max(280.0);
+            let right_width = available_width.min(380.0);
+            let split_spacing = ui.spacing().item_spacing.x * 2.0 + 1.0;
+            let gallery_width = (available_width - right_width - split_spacing).max(0.0);
+
             ui.horizontal(|ui| {
+                if gallery_width > 0.0 {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(gallery_width, top_height),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            let clip_rect = ui.clip_rect().intersect(ui.max_rect());
+                            ui.set_clip_rect(clip_rect);
+                            render_gallery_panel(ui, state, workspace, project_id, ctx)
+                        },
+                    );
+                    ui.separator();
+                }
+
                 ui.allocate_ui_with_layout(
-                    egui::vec2(gallery_width, section_height),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| render_gallery_panel(ui, state, workspace, &project_id, ctx),
-                );
-                ui.separator();
-                ui.allocate_ui_with_layout(
-                    egui::vec2(inspector_width, section_height),
+                    egui::vec2(right_width, top_height),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
-                        render_narrative_inspector(
+                        let player_h = script_visuals_preview_height(right_width, top_height);
+                        reader_rect = super::editing_studio_composition_ui::preview_panel(
                             ui,
-                            state,
-                            workspace,
-                            view,
-                            pending_open_composition_id,
                             ctx,
-                        )
+                            workspace,
+                            editor_ui,
+                            project_title,
+                            true,
+                            player_h,
+                        );
+                        ui.add_space(6.0);
+                        let inspector_h = (top_height - player_h - 10.0).max(100.0);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(right_width, inspector_h),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                render_narrative_inspector(
+                                    ui,
+                                    state,
+                                    workspace,
+                                    view,
+                                    pending_open_composition_id,
+                                    ctx,
+                                );
+                            },
+                        );
                     },
                 );
             });
         }
+
         if let Some(mut document) = state.document.take() {
-            reader_rect = timeline::render(ui, state, &mut document, workspace, ctx);
+            let _ = timeline::render(ui, state, &mut document, workspace, ctx);
             state.document = Some(document);
         }
     });
@@ -406,6 +575,7 @@ pub(super) fn script_visuals_ui(
         && state.error.is_none()
         && state.save_rx.is_none()
         && !busy_state(state)
+        && !state.external_revision_pending
         && !has_prepared_transfer_operation(state)
         && state.save_due.is_some_and(|due| due <= Instant::now())
     {
@@ -451,6 +621,137 @@ fn render_gallery_panel(
     state.document = Some(document);
 }
 
+pub(crate) fn place_candidate_on_timeline(
+    workspace: &mut StudioWorkspace,
+    candidate: &ScriptVisualCandidate,
+    document: &ScriptVisualDocument,
+) {
+    let Some(composition) = workspace.composition.active.as_mut() else {
+        return;
+    };
+    let track_id = if let Some(track) = composition
+        .tracks
+        .iter()
+        .find(|t| t.name.to_ascii_lowercase().contains("visuel"))
+    {
+        track.track_id.clone()
+    } else {
+        let new_track_id = format!("track-{}", uuid::Uuid::new_v4());
+        composition.tracks.insert(
+            0,
+            CompositionTrack {
+                track_id: new_track_id.clone(),
+                name: "Visuels · Recherche".to_owned(),
+                locked: false,
+                visible: true,
+                muted: false,
+            },
+        );
+        new_track_id
+    };
+
+    let (start_us, duration_us) = candidate
+        .passage_ids
+        .first()
+        .and_then(|passage_id| {
+            document
+                .passages
+                .iter()
+                .find(|p| &p.passage_id == passage_id)
+        })
+        .and_then(|p| match (p.start_us, p.end_us) {
+            (Some(s), Some(e)) if e > s => Some((s, (e - s).max(1_000_000))),
+            (Some(s), _) => Some((s, candidate.display_duration_us.unwrap_or(5_000_000))),
+            _ => None,
+        })
+        .unwrap_or_else(|| {
+            let start = (workspace.current_time_seconds.max(0.0) * 1_000_000.0).round() as i64;
+            let duration = candidate.display_duration_us.unwrap_or(5_000_000);
+            (start, duration)
+        });
+
+    if !candidate.media_path.is_empty() {
+        let asset_id = if let Some(existing) = composition
+            .assets
+            .iter()
+            .find(|a| a.path == candidate.media_path)
+        {
+            existing.asset_id.clone()
+        } else {
+            let new_asset_id = format!("asset-{}", uuid::Uuid::new_v4());
+            let kind = if candidate.kind == VisualCandidateKind::Video {
+                CompositionAssetKind::Video
+            } else {
+                CompositionAssetKind::Image
+            };
+            composition.assets.push(CompositionAsset {
+                asset_id: new_asset_id.clone(),
+                kind,
+                name: candidate.title.clone(),
+                path: candidate.media_path.clone(),
+                sha256: candidate.media_sha256.clone(),
+                duration_us,
+                width: candidate.media_width,
+                height: candidate.media_height,
+                fps_num: candidate.media_fps_num,
+                fps_den: candidate.media_fps_den.max(1),
+                waveform_path: None,
+            });
+            new_asset_id
+        };
+
+        if candidate.kind == VisualCandidateKind::Video {
+            composition.video_clips.push(VideoClip {
+                clip_id: format!("clip-{}", uuid::Uuid::new_v4()),
+                asset_id,
+                track_id,
+                start_us,
+                source_in_us: 0,
+                duration_us,
+            });
+        } else {
+            composition.image_clips.push(ImageClip {
+                clip_id: format!("clip-{}", uuid::Uuid::new_v4()),
+                asset_id,
+                track_id,
+                start_us,
+                duration_us,
+                design_frame_id: None,
+                scene_id: None,
+                auto_timing: false,
+            });
+        }
+    } else {
+        composition.text_clips.push(TextClip {
+            clip_id: format!("clip-{}", uuid::Uuid::new_v4()),
+            track_id,
+            start_us,
+            duration_us,
+            text: format!("💡 {}", candidate.title),
+            font_size_px: 32.0,
+            color_hex: "#ffffff".into(),
+            x_percent: 0.5,
+            y_percent: 0.5,
+            alignment: TextAlignment::Center,
+            bold: true,
+            box_style: Some(TextClipBoxStyle {
+                background_color_hex: Some("#1e293b".into()),
+                border_color_hex: Some("#00f0ff".into()),
+                border_width_px: Some(2.0),
+                corner_radius_px: Some(8.0),
+                padding_x_px: Some(16.0),
+                padding_y_px: Some(8.0),
+                ..Default::default()
+            }),
+        });
+    }
+
+    composition.revision = composition.revision.saturating_add(1);
+    workspace.composition.bump_edit_revision();
+    workspace.composition.dirty = true;
+    timeline::seek_playhead(workspace, start_us);
+}
+
 fn render_narrative_inspector(
     ui: &mut egui::Ui,
     state: &mut ScriptVisualsUiState,
@@ -471,6 +772,34 @@ fn render_narrative_inspector(
                 .id_salt("script-visuals-narrative-inspector")
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    if let Some(candidate_id) = state.selected_candidate_id.clone() {
+                        if let Some(candidate) = document.candidate(&candidate_id).cloned() {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.heading("Détails du visuel");
+                                ui.label(
+                                    egui::RichText::new(candidate.kind.label())
+                                        .small()
+                                        .color(ACCENT),
+                                );
+                            });
+                            ui.label(egui::RichText::new(&candidate.title).strong());
+                            if !candidate.description.trim().is_empty() {
+                                ui.label(&candidate.description);
+                            }
+                            if let Some(rationale) = candidate.rationale.as_deref().filter(|r| !r.trim().is_empty()) {
+                                ui.label(egui::RichText::new(format!("Rôle · {rationale}")).small().color(TEXT_MUTED));
+                            }
+                            if !candidate.source_url.trim().is_empty() {
+                                ui.label(egui::RichText::new(format!("Source · {}", candidate.source_url)).small().color(TEXT_MUTED));
+                            }
+                            ui.add_space(6.0);
+                            if ui.button(egui::RichText::new("✦ Placer sur la timeline (Visuels · Recherche)").strong().color(ACCENT)).clicked() {
+                                place_candidate_on_timeline(workspace, &candidate, &document);
+                                state.notice = Some(format!("Visuel '{}' placé sur la piste 'Visuels · Recherche'.", candidate.title));
+                            }
+                            ui.add_space(6.0);
+                        }
+                    }
                     let placement = state
                         .selected_placement_id
                         .as_deref()
@@ -614,7 +943,7 @@ fn render_narrative_inspector(
                                     workspace,
                                 );
                             }
-                        } else {
+                        } else if state.selected_candidate_id.is_none() {
                             ui.label("Sélectionne un visuel pour lire son passage, sa source et son rôle.");
                         }
                     }
@@ -1115,154 +1444,118 @@ fn render_project_switch_guard(
                     ui.label("Une opération se termine. Le brouillon est conservé pendant son achèvement.");
                 });
             } else if state.dirty {
+                if state.external_revision_pending {
+                    ui.colored_label(WARNING, EXTERNAL_REVISION_CONFLICT_ERROR);
+                }
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Enregistrer puis ouvrir le projet sélectionné").clicked() {
+                    if ui
+                        .add_enabled(
+                            !state.external_revision_pending,
+                            egui::Button::new("Enregistrer puis ouvrir le projet sélectionné"),
+                        )
+                        .on_hover_text(if state.external_revision_pending {
+                            "Une révision externe doit être résolue avant la sauvegarde."
+                        } else {
+                            "Enregistre le document avant de changer de projet."
+                        })
+                        .clicked()
+                    {
                         let previous_project_id = state.project_id.clone();
                         start_save(&previous_project_id, state, ctx);
                     }
                     if ui.button("Copier le brouillon et ouvrir").clicked() {
-                        if let Some(document) = &state.document {
-                            if let Ok(snapshot) = serde_json::to_string_pretty(document) {
-                                ctx.copy_text(snapshot);
-                            }
-                        }
+                        let Some(snapshot) = state
+                            .document
+                            .as_ref()
+                            .and_then(|document| serde_json::to_string_pretty(document).ok())
+                        else {
+                            state.error = Some(
+                                "Impossible de copier le brouillon; le changement de projet a été annulé."
+                                    .into(),
+                            );
+                            return;
+                        };
+                        ctx.copy_text(snapshot);
                         *state = ScriptVisualsUiState::default();
                         state.project_id = next_project_id.to_owned();
                         state.notice = Some("Le brouillon précédent a été copié dans le presse-papiers avant le changement de projet.".into());
                     }
                 });
+                if let Some(error) = state.error.as_deref() {
+                    ui.colored_label(ERROR, error);
+                }
             }
         });
     ctx.request_repaint_after(Duration::from_millis(150));
 }
 
-fn render_header(
+fn render_dirty_save_error(
     ui: &mut egui::Ui,
-    workspace: &StudioWorkspace,
-    editor_ui: &mut super::app_state::EditingStudioUiState,
-    project_title: &str,
+    state: &mut ScriptVisualsUiState,
+    project_id: &str,
     ctx: &egui::Context,
 ) {
-    let project_id = workspace.project_id.clone();
-    #[cfg(windows)]
-    let inline_navigation =
-        super::editing_studio_ui::studio_navigation_is_inline(ui, workspace, editor_ui);
-    #[cfg(not(windows))]
-    let inline_navigation = false;
-    // Les vues étant déjà listées dans la sidebar, l'en-tête de vue ne doit pas les redessiner.
-    #[cfg(windows)]
-    let views_in_sidebar = editor_ui.studio_views_in_sidebar;
-    #[cfg(not(windows))]
-    let views_in_sidebar = false;
-    let titlebar_carries_header = cfg!(windows);
+    if !state.dirty {
+        return;
+    }
+    let Some(error) = state.error.clone() else {
+        return;
+    };
 
     egui::Frame::group(ui.style())
-        .fill(STRIP)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
-        .inner_margin(egui::Margin::symmetric(12, 8))
+        .fill(egui::Color32::from_rgb(63, 49, 31))
+        .stroke(egui::Stroke::new(1.0, WARNING))
+        .inner_margin(egui::Margin::same(8))
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.vertical(|ui| {
-                    ui.heading(egui::RichText::new("Visuels").color(TEXT));
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{project_title} · recherche, correspondance et synchronisation"
-                        ))
-                        .small()
-                        .color(TEXT_MUTED),
-                    );
-                });
-                #[cfg(windows)]
-                if inline_navigation && !views_in_sidebar {
-                    ui.separator();
-                    super::editing_studio_editor_ui::render_studio_view_navigation_inline(
-                        ui, workspace, editor_ui,
-                    );
-                }
-                ui.with_layout(
-                    egui::Layout::right_to_left(egui::Align::Center).with_main_align(egui::Align::Max),
-                    |ui| {
-                        if !titlebar_carries_header {
-                            super::editing_studio_editor_ui::studio_view_visibility_control(
-                                ui, ctx, workspace, editor_ui,
-                            );
-                        }
-                        let state = &mut editor_ui.script_visuals;
-                        let can_save = state.dirty
-                            && state.document.is_some()
-                            && state.save_rx.is_none()
-                            && state.transfer_rx.is_none();
-                        if ui
-                            .add_enabled(can_save, egui::Button::new("Enregistrer"))
-                            .clicked()
-                        {
-                            start_save(&project_id, state, ctx);
-                        }
-                        if state.dirty && state.error.is_some() {
-                            if state.reload_confirmation {
-                                ui.label(
-                                    egui::RichText::new(
-                                        "Copier le brouillon puis remplacer les changements locaux ?",
-                                    )
-                                    .small()
-                                    .color(ERROR),
-                                );
-                                if ui.small_button("Copier et recharger").clicked() {
-                                    if let Some(document) = &state.document {
-                                        if let Ok(snapshot) = serde_json::to_string_pretty(document) {
-                                            ctx.copy_text(snapshot);
-                                        }
-                                    }
-                                    state.document = None;
-                                    state.dirty = false;
-                                    state.save_due = None;
-                                    state.reload_confirmation = false;
-                                    state.loaded = false;
-                                    state.error = None;
-                                    state.notice = Some(
-                                        "Le brouillon local a été copié dans le presse-papiers avant le rechargement.".into(),
-                                    );
-                                    start_load(&project_id, state, ctx);
-                                }
-                                if ui.small_button("Annuler").clicked() {
-                                    state.reload_confirmation = false;
-                                }
-                            } else if ui.small_button("Résoudre le conflit…").clicked() {
-                                state.reload_confirmation = true;
-                            }
-                        } else {
-                            let can_reload = state.loaded
-                                && !state.dirty
-                                && !state.loading
-                                && state.save_rx.is_none()
-                                && state.candidate_import_rx.is_none()
-                                && state.transfer_rx.is_none()
-                                && state.transfer_action_rx.is_none()
-                                && state.file_picker_rx.is_none();
-                            if ui
-                                .add_enabled(can_reload, egui::Button::new("Recharger"))
-                                .clicked()
-                            {
-                                state.loaded = false;
-                                state.error = None;
-                                state.notice = None;
-                                start_load(&project_id, state, ctx);
-                            }
-                        }
-                        let status = if state.save_rx.is_some() {
-                            "Enregistrement…".to_owned()
-                        } else if state.dirty {
-                            "Modifications locales à enregistrer".to_owned()
-                        } else if let Some(document) = &state.document {
-                            format!("Enregistré · rév. {}", document.revision)
-                        } else if state.loading {
-                            "Chargement…".to_owned()
-                        } else {
-                            "Aucun document".to_owned()
-                        };
-                        ui.label(egui::RichText::new(status).small().color(TEXT_MUTED));
-                    },
+                ui.label(
+                    egui::RichText::new(if state.external_revision_pending {
+                        "Une révision externe est disponible; le brouillon local est conservé."
+                    } else {
+                        "Le brouillon local n’a pas pu être synchronisé."
+                    })
+                    .strong(),
                 );
+                ui.label(egui::RichText::new(error).color(ERROR));
+                if state.save_rx.is_some() {
+                    ui.spinner();
+                    ui.label("Vérification de la sauvegarde en cours…");
+                } else if state.reload_confirmation {
+                    ui.label("Copie le brouillon avant de remplacer les changements locaux.");
+                    if ui.button("Copier le brouillon et recharger").clicked() {
+                        let Some(snapshot) = state
+                            .document
+                            .as_ref()
+                            .and_then(|document| serde_json::to_string_pretty(document).ok())
+                        else {
+                            state.error = Some(
+                                "Impossible de copier le brouillon; le rechargement a été annulé."
+                                    .into(),
+                            );
+                            return;
+                        };
+                        ctx.copy_text(snapshot);
+                        state.document = None;
+                        state.dirty = false;
+                        state.save_due = None;
+                        state.reload_confirmation = false;
+                        state.external_revision_pending = false;
+                        state.external_revision_generation =
+                            state.external_revision_generation.wrapping_add(1);
+                        state.loaded = false;
+                        state.error = None;
+                        state.notice = Some(
+                            "Le brouillon local a été copié dans le presse-papiers avant le rechargement."
+                                .into(),
+                        );
+                        start_load(project_id, state, ctx);
+                    }
+                    if ui.small_button("Annuler").clicked() {
+                        state.reload_confirmation = false;
+                    }
+                } else if ui.small_button("Résoudre le conflit…").clicked() {
+                    state.reload_confirmation = true;
+                }
             });
         });
 }
@@ -4553,7 +4846,49 @@ fn start_load(project_id: &str, state: &mut ScriptVisualsUiState, ctx: &egui::Co
         .spawn(move || {
             let result = (|| {
                 let store = StudioStore::open()?;
-                let document = store.load_script_visual_document(&project_id)?;
+                let mut document = store.load_script_visual_document(&project_id)?;
+                if let Some(doc) = document.as_mut() {
+                    if let Ok(paths) =
+                        crate::project_media_paths::ProjectMediaPaths::for_project_id(&project_id)
+                    {
+                        for category in [
+                            crate::project_media_paths::ProjectMediaCategory::Broll,
+                            crate::project_media_paths::ProjectMediaCategory::Images,
+                        ] {
+                            if let Ok(Some(dir)) = paths.existing_category_directory(category) {
+                                if let Ok(entries) = std::fs::read_dir(dir) {
+                                    for entry in entries.flatten() {
+                                        let path = entry.path();
+                                        if path.is_file() {
+                                            let path_str = path.to_string_lossy().to_string();
+                                            if !doc.candidates.iter().any(|c| {
+                                                c.media_path == path_str
+                                                    || c.title
+                                                        == entry.file_name().to_string_lossy()
+                                            }) {
+                                                let cancelled =
+                                                    std::sync::atomic::AtomicBool::new(false);
+                                                if let Ok(mut local_candidate) =
+                                                    build_local_candidate_cancellable(
+                                                        &path,
+                                                        Vec::new(),
+                                                        &cancelled,
+                                                    )
+                                                {
+                                                    local_candidate.origin =
+                                                        ScriptVisualOrigin::UserSubmitted;
+                                                    local_candidate.provider =
+                                                        "Sources du projet".to_owned();
+                                                    doc.candidates.push(local_candidate);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 let compositions = store.list_compositions(&project_id)?;
                 let receipts = if let Some(document) = &document {
                     store
@@ -4584,6 +4919,15 @@ fn start_load(project_id: &str, state: &mut ScriptVisualsUiState, ctx: &egui::Co
 }
 
 fn start_save(project_id: &str, state: &mut ScriptVisualsUiState, ctx: &egui::Context) {
+    if state.external_revision_pending {
+        state.save_due = None;
+        if state.dirty {
+            state
+                .error
+                .get_or_insert_with(|| EXTERNAL_REVISION_CONFLICT_ERROR.to_owned());
+        }
+        return;
+    }
     let Some(document) = state.document.clone() else {
         return;
     };
@@ -4608,8 +4952,27 @@ fn start_save(project_id: &str, state: &mut ScriptVisualsUiState, ctx: &egui::Co
 
 fn mark_dirty(state: &mut ScriptVisualsUiState) {
     state.dirty = true;
+    if state.external_revision_pending {
+        state.error = Some(EXTERNAL_REVISION_CONFLICT_ERROR.to_owned());
+        state.save_due = None;
+    } else {
+        state.error = None;
+        state.save_due = Some(Instant::now() + Duration::from_millis(900));
+    }
+}
+
+fn reload_external_revision(
+    project_id: &str,
+    state: &mut ScriptVisualsUiState,
+    ctx: &egui::Context,
+) {
+    state.external_revision_pending = false;
+    state.external_revision_generation = state.external_revision_generation.wrapping_add(1);
+    state.loaded = false;
+    state.reload_confirmation = false;
     state.error = None;
-    state.save_due = Some(Instant::now() + Duration::from_millis(900));
+    state.notice = Some("Une nouvelle révision Visuels a été détectée; rechargement…".into());
+    start_load(project_id, state, ctx);
 }
 
 fn poll_external_document_identity(
@@ -4628,25 +4991,16 @@ fn poll_external_document_identity(
                 match message.identity {
                     Ok(identity) if identity != state.observed_document_identity => {
                         state.observed_document_identity = identity;
-                        if state.dirty
-                            || busy_state(state)
-                            || state.loading
-                            || state.timeline_drag.is_some()
-                            || state.dragging_candidate_id.is_some()
-                            || state.candidate_video_preview.is_active()
-                            || ctx.wants_keyboard_input()
-                        {
-                            state.external_revision_pending = true;
-                        } else {
-                            state.external_revision_pending = false;
-                            state.external_revision_generation =
-                                state.external_revision_generation.wrapping_add(1);
-                            state.loaded = false;
-                            state.notice = Some(
-                                "Une nouvelle révision Visuels a été détectée; rechargement…"
-                                    .into(),
-                            );
-                            start_load(project_id, state, ctx);
+                        state.external_revision_pending = true;
+                        match external_revision_action(state, ctx.wants_keyboard_input()) {
+                            ExternalRevisionAction::Reload => {
+                                reload_external_revision(project_id, state, ctx);
+                            }
+                            ExternalRevisionAction::Wait => {}
+                            ExternalRevisionAction::PreserveLocalDraft => {
+                                state.save_due = None;
+                                state.error = Some(EXTERNAL_REVISION_CONFLICT_ERROR.to_owned());
+                            }
                         }
                     }
                     Ok(_) => {}
@@ -4663,6 +5017,23 @@ fn poll_external_document_identity(
             }
         }
         ctx.request_repaint();
+    }
+
+    if state.external_revision_pending {
+        match external_revision_action(state, ctx.wants_keyboard_input()) {
+            ExternalRevisionAction::Reload => {
+                reload_external_revision(project_id, state, ctx);
+            }
+            ExternalRevisionAction::Wait => {
+                ctx.request_repaint_after(Duration::from_millis(300));
+            }
+            ExternalRevisionAction::PreserveLocalDraft => {
+                state.save_due = None;
+                state
+                    .error
+                    .get_or_insert_with(|| EXTERNAL_REVISION_CONFLICT_ERROR.to_owned());
+            }
+        }
     }
 
     let due = state
@@ -4697,49 +5068,6 @@ fn poll_external_document_identity(
     if state.external_revision_rx.is_some() {
         ctx.request_repaint_after(Duration::from_millis(300));
     }
-}
-
-fn render_external_revision_conflict(
-    ui: &mut egui::Ui,
-    state: &mut ScriptVisualsUiState,
-    project_id: &str,
-    ctx: &egui::Context,
-) {
-    if !state.external_revision_pending {
-        return;
-    }
-    egui::Frame::group(ui.style())
-        .fill(egui::Color32::from_rgb(63, 49, 31))
-        .stroke(egui::Stroke::new(1.0, WARNING))
-        .inner_margin(egui::Margin::same(8))
-        .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new("Une révision externe est disponible.").strong());
-                if state.dirty {
-                    ui.label("Le brouillon local est conservé.");
-                    if ui.button("Copier le brouillon et recharger").clicked() {
-                        if let Some(document) = &state.document
-                            && let Ok(snapshot) = serde_json::to_string_pretty(document)
-                        {
-                            ctx.copy_text(snapshot);
-                        }
-                        state.dirty = false;
-                        state.save_due = None;
-                        state.external_revision_pending = false;
-                        state.external_revision_generation =
-                            state.external_revision_generation.wrapping_add(1);
-                        state.loaded = false;
-                        start_load(project_id, state, ctx);
-                    }
-                } else if ui.button("Recharger la nouvelle révision").clicked() {
-                    state.external_revision_pending = false;
-                    state.external_revision_generation =
-                        state.external_revision_generation.wrapping_add(1);
-                    state.loaded = false;
-                    start_load(project_id, state, ctx);
-                }
-            });
-        });
 }
 
 fn start_file_picker_for_candidate(

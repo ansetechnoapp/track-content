@@ -128,6 +128,7 @@ impl BakeJob {
         vocabulary: &'static BakeVocabulary,
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
+        normalized.validate_render_support()?;
         let project_id = super::composition::safe_path_component(&normalized.project_id)?;
         let composition_id =
             super::composition::safe_path_component(&normalized.composition_id)?;
@@ -175,6 +176,7 @@ impl BakeJob {
                     "tools/hyperframes-native-runner.mjs",
                     "tools/canonical-paths.mjs",
                     "tools/studio-hyperframes-scene.mjs",
+                    "tools/studio-hyperframes-image-sequencer.mjs",
                     "tools/studio-hyperframes-audio.mjs",
                     "native/track-content-desktop/src/editing_studio/creative-motion-renderer.js",
                 ],

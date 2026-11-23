@@ -1,6 +1,9 @@
-//! Settings, projects, imports, and references.
+//! Settings, projects, and imports.
 
-use super::{Database, ProjectRegistrySyncUiState, Screen, TrackContentApp, egui, mpsc};
+use super::{
+    Database, ProjectCreationStep, ProjectHubFilter, ProjectRegistrySyncUiState, RightPanelTab,
+    Screen, TrackContentApp, egui, mpsc,
+};
 use std::sync::mpsc::Receiver;
 
 #[derive(Default)]
@@ -288,7 +291,6 @@ impl TrackContentApp {
         let mut selected_appearance = None;
         let mut selected_density = None;
         let mut restore_browser_tabs = self.shell.browser_restore_tabs;
-        let mut navigation_visible = self.shell.layout_preferences.navigation_visible;
         let mut panel_visible = self.shell.layout_preferences.panel_visible;
         let mut panel_dock = self.shell.layout_preferences.panel_dock;
         let mut reset_layout = false;
@@ -372,7 +374,6 @@ impl TrackContentApp {
                 |controls| {
                     controls.vertical(|ui| {
                         ui.horizontal_wrapped(|ui| {
-                            ui.checkbox(&mut navigation_visible, "Bibliothèque de modules ouverte");
                             ui.checkbox(&mut panel_visible, "Panneau commun visible");
                         });
                         ui.horizontal_wrapped(|ui| {
@@ -406,11 +407,9 @@ impl TrackContentApp {
         }
         if reset_layout {
             self.reset_layout_preferences();
-        } else if navigation_visible != self.shell.layout_preferences.navigation_visible
-            || panel_visible != self.shell.layout_preferences.panel_visible
+        } else if panel_visible != self.shell.layout_preferences.panel_visible
             || panel_dock != self.shell.layout_preferences.panel_dock
         {
-            self.shell.layout_preferences.navigation_visible = navigation_visible;
             self.shell.layout_preferences.panel_visible = panel_visible;
             self.workspaces
                 .panel
@@ -537,9 +536,10 @@ impl TrackContentApp {
             let create = egui::Button::new(
                 egui::RichText::new("＋  Créer un projet")
                     .strong()
-                    .color(egui::Color32::WHITE),
+                    .color(crate::ui_theme::accent_text(ui)),
             )
-            .fill(egui::Color32::from_rgb(37, 99, 235))
+            .fill(crate::ui_theme::accent(ui))
+            .corner_radius(egui::CornerRadius::same(6))
             .min_size(egui::vec2(190.0, 40.0));
             let item_spacing = ui.spacing().item_spacing.x;
             let space_to_action =
@@ -552,38 +552,8 @@ impl TrackContentApp {
         });
         ui.label("Liste du registre local project/. État de liaison indiqué ci-dessous.");
 
-        let sync_color = match self.project_catalog.registry_sync_state {
-            ProjectRegistrySyncUiState::Pending => ui.visuals().weak_text_color(),
-            ProjectRegistrySyncUiState::Running | ProjectRegistrySyncUiState::Succeeded => {
-                crate::ui_theme::success(ui)
-            }
-            ProjectRegistrySyncUiState::Failed => crate::ui_theme::error(ui),
-        };
-        crate::ui_theme::workspace_panel(ui, |ui| {
-            if let Ok(root) = crate::project_root::discover_canonical_project_root() {
-                ui.small(format!("Registre canonique : {}", root.display()));
-            }
-            ui.horizontal_wrapped(|ui| {
-                ui.colored_label(sync_color, &self.project_catalog.registry_sync_status);
-                ui.small(format!(
-                    "{} actifs · {} archivés dans le registre canonique",
-                    self.project_catalog.registry_projects.len(),
-                    self.project_catalog.archived_registry_projects.len()
-                ));
-            });
-            if let Some(error) = self.project_catalog.registry_refresh_error.as_deref() {
-                ui.colored_label(
-                    crate::ui_theme::error(ui),
-                    format!("Lecture du registre projet indisponible : {error}"),
-                );
-            }
-            if self.project_catalog.registry_sync_state != ProjectRegistrySyncUiState::Succeeded {
-                ui.colored_label(
-                    sync_color,
-                    "Projets du registre local affichés; la correspondance avec Studio/D1 et CapCut n’est pas encore vérifiée.",
-                );
-            }
-        });
+        self.projects_registry_status_line(ui);
+        self.projects_hub_filters_ui(ui);
         crate::ui_theme::workspace_panel(ui, |ui| {
             let response = egui::CollapsingHeader::new("Données existantes")
                 .default_open(false)
@@ -604,64 +574,41 @@ impl TrackContentApp {
             self.project_media_gallery_ui(ui);
         }
         if self.project_catalog.creation_open {
-            crate::ui_theme::workspace_panel(ui, |ui| {
-                ui.label("Titre exact du nouveau projet");
-                if ui
-                    .text_edit_singleline(&mut self.project_catalog.creation_title)
-                    .changed()
-                {
-                    self.project_catalog.creation_preview = None;
-                }
-                let busy = self.project_catalog.creation_rx.is_some();
-                let preview_current =
-                    self.project_catalog
-                        .creation_preview
-                        .as_ref()
-                        .is_some_and(|value| {
-                            value["title"].as_str()
-                                == Some(self.project_catalog.creation_title.as_str())
-                        });
-                let preview = ui
-                    .add_enabled(
-                        !busy && !self.project_catalog.creation_title.is_empty(),
-                        egui::Button::new("Vérifier le projet"),
-                    )
-                    .clicked();
-                if let Some(value) = &self.project_catalog.creation_preview {
-                    ui.label(format!(
-                        "Dossier prévu : {}",
-                        value["localId"].as_str().unwrap_or_default()
-                    ));
-                    ui.label(value["action"].as_str().unwrap_or_default());
-                }
-                let create = ui
-                    .add_enabled(
-                        !busy && preview_current,
-                        egui::Button::new("Confirmer la création"),
-                    )
-                    .clicked();
-                if preview || create {
-                    let title = self.project_catalog.creation_title.clone();
-                    let (sender, receiver) = mpsc::channel();
-                    self.project_catalog.creation_rx = Some(receiver);
-                    self.shell.error = None;
-                    std::thread::spawn(move || {
-                        let _ = sender.send(crate::project_coordinator::run(&title, preview));
-                    });
-                }
-                if busy {
-                    ui.spinner();
-                    ui.label("Vérification des services et du registre commun en cours…");
-                }
-            });
+            self.projects_creation_modal_ui(ui.ctx());
         }
 
         ui.add_space(12.0);
-        ui.heading(format!(
-            "Projets actifs ({})",
-            self.project_catalog.registry_projects.len()
+        let query = self.project_catalog.hub_query.trim().to_lowercase();
+        let filter = self.project_catalog.hub_filter;
+        let registry_rows = self.project_catalog.registry_projects.clone();
+        let archived_registry_rows = self.project_catalog.archived_registry_projects.clone();
+        let project_rows = registry_rows
+            .iter()
+            .filter(|project| project_matches_hub_query(project, &query))
+            .filter(|project| match filter {
+                ProjectHubFilter::All => true,
+                ProjectHubFilter::Verified => project.link_status == "verified",
+                ProjectHubFilter::NeedsAttention => project.link_status != "verified",
+                ProjectHubFilter::Archived => false,
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let archived_rows = if matches!(filter, ProjectHubFilter::All | ProjectHubFilter::Archived)
+        {
+            archived_registry_rows
+                .iter()
+                .filter(|project| project_matches_hub_query(project, &query))
+                .cloned()
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        ui.heading(hub_section_heading(
+            "Projets actifs",
+            project_rows.len(),
+            registry_rows.len(),
         ));
-        if self.project_catalog.registry_projects.is_empty() {
+        if registry_rows.is_empty() {
             match self.project_catalog.registry_sync_state {
                 ProjectRegistrySyncUiState::Pending => {
                     ui.label("La première synchronisation automatique est en attente.");
@@ -676,9 +623,9 @@ impl TrackContentApp {
                     ui.colored_label(crate::ui_theme::error(ui), "Les projets n’ont pas été chargés. Une nouvelle tentative automatique est prévue dans 30 secondes.");
                 }
             }
+        } else if project_rows.is_empty() {
+            ui.label("Aucun projet actif ne correspond à la recherche ni au filtre choisi.");
         }
-        let project_rows = self.project_catalog.registry_projects.clone();
-        let archived_rows = self.project_catalog.archived_registry_projects.clone();
         let project_activation_blocked = self.workspaces.sites_workspace.media_import_busy()
             || self.project_catalog.import_io.active.is_some();
         ui.small("Fais défiler cette page pour voir tous les projets et les archives.");
@@ -695,7 +642,11 @@ impl TrackContentApp {
 
         if !archived_rows.is_empty() {
             ui.add_space(8.0);
-            ui.heading(format!("Projets archivés ({})", archived_rows.len()));
+            ui.heading(hub_section_heading(
+                "Projets archivés",
+                archived_rows.len(),
+                archived_registry_rows.len(),
+            ));
             project_cards_grid(
                 ui,
                 &archived_rows,
@@ -714,20 +665,341 @@ impl TrackContentApp {
         }
     }
 
+    /// Modale de création en deux temps : format et profil d'abord, titre ensuite,
+    /// pour que la saisie du titre déclenche seule l'aperçu du gestionnaire de dossiers.
+    fn projects_creation_modal_ui(&mut self, ctx: &egui::Context) {
+        egui::Area::new(egui::Id::new("projects-creation-scrim"))
+            .order(egui::Order::Middle)
+            .fixed_pos(egui::Pos2::ZERO)
+            .show(ctx, |ui| {
+                let (rect, _) = ui.allocate_exact_size(
+                    ctx.content_rect().size().max(egui::vec2(1.0, 1.0)),
+                    egui::Sense::drag(),
+                );
+                ui.painter().rect_filled(
+                    rect,
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_black_alpha(150),
+                );
+            });
+        let step = self.project_catalog.creation_step;
+        let busy = self.project_catalog.creation_rx.is_some();
+        let mut cancel = false;
+        egui::Window::new("Nouveau projet vidéo")
+            .id(egui::Id::new("projects-creation-modal"))
+            .order(egui::Order::Middle)
+            .collapsible(false)
+            .resizable(false)
+            .movable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_width(560.0);
+                match step {
+                    ProjectCreationStep::Format => self.projects_creation_format_step_ui(ui),
+                    ProjectCreationStep::Details => self.projects_creation_details_step_ui(ui),
+                }
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    if step == ProjectCreationStep::Details {
+                        if ui.add_enabled(!busy, egui::Button::new("Retour")).clicked() {
+                            self.project_catalog.creation_step = ProjectCreationStep::Format;
+                            self.project_catalog.creation_preview = None;
+                        }
+                    }
+                    if ui
+                        .add_enabled(!busy, egui::Button::new("Annuler"))
+                        .clicked()
+                    {
+                        cancel = true;
+                    }
+                    if busy {
+                        ui.spinner();
+                        ui.small("Vérification des services et du registre commun…");
+                    }
+                });
+            });
+        // Échapper ferme la modale, mais jamais pendant la création : le gestionnaire
+        // de dossiers est déjà lancé et son reçu ouvrira le Studio de toute façon.
+        if cancel || (!busy && ctx.input(|input| input.key_pressed(egui::Key::Escape))) {
+            self.close_project_creation();
+        }
+    }
+
+    fn projects_creation_format_step_ui(&mut self, ui: &mut egui::Ui) {
+        ui.label(egui::RichText::new("FORMAT DE SORTIE").small().strong());
+        ui.small("Le premier montage du projet démarrera sur ce canevas.");
+        let format = self.project_catalog.creation_format;
+        let mut chosen_format = None;
+        ui.horizontal_wrapped(|ui| {
+            for ratio in crate::editing_studio::CompositionAspectRatio::ALL {
+                if ui
+                    .selectable_label(format == ratio, ratio.label())
+                    .clicked()
+                {
+                    chosen_format = Some(ratio);
+                }
+            }
+        });
+        if let Some(ratio) = chosen_format {
+            self.project_catalog.creation_format = ratio;
+        }
+
+        ui.add_space(12.0);
+        ui.label(egui::RichText::new("PROFIL DE PRODUCTION").small().strong());
+        ui.small("Sert à préparer le plan de production; modifiable ensuite.");
+        let recipes = self.shell.recipes.clone();
+        let selected_recipe = self.project_catalog.creation_recipe;
+        let mut chosen_recipe = None;
+        egui::ScrollArea::vertical()
+            .max_height(210.0)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for (index, recipe) in recipes.iter().enumerate() {
+                    let is_selected = selected_recipe == Some(index);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .selectable_label(is_selected, format!("{:02}", index + 1))
+                            .clicked()
+                        {
+                            chosen_recipe = Some(index);
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(egui::RichText::new(&recipe.title).strong())
+                                    .frame(false)
+                                    .selected(is_selected),
+                            )
+                            .clicked()
+                        {
+                            chosen_recipe = Some(index);
+                        }
+                        ui.small(recipe.content_family.as_str());
+                    });
+                }
+            });
+        if let Some(index) = chosen_recipe {
+            self.project_catalog.creation_recipe = Some(index);
+        }
+
+        ui.add_space(10.0);
+        if recipes.is_empty() {
+            ui.small("Aucun profil chargé: la création reste possible sans plan de production.");
+        }
+        let proceed = egui::Button::new(
+            egui::RichText::new("Continuer vers le titre")
+                .strong()
+                .color(crate::ui_theme::accent_text(ui)),
+        )
+        .fill(crate::ui_theme::accent(ui))
+        .corner_radius(egui::CornerRadius::same(6));
+        let ready = !recipes.is_empty() && self.project_catalog.creation_recipe.is_some();
+        if ui.add_enabled(ready, proceed).clicked() {
+            self.project_catalog.creation_step = ProjectCreationStep::Details;
+            self.project_catalog.creation_preview = None;
+        }
+    }
+
+    fn projects_creation_details_step_ui(&mut self, ui: &mut egui::Ui) {
+        if let Some(index) = self.project_catalog.creation_recipe {
+            if let Some(recipe) = self.shell.recipes.get(index) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.small(format!(
+                        "Profil retenu : {:02} · {} · {}",
+                        index + 1,
+                        recipe.title,
+                        recipe.content_family
+                    ));
+                    if ui.small_button("Changer").clicked() {
+                        self.project_catalog.creation_step = ProjectCreationStep::Format;
+                        self.project_catalog.creation_preview = None;
+                    }
+                });
+            }
+        }
+        ui.label(format!(
+            "Format du premier montage : {}",
+            self.project_catalog.creation_format.label()
+        ));
+        ui.label("Titre exact du nouveau projet");
+        if ui
+            .text_edit_singleline(&mut self.project_catalog.creation_title)
+            .changed()
+        {
+            self.project_catalog.creation_preview = None;
+        }
+        let busy = self.project_catalog.creation_rx.is_some();
+        let title_is_empty = self.project_catalog.creation_title.is_empty();
+        let preview_current = self
+            .project_catalog
+            .creation_preview
+            .as_ref()
+            .is_some_and(|value| {
+                value["title"].as_str() == Some(self.project_catalog.creation_title.as_str())
+            });
+        let mut requested_preview = false;
+        let mut requested_create = false;
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(
+                    !busy && !title_is_empty,
+                    egui::Button::new("Vérifier le projet"),
+                )
+                .clicked()
+            {
+                requested_preview = true;
+            }
+            let create = egui::Button::new(
+                egui::RichText::new("Créer et ouvrir le Studio")
+                    .strong()
+                    .color(crate::ui_theme::accent_text(ui)),
+            )
+            .fill(crate::ui_theme::accent(ui))
+            .corner_radius(egui::CornerRadius::same(6));
+            if ui.add_enabled(!busy && preview_current, create).clicked() {
+                requested_create = true;
+            }
+        });
+        if let Some(value) = &self.project_catalog.creation_preview {
+            ui.label(format!(
+                "Dossier prévu : {}",
+                value["localId"].as_str().unwrap_or_default()
+            ));
+            ui.label(value["action"].as_str().unwrap_or_default());
+        } else if !title_is_empty {
+            ui.small("Aperçu obligatoire avant toute écriture dans le registre commun.");
+        }
+        if requested_preview || requested_create {
+            let title = self.project_catalog.creation_title.clone();
+            let preview = requested_preview && !requested_create;
+            let (sender, receiver) = mpsc::channel();
+            self.project_catalog.creation_rx = Some(receiver);
+            self.shell.error = None;
+            std::thread::spawn(move || {
+                let _ = sender.send(crate::project_coordinator::run(&title, preview));
+            });
+        }
+    }
+
+    pub(super) fn close_project_creation(&mut self) {
+        self.project_catalog.creation_open = false;
+        self.project_catalog.creation_step = ProjectCreationStep::default();
+        self.project_catalog.creation_recipe = None;
+        self.project_catalog.creation_preview = None;
+        self.project_catalog.creation_title.clear();
+    }
+
+    /// État du registre sur une ligne : la liste locale reste utilisable même
+    /// quand la correspondance Studio/D1 ou CapCut n'a pas encore pu être vérifiée.
+    fn projects_registry_status_line(&mut self, ui: &mut egui::Ui) {
+        let state = self.project_catalog.registry_sync_state;
+        let color = match state {
+            ProjectRegistrySyncUiState::Pending | ProjectRegistrySyncUiState::Failed => {
+                ui.visuals().weak_text_color()
+            }
+            ProjectRegistrySyncUiState::Running | ProjectRegistrySyncUiState::Succeeded => {
+                crate::ui_theme::success(ui)
+            }
+        };
+        let mut refresh_requested = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(color, &self.project_catalog.registry_sync_status);
+            ui.small(format!(
+                "{} actifs · {} archivés",
+                self.project_catalog.registry_projects.len(),
+                self.project_catalog.archived_registry_projects.len()
+            ));
+            if state != ProjectRegistrySyncUiState::Succeeded {
+                ui.small("correspondance Studio/D1 et CapCut non vérifiée");
+            }
+            if ui.small_button("Actualiser").clicked() {
+                refresh_requested = true;
+            }
+            if let Ok(root) = crate::project_root::discover_canonical_project_root() {
+                ui.small(format!("registre : {}", root.display()));
+            }
+        });
+        if let Some(error) = self.project_catalog.registry_refresh_error.as_deref() {
+            ui.colored_label(
+                crate::ui_theme::warning(ui),
+                format!("Lecture du registre projet indisponible : {error}"),
+            );
+        }
+        if refresh_requested {
+            self.refresh_projects();
+        }
+    }
+
+    /// Recherche et filtres du Hub. Les compteurs viennent des seules colonnes
+    /// projetées par le registre canonique: état de liaison CapCut et archive.
+    fn projects_hub_filters_ui(&mut self, ui: &mut egui::Ui) {
+        let query = self.project_catalog.hub_query.trim().to_lowercase();
+        let active = self
+            .project_catalog
+            .registry_projects
+            .iter()
+            .filter(|project| project_matches_hub_query(project, &query))
+            .collect::<Vec<_>>();
+        let archived = self
+            .project_catalog
+            .archived_registry_projects
+            .iter()
+            .filter(|project| project_matches_hub_query(project, &query))
+            .count();
+        let verified = active
+            .iter()
+            .filter(|project| project.link_status == "verified")
+            .count();
+        let attention = active.len() - verified;
+        let total = active.len() + archived;
+        let filter = self.project_catalog.hub_filter;
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.project_catalog.hub_query)
+                    .hint_text("Rechercher un titre, un dossier, un projectId…")
+                    .desired_width(300.0),
+            );
+            for (choice, label, count) in [
+                (ProjectHubFilter::All, "Tous", total),
+                (ProjectHubFilter::Verified, "Liaison vérifiée", verified),
+                (
+                    ProjectHubFilter::NeedsAttention,
+                    "Liaison à reprendre",
+                    attention,
+                ),
+                (ProjectHubFilter::Archived, "Archivés", archived),
+            ] {
+                if ui
+                    .selectable_label(filter == choice, format!("{label} ({count})"))
+                    .clicked()
+                {
+                    self.project_catalog.hub_filter = choice;
+                }
+            }
+        });
+    }
+
     fn show_active_project_card(
         &mut self,
         ui: &mut egui::Ui,
         project: &crate::storage::ProjectRegistryProjection,
         project_activation_blocked: bool,
     ) {
+        let is_active = project.project_id == self.shell.project_id;
+        let accent = crate::ui_theme::accent(ui);
+        let on_accent = crate::ui_theme::accent_text(ui);
         crate::ui_theme::workspace_panel(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.strong(&project.title);
-                if project.project_id == self.shell.project_id {
-                    ui.colored_label(crate::ui_theme::success(ui), "ACTIF");
-                }
+                self::project_card_tile(ui, project, is_active);
+                ui.vertical(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.strong(&project.title);
+                        if is_active {
+                            self::project_status_pill(ui, "ACTIF", accent, on_accent);
+                        }
+                    });
+                    project_card_metadata(ui, project);
+                });
             });
-            project_card_metadata(ui, project);
             ui.colored_label(
                 if project.link_status != "verified" {
                     crate::ui_theme::error(ui)
@@ -767,29 +1039,40 @@ impl TrackContentApp {
             }
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Ouvrir le dossier").clicked() {
-                    self.open_dossier(&project.folder_id);
-                    self.shell.screen = Screen::Module;
-                    self.shell.selected_tool_id = "dossiers".to_owned();
-                }
-                if self
-                    .project_catalog
-                    .projects
-                    .iter()
-                    .any(|native| native.project_id == project.project_id)
-                    && ui
-                        .add_enabled(!project_activation_blocked, egui::Button::new("Activer"))
-                        .clicked()
+                let studio = egui::Button::new(
+                    egui::RichText::new(if is_active {
+                        "Reprendre dans le Studio"
+                    } else {
+                        "Ouvrir dans le Studio"
+                    })
+                    .strong()
+                    .color(on_accent),
+                )
+                .fill(accent)
+                .corner_radius(egui::CornerRadius::same(6))
+                .min_size(egui::vec2(190.0, 30.0));
+                if ui
+                    .add_enabled(!project_activation_blocked, studio)
+                    .on_disabled_hover_text(
+                        "Le projet ne peut pas changer pendant un import en cours.",
+                    )
+                    .clicked()
                 {
-                    if let Some(native) = self
-                        .project_catalog
-                        .projects
-                        .iter()
-                        .find(|native| native.project_id == project.project_id)
-                        .cloned()
-                    {
-                        self.activate_project(&native);
+                    if let Err(error) = self.try_activate_project_identity(
+                        &project.project_id,
+                        &project.title,
+                        project.draft_id.as_deref().unwrap_or_default(),
+                    ) {
+                        self.shell.error = Some(error);
+                    } else {
+                        self.navigate_to_primary(Screen::EditingStudio);
                     }
+                }
+                if ui.button("Ouvrir le dossier").clicked() {
+                    self.workspaces.panel.activate(RightPanelTab::Dossier);
+                    self.workspaces.panel.set_visible(true);
+                    self.shell.layout_preferences.panel_visible = true;
+                    self.mark_layout_preferences_dirty();
                 }
                 if ui.button("Médias du projet").clicked() {
                     self.open_project_media_gallery(&project.project_id, None);
@@ -803,12 +1086,19 @@ impl TrackContentApp {
         ui: &mut egui::Ui,
         project: &crate::storage::ProjectRegistryProjection,
     ) {
+        let pill_fill = ui.visuals().faint_bg_color;
+        let pill_text = ui.visuals().weak_text_color();
         crate::ui_theme::workspace_panel(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.strong(&project.title);
-                ui.colored_label(ui.visuals().weak_text_color(), "ARCHIVÉ");
+                self::project_card_tile(ui, project, false);
+                ui.vertical(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.strong(&project.title);
+                        self::project_status_pill(ui, "ARCHIVÉ", pill_fill, pill_text);
+                    });
+                    project_card_metadata(ui, project);
+                });
             });
-            project_card_metadata(ui, project);
             ui.colored_label(
                 if project.link_status == "verified" {
                     crate::ui_theme::success(ui)
@@ -1020,50 +1310,39 @@ impl TrackContentApp {
             ui.colored_label(crate::ui_theme::success(ui), notice);
         }
     }
-
-    pub(super) fn reference_screen(&mut self, ui: &mut egui::Ui) {
-        let Some(page) = crate::tool_catalog::REFERENCE_PAGES
-            .iter()
-            .find(|page| page.id == self.shell.selected_reference_id)
-        else {
-            ui.colored_label(
-                crate::ui_theme::error(ui),
-                "Ressource absente du catalogue.",
-            );
-            return;
-        };
-        ui.heading(page.title);
-        ui.label(page.summary);
-        ui.colored_label(crate::ui_theme::warning(ui), page.native_status);
-        if !page.source_reference.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(format!("Source : {}", page.source_reference));
-                if ui.button("Copier l’URL source").clicked() {
-                    ui.ctx().copy_text(page.source_url.to_owned());
-                    self.shell.notice =
-                        Some("URL source copiée; aucun navigateur n’a été ouvert.".to_owned());
-                }
-            });
-        }
-        ui.collapsing("Commandes natives disponibles pour les agents", |ui| {
-            for command in page.native_commands {
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(*command).monospace());
-                    if ui.button("Copier").clicked() {
-                        ui.ctx().copy_text((*command).to_owned());
-                        self.shell.notice = Some("Commande copiée.".to_owned());
-                    }
-                });
-            }
-        });
-        ui.add_space(10.0);
-    }
 }
 
 fn browser_screen_insets(_size: egui::Vec2) -> (i8, i8) {
     // The browser screen owns the full content canvas. Its rail, toolbar, and
     // framed CEF surface provide their own deliberate insets.
     (0, 0)
+}
+
+/// Le registre ne porte ni durée, ni miniature, ni format: la recherche ne
+/// compare donc que les identifiants et le titre réellement projetés.
+fn project_matches_hub_query(
+    project: &crate::storage::ProjectRegistryProjection,
+    query: &str,
+) -> bool {
+    query.is_empty()
+        || [
+            Some(project.title.as_str()),
+            Some(project.folder_id.as_str()),
+            Some(project.project_id.as_str()),
+            project.draft_id.as_deref(),
+            project.observed_capcut_title.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|field| field.to_lowercase().contains(query))
+}
+
+fn hub_section_heading(label: &str, visible: usize, total: usize) -> String {
+    if visible == total {
+        format!("{label} ({total})")
+    } else {
+        format!("{label} ({visible} sur {total})")
+    }
 }
 
 const PROJECTS_TWO_COLUMN_MIN_WIDTH: f32 = 1_120.0;
@@ -1110,6 +1389,48 @@ fn project_cards_grid(
                 ui.end_row();
             }
         });
+}
+
+/// Ancrage visuel de la carte : le numéro de dossier du registre canonique, peint
+/// sur une tuile. Aucune vignette n'existe pour un projet, rien n'est simulé.
+fn project_card_tile(
+    ui: &mut egui::Ui,
+    project: &crate::storage::ProjectRegistryProjection,
+    accent: bool,
+) {
+    let fill = if accent {
+        crate::ui_theme::accent(ui)
+    } else {
+        ui.visuals().faint_bg_color
+    };
+    let text = if accent {
+        crate::ui_theme::accent_text(ui)
+    } else {
+        ui.visuals().text_color()
+    };
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(46.0, 46.0), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(8), fill);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        &project.folder_id,
+        egui::FontId::proportional(15.0),
+        text,
+    );
+}
+
+/// Pastille d'état peinte, posée à côté du titre plutôt qu'en simple ligne colorée.
+fn project_status_pill(ui: &mut egui::Ui, label: &str, fill: egui::Color32, text: egui::Color32) {
+    let galley =
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), egui::FontId::proportional(10.0), text);
+    let size = egui::vec2(galley.size().x + 12.0, galley.size().y + 6.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(4), fill);
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, text);
 }
 
 fn project_card_metadata(ui: &mut egui::Ui, project: &crate::storage::ProjectRegistryProjection) {

@@ -745,14 +745,18 @@ fn comment_card(ui: &mut egui::Ui, workspace: &mut StudioWorkspace, comment: &Co
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     egui::Frame::new()
-                        .fill(egui::Color32::from_rgb(248, 238, 218))
+                        .fill(crate::ui_theme::STUDIO_SURFACE_BG)
+                        .stroke(egui::Stroke::new(
+                            1.0,
+                            crate::ui_theme::STUDIO_BORDER_ACTIVE,
+                        ))
                         .corner_radius(egui::CornerRadius::same(5))
                         .inner_margin(egui::Margin::symmetric(8, 3))
                         .show(ui, |ui| {
                             ui.label(
                                 egui::RichText::new(status_label(&comment.status))
                                     .small()
-                                    .color(egui::Color32::from_rgb(145, 94, 24)),
+                                    .color(crate::ui_theme::warning(ui)),
                             );
                         });
                 });

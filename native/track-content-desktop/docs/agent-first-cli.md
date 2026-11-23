@@ -1,5 +1,7 @@
 # Contrat d’utilisation agent-first
 
+> **État au 22 novembre 2026 :** Outils web n’est pas une surface Desktop. Utiliser `/tools` en navigateur après un lancement manuel de `pnpm dev`; les commandes et le catalogue natifs restent indépendants. Les mentions ci-dessous d’un écran ou d’un démarrage Outils sont historiques.
+
 Le [guide de pilotage live](agent-first/live-control.md) décrit le canal `desktop`, le helper CLI partagé par les agents, les événements techniques, les entrées natives et les captures. La conversation intégrée a été retirée; le Studio prépare maintenant des références de contexte locales que l’utilisateur colle lui-même dans son agent. Les commandes métier ci-dessous restent complémentaires.
 
 ## Création commune et profil partagé — 5 octobre 2026

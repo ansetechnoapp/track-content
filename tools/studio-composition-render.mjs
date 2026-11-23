@@ -11,10 +11,10 @@ import { renderOutputDimensions, validateRenderSourceDimensions, validateRendere
 import { validateRenderedDuration } from "./render-duration.mjs";
 import { resolveDesktopDataRoot, resolveRuntime } from "./hyperframes-native-runner.mjs";
 import { isPathInside, samePathOnDisk } from "./canonical-paths.mjs";
-import { desktopCanvasRenderMode } from "./canvas-desktop-browser.mjs";
+import { desktopCanvasRenderMode, writeCanvasRendererDiagnostic } from "./canvas-desktop-browser.mjs";
 import { renderCompositionFramesInDesktopCef } from "./studio-composition-render-browser.mjs";
-import { writeCanvasRendererDiagnostic } from "./canvas-desktop-browser.mjs";
 import { summarizeAppliedVideoVariations } from "./studio-video-variations.mjs";
+import { projectImageSequencers } from "./studio-hyperframes-image-sequencer.mjs";
 
 const MAX_FRAMES = 216_000;
 const MAX_RENDER_SECONDS = 3_600;
@@ -34,6 +34,26 @@ function emit(type, fields = {}) {
 
 function fail(message) {
   throw new Error(message);
+}
+
+function imageSequencerCollection(composition) {
+  const source = composition || {};
+  const hasCamel = Object.hasOwn(source, "imageSequencers");
+  const hasSnake = Object.hasOwn(source, "image_sequencers");
+  if (hasCamel && hasSnake) {
+    const camel = source.imageSequencers;
+    const snake = source.image_sequencers;
+    if (!Array.isArray(camel) || !Array.isArray(snake)) {
+      fail("La liste des séquenceurs d’images est invalide.");
+    }
+    if (camel === snake) return camel;
+    if (camel.length === 0) return snake;
+    if (snake.length === 0) return camel;
+    fail("La composition fournit deux listes de séquenceurs d’images ambiguës.");
+  }
+  if (hasCamel) return source.imageSequencers;
+  if (hasSnake) return source.image_sequencers;
+  return [];
 }
 
 export function parseArgs(argv) {
@@ -200,12 +220,18 @@ export function isQuizFrameVisuallyBlank(stats) {
 }
 
 export function isSupportedCompositionSchemaVersion(schemaVersion) {
-  return [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].includes(Number(schemaVersion));
+  return [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].includes(Number(schemaVersion));
 }
 
 export function validateCompositionRenderCompatibility(composition) {
   if (!isSupportedCompositionSchemaVersion(composition?.schema_version)) {
     fail("Cette version de composition n’est pas prise en charge par le moteur de rendu.");
+  }
+
+  const sequencers = imageSequencerCollection(composition);
+  if (!Array.isArray(sequencers)) fail("La liste des séquenceurs d’images est invalide.");
+  if (sequencers.length) {
+    projectImageSequencers({ ...composition, image_sequencers: sequencers });
   }
 
   const quizClips = composition?.quiz_clips ?? composition?.quizClips ?? [];
@@ -413,7 +439,20 @@ export function calculateCompositionDurationUs(composition) {
   const textAudio = composition.text_audio ?? composition.textAudio ?? {};
   const motionDuration = (textAudio.motion_elements ?? textAudio.motionElements ?? [])
     .reduce((duration, element) => Math.max(duration, resolveMotionElementEndUs(composition, element)), 0);
-  return Math.max(clipDuration, motionDuration);
+  const sequencers = imageSequencerCollection(composition);
+  if (!Array.isArray(sequencers)) fail("La liste des séquenceurs d’images est invalide.");
+  const sequencerDuration = sequencers.reduce((duration, sequencer) => {
+    const startUs = Number(sequencer?.start_us ?? sequencer?.startUs);
+    const durationUs = Number(sequencer?.duration_us ?? sequencer?.durationUs);
+    const endUs = startUs + durationUs;
+    if (!Number.isSafeInteger(startUs) || startUs < 0
+      || !Number.isSafeInteger(durationUs) || durationUs < 1
+      || !Number.isSafeInteger(endUs) || endUs > 6 * 60 * 60 * 1_000_000) {
+      fail("La plage temporelle d’un séquenceur d’images est invalide.");
+    }
+    return Math.max(duration, endUs);
+  }, 0);
+  return Math.max(clipDuration, motionDuration, sequencerDuration);
 }
 
 export function validateVideoTrackOverlaps(composition) {
@@ -519,6 +558,14 @@ export function collectReferencedAssets(composition) {
     const id = String(clip.asset_id || "");
     if (byId.has(id) && byId.get(id) !== "image") fail("Un identifiant de média est partagé entre plusieurs types incompatibles.");
     byId.set(id, "image");
+  }
+  for (const sequencer of composition.image_sequencers || []) {
+    for (const slot of sequencer?.slots || []) {
+      if (slot?.asset_id === null || slot?.asset_id === undefined) continue;
+      const id = String(slot.asset_id);
+      if (byId.has(id) && byId.get(id) !== "image") fail("Un slot de séquenceur référence un média d’un type incompatible.");
+      byId.set(id, "image");
+    }
   }
   for (const clip of composition.quiz_clips || []) {
     if (!clip.clue_asset_id) continue;
@@ -1264,7 +1311,7 @@ async function main() {
       emit("ready", {
         runId,
         engine: { id: "pixi_webcodecs", version: "8.19.0" },
-        surface: renderMode === "cef_osr" ? "canvas_renderer_cef" : "tools_cef",
+        surface: "canvas_renderer_cef",
         renderMode,
         resolution: { width: prepared.width, height: prepared.height },
         frameCount: prepared.frameCount,
@@ -1291,7 +1338,7 @@ async function main() {
         }),
       });
       if (controller.signal.aborted) throw new Error("Rendu annulé.");
-      const expectedSurface = renderMode === "cef_osr" ? "canvas_renderer_cef" : "tools_cef";
+      const expectedSurface = "canvas_renderer_cef";
       if (!rendererReceipt || rendererReceipt.surface !== expectedSurface
         || rendererReceipt.backend !== "webgl2"
         || rendererReceipt.pixiVersion !== "8.19.0"

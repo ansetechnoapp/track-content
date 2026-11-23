@@ -29,7 +29,7 @@ Consignes permanentes extraites de la racine et classées par thème. Voir [l’
 
 ### Périmètre de l’application
 
-- Dans l’application web existante, la route `/tools` reste la surface de maintenance prioritaire pour les outils, l’automatisation vidéo et CapCut. Elle devient aussi l’interface web à intégrer au logiciel de bureau selon le `memory/agents/07-logiciel-de-bureau.md`; conserver ses parcours et ses autorités de persistance pendant la progression native.
+- La route web `/tools` reste la surface de maintenance des outils, de l’automatisation vidéo et de CapCut. Elle se lance manuellement avec `pnpm dev`, puis s’utilise dans le navigateur à `http://127.0.0.1:3100/tools` (port configurable par `TRACK_APP_PORT`). Le logiciel Desktop ne l’intègre pas et ne démarre ni son serveur ni ses services.
 - La route `/studio` est déclarée en échec pour la suite du projet. Ne plus y investir de temps et ne pas y ajouter de fonctionnalités. L’échec porte sur la **surface** : la route `/studio`, son API `/api/studio/projects`, sa table `studio_projects` (flux « plan Studio ») et le client Redux associé. Il ne porte pas sur le modèle de production : les projets de `content_production_projects` et leur `projectId` restent l’autorité d’identité (voir la section « Identité et liaison des projets de production / CapCut » de `memory/agents/04-identite-projets-production.md`).
 - Cette décision ne supprime pas `/studio` et ne modifie pas rétroactivement les données ou les projets CapCut existants.
 

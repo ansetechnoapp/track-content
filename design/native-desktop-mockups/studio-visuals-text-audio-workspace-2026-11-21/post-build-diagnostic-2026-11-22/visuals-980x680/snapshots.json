@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\bb257994a1d94c2dcc124e331086c427ee78c6bea90b4da5279e44af54655b52\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 980,
+    "height": 680
+  },
+  "projectState": "active",
+  "projectTitle": "Diagnostic Visuels compact · fixture synthétique",
+  "scriptSourceScenario": null,
+  "scriptSourceWidthOverridePoints": null,
+  "selectedClipKind": null,
+  "selectedClipKindOverride": null,
+  "scriptSourceSelectedClipId": null,
+  "studioQuizFixture": false,
+  "executableSha256": "55cf3007c49af2b48067a6cd6099554c7d31c6086a9070e4f07965bb90402e20",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-b3t1K5",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-in-memory-script-visuals-document-and-independent-timeline; generated PNG in temporary profile; no user script, media, or composition data",
+  "studioFixture": "script-visuals",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "snapshots": [
+    {
+      "surface": "editing-studio-script-visuals-compact",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-visuals-text-audio-workspace-2026-11-21\\post-build-diagnostic-2026-11-22\\visuals-980x680\\editing-studio-script-visuals-compact.png",
+      "sha256": "c91287faa5d9db0f9ca5b8ec26d41c0e3f1098196db13581ddaddc10c2238622",
+      "width": 980,
+      "height": 680
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

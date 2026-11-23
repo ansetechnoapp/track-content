@@ -6,7 +6,6 @@ import { toolContextRequirement } from "../domain/tool-catalog";
 import { readableErrorMessage } from "../domain/errors";
 import { activeCapCutLinkRequirementError, type CapCutDraftLink, type ContentProductionProject } from "../domain/content-production";
 import { capcutReportToMediaRecords, type ContentMediaRecord } from "../domain/content-media";
-import type { ToolRun } from "../domain/tools-workspace";
 import type { ThoughtTree } from "../domain/thought-tree";
 import {
   normalizeStudioRoute,
@@ -24,8 +23,7 @@ import {
   themeHydrateRequested,
 } from "../store/studio-slice";
 import { selectProjects, selectThoughtTrees, selectWorkspaceHydrated, selectWorkspacePhase } from "../store/workspace-slice";
-import { selectToolsAssets, selectToolsHydrated, selectToolsRuns, toolsHydrateRequested, toolsStorageKey } from "../store/tools-slice";
-import { selectLocalPersistenceRecord } from "../store/local-persistence-slice";
+import { selectToolsAssets, selectToolsHydrated, toolsHydrateRequested } from "../store/tools-slice";
 import {
   flushWorkspaceDocument,
   linkCapcutDraftAtomically,
@@ -38,8 +36,6 @@ import { useCapcutProjectsQuery, useLazyCapcutDraftInspectionProjectQuery } from
 import ToolsQueryError from "./tools-query-error";
 import StudioProjectManager from "./studio-project-manager";
 import LocalPersistenceStatus from "./local-persistence-status";
-import { useToolsDesktopLifecycle } from "../features/studio/use-tools-desktop-lifecycle";
-import { useToolsDesktopProjectContext } from "../features/studio/use-tools-desktop-project-context";
 import { useToolMediaCatalogSync } from "../features/studio/use-tool-media-catalog-sync";
 import { useStudioRouteLifecycle } from "../features/studio/use-studio-route-lifecycle";
 import { useCapcutProjectReconciliation } from "../features/studio/use-capcut-project-reconciliation";
@@ -69,7 +65,6 @@ type UnifiedStudioShellProps = {
   authenticatedOwnerKey?: string;
 };
 
-const NO_TOOL_RUNS: ToolRun[] = [];
 const NO_PROJECTS: ContentProductionProject[] = [];
 const NO_TREES: ThoughtTree[] = [];
 
@@ -89,13 +84,6 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
   const toolsOwnerKey = useAppSelector((state) => state.tools.ownerKey);
   const toolsOwnerMatches = Boolean(ownerKey && ownerKey === toolsOwnerKey);
   const toolsHydrated = useAppSelector(selectToolsHydrated) && toolsOwnerMatches;
-  const toolRuns = useAppSelector(selectToolsRuns);
-  const toolsPersistence = useAppSelector((state) => {
-    const storageKey = toolsStorageKey(ownerKey);
-    return storageKey && state.tools.ownerKey === ownerKey
-      ? selectLocalPersistenceRecord(state, storageKey)
-      : undefined;
-  });
   const route = useAppSelector((state) => state.studio.route);
   const theme = useAppSelector((state) => state.studio.theme);
   const initialRoute = useMemo(() => {
@@ -116,16 +104,6 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
   const [projectManagerInitialTitle, setProjectManagerInitialTitle] = useState("");
   const [projectManagerOwnerKey, setProjectManagerOwnerKey] = useState("");
   const [capcutLinkNotice, setCapcutLinkNotice] = useState("");
-  const desktopProjectContext = useToolsDesktopProjectContext({
-    enabled: workspace === "tools",
-    projects,
-    workspaceHydrated: hydrated,
-    workspaceOwnerMatches,
-    routeReady,
-  });
-  const desktopProjectControlled = workspace === "tools" && desktopProjectContext.controlled;
-  const desktopContextUsable = !desktopProjectControlled
-    || (desktopProjectContext.ready && desktopProjectContext.result === "applied");
   const mobileMenuToggleRef = useRef<HTMLButtonElement | null>(null);
   const mobileMenuWasOpenRef = useRef(false);
   const capcutInventoryQuery = useCapcutProjectsQuery(undefined, {
@@ -148,9 +126,9 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
     ? activeProject : undefined;
   const staleToolsProject = workspace === "tools" && Boolean(route.projectId) && !toolsProject;
   const activeProjectForWorkspace = workspace === "tools" ? toolsProject : activeProject;
-  const activeProjectId = desktopProjectControlled
-    ? route.projectId
-    : requestedProjectMissing ? "" : activeProjectForWorkspace?.projectId || (workspace === "tools" ? "" : route.projectId);
+  const activeProjectId = requestedProjectMissing
+    ? ""
+    : activeProjectForWorkspace?.projectId || (workspace === "tools" ? "" : route.projectId);
   const activeIdeaId = useMemo(() => {
     if (route.ideaId && trees.some((tree) => tree.ideaId === route.ideaId)) return route.ideaId;
     if (activeProject?.origin?.ideaId && trees.some((tree) => tree.ideaId === activeProject.origin?.ideaId)) return activeProject.origin.ideaId;
@@ -169,45 +147,25 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
     dispatch(toolsHydrateRequested({ ownerKey: authenticatedOwnerKey }));
   }, [authenticatedOwnerKey, dispatch, toolsOwnerKey]);
 
-  const { busy: desktopLifecycleBusy, notice: desktopLifecycleNotice } = useToolsDesktopLifecycle({
-    enabled: workspace === "tools",
-    projects,
-    trees,
-    ownerKey,
-    toolRuns: toolsOwnerMatches ? toolRuns : NO_TOOL_RUNS,
-    toolsHydrated,
-    toolsPersistence,
-  });
-
   const { failure: toolCatalogSyncFailure, retry: retryToolCatalogSync } = useToolMediaCatalogSync({
-    activeProject: desktopProjectControlled && !desktopContextUsable ? undefined : activeProject,
+    activeProject,
     assets: toolAssets,
-    workspaceHydrated: hydrated && (!desktopProjectControlled || desktopContextUsable),
+    workspaceHydrated: hydrated,
     toolsHydrated,
   });
 
   const { notice: capcutDeletionNotice } = useCapcutProjectReconciliation({
     inventory: capcutInventory,
     inventoryError: capcutInventoryQuery.isError,
-    workspaceHydrated: hydrated && (!desktopProjectControlled || desktopContextUsable),
+    workspaceHydrated: hydrated,
     projects,
     route,
     toolsDashboard,
     workspace,
-    projectSelectionControlled: desktopProjectControlled,
   });
   useEffect(() => {
-    const routeToHydrate = desktopProjectControlled
-      ? {
-          ...initialRoute,
-          projectId: desktopProjectContext.projectId,
-          ideaId: "",
-          capcutDraftId: "",
-          capcutMediaId: "",
-        }
-      : initialRoute;
-    dispatch(routeHydrated(routeToHydrate));
-  }, [desktopProjectContext.projectId, desktopProjectControlled, dispatch, initialRoute]);
+    dispatch(routeHydrated(initialRoute));
+  }, [dispatch, initialRoute]);
 
   useEffect(() => {
     dispatch(themeHydrateRequested());
@@ -233,20 +191,11 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
     requestedProjectMissing,
     staleToolsProject,
     toolsDashboard,
-    desktopProjectContext: {
-      controlled: desktopProjectControlled,
-      ready: desktopProjectContext.ready,
-      projectId: desktopProjectContext.projectId,
-      result: desktopProjectContext.result,
-    },
     sessionBootstrapReadyRef,
     setMountedEnvironments,
     setRouteReady,
     setToolsDashboard,
   });
-  useEffect(() => {
-    if (desktopProjectControlled) setProjectManagerOpen(false);
-  }, [desktopProjectContext.snapshot?.request_id, desktopProjectControlled]);
   useEffect(() => {
     if (mobileMenuWasOpenRef.current && !mobileNavigationOpen) {
       const focusTimer = window.setTimeout(() => mobileMenuToggleRef.current?.focus(), 0);
@@ -276,18 +225,6 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
 
 
   function navigate(patch: Partial<StudioRoute>, replace = false) {
-    if (workspace === "tools" && desktopProjectControlled) {
-      if (!desktopContextUsable) return;
-      if (Object.prototype.hasOwnProperty.call(patch, "projectId")
-        && patch.projectId !== desktopProjectContext.projectId) return;
-      const contextProject = projects.find((item) => item.projectId === desktopProjectContext.projectId);
-      const contextDraftId = contextProject
-        ? contextProject.capcutDrafts?.[0]?.draftId || contextProject.comparison?.capcutDraftId || ""
-        : "";
-      if (Object.prototype.hasOwnProperty.call(patch, "capcutDraftId")
-        && patch.capcutDraftId !== contextDraftId) return;
-      patch = { ...patch, projectId: desktopProjectContext.projectId, capcutDraftId: contextDraftId };
-    }
     const next = { ...route, ...patch };
     if (workspace === "content" && next.environment === "tools") {
       window.location.assign(toolsHref(next));
@@ -322,7 +259,6 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
     setProjectManagerOpen(false);
     setProjectManagerCreateMode(false);
     setProjectManagerInitialTitle("");
-    if (desktopProjectControlled) return;
     const project = projects.find((item) => item.projectId === projectId);
     const linkedCapcutDraftId = explicitCapcutDraftId
       || project?.capcutDrafts?.[0]?.draftId
@@ -337,7 +273,7 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
   }
 
   function openNewProjectManager(initialTitle = "") {
-    if (!workspaceOwnerMatches || desktopProjectControlled) return;
+    if (!workspaceOwnerMatches) return;
     setProjectManagerOwnerKey(ownerKey);
     setProjectManagerInitialFilter("active");
     setProjectManagerInitialTitle(initialTitle);
@@ -346,7 +282,7 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
   }
 
   function openProjectManager() {
-    if (!workspaceOwnerMatches || desktopProjectControlled) return;
+    if (!workspaceOwnerMatches) return;
     setProjectManagerOwnerKey(ownerKey);
     setProjectManagerInitialFilter("archived");
     setProjectManagerInitialTitle("");
@@ -356,12 +292,6 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
 
   useEffect(() => {
     if (workspace !== "tools" || search.get("createProject") !== "1") return;
-    if (desktopProjectControlled) {
-      const next = new URL(window.location.href);
-      next.searchParams.delete("createProject");
-      window.history.replaceState(null, "", `${next.pathname}${next.search}${next.hash}`);
-      return;
-    }
     if (!workspaceOwnerMatches || !hydrated) return;
     // This one-shot URL command must open the project manager, then remove its own query flag.
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -373,7 +303,7 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
     const next = new URL(window.location.href);
     next.searchParams.delete("createProject");
     window.history.replaceState(null, "", `${next.pathname}${next.search}${next.hash}`);
-  }, [desktopProjectControlled, hydrated, ownerKey, search, workspace, workspaceOwnerMatches]);
+  }, [hydrated, ownerKey, search, workspace, workspaceOwnerMatches]);
 
   function closeProjectManager() {
     setProjectManagerCreateMode(false);
@@ -531,23 +461,13 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
     const scriptsTool = route.tool === "scripts";
     const mediaTool = route.tool === "media";
     const projectlessTool = toolRequirement === "none";
-    if (desktopProjectControlled && desktopProjectContext.result === "rejected") {
-      return <section className="studio-empty" role="alert" aria-live="assertive"><strong>Le projet global n’est pas synchronisé avec /tools</strong><span>{desktopProjectContext.failure || "Le logiciel Desktop n’a pas confirmé l’identité du projet. Aucune donnée d’un autre projet n’a été ouverte."}</span></section>;
-    }
-    if (desktopProjectControlled && !desktopProjectContext.projectId && !projectlessTool) {
-      return <section className="studio-empty" role="status"><strong>Aucun projet global sélectionné</strong><span>Choisis le projet dans le sélecteur global du logiciel Track Content Desktop pour ouvrir cet outil.</span></section>;
-    }
     if (!projectlessTool && (!activeProjectId || !activeProject || (toolRequirement === "capcut" && (!linkedDraftId || activeCapCutLinkRequirementError(activeProject))))) return <StudioProjectRequired projects={projects} onCreateProject={() => openNewProjectManager()} />;
     const toolContext = {
       projectId: projectlessTool ? "" : activeProjectId,
       draftId: projectlessTool ? "" : linkedDraftId,
     };
     const contextLabel = projectlessTool
-      ? desktopProjectControlled
-        ? activeProject?.title
-          ? `${activeProject.title} · Dossiers et prompts`
-          : "Aucun projet global sélectionné · Dossiers et prompts"
-        : "Dossiers et prompts"
+      ? "Dossiers et prompts"
       : activeProject?.title || "Dossier vidéo";
     const draftLabel = `Cible CapCut : ${toolContext.draftId}`;
     return <div className="studio-tool-environments"><section key={route.tool} className="studio-tool-environment is-active">
@@ -560,16 +480,12 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
           tool={route.tool}
           route={route}
           projects={projectlessTool ? NO_PROJECTS : projects}
-          activeProjectId={projectlessTool
-            ? desktopProjectControlled ? desktopProjectContext.projectId : ""
-            : activeProjectId}
+          activeProjectId={projectlessTool ? "" : activeProjectId}
           activeProject={projectlessTool ? undefined : activeProject}
           onNavigate={navigate}
           onNavigateCapcutMedia={navigateToCapcutMedia}
           onLinkDraft={linkCapcutDraft}
           onReplaceCapcutDraft={replaceCapcutDraft}
-          onCreateStudioProject={desktopProjectControlled ? undefined : openNewProjectManager}
-          projectSelectionControlled={desktopProjectControlled}
           onAudacityLinkChanged={handleAudacityLinkChanged}
           onMediaChanged={handleProjectMediaChanged}
         />
@@ -587,7 +503,6 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
         onNavigate={navigate}
         onCreateProject={() => openNewProjectManager()}
         onOpenProjectManager={openProjectManager}
-        projectSelectionControlled={desktopProjectControlled}
       />
     );
   }
@@ -601,11 +516,6 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
       if (!workspaceOwnerMatches && (toolsDashboard || route.tool !== "dossiers")) {
         const ownerState = workspaceOwnerKey ? "ne correspond pas à la session authentifiée" : "n’a pas encore été chargé";
         return <section className="studio-empty tools-owner-mismatch" role="alert" aria-live="assertive"><strong>Le propriétaire du workspace n’est pas vérifié</strong><span>L’identité du workspace {ownerState}. Les projets et outils liés restent masqués jusqu’à ce que le bon espace de travail soit chargé.</span><button type="button" onClick={() => void dispatch(retryWorkspace())}>Vérifier l’espace de travail</button></section>;
-      }
-      if (desktopProjectControlled
-        && desktopProjectContext.result === "rejected"
-        && (toolsDashboard || route.tool !== "dossiers")) {
-        return <section className="studio-empty" role="alert" aria-live="assertive"><strong>Le projet global n’est pas synchronisé avec /tools</strong><span>{desktopProjectContext.failure || "Le logiciel Desktop n’a pas confirmé l’identité du projet. Aucune donnée d’un autre projet n’a été ouverte."}</span></section>;
       }
       return toolsDashboard ? renderToolsDashboard() : renderTools();
     }
@@ -626,9 +536,7 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
 
   const capcutToolActive = route.environment === "tools" && !toolsDashboard && route.tool === "capcut";
 
-  if (!routeReady
-    || (workspace === "content" && initialRoute.environment === "tools")
-    || (workspace === "tools" && desktopProjectControlled && !desktopProjectContext.ready)) {
+  if (!routeReady || (workspace === "content" && initialRoute.environment === "tools")) {
     return (
       <main className="studio-loading" aria-busy="true">
         <p>Ouverture de l’espace de travail…</p>
@@ -638,8 +546,6 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
 
   return (
     <main className={`studio-shell ${workspace === "tools" ? "studio-shell-tools" : ""} ${capcutToolActive ? "studio-shell-capcut" : ""}`} data-studio-theme={theme}>
-      {desktopLifecycleNotice ? <div className="desktop-lifecycle-notice" role="status" aria-live="polite">{desktopLifecycleNotice}</div> : null}
-      {desktopLifecycleBusy ? <div className="desktop-lifecycle-shield" role="status" aria-live="assertive"><span className="studio-inline-spinner" aria-hidden="true" />{desktopLifecycleNotice || "Synchronisation des documents…"}</div> : null}
       <StudioMobileNavigation
         workspace={workspace}
         route={route}
@@ -647,7 +553,7 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
         onNavigate={navigate}
         onOpenToolsDashboard={() => openToolsDashboard()}
         onOpenProjectManager={() => openNewProjectManager()}
-        projectActionsEnabled={workspaceOwnerMatches && !desktopProjectControlled}
+        projectActionsEnabled={workspaceOwnerMatches}
         onSelectEnvironment={selectEnvironment}
         open={mobileNavigationOpen}
         onToggle={() => setMobileNavigationOpen((current) => !current)}
@@ -661,7 +567,7 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
         onNavigate={navigate}
         onOpenToolsDashboard={() => openToolsDashboard()}
         onOpenProjectManager={() => openNewProjectManager()}
-        projectActionsEnabled={workspaceOwnerMatches && !desktopProjectControlled}
+        projectActionsEnabled={workspaceOwnerMatches}
         onSelectEnvironment={selectEnvironment}
       />
 
@@ -670,7 +576,7 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
           workspace={workspace}
           label={meta.label}
           projects={projects}
-          projectActionsEnabled={workspaceOwnerMatches && !desktopProjectControlled}
+          projectActionsEnabled={workspaceOwnerMatches}
           activeProjectId={activeProjectId}
           capcutInventory={capcutInventory}
           status={localStatus}

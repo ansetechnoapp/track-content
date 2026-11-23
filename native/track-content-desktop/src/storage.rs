@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 mod browser_media;
 mod project_revisions;
 
-const CURRENT_SCHEMA_VERSION: i64 = 15;
+const CURRENT_SCHEMA_VERSION: i64 = 16;
 
 pub struct Database {
     pub(crate) connection: Connection,
@@ -1067,6 +1067,23 @@ impl Database {
                 )
                 .map_err(|error| {
                     format!("Impossible de préparer l’idempotence des recommandations Visuels du script : {error}")
+                })?;
+        }
+        if current_schema_version < 16 {
+            connection
+                .execute_batch(
+                    "BEGIN IMMEDIATE;
+                     CREATE INDEX IF NOT EXISTS studio_compositions_created_cursor
+                       ON studio_compositions(project_id, created_at_ms, composition_id);
+                     CREATE INDEX IF NOT EXISTS studio_script_visual_transfers_cursor
+                       ON studio_script_visual_transfers(project_id, document_id, committed_at_ms DESC, operation_id DESC);
+                     CREATE INDEX IF NOT EXISTS studio_script_visual_operations_cursor
+                       ON studio_script_visual_transfer_operations(project_id, document_id, created_at_ms DESC, operation_id DESC);
+                     PRAGMA user_version = 16;
+                     COMMIT;",
+                )
+                .map_err(|error| {
+                    format!("Impossible de préparer les curseurs stables du Studio : {error}")
                 })?;
         }
 
@@ -4013,6 +4030,23 @@ fn design_frame_duration_migration_preserves_legacy_rows_as_unassigned() {
                        created_at_ms INTEGER NOT NULL,
                        UNIQUE(scene_id,sequence)
                      );
+                     CREATE TABLE studio_compositions (
+                       composition_id TEXT PRIMARY KEY,
+                       project_id TEXT NOT NULL,
+                       created_at_ms INTEGER NOT NULL
+                     );
+                     CREATE TABLE studio_script_visual_transfers (
+                       operation_id TEXT NOT NULL,
+                       project_id TEXT NOT NULL,
+                       document_id TEXT NOT NULL,
+                       committed_at_ms INTEGER NOT NULL
+                     );
+                     CREATE TABLE studio_script_visual_transfer_operations (
+                       operation_id TEXT NOT NULL,
+                       project_id TEXT NOT NULL,
+                       document_id TEXT NOT NULL,
+                       created_at_ms INTEGER NOT NULL
+                     );
                      INSERT INTO studio_design_frames(frame_id,project_id,scene_id,sequence,created_at_ms)
                        VALUES('legacy-frame','legacy-project','legacy-scene',1,1);
                      PRAGMA user_version = 12;",
@@ -4033,7 +4067,7 @@ fn design_frame_duration_migration_preserves_legacy_rows_as_unassigned() {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(version, 15);
+        assert_eq!(version, 16);
         assert_eq!(legacy_duration, None);
         let legacy_clip_id: Option<String> = database
             .connection
@@ -4182,7 +4216,19 @@ fn design_frame_duration_migration_preserves_legacy_rows_as_unassigned() {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(version, 15);
+        let cursor_index_count: i64 = database
+            .connection
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN (
+                   'studio_compositions_created_cursor',
+                   'studio_script_visual_transfers_cursor',
+                   'studio_script_visual_operations_cursor'
+                 )",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(version, 16);
         assert_eq!(
             columns,
             vec![
@@ -4195,6 +4241,7 @@ fn design_frame_duration_migration_preserves_legacy_rows_as_unassigned() {
             ]
         );
         assert_eq!(document_index_count, 1);
+        assert_eq!(cursor_index_count, 3);
         drop(database);
 
         let reopened = Database::open_at(&root).unwrap();
@@ -4202,7 +4249,7 @@ fn design_frame_duration_migration_preserves_legacy_rows_as_unassigned() {
             .connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(reopened_version, 15);
+        assert_eq!(reopened_version, 16);
         drop(reopened);
         fs::remove_dir_all(root).unwrap();
     }
@@ -5088,6 +5135,9 @@ fn design_frame_duration_migration_preserves_legacy_rows_as_unassigned() {
             artifact("dynamic-text-srt", "srt", "hash-srt"),
             artifact("dynamic-text-manifest", "manifest", "hash-manifest"),
         ];
+        database
+            .save_operation_and_artifacts(&operation, &outputs)
+            .unwrap();
         database
             .save_operation_and_artifacts(&operation, &outputs)
             .unwrap();

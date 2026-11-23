@@ -13,6 +13,68 @@ use super::{
 
 pub const SCRIPT_VISUAL_TRANSFER_RECEIPT_SCHEMA_VERSION: u32 = 3;
 pub const SCRIPT_VISUAL_TRANSFER_OPERATION_SCHEMA_VERSION: u32 = 1;
+const MAX_SCRIPT_VISUAL_DOCUMENT_BYTES: usize = 64 * 1024 * 1024;
+pub const TRANSFER_HISTORY_PAGE_SIZE: usize = 50;
+pub const MAX_TRANSFER_HISTORY_PAGE_SIZE: usize = 100;
+const MAX_TRANSFER_HISTORY_ROW_BYTES: usize = 64 * 1024 * 1024;
+const MAX_TRANSFER_HISTORY_PAGE_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScriptVisualTransferReceiptCursor {
+    pub committed_at_ms: i64,
+    pub operation_id: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct ScriptVisualTransferReceiptPage {
+    pub items: Vec<ScriptVisualTransferReceipt>,
+    pub next_cursor: Option<ScriptVisualTransferReceiptCursor>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScriptVisualTransferOperationCursor {
+    pub created_at_ms: i64,
+    pub operation_id: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct ScriptVisualTransferOperationPage {
+    pub items: Vec<ScriptVisualTransferOperation>,
+    pub next_cursor: Option<ScriptVisualTransferOperationCursor>,
+}
+
+fn validate_script_visual_document_size(bytes: usize, maximum: usize) -> Result<(), String> {
+    if bytes > maximum {
+        return Err(format!(
+            "Le document Visuels du script dépasse la limite autorisée de {maximum} octets."
+        ));
+    }
+    Ok(())
+}
+
+fn validate_transfer_history_page_request(
+    cursor_id: Option<&str>,
+    limit: usize,
+) -> Result<(), String> {
+    if !(1..=MAX_TRANSFER_HISTORY_PAGE_SIZE).contains(&limit) {
+        return Err(format!(
+            "La taille de page de l’historique doit être comprise entre 1 et {MAX_TRANSFER_HISTORY_PAGE_SIZE}."
+        ));
+    }
+    if cursor_id.is_some_and(str::is_empty) {
+        return Err("Le curseur de l’historique de transfert est incomplet.".into());
+    }
+    Ok(())
+}
+
+fn validate_transfer_history_row_size(bytes: usize, maximum: usize) -> Result<(), String> {
+    if bytes > maximum {
+        return Err(format!(
+            "Un enregistrement de transfert dépasse la limite de lecture de {maximum} octets."
+        ));
+    }
+    Ok(())
+}
 
 fn validate_script_visual_agent_request(
     request_id: &str,
@@ -325,20 +387,48 @@ impl StudioStore {
         &self,
         project_id: &str,
     ) -> Result<Option<ScriptVisualDocument>, String> {
+        self.load_script_visual_document_with_payload_limit(
+            project_id,
+            MAX_SCRIPT_VISUAL_DOCUMENT_BYTES,
+        )
+    }
+
+    fn load_script_visual_document_with_payload_limit(
+        &self,
+        project_id: &str,
+        maximum_payload_bytes: usize,
+    ) -> Result<Option<ScriptVisualDocument>, String> {
         self.active_project(project_id)?;
+        let maximum_payload_bytes = i64::try_from(maximum_payload_bytes)
+            .map_err(|_| "La limite de lecture de Visuels du script est invalide.".to_owned())?;
         let row = self
             .database
             .connection
             .query_row(
-                "SELECT payload_json, revision FROM studio_script_visual_documents WHERE project_id = ?1",
-                [project_id],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+                "SELECT length(CAST(payload_json AS BLOB)), revision,
+                        CASE WHEN length(CAST(payload_json AS BLOB)) <= ?2
+                             THEN payload_json ELSE NULL END
+                 FROM studio_script_visual_documents WHERE project_id = ?1",
+                rusqlite::params![project_id, maximum_payload_bytes],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                },
             )
             .optional()
             .map_err(|error| format!("Impossible de lire Visuels du script : {error}"))?;
-        let Some((payload, revision)) = row else {
+        let Some((payload_bytes, revision, payload)) = row else {
             return Ok(None);
         };
+        let payload_bytes = usize::try_from(payload_bytes)
+            .map_err(|_| "La taille du document Visuels du script est invalide.".to_owned())?;
+        validate_script_visual_document_size(payload_bytes, maximum_payload_bytes as usize)?;
+        let payload = payload.ok_or_else(|| {
+            "Le document Visuels du script n’a pas de contenu JSON lisible.".to_owned()
+        })?;
         let mut document: ScriptVisualDocument = serde_json::from_str(&payload)
             .map_err(|error| format!("Le document Visuels du script est illisible : {error}"))?;
         if document.project_id != project_id {
@@ -506,6 +596,7 @@ impl StudioStore {
         saved.updated_at_ms = super::script_visuals::now_ms();
         let payload = serde_json::to_string(&saved)
             .map_err(|error| format!("Impossible de préparer Visuels du script : {error}"))?;
+        validate_script_visual_document_size(payload.len(), MAX_SCRIPT_VISUAL_DOCUMENT_BYTES)?;
         if document.revision == 0 {
             transaction
                 .execute(
@@ -653,35 +744,140 @@ impl StudioStore {
         document_id: &str,
     ) -> Result<Vec<ScriptVisualTransferReceipt>, String> {
         self.active_project(project_id)?;
+        let read_snapshot = self
+            .database
+            .connection
+            .unchecked_transaction()
+            .map_err(|error| {
+                format!("Impossible de verrouiller la lecture des reçus de transfert : {error}")
+            })?;
+        let mut receipts = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = self.list_script_visual_transfer_receipt_page(
+                project_id,
+                document_id,
+                cursor.as_ref(),
+                TRANSFER_HISTORY_PAGE_SIZE,
+            )?;
+            receipts.extend(page.items);
+            match page.next_cursor {
+                Some(next_cursor) => cursor = Some(next_cursor),
+                None => break,
+            }
+        }
+        receipts.sort_by(|left, right| {
+            left.committed_at_ms
+                .cmp(&right.committed_at_ms)
+                .then_with(|| left.placement_id.cmp(&right.placement_id))
+                .then_with(|| left.operation_id.cmp(&right.operation_id))
+        });
+        read_snapshot.commit().map_err(|error| {
+            format!("Impossible de terminer la lecture des reçus de transfert : {error}")
+        })?;
+        Ok(receipts)
+    }
+
+    /// Reads one immutable keyset page of the complete transfer receipt history.
+    pub fn list_script_visual_transfer_receipt_page(
+        &self,
+        project_id: &str,
+        document_id: &str,
+        after: Option<&ScriptVisualTransferReceiptCursor>,
+        limit: usize,
+    ) -> Result<ScriptVisualTransferReceiptPage, String> {
+        self.active_project(project_id)?;
+        validate_transfer_history_page_request(
+            after.map(|cursor| cursor.operation_id.as_str()),
+            limit,
+        )?;
+        let query_limit = i64::try_from(limit.saturating_add(1))
+            .map_err(|_| "La taille de page des reçus est invalide.".to_owned())?;
+        let maximum_payload_bytes = i64::try_from(MAX_TRANSFER_HISTORY_ROW_BYTES)
+            .map_err(|_| "La limite des reçus est invalide.".to_owned())?;
+        let (after_time, after_id) = after
+            .map(|cursor| {
+                (
+                    Some(cursor.committed_at_ms),
+                    Some(cursor.operation_id.as_str()),
+                )
+            })
+            .unwrap_or((None, None));
         let mut statement = self
             .database
             .connection
             .prepare(
-                "SELECT operation_id, receipt_json FROM studio_script_visual_transfers
+                "SELECT operation_id, committed_at_ms, length(CAST(receipt_json AS BLOB)),
+                        CASE WHEN length(CAST(receipt_json AS BLOB)) <= ?6
+                             THEN receipt_json ELSE NULL END
+                 FROM studio_script_visual_transfers
                  WHERE project_id = ?1 AND document_id = ?2
-                 ORDER BY committed_at_ms, placement_id, operation_id",
+                   AND (?3 IS NULL OR committed_at_ms < ?3
+                        OR (committed_at_ms = ?3 AND operation_id < ?4))
+                 ORDER BY committed_at_ms DESC, operation_id DESC
+                 LIMIT ?5",
             )
-            .map_err(|error| {
-                format!("Impossible de préparer l’historique de transfert : {error}")
-            })?;
+            .map_err(|error| format!("Impossible de préparer une page des reçus : {error}"))?;
         let rows = statement
-            .query_map(params![project_id, document_id], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
-            .map_err(|error| format!("Impossible de lire l’historique de transfert : {error}"))?;
-        let mut receipts = Vec::new();
+            .query_map(
+                params![
+                    project_id,
+                    document_id,
+                    after_time,
+                    after_id,
+                    query_limit,
+                    maximum_payload_bytes
+                ],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ))
+                },
+            )
+            .map_err(|error| format!("Impossible de lire une page des reçus : {error}"))?;
+        let mut items = Vec::with_capacity(limit);
+        let mut last_cursor = None;
+        let mut total_bytes = 0usize;
+        let mut has_more = false;
         for row in rows {
-            let (operation_id, payload) =
-                row.map_err(|error| format!("Impossible de lire un reçu de transfert : {error}"))?;
+            let (operation_id, committed_at_ms, payload_bytes, payload) =
+                row.map_err(|error| format!("Impossible de lire un reçu de la page : {error}"))?;
+            if items.len() == limit {
+                has_more = true;
+                break;
+            }
+            let payload_bytes = usize::try_from(payload_bytes)
+                .map_err(|_| "La taille d’un reçu enregistré est invalide.".to_owned())?;
+            validate_transfer_history_row_size(payload_bytes, MAX_TRANSFER_HISTORY_ROW_BYTES)?;
+            if !items.is_empty()
+                && total_bytes.saturating_add(payload_bytes) > MAX_TRANSFER_HISTORY_PAGE_BYTES
+            {
+                has_more = true;
+                break;
+            }
+            let payload = payload.ok_or_else(|| {
+                format!("Le reçu de transfert {operation_id} dépasse la limite de lecture.")
+            })?;
             let mut receipt: ScriptVisualTransferReceipt = serde_json::from_str(&payload)
                 .map_err(|error| format!("Un reçu de transfert est illisible : {error}"))?;
             if receipt.operation_id.is_empty() {
-                receipt.operation_id = operation_id;
+                receipt.operation_id = operation_id.clone();
             }
             receipt.validate_for(project_id, document_id, &receipt.placement_id)?;
-            receipts.push(receipt);
+            total_bytes = total_bytes.saturating_add(payload_bytes);
+            last_cursor = Some(ScriptVisualTransferReceiptCursor {
+                committed_at_ms,
+                operation_id,
+            });
+            items.push(receipt);
         }
-        Ok(receipts)
+        Ok(ScriptVisualTransferReceiptPage {
+            items,
+            next_cursor: has_more.then_some(last_cursor).flatten(),
+        })
     }
 
     pub fn list_script_visual_transfer_operations(
@@ -690,42 +886,176 @@ impl StudioStore {
         document_id: &str,
     ) -> Result<Vec<ScriptVisualTransferOperation>, String> {
         self.active_project(project_id)?;
-        let mut statement = self
+        let read_snapshot = self
             .database
             .connection
-            .prepare(
-                "SELECT operation_id, request_sha256, reserved_asset_id, status, operation_json,
-                        worker_pid, worker_token FROM studio_script_visual_transfer_operations
-                 WHERE project_id = ?1 AND document_id = ?2
-                 ORDER BY updated_at_ms, operation_id",
-            )
+            .unchecked_transaction()
             .map_err(|error| {
-                format!("Impossible de préparer les opérations de transfert : {error}")
+                format!(
+                    "Impossible de verrouiller la lecture des opérations de transfert : {error}"
+                )
+            })?;
+        let mut operations = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = self.list_script_visual_transfer_operation_page(
+                project_id,
+                document_id,
+                cursor.as_ref(),
+                TRANSFER_HISTORY_PAGE_SIZE,
+            )?;
+            operations.extend(page.items);
+            match page.next_cursor {
+                Some(next_cursor) => cursor = Some(next_cursor),
+                None => break,
+            }
+        }
+        // Keep the legacy ordering by the database's mutable update timestamp.
+        operations.sort_by(|left, right| {
+            left.updated_at_ms
+                .cmp(&right.updated_at_ms)
+                .then_with(|| left.operation_id.cmp(&right.operation_id))
+        });
+        read_snapshot.commit().map_err(|error| {
+            format!("Impossible de terminer la lecture des opérations de transfert : {error}")
+        })?;
+        Ok(operations)
+    }
+
+    /// Reads a page of operation history. Recovery-critical rows have a separate page API so a
+    /// caller can surface them before displaying the archive.
+    pub fn list_script_visual_transfer_operation_page(
+        &self,
+        project_id: &str,
+        document_id: &str,
+        after: Option<&ScriptVisualTransferOperationCursor>,
+        limit: usize,
+    ) -> Result<ScriptVisualTransferOperationPage, String> {
+        self.list_transfer_operation_page(project_id, document_id, after, limit, false)
+    }
+
+    pub fn list_script_visual_transfer_recoverable_operation_page(
+        &self,
+        project_id: &str,
+        document_id: &str,
+        after: Option<&ScriptVisualTransferOperationCursor>,
+        limit: usize,
+    ) -> Result<ScriptVisualTransferOperationPage, String> {
+        self.list_transfer_operation_page(project_id, document_id, after, limit, true)
+    }
+
+    fn list_transfer_operation_page(
+        &self,
+        project_id: &str,
+        document_id: &str,
+        after: Option<&ScriptVisualTransferOperationCursor>,
+        limit: usize,
+        recoverable_only: bool,
+    ) -> Result<ScriptVisualTransferOperationPage, String> {
+        self.active_project(project_id)?;
+        validate_transfer_history_page_request(
+            after.map(|cursor| cursor.operation_id.as_str()),
+            limit,
+        )?;
+        let query_limit = i64::try_from(limit.saturating_add(1))
+            .map_err(|_| "La taille de page des opérations est invalide.".to_owned())?;
+        let maximum_payload_bytes = i64::try_from(MAX_TRANSFER_HISTORY_ROW_BYTES)
+            .map_err(|_| "La limite des opérations est invalide.".to_owned())?;
+        let (after_time, after_id) = after
+            .map(|cursor| {
+                (
+                    Some(cursor.created_at_ms),
+                    Some(cursor.operation_id.as_str()),
+                )
+            })
+            .unwrap_or((None, None));
+        let recoverable_filter = if recoverable_only {
+            "AND (status IN ('prepared','reconcile') OR
+                  (status IN ('committed','undone') AND NOT EXISTS (
+                    SELECT 1 FROM studio_script_visual_transfers receipt
+                    WHERE receipt.operation_id = studio_script_visual_transfer_operations.operation_id
+                  )))"
+        } else {
+            ""
+        };
+        let sql = format!(
+            "SELECT operation_id, request_sha256, reserved_asset_id, status, created_at_ms,
+                    updated_at_ms, length(CAST(operation_json AS BLOB)),
+                    CASE WHEN length(CAST(operation_json AS BLOB)) <= ?6
+                         THEN operation_json ELSE NULL END,
+                    worker_pid, worker_token
+             FROM studio_script_visual_transfer_operations
+             WHERE project_id = ?1 AND document_id = ?2
+               AND (?3 IS NULL OR created_at_ms < ?3
+                    OR (created_at_ms = ?3 AND operation_id < ?4))
+               {recoverable_filter}
+             ORDER BY created_at_ms DESC, operation_id DESC
+             LIMIT ?5"
+        );
+        let mut statement =
+            self.database.connection.prepare(&sql).map_err(|error| {
+                format!("Impossible de préparer une page des opérations : {error}")
             })?;
         let rows = statement
-            .query_map(params![project_id, document_id], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, Option<u32>>(5)?,
-                    row.get::<_, Option<String>>(6)?,
-                ))
-            })
-            .map_err(|error| format!("Impossible de lire les opérations de transfert : {error}"))?;
-        rows.map(|row| {
+            .query_map(
+                params![
+                    project_id,
+                    document_id,
+                    after_time,
+                    after_id,
+                    query_limit,
+                    maximum_payload_bytes
+                ],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, i64>(4)?,
+                        row.get::<_, i64>(5)?,
+                        row.get::<_, i64>(6)?,
+                        row.get::<_, Option<String>>(7)?,
+                        row.get::<_, Option<u32>>(8)?,
+                        row.get::<_, Option<String>>(9)?,
+                    ))
+                },
+            )
+            .map_err(|error| format!("Impossible de lire une page des opérations : {error}"))?;
+        let mut items = Vec::with_capacity(limit);
+        let mut last_cursor = None;
+        let mut total_bytes = 0usize;
+        let mut has_more = false;
+        for row in rows {
             let (
                 operation_id,
                 request_sha256,
                 reserved_asset_id,
                 status,
+                created_at_ms,
+                updated_at_ms,
+                payload_bytes,
                 payload,
                 worker_pid,
                 worker_token,
             ) = row.map_err(|error| {
-                format!("Impossible de lire une opération de transfert : {error}")
+                format!("Impossible de lire une opération de la page : {error}")
+            })?;
+            if items.len() == limit {
+                has_more = true;
+                break;
+            }
+            let payload_bytes = usize::try_from(payload_bytes)
+                .map_err(|_| "La taille d’une opération enregistrée est invalide.".to_owned())?;
+            validate_transfer_history_row_size(payload_bytes, MAX_TRANSFER_HISTORY_ROW_BYTES)?;
+            if !items.is_empty()
+                && total_bytes.saturating_add(payload_bytes) > MAX_TRANSFER_HISTORY_PAGE_BYTES
+            {
+                has_more = true;
+                break;
+            }
+            let payload = payload.ok_or_else(|| {
+                format!("L’opération {operation_id} dépasse la limite de lecture.")
             })?;
             let mut operation: ScriptVisualTransferOperation = serde_json::from_str(&payload)
                 .map_err(|error| format!("Une opération de transfert est illisible : {error}"))?;
@@ -736,12 +1066,22 @@ impl StudioStore {
                 &reserved_asset_id,
                 &status,
             );
+            operation.created_at_ms = created_at_ms;
+            operation.updated_at_ms = updated_at_ms;
             operation.worker_pid = worker_pid;
             operation.worker_token = worker_token;
             operation.validate_for(project_id, document_id)?;
-            Ok(operation)
+            total_bytes = total_bytes.saturating_add(payload_bytes);
+            last_cursor = Some(ScriptVisualTransferOperationCursor {
+                created_at_ms,
+                operation_id,
+            });
+            items.push(operation);
+        }
+        Ok(ScriptVisualTransferOperationPage {
+            items,
+            next_cursor: has_more.then_some(last_cursor).flatten(),
         })
-        .collect()
     }
 
     pub fn load_script_visual_transfer_operation(
@@ -1036,7 +1376,7 @@ impl StudioStore {
 mod agent_import_tests {
     use super::*;
     use crate::editing_studio::{
-        ScriptVisualCandidate, ScriptVisualOrigin, ScriptVisualRecommendationRole,
+        Composition, ScriptVisualCandidate, ScriptVisualOrigin, ScriptVisualRecommendationRole,
         VisualCandidateKind,
     };
 
@@ -1057,6 +1397,248 @@ mod agent_import_tests {
             desktop_root: root.to_path_buf(),
             canonical_project_root: None,
         }
+    }
+
+    #[test]
+    fn receipt_history_pages_use_timestamp_and_id_without_skipping_rows() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-transfer-receipt-pages-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let mut store = store_with_project(&root);
+        let mut document = ScriptVisualDocument::new("agent-import-fixture");
+        document = store.save_script_visual_document(&document).unwrap();
+        let composition_id = uuid::Uuid::new_v4().to_string();
+        let mut composition = Composition::blank("agent-import-fixture", "Cible de test");
+        composition.composition_id = composition_id.clone();
+        store.save_composition(&composition).unwrap();
+
+        let operation_ids = [
+            "00000000-0000-4000-8000-000000000001",
+            "00000000-0000-4000-8000-000000000002",
+            "00000000-0000-4000-8000-000000000003",
+        ];
+        for (index, operation_id) in operation_ids.iter().enumerate() {
+            let receipt = ScriptVisualTransferReceipt {
+                schema_version: 2,
+                operation_id: (*operation_id).to_owned(),
+                request_sha256: String::new(),
+                request_snapshot: None,
+                provenance: None,
+                project_id: "agent-import-fixture".into(),
+                document_id: document.document_id.clone(),
+                document_revision: document.revision,
+                placement_id: format!("00000000-0000-4000-9000-{index:012}"),
+                candidate_id: uuid::Uuid::new_v4().to_string(),
+                source_sha256: "a".repeat(64),
+                placement_start_us: 0,
+                placement_end_us: 1_000_000,
+                source_in_us: 0,
+                timing_basis: VisualTimingBasis::default(),
+                composition_id: composition_id.clone(),
+                composition_revision_before: 1,
+                composition_revision_after: 2,
+                track_id: "track-1".into(),
+                asset_id: uuid::Uuid::new_v4().to_string(),
+                clip_id: uuid::Uuid::new_v4().to_string(),
+                committed_at_ms: 100,
+            };
+            store
+                .database
+                .connection
+                .execute(
+                    "INSERT INTO studio_script_visual_transfers
+                       (operation_id, placement_id, project_id, document_id,
+                        target_composition_id, target_composition_revision,
+                        receipt_json, committed_at_ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5, 2, ?6, 100)",
+                    rusqlite::params![
+                        operation_id,
+                        receipt.placement_id,
+                        receipt.project_id,
+                        receipt.document_id,
+                        composition_id,
+                        serde_json::to_string(&receipt).unwrap(),
+                    ],
+                )
+                .unwrap();
+        }
+
+        let first = store
+            .list_script_visual_transfer_receipt_page(
+                "agent-import-fixture",
+                &document.document_id,
+                None,
+                2,
+            )
+            .unwrap();
+        assert_eq!(first.items.len(), 2);
+        assert_eq!(first.items[0].operation_id, operation_ids[2]);
+        assert_eq!(first.items[1].operation_id, operation_ids[1]);
+        let second = store
+            .list_script_visual_transfer_receipt_page(
+                "agent-import-fixture",
+                &document.document_id,
+                first.next_cursor.as_ref(),
+                2,
+            )
+            .unwrap();
+        assert_eq!(second.items.len(), 1);
+        assert_eq!(second.items[0].operation_id, operation_ids[0]);
+        assert!(second.next_cursor.is_none());
+        let complete_history = store
+            .list_script_visual_transfer_receipts("agent-import-fixture", &document.document_id)
+            .unwrap();
+        assert_eq!(
+            complete_history
+                .iter()
+                .map(|receipt| receipt.operation_id.as_str())
+                .collect::<Vec<_>>(),
+            operation_ids.to_vec()
+        );
+        drop(store);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn operation_pages_keep_recovery_rows_separate_from_the_full_archive() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-transfer-operation-pages-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let mut store = store_with_project(&root);
+        let mut document = ScriptVisualDocument::new("agent-import-fixture");
+        document = store.save_script_visual_document(&document).unwrap();
+        let composition_id = uuid::Uuid::new_v4().to_string();
+        let mut composition = Composition::blank("agent-import-fixture", "Cible de test");
+        composition.composition_id = composition_id.clone();
+        store.save_composition(&composition).unwrap();
+
+        let operation_data = [
+            (
+                "00000000-0000-4000-8000-000000000011",
+                ScriptVisualTransferOperationStatus::Prepared,
+            ),
+            (
+                "00000000-0000-4000-8000-000000000012",
+                ScriptVisualTransferOperationStatus::Cancelled,
+            ),
+            (
+                "00000000-0000-4000-8000-000000000013",
+                ScriptVisualTransferOperationStatus::Committed,
+            ),
+        ];
+        for (index, (operation_id, status)) in operation_data.iter().enumerate() {
+            let placement_id = format!("00000000-0000-4000-9000-{index:012}");
+            let candidate_id = uuid::Uuid::new_v4().to_string();
+            let request = ScriptVisualTransferRequest {
+                project_id: "agent-import-fixture".into(),
+                document_id: document.document_id.clone(),
+                document_revision: document.revision,
+                placement_id: placement_id.clone(),
+                candidate_id,
+                source_sha256: "a".repeat(64),
+                placement_start_us: 0,
+                placement_end_us: 1_000_000,
+                source_in_us: 0,
+                target_start_us: 0,
+                target_end_us: 1_000_000,
+                target_source_in_us: 0,
+                timing_basis: VisualTimingBasis::default(),
+                composition_id: composition_id.clone(),
+                composition_revision: 1,
+                track_id: "track-1".into(),
+            };
+            let request_sha256 = "b".repeat(64);
+            let operation = ScriptVisualTransferOperation {
+                schema_version: SCRIPT_VISUAL_TRANSFER_OPERATION_SCHEMA_VERSION,
+                operation_id: (*operation_id).into(),
+                project_id: "agent-import-fixture".into(),
+                document_id: document.document_id.clone(),
+                placement_id: placement_id.clone(),
+                request: request.clone(),
+                request_sha256: request_sha256.clone(),
+                candidate_snapshot: None,
+                provenance: None,
+                applied_start_us: 0,
+                applied_end_us: 1_000_000,
+                applied_source_in_us: 0,
+                reserved_asset_id: uuid::Uuid::new_v4().to_string(),
+                reserved_clip_id: uuid::Uuid::new_v4().to_string(),
+                status: *status,
+                worker_pid: None,
+                worker_token: None,
+                created_at_ms: 100,
+                updated_at_ms: 100,
+            };
+            store
+                .database
+                .connection
+                .execute(
+                    "INSERT INTO studio_script_visual_transfer_operations
+                       (operation_id, placement_id, project_id, document_id,
+                        target_composition_id, request_json, request_sha256,
+                        reserved_asset_id, reserved_clip_id, status, created_at_ms,
+                        updated_at_ms, operation_json, worker_pid, worker_token)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 100, 100, ?11, NULL, NULL)",
+                    rusqlite::params![
+                        operation_id,
+                        placement_id,
+                        operation.project_id,
+                        operation.document_id,
+                        composition_id,
+                        serde_json::to_string(&request).unwrap(),
+                        request_sha256,
+                        operation.reserved_asset_id,
+                        operation.reserved_clip_id,
+                        match status {
+                            ScriptVisualTransferOperationStatus::Prepared => "prepared",
+                            ScriptVisualTransferOperationStatus::Committed => "committed",
+                            ScriptVisualTransferOperationStatus::Cancelled => "cancelled",
+                            ScriptVisualTransferOperationStatus::Undone => "undone",
+                            ScriptVisualTransferOperationStatus::Reconcile => "reconcile",
+                        },
+                        serde_json::to_string(&operation).unwrap(),
+                    ],
+                )
+                .unwrap();
+        }
+
+        let recovery = store
+            .list_script_visual_transfer_recoverable_operation_page(
+                "agent-import-fixture",
+                &document.document_id,
+                None,
+                1,
+            )
+            .unwrap();
+        assert_eq!(recovery.items.len(), 1);
+        assert_eq!(recovery.items[0].operation_id, operation_data[2].0);
+        assert!(recovery.next_cursor.is_some());
+        let recovery_next = store
+            .list_script_visual_transfer_recoverable_operation_page(
+                "agent-import-fixture",
+                &document.document_id,
+                recovery.next_cursor.as_ref(),
+                1,
+            )
+            .unwrap();
+        assert_eq!(recovery_next.items.len(), 1);
+        assert_eq!(recovery_next.items[0].operation_id, operation_data[0].0);
+        assert!(recovery_next.next_cursor.is_none());
+
+        let archive = store
+            .list_script_visual_transfer_operation_page(
+                "agent-import-fixture",
+                &document.document_id,
+                None,
+                2,
+            )
+            .unwrap();
+        assert_eq!(archive.items.len(), 2);
+        assert!(archive.next_cursor.is_some());
+        drop(store);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -1149,6 +1731,33 @@ mod agent_import_tests {
                 .unwrap(),
             Some((saved.document_id, 1))
         );
+        drop(store);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn script_visual_document_load_rejects_oversize_json_before_deserialization() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-script-visual-payload-limit-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let mut store = store_with_project(&root);
+        let document = ScriptVisualDocument::new("agent-import-fixture");
+        store.save_script_visual_document(&document).unwrap();
+        store
+            .database
+            .connection
+            .execute(
+                "UPDATE studio_script_visual_documents
+                 SET payload_json = '{\"oversize\":true}' WHERE project_id = ?1",
+                ["agent-import-fixture"],
+            )
+            .unwrap();
+
+        let error = store
+            .load_script_visual_document_with_payload_limit("agent-import-fixture", 4)
+            .unwrap_err();
+        assert!(error.contains("limite autorisée de 4 octets"));
         drop(store);
         let _ = std::fs::remove_dir_all(root);
     }

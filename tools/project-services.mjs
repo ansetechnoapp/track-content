@@ -19,8 +19,8 @@ export async function projectServicesReady() {
   } catch { return false; }
 }
 
-/** Attach to the stack owned by the native Desktop's managed Terminal session. */
+/** Verify the manually started local service stack used by project workflows. */
 export async function ensureProjectServices() {
   if (await projectServicesReady()) return;
-  throw new Error("Les services projet requis ne sont pas prêts. Ouvre /tools dans Track Content Desktop et laisse le Terminal intégré démarrer et superviser les services, puis réessaie.");
+  throw new Error("Les services projet requis ne sont pas prêts. Lance manuellement `pnpm dev`, ouvre `/tools` dans ton navigateur, puis réessaie.");
 }

@@ -1,5 +1,5 @@
 use super::super::{
-    app_state::EditingStudioUiState,
+    app_state::{AudacityUiState, EditingStudioUiState, ScriptUiState},
     editing_studio_text_audio_ui::{seconds, set_playhead},
     editing_studio_theme::*,
     egui,
@@ -11,9 +11,27 @@ use crate::editing_studio::{AudioClipKind, Workspace as StudioWorkspace};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum AudioLeftTab {
     Sources,
+    Audacity,
     ScriptCues,
     Skills,
     Library,
+    Voice,
+}
+
+const AUDACITY_SOURCES_REQUEST_ID: &str = "audio-sources-audacity-request";
+
+#[derive(Clone, Default)]
+pub enum AudacitySourcesRequest {
+    #[default]
+    ChooseProjectFile,
+    Plan(String),
+    Run(String),
+}
+
+pub fn take_audacity_sources_request(
+    ctx: &egui::Context,
+) -> Option<AudacitySourcesRequest> {
+    ctx.data_mut(|data| data.remove_temp(egui::Id::new(AUDACITY_SOURCES_REQUEST_ID)))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -38,6 +56,9 @@ pub(super) fn audio_sources_panel(
     ctx: &egui::Context,
     workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
+    project_title: &str,
+    audacity: &mut AudacityUiState,
+    scripts: &mut ScriptUiState,
     width: f32,
     roomier_cards: bool,
 ) {
@@ -60,11 +81,13 @@ pub(super) fn audio_sources_panel(
 
             // ── Tab bar ──────────────────────────────────────────────────
             let tab_ids: egui::Id = egui::Id::new("audio-left-tab");
-            let tab_defs: [(AudioLeftTab, &str); 4] = [
+            let tab_defs: [(AudioLeftTab, &str); 6] = [
                 (AudioLeftTab::Sources, "Sources"),
+                (AudioLeftTab::Audacity, "Audacity"),
                 (AudioLeftTab::ScriptCues, "Rep\u{00e8}res"),
                 (AudioLeftTab::Skills, "Skills"),
                 (AudioLeftTab::Library, "Biblioth\u{00e8}que"),
+                (AudioLeftTab::Voice, "Voix"),
             ];
 
             let mut tab_to_select = None;
@@ -113,18 +136,29 @@ pub(super) fn audio_sources_panel(
                         .id_salt("audio-sources-list-scroll")
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            let inline_toolbar = roomier_cards && ui.available_width() >= 520.0;
-                            if !inline_toolbar {
-                                render_voice_generator_button(ui, editor_ui);
-                                ui.add_space(8.0);
-                            }
+                            let roomy_controls = roomier_cards && ui.available_width() >= 520.0;
                             audio_sources_list(
                                 ui,
                                 ctx,
                                 workspace,
                                 editor_ui,
                                 roomier_cards,
-                                inline_toolbar,
+                                roomy_controls,
+                            );
+                        });
+                }
+                AudioLeftTab::Audacity => {
+                    egui::ScrollArea::vertical()
+                        .id_salt("audio-sources-audacity-scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            audacity_sources_tab(
+                                ui,
+                                ctx,
+                                workspace,
+                                project_title,
+                                audacity,
+                                scripts,
                             );
                         });
                 }
@@ -144,30 +178,13 @@ pub(super) fn audio_sources_panel(
                 AudioLeftTab::Library => {
                     library_tab(ui);
                 }
+                AudioLeftTab::Voice => {
+                    super::tts_generation::render_voice_generator_tab_content(
+                        ui, ctx, workspace, editor_ui,
+                    );
+                }
             }
         });
-}
-
-// ── Voice generation button ──────────────────────────────────────────────────
-
-fn render_voice_generator_button(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiState) {
-    let generator_resp = ui.add(
-        egui::Button::new(
-            egui::RichText::new("+ Générer une voix")
-                .color(ACCENT)
-                .strong(),
-        )
-        .min_size(egui::vec2(200.0, 32.0))
-        .stroke(egui::Stroke::new(1.0, ACCENT)),
-    );
-    if generator_resp.clicked() {
-        if editor_ui.audio_tts_project_result.take().is_some() {
-            super::invalidate_tts_result(editor_ui, true);
-            editor_ui.audio_tts_composition_id.clear();
-        }
-        let provider = editor_ui.audio_voice_generator.provider;
-        super::open_audio_voice_generator(ui.ctx(), editor_ui, provider);
-    }
 }
 
 // ── Sources list ─────────────────────────────────────────────────────────────
@@ -178,7 +195,7 @@ fn audio_sources_list(
     workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
     roomier_cards: bool,
-    inline_toolbar: bool,
+    roomy_controls: bool,
 ) {
     let clips = workspace
         .composition
@@ -192,10 +209,6 @@ fn audio_sources_list(
 
     // ── Empty state ──────────────────────────────────────────────────────
     if clips.is_empty() {
-        if inline_toolbar {
-            render_voice_generator_button(ui, editor_ui);
-            ui.add_space(8.0);
-        }
         ui.add_space(16.0);
         ui.label(
             egui::RichText::new("Aucun clip audio dans la composition.")
@@ -237,11 +250,8 @@ fn audio_sources_list(
         ui.data_mut(|d| d.get_temp::<String>(search_id).unwrap_or_default());
 
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = if inline_toolbar { 8.0 } else { 4.0 };
-        if inline_toolbar {
-            render_voice_generator_button(ui, editor_ui);
-        }
-        let reserved_for_sort = if inline_toolbar { 112.0 } else { 108.0 };
+        ui.spacing_mut().item_spacing.x = if roomy_controls { 8.0 } else { 4.0 };
+        let reserved_for_sort = if roomy_controls { 112.0 } else { 108.0 };
         let search_width = (ui.available_width() - reserved_for_sort).max(72.0);
         ui.add(
             egui::TextEdit::singleline(&mut search_query)
@@ -385,6 +395,500 @@ fn audio_sources_list(
         );
         ui.add_space(if roomier_cards { 6.0 } else { 3.0 });
     }
+}
+
+fn audacity_sources_tab(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    project_title: &str,
+    audacity: &mut AudacityUiState,
+    scripts: &mut ScriptUiState,
+) {
+    let project_is_active = !workspace.project_id.trim().is_empty();
+    let state_matches_project = audacity.loaded_project_id == workspace.project_id;
+    let can_read_link = scripts.catalog.iter().any(|script| {
+        script.get("id").and_then(serde_json::Value::as_str) == Some("audacity.link-status")
+    });
+    let can_read_runs = scripts.catalog.iter().any(|script| {
+        script.get("id").and_then(serde_json::Value::as_str) == Some("audacity.watch-status")
+    });
+    let can_inspect = scripts.catalog.iter().any(|script| {
+        script.get("id").and_then(serde_json::Value::as_str) == Some("audacity.project-info")
+    });
+    let can_preflight = scripts.catalog.iter().any(|script| {
+        script.get("id").and_then(serde_json::Value::as_str)
+            == Some("audacity.link-preflight")
+    });
+    let can_save_link = scripts.catalog.iter().any(|script| {
+        script.get("id").and_then(serde_json::Value::as_str) == Some("audacity.link-save")
+    });
+    let can_load_run_files = scripts.catalog.iter().any(|script| {
+        script.get("id").and_then(serde_json::Value::as_str) == Some("audacity.run-files")
+    });
+    let linked_project = state_matches_project
+        .then(|| audacity.link_status.as_ref())
+        .flatten()
+        .and_then(|status| status.get("link"))
+        .filter(|link| !link.is_null())
+        .cloned();
+    let audacity_title = super::super::TrackContentApp::audacity_file_title(&audacity.project_path);
+    let title_matches = !project_title.trim().is_empty() && audacity_title == project_title;
+
+    ui.label(egui::RichText::new("Projet Audacity lié").strong());
+    if !project_is_active {
+        ui.colored_label(WARNING, "Choisis un projet Desktop avant de lier Audacity.");
+    } else if !state_matches_project {
+        ui.small("Chargement des informations Audacity du projet actif…");
+    } else if let Some(link) = linked_project.as_ref() {
+        ui.monospace(
+            link.get("projectPath")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("Chemin absent"),
+        );
+        ui.small(format!(
+            "Piste liée : {}",
+            link.get("selectedTrackName")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("piste inconnue")
+        ));
+    } else {
+        ui.small("Aucune liaison Audacity n’est enregistrée pour ce projet.");
+    }
+
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("Choisir un fichier .aup3…").clicked() {
+            queue_audacity_sources_request(ctx, AudacitySourcesRequest::ChooseProjectFile);
+        }
+        if ui
+            .add_enabled(
+                project_is_active && can_read_link,
+                egui::Button::new("Relire la liaison"),
+            )
+            .clicked()
+        {
+            queue_audacity_sources_request(
+                ctx,
+                AudacitySourcesRequest::Plan("audacity.link-status".to_owned()),
+            );
+        }
+        if ui
+            .add_enabled(
+                project_is_active && can_read_runs,
+                egui::Button::new("Actualiser les prises"),
+            )
+            .clicked()
+        {
+            queue_audacity_sources_request(
+                ctx,
+                AudacitySourcesRequest::Plan("audacity.watch-status".to_owned()),
+            );
+        }
+    });
+
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Version Audacity");
+        egui::ComboBox::from_id_salt("audio-sources-audacity-version")
+            .selected_text(audacity.app_version.as_str())
+            .show_ui(ui, |ui| {
+                let changed = ui
+                    .selectable_value(&mut audacity.app_version, "3.7.x".to_owned(), "3.7.x")
+                    .changed()
+                    | ui
+                        .selectable_value(&mut audacity.app_version, "4.x".to_owned(), "4.x")
+                        .changed();
+                if changed {
+                    invalidate_audacity_source_inputs(audacity, scripts);
+                }
+            });
+    });
+
+    let mut path = audacity.project_path.clone();
+    if ui
+        .add(
+            egui::TextEdit::singleline(&mut path)
+                .hint_text("Chemin exact du projet Audacity .aup3")
+                .desired_width(ui.available_width()),
+        )
+        .changed()
+    {
+        audacity.project_path = path;
+        audacity.io.path_validation = None;
+        audacity.project_info = None;
+        audacity.link_preflight = None;
+        audacity.run_files_result = None;
+        invalidate_audacity_source_inputs(audacity, scripts);
+    }
+    let path_is_valid = audacity.io.path_validation.as_ref().is_some_and(|validation| {
+        validation.project_id == workspace.project_id
+            && validation.path == audacity.project_path
+            && validation.result.is_ok()
+    });
+    if let Some(validation) = audacity.io.path_validation.as_ref().filter(|validation| {
+        validation.project_id == workspace.project_id && validation.path == audacity.project_path
+    }) {
+        match &validation.result {
+            Ok(_) => ui.colored_label(crate::ui_theme::success(ui), "Fichier .aup3 vérifié."),
+            Err(error) => ui.colored_label(crate::ui_theme::error(ui), error),
+        };
+    } else if !audacity.project_path.is_empty() {
+        ui.small("Vérification locale du fichier en cours…");
+    }
+    if path_is_valid && !title_matches {
+        ui.colored_label(
+            WARNING,
+            format!("Le nom « {audacity_title} » doit correspondre exactement à « {project_title} »."),
+        );
+    }
+
+    ui.horizontal_wrapped(|ui| {
+        for (script_id, label) in [
+            ("audacity.project-info", "Inspecter les pistes"),
+            ("audacity.link-preflight", "Précontrôler la liaison"),
+        ] {
+            if ui
+                .add_enabled(
+                    project_is_active
+                        && path_is_valid
+                        && title_matches
+                        && if script_id == "audacity.project-info" {
+                            can_inspect
+                        } else {
+                            can_preflight
+                        },
+                    egui::Button::new(label),
+                )
+                .clicked()
+            {
+                queue_audacity_sources_request(
+                    ctx,
+                    AudacitySourcesRequest::Plan(script_id.to_owned()),
+                );
+            }
+        }
+    });
+
+    if let Some(project_info) = audacity.project_info.as_ref() {
+        let tracks = project_info
+            .get("tracks")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let selected_track = tracks
+            .iter()
+            .find(|track| {
+                track.get("trackId").and_then(serde_json::Value::as_str)
+                    == Some(audacity.selected_track_id.as_str())
+            })
+            .and_then(|track| track.get("name"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("Choisir une piste…");
+        egui::ComboBox::from_id_salt("audio-sources-audacity-track")
+            .selected_text(selected_track)
+            .show_ui(ui, |ui| {
+                for track in tracks {
+                    let id = track
+                        .get("trackId")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default();
+                    let name = track
+                        .get("name")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("Piste sans nom");
+                    if !id.is_empty()
+                        && ui
+                            .selectable_value(
+                                &mut audacity.selected_track_id,
+                                id.to_owned(),
+                                name,
+                            )
+                            .changed()
+                    {
+                        audacity.link_preflight = None;
+                        invalidate_audacity_source_inputs(audacity, scripts);
+                    }
+                }
+            });
+    }
+    if let Some(preflight) = audacity.link_preflight.as_ref() {
+        ui.small(format!(
+            "Précontrôle de liaison : {}",
+            preflight
+                .get("status")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("résultat reçu")
+        ));
+    }
+    let has_matching_preflight = audacity.link_preflight.as_ref().is_some_and(|preflight| {
+        preflight.get("projectPath").and_then(serde_json::Value::as_str)
+            == Some(audacity.project_path.as_str())
+            && preflight.get("title").and_then(serde_json::Value::as_str)
+                == Some(project_title)
+            && preflight.get("appVersion").and_then(serde_json::Value::as_str)
+                == Some(audacity.app_version.as_str())
+    });
+    if ui
+        .add_enabled(
+            path_is_valid
+                && title_matches
+                && !audacity.selected_track_id.is_empty()
+                && has_matching_preflight
+                && can_save_link,
+            egui::Button::new("Enregistrer la liaison Audacity…"),
+        )
+        .clicked()
+    {
+        queue_audacity_sources_request(
+            ctx,
+            AudacitySourcesRequest::Plan("audacity.link-save".to_owned()),
+        );
+    }
+
+    ui.separator();
+    ui.label(egui::RichText::new("Prises et sorties").strong());
+    if let Some(status) = audacity.watch_status.as_ref() {
+        let runs = status
+            .get("runs")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let selected_run = runs
+            .iter()
+            .find(|run| {
+                run.get("runId").and_then(serde_json::Value::as_str)
+                    == Some(audacity.selected_run_id.as_str())
+            })
+            .map(|run| {
+                format!(
+                    "{} · {}",
+                    run.get("selectedTrackName")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("piste"),
+                    run.get("state")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("état inconnu")
+                )
+            })
+            .unwrap_or_else(|| "Choisir une prise…".to_owned());
+        egui::ComboBox::from_id_salt("audio-sources-audacity-run")
+            .selected_text(selected_run)
+            .show_ui(ui, |ui| {
+                for run in runs {
+                    let id = run
+                        .get("runId")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default();
+                    if id.is_empty() {
+                        continue;
+                    }
+                    let label = format!(
+                        "{} · {}",
+                        run.get("selectedTrackName")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("piste"),
+                        run.get("state")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("état inconnu")
+                    );
+                    if ui
+                        .selectable_value(&mut audacity.selected_run_id, id.to_owned(), label)
+                        .changed()
+                    {
+                        audacity.run_files_result = None;
+                        invalidate_audacity_source_inputs(audacity, scripts);
+                    }
+                }
+            });
+    } else {
+        ui.small("Actualise les prises après avoir lié le projet Audacity.");
+    }
+    if ui
+        .add_enabled(
+            linked_project.is_some() && !audacity.selected_run_id.is_empty() && can_load_run_files,
+            egui::Button::new("Charger les sorties de cette prise"),
+        )
+        .clicked()
+    {
+        queue_audacity_sources_request(
+            ctx,
+            AudacitySourcesRequest::Plan("audacity.run-files".to_owned()),
+        );
+    }
+    if let Some(result) = audacity.run_files_result.as_ref() {
+        let result_matches_run = result
+            .get("format")
+            .and_then(serde_json::Value::as_str)
+            == Some("track-content-audacity-run-files-v1")
+            && result.get("runId").and_then(serde_json::Value::as_str)
+                == Some(audacity.selected_run_id.as_str());
+        if result_matches_run {
+            let files = result
+                .get("files")
+                .and_then(serde_json::Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if files.is_empty() {
+                ui.small("Aucune sortie n’est disponible pour cette prise.");
+            }
+            for file in files {
+                let name = file
+                    .get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("Fichier sans nom");
+                let available = file
+                    .get("available")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+                let is_audio = file
+                    .get("mimeType")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|mime| mime.starts_with("audio/"));
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new(name).strong());
+                    ui.small(format!(
+                        "{} octets",
+                        file.get("sizeBytes")
+                            .and_then(serde_json::Value::as_u64)
+                            .unwrap_or(0)
+                    ));
+                    if !available {
+                        ui.colored_label(
+                            WARNING,
+                            file.get("error")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("Fichier indisponible"),
+                        );
+                    } else if is_audio {
+                        if let Some(path) = file
+                            .get("storageRef")
+                            .and_then(serde_json::Value::as_str)
+                        {
+                            ui.monospace(path);
+                        }
+                        let can_import = workspace.composition.active.is_some()
+                            && !workspace.composition.read_only()
+                            && !workspace.composition.media_import_pending();
+                        if ui
+                            .add_enabled(can_import, egui::Button::new("Importer une sortie audio…"))
+                            .on_hover_text("Ouvre le sélecteur natif; choisis ce fichier dans le dossier de sorties Audacity.")
+                            .clicked()
+                        {
+                            workspace
+                                .composition
+                                .request_audio_import(AudioClipKind::Music, ctx);
+                        }
+                    }
+                });
+                if available {
+                    if let Some(sha256) = file
+                        .get("sha256")
+                        .and_then(serde_json::Value::as_str)
+                    {
+                        ui.small(format!("SHA-256 {sha256}"));
+                    }
+                }
+            }
+        } else {
+            ui.small("Le résultat affiché ne correspond plus à la prise sélectionnée.");
+        }
+    }
+
+    render_audacity_action_controls(ui, ctx, &workspace.project_id, scripts);
+    if let Some(error) = audacity.io.error.as_ref() {
+        ui.colored_label(crate::ui_theme::error(ui), error);
+    }
+}
+
+fn render_audacity_action_controls(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    project_id: &str,
+    scripts: &mut ScriptUiState,
+) {
+    let Some(script_id) = scripts.selected_id.strip_prefix("audacity.").map(|_| scripts.selected_id.clone()) else {
+        return;
+    };
+    let current_inputs = serde_json::json!(scripts.inputs);
+    let plan_matches = scripts.plan.as_ref().is_some_and(|plan| {
+        plan.pointer("/script/id").and_then(serde_json::Value::as_str) == Some(script_id.as_str())
+            && scripts.plan_project_id == project_id
+            && plan.get("resolved_inputs") == Some(&current_inputs)
+    });
+    if let Some(plan) = scripts.plan.as_ref().filter(|_| plan_matches) {
+        ui.collapsing("Précontrôle", |ui| {
+            ui.monospace(serde_json::to_string_pretty(plan).unwrap_or_default());
+        });
+    }
+    if scripts.plan_pending {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.small("Précontrôle Audacity en cours…");
+        });
+    }
+    if let Some(run) = scripts.run.as_ref().filter(|run| {
+        run.get("scriptId")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|id| id.starts_with("audacity."))
+            && run.get("projectId").and_then(serde_json::Value::as_str) == Some(project_id)
+    }) {
+        ui.horizontal_wrapped(|ui| {
+            ui.small(format!(
+                "{} · {}",
+                run.get("scriptId")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("Action Audacity"),
+                run.get("status")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("état inconnu")
+            ));
+            if matches!(
+                run.get("status").and_then(serde_json::Value::as_str),
+                Some("queued" | "running")
+            ) {
+                ui.spinner();
+            }
+        });
+        if let Some(error) = run.get("error").and_then(serde_json::Value::as_str) {
+            ui.colored_label(crate::ui_theme::error(ui), error);
+        }
+    }
+    let script = scripts.catalog.iter().find(|script| {
+        script.get("id").and_then(serde_json::Value::as_str) == Some(script_id.as_str())
+    });
+    let requires_approval = script.is_some_and(|script| {
+        script.get("risk").and_then(serde_json::Value::as_str) != Some("read")
+            || script
+                .get("desktopApprovalOnly")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+    });
+    if requires_approval {
+        ui.checkbox(&mut scripts.write_confirmed, "Je confirme cette écriture Audacity.");
+    }
+    if ui
+        .add_enabled(
+            plan_matches && (!requires_approval || scripts.write_confirmed),
+            egui::Button::new("Exécuter l’action précontrôlée"),
+        )
+        .clicked()
+    {
+        queue_audacity_sources_request(ctx, AudacitySourcesRequest::Run(script_id));
+    }
+}
+
+fn invalidate_audacity_source_inputs(audacity: &mut AudacityUiState, scripts: &mut ScriptUiState) {
+    audacity.link_preflight = None;
+    audacity.capcut_preflight = None;
+    scripts.plan = None;
+    scripts.plan_pending = false;
+    scripts.write_confirmed = false;
+    scripts.pending_approval = None;
+}
+
+fn queue_audacity_sources_request(ctx: &egui::Context, request: AudacitySourcesRequest) {
+    ctx.data_mut(|data| {
+        data.insert_temp(egui::Id::new(AUDACITY_SOURCES_REQUEST_ID), request);
+    });
 }
 
 // ── Clip card ────────────────────────────────────────────────────────────────

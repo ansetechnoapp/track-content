@@ -10,16 +10,21 @@ pub const MIN_CENTER_WIDTH: f32 = 420.0;
 pub const MIN_EDITING_STUDIO_CENTER_WIDTH: f32 = 920.0;
 pub const MIN_PANEL_WIDTH: f32 = 330.0;
 pub const PROJECT_SIDEBAR_WIDTH: f32 = 270.0;
+pub const STUDIO_NAV_SIDEBAR_WIDTH: f32 = 205.0;
 /// The project dock, Studio center, and right dock minima no longer fit below this width.
 pub const EDITING_STUDIO_COMPACT_THRESHOLD: f32 =
     PROJECT_SIDEBAR_WIDTH + MIN_EDITING_STUDIO_CENTER_WIDTH + MIN_PANEL_WIDTH;
 /// The project dock and Studio minimum no longer fit below this width when no right dock is open.
 pub const EDITING_STUDIO_COMPACT_NO_RIGHT_DOCK_THRESHOLD: f32 =
     PROJECT_SIDEBAR_WIDTH + MIN_EDITING_STUDIO_CENTER_WIDTH;
+pub const STUDIO_COMPACT_THRESHOLD: f32 =
+    STUDIO_NAV_SIDEBAR_WIDTH + MIN_EDITING_STUDIO_CENTER_WIDTH + MIN_PANEL_WIDTH;
+pub const STUDIO_COMPACT_NO_RIGHT_DOCK_THRESHOLD: f32 =
+    STUDIO_NAV_SIDEBAR_WIDTH + MIN_EDITING_STUDIO_CENTER_WIDTH;
 pub const MAX_RIGHT_PANEL_WIDTH: f32 = 840.0;
 pub const MIN_PANEL_HEIGHT: f32 = 170.0;
 pub const MAX_PANEL_HEIGHT: f32 = 660.0;
-pub const PANEL_VIEW_USAGE_COUNT: usize = 7;
+pub const PANEL_VIEW_USAGE_COUNT: usize = 8;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -34,7 +39,6 @@ pub enum LayoutSurface {
     Workspace,
     Sites,
     Browser,
-    Tools,
     EditingStudio,
     HyperframesStudio,
 }
@@ -43,17 +47,19 @@ pub enum LayoutSurface {
 #[serde(default)]
 pub struct LayoutPreferences {
     pub schema_version: u8,
+    #[serde(default, skip_serializing)]
     pub navigation_visible: bool,
     #[serde(rename = "context_visible", skip_serializing)]
     pub legacy_context_visible: bool,
     pub panel_visible: bool,
     pub panel_dock: DockPosition,
+    #[serde(default, skip_serializing)]
     pub navigation_width: f32,
     pub panel_width: f32,
     pub sites_panel_width: f32,
     pub panel_height: f32,
     /// Explicit selections, ordered Journal, Output, Ports, Terminal, Browser,
-    /// ArtifactPreview, MediaViewer. Older or malformed values reset safely.
+    /// ArtifactPreview, MediaViewer, Dossier. Older or malformed values reset safely.
     #[serde(deserialize_with = "deserialize_panel_view_usage")]
     pub panel_view_usage: [u64; PANEL_VIEW_USAGE_COUNT],
     // Read the version 1/2 settings once during migration; never serialize them again.
@@ -140,12 +146,6 @@ impl LayoutPreferences {
         }
 
         self.legacy_context_visible = false;
-        self.navigation_width = finite_clamp(
-            self.navigation_width,
-            DEFAULT_NAVIGATION_WIDTH,
-            220.0,
-            340.0,
-        );
         self.panel_width = finite_clamp(
             self.panel_width,
             DEFAULT_PANEL_WIDTH,
@@ -200,17 +200,9 @@ impl LayoutPreferences {
         available_width: f32,
         expanded: bool,
     ) -> EffectiveLayout {
-        let navigation_visible = !matches!(
-            surface,
-            LayoutSurface::Browser
-                | LayoutSurface::Tools
-                | LayoutSurface::EditingStudio
-                | LayoutSurface::HyperframesStudio
-        ) && self.navigation_visible;
         let rail_width = if matches!(
             surface,
             LayoutSurface::Browser
-                | LayoutSurface::Tools
                 | LayoutSurface::EditingStudio
                 | LayoutSurface::HyperframesStudio
         ) {
@@ -228,12 +220,7 @@ impl LayoutPreferences {
         };
         let panel_visible = self.panel_visible && surface != LayoutSurface::Browser;
         let panel_right = panel_visible && panel_dock == DockPosition::Right;
-        let navigation_width = if navigation_visible {
-            self.navigation_width
-        } else {
-            0.0
-        };
-        let content_width = (available_width.max(0.0) - rail_width - navigation_width).max(0.0);
+        let content_width = (available_width.max(0.0) - rail_width).max(0.0);
         let surface_center_minimum = if surface == LayoutSurface::EditingStudio {
             MIN_EDITING_STUDIO_CENTER_WIDTH
         } else {
@@ -255,7 +242,6 @@ impl LayoutPreferences {
         };
 
         EffectiveLayout {
-            navigation_visible,
             panel_visible,
             panel_dock,
             max_right_panel_width: if panel_right {
@@ -276,19 +262,16 @@ impl LayoutPreferences {
             } else {
                 0.0
             },
-            navigation_compacted: false,
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EffectiveLayout {
-    pub navigation_visible: bool,
     pub panel_visible: bool,
     pub panel_dock: DockPosition,
     pub max_right_panel_width: f32,
     pub right_panel_width: f32,
-    pub navigation_compacted: bool,
 }
 
 fn finite_clamp(value: f32, fallback: f32, min: f32, max: f32) -> f32 {
@@ -394,8 +377,21 @@ mod tests {
         assert_eq!(value["schema_version"], 3);
         assert_eq!(value["panel_dock"], "right");
         assert!(value.get("terminal_dock").is_none());
+        assert!(value.get("navigation_visible").is_none());
+        assert!(value.get("navigation_width").is_none());
         let restored: LayoutPreferences = serde_json::from_value(value).unwrap();
-        assert_eq!(restored.normalized(), preferences.normalized());
+        assert_eq!(restored.panel_visible, preferences.panel_visible);
+        assert_eq!(restored.panel_dock, preferences.panel_dock);
+        assert_eq!(restored.panel_width, preferences.panel_width);
+        assert_eq!(restored.panel_height, preferences.panel_height);
+
+        let legacy: LayoutPreferences = serde_json::from_value(serde_json::json!({
+            "navigation_visible": true,
+            "navigation_width": 270.0,
+        }))
+        .unwrap();
+        assert!(legacy.navigation_visible);
+        assert_eq!(legacy.navigation_width, 270.0);
     }
 
     #[test]
@@ -404,11 +400,11 @@ mod tests {
             "schema_version": 3,
             "panel_visible": true,
             "panel_width": 640.0,
-            "panel_view_usage": [4, "bad", -1, 8, 2, null, 3]
+            "panel_view_usage": [4, "bad", -1, 8, 2, null, 3, 5]
         }))
         .unwrap();
         assert_eq!(preferences.panel_width, 640.0);
-        assert_eq!(preferences.panel_view_usage, [4, 0, 0, 8, 2, 0, 3]);
+        assert_eq!(preferences.panel_view_usage, [4, 0, 0, 8, 2, 0, 3, 5]);
 
         let malformed: LayoutPreferences = serde_json::from_value(serde_json::json!({
             "schema_version": 3,
@@ -417,7 +413,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(malformed.panel_width, 620.0);
-        assert_eq!(malformed.panel_view_usage, [0; 7]);
+        assert_eq!(malformed.panel_view_usage, [0; 8]);
 
         let round_trip: LayoutPreferences =
             serde_json::from_value(serde_json::to_value(&preferences).unwrap()).unwrap();
@@ -455,15 +451,14 @@ mod tests {
     }
 
     #[test]
-    fn tools_right_dock_does_not_reserve_the_absent_navigation_rail() {
+    fn hyperframes_studio_right_dock_does_not_reserve_the_absent_navigation_rail() {
         let preferences = LayoutPreferences {
             panel_visible: true,
             panel_dock: DockPosition::Right,
             panel_width: 500.0,
             ..LayoutPreferences::default()
         };
-        let effective = preferences.effective(LayoutSurface::Tools, 950.0, false);
-        assert!(!effective.navigation_visible);
+        let effective = preferences.effective(LayoutSurface::HyperframesStudio, 950.0, false);
         assert_eq!(effective.right_panel_width, 500.0);
     }
 
@@ -493,11 +488,11 @@ mod tests {
             panel_width: DEFAULT_PANEL_WIDTH,
             ..LayoutPreferences::default()
         };
-        // Viewport 1020 − 76 rail − 270 navigation = 674 points of content.
+        // Legacy navigation preferences are ignored after removing the drawer.
         let effective = preferences.effective(LayoutSurface::Workspace, 1020.0, false);
-        assert_eq!(effective.right_panel_width, MIN_PANEL_WIDTH);
-        let center = 674.0 - effective.right_panel_width;
-        assert!(center >= effective.right_panel_width);
+        assert_eq!(effective.right_panel_width, DEFAULT_PANEL_WIDTH);
+        let center = 1020.0 - 76.0 - effective.right_panel_width;
+        assert!(center >= MIN_CENTER_WIDTH);
     }
 
     #[test]

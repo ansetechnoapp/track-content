@@ -944,6 +944,25 @@ pub(super) fn add_clip_menu(
             );
             ui.close();
         }
+        let can_add_sequencer = workspace.composition.active.is_some()
+            && !workspace.composition.read_only()
+            && !track_locked;
+        let sequencer_response = ui
+            .add_enabled(
+                can_add_sequencer,
+                egui::Button::new("🎞️ Séquenceur d’images…"),
+            )
+            .on_disabled_hover_text(if workspace.composition.read_only() {
+                "Le montage est en lecture seule."
+            } else if track_locked {
+                "Déverrouille la piste sélectionnée pour y ajouter un séquenceur."
+            } else {
+                "Ouvre un montage pour ajouter un séquenceur d’images."
+            });
+        if sequencer_response.clicked() {
+            create_sequencer_at_playhead(workspace);
+            ui.close();
+        }
         ui.separator();
         let add_track_label = if composition_layers {
             "Ajouter un calque"
@@ -957,7 +976,24 @@ pub(super) fn add_clip_menu(
             )
             .on_disabled_hover_text(add_track_disabled_tooltip);
         if add_track_response.clicked() {
-            workspace.composition.add_track();
+            if let Some(track_id) = workspace.composition.active_track_id() {
+                workspace
+                    .composition
+                    .insert_track_relative(&track_id, false);
+            }
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("Importer les légendes CapCut…").clicked() {
+            if composition_layers {
+                editor_ui.timeline_composition_panel =
+                    super::app_state::EditingStudioCompositionPanel::Text;
+                editor_ui.timeline_workspace_panel_open = true;
+                editor_ui.timeline_last_open_sidebar =
+                    Some(super::app_state::EditingStudioTimelineSidebar::Workspace);
+            } else {
+                editor_ui.composition_panel = super::app_state::EditingStudioCompositionPanel::Text;
+            }
             ui.close();
         }
     });
@@ -1019,41 +1055,27 @@ pub(super) fn toolbar(
             ui.separator();
         }
 
-        let can_assemble_broll = workspace.composition.active.is_some()
-            && !workspace.composition.read_only()
-            && !editor_ui.video_ab_assembly.active;
-        if ui
-            .add_enabled(
-                can_assemble_broll,
-                egui::Button::new(egui::RichText::new("B-roll").strong())
-                    .small()
-                    .fill(egui::Color32::from_rgb(28, 55, 58))
-                    .stroke(egui::Stroke::new(1.0, ACCENT)),
-            )
-            .on_hover_text("Habiller une plage de la timeline avec des sources B-roll")
-            .clicked()
-        {
-            super::editing_studio_broll_modal_ui::open_broll_assembly(
-                &mut editor_ui.broll_assembly,
-                &workspace.composition,
-                ctx,
-            );
-        }
-        ui.separator();
+        let broll_active = editor_ui.broll_assembly.active;
+        let pointer_tooltip = if link_pending {
+            "Revenir à Sélection et annuler la liaison en attente"
+        } else if broll_active {
+            "Revenir à Sélection et fermer le mode B-roll (Échap)"
+        } else {
+            "Outil Sélection actif"
+        };
         if timeline_toggle_icon_button(
             ui,
             "timeline-pointer",
-            if link_pending {
-                "Revenir à Sélection et annuler la liaison en attente"
-            } else {
-                "Outil Sélection actif"
-            },
+            pointer_tooltip,
             TimelineIcon::Pointer,
             true,
-            !link_pending,
+            !link_pending && !broll_active,
             ACCENT,
         ) {
             workspace.composition.cancel_pending_link();
+            if broll_active {
+                editor_ui.broll_assembly.reset();
+            }
         }
         ui.separator();
         if timeline_icon_button(
@@ -1143,15 +1165,17 @@ pub(super) fn toolbar(
         ui.with_layout(
             egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
             |ui| {
-                super::editing_studio_composition_ui::timeline_share_selection_button(
-                    ui,
-                    &mut workspace.composition,
-                );
-                ui.separator();
-                if !composition_layers {
-                    super::editing_studio_ab_ui::draw_toolbar_button(
-                        ui, ctx, workspace, editor_ui,
+                if editor_ui.view == super::app_state::EditingStudioView::Rhythm {
+                    super::editing_studio_composition_ui::timeline_share_selection_button(
+                        ui,
+                        &mut workspace.composition,
                     );
+                    ui.separator();
+                    if !composition_layers {
+                        super::editing_studio_ab_ui::draw_toolbar_button(
+                            ui, ctx, workspace, editor_ui,
+                        );
+                    }
                 }
                 if timeline_icon_button(
                     ui,
@@ -1303,6 +1327,8 @@ pub(super) enum TimelineIcon {
     ZoomIn,
     Fit,
     Microphone,
+    Clock,
+    InOut,
     AutoSnap,
     MainTrackMagnet,
     Link,
@@ -1316,59 +1342,6 @@ pub(super) fn timeline_icon_button(
     enabled: bool,
 ) -> bool {
     timeline_toggle_icon_button(ui, id, tooltip, icon, enabled, false, ACCENT)
-}
-
-pub(super) fn timeline_icon_text_button(
-    ui: &mut egui::Ui,
-    id: &'static str,
-    tooltip: &str,
-    label: &str,
-    icon: TimelineIcon,
-    enabled: bool,
-) -> bool {
-    let font = egui::FontId::proportional(12.0);
-    let label_width = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font.clone(), TEXT)
-        .size()
-        .x;
-    let desired_size = egui::vec2(40.0 + label_width, 28.0);
-    let response = ui
-        .push_id(id, |ui| {
-            ui.add_enabled(enabled, egui::Button::new(" ").min_size(desired_size))
-        })
-        .inner
-        .on_hover_text(tooltip);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, tooltip));
-
-    let color = if !enabled {
-        TEXT_DISABLED
-    } else if response.hovered() {
-        TEXT
-    } else {
-        TEXT_ICON
-    };
-    let icon_rect = egui::Rect::from_min_size(
-        egui::pos2(response.rect.left() + 2.0, response.rect.top()),
-        egui::vec2(28.0, response.rect.height()),
-    );
-    paint_timeline_icon(ui.painter(), icon_rect, icon, color);
-    ui.painter().text(
-        egui::pos2(icon_rect.right() + 2.0, response.rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        font,
-        color,
-    );
-    if response.has_focus() {
-        ui.painter().rect_stroke(
-            response.rect.shrink(1.0),
-            egui::CornerRadius::same(2),
-            egui::Stroke::new(1.5, ACCENT),
-            egui::StrokeKind::Inside,
-        );
-    }
-    response.clicked()
 }
 
 pub(super) fn timeline_toggle_icon_button(
@@ -1597,6 +1570,21 @@ fn paint_timeline_icon(
             ));
             line(egui::pos2(c.x, c.y + 4.0), egui::pos2(c.x, c.y + 8.0));
         }
+        TimelineIcon::Clock => {
+            painter.circle_stroke(c, 7.0, stroke);
+            line(egui::pos2(c.x, c.y), egui::pos2(c.x, c.y - 4.0));
+            line(egui::pos2(c.x, c.y), egui::pos2(c.x + 3.5, c.y + 2.0));
+        }
+        TimelineIcon::InOut => {
+            line(egui::pos2(c.x - 7.0, c.y - 7.0), egui::pos2(c.x - 7.0, c.y + 7.0));
+            line(egui::pos2(c.x + 7.0, c.y - 7.0), egui::pos2(c.x + 7.0, c.y + 7.0));
+            line(egui::pos2(c.x - 7.0, c.y - 6.0), egui::pos2(c.x - 1.0, c.y - 6.0));
+            line(egui::pos2(c.x - 4.0, c.y - 9.0), egui::pos2(c.x - 1.0, c.y - 6.0));
+            line(egui::pos2(c.x - 4.0, c.y - 3.0), egui::pos2(c.x - 1.0, c.y - 6.0));
+            line(egui::pos2(c.x + 7.0, c.y + 6.0), egui::pos2(c.x + 1.0, c.y + 6.0));
+            line(egui::pos2(c.x + 4.0, c.y + 3.0), egui::pos2(c.x + 1.0, c.y + 6.0));
+            line(egui::pos2(c.x + 4.0, c.y + 9.0), egui::pos2(c.x + 1.0, c.y + 6.0));
+        }
         TimelineIcon::AutoSnap => {
             painter.rect_filled(
                 egui::Rect::from_center_size(c, egui::vec2(12.0, 7.0)),
@@ -1659,6 +1647,31 @@ fn paint_timeline_icon(
             );
         }
     }
+}
+
+fn create_sequencer_at_playhead(workspace: &mut Workspace) {
+    let selected_image_ids = workspace
+        .composition
+        .active
+        .as_ref()
+        .map(|composition| {
+            composition
+                .assets
+                .iter()
+                .filter(|asset| {
+                    asset.kind == crate::editing_studio::CompositionAssetKind::Image
+                        && workspace
+                            .composition
+                            .selected_media_asset_ids
+                            .contains(&asset.asset_id)
+                })
+                .map(|asset| asset.asset_id.clone())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    workspace
+        .composition
+        .create_image_sequencer(&selected_image_ids);
 }
 
 #[cfg(test)]

@@ -55,18 +55,12 @@ fn is_known_surface(surface: &str) -> bool {
             | "browser-workspace-navigator"
             | "browser-workspace-navigator-hover"
             | "browser-workspace-navigator-panel-collapsed"
-            | "browser-workspace-tools"
-            | "browser-workspace-tools-hover"
-            | "browser-workspace-tools-panel-collapsed"
             | "browser-workspace-hyperframes-studio"
             | "browser-workspace-hyperframes-studio-hover"
             | "browser-workspace-hyperframes-studio-panel-collapsed"
             | "browser-workspace-hyperframes-studio-primary-section-open"
             | "project-media-gallery"
             | "settings"
-            | "tools"
-            | "tools-recovery"
-            | "tools-terminal"
             | "editing-studio"
             | "editing-studio-compact"
             | "editing-studio-terminal"
@@ -84,13 +78,12 @@ fn is_known_surface(surface: &str) -> bool {
             | "editing-studio-video"
             | "editing-studio-timeline"
             | "editing-studio-montage-video"
+            | "editing-studio-rhythm"
             | "editing-studio-library"
             | "editing-studio-empty"
-            | "tools-panel-bottom"
-            | "tools-panel-right"
             | "hyperframes-studio"
             | "motion-templates"
-    ) || crate::tool_catalog::find_module(surface).is_some()
+    )
 }
 
 impl Request {
@@ -334,12 +327,9 @@ mod tests {
         assert!(is_known_surface("work-panel-tabs-bottom"));
         assert!(is_known_surface("work-panel-tabs-right"));
         assert!(is_known_surface("work-panel-tabs-compact-right"));
-        assert!(is_known_surface("tools"));
         assert!(is_known_surface("sites-flow"));
         assert!(is_known_surface("sites-browser-tabs-wide-dock"));
         assert!(is_known_surface("sites-bookmarks-dock"));
-        assert!(is_known_surface("tools-recovery"));
-        assert!(is_known_surface("tools-terminal"));
         assert!(is_known_surface("editing-studio-design"));
         assert!(is_known_surface("editing-studio-text-audio"));
         assert!(is_known_surface("editing-studio-text-audio-compact"));
@@ -347,8 +337,12 @@ mod tests {
         assert!(is_known_surface("editing-studio-audio-compact"));
         assert!(is_known_surface("editing-studio-script-visuals"));
         assert!(is_known_surface("editing-studio-script-visuals-compact"));
-        assert!(is_known_surface("tools-panel-bottom"));
-        assert!(is_known_surface("tools-panel-right"));
+        for module_id in ["reuse", "vectorize", "scripts", "dossiers"] {
+            assert!(
+                !is_known_surface(module_id),
+                "les entrées de catalogue CLI ne sont pas des surfaces natives : {module_id}"
+            );
+        }
         assert!(!is_known_surface("shell"));
         assert!(
             Request::parse(&[

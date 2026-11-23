@@ -44,6 +44,7 @@ pub(super) fn supported_image_extensions() -> Vec<&'static str> {
     IMAGE_MEDIA_FORMATS
         .iter()
         .flat_map(|format| format.extensions.iter().copied())
+        .chain(["svg"])
         .collect()
 }
 

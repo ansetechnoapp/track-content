@@ -27,7 +27,10 @@ mod voice_generator_modal;
 #[path = "editing_studio_audio_ui/widgets.rs"]
 mod widgets;
 
-use super::{app_state::EditingStudioUiState, editing_studio_composition_ui, egui, panel_resize};
+use super::{
+    app_state::{AudacityUiState, EditingStudioUiState, ScriptUiState},
+    editing_studio_composition_ui, egui, panel_resize,
+};
 use crate::editing_studio::{AudioClipKind, Workspace as StudioWorkspace};
 
 use super::editing_studio_theme::*;
@@ -37,6 +40,7 @@ use inspector::audio_inspector_panel;
 pub(super) use inspector::voiceover_candidate_actions;
 pub(super) use project_results::ProjectAudioResultsState;
 use sources::audio_sources_panel;
+pub(super) use sources::{AudacitySourcesRequest, take_audacity_sources_request};
 use timeline::{AUDIO_PANEL_DEFAULT_HEIGHT, AUDIO_PANEL_MIN_HEIGHT, audio_timeline_panel};
 pub(super) use voice_generator_modal::{AudioVoiceGeneratorProvider, AudioVoiceGeneratorState};
 
@@ -279,6 +283,8 @@ pub(super) fn audio_workbench_ui(
     editor_ui: &mut EditingStudioUiState,
     project_title: &str,
     studio_bounds: egui::Rect,
+    audacity: &mut AudacityUiState,
+    scripts: &mut ScriptUiState,
 ) -> Option<egui::Rect> {
     handle_audio_workbench_shortcuts(ctx, workspace);
 
@@ -436,9 +442,27 @@ pub(super) fn audio_workbench_ui(
 
     let available_width = ui.available_width();
     if available_width < 1000.0 {
-        audio_workbench_compact(ui, ctx, workspace, editor_ui, project_title, studio_bounds)
+        audio_workbench_compact(
+            ui,
+            ctx,
+            workspace,
+            editor_ui,
+            project_title,
+            studio_bounds,
+            audacity,
+            scripts,
+        )
     } else {
-        audio_workbench_full(ui, ctx, workspace, editor_ui, project_title, studio_bounds)
+        audio_workbench_full(
+            ui,
+            ctx,
+            workspace,
+            editor_ui,
+            project_title,
+            studio_bounds,
+            audacity,
+            scripts,
+        )
     }
 }
 
@@ -525,6 +549,8 @@ fn audio_workbench_full(
     editor_ui: &mut EditingStudioUiState,
     project_title: &str,
     studio_bounds: egui::Rect,
+    audacity: &mut AudacityUiState,
+    scripts: &mut ScriptUiState,
 ) -> Option<egui::Rect> {
     const PANEL_EDGE_INSET: f32 = 6.0;
     const SOURCE_FRAME_SIDE_MARGIN: f32 = 9.0;
@@ -583,6 +609,9 @@ fn audio_workbench_full(
         ctx,
         workspace,
         editor_ui,
+        project_title,
+        audacity,
+        scripts,
         (source_panel_rect.width() - SOURCE_FRAME_SIDE_MARGIN * 2.0).max(100.0),
         true,
     );
@@ -733,6 +762,8 @@ fn audio_workbench_compact(
     editor_ui: &mut EditingStudioUiState,
     project_title: &str,
     studio_bounds: egui::Rect,
+    audacity: &mut AudacityUiState,
+    scripts: &mut ScriptUiState,
 ) -> Option<egui::Rect> {
     let available_height = ui.available_height().max(0.0);
     let timeline_min_height = AUDIO_PANEL_MIN_HEIGHT;
@@ -791,7 +822,17 @@ fn audio_workbench_compact(
     let mut preview_rect = None;
     match compact_panel {
         super::app_state::TextAudioCompactPanel::Script => {
-            audio_sources_panel(&mut body, ctx, workspace, editor_ui, panel_width, false);
+            audio_sources_panel(
+                &mut body,
+                ctx,
+                workspace,
+                editor_ui,
+                project_title,
+                audacity,
+                scripts,
+                panel_width,
+                false,
+            );
         }
         super::app_state::TextAudioCompactPanel::Preview => {
             preview_rect = editing_studio_composition_ui::preview_panel(

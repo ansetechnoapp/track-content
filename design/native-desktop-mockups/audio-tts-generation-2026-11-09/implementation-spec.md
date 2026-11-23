@@ -76,6 +76,8 @@ Ce module contient :
 2. Ajouter le meme bouton au-dessus de la liste de clips existants
 3. Clic → ouvre la modale TTS (etat dans `EditingStudioUiState`)
 
+**Décision ultérieure du 22 novembre 2026** : le raccourci Sources décrit ci-dessus est retiré à la demande de l’utilisateur. L’accès au générateur passe par l’onglet **Voix** du panneau Audio; le formulaire et le pipeline TTS restent disponibles. Voir la maquette de retrait dans le [README](README.md#décision-du-22-novembre-2026--retrait-du-raccourci-sources).
+
 ### 2.5 Etat UI
 
 **Fichier** : `native/track-content-desktop/src/app/app_state.rs`

@@ -1,10 +1,8 @@
 use std::time::{Duration, Instant};
 
 use super::editing_studio_render_ui::{StudioAction, apply_studio_action};
-use super::editing_studio_theme::{
-    ACCENT, APP_BG, ERROR, PANEL, SEPARATOR, TEXT, install_fonts,
-};
-use super::{Screen, TrackContentApp, WorkspaceTab, egui};
+use super::editing_studio_theme::{ACCENT, APP_BG, ERROR, PANEL, SEPARATOR, TEXT, install_fonts};
+use super::{Screen, TrackContentApp, egui};
 use crate::editing_studio::Workspace as StudioWorkspace;
 
 #[path = "editing_studio_ui/gemini_voiceover_bridge.rs"]
@@ -311,12 +309,23 @@ impl TrackContentApp {
                     );
                     return (None, false);
                 }
-                self.open_or_focus_tab(WorkspaceTab::module("scripts"));
+                self.open_studio_script_output();
                 return (None, false);
             }
         }
+        if let Some(vectorize_action) = std::mem::take(
+            &mut self.workspaces.editing_studio_ui.vectorize_action_requested,
+        ) && self.request_vectorize_from_studio(vectorize_action)
+        {
+            return (None, false);
+        }
         self.process_audio_tts_requests(ctx);
         self.process_gemini_voiceover_requests(ctx);
+        self.sync_capcut_caption_panel();
+        self.ensure_caption_conversion_result_loaded(ctx);
+        self.sync_capcut_caption_panel();
+        self.advance_capcut_caption_flow(ctx);
+        self.sync_capcut_caption_panel();
         let studio_content_rect = ui.max_rect();
         install_fonts(ctx);
         let central_panel_rect =
@@ -340,6 +349,8 @@ impl TrackContentApp {
         let mut force_open_project_picker = false;
         let projects = self.project_catalog.registry_projects.clone();
         let active_project_title = self.shell.project_title.clone();
+        let audacity_state = &mut self.audacity;
+        let script_state = &mut self.scripts;
         let workspaces = &mut self.workspaces;
         let workspace = &mut workspaces.editing_studio;
         let editor_ui = &mut workspaces.editing_studio_ui;
@@ -356,6 +367,7 @@ impl TrackContentApp {
                     | super::app_state::EditingStudioView::AudioWorkshop
                     | super::app_state::EditingStudioView::FrameReview
                     | super::app_state::EditingStudioView::ScriptVisuals
+                    | super::app_state::EditingStudioView::Rhythm
             );
         if workspace.composition_preview_active != composition_preview_active {
             workspace.player_error = None;
@@ -416,6 +428,7 @@ impl TrackContentApp {
                 | super::app_state::EditingStudioView::Timeline
                 | super::app_state::EditingStudioView::TextAudioWorkshop
                 | super::app_state::EditingStudioView::AudioWorkshop
+                | super::app_state::EditingStudioView::Rhythm
         );
         #[cfg(not(windows))]
         let subtitle = match editor_ui.view {
@@ -428,6 +441,9 @@ impl TrackContentApp {
             }
             super::app_state::EditingStudioView::AudioWorkshop => {
                 "Audio · sources · mixage · ancres · pauses"
+            }
+            super::app_state::EditingStudioView::Rhythm => {
+                "Rythme · habillage B-roll · teaser · séquenceur d’images"
             }
             _ if workspace.current_version().is_some() => "Espace de travail · rendu sélectionné",
             _ => "Espace de travail · aucun rendu sélectionné",
@@ -639,7 +655,10 @@ impl TrackContentApp {
             &mut workspaces.sites_workspace,
             central_panel_rect,
             &active_project_title,
+            audacity_state,
+            script_state,
         );
+        let capcut_action = editor_ui.capcut_caption.pending_action.take();
         if choose_file {
             workspace.request_import_file(ctx);
         }
@@ -648,15 +667,21 @@ impl TrackContentApp {
         super::editing_studio_render_ui::info_window(ctx, workspace);
         super::editing_studio_render_ui::edit_history_window(ctx, workspace);
         #[cfg(feature = "gui-diagnostics")]
-        if std::env::var("TRACK_GUI_BROLL_MODAL_FIXTURE").as_deref() == Ok("1") {
-            super::editing_studio_broll_modal_ui::open_diagnostic_broll_assembly(
+        if std::env::var("TRACK_GUI_BROLL_TIMELINE_FIXTURE").as_deref() == Ok("1") {
+            super::editing_studio_editor_ui::select_studio_view(
+                editor_ui,
+                super::app_state::EditingStudioView::Rhythm,
+            );
+            editor_ui.rhythm_tool = super::app_state::RhythmToolChoice::Broll;
+            super::editing_studio_broll_ui::open_diagnostic_broll_assembly(
                 &mut editor_ui.broll_assembly,
                 &workspace.composition,
             );
         }
-        super::editing_studio_broll_modal_ui::show_broll_assembly_modal(
+        super::editing_studio_broll_ui::update_broll_mode(
             ctx,
             &mut workspace.composition,
+            workspace.is_playing,
             &mut editor_ui.broll_assembly,
         );
         super::editing_studio_recap_ui::show_recap_modal(
@@ -673,7 +698,6 @@ impl TrackContentApp {
             || editor_ui.video_montage_skill_guide_open.is_some()
             || editor_ui.audio_skill_guide_open.is_some()
             || editor_ui.audio_voice_generator.open
-            || editor_ui.broll_assembly.open
             || editor_ui.recap.open
             || workspace.batch_dialog_open
             || workspace.import_dialog_open
@@ -681,7 +705,6 @@ impl TrackContentApp {
             || workspace.history_comment_id.is_some()
             || self.shell.primary_section_popup_open
             || self.shell.active_project_selector_popup_open;
-        self.flush_studio_draft();
         if self.shell.layout_preferences.panel_visible {
             let right_margin = egui::Rect::from_min_max(
                 egui::pos2(studio_content_rect.right(), central_panel_rect.top()),
@@ -692,6 +715,12 @@ impl TrackContentApp {
                     .rect_filled(right_margin, egui::CornerRadius::ZERO, APP_BG);
             }
         }
+        self.flush_studio_draft();
+        if let Some(action) = capcut_action {
+            self.handle_capcut_caption_action(ctx, action);
+            ctx.request_repaint();
+        }
+        self.service_audacity_sources(ctx);
         (reader_rect, popup_open)
     }
 

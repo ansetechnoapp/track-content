@@ -32,6 +32,17 @@ function finite(value, fallback = 0) {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+export function capcutProcessIsKnownClosed(status) {
+  return status?.detectable === true && status.open === false;
+}
+
+export function requireCapcutProcessKnownClosed(status) {
+  if (capcutProcessIsKnownClosed(status)) return;
+  if (status?.open === true) throw new Error("CapCut est ouvert. Ferme-le avant d’ajouter la piste au projet lié.");
+  const detail = String(status?.detectionError || "").trim();
+  throw new Error(`Impossible de confirmer que CapCut est fermé${detail ? ` : ${detail}` : ""}. Aucune écriture du brouillon n’a été lancée.`);
+}
+
 function seconds(value) {
   return finite(value) / 1_000_000;
 }
@@ -391,7 +402,15 @@ async function sourceForDraft(draftId, options = {}) {
 
 function countCaptions(data) {
   const entries = captionEntries(data);
-  return { captionMaterialCount: new Set(entries.map((entry) => entry.materialId)).size, captionSegmentCount: entries.length };
+  return {
+    captionMaterialCount: new Set(entries.map((entry) => entry.materialId)).size,
+    captionSegmentCount: entries.length,
+    captionSegments: entries.map((entry) => ({
+      text: entry.text,
+      start_seconds: entry.targetStart,
+      duration_seconds: entry.targetDuration,
+    })),
+  };
 }
 
 export async function preflightCapcutCaptionConversion(draftId, options = {}) {
@@ -405,7 +424,7 @@ export async function preflightCapcutCaptionConversion(draftId, options = {}) {
   const sourceFingerprint = await fingerprintFiles(files);
   const existingTrack = findGeneratedTrack(data, signature);
   const needsSimpleTextRepair = generatedTrackNeedsSimpleTextRepair(data, signature);
-  return { draftId: project.draftId, name: project.name, projectPath: project.projectPath, duration: seconds(data.duration), fps: finite(data.fps, 30), schemaVersion: finite(data.version), timelineCount: files.length, sourceFingerprint, captionSignature: signature, targetTrackName: generatedTrackName(signature), existingTrackId: existingTrack ? String(existingTrack.id || "") : "", needsSimpleTextRepair, captionMaterialCount: counts.captionMaterialCount, captionSegmentCount: counts.captionSegmentCount, capcut, ready: !capcut.open && (counts.captionSegmentCount > 0 || needsSimpleTextRepair) };
+  return { draftId: project.draftId, name: project.name, projectPath: project.projectPath, duration: seconds(data.duration), fps: finite(data.fps, 30), schemaVersion: finite(data.version), timelineCount: files.length, sourceFingerprint, captionSignature: signature, targetTrackName: generatedTrackName(signature), existingTrackId: existingTrack ? String(existingTrack.id || "") : "", needsSimpleTextRepair, captionMaterialCount: counts.captionMaterialCount, captionSegmentCount: counts.captionSegmentCount, captionSegments: counts.captionSegments, capcut, ready: capcutProcessIsKnownClosed(capcut) && (counts.captionSegmentCount > 0 || needsSimpleTextRepair) };
 }
 
 async function restoreSnapshots(snapshots) {
@@ -415,7 +434,7 @@ async function restoreSnapshots(snapshots) {
 async function applyUnlocked(options) {
   const draftId = String(options?.draftId || "").trim();
   const preflight = await preflightCapcutCaptionConversion(draftId, options);
-  if (preflight.capcut.open) throw new Error("CapCut est ouvert. Ferme-le avant d’ajouter la piste au projet lié.");
+  requireCapcutProcessKnownClosed(preflight.capcut);
   if (!preflight.captionSegmentCount && !preflight.needsSimpleTextRepair) throw new Error("Aucune légende exploitable n’a été trouvée dans le projet lié.");
   const files = await timelineFiles(preflight.projectPath);
   const snapshots = new Map();
@@ -462,7 +481,7 @@ async function applyUnlocked(options) {
       operationId: options.operationId,
       target: { draftId: preflight.draftId, name: preflight.name, projectPath: preflight.projectPath, fingerprint: afterFingerprint },
       track: { id: canonicalAudit?.trackId || "", name: canonicalAudit?.trackName || preflight.targetTrackName, type: "text", created, segmentCount: preflight.captionSegmentCount },
-      conversion: { timelineCount: afterFiles.length, captionMaterialCount: preflight.captionMaterialCount, captionSegmentCount: preflight.captionSegmentCount, audit: { ok: true, mirrorsInSync: true, existingTracksUntouched: !sourceCaptionsHidden, existingTracksPreserved: true, appendedTrack: true, sourceCaptionsPreserved: true, sourceCaptionSegmentsHidden: true, proMarkersCleared: true, automaticCaptionsRemaining: preflight.captionSegmentCount, changedFields: [...CONVERSION_FIELDS] } },
+      conversion: { timelineCount: afterFiles.length, captionMaterialCount: preflight.captionMaterialCount, captionSegmentCount: preflight.captionSegmentCount, captionSegments: preflight.captionSegments, audit: { ok: true, mirrorsInSync: true, existingTracksUntouched: !sourceCaptionsHidden, existingTracksPreserved: true, appendedTrack: true, sourceCaptionsPreserved: true, sourceCaptionSegmentsHidden: true, proMarkersCleared: true, automaticCaptionsRemaining: preflight.captionSegmentCount, changedFields: [...CONVERSION_FIELDS] } },
     };
   } catch (error) {
     await restoreSnapshots(snapshots).catch((restoreError) => {

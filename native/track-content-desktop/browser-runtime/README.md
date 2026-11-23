@@ -1,6 +1,8 @@
 # Composant navigateur Windows
 
-CEF 154.0.34 / Chromium 154.0.8037.98, Windows x64, bindings Rust publics `cef` 154.5.0. L’atelier reste en Rust/egui. Navigateur, Outils web et HyperFrames Studio utilisent des surfaces CEF avec des profils distincts; le lecteur du Studio de montage conserve WebView2. Sites utilise l’interface Chrome normale créée par ce composant CEF, hébergée dans son propre conteneur enfant Win32 dans le dock. Les previews Studio et les rendus Canvas/WebCodecs utilisent par défaut une cible CEF windowless dédiée `CanvasRenderer`; ils ne naviguent pas Outils. `TRACK_CONTENT_CEF_RENDER_MODE=tools_iframe` reste un remplacement explicite de compatibilité.
+> **État au 22 novembre 2026 :** le runtime CEF ne fournit plus de surface Outils web. Il reste utilisé par Navigateur/Sites, HyperFrames Studio et `CanvasRenderer`. L’application `/tools` se lance séparément avec `pnpm dev` et s’utilise dans un navigateur; la référence historique au mode `tools_iframe` ci-dessous est retirée du code.
+
+CEF 154.0.34 / Chromium 154.0.8037.98, Windows x64, bindings Rust publics `cef` 154.5.0. Le shell reste en Rust/egui. Navigateur/Sites et HyperFrames Studio utilisent leurs surfaces CEF dédiées; le lecteur du Studio de montage conserve WebView2. Sites utilise la page Chrome normale créée par ce composant CEF dans son conteneur enfant Win32 du dock. Les previews Studio et les rendus Canvas/WebCodecs utilisent exclusivement la cible windowless `CanvasRenderer` en mode `cef_osr`.
 
 ## Construire
 
@@ -49,7 +51,7 @@ Le contrat hôte/composant est au protocole **9** et transporte `owner_run_id` d
 
 État du 2 novembre 2026 : l’hôte réveille la cible windowless au début du bail OSR, avant les commandes DevTools; le contrôleur autorise le run avant de sonder la page. Le bundle Desktop `1aba85c63cb9651d9882dee4b96e99c4dd3344720c82a82d0ff5c115c26d9481` a passé deux smokes complets (`work/o22/report.json`, `work/o23/report.json`), chacun avec 24 contrôles : preview Studio, rendu générique, sortie MP4 H.264/AAC, décodage intégral, réduction de Desktop et retour à l’état repos. Les 54 tests JavaScript ciblés et les 745 tests Rust Desktop passent (4 ignorés). La suite Rust du helper CEF reste non exécutée car CMake n’est pas installé ici; le runtime livré a été construit et testé par les smokes live.
 
-Après un changement au Desktop, au runtime CEF ou au runner, construire un bundle staging puis lancer `tests/canvas-osr-render-smoke.mjs` avec un dossier neuf sous `work/`. Aucun indicateur `cef_osr` n’est requis; `tools_iframe` sert seulement au diagnostic de compatibilité. Le smoke exige la réserve mémoire prévue par le scheduler; attendre la fin des autres builds/rendus au lieu d’abaisser le seuil. Le rapport et les profils jetables restent sous ce dossier. La compilation ne valide ni la connexion Google, ni les extensions, ni la saisie/copie dans la fenêtre réelle.
+Après un changement au Desktop, au runtime CEF ou au runner, construire un bundle staging puis lancer `tests/canvas-osr-render-smoke.mjs` avec un dossier neuf sous `work/`. Le renderer utilise uniquement `cef_osr` avec la cible native `CanvasRenderer`.
 
 La compilation ne valide ni la connexion Google, ni les extensions, ni la saisie/copie dans la fenêtre réelle. Google peut refuser CEF : [aide officielle](https://support.google.com/accounts/answer/7675428?hl=en-US). L’état CLI distingue la présence des fichiers du runtime, la création d’un HWND enfant et les usages réellement vérifiés.
 

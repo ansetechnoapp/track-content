@@ -4,7 +4,6 @@ export const TOOL_IDS = [
   "voice",
   "audio",
   "capcut",
-  "reuse",
   "motion",
   "motion-hyperframes",
   "frame-animation",

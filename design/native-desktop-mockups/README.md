@@ -1,5 +1,37 @@
 # Maquettes de Track Content Desktop
 
+## Refonte complète de VUES DU STUDIO — 23 novembre 2026
+
+[Huit maquettes déterministes, captures diagnostiques du build source courant, spécification et audit code/capture](studio-workspace-redesign-2026-11-23/README.md) : refonte proposée des destinations **Montage vidéo**, **Timeline**, **Texte**, **Audio**, **Visuels**, **Rythme**, **Frame sélectionnée** et **Lecteur vidéo**. La validation vise 1280 × 820; aucun Desktop live n’était disponible.
+
+## Thème Studio Pro, Hub Projets, création, Copilote et sourcing — 23 novembre 2026
+
+[Fiche de preuves framebuffer](studio-pro-hub-creation-sourcing-2026-11-23/README.md) : six captures
+`gui-diagnostics` d’un même exécutable (Hub 1280 × 820 et 980 × 680, modale de création aux deux étapes,
+section de sourcing avec ses trois états, Studio vide), leurs SHA-256, les couleurs mesurées pixel par pixel
+et les commandes de reproduction. Quatre fixtures de diagnostic, activées par variable d’environnement,
+sans réseau ni écriture dans le registre canonique. La fiche consigne aussi trois anomalies relevées à la
+revue, dont deux à arbitrer : une bande vide d’environ 99 px au-dessus de la première carte active du Hub
+(déjà présente hors des cinq modules livrés) et le rouge par carte pour une liaison simplement non vérifiée.
+
+## Studio de montage — Vue Rythme — 22 novembre 2026
+
+[Maquettes déterministes larges et compactes, comparaison aux captures diagnostiques synthétiques, spécification des trois générateurs et limites actuelles du séquenceur](studio-rhythm-2026-11-22/README.md) : nouveau panneau **Rythme** intégré à la Composition, sans modale teaser.
+
+## Studio de montage — onglet Texte unifié — 22 novembre 2026
+
+[Maquette déterministe](studio-texte-legendes-unifie-2026-11-22/proposal-unified-text-panel.png), captures post-build [large](studio-texte-legendes-unifie-2026-11-22/post-build/audit-large-2026-11-22/editing-studio-montage-video.png) et [compacte](studio-texte-legendes-unifie-2026-11-22/post-build/audit-compact-2026-11-22/editing-studio-montage-video.png), et [fiche d’audit](studio-texte-legendes-unifie-2026-11-22/README.md) : l’onglet latéral **CapCut** est remplacé par **Texte**. L’audit a corrigé les garde-fous d’ajout, le libellé de liaison et la synchronisation compacte; les deux captures confirment l’agencement du binaire compilé. Les actions restent à vérifier dans une fenêtre interactive.
+
+## Légendes CapCut — panneau intégré et audit — 22 novembre 2026
+
+Entrée historique pré-unification : l’onglet de premier niveau a depuis été remplacé par **Texte**; voir l’entrée actuelle ci-dessus.
+
+Le panneau natif **CapCut** est intégré à Montage vidéo; le menu `+` de la timeline et l’onglet Texte & audio y mènent. La [référence UI/UX et le bilan des contrôles](../../native/track-content-desktop/docs/interface-ui-ux-reference.md) consignent l’architecture, les garde-fous, la capture live et les résultats complets. Capture du panneau dans le Desktop actif : `C:\Users\kevin\.track-content\TrackContent\Desktop\agent-snapshots\cb576803458fa8405352065797d60fe69d962c121ffe19aac1d90ccef87f7811.png` (SHA-256 `be19206d0d1a71f162f9985999c69946405e7e862441b0cb34cf43d4f193e678`). La migration n’a pas été lancée dans le projet utilisateur; la suite native reste bloquée par des erreurs actuelles du séquenceur d’images, détaillées dans la référence.
+
+## Visuels et Texte & audio — espace de travail — 21 novembre 2026
+
+[Implémentation, captures live de référence, propositions pré-code et suivi de validation](studio-visuals-text-audio-workspace-2026-11-21/README.md) : retirer les bandes d’édition superflues, automatiser sauvegarde/synchronisation de Visuels, corriger la grille et garder l’inspecteur de 380 px visible; replacer Annuler/Rétablir dans la toolbar de timeline de Texte & audio.
+
 ## Habillage B-Roll Express — 18 novembre 2026
 
 [Baseline synthétique, proposition pré-code, capture post-build et état de validation](studio-broll-assembler-2026-11-18/README.md) : modale native de sources, stratégie voix/cadence/sélection, cadrage, aperçu de couverture et application annulable sur la Composition. La modale tient dans le viewport diagnostique 1280 × 820; les clics et l’insertion réelle restent hors de cette capture.
@@ -860,6 +892,8 @@ La [comparaison avant/après avec captures live du bundle reconstruit](capture-v
 
 ## Convertir les légendes CapCut — disposition implémentée et preuves live — 23 octobre 2026
 
+> Archive : cette disposition documente l’ancien écran autonome `reuse`, retiré en novembre 2026. Voir l’entrée du 22 novembre en tête de ce registre pour l’intégration dans le Studio et son bilan de validation.
+
 La [preuve visuelle en quatre états](caption-conversion-redesign-2026-10-23/README.md) montre les captures natives avant/après du bundle compilé, avec le panneau droit masqué puis affiché. L’écran `reuse` aligne le contexte, les actions et le résultat en trois colonnes quand l’espace le permet; le dock rétréci les empile et place les actions côte à côte. Le pied de page conserve l’inventaire fermé et déplace le bouton de copie sous celui-ci à largeur étroite. Aucun bouton métier n’a été déclenché.
 
 ## Motion web ↔ Motion natif — convergence des 53 séquences et 123 templates — 24 octobre 2026
@@ -949,3 +983,7 @@ La [fiche d’audit, les corrections, les vérifications et les quatre captures 
 ## Studio de montage — retrait confirmé de la rangée globale — 11 novembre 2026
 
 La demande actuelle remplace le rétablissement de navigation du 8 novembre : masquer seulement la rangée **Studio de montage / Accueil agents / Navigateur / +** sur Windows quand le Studio est actif. La barre de titre et son menu **Affichage**, les panneaux locaux et la rangée globale hors Studio restent. La décision, la comparaison avec la capture live, la maquette ciblée et les contrôles attendus sont consignés dans [la fiche de suivi](studio-workspace-strip-cleanup-2026-11-06/README.md#suivi--demande-confirmée-du-11-novembre-2026).
+
+## Habillage B-roll — 22 novembre 2026
+
+[Maquettes, audit correctif et preuves du ruban timeline](studio-broll-timeline-2026-11-21/README.md) : défaut de plage pendant la lecture corrigé, build diagnostic réussi, quatre captures post-build inspectées en états prêt/vide aux viewports 1280 × 820 et 980 × 680; limites d’interaction et du lecteur consignées.

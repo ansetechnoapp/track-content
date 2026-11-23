@@ -7,7 +7,7 @@ test("a missing required stack never starts a detached supervisor", async () => 
   const previousFetch = globalThis.fetch;
   globalThis.fetch = async () => { throw new Error("fixture service unavailable"); };
   try {
-    await assert.rejects(ensureProjectServices(), /Terminal intégré/u);
+    await assert.rejects(ensureProjectServices(), /pnpm dev/u);
   } finally {
     globalThis.fetch = previousFetch;
   }

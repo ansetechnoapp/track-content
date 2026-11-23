@@ -7,12 +7,14 @@ import {
   motionAnimatedText,
   motionPrimitiveMarkup,
 } from "./studio-hyperframes-scene.mjs";
+import { RENDERED_IMAGE_SEQUENCER_LAYOUTS, projectImageSequencers } from "./studio-hyperframes-image-sequencer.mjs";
 import {
   calcFrameRange,
   parseArgs,
   runtimeEnvironment,
   validateClipVisualVariations,
   validateVideoFitModes,
+  validateUnsupportedFeatures,
 } from "./studio-hyperframes-composition-render.mjs";
 
 const urlFor = (assetId) => "http://127.0.0.1:45231/asset/" + encodeURIComponent(assetId) + "?token=local-test";
@@ -444,4 +446,93 @@ test("HyperFrames hands each motion clip a runtime overlay wired to the scene cl
   const script = html.match(/<script>([\s\S]*?)<\/script>/u)[1];
   assert.match(script, /function motionPrimitiveMarkup\(spec, progress, intro\)/u);
   assert.match(script, /if\(x\.motion\)updateMotion\(n,x\.motion,progress/u);
+});
+
+test("HyperFrames admits validated static image sequencers and keeps malformed collections blocked", () => {
+  const base = { schema_version: 13, render_engine: "hyperframes", revision: 1, width: 1920, height: 1080, assets: [], tracks: [{ track_id: "track-1", visible: true }], image_clips: [{}], video_clips: [], text_clips: [], quiz_clips: [], audio_clips: [], keyframes: [], text_audio: { animations: [] } };
+  const sequence = {
+    instance_id: "seq-1", track_id: "track-1", start_us: 250_000, duration_us: 1_200_000,
+    layout: "full_bleed", pacing_mode: "fixed_cadence", cadence_us: 500_000, accent_color: "#EF476F",
+    motion_style: "none", transition_style: "none", effect_style: "none",
+    slots: [{ slot_id: "slot-0", index: 0, asset_id: null, duration_us: 1_200_000, crop_mode: "cover" }],
+  };
+  assert.doesNotThrow(() => validateUnsupportedFeatures(structuredClone(base)));
+  assert.doesNotThrow(() => validateUnsupportedFeatures({ ...base, image_sequencers: [sequence] }));
+  assert.throws(() => validateUnsupportedFeatures({ ...base, image_sequencers: [{ ...sequence, layout: "proof_stats" }] }), /proof_stats.*exige des valeurs/u);
+  assert.throws(() => validateUnsupportedFeatures({ ...base, image_sequencers: null }), /liste des séquenceurs.*invalide/u);
+});
+
+test("sequencer projection preserves stored slot time, crop, track visibility and supported static layouts", () => {
+  const slots = [
+    { slot_id: "slot-0", index: 0, asset_id: "image-a", custom_label: "Hero", duration_us: 300_000, crop_mode: "cover" },
+    { slot_id: "slot-1", index: 1, asset_id: "image-b", custom_label: "Détail", duration_us: 400_000, crop_mode: "contain" },
+    { slot_id: "slot-2", index: 2, asset_id: null, custom_label: "Preuve", duration_us: 500_000, crop_mode: "cover" },
+  ];
+  for (const layout of RENDERED_IMAGE_SEQUENCER_LAYOUTS) {
+    const composition = {
+      assets: [
+        { asset_id: "image-a", kind: "image" },
+        { asset_id: "image-b", kind: "image" },
+      ],
+      image_clips: [], video_clips: [], text_clips: [], quiz_clips: [], audio_clips: [],
+      image_sequencers: [{
+        instance_id: "seq-1", track_id: "track-v2", start_us: 250_000, duration_us: 1_200_000,
+        layout, pacing_mode: "equal_duration", cadence_us: 500_000, accent_color: "#EF476F",
+        motion_style: "none", transition_style: "none", effect_style: "none", slots,
+      }],
+    };
+    const layers = projectImageSequencers(composition, (trackId) => ({ index: trackId === "track-v2" ? 2 : -1, visible: true }));
+    assert.equal(layers.length, 3, layout);
+    assert.deepEqual(layers.map(({ startUs, endUs }) => [startUs, endUs]), [
+      [250_000, 550_000], [550_000, 950_000], [950_000, 1_450_000],
+    ], layout);
+    assert.equal(layers[0].trackIndex, 2, layout);
+    assert.equal(layers[0].cropMode, "cover", layout);
+    assert.equal(layers[1].cropMode, "contain", layout);
+    assert.equal(layers[0].visible, true, layout);
+
+    const html = makeSceneHtml({
+      compositionId: "sequencer-scene", width: 1920, height: 1080,
+      sourceWidth: 1920, sourceHeight: 1080, renderScale: 1,
+      fps: 30, durationSeconds: 1.2, costProfile: "balanced",
+      range: { startUs: 0, endUs: 1_450_000 }, layers: [layers[0]],
+    }, urlFor);
+    assert.match(html, /class="clip image-sequencer" data-start="0\.25" data-duration="0\.3"/u, layout);
+    assert.match(html, /data-sequencer-layout="[a-z_]+"/u, layout);
+    assert.match(html, /object-fit:cover/u, layout);
+  }
+});
+
+test("sequencer projection rejects non-contiguous timing, missing images and invisible tracks stay hidden", () => {
+  const sequence = {
+    instance_id: "seq-1", track_id: "track-v2", start_us: 0, duration_us: 1_000_000,
+    layout: "full_bleed", pacing_mode: "fixed_cadence", cadence_us: 500_000, accent_color: "#EF476F",
+    motion_style: "none", transition_style: "none", effect_style: "none",
+    slots: [{ slot_id: "slot-0", index: 0, asset_id: "missing", duration_us: 1_000_000, crop_mode: "cover" }],
+  };
+  const composition = { assets: [], tracks: [{ track_id: "track-v2", visible: true }], image_sequencers: [sequence] };
+  assert.throws(() => projectImageSequencers(composition), /image absente/u);
+  assert.throws(() => projectImageSequencers({
+    ...composition,
+    assets: [{ asset_id: "missing", kind: "image" }],
+    image_sequencers: [{ ...sequence, duration_us: 1_000_001 }],
+  }), /somme des slots/u);
+  const hidden = projectImageSequencers({
+    ...composition,
+    assets: [{ asset_id: "missing", kind: "image" }],
+    tracks: [{ track_id: "track-v2", visible: false }],
+  });
+  assert.equal(hidden[0].visible, false);
+});
+
+test("proof_stats and reveal_cta remain blocked without explicit source values", () => {
+  for (const layout of ["proof_stats", "reveal_cta"]) {
+    const sequence = {
+      instance_id: "seq-1", track_id: "track-1", start_us: 0, duration_us: 1_000_000,
+      layout, pacing_mode: "fixed_cadence", cadence_us: 500_000, accent_color: "#EF476F",
+      motion_style: "none", transition_style: "none", effect_style: "none",
+      slots: [{ slot_id: "slot-0", index: 0, asset_id: null, duration_us: 1_000_000, crop_mode: "cover" }],
+    };
+    assert.throws(() => projectImageSequencers({ assets: [], image_sequencers: [sequence] }), /exige des valeurs|exige un texte/u, layout);
+  }
 });

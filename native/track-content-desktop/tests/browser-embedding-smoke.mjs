@@ -605,10 +605,6 @@ try {
           processes: (await probeCommand('snapshot')).processes };
         check('persistent tabs survive parent loss', restarted.pages.length > 0, restarted);
         await recordPhase('after-parent-loss', true);
-        const localWorkspaces = (await state()).browser_workspaces;
-        check('browser-only fixture does not mount unauthenticated Tools documents',
-          !localWorkspaces.tools_target_id && !localWorkspaces.tools.session_ready, localWorkspaces);
-        report.tools_save_scope = 'Excluded from this isolated browser-only fixture; must be verified separately with the authenticated Desktop session. No save acknowledgement is fabricated.';
         await closeNormally('restart after parent loss');
         return;
       }
@@ -651,7 +647,7 @@ try {
           (await state()).browser_profiles.runtime.viewport_visible
             && (await state()).browser_profiles.runtime.presentation_phase === 'visible');
         await recordPhase('browser-return', true);
-        report.retired_ui_check = 'The old primary-selector coordinate (90,59) now belongs to the Studio tab strip. That removed control is not claimed as tested; the current titlebar local-tools menu is exercised below.';
+        report.retired_ui_check = 'The removed primary selector is not claimed as tested; the native local-tools menu is exercised below.';
         await exerciseLocalToolsMenu();
         await closeNormally();
         return;

@@ -378,7 +378,8 @@ impl Player {
                 playing,
                 solo_track_id,
             } => {
-                let playing = self.effective_playing(playing);
+                let playing = self.effective_playing(playing)
+                    && composition.validate_render_support().is_ok();
                 let key = format!(
                     "composition:{}:{}:{}",
                     composition.composition_id, composition.revision, edit_revision

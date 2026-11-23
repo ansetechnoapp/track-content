@@ -1,32 +1,162 @@
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::{Composition, StudioStore};
 
+const MAX_COMPOSITION_JSON_BYTES: usize = 64 * 1024 * 1024;
+pub const COMPOSITION_PAGE_SIZE: usize = 50;
+pub const MAX_COMPOSITION_PAGE_SIZE: usize = 100;
+const MAX_COMPOSITION_PAGE_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompositionCursor {
+    pub created_at_ms: i64,
+    pub composition_id: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct CompositionPage {
+    /// Rows contain the assets stored on those compositions. Call `merge_project_composition_assets`
+    /// after exhausting all pages when a caller needs the legacy project-wide asset union.
+    pub items: Vec<Composition>,
+    pub next_cursor: Option<CompositionCursor>,
+}
+
+pub(crate) fn merge_project_composition_assets(compositions: &mut [Composition]) {
+    let mut project_assets = Vec::new();
+    let mut project_asset_ids = HashSet::new();
+    for composition in compositions.iter() {
+        for asset in &composition.assets {
+            if project_asset_ids.insert(asset.asset_id.clone()) {
+                project_assets.push(asset.clone());
+            }
+        }
+    }
+    for composition in compositions {
+        composition.assets = project_assets.clone();
+    }
+}
+
+fn validate_composition_payload_size(bytes: usize, maximum: usize) -> Result<(), String> {
+    if bytes > maximum {
+        return Err(format!(
+            "Le JSON d’une composition dépasse la limite autorisée de {maximum} octets."
+        ));
+    }
+    Ok(())
+}
+
 impl StudioStore {
     pub fn list_compositions(&self, project_id: &str) -> Result<Vec<Composition>, String> {
+        self.list_compositions_with_payload_limit(project_id, MAX_COMPOSITION_JSON_BYTES)
+    }
+
+    /// Reads one keyset page. The legacy full-list API remains available for callers that require
+    /// the complete project-wide asset union.
+    pub fn list_composition_page(
+        &self,
+        project_id: &str,
+        after: Option<&CompositionCursor>,
+        limit: usize,
+    ) -> Result<CompositionPage, String> {
+        self.list_composition_page_with_payload_limit(
+            project_id,
+            after,
+            limit,
+            MAX_COMPOSITION_JSON_BYTES,
+        )
+    }
+
+    pub(super) fn list_composition_page_with_payload_limit(
+        &self,
+        project_id: &str,
+        after: Option<&CompositionCursor>,
+        limit: usize,
+        maximum_payload_bytes: usize,
+    ) -> Result<CompositionPage, String> {
         self.active_project(project_id)?;
+        if !(1..=MAX_COMPOSITION_PAGE_SIZE).contains(&limit) {
+            return Err(format!(
+                "La taille de page des compositions doit être comprise entre 1 et {MAX_COMPOSITION_PAGE_SIZE}."
+            ));
+        }
+        if after.is_some_and(|cursor| cursor.composition_id.is_empty()) {
+            return Err("Le curseur de composition est incomplet.".into());
+        }
+        let maximum_payload_bytes = i64::try_from(maximum_payload_bytes)
+            .map_err(|_| "La limite de lecture des compositions est invalide.".to_owned())?;
+        let query_limit = i64::try_from(limit.saturating_add(1))
+            .map_err(|_| "La taille de page des compositions est invalide.".to_owned())?;
+        let (after_created_at, after_id) = after
+            .map(|cursor| {
+                (
+                    Some(cursor.created_at_ms),
+                    Some(cursor.composition_id.as_str()),
+                )
+            })
+            .unwrap_or((None, None));
         let mut statement = self
             .database
             .connection
             .prepare(
-                "SELECT payload_json, revision
+                "SELECT composition_id, created_at_ms, length(CAST(payload_json AS BLOB)),
+                        revision,
+                        CASE WHEN length(CAST(payload_json AS BLOB)) <= ?5
+                             THEN payload_json ELSE NULL END
                  FROM studio_compositions
                  WHERE project_id = ?1
-                 ORDER BY updated_at_ms DESC, composition_id",
+                   AND (?2 IS NULL OR created_at_ms > ?2
+                        OR (created_at_ms = ?2 AND composition_id > ?3))
+                 ORDER BY created_at_ms ASC, composition_id ASC
+                 LIMIT ?4",
             )
             .map_err(|error| {
-                format!("Impossible de préparer les compositions du projet : {error}")
+                format!("Impossible de préparer une page de compositions : {error}")
             })?;
         let rows = statement
-            .query_map([project_id], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-            })
-            .map_err(|error| format!("Impossible de lire les compositions du projet : {error}"))?;
-        let mut compositions = Vec::new();
+            .query_map(
+                params![
+                    project_id,
+                    after_created_at,
+                    after_id,
+                    query_limit,
+                    maximum_payload_bytes
+                ],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, Option<String>>(4)?,
+                    ))
+                },
+            )
+            .map_err(|error| format!("Impossible de lire une page de compositions : {error}"))?;
+
+        let mut items = Vec::with_capacity(limit);
+        let mut page_payload_bytes = 0usize;
+        let mut has_more = false;
         for row in rows {
-            let (payload, revision) = row.map_err(|error| {
-                format!("Impossible de lire une composition enregistrée : {error}")
+            let (composition_id, created_at_ms, payload_bytes, revision, payload) =
+                row.map_err(|error| {
+                    format!("Impossible de lire une composition de la page : {error}")
+                })?;
+            if items.len() == limit {
+                has_more = true;
+                break;
+            }
+            let payload_bytes = usize::try_from(payload_bytes)
+                .map_err(|_| "La taille d’une composition enregistrée est invalide.".to_owned())?;
+            validate_composition_payload_size(payload_bytes, maximum_payload_bytes as usize)?;
+            if !items.is_empty()
+                && page_payload_bytes.saturating_add(payload_bytes) > MAX_COMPOSITION_PAGE_BYTES
+            {
+                has_more = true;
+                break;
+            }
+            let payload = payload.ok_or_else(|| {
+                format!("La composition {composition_id} n’a pas de contenu JSON lisible.")
             })?;
             let mut composition: Composition = serde_json::from_str(&payload)
                 .map_err(|error| format!("Une composition enregistrée est illisible : {error}"))?;
@@ -34,11 +164,94 @@ impl StudioStore {
             if composition.project_id != project_id {
                 return Err("Une composition enregistrée pointe vers un autre projet.".into());
             }
+            composition.created_at_ms = created_at_ms;
             composition.revision = u64::try_from(revision)
                 .map_err(|_| "La révision d’une composition enregistrée est invalide.")?;
             composition.validate()?;
-            compositions.push(composition);
+            page_payload_bytes = page_payload_bytes.saturating_add(payload_bytes);
+            items.push(composition);
         }
+        let next_cursor = if has_more {
+            items.last().map(|composition| CompositionCursor {
+                created_at_ms: composition.created_at_ms,
+                composition_id: composition.composition_id.clone(),
+            })
+        } else {
+            None
+        };
+        Ok(CompositionPage { items, next_cursor })
+    }
+
+    pub(super) fn list_compositions_with_payload_limit(
+        &self,
+        project_id: &str,
+        maximum_payload_bytes: usize,
+    ) -> Result<Vec<Composition>, String> {
+        self.active_project(project_id)?;
+        // Keep the same read snapshot for every continuation page. The public
+        // page API remains available to incremental consumers, while callers
+        // that need the complete collection retain their original contract.
+        let read_snapshot = self
+            .database
+            .connection
+            .unchecked_transaction()
+            .map_err(|error| {
+                format!("Impossible de verrouiller la lecture des compositions : {error}")
+            })?;
+        let mut compositions = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = if maximum_payload_bytes == MAX_COMPOSITION_JSON_BYTES {
+                self.list_composition_page(project_id, cursor.as_ref(), COMPOSITION_PAGE_SIZE)?
+            } else {
+                self.list_composition_page_with_payload_limit(
+                    project_id,
+                    cursor.as_ref(),
+                    COMPOSITION_PAGE_SIZE,
+                    maximum_payload_bytes,
+                )?
+            };
+            compositions.extend(page.items);
+            match page.next_cursor {
+                Some(next_cursor) => cursor = Some(next_cursor),
+                None => break,
+            }
+        }
+        // The paged API is ordered by creation time for stable keyset cursors,
+        // but the exhaustive API historically returns the most recently
+        // updated composition first. Restore that contract from SQLite's
+        // authoritative row timestamps while the same read snapshot is open.
+        let mut order_statement = self
+            .database
+            .connection
+            .prepare(
+                "SELECT composition_id FROM studio_compositions
+                 WHERE project_id = ?1
+                 ORDER BY updated_at_ms DESC, composition_id ASC",
+            )
+            .map_err(|error| {
+                format!("Impossible de préparer l’ordre des compositions : {error}")
+            })?;
+        let ordered_ids = order_statement
+            .query_map([project_id], |row| row.get::<_, String>(0))
+            .map_err(|error| format!("Impossible de lire l’ordre des compositions : {error}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| format!("Impossible de lire l’ordre des compositions : {error}"))?;
+        let order_by_id = ordered_ids
+            .into_iter()
+            .enumerate()
+            .map(|(index, composition_id)| (composition_id, index))
+            .collect::<HashMap<_, _>>();
+        compositions.sort_by_key(|composition| {
+            order_by_id
+                .get(&composition.composition_id)
+                .copied()
+                .unwrap_or(usize::MAX)
+        });
+        merge_project_composition_assets(&mut compositions);
+        read_snapshot.commit().map_err(|error| {
+            format!("Impossible de terminer la lecture des compositions : {error}")
+        })?;
         Ok(compositions)
     }
 
@@ -84,9 +297,7 @@ impl StudioStore {
                 format!("Impossible de vérifier la révision de la composition : {error}")
             })?;
 
-        let previous_payload = current
-            .as_ref()
-            .map(|(_, _, payload)| payload.clone());
+        let previous_payload = current.as_ref().map(|(_, _, payload)| payload.clone());
         let next_revision = match current {
             None if composition.revision == 0 => 1_i64,
             None => {
@@ -117,6 +328,7 @@ impl StudioStore {
         let payload = serde_json::to_string(&saved).map_err(|error| {
             format!("Impossible de préparer la composition à enregistrer : {error}")
         })?;
+        validate_composition_payload_size(payload.len(), MAX_COMPOSITION_JSON_BYTES)?;
 
         if composition.revision == 0 {
             tx.execute(
@@ -166,6 +378,53 @@ impl StudioStore {
         })?;
         Ok(saved)
     }
+
+    pub fn delete_composition(
+        &mut self,
+        project_id: &str,
+        composition_id: &str,
+    ) -> Result<(), String> {
+        let project = self.active_project(project_id)?;
+        if project.archived {
+            return Err(
+                "Une composition ne peut pas être supprimée dans un projet archivé.".into(),
+            );
+        }
+        let tx = self
+            .database
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| {
+                format!("Impossible de verrouiller la suppression de la composition : {error}")
+            })?;
+        let existing_payload: Option<String> = tx
+            .query_row(
+                "SELECT payload_json FROM studio_compositions WHERE composition_id = ?1 AND project_id = ?2",
+                params![composition_id, project_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| {
+                format!("Impossible de vérifier la composition à supprimer : {error}")
+            })?;
+        let Some(previous_payload) = existing_payload else {
+            return Err("La chronologie à supprimer est introuvable.".into());
+        };
+        if let Ok(previous) = serde_json::from_str::<Composition>(&previous_payload) {
+            let mut cleared = previous;
+            cleared.image_clips.clear();
+            sync_design_frame_links(&tx, &cleared, Some(&previous_payload))?;
+        }
+        tx.execute(
+            "DELETE FROM studio_compositions WHERE composition_id = ?1 AND project_id = ?2",
+            params![composition_id, project_id],
+        )
+        .map_err(|error| format!("Impossible de supprimer la chronologie : {error}"))?;
+        tx.commit().map_err(|error| {
+            format!("Impossible de valider la suppression de la chronologie : {error}")
+        })?;
+        Ok(())
+    }
 }
 
 fn sync_design_frame_links(
@@ -195,12 +454,9 @@ fn sync_design_frame_links(
         .image_clips
         .iter()
         .filter_map(|clip| {
-            clip.design_frame_id.as_ref().map(|frame_id| {
-                (
-                    frame_id.clone(),
-                    (clip.clip_id.clone(), clip.duration_us),
-                )
-            })
+            clip.design_frame_id
+                .as_ref()
+                .map(|frame_id| (frame_id.clone(), (clip.clip_id.clone(), clip.duration_us)))
         })
         .collect::<HashMap<_, _>>();
     if previous_links.is_empty() && next_links.is_empty() {
@@ -235,10 +491,9 @@ fn sync_design_frame_links(
             })?
             .flatten();
         let previous_clip_id = previous_links.get(&frame_id);
-        let belongs_to_previous_clip = previous_clip_id
-            .is_some_and(|previous_clip_id| {
-                stored_clip_id.as_deref() == Some(previous_clip_id.as_str())
-            });
+        let belongs_to_previous_clip = previous_clip_id.is_some_and(|previous_clip_id| {
+            stored_clip_id.as_deref() == Some(previous_clip_id.as_str())
+        });
         if stored_clip_id
             .as_deref()
             .is_some_and(|stored| stored != clip_id && !belongs_to_previous_clip)

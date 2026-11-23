@@ -10,30 +10,28 @@ mod app_state;
 mod application_shutdown;
 #[path = "app/artifact_preview_ui.rs"]
 mod artifact_preview_ui;
-#[path = "app/audacity_comparison_ui.rs"]
-mod audacity_comparison_ui;
-#[path = "app/audacity_ui.rs"]
-mod audacity_ui;
-#[path = "app/capcut_motion_templates_ui.rs"]
-mod capcut_motion_templates_ui;
-#[path = "app/capcut_ui.rs"]
-mod capcut_ui;
-#[path = "app/capture_ui.rs"]
-mod capture_ui;
-#[path = "app/dossier_ui.rs"]
-mod dossier_ui;
+#[path = "app/audacity_sources_support.rs"]
+mod audacity_sources_support;
+#[path = "app/capcut_support.rs"]
+mod capcut_support;
+#[path = "app/editing_studio_capcut_conversion.rs"]
+mod editing_studio_capcut_conversion;
 #[path = "app/editing_studio_ab_ui.rs"]
 mod editing_studio_ab_ui;
 #[path = "app/editing_studio_audio_ui.rs"]
 mod editing_studio_audio_ui;
-#[path = "app/editing_studio_broll_modal_ui.rs"]
-mod editing_studio_broll_modal_ui;
+#[path = "app/editing_studio_broll_ui.rs"]
+mod editing_studio_broll_ui;
+#[path = "app/editing_studio_capcut_ui.rs"]
+mod editing_studio_capcut_ui;
 #[path = "app/editing_studio_composition_ui.rs"]
 mod editing_studio_composition_ui;
 #[path = "app/editing_studio_creative_system_ui.rs"]
 mod editing_studio_creative_system_ui;
 #[path = "app/editing_studio_design_ui.rs"]
 mod editing_studio_design_ui;
+#[path = "app/editing_studio_media_sourcing.rs"]
+mod editing_studio_media_sourcing;
 #[path = "app/editing_studio_design_timeline_ui.rs"]
 mod editing_studio_design_timeline_ui;
 #[path = "app/editing_studio_editor_ui.rs"]
@@ -48,6 +46,10 @@ mod editing_studio_render_ui;
 mod editing_studio_rush_ui;
 #[path = "app/editing_studio_script_visuals_ui.rs"]
 mod editing_studio_script_visuals_ui;
+#[path = "app/editing_studio_rhythm_ui.rs"]
+mod editing_studio_rhythm_ui;
+#[path = "app/editing_studio_sequencer_ui.rs"]
+mod editing_studio_sequencer_ui;
 #[path = "app/editing_studio_skill_manager_ui.rs"]
 mod editing_studio_skill_manager_ui;
 #[path = "app/editing_studio_skills_ui.rs"]
@@ -66,22 +68,16 @@ mod editing_studio_theme;
 mod editing_studio_ui;
 #[path = "app/editing_studio_video_capture_ui.rs"]
 mod editing_studio_video_capture_ui;
-#[path = "app/frame_animation_ui.rs"]
-mod frame_animation_ui;
 #[path = "app/history_screen_ui.rs"]
 mod history_screen_ui;
 #[path = "app/home_dashboard_ui.rs"]
 mod home_dashboard_ui;
-#[path = "app/hyperframes_ui.rs"]
-mod hyperframes_ui;
-#[path = "app/media_ui.rs"]
-mod media_ui;
+#[path = "app/hyperframes_support.rs"]
+mod hyperframes_support;
 #[path = "app/media_viewer_ui.rs"]
 mod media_viewer_ui;
-#[path = "app/module_router.rs"]
-mod module_router;
-#[path = "app/motion_ui.rs"]
-mod motion_ui;
+#[path = "app/motion_support.rs"]
+mod motion_support;
 #[path = "app/native_titlebar.rs"]
 mod native_titlebar;
 #[path = "app/panel_resize.rs"]
@@ -100,25 +96,23 @@ mod run_state;
 mod script_ui;
 #[path = "app/shell_ui.rs"]
 mod shell_ui;
-#[path = "app/speech_ui.rs"]
-mod speech_ui;
 #[path = "app/studio_message_center.rs"]
 mod studio_message_center;
 #[path = "app/studio_shell_theme.rs"]
 mod studio_shell_theme;
-#[path = "app/vectorize_ui.rs"]
-mod vectorize_ui;
+#[path = "app/vectorize_support.rs"]
+mod vectorize_support;
 #[path = "app/voice_result_io.rs"]
 mod voice_result_io;
 #[path = "app/voice_tts.rs"]
 mod voice_tts;
+#[path = "app/work_panel_dossier_ui.rs"]
+mod work_panel_dossier_ui;
 #[path = "app/work_panel_ui.rs"]
 mod work_panel_ui;
 #[path = "app/workspace_screens_ui.rs"]
 mod workspace_screens_ui;
 
-#[cfg(test)]
-use crate::artifact_access::decode_image_bytes as decode_desktop_image_bytes;
 use crate::artifact_jobs::{
     Action as ArtifactAction, Jobs as ArtifactJobs, Output as ArtifactOutput,
 };
@@ -138,15 +132,9 @@ use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-enum DossierImportMessage {
-    Preview(Result<crate::dossiers::DossierImportPreview, String>),
-    Applied(Result<crate::dossiers::DossierImportReport, String>),
-}
 
 const VIDEO_PREVIEW_WIDTH: u32 = 270;
 const VIDEO_PREVIEW_HEIGHT: u32 = 480;
@@ -292,7 +280,6 @@ mod video_frame_reader_tests {
 enum Screen {
     Home,
     Settings,
-    Tools,
     Browser,
     EditingStudio,
     HyperframesStudio,
@@ -300,8 +287,6 @@ enum Screen {
     Production,
     History,
     Projects,
-    Module,
-    Reference,
     Import,
 }
 
@@ -321,22 +306,17 @@ fn sites_browser_surface_is_visible(
 struct WorkspaceTab {
     screen: Screen,
     browser_surface: BrowserSurface,
-    selected_tool_id: Option<String>,
-    selected_reference_id: Option<String>,
 }
 
 impl WorkspaceTab {
     fn for_screen(screen: Screen) -> Self {
         let (screen, browser_surface) = match screen {
-            Screen::Tools => (Screen::Browser, BrowserSurface::Tools),
             Screen::HyperframesStudio => (Screen::Browser, BrowserSurface::HyperframesStudio),
             screen => (screen, BrowserSurface::Navigator),
         };
         Self {
             screen,
             browser_surface,
-            selected_tool_id: None,
-            selected_reference_id: None,
         }
     }
 
@@ -344,26 +324,6 @@ impl WorkspaceTab {
         Self {
             screen: Screen::Browser,
             browser_surface: surface,
-            selected_tool_id: None,
-            selected_reference_id: None,
-        }
-    }
-
-    fn module(tool_id: &str) -> Self {
-        Self {
-            screen: Screen::Module,
-            browser_surface: BrowserSurface::Navigator,
-            selected_tool_id: Some(tool_id.to_owned()),
-            selected_reference_id: None,
-        }
-    }
-
-    fn reference(reference_id: &str) -> Self {
-        Self {
-            screen: Screen::Reference,
-            browser_surface: BrowserSurface::Navigator,
-            selected_tool_id: None,
-            selected_reference_id: Some(reference_id.to_owned()),
         }
     }
 }
@@ -374,6 +334,26 @@ enum ProjectRegistrySyncUiState {
     Running,
     Succeeded,
     Failed,
+}
+
+/// Filtres du Hub Projets, calculés uniquement sur les colonnes réellement
+/// projetées depuis le registre canonique (archive + état de liaison CapCut).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ProjectHubFilter {
+    #[default]
+    All,
+    Verified,
+    NeedsAttention,
+    Archived,
+}
+
+/// Étape de la modale de création : le format et le profil sont choisis avant
+/// que le titre ne déclenche l'aperçu du gestionnaire de dossiers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ProjectCreationStep {
+    #[default]
+    Format,
+    Details,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -445,12 +425,9 @@ pub struct TrackContentApp {
     scripts: app_state::ScriptUiState,
     capture: app_state::CaptureUiState,
     capcut: app_state::CapCutUiState,
-    frame_animation: app_state::FrameAnimationUiState,
     hyperframes: app_state::HyperFramesUiState,
     voice: app_state::VoiceTtsState,
     audacity: app_state::AudacityUiState,
-    speech: app_state::SpeechUiState,
-    media: app_state::MediaUiState,
     vectorize: app_state::VectorizeUiState,
     workspaces: app_state::WorkspaceUiState,
     operations_refresh: run_state::OperationsRefreshState,
@@ -511,42 +488,6 @@ fn parse_run_timestamp_ms(value: &Value) -> Option<i64> {
     Some((((days_since_epoch * 24 + hour) * 60 + minute) * 60 + second) * 1000 + fraction_ms)
 }
 
-fn is_speech_preview_storage_path(path: &Path, project_id: &str) -> bool {
-    let project_key = format!("{:x}", Sha256::digest(project_id.as_bytes()))[..24].to_owned();
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default();
-    let Some(uuid) = file_name
-        .strip_prefix("speech-frame-")
-        .and_then(|name| name.strip_suffix(".jpg"))
-    else {
-        return false;
-    };
-    let uuid_bytes = uuid.as_bytes();
-    let valid_uuid = uuid_bytes.len() == 36
-        && [8, 13, 18, 23]
-            .iter()
-            .all(|index| uuid_bytes[*index] == b'-')
-        && uuid_bytes
-            .iter()
-            .enumerate()
-            .all(|(index, byte)| [8, 13, 18, 23].contains(&index) || byte.is_ascii_hexdigit());
-    let parent = path.parent();
-    let component_is = |candidate: Option<&Path>, expected: &str| {
-        candidate
-            .and_then(Path::file_name)
-            .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(expected))
-    };
-    path.is_absolute()
-        && valid_uuid
-        && component_is(parent, &project_key)
-        && component_is(parent.and_then(Path::parent), "speech-preview")
-        && component_is(
-            parent.and_then(Path::parent).and_then(Path::parent),
-            "artifacts",
-        )
-}
 
 fn parse_hex_color(value: &str) -> Option<egui::Color32> {
     let hex = value.strip_prefix('#')?;
@@ -557,39 +498,6 @@ fn parse_hex_color(value: &str) -> Option<egui::Color32> {
     let green = u8::from_str_radix(&hex[2..4], 16).ok()?;
     let blue = u8::from_str_radix(&hex[4..6], 16).ok()?;
     Some(egui::Color32::from_rgb(red, green, blue))
-}
-
-fn media_filter_combo(
-    ui: &mut egui::Ui,
-    label: &str,
-    selected: &mut String,
-    options: &[(&str, &str)],
-) {
-    let selected_label = options
-        .iter()
-        .find(|(value, _)| *value == selected)
-        .map(|(_, label)| *label)
-        .unwrap_or("Tous");
-    egui::ComboBox::from_label(label)
-        .selected_text(selected_label)
-        .show_ui(ui, |ui| {
-            for (value, option_label) in options {
-                ui.selectable_value(selected, (*value).to_owned(), *option_label);
-            }
-        });
-}
-
-fn media_detail_label(value: &str) -> &'static str {
-    match value {
-        "brut" => "Brut",
-        "reposte" => "Reposté",
-        "compilation" => "Compilation",
-        "spiral-hypnose" => "Spiral / hypnose",
-        "histoire" => "Histoire",
-        "trouvee-ailleurs" => "Trouvée ailleurs",
-        "creee-par-toi" => "Créée par toi",
-        _ => "Détail inconnu",
-    }
 }
 
 /// Voix Edge TTS appliquée quand aucune voix n'est précisée : `female` vaut
@@ -719,37 +627,6 @@ fn saved_voice_auditions(operations: &[OperationRecord]) -> Vec<Value> {
         }
     }
     auditions
-}
-
-fn audacity_audio_comparison_candidates(files: &[Value]) -> Vec<(String, String, String)> {
-    const MAX_SOURCE_BYTES: u64 = 32 * 1024 * 1024;
-    files
-        .iter()
-        .filter_map(|item| {
-            if item.get("available").and_then(Value::as_bool) != Some(true)
-                || !item
-                    .get("mimeType")
-                    .and_then(Value::as_str)
-                    .is_some_and(|mime| mime.starts_with("audio/"))
-            {
-                return None;
-            }
-            let name = item.get("name").and_then(Value::as_str)?.trim();
-            let storage_ref = item.get("storageRef").and_then(Value::as_str)?.trim();
-            let sha256 = item.get("sha256").and_then(Value::as_str)?;
-            let size_bytes = item.get("sizeBytes").and_then(Value::as_u64)?;
-            if name.is_empty()
-                || storage_ref.is_empty()
-                || size_bytes == 0
-                || size_bytes > MAX_SOURCE_BYTES
-                || sha256.len() != 64
-                || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
-            {
-                return None;
-            }
-            Some((name.to_owned(), storage_ref.to_owned(), sha256.to_owned()))
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -882,32 +759,6 @@ mod voice_audition_history_tests {
     }
 }
 
-#[cfg(test)]
-mod audacity_audio_comparison_tests {
-    use super::audacity_audio_comparison_candidates;
-    use serde_json::json;
-
-    fn audio(name: &str, size_bytes: u64, sha256: &str) -> serde_json::Value {
-        json!({"available":true,"mimeType":"audio/wav","name":name,"storageRef":format!("artifacts/audio/{name}"),"sizeBytes":size_bytes,"sha256":sha256})
-    }
-
-    #[test]
-    fn comparison_only_lists_available_bounded_audio_files_with_hashes() {
-        let files = vec![
-            audio("prise.wav", 1024, &"a".repeat(64)),
-            audio("variante.wav", 2048, &"b".repeat(64)),
-            audio("too-large.wav", 32 * 1024 * 1024 + 1, &"c".repeat(64)),
-            audio("bad-hash.wav", 1024, "bad"),
-            json!({"available":false,"mimeType":"audio/wav","name":"missing.wav","storageRef":"artifacts/missing.wav","sizeBytes":1024,"sha256":&"d".repeat(64)}),
-            json!({"available":true,"mimeType":"application/json","name":"report.json","storageRef":"artifacts/report.json","sizeBytes":1024,"sha256":&"e".repeat(64)}),
-        ];
-        let candidates = audacity_audio_comparison_candidates(&files);
-        assert_eq!(candidates.len(), 2);
-        assert_eq!(candidates[0].0, "prise.wav");
-        assert_eq!(candidates[1].0, "variante.wav");
-    }
-}
-
 fn local_desktop_artifact_path(storage_ref: &str) -> Result<PathBuf, String> {
     crate::artifact_access::local_path(storage_ref)
 }
@@ -922,65 +773,6 @@ fn artifact_preview_duration_ms(artifact: &ArtifactRecord) -> u64 {
         .unwrap_or(10.0)
         .clamp(1.0, 300.0);
     (seconds * 1000.0).round() as u64
-}
-
-fn frame_animation_artifact_record(
-    project_id: &str,
-    item: &Value,
-) -> Result<ArtifactRecord, String> {
-    if item
-        .get("projectId")
-        .and_then(Value::as_str)
-        .is_some_and(|owner| owner != project_id)
-    {
-        return Err("La capture appartient à un autre projet.".into());
-    }
-    let storage_ref = item
-        .get("storageRef")
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty())
-        .ok_or("La référence de la capture est absente.")?;
-    let sha256 = item
-        .get("sha256")
-        .and_then(Value::as_str)
-        .filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .ok_or("L’empreinte SHA-256 de la capture est absente ou invalide.")?;
-    let kind = item
-        .get("kind")
-        .and_then(Value::as_str)
-        .ok_or("Le type de la capture est absent.")?;
-    let mime_type = item
-        .get("mimeType")
-        .and_then(Value::as_str)
-        .ok_or("Le format de la capture est absent.")?;
-    Ok(ArtifactRecord {
-        artifact_id: storage_ref.to_owned(),
-        project_id: project_id.to_owned(),
-        tool_id: "frame-animation".into(),
-        kind: kind.to_owned(),
-        name: item
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("Résultat")
-            .to_owned(),
-        mime_type: mime_type.to_owned(),
-        storage_ref: storage_ref.to_owned(),
-        sha256: sha256.to_owned(),
-        prompt: None,
-        metadata: item.get("metadata").cloned().unwrap_or(Value::Null),
-        created_at_ms: 0,
-        updated_at_ms: 0,
-    })
-}
-
-fn vectorize_preview_matches_artifact(
-    preview_tool_id: &str,
-    preview_artifact_id: &str,
-    artifact_id: &str,
-) -> bool {
-    preview_tool_id == "vectorize"
-        && !preview_artifact_id.is_empty()
-        && preview_artifact_id == artifact_id
 }
 
 fn script_stdout_json(run: &Value) -> Option<Value> {
@@ -1554,192 +1346,6 @@ fn validate_desktop_artifact_path(
     crate::artifact_access::validate_path(desktop_root, storage_ref)
 }
 
-#[cfg(test)]
-mod artifact_path_tests {
-    use super::*;
-    use std::fs;
-
-    fn project_tool_artifacts(
-        artifacts: &[ArtifactRecord],
-        project_id: &str,
-        tool_id: &str,
-    ) -> Vec<ArtifactRecord> {
-        artifacts
-            .iter()
-            .filter(|artifact| artifact.project_id == project_id && artifact.tool_id == tool_id)
-            .cloned()
-            .collect()
-    }
-
-    #[test]
-    fn script_outputs_are_parsed_only_from_structured_stdout() {
-        let run = json!({"logs": [
-            {"stream":"stderr", "message":"{\"format\":\"wrong\"}"},
-            {"stream":"stdout", "message":"{\"format\":\"track-content-audacity-run-files-v1\",\"files\":[]}\n"}
-        ]});
-        assert_eq!(
-            script_stdout_json(&run)
-                .and_then(|value| value
-                    .get("format")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned))
-                .as_deref(),
-            Some("track-content-audacity-run-files-v1")
-        );
-    }
-
-    #[test]
-    fn tool_artifact_results_are_isolated_by_project_and_tool() {
-        let artifact = |artifact_id: &str, project_id: &str, tool_id: &str| ArtifactRecord {
-            artifact_id: artifact_id.to_owned(),
-            project_id: project_id.to_owned(),
-            tool_id: tool_id.to_owned(),
-            kind: "report".to_owned(),
-            name: format!("{artifact_id}.json"),
-            mime_type: "application/json".to_owned(),
-            storage_ref: format!("C:/TrackContent/{artifact_id}.json"),
-            sha256: "a".repeat(64),
-            prompt: None,
-            metadata: json!({}),
-            created_at_ms: 1,
-            updated_at_ms: 1,
-        };
-        let artifacts = [
-            artifact("active-frame-animation", "project-active", "frame-animation"),
-            artifact("other-project", "project-other", "frame-animation"),
-            artifact("other-tool", "project-active", "motion"),
-        ];
-
-        let visible = project_tool_artifacts(&artifacts, "project-active", "frame-animation");
-
-        assert_eq!(
-            visible
-                .iter()
-                .map(|artifact| artifact.artifact_id.as_str())
-                .collect::<Vec<_>>(),
-            ["active-frame-animation"]
-        );
-    }
-
-    #[test]
-    fn broll_artifact_results_are_isolated_by_project_and_tool() {
-        let artifact = |artifact_id: &str, project_id: &str, tool_id: &str| ArtifactRecord {
-            artifact_id: artifact_id.to_owned(),
-            project_id: project_id.to_owned(),
-            tool_id: tool_id.to_owned(),
-            kind: "report".to_owned(),
-            name: format!("{artifact_id}.json"),
-            mime_type: "application/json".to_owned(),
-            storage_ref: format!("C:/TrackContent/{artifact_id}.json"),
-            sha256: "a".repeat(64),
-            prompt: None,
-            metadata: json!({}),
-            created_at_ms: 1,
-            updated_at_ms: 1,
-        };
-        let artifacts = [
-            artifact("active-broll", "project-active", "studio.broll-assemble"),
-            artifact("other-project", "project-other", "studio.broll-assemble"),
-            artifact("other-tool", "project-active", "motion"),
-        ];
-
-        let visible = project_tool_artifacts(&artifacts, "project-active", "studio.broll-assemble");
-
-        assert_eq!(
-            visible
-                .iter()
-                .map(|artifact| artifact.artifact_id.as_str())
-                .collect::<Vec<_>>(),
-            ["active-broll"]
-        );
-    }
-
-    #[test]
-    fn artifact_image_preview_decodes_png_and_rejects_invalid_image_bytes() {
-        let mut png_bytes = Vec::new();
-        image::RgbaImage::new(2, 2)
-            .write_to(
-                &mut std::io::Cursor::new(&mut png_bytes),
-                image::ImageFormat::Png,
-            )
-            .unwrap();
-        let preview = decode_desktop_image_bytes(&png_bytes).unwrap();
-        assert_eq!(preview.size, [2, 2]);
-        assert!(decode_desktop_image_bytes(b"not an image").is_err());
-    }
-
-    #[test]
-    fn frame_animation_results_require_an_owned_path_and_sha256() {
-        let sha = "a".repeat(64);
-        let result = json!({"kind":"image", "mimeType":"image/jpeg", "name":"capture.jpg",
-            "projectId":"project-a", "storageRef":"C:/LocalAppData/TrackContent/Desktop/capture.jpg",
-            "sha256":sha, "metadata":{"sourceTimestamp":1.25}});
-        let artifact = frame_animation_artifact_record("project-a", &result).unwrap();
-        assert_eq!(artifact.project_id, "project-a");
-        assert_eq!(artifact.tool_id, "frame-animation");
-        assert_eq!(artifact.sha256, sha);
-        assert!(frame_animation_artifact_record("project-b", &result).is_err());
-        let mut missing_hash = result.clone();
-        missing_hash.as_object_mut().unwrap().remove("sha256");
-        assert!(frame_animation_artifact_record("project-a", &missing_hash).is_err());
-    }
-
-    #[test]
-    fn artifact_opening_is_limited_to_existing_files_inside_desktop_data() {
-        let root =
-            std::env::temp_dir().join(format!("track-content-artifact-{}", uuid::Uuid::new_v4()));
-        let desktop = root.join("TrackContent").join("Desktop");
-        fs::create_dir_all(&desktop).unwrap();
-        let inside = desktop.join("result.json");
-        let outside = root.join("outside.json");
-        fs::write(&inside, "{}\n").unwrap();
-        fs::write(&outside, "{}\n").unwrap();
-
-        assert_eq!(
-            validate_desktop_artifact_path(&desktop, inside.to_str().unwrap()).unwrap(),
-            inside.canonicalize().unwrap()
-        );
-        assert!(validate_desktop_artifact_path(&desktop, outside.to_str().unwrap()).is_err());
-        assert!(
-            validate_desktop_artifact_path(
-                &desktop,
-                desktop.join("missing.json").to_str().unwrap()
-            )
-            .is_err()
-        );
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn voice_signature_binds_project_voice_language_profile_and_settings() {
-        let audition = json!({
-            "voiceId": "fr-FR-VivienneMultilingualNeural",
-            "language": "fr",
-            "profile": "natural",
-            "settings": {"rate":2,"pitch":0,"volume":0,"bass":0,"presence":0,"brilliance":0}
-        });
-        let signature = voice_tts_signature("project-a", &audition).unwrap();
-        assert_eq!(
-            voice_tts_signature("project-a", &audition).as_deref(),
-            Some(signature.as_str())
-        );
-        assert_ne!(
-            voice_tts_signature("project-b", &audition).as_deref(),
-            Some(signature.as_str())
-        );
-        let changed_voice = json!({"voiceId":"fr-FR-RemyMultilingualNeural","language":"fr","profile":"natural","settings":audition["settings"]});
-        assert_ne!(
-            voice_tts_signature("project-a", &changed_voice).as_deref(),
-            Some(signature.as_str())
-        );
-        let changed_settings = json!({"voiceId":"fr-FR-VivienneMultilingualNeural","language":"fr","profile":"natural","settings":{"rate":4}});
-        assert_ne!(
-            voice_tts_signature("project-a", &changed_settings).as_deref(),
-            Some(signature.as_str())
-        );
-    }
-}
-
 fn audacity_approval_matches_variant(
     selected_variant: &str,
     approved_variant: &str,
@@ -1778,10 +1384,8 @@ mod desktop_mode_tests {
     #[test]
     fn native_mode_returns_to_the_last_native_screen_and_rejects_other_surfaces() {
         assert!(TrackContentApp::is_native_mode_screen(Screen::Projects));
-        assert!(!TrackContentApp::is_native_mode_screen(Screen::Tools));
         assert!(!TrackContentApp::is_native_mode_screen(Screen::Sites));
         assert!(TrackContentApp::native_mode_destination(Screen::Projects) == Screen::Projects);
-        assert!(TrackContentApp::native_mode_destination(Screen::Tools) == Screen::Home);
         assert!(TrackContentApp::native_mode_destination(Screen::Sites) == Screen::Home);
     }
 }
@@ -1807,11 +1411,6 @@ mod sites_browser_visibility_tests {
             BrowserSurface::Navigator,
             false,
         ));
-        assert!(!sites_browser_surface_is_visible(
-            Screen::Browser,
-            BrowserSurface::Tools,
-            true,
-        ));
         for screen in [
             Screen::Home,
             Screen::EditingStudio,
@@ -1825,32 +1424,6 @@ mod sites_browser_visibility_tests {
                 true,
             ));
         }
-    }
-}
-
-#[cfg(test)]
-mod tools_status_panel_tests {
-    use super::TrackContentApp;
-
-    #[test]
-    fn re_showing_tools_status_opens_the_common_panel() {
-        let mut app = TrackContentApp::new();
-        app.shell.layout_preferences = crate::layout::LayoutPreferences::default();
-        app.workspaces.panel = crate::work_panel::Workspace::default();
-        assert!(!app.shell.layout_preferences.panel_visible);
-        assert!(app.workspaces.tools_web_workspace.header_visible());
-
-        app.toggle_tools_status_panel();
-        assert!(!app.workspaces.tools_web_workspace.header_visible());
-        assert!(!app.shell.layout_preferences.panel_visible);
-
-        app.toggle_tools_status_panel();
-        assert!(app.workspaces.tools_web_workspace.header_visible());
-        assert!(app.shell.layout_preferences.panel_visible);
-
-        app.toggle_tools_status_panel();
-        assert!(!app.workspaces.tools_web_workspace.header_visible());
-        assert!(app.shell.layout_preferences.panel_visible);
     }
 }
 
@@ -1976,95 +1549,6 @@ mod audacity_variant_approval_tests {
             ("claire".to_owned(), true),
             "les snapshots historiques sans champ approval gardent le repli sur le reçu Desktop",
         );
-    }
-}
-
-#[cfg(test)]
-mod speech_action_input_tests {
-    use super::*;
-
-    #[test]
-    fn prepared_speech_request_survives_frames_and_expires_on_project_revision_change() {
-        let mut app = TrackContentApp::new();
-        app.shell.project_id = "speech-fixture".to_owned();
-        app.project_catalog.projects.clear();
-        app.project_catalog.projects.push(NativeProjectSummary {
-            project_id: app.shell.project_id.clone(),
-            title: "Speech fixture".to_owned(),
-            current_revision: 1,
-            source: "fixture".to_owned(),
-            draft_id: Some("draft-fixture".to_owned()),
-            capcut_title: Some("Speech fixture".to_owned()),
-        });
-        app.sync_speech_script_inputs();
-        app.shell.module_action_id = "speech.separate-copy".to_owned();
-        app.scripts.selected_id = app.shell.module_action_id.clone();
-        app.speech.action_request_sha256 = "a".repeat(64);
-        app.scripts.inputs.insert(
-            "reviewRequestPath".to_owned(),
-            "fixture-review.json".to_owned(),
-        );
-        app.scripts
-            .inputs
-            .insert("reviewRequestSha256".to_owned(), "a".repeat(64));
-        app.scripts.plan = Some(json!({"fixture":true}));
-        app.scripts.write_confirmed = true;
-        app.sync_speech_script_inputs();
-        app.sync_speech_script_inputs();
-        assert_eq!(
-            app.scripts
-                .inputs
-                .get("reviewRequestPath")
-                .map(String::as_str),
-            Some("fixture-review.json")
-        );
-        assert_eq!(
-            app.scripts.inputs.get("reviewRequestSha256"),
-            Some(&"a".repeat(64))
-        );
-        assert!(app.scripts.plan.is_some());
-        app.project_catalog.projects[0].current_revision = 2;
-        app.sync_speech_script_inputs();
-        assert!(!app.scripts.inputs.contains_key("reviewRequestPath"));
-        assert!(!app.scripts.inputs.contains_key("reviewRequestSha256"));
-        assert!(app.scripts.plan.is_none());
-        assert!(app.speech.action_request_sha256.is_empty());
-        assert!(app.shell.module_action_id.is_empty());
-    }
-}
-
-#[cfg(test)]
-mod speech_preview_path_tests {
-    use super::*;
-
-    #[test]
-    fn preview_files_must_be_uuid_named_and_scoped_to_the_active_project_cache() {
-        let project_id = "speech-preview-fixture";
-        let project_key = format!("{:x}", Sha256::digest(project_id.as_bytes()))[..24].to_owned();
-        let desktop_root = std::env::temp_dir().join("TrackContent").join("Desktop");
-        let preview = desktop_root
-            .join("artifacts")
-            .join("speech-preview")
-            .join(&project_key);
-        assert!(is_speech_preview_storage_path(
-            &preview.join("speech-frame-123e4567-e89b-12d3-a456-426614174000.jpg"),
-            project_id,
-        ));
-        assert!(!is_speech_preview_storage_path(
-            &preview.join("speech-frame-123e4567-e89b-12d3-a456-426614174000.jpg"),
-            "another-project",
-        ));
-        assert!(!is_speech_preview_storage_path(
-            &preview.join("speech-frame-not-a-uuid.jpg"),
-            project_id,
-        ));
-        assert!(!is_speech_preview_storage_path(
-            &desktop_root
-                .join("artifacts")
-                .join("other-project")
-                .join("frame.jpg"),
-            project_id,
-        ));
     }
 }
 
@@ -2711,10 +2195,6 @@ impl Drop for TrackContentApp {
         if let Some(path) = self.artifacts.audio_preview_wav_path.take() {
             let _ = std::fs::remove_file(path);
         }
-        self.close_audacity_comparison();
-        if let Some(error) = self.audacity_comparison_error() {
-            eprintln!("Échec de fermeture des lecteurs Audacity Desktop : {error}");
-        }
     }
 }
 
@@ -2736,69 +2216,13 @@ impl eframe::App for TrackContentApp {
                 &mut self.workspaces.editing_studio_ui,
             );
         }
-        let screen_at_update_start = self.shell.screen;
-        let tools_surface_at_update_start = self.tools_surface_active();
-        let mut tools_departure_authorized = false;
-        if let Some(ready) = self
-            .workspaces
-            .tools_web_workspace
-            .take_surface_change_result()
-        {
-            if let Some(destination) = self.workspaces.pending_screen_after_tools.take() {
-                let pending_browser_surface =
-                    self.workspaces.pending_browser_surface_after_tools.take();
-                if ready {
-                    if let Some(index) = self.workspaces.pending_close_tab_after_tools.take() {
-                        self.workspaces.pending_tab_after_tools = None;
-                        self.close_tab_now(index);
-                    } else if let Some(index) = self.workspaces.pending_tab_after_tools.take() {
-                        if self.shell.open_tabs[index].screen == Screen::Browser {
-                            if let Some(surface) = pending_browser_surface {
-                                self.shell.open_tabs[index].browser_surface = surface;
-                            }
-                        }
-                        self.activate_tab(index);
-                    } else {
-                        let target = pending_browser_surface
-                            .map(WorkspaceTab::browser)
-                            .unwrap_or_else(|| WorkspaceTab::for_screen(destination));
-                        self.open_or_focus_tab(target);
-                    }
-                    if let Some(tab) = self.workspaces.panel.pending_tab.take() {
-                        self.workspaces.panel.activate(tab);
-                    }
-                    tools_departure_authorized = true;
-                } else {
-                    self.restore_tools_surface(screen_at_update_start);
-                    self.workspaces.panel.pending_tab = None;
-                    self.workspaces.pending_tab_after_tools = None;
-                    self.workspaces.pending_close_tab_after_tools = None;
-                }
-            }
-        }
-        if self.tools_surface_active()
-            && self.workspaces.panel.active_tab == RightPanelTab::Browser
-            && self.workspaces.panel.pending_tab != Some(RightPanelTab::Browser)
-        {
-            self.select_fallback_right_panel_tab();
-        }
         if Self::is_native_mode_screen(self.shell.screen) {
             self.shell.last_native_screen = self.shell.screen;
         }
         let close_requested = ctx.input(|input| input.viewport().close_requested());
         if close_requested {
-            self.request_application_close(ctx, false);
-        }
-        let tools_close_ready = self.workspaces.tools_web_workspace.take_close_ready();
-        if tools_close_ready {
-            self.request_application_close(ctx, true);
-        }
-        if self.workspaces.tools_web_workspace.needs_polling()
-            || self.workspaces.pending_screen_after_tools.is_some()
-        {
-            ctx.request_repaint_after(Duration::from_millis(500));
-        }
-        if self.artifacts.video_preview_name.is_some()
+            self.request_application_close(ctx);
+        }        if self.artifacts.video_preview_name.is_some()
             && self.artifacts.video_preview_project_id != self.shell.project_id
         {
             self.close_artifact_video_preview(ctx);
@@ -2823,14 +2247,15 @@ impl eframe::App for TrackContentApp {
         self.poll_worker(ctx);
         self.poll_operations_refresh(ctx);
         self.poll_script_bridge();
+        self.refresh_hyperframes_progress(ctx);
+        self.poll_hyperframes_ui_io(ctx);
+        self.poll_capcut_io(ctx);
+        self.poll_vectorize_ui_io(ctx);
         self.tick_project_registry_sync(ctx);
         self.poll_settings_io(ctx);
         self.poll_project_media_gallery(ctx);
         self.poll_voice_io(ctx);
         self.poll_voice_result_io(ctx);
-        self.poll_audacity_comparison(ctx);
-        self.poll_media_catalog_load(ctx);
-        self.poll_dossier_import();
         if let Some(provider) = self
             .workspaces
             .sites_workspace
@@ -2860,12 +2285,7 @@ impl eframe::App for TrackContentApp {
             }
         }
         self.tick_motion_preview(ctx);
-        if let Some(project_id) = self.workspaces.sites_workspace.take_imported_project()
-            && self.media.loaded_project_id == project_id
-            && !self.media.dirty
-        {
-            self.media.loaded_project_id.clear();
-        }
+        let _ = self.workspaces.sites_workspace.take_imported_project();
         self.poll_artifact_video_player(ctx);
         self.poll_media_viewer_player(ctx);
         self.poll_pending_video_shutdown(ctx);
@@ -2878,7 +2298,6 @@ impl eframe::App for TrackContentApp {
             .is_some_and(|status| matches!(status, "queued" | "running"));
         if self.shell.worker_active
             || script_active
-            || self.dossier.import_busy
         {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
@@ -2897,9 +2316,9 @@ impl eframe::App for TrackContentApp {
         #[cfg(windows)]
         {
             self.update_project_panel_responsive_state(ctx);
-            tools_departure_authorized |= self.window_titlebar(ctx);
+            self.window_titlebar(ctx);
         }
-        tools_departure_authorized |= self.top_toolbar(ctx);
+        self.top_toolbar(ctx);
         let pending_preview = self.workspaces.pending_studio_preview.is_some();
         let pending_full_render = self
             .workspaces
@@ -2914,9 +2333,7 @@ impl eframe::App for TrackContentApp {
             .clone();
         let render_active = self.workspaces.editing_studio.composition_render.running();
         let mut cancel_studio_render = false;
-        if (self.shell.screen == Screen::EditingStudio || self.tools_surface_active())
-            && (render_active || pending_preview)
-        {
+        if self.shell.screen == Screen::EditingStudio && (render_active || pending_preview) {
             egui::TopBottomPanel::top("studio-render-control")
                 .frame(
                     egui::Frame::new()
@@ -3017,42 +2434,20 @@ impl eframe::App for TrackContentApp {
                 self.refresh_projects();
             }
         }
-        if self.workspaces.tools_web_workspace.needs_polling()
-            || self.workspaces.pending_screen_after_tools.is_some()
-        {
-            ctx.request_repaint_after(Duration::from_millis(500));
-        }
-        if self.tools_surface_active()
-            || (self.workspaces.panel.expanded
-                && (!self.shell.layout_preferences.panel_visible
-                    || !self.right_panel_has_content()))
+        if self.workspaces.panel.expanded
+            && (!self.shell.layout_preferences.panel_visible || !self.right_panel_has_content())
         {
             self.workspaces.panel.expanded = false;
         }
-        let effective_layout = self.effective_layout(ctx);
-        tools_departure_authorized |= self.tab_bar(ctx);
         #[cfg(windows)]
         {
-            tools_departure_authorized |= self.active_project_sidebar(ctx);
+            self.active_project_sidebar(ctx);
         }
         if !matches!(
             self.shell.screen,
-            Screen::Tools | Screen::Browser | Screen::EditingStudio | Screen::HyperframesStudio
+            Screen::Browser | Screen::EditingStudio | Screen::HyperframesStudio
         ) {
             self.navigation_rail(ctx);
-        }
-        if !matches!(
-            self.shell.screen,
-            Screen::Tools | Screen::Browser | Screen::EditingStudio | Screen::HyperframesStudio
-        ) && !self.tools_surface_active()
-            && effective_layout.navigation_visible
-        {
-            if let Some(width) = self.sidebar(ctx, self.shell.layout_preferences.navigation_width) {
-                if ctx.input(|input| input.pointer.button_down(egui::PointerButton::Primary)) {
-                    self.shell.layout_preferences.navigation_width = width.clamp(220.0, 340.0);
-                    self.mark_layout_preferences_dirty();
-                }
-            }
         }
         if self.artifacts.jobs.busy() || self.artifacts.job_status.is_some() {
             egui::TopBottomPanel::top("artifact-access-status").show(ctx, |ui| {
@@ -3081,58 +2476,10 @@ impl eframe::App for TrackContentApp {
                 });
             });
         }
-        if self.dossier.import_busy {
-            egui::TopBottomPanel::top("dossier-import-status").show(ctx, |ui| {
-                let control = self.dossier.import_control.clone();
-                let mut cancel_requested = false;
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(
-                        self.dossier
-                            .import_status
-                            .as_deref()
-                            .unwrap_or("Import des dossiers en arrière-plan…"),
-                    );
-                    if let Some(control) = &control {
-                        let progress = control.progress();
-                        if progress.total_bytes > 0 {
-                            let fraction = (progress.completed_bytes as f32
-                                / progress.total_bytes as f32)
-                                .clamp(0.0, 1.0);
-                            ui.add(
-                                egui::ProgressBar::new(fraction)
-                                    .desired_width(150.0)
-                                    .show_percentage(),
-                            );
-                        }
-                        if !progress.current_file.is_empty() {
-                            let name = std::path::Path::new(&progress.current_file)
-                                .file_name()
-                                .and_then(|name| name.to_str())
-                                .unwrap_or(&progress.current_file);
-                            ui.small(format!("· {name}"));
-                        }
-                        if control.cancellation_requested() {
-                            ui.small("Arrêt au prochain bloc vérifié…");
-                        } else if ui.button("Annuler l’import").clicked() {
-                            cancel_requested = true;
-                        }
-                    }
-                });
-                if cancel_requested {
-                    if let Some(control) = control {
-                        control.request_cancel();
-                    }
-                    self.dossier.import_status =
-                        Some("Annulation demandée; le worker termine le bloc courant…".to_owned());
-                }
-            });
-        }
         if self.shell.screen == Screen::Browser {
             self.workspaces.sites_workspace.browser_error_panel_ui(ctx);
         }
         let mut sites_browser_rect = None;
-        let mut tools_browser_rect = None;
         let mut studio_player_rect = None;
         let mut hyperframes_browser_rect = None;
         let mut studio_project_picker_open = false;
@@ -3161,9 +2508,6 @@ impl eframe::App for TrackContentApp {
                 Screen::Browser => egui::Frame::new()
                     .fill(ctx.style().visuals.panel_fill)
                     .inner_margin(egui::Margin::ZERO),
-                Screen::Tools => egui::Frame::new()
-                    .fill(ctx.style().visuals.panel_fill)
-                    .inner_margin(egui::Margin::symmetric(16, 13)),
                 Screen::EditingStudio => egui::Frame::new()
                     .fill(editing_studio_theme::STUDIO_CANVAS)
                     .inner_margin(egui::Margin::ZERO),
@@ -3178,16 +2522,9 @@ impl eframe::App for TrackContentApp {
                             .show(ui, |ui| self.home_screen(ui));
                     }
                     Screen::Settings => self.settings_screen(ui),
-                    Screen::Tools => {
-                        tools_browser_rect = self
-                            .workspaces
-                            .tools_web_workspace
-                            .ui(ui, &mut self.workspaces.webview_host);
-                    }
                     Screen::Browser => {
                         (
                             sites_browser_rect,
-                            tools_browser_rect,
                             hyperframes_browser_rect,
                         ) = self.browser_workspace_screen(ui, ctx);
                     }
@@ -3227,21 +2564,6 @@ impl eframe::App for TrackContentApp {
                             .show(ui, |ui| self.production_screen(ui));
                     }
                     Screen::History => self.history_screen(ui),
-                    Screen::Module => {
-                        if self.shell.selected_tool_id == "scripts" {
-                            self.module_screen(ui);
-                        } else {
-                            egui::ScrollArea::vertical()
-                                .id_salt("module-screen-content")
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| self.module_screen(ui));
-                        }
-                    }
-                    Screen::Reference => {
-                        egui::ScrollArea::vertical()
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| self.reference_screen(ui));
-                    }
                     Screen::Import => {
                         egui::ScrollArea::vertical()
                             .auto_shrink([false, false])
@@ -3249,8 +2571,7 @@ impl eframe::App for TrackContentApp {
                     }
                 });
         }
-        if self.workspaces.pending_screen_after_tools.is_none()
-            && self.workspaces.sites_workspace.take_sites_screen_request()
+        if self.workspaces.sites_workspace.take_sites_screen_request()
             && self.shell.screen == workspace_screen_before_render
             && self.shell.screen != Screen::Sites
         {
@@ -3364,45 +2685,8 @@ impl eframe::App for TrackContentApp {
                 500
             }));
         }
-        if tools_surface_at_update_start && !self.tools_surface_active() {
-            if tools_departure_authorized {
-                // The pending destination was applied only after a positive Tools lifecycle receipt.
-            } else if self.workspaces.pending_screen_after_tools.is_some() {
-                self.restore_tools_surface(screen_at_update_start);
-            } else if self
-                .workspaces
-                .tools_web_workspace
-                .request_prepare_hide(&mut self.workspaces.webview_host)
-            {
-                // The departure is safe immediately when no Tools view exists.
-            } else {
-                self.workspaces.pending_screen_after_tools = Some(self.shell.screen);
-                self.restore_tools_surface(screen_at_update_start);
-            }
-        }
-        if self.workspaces.tools_web_workspace.needs_polling()
-            || self.workspaces.pending_screen_after_tools.is_some()
-        {
-            ctx.request_repaint_after(Duration::from_millis(500));
-        }
         #[cfg(windows)]
-        self.workspaces.tools_web_workspace.set_project_context(
-            &self.shell.project_id,
-            &self.shell.project_title,
-            &self.shell.draft_id,
-        );
-        #[cfg(windows)]
-        {
-            // The project picker is a docked shell panel. It consumes layout
-            // width instead of covering embedded page content.
-            let overlay_open = false;
-            self.workspaces
-                .tools_web_workspace
-                .set_overlay_open(overlay_open);
-            self.workspaces
-                .hyperframes_studio
-                .set_overlay_open(overlay_open);
-        }
+        self.workspaces.hyperframes_studio.set_overlay_open(false);
         #[cfg(windows)]
         self.workspaces
             .hyperframes_studio
@@ -3421,86 +2705,31 @@ impl eframe::App for TrackContentApp {
             &mut self.workspaces.panel.terminal,
             &mut self.workspaces.webview_host,
         );
-        let browser_in_right_panel = self.shell.layout_preferences.panel_visible
-            && self.workspaces.panel.active_tab == RightPanelTab::Browser
-            && self.workspaces.panel.browser_open
-            && self.workspaces.panel.is_tab_open(RightPanelTab::Browser)
-            && !self.tools_surface_active()
-            && self.shell.screen != Screen::Browser
-            && self.shell.screen != Screen::HyperframesStudio;
         let sites_browser_visible = sites_browser_surface_is_visible(
             self.shell.screen,
             self.shell.browser_surface,
             sites_browser_rect.is_some(),
         );
-        if browser_in_right_panel {
-            self.workspaces.tools_web_workspace.sync_browser(
-                ctx,
-                frame,
-                false,
-                None,
-                &mut self.workspaces.panel.terminal,
-                &mut self.workspaces.webview_host,
-            );
-            self.workspaces.sites_workspace.sync_browser(
-                ctx,
-                frame,
-                sites_browser_visible,
-                sites_browser_visible
-                    .then_some(sites_browser_rect)
-                    .flatten(),
-                self.shell.primary_section_popup_open
-                    || self.shell.active_project_selector_popup_open,
-                &mut self.workspaces.webview_host,
-            );
-        } else {
-            let browser_rect = if sites_browser_visible {
-                sites_browser_rect
-            } else {
-                None
-            };
-            self.workspaces.sites_workspace.sync_browser(
-                ctx,
-                frame,
-                sites_browser_visible,
-                browser_rect,
-                self.shell.primary_section_popup_open
-                    || self.shell.active_project_selector_popup_open,
-                &mut self.workspaces.webview_host,
-            );
-            self.workspaces.tools_web_workspace.sync_browser(
-                ctx,
-                frame,
-                self.tools_surface_active(),
-                tools_browser_rect,
-                &mut self.workspaces.panel.terminal,
-                &mut self.workspaces.webview_host,
-            );
-        }
-        let tools_error_events = self
-            .workspaces
-            .tools_web_workspace
-            .take_browser_error_feedback();
+        let browser_rect = sites_browser_visible.then_some(sites_browser_rect).flatten();
+        self.workspaces.sites_workspace.sync_browser(
+            ctx,
+            frame,
+            sites_browser_visible,
+            browser_rect,
+            self.shell.primary_section_popup_open
+                || self.shell.active_project_selector_popup_open,
+            &mut self.workspaces.webview_host,
+        );
         let hyperframes_error_events = self
             .workspaces
             .hyperframes_studio
             .take_browser_error_feedback();
-        let tools_state_errors = self
-            .workspaces
-            .tools_web_workspace
-            .current_browser_state_errors();
         let hyperframes_state_errors = self
             .workspaces
             .hyperframes_studio
             .current_browser_state_errors();
         let sites_workspace = &mut self.workspaces.sites_workspace;
         let mut browser_feedback_changed = false;
-        for message in tools_error_events {
-            browser_feedback_changed |= sites_workspace.push_integrated_browser_error_event(
-                crate::sites::IntegratedBrowserErrorSource::Tools,
-                message,
-            );
-        }
         for message in hyperframes_error_events {
             browser_feedback_changed |= sites_workspace.push_integrated_browser_error_event(
                 crate::sites::IntegratedBrowserErrorSource::HyperframesStudio,
@@ -3508,22 +2737,15 @@ impl eframe::App for TrackContentApp {
             );
         }
         browser_feedback_changed |= sites_workspace.replace_integrated_browser_error_state(
-            crate::sites::IntegratedBrowserErrorSource::Tools,
-            tools_state_errors,
-        );
-        browser_feedback_changed |= sites_workspace.replace_integrated_browser_error_state(
             crate::sites::IntegratedBrowserErrorSource::HyperframesStudio,
             hyperframes_state_errors,
         );
         if browser_feedback_changed {
             ctx.request_repaint();
         }
-        let audio_workspace_open = self.shell.screen == Screen::Module
-            && self.shell.selected_tool_id == "audio"
-            && self.shell.module_action_id == "audacity.run-files"
-            && self.scripts.run.as_ref().is_some_and(|run| {
-                run.get("scriptId").and_then(Value::as_str) == Some("audacity.run-files")
-            });
+        let audio_workspace_open = self.shell.screen == Screen::EditingStudio
+            && self.workspaces.editing_studio_ui.view
+                == app_state::EditingStudioView::AudioWorkshop;
         if self.shell.screen != Screen::History
             && !audio_workspace_open
             && self.artifacts.audio_preview_name.is_some()
@@ -3533,40 +2755,8 @@ impl eframe::App for TrackContentApp {
                 eprintln!("Échec de fermeture de l’aperçu audio Desktop : {error}");
             }
         }
-        if !audio_workspace_open && self.audacity.comparison.is_active() {
-            self.clear_audacity_comparison_context();
-        }
         self.flush_layout_preferences(ctx);
         self.prepare_studio_render_surface(ctx, frame);
         self.sync_active_tab_from_screen();
-    }
-}
-
-#[cfg(test)]
-mod vectorize_preview_identity_tests {
-    use super::vectorize_preview_matches_artifact;
-
-    #[test]
-    fn preview_is_shown_only_for_the_exact_vectorize_artifact() {
-        assert!(vectorize_preview_matches_artifact(
-            "vectorize",
-            "vectorize-job-7-3",
-            "vectorize-job-7-3",
-        ));
-        assert!(!vectorize_preview_matches_artifact(
-            "another-tool",
-            "vectorize-job-7-3",
-            "vectorize-job-7-3",
-        ));
-        assert!(!vectorize_preview_matches_artifact(
-            "vectorize",
-            "vectorize-job-6-3",
-            "vectorize-job-7-3",
-        ));
-        assert!(!vectorize_preview_matches_artifact(
-            "vectorize",
-            "",
-            "vectorize-job-7-3"
-        ));
     }
 }

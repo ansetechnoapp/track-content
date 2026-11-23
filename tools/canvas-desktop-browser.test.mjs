@@ -10,13 +10,15 @@ import {
   desktopCanvasRenderMode,
   isOffscreenRendererTargetAddress,
   offscreenRenderAddress,
-  resolveCanvasPageMode,
 } from "./canvas-desktop-browser.mjs";
 
-test("Canvas renderer defaults to native CEF OSR and retains an explicit Tools compatibility override", () => {
+test("Canvas renderer uses native CEF OSR and rejects retired render modes", () => {
   assert.equal(desktopCanvasRenderMode({}), "cef_osr");
-  assert.equal(desktopCanvasRenderMode({ TRACK_CONTENT_CEF_RENDER_MODE: " legacy " }), "tools_iframe");
   assert.equal(desktopCanvasRenderMode({ TRACK_CONTENT_CEF_RENDER_MODE: " CEF_OSR " }), "cef_osr");
+  assert.throws(
+    () => desktopCanvasRenderMode({ TRACK_CONTENT_CEF_RENDER_MODE: "tools_iframe" }),
+    /TRACK_CONTENT_CEF_RENDER_MODE/u,
+  );
   assert.throws(
     () => desktopCanvasRenderMode({ TRACK_CONTENT_CEF_RENDER_MODE: "unknown" }),
     /TRACK_CONTENT_CEF_RENDER_MODE/u,
@@ -132,12 +134,7 @@ test("Canvas render pages restrict scripts and network connections to the local 
   assert.doesNotMatch(CANVAS_RENDER_CONTENT_SECURITY_POLICY, /https?:\/\/|\*/u);
 });
 
-test("Canvas page routing follows its context mode unless explicitly overridden", () => {
-  assert.equal(resolveCanvasPageMode({ renderMode: "cef_osr" }), "cef_osr");
-  assert.equal(resolveCanvasPageMode({ renderMode: "tools_iframe" }), "tools_iframe");
-  assert.equal(resolveCanvasPageMode({ renderMode: "cef_osr" }, "tools_iframe"), "tools_iframe");
-  assert.equal(resolveCanvasPageMode({}), desktopCanvasRenderMode({}));
-
+test("Canvas authorization rejects the retired iframe render mode", () => {
   const identity = {
     token: "b".repeat(48),
     projectId: "project-1",
@@ -145,10 +142,10 @@ test("Canvas page routing follows its context mode unless explicitly overridden"
     renderer: "canvas-webcodecs",
     action: "render",
   };
-  const toolsIframeAddress = new URL("http://127.0.0.1:32100/?token=" + identity.token
+  const legacyAddress = new URL("http://127.0.0.1:32100/?token=" + identity.token
     + "&projectId=project-1&runId=123e4567-e89b-42d3-a456-426614174000"
     + "&renderer=canvas-webcodecs&action=render&renderMode=tools_iframe");
-  assert.deepEqual([...toolsIframeAddress.searchParams.entries()], [
+  assert.deepEqual([...legacyAddress.searchParams.entries()], [
     ["token", identity.token],
     ["projectId", identity.projectId],
     ["runId", identity.runId],
@@ -156,7 +153,8 @@ test("Canvas page routing follows its context mode unless explicitly overridden"
     ["action", identity.action],
     ["renderMode", "tools_iframe"],
   ]);
-  assert.equal(canvasRenderClaimsMatch(toolsIframeAddress, identity, "tools_iframe"), true);
+  assert.equal(canvasRenderClaimsMatch(legacyAddress, identity), false);
+  assert.equal(isOffscreenRendererTargetAddress(legacyAddress), false);
 });
 
 test("CDP diagnostics keep only bounded metadata and redact render tokens", () => {

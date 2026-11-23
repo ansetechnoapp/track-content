@@ -31,11 +31,12 @@ export async function writeCanvasRendererDiagnostic(stage, detail = {}) {
   await appendFile(destination, `${JSON.stringify({ at: new Date().toISOString(), stage, ...safeDetail })}\n`).catch(() => {});
 }
 
+export const CANVAS_RENDER_MODE = 'cef_osr';
+
 export function desktopCanvasRenderMode(env = process.env) {
   const requested = String(env.TRACK_CONTENT_CEF_RENDER_MODE || '').trim().toLowerCase();
-  if (!requested || requested === 'cef_osr') return 'cef_osr';
-  if (requested === 'tools_iframe' || requested === 'legacy') return 'tools_iframe';
-  throw new Error('TRACK_CONTENT_CEF_RENDER_MODE accepte uniquement « tools_iframe » ou « cef_osr ».');
+  if (!requested || requested === CANVAS_RENDER_MODE) return CANVAS_RENDER_MODE;
+  throw new Error(`TRACK_CONTENT_CEF_RENDER_MODE accepte uniquement « ${CANVAS_RENDER_MODE} ».`);
 }
 function localUrl(value, protocols) {
   const url = new URL(value);
@@ -46,7 +47,6 @@ function localUrl(value, protocols) {
 }
 
 /** @typedef {{ token: string, projectId: string, runId: string, renderer: 'canvas-webcodecs', action: 'render' | 'export-frame' }} CanvasRendererIdentity */
-const CANVAS_RENDER_MODES = new Set(['tools_iframe', 'cef_osr']);
 const CANVAS_RENDER_ACTIONS = new Set(['render', 'export-frame']);
 const CANVAS_RENDER_COOKIE_NAME = 'tc_canvas_renderer';
 export const CANVAS_RENDER_CONTENT_SECURITY_POLICY = [
@@ -73,39 +73,38 @@ function validateCanvasRendererIdentity(identity) {
   return identity;
 }
 
-function canvasRendererClaims(identity, mode = 'cef_osr') {
+function canvasRendererClaims(identity) {
   validateCanvasRendererIdentity(identity);
-  if (!CANVAS_RENDER_MODES.has(mode)) throw new Error(`Mode de rendu CEF inconnu : ${mode}.`);
   const claims = new URLSearchParams([
     ['token', identity.token],
     ['projectId', identity.projectId],
     ['runId', identity.runId],
     ['renderer', identity.renderer],
     ['action', identity.action],
-    ['renderMode', mode],
+    ['renderMode', CANVAS_RENDER_MODE],
   ]);
-  if (mode === 'cef_osr') claims.set('tcRenderer', '1');
+  claims.set('tcRenderer', '1');
   return claims;
 }
 
-function buildCanvasRenderAddress(address, identity, mode) {
+function buildCanvasRenderAddress(address, identity) {
   const url = localUrl(address, ['http:']);
   if (url.pathname !== '/') throw new Error('La page Canvas locale doit être servie à la racine.');
-  url.search = canvasRendererClaims(identity, mode).toString();
+  url.search = canvasRendererClaims(identity).toString();
   url.hash = '';
   return url.href;
 }
 
 export function offscreenRenderAddress(address, identity) {
-  return buildCanvasRenderAddress(address, identity, 'cef_osr');
+  return buildCanvasRenderAddress(address, identity);
 }
 
-export function canvasRenderClaimsMatch(requestUrl, identity, mode = 'cef_osr') {
+export function canvasRenderClaimsMatch(requestUrl, identity) {
   let url;
   try { url = requestUrl instanceof URL ? requestUrl : new URL(String(requestUrl), 'http://127.0.0.1'); }
   catch { return false; }
   if (url.pathname !== '/') return false;
-  const expected = canvasRendererClaims(identity, mode);
+  const expected = canvasRendererClaims(identity);
   const actualEntries = [...url.searchParams.entries()];
   if (actualEntries.length !== expected.size) return false;
   return actualEntries.every(([key, value]) =>
@@ -132,7 +131,7 @@ export function isOffscreenRendererTargetAddress(address, expectedRunId) {
     && /^[\w.-]{1,128}$/u.test(claims.get('projectId') || '')
     && /^[A-Za-z0-9_.-]{1,160}$/u.test(claims.get('runId') || '')
     && (expectedRunId === undefined || claims.get('runId') === expectedRunId)
-    && claims.get('renderMode') === 'cef_osr'
+    && claims.get('renderMode') === CANVAS_RENDER_MODE
     && claims.get('tcRenderer') === '1';
   if (!commonClaimsAreValid) return false;
   if (claims.has('renderer') || claims.has('action')) {
@@ -172,19 +171,13 @@ export function canvasRenderCookieMatches(cookieHeader, identity) {
   });
 }
 
-export function canvasRenderRequestAuthorized(requestUrl, cookieHeader, identity, mode = 'cef_osr') {
+export function canvasRenderRequestAuthorized(requestUrl, cookieHeader, identity) {
   let url;
   try { url = requestUrl instanceof URL ? requestUrl : new URL(String(requestUrl), 'http://127.0.0.1'); }
   catch { return false; }
   return url.pathname === '/'
-    ? canvasRenderClaimsMatch(url, identity, mode)
+    ? canvasRenderClaimsMatch(url, identity)
     : canvasRenderCookieMatches(cookieHeader, identity);
-}
-
-export function resolveCanvasPageMode(context, requestedMode) {
-  const mode = requestedMode ?? context?.renderMode ?? desktopCanvasRenderMode();
-  if (!CANVAS_RENDER_MODES.has(mode)) throw new Error(`Mode de rendu CEF inconnu : ${mode}.`);
-  return mode;
 }
 
 export function compactCdpDiagnosticEvent(message) {
@@ -227,10 +220,8 @@ export function compactCdpDiagnosticEvent(message) {
   return null;
 }
 
-export async function desktopCanvasContext(projectId, requestedRenderMode = desktopCanvasRenderMode(), ownerRunId) {
+export async function desktopCanvasContext(projectId, ownerRunId) {
   const executable = await findExecutable();
-  const renderMode = requestedRenderMode;
-  if (!['tools_iframe', 'cef_osr'].includes(renderMode)) throw new Error(`Mode de rendu CEF inconnu : ${renderMode}.`);
   const requestedSessionId = process.env.TRACK_CONTENT_DESKTOP_SESSION_ID;
   let session = await retryTransientDatabaseBusy(() => requestedSessionId
     ? selectSession(executable, requestedSessionId)
@@ -240,133 +231,124 @@ export async function desktopCanvasContext(projectId, requestedRenderMode = desk
   if (projectId && session.state?.project_id !== projectId && session.state?.studio?.project_id !== projectId) {
     throw new Error('La fenêtre Desktop sélectionnée n’affiche pas le projet du rendu.');
   }
-  const toolsTargetId = session.state?.browser_workspaces?.tools_target_id || null;
   let canvasRendererTargetId = session.state?.browser_workspaces?.canvas_renderer_target_id || null;
-  let rendererLeaseId = null;
-  let releaseRendererLease = async () => {};
-  let quarantineRenderer = async () => {};
-  let authorizeRendererAddress = async () => {};
-  let assertRendererLease = () => {};
-  if (renderMode === 'cef_osr') {
-    if (!projectId) throw new Error('CanvasRenderer natif exige le projectId exact.');
-    if (typeof ownerRunId !== 'string' || !/^[A-Za-z0-9_.-]{1,160}$/u.test(ownerRunId)) {
-      throw new Error('CanvasRenderer natif exige le runId exact du rendu propriétaire.');
-    }
-    const sessionId = session.session_id;
-    rendererLeaseId = randomUUID();
-    const leaseCommand = (action, includeExpectedProject = false, fields = {}) => ({
-      ...(includeExpectedProject ? { expected_project_id: projectId } : {}),
-      session_id: sessionId,
-      command: { action, project_id: projectId, lease_id: rendererLeaseId, owner_run_id: ownerRunId, ...fields },
+  if (!projectId) throw new Error('CanvasRenderer natif exige le projectId exact.');
+  if (typeof ownerRunId !== 'string' || !/^[A-Za-z0-9_.-]{1,160}$/u.test(ownerRunId)) {
+    throw new Error('CanvasRenderer natif exige le runId exact du rendu propriétaire.');
+  }
+  const sessionId = session.session_id;
+  const rendererLeaseId = randomUUID();
+  const leaseCommand = (action, includeExpectedProject = false, fields = {}) => ({
+    ...(includeExpectedProject ? { expected_project_id: projectId } : {}),
+    session_id: sessionId,
+    command: { action, project_id: projectId, lease_id: rendererLeaseId, owner_run_id: ownerRunId, ...fields },
+  });
+  const submitLeaseCommand = (action, includeExpectedProject = false, fields = {}) => submit(
+    executable,
+    leaseCommand(action, includeExpectedProject, fields),
+    { sessionId, timeoutMs: 15_000 },
+  );
+
+  try {
+    await submitLeaseCommand('canvas_renderer_acquire', true);
+  } catch (error) {
+    await submitLeaseCommand('canvas_renderer_release').catch(() => {});
+    throw error;
+  }
+  let released = false;
+  let renewalError = null;
+  let lastRenewedAt = Date.now();
+  let renewalInFlight = null;
+  const renew = () => {
+    if (released || renewalInFlight) return renewalInFlight;
+    const startedAt = Date.now();
+    void writeCanvasRendererDiagnostic("canvas_renderer_lease_renew_started", {
+      owner_run_id: ownerRunId,
+      age_ms: startedAt - lastRenewedAt,
     });
-    const submitLeaseCommand = (action, includeExpectedProject = false, fields = {}) => submit(
-      executable,
-      leaseCommand(action, includeExpectedProject, fields),
-      { sessionId, timeoutMs: 15_000 },
-    );
-
-    try {
-      await submitLeaseCommand('canvas_renderer_acquire', true);
-    } catch (error) {
-      await submitLeaseCommand('canvas_renderer_release').catch(() => {});
-      throw error;
+    renewalInFlight = submitLeaseCommand('canvas_renderer_acquire')
+      .then(() => {
+        lastRenewedAt = Date.now();
+        void writeCanvasRendererDiagnostic("canvas_renderer_lease_renew_completed", {
+          owner_run_id: ownerRunId,
+          elapsed_ms: lastRenewedAt - startedAt,
+        });
+      })
+      .catch((error) => {
+        renewalError ||= error;
+        void writeCanvasRendererDiagnostic("canvas_renderer_lease_renew_failed", {
+          owner_run_id: ownerRunId,
+          elapsed_ms: Date.now() - startedAt,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      })
+      .finally(() => { renewalInFlight = null; });
+    return renewalInFlight;
+  };
+  const renewalTimer = setInterval(() => { void renew(); }, CANVAS_RENDERER_LEASE_RENEW_MS);
+  renewalTimer.unref?.();
+  const releaseRendererLease = async () => {
+    if (released) return;
+    released = true;
+    clearInterval(renewalTimer);
+    await renewalInFlight?.catch(() => {});
+    await submitLeaseCommand('canvas_renderer_release');
+  };
+  const quarantineRenderer = async () => {
+    if (released) return;
+    released = true;
+    clearInterval(renewalTimer);
+    await renewalInFlight?.catch(() => {});
+    await submitLeaseCommand('canvas_renderer_quarantine');
+  };
+  const assertRendererLease = () => {
+    if (renewalError) throw new Error(`Le bail exclusif CanvasRenderer a échoué : ${renewalError.message}`);
+    if (Date.now() - lastRenewedAt >= CANVAS_RENDERER_LEASE_TTL_MS) {
+      throw new Error('Le bail exclusif CanvasRenderer a expiré; le rendu est interrompu.');
     }
-    let released = false;
-    let renewalError = null;
-    let lastRenewedAt = Date.now();
-    let renewalInFlight = null;
-    const renew = () => {
-      if (released || renewalInFlight) return renewalInFlight;
-      const startedAt = Date.now();
-      void writeCanvasRendererDiagnostic("canvas_renderer_lease_renew_started", {
-        owner_run_id: ownerRunId,
-        age_ms: startedAt - lastRenewedAt,
-      });
-      renewalInFlight = submitLeaseCommand('canvas_renderer_acquire')
-        .then(() => {
-          lastRenewedAt = Date.now();
-          void writeCanvasRendererDiagnostic("canvas_renderer_lease_renew_completed", {
-            owner_run_id: ownerRunId,
-            elapsed_ms: lastRenewedAt - startedAt,
-          });
-        })
-        .catch((error) => {
-          renewalError ||= error;
-          void writeCanvasRendererDiagnostic("canvas_renderer_lease_renew_failed", {
-            owner_run_id: ownerRunId,
-            elapsed_ms: Date.now() - startedAt,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        })
-        .finally(() => { renewalInFlight = null; });
-      return renewalInFlight;
-    };
-    const renewalTimer = setInterval(() => { void renew(); }, CANVAS_RENDERER_LEASE_RENEW_MS);
-    renewalTimer.unref?.();
-    releaseRendererLease = async () => {
-      if (released) return;
-      released = true;
-      clearInterval(renewalTimer);
-      await renewalInFlight?.catch(() => {});
-      await submitLeaseCommand('canvas_renderer_release');
-    };
-    quarantineRenderer = async () => {
-      if (released) return;
-      released = true;
-      clearInterval(renewalTimer);
-      await renewalInFlight?.catch(() => {});
-      await submitLeaseCommand('canvas_renderer_quarantine');
-    };
-    assertRendererLease = () => {
-      if (renewalError) throw new Error(`Le bail exclusif CanvasRenderer a échoué : ${renewalError.message}`);
-      if (Date.now() - lastRenewedAt >= CANVAS_RENDERER_LEASE_TTL_MS) {
-        throw new Error('Le bail exclusif CanvasRenderer a expiré; le rendu est interrompu.');
-      }
-    };
-    authorizeRendererAddress = async (address) => {
-      assertRendererLease();
-      if (!isOffscreenRendererTargetAddress(address, ownerRunId)) {
-        throw new Error('L’URL à autoriser ne correspond pas à la route CEF locale du run propriétaire.');
-      }
-      await submitLeaseCommand('canvas_renderer_authorize', false, { url: address });
-      assertRendererLease();
-    };
-
-    try {
-      const deadline = Date.now() + 60_000;
-      while (!canvasRendererTargetId && Date.now() < deadline) {
-        assertRendererLease();
-        await delay(200);
-        session = await retryTransientDatabaseBusy(() => selectSession(executable, sessionId));
-        if (session.state?.project_id !== projectId && session.state?.studio?.project_id !== projectId) {
-          throw new Error('La fenêtre Desktop a changé de projet pendant la préparation du moteur natif.');
-        }
-        canvasRendererTargetId = session.state?.browser_workspaces?.canvas_renderer_target_id || null;
-        const error = session.state?.browser_workspaces?.canvas_renderer_error;
-        if (error) throw new Error(`Le moteur de rendu natif CEF a échoué : ${error}`);
-      }
-      assertRendererLease();
-      if (!canvasRendererTargetId) {
-        throw new Error('Le Desktop n’a pas démarré CanvasRenderer dans le délai de 60 secondes.');
-      }
-    } catch (error) {
-      try { await releaseRendererLease(); }
-      catch (releaseError) { throw new Error(`${error.message}; libération du bail CanvasRenderer impossible : ${releaseError.message}`, { cause: error }); }
-      throw error;
+  };
+  const authorizeRendererAddress = async (address) => {
+    assertRendererLease();
+    if (!isOffscreenRendererTargetAddress(address, ownerRunId)) {
+      throw new Error('L’URL à autoriser ne correspond pas à la route CEF locale du run propriétaire.');
     }
+    await submitLeaseCommand('canvas_renderer_authorize', false, { url: address });
+    assertRendererLease();
+  };
+
+  try {
+    const deadline = Date.now() + 60_000;
+    while (!canvasRendererTargetId && Date.now() < deadline) {
+      assertRendererLease();
+      await delay(200);
+      session = await retryTransientDatabaseBusy(() => selectSession(executable, sessionId));
+      if (session.state?.project_id !== projectId && session.state?.studio?.project_id !== projectId) {
+        throw new Error('La fenêtre Desktop a changé de projet pendant la préparation du moteur natif.');
+      }
+      canvasRendererTargetId = session.state?.browser_workspaces?.canvas_renderer_target_id || null;
+      const error = session.state?.browser_workspaces?.canvas_renderer_error;
+      if (error) throw new Error(`Le moteur de rendu natif CEF a échoué : ${error}`);
+    }
+    assertRendererLease();
+    if (!canvasRendererTargetId) {
+      throw new Error('Le Desktop n’a pas démarré CanvasRenderer dans le délai de 60 secondes.');
+    }
+  } catch (error) {
+    try { await releaseRendererLease(); }
+    catch (releaseError) { throw new Error(`${error.message}; libération du bail CanvasRenderer impossible : ${releaseError.message}`, { cause: error }); }
+    throw error;
   }
   return {
     executable,
     sessionId: session.session_id,
-    renderMode,
+    renderMode: CANVAS_RENDER_MODE,
     rendererLeaseId,
     assertRendererLease,
     releaseRendererLease,
     authorizeRendererAddress,
     quarantineRenderer,
-    toolsTargetId,
     canvasRendererTargetId,
-    rendererHostTargetId: renderMode === 'cef_osr' ? canvasRendererTargetId : toolsTargetId,
+    rendererHostTargetId: canvasRendererTargetId,
   };
 }
 
@@ -390,26 +372,23 @@ async function matchingProjectSession(executable, projectId) {
 
 async function discovery(context) {
   const result = await native(context.executable, ['browser', 'cdp']);
-  const surfaceId = context.renderMode === 'cef_osr' ? 'canvas_renderer' : 'tools';
-  for (const id of [surfaceId]) {
-    const surface = result.surfaces?.find((candidate) => candidate.id === id);
-    if (surface?.endpoint && ['available', 'recorded_endpoint_process_verified'].includes(surface.connection_status)) {
-      return { endpoint: localUrl(surface.endpoint, ['http:']), surface };
-    }
-    // Older CLI builds waited for TCP EOF and misreported a live keep-alive endpoint.
-    // Verify the exact nonce from the app-owned profile before using that endpoint.
-    if (!surface?.endpoint_file) continue;
-    try {
-      const record = await readFile(surface.endpoint_file, 'utf8');
-      if (record.length > 512) continue;
-      const [port, nonce] = record.trim().split(/\r?\n/u);
-      if (!/^\d{1,5}$/u.test(port) || Number(port) < 1 || Number(port) > 65535 || !nonce?.startsWith('/devtools/browser/')) continue;
-      const endpoint = localUrl(`http://127.0.0.1:${port}`, ['http:']);
-      const version = await jsonAt(endpoint, '/json/version');
-      const socket = localUrl(version.webSocketDebuggerUrl, ['ws:']);
-      if (socket.pathname === nonce && socket.port === port) return { endpoint, surface };
-    } catch { /* A stale profile is not a running browser. */ }
+  const surface = result.surfaces?.find((candidate) => candidate.id === 'canvas_renderer');
+  if (surface?.endpoint && ['available', 'recorded_endpoint_process_verified'].includes(surface.connection_status)) {
+    return { endpoint: localUrl(surface.endpoint, ['http:']), surface };
   }
+  // Older CLI builds waited for TCP EOF and misreported a live keep-alive endpoint.
+  // Verify the exact nonce from the app-owned CanvasRenderer profile before using it.
+  if (!surface?.endpoint_file) return null;
+  try {
+    const record = await readFile(surface.endpoint_file, 'utf8');
+    if (record.length > 512) return null;
+    const [port, nonce] = record.trim().split(/\r?\n/u);
+    if (!/^\d{1,5}$/u.test(port) || Number(port) < 1 || Number(port) > 65535 || !nonce?.startsWith('/devtools/browser/')) return null;
+    const endpoint = localUrl(`http://127.0.0.1:${port}`, ['http:']);
+    const version = await jsonAt(endpoint, '/json/version');
+    const socket = localUrl(version.webSocketDebuggerUrl, ['ws:']);
+    if (socket.pathname === nonce && socket.port === port) return { endpoint, surface };
+  } catch { /* A stale CanvasRenderer profile is not a running browser. */ }
   return null;
 }
 
@@ -478,77 +457,15 @@ class Connection {
 }
 
 /** Follow the selected Desktop context unless a caller explicitly overrides its mode. */
+/** Open the isolated CanvasRenderer CEF windowless page. */
 export async function openDesktopCanvasPage(context, address, options = {}) {
-  const { mode: requestedMode, allowNavigate = true, offscreenIdentity } = options;
-  const mode = resolveCanvasPageMode(context, requestedMode);
+  const { offscreenIdentity } = options;
   const renderAddress = offscreenIdentity
-    ? mode === 'cef_osr'
-      ? offscreenRenderAddress(address, offscreenIdentity)
-      : buildCanvasRenderAddress(address, offscreenIdentity, mode)
+    ? offscreenRenderAddress(address, offscreenIdentity)
     : localUrl(address, ['http:']).href;
-  if (mode === 'tools_iframe') return openDesktopCanvasIframe(context, renderAddress, { allowNavigate });
   return openDesktopCanvasOsr(context, renderAddress);
 }
 
-async function openDesktopCanvasIframe(context, address, { allowNavigate }) {
-  if (!context.toolsTargetId) throw new Error('La cible CEF Outils web de la fenêtre sélectionnée n’est pas confirmée.');
-  const options = { sessionId: context.sessionId, agentId: 'canvas-renderer' };
-  let browser = await discovery(context);
-  if (!browser) {
-    if (!allowNavigate) throw new Error('La surface Outils web CEF n’est pas déjà disponible; le rendu Studio ne change pas la page active.');
-    await submit(context.executable, { command: { action: 'navigate', destination: 'tools' } }, options);
-    const deadline = Date.now() + 20_000;
-    while (!(browser = await discovery(context))) {
-      if (Date.now() > deadline) throw new Error('Le navigateur intégré n’a pas publié son endpoint vérifié dans les 20 secondes.');
-      await delay(300);
-    }
-  }
-  const frameId = `track-content-canvas-${randomUUID()}`;
-  let page;
-  try {
-    const inventory = (await jsonAt(browser.endpoint, '/json/list')).filter((target) => target.type === 'page');
-    const target = inventory.find((candidate) => candidate.id === context.toolsTargetId);
-    if (!target) throw new Error('La cible CEF Outils web ne correspond pas à la fenêtre Desktop du projet.');
-    localUrl(target.url, ['http:']);
-    page = await Connection.open(target.webSocketDebuggerUrl, 60_000);
-    await page.call('Log.enable');
-    const capabilities = await page.call('Runtime.evaluate', {
-      expression: '({h264:document.createElement("video").canPlayType("video/mp4; codecs=avc1.640028"),encoder:typeof VideoEncoder!=="undefined"})',
-      returnByValue: true,
-    });
-    if (!capabilities.result?.value?.h264 || !capabilities.result?.value?.encoder) {
-      throw new Error('La surface CEF intégrée doit prendre en charge H.264 et WebCodecs avant le rendu.');
-    }
-    page.events.length = 0;
-    const injected = await page.call('Runtime.evaluate', {
-      expression: `(()=>{const frame=document.createElement("iframe");frame.id=${JSON.stringify(frameId)};frame.src=${JSON.stringify(address)};frame.setAttribute("aria-hidden","true");frame.style.cssText="position:fixed;left:-10000px;top:0;width:1080px;height:1920px;opacity:0;pointer-events:none;border:0";document.body.appendChild(frame);return frame.id;})()`,
-      returnByValue: true,
-    });
-    if (injected.exceptionDetails || injected.result?.value !== frameId) throw new Error('La page temporaire de rendu n’a pas été créée dans le logiciel.');
-    return {
-      description: `Surface CEF Outils web avec iframe (${browser.surface.id})`,
-      targetId: target.id,
-      rendererHostTargetId: context.toolsTargetId,
-      renderMode: 'tools_iframe',
-      diagnostics: () => pageDiagnostics(page),
-      assertAlive() {
-        context.assertRendererLease();
-        if (page.closed) throw new Error('La page de rendu du logiciel a été fermée.');
-      },
-      async close() {
-        try {
-          if (!page.closed) await page.call('Runtime.evaluate', { expression: `document.getElementById(${JSON.stringify(frameId)})?.remove()` });
-          if (!page.closed) await page.call('Log.disable').catch(() => {});
-        } finally { page.close(); }
-      },
-    };
-  } catch (error) {
-    page?.close();
-    throw error;
-  }
-}
-
-/** The app owns CEF; OSR uses a separate windowless page when explicitly opted in. */
 async function openDesktopCanvasOsr(context, address) {
   const startedAt = Date.now();
   const diagnostic = (stage, detail) => writeCanvasRendererDiagnostic(stage, {
@@ -586,7 +503,7 @@ async function openDesktopCanvasOsr(context, address) {
       renderTargets = findRenderTargets((await jsonAt(browser.endpoint, '/json/list')).filter((target) => target.type === 'page'));
     }
     if (renderTargets.length !== 1) {
-      throw new Error('La cible CEF windowless du moteur de rendu est absente ou ambiguë; aucun rendu dans la page Outils ne sera tenté.');
+      throw new Error('La cible CEF windowless du moteur de rendu est absente ou ambiguë; le rendu est interrompu.');
     }
     const target = renderTargets[0];
     await diagnostic('osr_target_selected', { target_id: target.id, host_target_id: context.canvasRendererTargetId, url: target.url });
@@ -639,7 +556,7 @@ async function openDesktopCanvasOsr(context, address) {
       description: `Cible CEF windowless native Track Content Desktop (${browser.surface.id})`,
       targetId: target.id,
       rendererHostTargetId: context.canvasRendererTargetId,
-      renderMode: 'cef_osr',
+      renderMode: CANVAS_RENDER_MODE,
       visibilityState: loaded.visibilityState,
       diagnostics: () => pageDiagnostics(page),
       assertAlive() {

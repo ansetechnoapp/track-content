@@ -1,5 +1,7 @@
 # Simplification du produit — analyse approfondie et décisions
 
+> **Mise à jour du 22 novembre 2026 :** Outils web reste une application web autonome utilisée dans le navigateur; sa destination Desktop, son panneau et son démarrage intégré sont retirés. Cette décision ne supprime pas la route `/tools`, ses modules ni le catalogue natif indépendant.
+
 Révision 3 — 24 octobre 2026. **Dernière analyse applicable.** Cette révision répond à la demande d’une seconde analyse plus complète après la première correction des accès Média/CapCut. Elle complète et corrige la révision 2 conservée plus bas. Travail documentaire uniquement dans cette passe : aucune suppression de fonction, modification d’interface ou mutation de données.
 
 **Décision directrice : Track Content doit organiser une réalisation vidéo par projet, avec un agent qui prend en charge des tâches et présente des versions à relire. Le catalogue d’outils reste un moyen d’exécution, il ne doit plus définir le parcours principal.** Les priorités sont la préservation du travail, la continuité entre étapes et la clarté des états; les retraits viennent ensuite, action par action.
@@ -234,7 +236,7 @@ Les 13 variantes de `Screen` sont déclarées dans `src/app.rs`; les entrées du
 | Navigateur | Garder | Surface de consultation et de pilotage agent intégrée; différente du catalogue de médias. |
 | Studio de montage | Garder | Surface du travail créatif existant; relier sources, aperçu et résultats au contexte partagé. |
 | HyperFrames Studio | Préserver le contrat explicite par projet; rôle à clarifier | L'utilisateur a demandé cet espace par projet et un démarrage explicite pouvant créer l'espace vide. Ne pas réduire ce contrat aux seuls projets historiques. Distinguer espace de travail et autorisation de créer une nouvelle composition HyperFrames. |
-| Outils web | Garder comme complément | Ne pas le supprimer au seul motif qu'un écran natif existe. Le rail n'a déjà pas de raccourci Outils web. |
+| Outils web | Garder comme application web autonome | La route `/tools` s’utilise dans le navigateur après lancement manuel de `pnpm dev`; elle n’est plus intégrée au Desktop. |
 
 ## Tri des outils natifs et web
 

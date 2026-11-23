@@ -1,5 +1,8 @@
 use super::{
-    app_state::{EditingStudioLibraryTab, EditingStudioUiState, EditingStudioView},
+    app_state::{
+        AudacityUiState, EditingStudioLibraryTab, EditingStudioUiState, EditingStudioView,
+        ScriptUiState,
+    },
     editing_studio_design_ui::{
         board_inline_ui, board_strip_ui, comments_panel_ui, frame_panel_ui,
     },
@@ -10,12 +13,13 @@ use crate::editing_studio::Workspace as StudioWorkspace;
 
 use super::editing_studio_theme::*;
 
-const STUDIO_VIEWS: [EditingStudioView; 7] = [
+const STUDIO_VIEWS: [EditingStudioView; 8] = [
     EditingStudioView::MontageVideo,
     EditingStudioView::Timeline,
     EditingStudioView::TextAudioWorkshop,
     EditingStudioView::AudioWorkshop,
     EditingStudioView::ScriptVisuals,
+    EditingStudioView::Rhythm,
     EditingStudioView::FrameReview,
     EditingStudioView::VideoReview,
 ];
@@ -46,7 +50,7 @@ impl ViewAvailability {
             Self::Unknown => "En attente de vérification · visible",
             Self::Loading => "Mise à jour en cours · visible",
             Self::Error => "Vérification impossible · visible",
-            Self::Empty => "Masquée automatiquement",
+            Self::Empty => "Vide · disponible",
             Self::Present => "Automatique · contenu présent",
         }
     }
@@ -58,6 +62,7 @@ fn empty_view_status(view: EditingStudioView) -> &'static str {
         EditingStudioView::TextAudioWorkshop => "atelier disponible",
         EditingStudioView::AudioWorkshop => "atelier audio disponible",
         EditingStudioView::ScriptVisuals => "recherche et synchronisation indépendantes",
+        EditingStudioView::Rhythm => "atelier de rythme disponible",
         EditingStudioView::FrameReview => "aucune frame",
         EditingStudioView::VideoReview => "aucun rendu",
     }
@@ -97,7 +102,8 @@ fn view_availability(workspace: &StudioWorkspace, view: EditingStudioView) -> Vi
     match view {
         EditingStudioView::TextAudioWorkshop
         | EditingStudioView::AudioWorkshop
-        | EditingStudioView::ScriptVisuals => ViewAvailability::Present,
+        | EditingStudioView::ScriptVisuals
+        | EditingStudioView::Rhythm => ViewAvailability::Present,
         EditingStudioView::MontageVideo | EditingStudioView::Timeline => {
             let editor = &workspace.composition;
             if editor.project_id != project_id || !editor.loaded_for(project_id) {
@@ -188,6 +194,7 @@ fn studio_view_label(view: EditingStudioView) -> &'static str {
         EditingStudioView::TextAudioWorkshop => "Texte",
         EditingStudioView::AudioWorkshop => "Audio",
         EditingStudioView::ScriptVisuals => "Visuels",
+        EditingStudioView::Rhythm => "Rythme",
     }
 }
 
@@ -198,7 +205,7 @@ fn studio_view_is_visible(
 ) -> bool {
     editor_ui
         .studio_view_visibility_override(&workspace.project_id, view)
-        .unwrap_or_else(|| view_availability(workspace, view) != ViewAvailability::Empty)
+        .unwrap_or(true)
 }
 
 fn visible_studio_views(
@@ -216,8 +223,26 @@ fn reconcile_studio_view(workspace: &StudioWorkspace, editor_ui: &mut EditingStu
     if visible.is_empty() {
         editor_ui.design_board_open = false;
     } else if !visible.contains(&editor_ui.view) {
-        editor_ui.view = visible[0];
-        editor_ui.design_board_open = false;
+        select_studio_view(editor_ui, visible[0]);
+    }
+}
+
+pub(super) fn select_studio_view(editor_ui: &mut EditingStudioUiState, view: EditingStudioView) {
+    if editor_ui.view == view {
+        return;
+    }
+    let leaving_rhythm = editor_ui.view == EditingStudioView::Rhythm;
+    editor_ui.view = view;
+    editor_ui.design_board_open = false;
+    if view == EditingStudioView::Rhythm {
+        editor_ui.composition_compact_pane =
+            super::app_state::EditingStudioCompactCompositionPane::Rhythm;
+    } else if leaving_rhythm
+        && editor_ui.composition_compact_pane
+            == super::app_state::EditingStudioCompactCompositionPane::Rhythm
+    {
+        editor_ui.composition_compact_pane =
+            super::app_state::EditingStudioCompactCompositionPane::Preview;
     }
 }
 
@@ -244,6 +269,7 @@ pub(super) fn studio_view_uses_merged_toolbar(
             | EditingStudioView::TextAudioWorkshop
             | EditingStudioView::AudioWorkshop
             | EditingStudioView::ScriptVisuals
+            | EditingStudioView::Rhythm
     )
 }
 
@@ -274,8 +300,7 @@ pub(super) fn render_studio_view_navigation_inline(
             );
         }
         if response.clicked() {
-            editor_ui.view = view;
-            editor_ui.design_board_open = false;
+            select_studio_view(editor_ui, view);
             ui.ctx().request_repaint();
         }
         response.on_hover_text(label);
@@ -292,6 +317,7 @@ fn studio_view_sidebar_icon(view: EditingStudioView) -> crate::shell_icons::Icon
         EditingStudioView::TextAudioWorkshop => crate::shell_icons::Icon::TextLines,
         EditingStudioView::AudioWorkshop => crate::shell_icons::Icon::Microphone,
         EditingStudioView::ScriptVisuals => crate::shell_icons::Icon::SelectMedia,
+        EditingStudioView::Rhythm => crate::shell_icons::Icon::Timeline,
         EditingStudioView::FrameReview => crate::shell_icons::Icon::FrameTarget,
         EditingStudioView::VideoReview => crate::shell_icons::Icon::Play,
     }
@@ -436,7 +462,7 @@ pub(super) fn studio_view_visibility_control(
                 let availability = view_availability(workspace, view);
                 let override_value =
                     editor_ui.studio_view_visibility_override(&workspace.project_id, view);
-                let mut visible = override_value.unwrap_or(availability != ViewAvailability::Empty);
+                let mut visible = override_value.unwrap_or(true);
                 let response = ui.checkbox(
                     &mut visible,
                     egui::RichText::new(studio_view_label(view))
@@ -488,10 +514,15 @@ pub(super) fn render_editor_workspace(
     sites_workspace: &mut crate::sites::Workspace,
     studio_bounds: egui::Rect,
     project_title: &str,
+    audacity: &mut AudacityUiState,
+    scripts: &mut ScriptUiState,
 ) -> (Option<egui::Rect>, bool) {
     apply_studio_theme(ui);
     let studio_rect = ui.clip_rect().intersect(ctx.content_rect());
-    ui.set_max_width(studio_content_width(ui, ctx));
+    let content_width = studio_content_width(ui, ctx);
+    let content_height = studio_content_height(ui, ctx);
+    ui.set_max_width(content_width);
+    ui.set_max_height(content_height);
     #[cfg(windows)]
     {
         ui.spacing_mut().item_spacing = egui::vec2(10.0, 0.0);
@@ -501,15 +532,13 @@ pub(super) fn render_editor_workspace(
         ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
     }
     reconcile_studio_view(workspace, editor_ui);
-    if editor_ui.view != EditingStudioView::MontageVideo {
-        editor_ui.video_ab_assembly.reset();
-    }
     let navigation_inline =
         super::editing_studio_ui::studio_navigation_is_inline(ui, workspace, editor_ui);
     #[cfg(windows)]
     let navigation_rect = ui.available_rect_before_wrap();
     #[cfg(not(windows))]
     let navigation_rect = render_view_navigation(ui, editor_ui, workspace);
+    super::editing_studio_composition_ui::restrict_rhythm_only_tools(workspace, editor_ui);
     let has_visible_views = !visible_studio_views(workspace, editor_ui).is_empty();
     workspace.set_design_board_mode(editor_ui.design_board_open && has_visible_views);
     workspace.set_design_center_mode(
@@ -517,11 +546,27 @@ pub(super) fn render_editor_workspace(
             && (editor_ui.design_board_open || editor_ui.view == EditingStudioView::FrameReview),
     );
 
+    // Le titre de page donne un repère stable sous la barre native commune. Les ateliers
+    // Windows fusionnent volontairement leur ancienne barre de projet dans la titlebar;
+    // cette ligne identifie donc la destination sans dupliquer les actions globales.
+    #[cfg(windows)]
+    if has_visible_views && !editor_ui.design_board_open {
+        ui.horizontal(|ui| {
+            ui.heading(
+                egui::RichText::new(studio_view_label(editor_ui.view))
+                    .size(17.0)
+                    .strong()
+                    .color(TEXT),
+            );
+        });
+        ui.add_space(6.0);
+    }
+
     let mut reader_rect = None;
     let mut add_render_requested = false;
     if has_visible_views {
         match editor_ui.view {
-            EditingStudioView::MontageVideo => {
+            EditingStudioView::MontageVideo | EditingStudioView::Rhythm => {
                 workspace
                     .composition
                     .ensure_loaded(&workspace.project_id, ctx);
@@ -705,6 +750,8 @@ pub(super) fn render_editor_workspace(
                             editor_ui,
                             project_title,
                             studio_bounds,
+                            audacity,
+                            scripts,
                         )
                     })
                     .inner;
@@ -735,15 +782,6 @@ pub(super) fn render_editor_workspace(
                     );
                 });
             });
-    }
-
-    if editor_ui.audio_voice_generator.open && editor_ui.view != EditingStudioView::AudioWorkshop {
-        super::editing_studio_audio_ui::render_audio_voice_generator(
-            ctx,
-            workspace,
-            editor_ui,
-            studio_bounds,
-        );
     }
 
     if editor_ui.library_drawer_open {
@@ -856,6 +894,13 @@ fn render_view_navigation(
             "Recherche · correspondance · synchronisation",
             if compact_labels { 72.0 } else { 178.0 },
         ),
+        (
+            EditingStudioView::Rhythm,
+            "Rythme",
+            "Rythme",
+            "Habillage B-roll · teaser · séquenceur d’images",
+            if compact_labels { 72.0 } else { 130.0 },
+        ),
     ];
     let entries = entries
         .into_iter()
@@ -926,8 +971,7 @@ fn render_view_navigation(
                         );
                     }
                     if response.clicked() {
-                        editor_ui.view = view;
-                        editor_ui.design_board_open = false;
+                        select_studio_view(editor_ui, view);
                     }
                     response.on_hover_text(if compact_labels {
                         format!("{full_label} · {detail}")
@@ -942,9 +986,20 @@ fn render_view_navigation(
     .rect
 }
 
-fn studio_content_width(ui: &egui::Ui, ctx: &egui::Context) -> f32 {
-    ui.available_width()
-        .min((ctx.content_rect().width() - 24.0).max(320.0))
+pub(super) fn studio_content_width(ui: &egui::Ui, ctx: &egui::Context) -> f32 {
+    let available = ui.available_rect_before_wrap();
+    let visible_bounds = ui.clip_rect().intersect(ctx.viewport_rect());
+    let visible_left = available.left().max(visible_bounds.left());
+    let width_to_visible_right = (visible_bounds.right() - visible_left - 24.0).max(320.0);
+    ui.available_width().min(width_to_visible_right)
+}
+
+pub(super) fn studio_content_height(ui: &egui::Ui, ctx: &egui::Context) -> f32 {
+    let available = ui.available_rect_before_wrap();
+    let visible_bounds = ui.clip_rect().intersect(ctx.viewport_rect());
+    let visible_top = available.top().max(visible_bounds.top());
+    let height_to_visible_bottom = (visible_bounds.bottom() - visible_top - 8.0).max(160.0);
+    ui.available_height().min(height_to_visible_bottom)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -966,7 +1021,7 @@ fn frame_review_stage_layout_with_override(
     board_width_override: Option<f32>,
 ) -> FrameReviewStageLayout {
     let board_gap = panel_resize::SPLITTER_WIDTH;
-    let board_beside_preview = width >= 200.0 + 160.0 + board_gap;
+    let board_beside_preview = width >= 900.0;
     let board_width = if board_beside_preview {
         let maximum = panel_resize::maximum_panel_width(width, 200.0, 1, 0.0, 160.0, 520.0);
         board_width_override
@@ -1000,19 +1055,16 @@ fn frame_review_layout(
     project_title: &str,
 ) {
     let width = studio_content_width(ui, ctx);
-    let available_height = ui.available_height();
+    let available_height = studio_content_height(ui, ctx);
     let splitter_height = panel_resize::SPLITTER_WIDTH;
     let fits_vertical_split = available_height
-        >= FRAME_REVIEW_STAGE_MIN_HEIGHT
-            + splitter_height
-            + FRAME_REVIEW_TIMELINE_MIN_HEIGHT;
+        >= FRAME_REVIEW_STAGE_MIN_HEIGHT + splitter_height + FRAME_REVIEW_TIMELINE_MIN_HEIGHT;
 
     let timeline_delta = if fits_vertical_split {
-        let max_timeline_height = (available_height
-            - FRAME_REVIEW_STAGE_MIN_HEIGHT
-            - splitter_height)
-            .min(FRAME_REVIEW_TIMELINE_MAX_HEIGHT)
-            .max(FRAME_REVIEW_TIMELINE_MIN_HEIGHT);
+        let max_timeline_height =
+            (available_height - FRAME_REVIEW_STAGE_MIN_HEIGHT - splitter_height)
+                .min(FRAME_REVIEW_TIMELINE_MAX_HEIGHT)
+                .max(FRAME_REVIEW_TIMELINE_MIN_HEIGHT);
         let timeline_height = editor_ui
             .frame_review_timeline_height_override
             .unwrap_or(FRAME_REVIEW_TIMELINE_DEFAULT_HEIGHT)
@@ -1030,17 +1082,15 @@ fn frame_review_layout(
             project_title,
         ))
     } else {
-        let max_timeline_height = (available_height
-            - splitter_height
-            - FRAME_REVIEW_STAGE_SCROLL_MIN_HEIGHT)
-            .max(FRAME_REVIEW_TIMELINE_MIN_HEIGHT)
-            .min(FRAME_REVIEW_TIMELINE_MAX_HEIGHT);
+        let max_timeline_height =
+            (available_height - splitter_height - FRAME_REVIEW_STAGE_SCROLL_MIN_HEIGHT)
+                .max(FRAME_REVIEW_TIMELINE_MIN_HEIGHT)
+                .min(FRAME_REVIEW_TIMELINE_MAX_HEIGHT);
         let timeline_height = editor_ui
             .frame_review_timeline_height_override
             .unwrap_or(FRAME_REVIEW_TIMELINE_DEFAULT_HEIGHT)
             .clamp(FRAME_REVIEW_TIMELINE_MIN_HEIGHT, max_timeline_height);
-        let visible_stage_height =
-            (available_height - splitter_height - timeline_height).max(0.0);
+        let visible_stage_height = (available_height - splitter_height - timeline_height).max(0.0);
         egui::ScrollArea::vertical()
             .id_salt((
                 "editing-studio-frame-review-stage-scroll",
@@ -1073,17 +1123,16 @@ fn frame_review_layout(
         } else {
             FRAME_REVIEW_STAGE_SCROLL_MIN_HEIGHT
         };
-        let available_for_timeline = (available_height
-            - minimum_stage_height
-            - splitter_height)
+        let available_for_timeline = (available_height - minimum_stage_height - splitter_height)
             .max(FRAME_REVIEW_TIMELINE_MIN_HEIGHT);
         let maximum = FRAME_REVIEW_TIMELINE_MAX_HEIGHT.min(available_for_timeline);
         let current = editor_ui
             .frame_review_timeline_height_override
             .unwrap_or(FRAME_REVIEW_TIMELINE_DEFAULT_HEIGHT);
-        editor_ui.frame_review_timeline_height_override = Some(
-            (current + delta).clamp(FRAME_REVIEW_TIMELINE_MIN_HEIGHT, maximum.max(FRAME_REVIEW_TIMELINE_MIN_HEIGHT)),
-        );
+        editor_ui.frame_review_timeline_height_override = Some((current + delta).clamp(
+            FRAME_REVIEW_TIMELINE_MIN_HEIGHT,
+            maximum.max(FRAME_REVIEW_TIMELINE_MIN_HEIGHT),
+        ));
         ctx.request_repaint();
     }
 }
@@ -1103,7 +1152,15 @@ fn frame_review_timeline_split(
         egui::Layout::top_down(egui::Align::Min),
         |ui| frame_review_panels_layout(ui, ctx, workspace, editor_ui),
     );
-    frame_review_timeline_panel(ui, ctx, workspace, editor_ui, width, timeline_height, project_title)
+    frame_review_timeline_panel(
+        ui,
+        ctx,
+        workspace,
+        editor_ui,
+        width,
+        timeline_height,
+        project_title,
+    )
 }
 
 fn frame_review_timeline_panel(
@@ -1145,10 +1202,19 @@ fn frame_review_panels_layout(
     workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
 ) {
-    let available = egui::vec2(studio_content_width(ui, ctx), ui.available_height());
-    let scrub_preview_active = editor_ui.design_timeline.scrub_preview_revision_id.is_some();
+    let available = egui::vec2(
+        studio_content_width(ui, ctx),
+        studio_content_height(ui, ctx),
+    );
+    let scrub_preview_active = editor_ui
+        .design_timeline
+        .scrub_preview_revision_id
+        .is_some();
+    // Keep the comments inspector below the review stage while the editor
+    // viewport is narrow enough that egui's child widgets would force the
+    // nominal side-by-side widths to overflow.
     let columns_fit = available.x
-        >= FRAME_REVIEW_STAGE_MIN_WIDTH + REVIEW_PANEL_MIN_WIDTH + REVIEW_SPLITTER_WIDTH;
+        >= FRAME_REVIEW_STAGE_MIN_WIDTH + REVIEW_PANEL_MIN_WIDTH + REVIEW_SPLITTER_WIDTH + 280.0;
     if columns_fit {
         let automatic_inspector_width = if available.x < 1100.0 {
             (available.x * 0.42).clamp(320.0, 400.0)
@@ -1228,10 +1294,7 @@ fn frame_review_stage_panel(
     width: f32,
     height: f32,
 ) {
-    let preview_revision_id = editor_ui
-        .design_timeline
-        .scrub_preview_revision_id
-        .clone();
+    let preview_revision_id = editor_ui.design_timeline.scrub_preview_revision_id.clone();
     let stage_inner_width = (width - 34.0).max(180.0);
     let stage_inner_height = (height - 34.0).max(200.0);
     let layout = match editor_ui.frame_review_board_width_override {
@@ -1498,9 +1561,12 @@ fn video_review_layout(
     workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
     project_title: &str,
-    height: f32,
+    _height: f32,
 ) -> Option<egui::Rect> {
-    let available = egui::vec2(studio_content_width(ui, ctx), ui.available_height());
+    let available = egui::vec2(
+        studio_content_width(ui, ctx),
+        studio_content_height(ui, ctx),
+    );
     let columns_fit = available.x
         >= VIDEO_REVIEW_STAGE_MIN_WIDTH + REVIEW_PANEL_MIN_WIDTH + REVIEW_SPLITTER_WIDTH;
     let mut reader_rect = None;
@@ -1533,7 +1599,7 @@ fn video_review_layout(
                 editor_ui,
                 project_title,
                 stage_width,
-                height,
+                available.y,
                 &mut reader_rect,
             );
             review_delta = panel_resize::vertical_panel_resize_handle(
@@ -1543,7 +1609,7 @@ fn video_review_layout(
                 "Redimensionner la largeur de la liste des rendus",
                 "Glisser vers la droite réduit la liste des rendus; vers la gauche, l’élargit.",
             );
-            video_review_panel(ui, workspace, ctx, review_width, height);
+            video_review_panel(ui, workspace, ctx, review_width, available.y);
         });
         if let Some(delta) = review_delta {
             editor_ui.video_review_list_width_override =
@@ -1551,8 +1617,8 @@ fn video_review_layout(
             ctx.request_repaint();
         }
     } else {
-        let stage_height = (height * 0.62).clamp(320.0, 560.0);
-        let review_height = (height * 0.62).clamp(320.0, 520.0);
+        let stage_height = (available.y * 0.62).clamp(320.0, 560.0);
+        let review_height = (available.y * 0.62).clamp(320.0, 520.0);
         let scroll_output = egui::ScrollArea::vertical()
             .id_salt("editing-studio-video-review-columns-stack")
             .auto_shrink([false, false])
@@ -2004,5 +2070,41 @@ mod tests {
             "the backdrop click must not reach the content behind the modal"
         );
         assert!(!editor_ui.design_board_open);
+    }
+}
+
+#[cfg(test)]
+mod rhythm_view_navigation_tests {
+    use super::{STUDIO_VIEWS, select_studio_view, visible_studio_views};
+    use crate::app::app_state::{
+        EditingStudioCompactCompositionPane, EditingStudioUiState, EditingStudioView,
+    };
+    use crate::editing_studio::Workspace as StudioWorkspace;
+
+    #[test]
+    fn all_studio_destinations_are_available_without_project_content() {
+        let workspace = StudioWorkspace::default();
+        let editor_ui = EditingStudioUiState::default();
+
+        assert_eq!(visible_studio_views(&workspace, &editor_ui), STUDIO_VIEWS);
+    }
+
+    #[test]
+    fn rhythm_is_listed_and_compact_panel_follows_the_selected_view() {
+        assert!(STUDIO_VIEWS.contains(&EditingStudioView::Rhythm));
+
+        let mut editor_ui = EditingStudioUiState::default();
+        select_studio_view(&mut editor_ui, EditingStudioView::Rhythm);
+        assert_eq!(editor_ui.view, EditingStudioView::Rhythm);
+        assert_eq!(
+            editor_ui.composition_compact_pane,
+            EditingStudioCompactCompositionPane::Rhythm,
+        );
+
+        select_studio_view(&mut editor_ui, EditingStudioView::MontageVideo);
+        assert_eq!(
+            editor_ui.composition_compact_pane,
+            EditingStudioCompactCompositionPane::Preview,
+        );
     }
 }

@@ -111,6 +111,7 @@ test("the installed Studio package includes the explicit HyperFrames composition
   for (const relativePath of [
     "tools/studio-hyperframes-composition-render.mjs",
     "tools/studio-hyperframes-scene.mjs",
+    "tools/studio-hyperframes-image-sequencer.mjs",
     "tools/studio-hyperframes-audio.mjs",
     "native/track-content-desktop/src/editing_studio/creative-motion-renderer.js",
     "native/track-content-desktop/resources/editing-studio/text-audio-creative-catalog.json",

@@ -47,6 +47,19 @@ test("caption conversion runner reuses the existing idempotent track engine", as
   assert.deepEqual(second.data, first.data);
 });
 
+test("caption conversion fails closed unless CapCut is detectable and confirmed closed", async () => {
+  const { capcutProcessIsKnownClosed, requireCapcutProcessKnownClosed } = await importCaptionTool("capcut-caption-conversion-service.mjs");
+
+  assert.equal(capcutProcessIsKnownClosed({ detectable: true, open: false }), true);
+  assert.equal(capcutProcessIsKnownClosed({ detectable: false, open: false }), false);
+  assert.equal(capcutProcessIsKnownClosed({ open: false }), false);
+  assert.equal(capcutProcessIsKnownClosed({ detectable: true, open: true }), false);
+  assert.throws(
+    () => requireCapcutProcessKnownClosed({ detectable: false, open: false, detectionError: "timeout" }),
+    /Impossible de confirmer que CapCut est fermé.*timeout.*Aucune écriture/,
+  );
+});
+
 test("caption write cannot start from the command runner without a matching Desktop approval", async () => {
   await assert.rejects(() => startAgentScript({
     owner: "terminal",
@@ -76,13 +89,13 @@ test("native caption backup copies every timeline mirror, verifies bytes, and ne
   const operationId = "caption-conversion-123e4567-e89b-42d3-a456-426614174000";
   const backup = await createVerifiedBackup(preflight, "draft-123", operationId, {
     dataDir,
-    revalidate: async () => ({ sourceFingerprint: preflight.sourceFingerprint, capcut: { open: false } }),
+    revalidate: async () => ({ sourceFingerprint: preflight.sourceFingerprint, capcut: { detectable: true, open: false } }),
   });
   assert.equal(await readFile(path.join(backup.backupDirectory, "draft_content.json"), "utf8"), firstBytes.toString("utf8"));
   assert.equal(await readFile(path.join(backup.backupDirectory, "template-2.tmp"), "utf8"), secondBytes.toString("utf8"));
   assert.equal(backup.manifest.files.length, 2);
   await assert.rejects(() => createVerifiedBackup(preflight, "draft-123", operationId, {
     dataDir,
-    revalidate: async () => ({ sourceFingerprint: preflight.sourceFingerprint, capcut: { open: false } }),
+    revalidate: async () => ({ sourceFingerprint: preflight.sourceFingerprint, capcut: { detectable: true, open: false } }),
   }));
 });

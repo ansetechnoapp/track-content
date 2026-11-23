@@ -3,7 +3,6 @@ use eframe::egui;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum IntegratedBrowserErrorSource {
-    Tools,
     HyperframesStudio,
 }
 
@@ -11,7 +10,6 @@ pub enum IntegratedBrowserErrorSource {
 pub(super) enum BrowserErrorSource {
     Navigator,
     Flow,
-    Tools,
     HyperframesStudio,
 }
 
@@ -20,7 +18,6 @@ impl BrowserErrorSource {
         match self {
             Self::Navigator => "Navigateur",
             Self::Flow => "Flow",
-            Self::Tools => "Outils web",
             Self::HyperframesStudio => "HyperFrames Studio",
         }
     }
@@ -29,7 +26,6 @@ impl BrowserErrorSource {
 impl From<IntegratedBrowserErrorSource> for BrowserErrorSource {
     fn from(source: IntegratedBrowserErrorSource) -> Self {
         match source {
-            IntegratedBrowserErrorSource::Tools => Self::Tools,
             IntegratedBrowserErrorSource::HyperframesStudio => Self::HyperframesStudio,
         }
     }

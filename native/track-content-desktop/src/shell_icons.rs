@@ -7,7 +7,6 @@ pub enum Icon {
     Import,
     Production,
     History,
-    Tools,
     Sites,
     Browser,
     SelectMedia,
@@ -76,17 +75,9 @@ fn outline_rect(painter: &egui::Painter, rect: egui::Rect, stroke: egui::Stroke)
 }
 
 pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui::Color32) {
-    let rect = rect.shrink(if matches!(icon, Icon::StudioViews) {
-        0.5
-    } else {
-        1.5
-    });
+    let rect = rect.shrink(1.5);
     let stroke = egui::Stroke::new(
-        if matches!(icon, Icon::StudioViews) {
-            (rect.width() / 14.0).clamp(1.2, 1.6)
-        } else {
-            (rect.width() / 10.0).clamp(1.4, 2.0)
-        },
+        (rect.width() / 10.0).clamp(1.3, 1.8),
         color,
     );
     match icon {
@@ -171,18 +162,6 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
             );
             line(painter, rect, &[(0.15, 0.18), (0.30, 0.32)], stroke);
         }
-        Icon::Tools => {
-            outline_rect(
-                painter,
-                egui::Rect::from_min_max(point(rect, 0.13, 0.18), point(rect, 0.87, 0.82)),
-                stroke,
-            );
-            line(painter, rect, &[(0.14, 0.37), (0.86, 0.37)], stroke);
-            painter.circle_filled(point(rect, 0.25, 0.28), rect.width() * 0.035, color);
-            painter.circle_filled(point(rect, 0.37, 0.28), rect.width() * 0.035, color);
-            line(painter, rect, &[(0.25, 0.54), (0.75, 0.54)], stroke);
-            line(painter, rect, &[(0.25, 0.68), (0.62, 0.68)], stroke);
-        }
         Icon::Sites => {
             painter.circle_stroke(point(rect, 0.5, 0.5), rect.width() * 0.38, stroke);
             line(painter, rect, &[(0.12, 0.5), (0.88, 0.5)], stroke);
@@ -213,15 +192,34 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
             );
         }
         Icon::Browser => {
-            outline_rect(
+            let center = point(rect, 0.5, 0.5);
+            let radius = rect.width() * 0.38;
+            painter.circle_stroke(center, radius, stroke);
+            line(painter, rect, &[(0.12, 0.50), (0.88, 0.50)], stroke);
+            line(
                 painter,
-                egui::Rect::from_min_max(point(rect, 0.10, 0.14), point(rect, 0.90, 0.86)),
+                rect,
+                &[
+                    (0.50, 0.12),
+                    (0.33, 0.30),
+                    (0.30, 0.50),
+                    (0.33, 0.70),
+                    (0.50, 0.88),
+                ],
                 stroke,
             );
-            line(painter, rect, &[(0.12, 0.34), (0.88, 0.34)], stroke);
-            painter.circle_stroke(point(rect, 0.5, 0.61), rect.width() * 0.20, stroke);
-            line(painter, rect, &[(0.30, 0.61), (0.70, 0.61)], stroke);
-            line(painter, rect, &[(0.5, 0.42), (0.5, 0.80)], stroke);
+            line(
+                painter,
+                rect,
+                &[
+                    (0.50, 0.12),
+                    (0.67, 0.30),
+                    (0.70, 0.50),
+                    (0.67, 0.70),
+                    (0.50, 0.88),
+                ],
+                stroke,
+            );
         }
         Icon::SelectMedia => {
             outline_rect(
@@ -262,13 +260,11 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
             }
         }
         Icon::Context => {
-            outline_rect(
-                painter,
-                egui::Rect::from_min_max(point(rect, 0.19, 0.12), point(rect, 0.81, 0.88)),
-                stroke,
-            );
-            painter.circle_filled(point(rect, 0.5, 0.34), rect.width() * 0.045, color);
-            line(painter, rect, &[(0.5, 0.48), (0.5, 0.72)], stroke);
+            let doc_rect = egui::Rect::from_min_max(point(rect, 0.18, 0.12), point(rect, 0.82, 0.88));
+            outline_rect(painter, doc_rect, stroke);
+            line(painter, rect, &[(0.30, 0.34), (0.70, 0.34)], stroke);
+            line(painter, rect, &[(0.30, 0.50), (0.70, 0.50)], stroke);
+            line(painter, rect, &[(0.30, 0.66), (0.54, 0.66)], stroke);
         }
         Icon::PanelLayout => {
             outline_rect(
@@ -282,22 +278,22 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
         Icon::RightPanel => {
             outline_rect(
                 painter,
-                egui::Rect::from_min_max(point(rect, 0.10, 0.16), point(rect, 0.90, 0.84)),
+                egui::Rect::from_min_max(point(rect, 0.10, 0.15), point(rect, 0.90, 0.85)),
                 stroke,
             );
-            line(painter, rect, &[(0.64, 0.17), (0.64, 0.83)], stroke);
-            line(painter, rect, &[(0.73, 0.36), (0.82, 0.36)], stroke);
-            line(painter, rect, &[(0.73, 0.50), (0.82, 0.50)], stroke);
-            line(painter, rect, &[(0.73, 0.64), (0.82, 0.64)], stroke);
+            line(painter, rect, &[(0.60, 0.15), (0.60, 0.85)], stroke);
+            let bar_rect = egui::Rect::from_min_max(point(rect, 0.68, 0.28), point(rect, 0.82, 0.72));
+            painter.rect_filled(bar_rect, egui::CornerRadius::same(1), color);
         }
         Icon::BottomPanel => {
             outline_rect(
                 painter,
-                egui::Rect::from_min_max(point(rect, 0.10, 0.16), point(rect, 0.90, 0.84)),
+                egui::Rect::from_min_max(point(rect, 0.10, 0.15), point(rect, 0.90, 0.85)),
                 stroke,
             );
-            line(painter, rect, &[(0.11, 0.60), (0.89, 0.60)], stroke);
-            line(painter, rect, &[(0.26, 0.73), (0.74, 0.73)], stroke);
+            line(painter, rect, &[(0.10, 0.58), (0.90, 0.58)], stroke);
+            let bar_rect = egui::Rect::from_min_max(point(rect, 0.24, 0.68), point(rect, 0.76, 0.78));
+            painter.rect_filled(bar_rect, egui::CornerRadius::same(1), color);
         }
         Icon::FocusPanel => {
             line(
@@ -459,25 +455,22 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
             line(painter, rect, &[(0.19, 0.64), (0.30, 0.64)], stroke);
         }
         Icon::StudioViews => {
-            for (top, checked) in [(0.06, true), (0.29, true), (0.52, false), (0.75, true)] {
-                let checkbox =
-                    egui::Rect::from_min_max(point(rect, 0.04, top), point(rect, 0.35, top + 0.17));
-                outline_rect(painter, checkbox, stroke);
-                if checked {
-                    line(
-                        painter,
-                        rect,
-                        &[(0.08, top + 0.08), (0.16, top + 0.15), (0.31, top + 0.02)],
-                        stroke,
-                    );
-                }
-                line(
-                    painter,
-                    rect,
-                    &[(0.49, top + 0.085), (0.96, top + 0.085)],
-                    stroke,
-                );
-            }
+            outline_rect(
+                painter,
+                egui::Rect::from_min_max(point(rect, 0.10, 0.14), point(rect, 0.90, 0.86)),
+                stroke,
+            );
+            line(painter, rect, &[(0.10, 0.58), (0.90, 0.58)], stroke);
+            line(painter, rect, &[(0.44, 0.14), (0.44, 0.58)], stroke);
+            line(painter, rect, &[(0.18, 0.36), (0.36, 0.36)], stroke);
+            line(
+                painter,
+                rect,
+                &[(0.60, 0.28), (0.60, 0.44), (0.74, 0.36), (0.60, 0.28)],
+                stroke,
+            );
+            line(painter, rect, &[(0.18, 0.72), (0.48, 0.72)], stroke);
+            line(painter, rect, &[(0.56, 0.72), (0.82, 0.72)], stroke);
         }
         Icon::CollapseSidebar | Icon::ExpandSidebar => {
             outline_rect(
@@ -793,11 +786,7 @@ pub fn icon_button(
             ui.visuals().text_color()
         }
     });
-    let icon_padding = if matches!(icon, Icon::StudioViews) {
-        2.0
-    } else {
-        6.0
-    };
+    let icon_padding = 5.0;
     paint(
         ui.painter(),
         response.rect.shrink(icon_padding),

@@ -326,6 +326,39 @@ pub(super) fn recap_recipe_inspector(
     });
 }
 
+pub(super) fn recap_panel_ui(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    editor: &mut CompositionEditorState,
+    state: &mut RecapUiState,
+) {
+    poll_recap_worker(ctx, editor, state);
+    if editor.active.is_none() {
+        ui.label(
+            egui::RichText::new("Charge une composition pour préparer le teaser.")
+                .color(theme::TEXT_MUTED),
+        );
+        return;
+    }
+    ui.label(
+        egui::RichText::new("Configure et insère un teaser ou récapitulatif animé.")
+            .small()
+            .color(theme::TEXT_MUTED),
+    );
+    ui.add_space(8.0);
+    let ready = !state.running() && !editor.read_only();
+    if ui
+        .add_enabled(ready, egui::Button::new("Ouvrir le configurateur de teaser"))
+        .clicked()
+    {
+        open_recap_generator(state, editor, RecapScope::AllVisibleTracks);
+    }
+    if let Some(error) = state.error.as_deref() {
+        ui.add_space(4.0);
+        ui.colored_label(theme::ERROR, error);
+    }
+}
+
 pub(super) fn show_recap_modal(
     ctx: &egui::Context,
     editor: &mut CompositionEditorState,

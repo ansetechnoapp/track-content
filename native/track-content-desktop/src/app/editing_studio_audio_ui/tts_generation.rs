@@ -15,11 +15,468 @@ use crate::editing_studio::{
     tts_voices_for_language,
 };
 
+#[allow(dead_code)]
 const TTS_PANEL_MAX_WIDTH: f32 = 480.0;
+#[allow(dead_code)]
 const TTS_PANEL_MAX_HEIGHT: f32 = 540.0;
+#[allow(dead_code)]
 const TTS_PANEL_SCOPE_GUTTER: f32 = 16.0;
+#[allow(dead_code)]
 const TTS_PANEL_FIXED_HEIGHT_RESERVE: f32 = 128.0;
 
+pub(super) fn render_voice_generator_tab_content(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+) {
+    let reviewing_project_result = editor_ui.audio_tts_project_result.is_some();
+    let candidate_mode = editor_ui.audio_tts_candidate_mode && !reviewing_project_result;
+    let mut provider = editor_ui.audio_voice_generator.provider;
+    let previous_provider = provider;
+
+    if provider == super::AudioVoiceGeneratorProvider::EdgeTts
+        && editor_ui.audio_tts_purpose.is_empty()
+    {
+        editor_ui.audio_tts_purpose = "audition".to_owned();
+    }
+
+    if provider == super::AudioVoiceGeneratorProvider::EdgeTts {
+        let result_path = editor_ui.audio_tts_result_path.clone();
+        if editor_ui.audio_tts_status == AudioTtsStatus::Ready
+            && let Some(path) = result_path.as_deref()
+            && editor_ui.audio_tts_preview_source_path.as_deref() != Some(path)
+        {
+            start_tts_audio_preview(ctx, path.to_owned(), editor_ui);
+        }
+        poll_tts_audio_preview(ctx, editor_ui);
+    }
+
+    let busy = matches!(
+        editor_ui.audio_tts_status,
+        AudioTtsStatus::Preflight | AudioTtsStatus::Generating
+    );
+    let other_provider_busy =
+        super::voice_generator_modal::other_provider_is_busy(provider, editor_ui);
+    let mut should_close = false;
+    let mut generate_purpose = None;
+    let mut should_insert = false;
+    let mut request_changed = false;
+
+    egui::ScrollArea::vertical()
+        .id_salt("audio-voice-generator-tab-scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+
+            // ── En-tête : Choix du moteur (Edge TTS vs Google Gemini) ──────────
+            if !reviewing_project_result {
+                ui.horizontal(|ui| {
+                    let edge_label = if super::voice_generator_modal::provider_is_busy(
+                        super::AudioVoiceGeneratorProvider::EdgeTts,
+                        editor_ui,
+                    ) {
+                        "Edge TTS · En cours"
+                    } else if super::voice_generator_modal::provider_is_ready(
+                        super::AudioVoiceGeneratorProvider::EdgeTts,
+                        editor_ui,
+                    ) {
+                        "Edge TTS · Prêt"
+                    } else {
+                        "Edge TTS"
+                    };
+                    if ui
+                        .selectable_label(
+                            provider == super::AudioVoiceGeneratorProvider::EdgeTts,
+                            edge_label,
+                        )
+                        .clicked()
+                    {
+                        provider = super::AudioVoiceGeneratorProvider::EdgeTts;
+                    }
+
+                    let gemini_label = if super::voice_generator_modal::provider_is_busy(
+                        super::AudioVoiceGeneratorProvider::Gemini,
+                        editor_ui,
+                    ) {
+                        "Google Gemini · En cours"
+                    } else if super::voice_generator_modal::provider_is_ready(
+                        super::AudioVoiceGeneratorProvider::Gemini,
+                        editor_ui,
+                    ) {
+                        "Google Gemini · Prêt"
+                    } else {
+                        "Google Gemini"
+                    };
+                    if ui
+                        .selectable_label(
+                            provider == super::AudioVoiceGeneratorProvider::Gemini,
+                            gemini_label,
+                        )
+                        .clicked()
+                    {
+                        provider = super::AudioVoiceGeneratorProvider::Gemini;
+                    }
+                });
+                ui.add_space(8.0);
+            }
+
+            if provider == super::AudioVoiceGeneratorProvider::Gemini
+                && provider != previous_provider
+            {
+                super::gemini_generation::prepare_for_open(workspace, editor_ui);
+            }
+
+            let max_sub_height = (ui.available_height() - 40.0).max(200.0);
+
+            if reviewing_project_result {
+                render_project_audio_result_review(
+                    ui,
+                    ctx,
+                    workspace,
+                    editor_ui,
+                    max_sub_height,
+                    &mut should_close,
+                    &mut should_insert,
+                );
+            } else if provider == super::AudioVoiceGeneratorProvider::Gemini {
+                super::gemini_generation::render_content(
+                    ui,
+                    ctx,
+                    workspace,
+                    editor_ui,
+                    max_sub_height,
+                    other_provider_busy,
+                    &mut should_close,
+                );
+            } else {
+                render_tts_mode_selector(ui, editor_ui, busy);
+                ui.add_space(6.0);
+                if editor_ui.audio_tts_duo.enabled {
+                    render_duo_generation_panel(
+                        ui,
+                        ctx,
+                        workspace,
+                        editor_ui,
+                        max_sub_height,
+                        busy,
+                        &mut should_close,
+                    );
+                } else {
+                    let voice_approved = current_voice_is_approved(&workspace.project_id, editor_ui);
+
+                    if !candidate_mode {
+                        render_workflow_section(
+                            ui,
+                            voice_approved,
+                            &editor_ui.audio_tts_result_purpose,
+                            editor_ui.audio_tts_result_approved
+                                && editor_ui.audio_tts_result_path.is_some()
+                                && editor_ui.audio_tts_result_request_id.is_some()
+                                && editor_ui.audio_tts_result_text.as_deref()
+                                    == Some(editor_ui.audio_tts_text.as_str()),
+                            editor_ui.audio_tts_inserted_clip_id.is_some(),
+                        );
+                        ui.add_space(8.0);
+                    } else {
+                        ui.label(
+                            egui::RichText::new("Chaque rendu sera déposé comme prise candidate sur la piste Voix.")
+                                .small()
+                                .color(TEXT_MUTED),
+                        );
+                        ui.add_space(6.0);
+                    }
+
+                    request_changed |= render_text_section(ui, editor_ui, busy);
+                    if !candidate_mode {
+                        ui.add_space(4.0);
+                        request_changed |= render_audition_section(ui, editor_ui, busy);
+                    }
+                    ui.add_space(6.0);
+                    request_changed |= render_voice_section(
+                        ui,
+                        &workspace.project_id,
+                        editor_ui,
+                        busy,
+                    );
+                    ui.add_space(6.0);
+                    request_changed |= super::tts_settings::render_voice_settings(ui, editor_ui, busy);
+                    ui.add_space(6.0);
+                    render_status_section(ui, ctx, &workspace.project_id, editor_ui);
+                    if other_provider_busy {
+                        ui.colored_label(
+                            WARNING,
+                            "Google Gemini est en cours. Termine cette opération avant de lancer Edge TTS.",
+                        );
+                    }
+
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+
+                    let narration_count = editor_ui.audio_tts_text.trim().chars().count();
+                    let audition_text = editor_ui.resolved_audio_tts_test_excerpt();
+                    let audition_count = audition_text.trim().chars().count();
+                    let project_ready = !workspace.project_id.is_empty()
+                        && workspace.project_id != "desktop-global";
+                    let can_generate_audition = !busy
+                        && !other_provider_busy
+                        && !request_changed
+                        && project_ready
+                        && audition_count > 0
+                        && audition_count <= 1_500;
+                    let can_generate_narration = !busy
+                        && !other_provider_busy
+                        && !request_changed
+                        && project_ready
+                        && narration_count > 0
+                        && narration_count <= 20_000
+                        && (voice_approved || candidate_mode);
+
+                    // Target track verification
+                    let (
+                        target_track_valid,
+                        _target_track_locked,
+                        track_reason,
+                        candidate_track_valid,
+                    ) = match &workspace.composition.active {
+                        Some(comp) if comp.project_id == workspace.project_id => {
+                            let voice_tracks = comp
+                                .tracks
+                                .iter()
+                                .filter(|track| super::is_voice_track_name(&track.name))
+                                .collect::<Vec<_>>();
+                            match voice_tracks.as_slice() {
+                                [] => (
+                                    false,
+                                    false,
+                                    Some("La prise créera une piste Voix à l’import."),
+                                    true,
+                                ),
+                                [track] if track.locked => (
+                                    false,
+                                    true,
+                                    Some("La piste Voix est verrouillée. Déverrouille-la pour insérer."),
+                                    false,
+                                ),
+                                [_] => (true, false, None, true),
+                                _ => (
+                                    false,
+                                    false,
+                                    Some("Plusieurs pistes Voix correspondent."),
+                                    false,
+                                ),
+                            }
+                        }
+                        Some(_) => (
+                            false,
+                            false,
+                            Some("Le montage actif n’appartient pas au projet courant."),
+                            false,
+                        ),
+                        None => (
+                            false,
+                            false,
+                            Some("Aucune composition active pour insérer l’audio."),
+                            false,
+                        ),
+                    };
+
+                    let already_inserted = editor_ui.audio_tts_inserted_clip_id.as_ref().is_some_and(|inserted_id| {
+                        workspace.composition.active.as_ref().is_some_and(|comp| {
+                            comp.audio_clips.iter().any(|c| &c.clip_id == inserted_id)
+                        })
+                    });
+
+                    let can_insert = editor_ui.audio_tts_status == AudioTtsStatus::Ready
+                        && !candidate_mode
+                        && editor_ui.audio_tts_purpose == "narration"
+                        && editor_ui.audio_tts_result_purpose == "narration"
+                        && editor_ui.audio_tts_result_path.is_some()
+                        && editor_ui.audio_tts_result_approved
+                        && voice_approved
+                        && editor_ui.audio_tts_result_request_id.is_some()
+                        && editor_ui.audio_tts_result_request_id == editor_ui.audio_tts_request_id
+                        && editor_ui.audio_tts_result_text.as_deref()
+                            == Some(editor_ui.audio_tts_text.as_str())
+                        && !already_inserted
+                        && target_track_valid
+                        && editor_ui.audio_tts_project_id == workspace.project_id
+                        && workspace.composition.active.as_ref().is_some_and(|composition| {
+                            composition.project_id == workspace.project_id
+                        });
+
+                    ui.horizontal(|ui| {
+                        let narration_approved = editor_ui.audio_tts_result_purpose == "narration"
+                            && editor_ui.audio_tts_result_approved
+                            && editor_ui.audio_tts_result_path.is_some()
+                            && editor_ui.audio_tts_result_request_id.is_some()
+                            && editor_ui.audio_tts_result_request_id
+                                == editor_ui.audio_tts_request_id
+                            && editor_ui.audio_tts_result_text.as_deref()
+                                == Some(editor_ui.audio_tts_text.as_str());
+                        let (button_label, can_generate, purpose) = if candidate_mode {
+                            (
+                                if editor_ui.audio_tts_candidate_replace_clip_id.is_some() {
+                                    "Régénérer la prise candidate"
+                                } else {
+                                    "Générer une prise candidate"
+                                },
+                                can_generate_narration && candidate_track_valid,
+                                "narration",
+                            )
+                        } else if voice_approved {
+                            (
+                                if editor_ui.audio_tts_result_purpose == "narration"
+                                    && editor_ui.audio_tts_status == AudioTtsStatus::Ready
+                                {
+                                    "Régénérer la narration"
+                                } else {
+                                    "Générer la narration"
+                                },
+                                can_generate_narration && !narration_approved,
+                                "narration",
+                            )
+                        } else {
+                            (
+                                if editor_ui.audio_tts_result_purpose == "audition"
+                                    && editor_ui.audio_tts_status == AudioTtsStatus::Ready
+                                {
+                                    "Retester la voix"
+                                } else {
+                                    "Tester la voix"
+                                },
+                                can_generate_audition,
+                                "audition",
+                            )
+                        };
+                        let generate_text = egui::RichText::new(button_label)
+                            .strong()
+                            .color(if can_generate { ACCENT } else { TEXT_DISABLED });
+                        let generate_button = if can_generate {
+                            egui::Button::new(generate_text)
+                                .fill(PANEL_RAISED)
+                                .stroke(egui::Stroke::new(1.0, ACCENT))
+                        } else {
+                            egui::Button::new(generate_text)
+                        };
+                        if !narration_approved
+                            && ui.add_enabled(can_generate, generate_button).clicked()
+                        {
+                            generate_purpose = Some(purpose);
+                        }
+
+                        if !candidate_mode {
+                            let insert_text = egui::RichText::new("Insérer dans la timeline").strong().color(
+                                if can_insert { ON_ACCENT } else { TEXT_DISABLED },
+                            );
+                            let insert_button = if can_insert {
+                                egui::Button::new(insert_text).fill(ACCENT)
+                            } else {
+                                egui::Button::new(insert_text)
+                            };
+                            if ui.add_enabled(can_insert, insert_button).clicked() {
+                                should_insert = true;
+                            }
+                        }
+                    });
+
+                    if !project_ready {
+                        ui.colored_label(WARNING, "Sélectionne un projet Desktop avant de générer une voix.");
+                    }
+                    if !candidate_mode && !voice_approved && audition_count > 1_500 {
+                        ui.colored_label(
+                            WARNING,
+                            "Réduis l’extrait d’essai sous 1 500 caractères.",
+                        );
+                    }
+                    if voice_approved && narration_count > 20_000 {
+                        ui.colored_label(
+                            WARNING,
+                            "La narration complète doit rester sous 20 000 caractères.",
+                        );
+                    }
+                    if !candidate_mode
+                        && editor_ui.audio_tts_status == AudioTtsStatus::Ready
+                        && !can_insert
+                        && !already_inserted
+                    {
+                        if editor_ui.audio_tts_result_purpose == "audition" {
+                            ui.colored_label(
+                                TEXT_MUTED,
+                                "Le test de voix ne peut pas être inséré. Génère puis valide la narration complète.",
+                            );
+                        } else if let Some(reason) = track_reason {
+                            ui.colored_label(WARNING, format!("Insertion désactivée : {reason}"));
+                        }
+                    }
+                }
+            }
+        });
+
+    if request_changed && editor_ui.audio_tts_status == AudioTtsStatus::Ready {
+        invalidate_tts_result(editor_ui, true);
+    }
+    if provider != previous_provider {
+        match previous_provider {
+            super::AudioVoiceGeneratorProvider::EdgeTts => {
+                close_tts_audio_preview(editor_ui, true);
+            }
+            super::AudioVoiceGeneratorProvider::Gemini => {
+                editor_ui.gemini_voiceover_ui.suspend_preview();
+            }
+        }
+        editor_ui.audio_voice_generator.provider = provider;
+    }
+    if should_close {
+        let tab_ids: egui::Id = egui::Id::new("audio-left-tab");
+        ui.data_mut(|d| d.insert_temp(tab_ids, super::sources::AudioLeftTab::Sources));
+    }
+    if let Some(purpose) = generate_purpose {
+        close_tts_audio_preview(editor_ui, true);
+        editor_ui.audio_tts_purpose = purpose.to_owned();
+        editor_ui.audio_tts_result_purpose = purpose.to_owned();
+        editor_ui.audio_tts_project_id = workspace.project_id.clone();
+        editor_ui.audio_tts_composition_id = if candidate_mode {
+            workspace
+                .composition
+                .active
+                .as_ref()
+                .filter(|composition| composition.project_id == workspace.project_id)
+                .map_or_else(String::new, |composition| {
+                    composition.composition_id.clone()
+                })
+        } else {
+            String::new()
+        };
+        editor_ui.audio_tts_project_result = None;
+        editor_ui.audio_tts_request_text = if purpose == "audition" {
+            editor_ui.resolved_audio_tts_test_excerpt()
+        } else {
+            editor_ui.audio_tts_text.clone()
+        };
+        editor_ui.audio_tts_request_path = None;
+        editor_ui.audio_tts_request_id = None;
+        editor_ui.audio_tts_request_sha256.clear();
+        editor_ui.audio_tts_status = AudioTtsStatus::Preflight;
+        editor_ui.audio_tts_error = None;
+        editor_ui.audio_tts_notice = None;
+        editor_ui.audio_tts_result_path = None;
+        editor_ui.audio_tts_result_duration_us = None;
+        editor_ui.audio_tts_result_text = None;
+        editor_ui.audio_tts_result_request_id = None;
+        editor_ui.audio_tts_variants.clear();
+        editor_ui.audio_tts_result_approved = false;
+        editor_ui.audio_tts_inserted_clip_id = None;
+        editor_ui.audio_tts_preview_source_path = None;
+        editor_ui.audio_tts_prepare_requested = true;
+    }
+    if should_insert {
+        editor_ui.audio_tts_insert_requested = true;
+    }
+}
+
+#[allow(dead_code)]
 pub(super) fn render_tts_generation_modal(
     ctx: &egui::Context,
     workspace: &mut StudioWorkspace,

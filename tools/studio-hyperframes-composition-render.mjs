@@ -25,6 +25,7 @@ import { resolveDesktopDataRoot } from "./hyperframes-native-runner.mjs";
 import { renderOutputDimensions, validateRenderSourceDimensions, validateRenderedDimensions } from "./render-dimensions.mjs";
 import { validateRenderedDuration } from "./render-duration.mjs";
 import { makeSceneHtml as makeHyperFramesSceneHtml, MOTION_PATTERNS } from "./studio-hyperframes-scene.mjs";
+import { projectImageSequencers } from "./studio-hyperframes-image-sequencer.mjs";
 import { buildAudioMixPlan } from "./studio-hyperframes-audio.mjs";
 import { summarizeAppliedVideoVariations } from "./studio-video-variations.mjs";
 
@@ -268,8 +269,11 @@ function validateVisualFraming(composition) {
   }
 }
 
-function validateUnsupportedFeatures(composition) {
-  if (![8, 9, 10, 11, 12].includes(Number(composition?.schema_version))) fail("Le runner HyperFrames prend uniquement en charge les schémas de composition 8 à 12.");
+export function validateUnsupportedFeatures(composition) {
+  if (![8, 9, 10, 11, 12, 13].includes(Number(composition?.schema_version))) fail("Le runner HyperFrames prend uniquement en charge les schémas de composition 8 à 13.");
+  const sequencers = Object.hasOwn(composition, "image_sequencers") ? composition.image_sequencers : [];
+  if (!Array.isArray(sequencers)) fail("La liste des séquenceurs d’images est invalide.");
+  const sequencerLayers = projectImageSequencers(composition);
   if (composition?.render_engine !== "hyperframes") {
     fail("Le manifeste ne demande pas le moteur HyperFrames; aucun remplacement de moteur n’est effectué.");
   }
@@ -305,7 +309,8 @@ function validateUnsupportedFeatures(composition) {
   const motionElements = textAudio.motion_elements ?? [];
   if (composition.image_clips.length + composition.video_clips.length
     + composition.text_clips.length + composition.quiz_clips.length === 0
-    && motionElements.length === 0) {
+    && motionElements.length === 0
+    && sequencerLayers.length === 0) {
     fail("La composition ne contient aucun élément visuel à rendre.");
   }
   if (motionElements.length > MAX_HYPERFRAMES_MOTION_ELEMENTS) {
@@ -610,6 +615,13 @@ async function prepare(args, desktop) {
     usedAssetIds.add(assetId);
     return assets.get(assetId);
   };
+  const sequencerLayers = projectImageSequencers(composition, trackFor, disabledClipIds);
+  for (const layer of sequencerLayers) {
+    if (!layer.clipId || allClipIds.has(layer.clipId)) fail("Les identifiants de clip doivent être uniques.");
+    allClipIds.add(layer.clipId);
+    for (const assetId of layer.assetIds) await registerAsset(assetId, "image");
+    layers.push(layer);
+  }
   const addAudioSource = async (clip, kind, track, sourceKind) => {
     if (track.muted) return;
     if (disabledClipIds.has(String(clip.clip_id || ""))) return;

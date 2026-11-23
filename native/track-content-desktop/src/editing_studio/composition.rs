@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use super::animation::{CompositionKeyframe, validate_keyframes};
 use super::store::Version;
 
-pub const COMPOSITION_SCHEMA_VERSION: u32 = 12;
+pub const COMPOSITION_SCHEMA_VERSION: u32 = 13;
 pub const MAX_COMPOSITION_DURATION_US: i64 = 6 * 60 * 60 * 1_000_000;
 pub const MIN_VIDEO_PLAYBACK_RATE: f64 = 0.25;
 pub const MAX_VIDEO_PLAYBACK_RATE: f64 = 4.0;
@@ -555,6 +555,9 @@ pub struct Composition {
     /// Macro metadata for groups that are still represented by native clips.
     #[serde(default)]
     pub template_instances: Vec<TemplateInstanceMetadata>,
+    /// Macro image sequencers stored with the composition SSOT.
+    #[serde(default)]
+    pub image_sequencers: Vec<super::image_sequencer::ImageSequencerInstance>,
     #[serde(default)]
     pub video_playback_rates: BTreeMap<String, f64>,
     /// Per-clip framing overrides; a missing entry keeps the legacy `contain` behavior.
@@ -610,6 +613,10 @@ impl Composition {
             || self.text_clips.iter().any(|clip| clip.clip_id == clip_id)
             || self.quiz_clips.iter().any(|clip| clip.clip_id == clip_id)
             || self.audio_clips.iter().any(|clip| clip.clip_id == clip_id)
+            || self
+                .image_sequencers
+                .iter()
+                .any(|sequencer| sequencer.instance_id == clip_id)
     }
 
     pub(crate) fn clip_timing_on_track<'a>(&'a self, clip_id: &str) -> Option<(i64, i64, &'a str)> {
@@ -647,6 +654,18 @@ impl Composition {
                     .find(|clip| clip.clip_id == clip_id)
                     .map(|clip| (clip.start_us, clip.duration_us, clip.track_id.as_str()))
             })
+            .or_else(|| {
+                self.image_sequencers
+                    .iter()
+                    .find(|sequencer| sequencer.instance_id == clip_id)
+                    .map(|sequencer| {
+                        (
+                            sequencer.start_us,
+                            sequencer.duration_us,
+                            sequencer.track_id.as_str(),
+                        )
+                    })
+            })
     }
 
     /// Validates sequence identities and their non-owning clip references.
@@ -673,7 +692,8 @@ impl Composition {
                 + self.image_clips.len()
                 + self.text_clips.len()
                 + self.quiz_clips.len()
-                + self.audio_clips.len(),
+                + self.audio_clips.len()
+                + self.image_sequencers.len(),
         );
         for clip in &self.video_clips {
             clip_layouts.insert(
@@ -706,6 +726,16 @@ impl Composition {
                     self.effective_audio_clip_start_us(&clip.clip_id, clip.start_us),
                     clip.duration_us,
                     clip.track_id.as_str(),
+                ),
+            );
+        }
+        for sequencer in &self.image_sequencers {
+            clip_layouts.insert(
+                sequencer.instance_id.as_str(),
+                (
+                    sequencer.start_us,
+                    sequencer.duration_us,
+                    sequencer.track_id.as_str(),
                 ),
             );
         }
@@ -1141,6 +1171,7 @@ impl Composition {
             sequences: Vec::new(),
             linked_clip_groups: Vec::new(),
             template_instances: Vec::new(),
+            image_sequencers: Vec::new(),
             video_playback_rates: BTreeMap::new(),
             video_fit_modes: BTreeMap::new(),
             visual_fit_modes: BTreeMap::new(),
@@ -1300,7 +1331,8 @@ impl Composition {
             self.canvas_background_modes.remove(clip_id);
             self.canvas_background_colors.remove(clip_id);
         } else {
-            self.canvas_background_modes.insert(clip_id.to_owned(), mode);
+            self.canvas_background_modes
+                .insert(clip_id.to_owned(), mode);
             if mode != CanvasBackgroundMode::SolidColor {
                 self.canvas_background_colors.remove(clip_id);
             }
@@ -1403,6 +1435,11 @@ impl Composition {
                 // without changing existing dimensions or clip framing.
                 self.schema_version = COMPOSITION_SCHEMA_VERSION;
             }
+            12 => {
+                // Schema 13 adds an optional macro image-sequencer collection.
+                // serde defaults missing collections to empty and preserves populated values.
+                self.schema_version = COMPOSITION_SCHEMA_VERSION;
+            }
             COMPOSITION_SCHEMA_VERSION => {}
             _ => return Err("La version de cette composition n’est pas prise en charge.".into()),
         }
@@ -1481,6 +1518,10 @@ impl Composition {
                 .audio_clips
                 .iter()
                 .any(|clip| clip.track_id == track_id)
+            || self
+                .image_sequencers
+                .iter()
+                .any(|sequencer| sequencer.track_id == track_id)
     }
 
     /// Identifiants de tous les calques posés sur une piste, quel que soit leur type.
@@ -1512,6 +1553,12 @@ impl Composition {
                     .iter()
                     .filter(|clip| clip.track_id == track_id)
                     .map(|clip| clip.clip_id.as_str()),
+            )
+            .chain(
+                self.image_sequencers
+                    .iter()
+                    .filter(|sequencer| sequencer.track_id == track_id)
+                    .map(|sequencer| sequencer.instance_id.as_str()),
             )
             .collect()
     }
@@ -1623,6 +1670,12 @@ impl Composition {
                     .find(|clip| clip.clip_id == clip_id)
                     .map(|clip| clip.track_id.as_str())
             })
+            .or_else(|| {
+                self.image_sequencers
+                    .iter()
+                    .find(|sequencer| sequencer.instance_id == clip_id)
+                    .map(|sequencer| sequencer.track_id.as_str())
+            })
     }
 
     pub fn duration_us(&self) -> i64 {
@@ -1648,6 +1701,11 @@ impl Composition {
                 self.effective_audio_clip_start_us(&clip.clip_id, clip.start_us)
                     .saturating_add(clip.duration_us)
             }))
+            .chain(
+                self.image_sequencers
+                    .iter()
+                    .map(|sequencer| sequencer.start_us.saturating_add(sequencer.duration_us)),
+            )
             .chain(
                 self.text_audio
                     .motion_elements
@@ -1760,11 +1818,7 @@ impl Composition {
             .unwrap_or_default()
     }
 
-    pub fn clip_variation_is_enabled(
-        &self,
-        clip_id: &str,
-        variation: ClipVisualVariation,
-    ) -> bool {
+    pub fn clip_variation_is_enabled(&self, clip_id: &str, variation: ClipVisualVariation) -> bool {
         match variation {
             ClipVisualVariation::FlipHorizontal => {
                 self.clip_visual_variations(clip_id).flip_horizontal
@@ -1794,7 +1848,10 @@ impl Composition {
             return Ok(());
         }
 
-        let current = self.clip_visual_variations.entry(clip_id.to_owned()).or_default();
+        let current = self
+            .clip_visual_variations
+            .entry(clip_id.to_owned())
+            .or_default();
         match variation {
             ClipVisualVariation::FlipHorizontal => current.flip_horizontal = enabled,
             ClipVisualVariation::ReframeCrop => current.reframe_crop = enabled,
@@ -1861,12 +1918,19 @@ impl Composition {
         }
         self.validate_sequences()?;
         self.validate_template_instances()?;
+        let sequencer_item_count = self
+            .image_sequencers
+            .iter()
+            .fold(self.image_sequencers.len(), |count, sequencer| {
+                count.saturating_add(sequencer.slots.len())
+            });
         if self.assets.len() > MAX_CLIPS
             || self.video_clips.len()
                 + self.image_clips.len()
                 + self.text_clips.len()
                 + self.quiz_clips.len()
                 + self.audio_clips.len()
+                + sequencer_item_count
                 > MAX_CLIPS
         {
             return Err("La composition dépasse la limite de 10 000 éléments.".into());
@@ -1926,6 +1990,8 @@ impl Composition {
             }
         }
 
+        self.validate_image_sequencers()?;
+
         let mut clip_ids = HashSet::new();
         let mut design_frame_ids = HashSet::new();
         for (clip_id, rate) in &self.video_playback_rates {
@@ -1983,14 +2049,21 @@ impl Composition {
         {
             return Err("Un fond de canevas pointe vers un clip visuel absent.".into());
         }
-        if self.canvas_background_colors.iter().any(|(clip_id, color)| {
-            !visual_clip_ids.contains(clip_id.as_str())
-                || self.canvas_background_mode(clip_id) != CanvasBackgroundMode::SolidColor
-                || color.len() != 7
-                || !color.starts_with('#')
-                || !color[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
-        }) {
-            return Err("Une couleur de fond de canevas est invalide ou ne correspond pas à un fond uni.".into());
+        if self
+            .canvas_background_colors
+            .iter()
+            .any(|(clip_id, color)| {
+                !visual_clip_ids.contains(clip_id.as_str())
+                    || self.canvas_background_mode(clip_id) != CanvasBackgroundMode::SolidColor
+                    || color.len() != 7
+                    || !color.starts_with('#')
+                    || !color[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+        {
+            return Err(
+                "Une couleur de fond de canevas est invalide ou ne correspond pas à un fond uni."
+                    .into(),
+            );
         }
         let mut effect_count = 0_usize;
         for (clip_id, effects) in &self.clip_effects {
@@ -2156,7 +2229,8 @@ impl Composition {
                     .is_some_and(|pattern| !is_supported_procedural_motion_pattern(pattern))
                 {
                     return Err(
-                        "Le motif procédural motion du cadre texte n’est pas pris en charge.".into(),
+                        "Le motif procédural motion du cadre texte n’est pas pris en charge."
+                            .into(),
                     );
                 }
             }
@@ -2387,7 +2461,11 @@ pub(crate) fn import_composition_asset_with_id_from_store(
         .and_then(|value| value.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let inspected = inspect_composition_asset_media(&source_path, kind)?;
+    let inspected = if kind == CompositionAssetKind::Image && extension == "svg" {
+        inspect_svg_composition_asset_media(&source_path)?
+    } else {
+        inspect_composition_asset_media(&source_path, kind)?
+    };
     let CompositionAssetMediaMetadata {
         duration_us,
         width,
@@ -2553,6 +2631,9 @@ pub(crate) fn inspect_composition_asset_media(
         .and_then(|value| value.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
+    if kind == CompositionAssetKind::Image && extension == "svg" {
+        return inspect_svg_composition_asset_media(path);
+    }
     match kind {
         CompositionAssetKind::Image if super::media::image_media_format(&extension).is_none() => {
             return Err("Formats d’image pris en charge : JPG/JPEG, PNG et WEBP.".into());
@@ -2575,6 +2656,56 @@ pub(crate) fn inspect_composition_asset_media(
 
     let probe = probe_asset(path)?;
     composition_asset_metadata_from_probe(&extension, kind, &probe)
+}
+
+fn inspect_svg_composition_asset_media(
+    path: &Path,
+) -> Result<CompositionAssetMediaMetadata, String> {
+    const MAX_SVG_BYTES: u64 = 128 * 1024 * 1024;
+    let metadata = std::fs::metadata(path)
+        .map_err(|error| format!("Impossible de lire le SVG : {error}"))?;
+    if metadata.len() == 0 || metadata.len() > MAX_SVG_BYTES {
+        return Err("La taille du SVG doit être comprise entre 1 octet et 128 Mio.".into());
+    }
+    let bytes = std::fs::read(path).map_err(|error| format!("Impossible de lire le SVG : {error}"))?;
+    inspect_svg_composition_asset_media_bytes(&bytes)
+}
+
+fn inspect_svg_composition_asset_media_bytes(
+    bytes: &[u8],
+) -> Result<CompositionAssetMediaMetadata, String> {
+    const MAX_SVG_BYTES: usize = 128 * 1024 * 1024;
+    const MAX_IMAGE_PIXELS: u64 = 24_000_000;
+    if bytes.is_empty() || bytes.len() > MAX_SVG_BYTES {
+        return Err("La taille du SVG doit être comprise entre 1 octet et 128 Mio.".into());
+    }
+
+    let mut options = resvg::usvg::Options::default();
+    // Les SVG importés ne peuvent pas lire des fichiers arbitraires du poste.
+    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    let tree = resvg::usvg::Tree::from_data(bytes, &options)
+        .map_err(|error| format!("Le SVG est invalide ou illisible : {error}"))?;
+    let size = tree.size();
+    let width = size.width().ceil();
+    let height = size.height().ceil();
+    if !width.is_finite()
+        || !height.is_finite()
+        || width < 1.0
+        || height < 1.0
+        || width > u32::MAX as f32
+        || height > u32::MAX as f32
+        || (width as u64).saturating_mul(height as u64) > MAX_IMAGE_PIXELS
+    {
+        return Err("Les dimensions du SVG sont invalides ou dépassent 24 mégapixels.".into());
+    }
+
+    Ok(CompositionAssetMediaMetadata {
+        duration_us: 1_000_000,
+        width: width as u32,
+        height: height as u32,
+        fps_num: 0,
+        fps_den: 1,
+    })
 }
 
 fn composition_asset_metadata_from_probe(
@@ -2893,8 +3024,8 @@ mod tests {
         MotionAnchor, MotionAnchorKind, MotionElement, MotionElementStyle,
     };
     use super::{
-        AudioClip, AudioClipKind, Composition, CompositionAspectRatio, CompositionAsset,
-        ClipVisualVariations, CompositionAssetKind, CompositionSequence, ImageClip, QuizClip,
+        AudioClip, AudioClipKind, ClipVisualVariations, Composition, CompositionAspectRatio,
+        CompositionAsset, CompositionAssetKind, CompositionSequence, ImageClip, QuizClip,
         TextAlignment, TextClip, VideoClip, composition_canvas_size, composition_frame_rate,
     };
 

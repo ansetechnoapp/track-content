@@ -209,7 +209,7 @@ test("authorization classes distinguish Web user starts, CLI guards, Desktop rec
   assert.match(desktopBridge, /approvalId/);
   assert.match(desktopBridge, /expiresAt: Date\.now\(\) \+ 10 \* 60 \* 1000/);
   assert.match(nativeUi, /J’autorise cette écriture ou ce rendu dans Track Content Desktop/);
-  assert.match(nativeUi, /plan_matches_inputs/);
+  assert.match(nativeUi, /plan\.get\("resolved_inputs"\)\s*==\s*Some\(&current_inputs\)/);
   assert.match(registrySync, /new Error\(`une source requise est indisponible ou incomplète\./);
   assert.doesNotMatch(registrySync, /new Error\(`Synchronisation suspendue : une source requise/);
   await assert.rejects(

@@ -633,7 +633,6 @@ impl TrackContentApp {
         if self.artifacts.job_project != self.shell.project_id {
             self.artifacts.job_project = self.shell.project_id.clone();
             self.artifacts.text = None;
-            self.frame_animation.preview_pending_ref = None;
             self.artifacts.job_status = None;
             self.artifacts.io.active_artifact_job = None;
             self.artifacts.io.retry_artifact_job = None;
@@ -647,13 +646,6 @@ impl TrackContentApp {
                     if matches!(&done.action, ArtifactAction::Video) {
                         self.artifacts.video_preview_loading = false;
                         self.artifacts.video_preview_error = Some(reason.clone());
-                    }
-                    if done.artifact.tool_id == "frame-animation"
-                        && self.frame_animation.preview_pending_ref.as_deref()
-                            == Some(done.artifact.storage_ref.as_str())
-                    {
-                        self.frame_animation.preview_pending_ref = None;
-                        self.frame_animation.error = Some(reason.clone());
                     }
                     Err(reason)
                 }
@@ -674,22 +666,6 @@ impl TrackContentApp {
                     Ok(format!("Aperçu prêt : {}", done.artifact.name))
                 }
                 Ok(ArtifactOutput::Image(image)) => {
-                    if done.artifact.tool_id == "frame-animation" {
-                        if self.frame_animation.preview_pending_ref.as_deref()
-                            == Some(done.artifact.storage_ref.as_str())
-                        {
-                            let texture = ctx.load_texture(
-                                format!("frame-animation-{}", done.artifact.artifact_id),
-                                image,
-                                egui::TextureOptions::LINEAR,
-                            );
-                            self.frame_animation.preview =
-                                Some((done.artifact.storage_ref, texture));
-                            self.frame_animation.preview_pending_ref = None;
-                            self.frame_animation.error = None;
-                        }
-                        return;
-                    }
                     let name = done.artifact.name;
                     let texture = ctx.load_texture(
                         format!("artifact-image-{}", done.artifact.artifact_id),
@@ -914,19 +890,7 @@ impl TrackContentApp {
     }
 
     pub(super) fn close_audio_previews(&mut self) -> Result<(), String> {
-        self.close_audacity_comparison();
-        let mut close_errors = self
-            .audacity_comparison_error()
-            .into_iter()
-            .collect::<Vec<_>>();
-        if let Err(error) = self.close_artifact_audio_preview() {
-            close_errors.push(error);
-        }
-        if close_errors.is_empty() {
-            Ok(())
-        } else {
-            Err(close_errors.join(" · "))
-        }
+        self.close_artifact_audio_preview()
     }
 
     pub(super) fn close_artifact_audio_preview(&mut self) -> Result<(), String> {

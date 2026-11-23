@@ -68,7 +68,6 @@ export function normalizeStudioRoute(value: Partial<StudioRoute>): StudioRoute {
   const requestedEnvironment = typeof value.environment === "string" ? (value.environment as string) : null;
   const legacyMotionEnvironment = requestedEnvironment === "motion";
   const requestedTool = typeof value.tool === "string" ? String(value.tool) : null;
-  const normalizedTool = requestedTool === "export" ? "reuse" : requestedTool;
   return {
     environment: valueFrom(
       legacyMotionEnvironment ? "tools" : requestedEnvironment,
@@ -86,7 +85,7 @@ export function normalizeStudioRoute(value: Partial<StudioRoute>): StudioRoute {
       defaultStudioRoute.view,
     ) as StudioView,
     tool: valueFrom(
-      legacyMotionEnvironment ? "motion" : normalizedTool,
+      legacyMotionEnvironment ? "motion" : requestedTool,
       tools,
       defaultStudioRoute.tool,
     ) as StudioTool,

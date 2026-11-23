@@ -1,3 +1,5 @@
+import { renderImageSequencerMarkup } from "./studio-hyperframes-image-sequencer.mjs";
+
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/gu, (character) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;",
@@ -602,7 +604,7 @@ export function makeSceneHtml(prepared, assetUrl) {
   const offsetY = (prepared.height - sourceHeight * renderScale) / 2;
   const maxDepthLayers = { light: 2, balanced: 4, cinematic: 8 }[prepared.costProfile];
   if (!maxDepthLayers) throw new Error("Le profil créatif du rendu est invalide.");
-  const kindOrder = { video: 0, image: 1, text: 2, motion: 3, quiz: 4 };
+  const kindOrder = { video: 0, image: 1, sequencer: 1.5, text: 2, motion: 3, quiz: 4 };
   const sortedLayers = [...prepared.layers].filter((layer) => layer.visible).sort((left, right) =>
     left.trackIndex - right.trackIndex || kindOrder[left.kind] - kindOrder[right.kind] || left.order - right.order);
   const timelineLayers = [];
@@ -667,7 +669,7 @@ export function makeSceneHtml(prepared, assetUrl) {
     const filter = cssFilterForEffects(layer.effects);
     const videoLook = layer.visualVariations?.subtle_look ? "saturate(1.02) contrast(1.04)" : "";
     const videoFilter = [filter, videoLook].filter(Boolean).join(" ");
-    if (layer.kind === "video") base.transform = "";
+    if (layer.kind === "video" || layer.kind === "sequencer") base.transform = "";
     if (layer.kind === "quiz") {
       const quizFitMode = layer.canvasBackgroundMode === "blur" ? "contain" : layer.fitMode;
       const quizScale = (quizFitMode === "cover" ? Math.max : Math.min)(canvasWidth / 1080, canvasHeight / 1920);
@@ -709,6 +711,12 @@ export function makeSceneHtml(prepared, assetUrl) {
         + escapeHtml(assetUrl(layer.assetId)) + "\" alt=\"\" draggable=\"false\" style=\"position:absolute;left:50%;top:50%;"
         + "width:100%;height:100%;transform:translate(-50%,-50%);object-fit:" + fitMode + ";z-index:" + zIndex
         + (filter ? ";filter:" + filter : "") + "\">";
+    } else if (layer.kind === "sequencer") {
+      html = "<div id=\"" + escapeHtml(layer.clipId) + "\" class=\"clip image-sequencer\" data-start=\"" + timing.start
+        + "\" data-duration=\"" + timing.duration + "\" data-track-index=\"" + htmlTrack
+        + "\" data-sequencer-layout=\"" + escapeHtml(layer.frame.layout)
+        + "\" style=\"position:absolute;inset:0;overflow:hidden;z-index:" + zIndex + "\">"
+        + renderImageSequencerMarkup(layer.frame, assetUrl) + "</div>";
     } else if (layer.kind === "video") {
       const mediaStart = seconds(layer.sourceInUs + renderStartUs - layer.startUs);
       const backgroundMode = layer.canvasBackgroundMode || "none";

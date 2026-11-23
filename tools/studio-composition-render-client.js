@@ -38,7 +38,7 @@
     const bootstrap = await api("/bootstrap");
     const query = new URLSearchParams(location.search);
     const renderMode = bootstrap.renderMode;
-    const rendererSurface = renderMode === "cef_osr" ? "canvas_renderer_cef" : "tools_cef";
+    const rendererSurface = "canvas_renderer_cef";
     const motionCacheRouteMatches = bootstrap.motionCache === true
       ? query.get("renderer") === "canvas-webcodecs"
         && query.get("action") === "render"
@@ -47,7 +47,7 @@
       : query.get("compositionId") === bootstrap.manifest.composition_id
         && query.get("revision") === String(bootstrap.manifest.revision);
     if (document.visibilityState !== "visible"
-      || !["tools_iframe", "cef_osr"].includes(renderMode)
+      || renderMode !== "cef_osr"
       || query.get("renderMode") !== renderMode
       || query.get("projectId") !== bootstrap.manifest.project_id
       || query.get("runId") !== bootstrap.runId

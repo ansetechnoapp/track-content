@@ -45,10 +45,11 @@ function response() {
   };
 }
 
-test("artifact API accepts every web tool origin while the native catalog remains a separate 12-module inventory", async () => {
+test("artifact API accepts every active web origin while the native catalog remains a separate 12-module inventory", async () => {
   // L’inventaire natif est celui des invocations module! de tool_catalog.rs. Les écrans
-  // Quiz vidéo, Compilation rapide, Animation des captures, Variations visuelles et Comparaison vidéo n’y
-  // figurent plus : les nommer ici ferait passer un catalogue fantôme pour la vérité.
+  // L’ancien écran web Reuse, Quiz vidéo, Compilation rapide, Animation des captures,
+  // Variations visuelles et Comparaison vidéo n’y figurent plus. Le module natif
+  // `reuse` expose séparément le flux de conversion CapCut de l’atelier de montage.
   const nativeToolIds = [
     "speech", "captures", "audio", "capcut", "reuse", "motion",
     "dynamic-text",
@@ -63,7 +64,7 @@ test("artifact API accepts every web tool origin while the native catalog remain
   const domainSource = await readFile(new URL("../app/domain/tools-workspace.ts", import.meta.url), "utf8");
   assert.match(domainSource, /\(TOOL_IDS as readonly string\[\]\)\.includes/);
   const webToolIds = [...TOOL_IDS];
-  assert.equal(new Set(webToolIds).size, 14, "the shared web catalog must contain 14 unique tool origins");
+  assert.equal(new Set(webToolIds).size, 13, "the shared web catalog must contain 13 active tool origins");
   const artifactService = await readFile(new URL("../tools/tool-artifact-service.mjs", import.meta.url), "utf8");
   const serviceIdsBlock = artifactService.match(/const TOOL_IDS = new Set\(\[([^\]]+)\]\)/)?.[1] || "";
   const serviceIds = [...serviceIdsBlock.matchAll(/"([^"]+)"/g)].map((match) => match[1]);

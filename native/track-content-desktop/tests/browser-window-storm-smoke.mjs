@@ -486,8 +486,8 @@ async function waitForHyperframesRuntime() {
 }
 
 function terminateExactProcessScript(identity) {
-  if (![cefProfile, path.join(data, 'tools-cef-profile')].some((allowed) => path.resolve(allowed) === path.resolve(identity.profile))) {
-    throw new Error('Fault injection is restricted to the two synthetic local CEF profiles.');
+  if (path.resolve(cefProfile) !== path.resolve(identity.profile)) {
+    throw new Error('Fault injection is restricted to the synthetic HyperFrames CEF profile.');
   }
   const pid = Number(identity.pid);
   const parent = Number(identity.parent_pid);
@@ -704,17 +704,6 @@ async function runSmoke() {
     afterWaitAttempts.attempt_count === baselineAttemptCount,
     { initial: baselineAttemptCount, after_observation: afterWaitAttempts.attempt_count });
   runtimeEndpointBeforeFailure = report.hyperframes_runtime.endpoint;
-  // The synthetic profile has no authenticated Tools editing session. Fault
-  // that component as well: qualify its failure latch, then close normally
-  // without substituting a fake "saved" acknowledgement for the web shell.
-  const toolsProfile = path.join(data, 'tools-cef-profile');
-  const toolsHelpers = await findHyperframesHelpers(latestSnapshot, toolsProfile, 3100);
-  check('exactly one verified Tools helper is ready for fault injection', toolsHelpers.length === 1);
-  const toolsAttempts = path.join(toolsProfile, 'attempt-logs');
-  const toolsAttemptsBefore = (await readdir(toolsAttempts)).length;
-  report.tools_fault_injection = { helper: toolsHelpers[0], attempts_before: toolsAttemptsBefore,
-    result: terminateVerifiedHelper(toolsHelpers[0]), observed_at: new Date().toISOString() };
-
   const fault = terminateVerifiedHelper(runtimeHelper);
   report.fault_injection = {
     action: 'TerminateProcess on one exact helper PID after rechecking profile config, direct parent PID, executable and process creation time.',
@@ -737,11 +726,6 @@ async function runSmoke() {
     max_visible_top_level_chrome_windows: maxVisibleTopLevelWindows,
   };
   report.after_failure = retryDetails;
-  const toolsAttemptsAfter = (await readdir(toolsAttempts)).length;
-  const remainingTools = await findHyperframesHelpers(latestSnapshot, toolsProfile, 3100);
-  report.tools_after_failure = { attempts_after: toolsAttemptsAfter, helper_pids: remainingTools.map((entry) => entry.pid) };
-  behaviorCheck('the Tools helper also remains stopped after its fault', toolsAttemptsAfter === toolsAttemptsBefore && remainingTools.length === 0,
-    report.tools_after_failure);
   behaviorCheck('no visible top-level Chrome windows appeared during bounded observation', maxVisibleTopLevelWindows === 0, {
     maximum: maxVisibleTopLevelWindows,
     samples: [...report.samples.startup, ...report.samples.before_failure, ...report.samples.after_failure]

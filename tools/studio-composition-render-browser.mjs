@@ -3,7 +3,7 @@ import { appendFile, open, readFile, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
-import { desktopCanvasContext, desktopCanvasRenderMode, openDesktopCanvasPage, writeCanvasRendererDiagnostic } from "./canvas-desktop-browser.mjs";
+import { CANVAS_RENDER_MODE, desktopCanvasContext, desktopCanvasRenderMode, openDesktopCanvasPage, writeCanvasRendererDiagnostic } from "./canvas-desktop-browser.mjs";
 import { validateRenderedDimensions } from "./render-dimensions.mjs";
 
 const MAX_CHUNK_BYTES = 8 * 1024 * 1024;
@@ -97,6 +97,13 @@ export function rendererManifest(composition, assets, origin, token, durationUs 
   for (const clip of [...(composition.video_clips || []), ...(composition.image_clips || []), ...(composition.audio_clips || [])]) {
     if (!assets.has(clip.asset_id)) throw new Error(`Le média référencé par ${clip.clip_id} n’est pas disponible dans le manifeste validé.`);
   }
+  for (const sequencer of composition.image_sequencers || []) {
+    for (const slot of sequencer.slots || []) {
+      if (slot.asset_id && !assets.has(slot.asset_id)) {
+        throw new Error(`L’image du slot ${slot.slot_id} n’est pas disponible dans le manifeste validé.`);
+      }
+    }
+  }
   return {
     ...composition,
     duration_us: effectiveDurationUs,
@@ -116,21 +123,29 @@ export function rendererManifest(composition, assets, origin, token, durationUs 
       };
     }),
     image_clips: withAssets(composition.image_clips),
+    image_sequencers: (composition.image_sequencers || []).map((sequencer) => ({
+      ...sequencer,
+      track_index: trackIndices.get(sequencer.track_id) ?? 0,
+      slots: (sequencer.slots || []).map((slot) => ({
+        ...slot,
+        url: slot.asset_id ? assetUrl(slot.asset_id) : "",
+      })),
+    })),
     audio_clips: withAssets(composition.audio_clips),
   };
 }
 
-export function validateRendererReceipt(receipt, prepared, runId, renderMode) {
-  const expectedSurface = renderMode === "cef_osr" ? "canvas_renderer_cef" : "tools_cef";
+export function validateRendererReceipt(receipt, prepared, runId) {
+  const expectedSurface = "canvas_renderer_cef";
   let dimensionsMatch = false;
   try {
     validateRenderedDimensions(receipt?.width, receipt?.height, prepared.width, prepared.height,
       prepared.isPreview, prepared.previewShortSidePx);
     dimensionsMatch = true;
   } catch { /* Le reçu est refusé avec l'erreur compositionnelle ci-dessous. */ }
-  if (!receipt || !["tools_iframe", "cef_osr"].includes(renderMode)
+  if (!receipt
     || receipt.surface !== expectedSurface || receipt.backend !== "webgl2"
-    || receipt.renderMode !== renderMode || receipt.visibilityState !== "visible"
+    || receipt.renderMode !== CANVAS_RENDER_MODE || receipt.visibilityState !== "visible"
     || receipt.projectId !== prepared.composition.project_id
     || receipt.compositionId !== prepared.composition.composition_id
     || receipt.compositionRevision !== prepared.composition.revision
@@ -147,11 +162,9 @@ export function validateRendererReceipt(receipt, prepared, runId, renderMode) {
   return receipt;
 }
 
-export function rendererTargetMatchesMode(renderMode, rendererTargetId, rendererHostTargetId) {
+export function rendererTargetIsDedicated(rendererTargetId, rendererHostTargetId) {
   if (!rendererTargetId || !rendererHostTargetId) return false;
-  if (renderMode === "cef_osr") return rendererTargetId !== rendererHostTargetId;
-  if (renderMode === "tools_iframe") return rendererTargetId === rendererHostTargetId;
-  return false;
+  return rendererTargetId !== rendererHostTargetId;
 }
 
 export function buildStudioRenderAddress(origin, {
@@ -160,7 +173,6 @@ export function buildStudioRenderAddress(origin, {
   compositionId,
   revision,
   runId,
-  renderMode,
   motionCache = false,
 }) {
   const address = new URL(origin);
@@ -169,7 +181,7 @@ export function buildStudioRenderAddress(origin, {
   address.searchParams.set("token", token);
   address.searchParams.set("projectId", projectId);
   address.searchParams.set("runId", runId);
-  address.searchParams.set("renderMode", renderMode);
+  address.searchParams.set("renderMode", CANVAS_RENDER_MODE);
   if (motionCache) {
     address.searchParams.set("renderer", "canvas-webcodecs");
     address.searchParams.set("action", "render");
@@ -177,7 +189,7 @@ export function buildStudioRenderAddress(origin, {
     address.searchParams.set("compositionId", compositionId);
     address.searchParams.set("revision", String(revision));
   }
-  if (renderMode === "cef_osr") address.searchParams.set("tcRenderer", "1");
+  address.searchParams.set("tcRenderer", "1");
   return address.href;
 }
 
@@ -196,7 +208,7 @@ export async function renderCompositionFramesInDesktopCef({
 }) {
   const renderMode = desktopCanvasRenderMode();
   await writeCanvasRendererDiagnostic("studio_render_context_acquire_started", { run_id: runId, render_mode: renderMode });
-  const desktopContext = await desktopCanvasContext(prepared.composition.project_id, renderMode, runId);
+  const desktopContext = await desktopCanvasContext(prepared.composition.project_id, runId);
   await writeCanvasRendererDiagnostic("studio_render_context_acquired", { run_id: runId, render_mode: renderMode, host_target_id: desktopContext.rendererHostTargetId });
   try {
   if (!desktopContext.rendererHostTargetId) throw new Error("La cible CEF exacte du moteur de rendu n’est pas confirmée pour ce projet.");
@@ -331,7 +343,7 @@ export async function renderCompositionFramesInDesktopCef({
       if (request.method === "POST" && url.pathname === "/preflight") {
         if (preflight) return json(response, 409, { error: "Le précontrôle CEF a déjà été reçu." });
         preflight = JSON.parse((await readBody(request, 32_000)).toString("utf8"));
-        const expectedSurface = renderMode === "cef_osr" ? "canvas_renderer_cef" : "tools_cef";
+        const expectedSurface = "canvas_renderer_cef";
         if (preflight.ok !== true || preflight.surface !== expectedSurface || preflight.renderMode !== renderMode
           || preflight.visibilityState !== "visible" || preflight.backend !== "webgl2"
           || preflight.projectId !== prepared.composition.project_id
@@ -417,7 +429,7 @@ export async function renderCompositionFramesInDesktopCef({
         response.writeHead(204); return response.end();
       }
       if (request.method === "POST" && url.pathname === "/renderer-result") {
-        rendererReceipt = validateRendererReceipt(JSON.parse((await readBody(request, 32_000)).toString("utf8")), prepared, runId, renderMode);
+        rendererReceipt = validateRendererReceipt(JSON.parse((await readBody(request, 32_000)).toString("utf8")), prepared, runId);
         resolveState();
         return json(response, 200, { accepted: true });
       }
@@ -454,12 +466,11 @@ export async function renderCompositionFramesInDesktopCef({
     compositionId: prepared.composition.composition_id,
     revision: prepared.composition.revision,
     runId,
-    renderMode,
     motionCache,
   }));
   try {
     await writeCanvasRendererDiagnostic("studio_render_open_page_started", { run_id: runId, render_mode: renderMode });
-    browser = await openDesktopCanvasPage(desktopContext, pageUrl.href, { mode: renderMode, allowNavigate: false });
+    browser = await openDesktopCanvasPage(desktopContext, pageUrl.href);
     await writeCanvasRendererDiagnostic("studio_render_open_page_completed", { run_id: runId, target_id: browser.targetId, host_target_id: browser.rendererHostTargetId, visibility: browser.visibilityState });
     const startedAt = Date.now();
     while (!uploaded || !rendererReceipt) {
@@ -484,9 +495,9 @@ export async function renderCompositionFramesInDesktopCef({
       bytes: uploadedBytes,
       runId,
     };
-    if (!rendererTargetMatchesMode(renderMode, browser.targetId, verifiedReceipt.rendererHostTargetId)
+    if (!rendererTargetIsDedicated(browser.targetId, verifiedReceipt.rendererHostTargetId)
       || verifiedReceipt.rendererHostTargetId !== desktopContext.rendererHostTargetId) {
-      throw new Error("Le reçu ne correspond pas à la cible CEF attendue pour le mode de rendu sélectionné.");
+      throw new Error("Le reçu ne correspond pas à la cible CEF dédiée CanvasRenderer.");
     }
     return verifiedReceipt;
   } finally {

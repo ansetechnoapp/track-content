@@ -9,6 +9,7 @@ mod composition_bake;
 mod composition_store;
 mod creative_system;
 mod design;
+pub mod image_sequencer;
 mod media;
 mod native_playback;
 mod peak_profile;
@@ -54,36 +55,38 @@ pub use animation::{
     AnimationProperty, CompositionKeyframe, KeyframeInterpolation, evaluate_property, frame_to_us,
     max_keyframe_frame, prune_keyframes_for_clip, us_to_frame,
 };
-pub use broll_assembler::{
-    BrollAssemblyReceipt, BrollPacingStrategy, BrollPlan, BrollPlanOptions, BrollSource,
-    BrollUnderSupply,
-    PreparedBrollAssembly, VideoScalingMode, build_broll_plan, discover_broll_sources,
-    prepare_broll_assembly,
-};
-#[allow(unused_imports)]
-pub use broll_assembler::BrollPlannedClip;
 #[allow(unused_imports)]
 pub use audio_results::{
     ProjectAudioResult, ProjectAudioReviewDecision, load_project_audio_results,
     record_project_audio_approval, record_project_audio_insertion, verify_project_audio_approval,
 };
 pub(crate) use audio_skills::audio_skills_catalog;
+#[allow(unused_imports)]
+pub use broll_assembler::BrollPlannedClip;
+pub use broll_assembler::{
+    BrollAssemblyReceipt, BrollPacingStrategy, BrollPlan, BrollPlanOptions, BrollSource,
+    BrollUnderSupply, PreparedBrollAssembly, VideoScalingMode, build_broll_plan,
+    discover_broll_sources, prepare_broll_assembly,
+};
 #[cfg(any(test, feature = "gui-diagnostics"))]
 pub use composition::CompositionSequence;
 #[allow(unused_imports)]
 pub use composition::{
-    AudioClip, AudioClipKind, Composition, CompositionAspectRatio, CompositionAsset,
-    CanvasBackgroundMode, ClipVisualVariation, ClipVisualVariations, CompositionAssetKind,
-    CompositionClipEffect, CompositionClipEffectKind,
-    CompositionRenderEngine, CompositionTrack, ImageClip, MAX_COMPOSITION_DURATION_US,
-    MAX_COMPOSITION_TRACKS, MediaFitMode, QuizClip, SUPPORTED_PROCEDURAL_MOTION_PATTERNS,
-    TemplateInstanceMetadata, TextAlignment,
-    TextClip, TextClipBoxStyle, TimelineMarker, VideoClip, VoiceoverCandidateStatus,
+    AudioClip, AudioClipKind, CanvasBackgroundMode, ClipVisualVariation, ClipVisualVariations,
+    Composition, CompositionAspectRatio, CompositionAsset, CompositionAssetKind,
+    CompositionClipEffect, CompositionClipEffectKind, CompositionRenderEngine, CompositionTrack,
+    ImageClip, MAX_COMPOSITION_DURATION_US, MAX_COMPOSITION_TRACKS, MediaFitMode, QuizClip,
+    SUPPORTED_PROCEDURAL_MOTION_PATTERNS, TemplateInstanceMetadata, TextAlignment, TextClip,
+    TextClipBoxStyle, TimelineMarker, VideoClip, VoiceoverCandidateStatus,
     VoiceoverGenerationMetadata, VoiceoverProvider, composition_canvas_size,
     composition_frame_rate, import_composition_asset, is_supported_procedural_motion_pattern,
     parse_color, scale_video_time_us, validate_video_playback_rate,
 };
 pub(crate) use composition::{CompositionAssetMediaMetadata, inspect_composition_asset_media};
+#[allow(unused_imports)]
+pub use composition_store::{
+    COMPOSITION_PAGE_SIZE, CompositionCursor, CompositionPage, MAX_COMPOSITION_PAGE_SIZE,
+};
 #[cfg(test)]
 pub use creative_system::MotionAnchor;
 pub use creative_system::{
@@ -101,8 +104,8 @@ pub use media::{
     FrameIndex, FramePoint, MediaInfo, hash_file, hash_file_cancellable, inspect_media,
     inspect_media_cancellable, present_media,
 };
-pub use player::{Player, PlayerEvent, PlayerMedia};
 pub(crate) use native_playback::{AudioMeterReadout, AudioMeterSnapshot};
+pub use player::{Player, PlayerEvent, PlayerMedia};
 pub(crate) use scene_detection::detect_scene_change_times_in_range;
 pub(crate) use script_visuals::script_sha256;
 pub use script_visuals::{
@@ -113,9 +116,13 @@ pub use script_visuals::{
     sync_script_visual_document_with_composition, tokenize_script,
 };
 pub use script_visuals_store::ScriptVisualTransferReceipt;
+#[allow(unused_imports)]
 pub use script_visuals_store::{
-    ScriptVisualTransferOperation, ScriptVisualTransferOperationStatus,
-    ScriptVisualTransferProvenance,
+    MAX_TRANSFER_HISTORY_PAGE_SIZE, ScriptVisualTransferOperation,
+    ScriptVisualTransferOperationCursor, ScriptVisualTransferOperationPage,
+    ScriptVisualTransferOperationStatus, ScriptVisualTransferProvenance,
+    ScriptVisualTransferReceiptCursor, ScriptVisualTransferReceiptPage,
+    TRANSFER_HISTORY_PAGE_SIZE,
 };
 pub use script_visuals_transfer::{
     ScriptVisualTransferReconciliation, ScriptVisualTransferRequest,

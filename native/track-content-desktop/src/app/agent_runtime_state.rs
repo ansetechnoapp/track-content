@@ -32,7 +32,6 @@ pub(super) fn screen_key(screen: Screen) -> &'static str {
     match screen {
         Screen::Home => "home",
         Screen::Settings => "settings",
-        Screen::Tools => "tools",
         Screen::Browser => "browser",
         Screen::EditingStudio => "editing-studio",
         Screen::HyperframesStudio => "hyperframes-studio",
@@ -40,31 +39,8 @@ pub(super) fn screen_key(screen: Screen) -> &'static str {
         Screen::Production => "production",
         Screen::History => "history",
         Screen::Projects => "projects",
-        Screen::Module => "module",
-        Screen::Reference => "reference",
         Screen::Import => "import",
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum StudioRenderMode {
-    ToolsIframe,
-    CefOsr,
-}
-
-fn studio_render_mode(value: Option<&str>) -> StudioRenderMode {
-    match value.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
-        Some("tools_iframe" | "legacy") => StudioRenderMode::ToolsIframe,
-        _ => StudioRenderMode::CefOsr,
-    }
-}
-
-fn studio_render_mode_from_environment() -> StudioRenderMode {
-    studio_render_mode(
-        std::env::var("TRACK_CONTENT_CEF_RENDER_MODE")
-            .ok()
-            .as_deref(),
-    )
 }
 
 fn canvas_renderer_needed(
@@ -74,15 +50,6 @@ fn canvas_renderer_needed(
     render_running: bool,
 ) -> bool {
     cef_osr_mode && (pending_preview || pending_full_render || render_running)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LegacyRenderGate {
-    NotNeeded,
-    Ready,
-    WaitForTransition,
-    WaitForFrame,
-    Abort,
 }
 
 fn agent_message_event(request: &Request) -> Option<(String, Value)> {
@@ -107,33 +74,6 @@ fn agent_message_event(request: &Request) -> Option<(String, Value)> {
     ))
 }
 
-fn legacy_render_gate(
-    cef_osr_mode: bool,
-    render_requested: bool,
-    wait_for_tools_frame: bool,
-    tools_active: bool,
-    tools_transition_pending: bool,
-) -> LegacyRenderGate {
-    if cef_osr_mode || !render_requested {
-        return LegacyRenderGate::NotNeeded;
-    }
-    if wait_for_tools_frame {
-        return if tools_active {
-            LegacyRenderGate::WaitForFrame
-        } else if tools_transition_pending {
-            LegacyRenderGate::WaitForTransition
-        } else {
-            LegacyRenderGate::Abort
-        };
-    }
-    if tools_active {
-        LegacyRenderGate::Ready
-    } else if tools_transition_pending {
-        LegacyRenderGate::WaitForTransition
-    } else {
-        LegacyRenderGate::Abort
-    }
-}
 
 fn take_expired_pending_studio_preview(
     pending: &mut Option<PendingStudioPreview>,
@@ -235,65 +175,22 @@ fn authorize_canvas_renderer_lease(
     }
 }
 
-fn should_prepare_legacy_tools(
-    cef_osr_mode: bool,
-    pending_full_render: bool,
-    editing_studio_active: bool,
-    tools_transition_pending: bool,
-    tools_active: bool,
-) -> bool {
-    !cef_osr_mode
-        && pending_full_render
-        && editing_studio_active
-        && !tools_transition_pending
-        && !tools_active
-}
-
-fn legacy_render_should_return_to_studio(
-    cef_osr_mode: bool,
-    return_pending: bool,
-    project_matches: bool,
-    composition_matches: bool,
-    tools_active: bool,
-    render_running: bool,
-    run_matches: bool,
-) -> bool {
-    !cef_osr_mode
-        && return_pending
-        && project_matches
-        && composition_matches
-        && tools_active
-        && !render_running
-        && run_matches
-}
 
 fn browser_surface_key(surface: BrowserSurface) -> &'static str {
     match surface {
         BrowserSurface::Navigator => "navigator",
-        BrowserSurface::Tools => "tools",
         BrowserSurface::HyperframesStudio => "hyperframes-studio",
     }
 }
 fn destination(key: &str) -> Result<WorkspaceTab, String> {
-    if let Some(id) = key.strip_prefix("module:") {
-        if crate::tool_catalog::find_module(id).is_none() {
-            return Err("Module natif inconnu.".into());
-        }
-        return Ok(WorkspaceTab::module(id));
-    }
-    if let Some(id) = key.strip_prefix("reference:") {
-        if !crate::tool_catalog::search_reference_pages("")
-            .iter()
-            .any(|page| page.id == id)
-        {
-            return Err("Référence native inconnue.".into());
-        }
-        return Ok(WorkspaceTab::reference(id));
+    if key == "tools" {
+        return Err(
+            "Outils web n’est plus une surface du Desktop; lancez la pile web avec `pnpm dev`, puis ouvrez `/tools` dans un navigateur.".into(),
+        );
     }
     let screen = match key {
         "home" => Screen::Home,
         "settings" => Screen::Settings,
-        "tools" => Screen::Tools,
         "browser" => Screen::Browser,
         "editing-studio" => Screen::EditingStudio,
         "hyperframes-studio" => Screen::HyperframesStudio,
@@ -322,7 +219,7 @@ fn panel(key: &str) -> Result<RightPanelTab, String> {
 }
 
 fn panel_is_visible(screen: Screen, preference_visible: bool) -> bool {
-    preference_visible && !matches!(screen, Screen::Tools | Screen::Browser)
+    preference_visible && screen != Screen::Browser
 }
 
 fn timeline_share_selection_state(app: &TrackContentApp) -> Value {
@@ -340,11 +237,7 @@ fn timeline_share_selection_state(app: &TrackContentApp) -> Value {
 
 impl TrackContentApp {
     pub(super) fn agent_destination(&self) -> String {
-        match self.shell.screen {
-            Screen::Module => format!("module:{}", self.shell.selected_tool_id),
-            Screen::Reference => format!("reference:{}", self.shell.selected_reference_id),
-            _ => screen_key(self.shell.screen).to_owned(),
-        }
+        screen_key(self.shell.screen).to_owned()
     }
     pub(super) fn agent_window_state(&self) -> Value {
         let render_status = self
@@ -367,13 +260,11 @@ impl TrackContentApp {
         );
         #[cfg(windows)]
         let browser_workspaces = json!({
-            "tools_target_id": self.workspaces.webview_host.cdp_target_id(crate::webview_host::Surface::Tools),
             "canvas_renderer_target_id": self.workspaces.webview_host.cdp_target_id(crate::webview_host::Surface::CanvasRenderer),
             "canvas_renderer_error": self.workspaces.canvas_renderer_prepare_error.as_deref().or_else(|| self.workspaces.webview_host.cef_failure(crate::webview_host::Surface::CanvasRenderer)),
             "canvas_renderer_prepared": self.workspaces.canvas_renderer_prepared,
             "canvas_renderer_busy": self.workspaces.canvas_renderer_lease.is_some(),
             "hyperframes_target_id": self.workspaces.webview_host.cdp_target_id(crate::webview_host::Surface::HyperframesStudio),
-            "tools": self.workspaces.tools_web_workspace.readiness(),
             "hyperframes_studio": self.workspaces.hyperframes_studio.readiness()
         });
         #[cfg(not(windows))]
@@ -386,20 +277,17 @@ impl TrackContentApp {
             "browser_workspaces":browser_workspaces,
             "live_contract_revision":1,
             "destination":self.agent_destination(),
-            "screen":screen_key(self.shell.screen),"browser_surface":if self.shell.screen==Screen::Browser {Some(browser_surface_key(self.shell.browser_surface))}else{None},"primary_section_popup_open":self.shell.primary_section_popup_open,"module_id":if self.shell.screen==Screen::Module {Some(&self.shell.selected_tool_id)}else{None},
-            "reference_id":if self.shell.screen==Screen::Reference {Some(&self.shell.selected_reference_id)}else{None},
+            "screen":screen_key(self.shell.screen),"browser_surface":if self.shell.screen==Screen::Browser {Some(browser_surface_key(self.shell.browser_surface))}else{None},"primary_section_popup_open":self.shell.primary_section_popup_open,"module_id":null,"reference_id":null,
             "project_id":if self.shell.project_id.is_empty(){None}else{Some(&self.shell.project_id)},
             "draft_id":if self.shell.draft_id.is_empty(){None}else{Some(&self.shell.draft_id)},"project_title":self.shell.project_title,
             "panel":{"visible":panel_visible,"tab":format!("{:?}",self.workspaces.panel.active_tab).to_lowercase(),"dock":format!("{:?}",self.shell.layout_preferences.panel_dock).to_lowercase()},
-            "tabs":self.shell.open_tabs.iter().map(|tab|json!({"screen":screen_key(tab.screen),"browser_surface":if tab.screen==Screen::Browser {Some(browser_surface_key(tab.browser_surface))}else{None},"module_id":tab.selected_tool_id,"reference_id":tab.selected_reference_id})).collect::<Vec<_>>(),
-            "pending_destination":self.workspaces.pending_screen_after_tools.map(screen_key),
-            "pending_browser_surface":self.workspaces.pending_browser_surface_after_tools.map(browser_surface_key),
+            "tabs":self.shell.open_tabs.iter().map(|tab|json!({"screen":screen_key(tab.screen),"browser_surface":if tab.screen==Screen::Browser {Some(browser_surface_key(tab.browser_surface))}else{None},"module_id":null,"reference_id":null})).collect::<Vec<_>>(),
             "worker_active":self.shell.worker_active,"media_import_busy":self.workspaces.sites_workspace.media_import_busy(),
             "error":self.shell.error,"notice":self.shell.notice,"business_catalog":"agent capabilities","browser_discovery":"browser cdp",
             "browser_profiles":self.workspaces.sites_workspace.agent_browser_session_catalog(),
             "viewport":{"width_points":self.workspaces.panel.agents.viewport[0],"height_points":self.workspaces.panel.agents.viewport[1],"pixels_per_point":self.workspaces.panel.agents.viewport[2]},
             "script_visuals":{"document_id":self.workspaces.editing_studio_ui.script_visuals.document.as_ref().map(|document| &document.document_id),"revision":self.workspaces.editing_studio_ui.script_visuals.document.as_ref().map(|document| document.revision),"dirty":self.workspaces.editing_studio_ui.script_visuals.dirty,"loading":self.workspaces.editing_studio_ui.script_visuals.loading,"placement_count":self.workspaces.editing_studio_ui.script_visuals.document.as_ref().map_or(0,|document|document.placements.len()),"transfer_receipt_count":self.workspaces.editing_studio_ui.script_visuals.transfer_receipts.len()},
-            "timeline":{"composition_id":self.workspaces.editing_studio.composition.active.as_ref().map(|c| &c.composition_id),"revision":self.workspaces.editing_studio.composition.active.as_ref().map(|c| c.revision),"selected_clip_id":self.workspaces.editing_studio.composition.selected_clip_id,"playhead_us":self.workspaces.editing_studio.composition.playhead_us,"zoom":self.workspaces.editing_studio.timeline_zoom,"start_seconds":self.workspaces.editing_studio.timeline_start_seconds,"dirty":self.workspaces.editing_studio.composition.dirty,"saving":self.workspaces.editing_studio.composition.saving},"studio":{"project_id":self.workspaces.editing_studio.project_id,"view":if self.workspaces.editing_studio_ui.design_board_open {"design"} else {match self.workspaces.editing_studio_ui.view {EditingStudioView::MontageVideo=>"montage_video",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench",EditingStudioView::AudioWorkshop=>"audio_workbench",EditingStudioView::ScriptVisuals=>"script_visuals"}},"main_view":match self.workspaces.editing_studio_ui.view {EditingStudioView::MontageVideo=>"montage_video",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench",EditingStudioView::AudioWorkshop=>"audio_workbench",EditingStudioView::ScriptVisuals=>"script_visuals"},"design_board_open":self.workspaces.editing_studio_ui.design_board_open,"design_board_columns":self.workspaces.editing_studio_ui.design_board_columns.count(),"render_id":self.workspaces.editing_studio.render_id,"version_id":self.workspaces.editing_studio.version_id,"design_revision_id":self.workspaces.editing_studio.design.selected_revision_id,"board_revision":self.workspaces.editing_studio.design.board.as_ref().map(|board|board.revision),"approval_current":self.workspaces.editing_studio.design.board.as_ref().is_some_and(|board|board.approval_current),"gemini_voiceover":gemini_voiceover_runtime,"audio_tts_modal_open":self.workspaces.editing_studio_ui.audio_voice_generator.open && self.workspaces.editing_studio_ui.audio_voice_generator.provider == super::editing_studio_audio_ui::AudioVoiceGeneratorProvider::EdgeTts,"audio_voice_generator_open":self.workspaces.editing_studio_ui.audio_voice_generator.open,"audio_voice_generator_provider":match self.workspaces.editing_studio_ui.audio_voice_generator.provider { super::editing_studio_audio_ui::AudioVoiceGeneratorProvider::EdgeTts => "edge_tts", super::editing_studio_audio_ui::AudioVoiceGeneratorProvider::Gemini => "gemini" },"audio_tts_status":match self.workspaces.editing_studio_ui.audio_tts_status {super::app_state::AudioTtsStatus::Idle => "idle",super::app_state::AudioTtsStatus::Preflight => "preflight",super::app_state::AudioTtsStatus::Generating => "generating",super::app_state::AudioTtsStatus::Ready => "ready",super::app_state::AudioTtsStatus::Error => "error"},"audio_tts_purpose":&self.workspaces.editing_studio_ui.audio_tts_purpose,"audio_tts_voice":&self.workspaces.editing_studio_ui.audio_tts_voice,"audio_tts_language":&self.workspaces.editing_studio_ui.audio_tts_language,"audio_tts_profile":&self.workspaces.editing_studio_ui.audio_tts_profile,"audio_tts_request_path":self.workspaces.editing_studio_ui.audio_tts_request_path.as_deref(),"audio_tts_request_id":self.workspaces.editing_studio_ui.audio_tts_request_id.as_deref(),"audio_tts_result_path":self.workspaces.editing_studio_ui.audio_tts_result_path.as_deref(),"audio_tts_result_request_id":self.workspaces.editing_studio_ui.audio_tts_result_request_id.as_deref(),"audio_tts_result_purpose":&self.workspaces.editing_studio_ui.audio_tts_result_purpose,"audio_tts_preview_completed":self.workspaces.editing_studio_ui.audio_tts_preview_completed,"audio_tts_result_approved":self.workspaces.editing_studio_ui.audio_tts_result_approved,"audio_tts_inserted_clip_id":self.workspaces.editing_studio_ui.audio_tts_inserted_clip_id.as_deref(),"audio_tts_notice":self.workspaces.editing_studio_ui.audio_tts_notice.as_deref(),"audio_tts_error":self.workspaces.editing_studio_ui.audio_tts_error.as_deref(),"render_status":render_status},
+            "timeline":{"composition_id":self.workspaces.editing_studio.composition.active.as_ref().map(|c| &c.composition_id),"revision":self.workspaces.editing_studio.composition.active.as_ref().map(|c| c.revision),"selected_clip_id":self.workspaces.editing_studio.composition.selected_clip_id,"playhead_us":self.workspaces.editing_studio.composition.playhead_us,"zoom":self.workspaces.editing_studio.timeline_zoom,"start_seconds":self.workspaces.editing_studio.timeline_start_seconds,"dirty":self.workspaces.editing_studio.composition.dirty,"saving":self.workspaces.editing_studio.composition.saving},"studio":{"project_id":self.workspaces.editing_studio.project_id,"view":if self.workspaces.editing_studio_ui.design_board_open {"design"} else {match self.workspaces.editing_studio_ui.view {EditingStudioView::MontageVideo=>"montage_video",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench",EditingStudioView::AudioWorkshop=>"audio_workbench",EditingStudioView::ScriptVisuals=>"script_visuals",EditingStudioView::Rhythm=>"rhythm"}},"main_view":match self.workspaces.editing_studio_ui.view {EditingStudioView::MontageVideo=>"montage_video",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench",EditingStudioView::AudioWorkshop=>"audio_workbench",EditingStudioView::ScriptVisuals=>"script_visuals",EditingStudioView::Rhythm=>"rhythm"},"design_board_open":self.workspaces.editing_studio_ui.design_board_open,"design_board_columns":self.workspaces.editing_studio_ui.design_board_columns.count(),"render_id":self.workspaces.editing_studio.render_id,"version_id":self.workspaces.editing_studio.version_id,"design_revision_id":self.workspaces.editing_studio.design.selected_revision_id,"board_revision":self.workspaces.editing_studio.design.board.as_ref().map(|board|board.revision),"approval_current":self.workspaces.editing_studio.design.board.as_ref().is_some_and(|board|board.approval_current),"gemini_voiceover":gemini_voiceover_runtime,"audio_tts_modal_open":self.workspaces.editing_studio_ui.audio_voice_generator.open && self.workspaces.editing_studio_ui.audio_voice_generator.provider == super::editing_studio_audio_ui::AudioVoiceGeneratorProvider::EdgeTts,"audio_voice_generator_open":self.workspaces.editing_studio_ui.audio_voice_generator.open,"audio_voice_generator_provider":match self.workspaces.editing_studio_ui.audio_voice_generator.provider { super::editing_studio_audio_ui::AudioVoiceGeneratorProvider::EdgeTts => "edge_tts", super::editing_studio_audio_ui::AudioVoiceGeneratorProvider::Gemini => "gemini" },"audio_tts_status":match self.workspaces.editing_studio_ui.audio_tts_status {super::app_state::AudioTtsStatus::Idle => "idle",super::app_state::AudioTtsStatus::Preflight => "preflight",super::app_state::AudioTtsStatus::Generating => "generating",super::app_state::AudioTtsStatus::Ready => "ready",super::app_state::AudioTtsStatus::Error => "error"},"audio_tts_purpose":&self.workspaces.editing_studio_ui.audio_tts_purpose,"audio_tts_voice":&self.workspaces.editing_studio_ui.audio_tts_voice,"audio_tts_language":&self.workspaces.editing_studio_ui.audio_tts_language,"audio_tts_profile":&self.workspaces.editing_studio_ui.audio_tts_profile,"audio_tts_request_path":self.workspaces.editing_studio_ui.audio_tts_request_path.as_deref(),"audio_tts_request_id":self.workspaces.editing_studio_ui.audio_tts_request_id.as_deref(),"audio_tts_result_path":self.workspaces.editing_studio_ui.audio_tts_result_path.as_deref(),"audio_tts_result_request_id":self.workspaces.editing_studio_ui.audio_tts_result_request_id.as_deref(),"audio_tts_result_purpose":&self.workspaces.editing_studio_ui.audio_tts_result_purpose,"audio_tts_preview_completed":self.workspaces.editing_studio_ui.audio_tts_preview_completed,"audio_tts_result_approved":self.workspaces.editing_studio_ui.audio_tts_result_approved,"audio_tts_inserted_clip_id":self.workspaces.editing_studio_ui.audio_tts_inserted_clip_id.as_deref(),"audio_tts_notice":self.workspaces.editing_studio_ui.audio_tts_notice.as_deref(),"audio_tts_error":self.workspaces.editing_studio_ui.audio_tts_error.as_deref(),"render_status":render_status},
             "timeline_share_selection":timeline_share_selection_state(self)
         })
     }
@@ -653,7 +541,7 @@ impl TrackContentApp {
                     match close_result {
                         Ok(()) => {
                             agents.actor_shutdown_state = RuntimeActorShutdownState::Complete;
-                            self.request_application_close(ctx, false);
+                            self.request_application_close(ctx);
                         }
                         Err(error) => {
                             agents.actor_shutdown_state =
@@ -780,7 +668,7 @@ impl TrackContentApp {
             ctx.request_repaint();
         } else if close_anyway {
             agents.actor_shutdown_state.close_anyway();
-            self.request_application_close(ctx, false);
+            self.request_application_close(ctx);
         }
     }
 
@@ -812,20 +700,13 @@ impl TrackContentApp {
                 return Ok(None);
             }
             Command::Navigate { destination: key } => {
-                if self.workspaces.pending_screen_after_tools.is_some() {
-                    return Err("Une transition de fenêtre est déjà en cours.".into());
-                }
                 let target = destination(key)?;
                 self.open_or_focus_tab(target);
                 // A navigation may arrive from the CLI while eframe is idle.
                 // Repaint so the embedded CEF viewport receives the new
                 // workspace visibility in this transition, even during startup.
                 ctx.request_repaint();
-                if self.workspaces.pending_screen_after_tools.is_some() {
-                    "deferred"
-                } else {
-                    "applied"
-                }
+                "applied"
             }
             Command::SelectProject { project_id } => {
                 let Some(project) = self
@@ -1062,11 +943,7 @@ impl TrackContentApp {
                 self.workspaces.editing_studio.refresh(true);
                 self.workspaces.editing_studio.refresh_design(true);
                 self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
-                if self.workspaces.pending_screen_after_tools.is_some() {
-                    "deferred"
-                } else {
-                    "applied"
-                }
+                "applied"
             }
             Command::CanvasRendererAcquire {
                 project_id,
@@ -1434,10 +1311,6 @@ impl TrackContentApp {
                     deadline: Instant::now()
                         + Duration::from_millis(remaining_timeout_ms.max(0) as u64),
                 });
-                if studio_render_mode_from_environment() == StudioRenderMode::ToolsIframe {
-                    self.workspaces.wait_for_tools_render_frame = true;
-                    self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Tools));
-                }
                 ctx.request_repaint();
                 return Ok(None);
             }
@@ -1535,10 +1408,6 @@ impl TrackContentApp {
                     deadline: Instant::now()
                         + Duration::from_millis(remaining_timeout_ms.max(0) as u64),
                 });
-                if studio_render_mode_from_environment() == StudioRenderMode::ToolsIframe {
-                    self.workspaces.wait_for_tools_render_frame = true;
-                    self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Tools));
-                }
                 ctx.request_repaint();
                 return Ok(None);
             }
@@ -1945,8 +1814,7 @@ impl TrackContentApp {
     }
 
     pub(super) fn advance_studio_render(&mut self, ctx: &egui::Context) {
-        let mode = studio_render_mode_from_environment();
-        let cef_osr_mode = mode == StudioRenderMode::CefOsr;
+        let cef_osr_mode = true;
         if take_expired_canvas_renderer_lease(
             &mut self.workspaces.canvas_renderer_lease,
             Instant::now(),
@@ -1965,26 +1833,6 @@ impl TrackContentApp {
         ) {
             self.fail_expired_deferred_studio_preview(request, ctx);
         }
-        let active_composition_id = self
-            .workspaces
-            .editing_studio
-            .composition
-            .active
-            .as_ref()
-            .map(|composition| composition.composition_id.clone());
-        if self
-            .workspaces
-            .pending_studio_return_after_render
-            .as_ref()
-            .is_some_and(|(project_id, composition_id, _)| {
-                self.shell.project_id != *project_id
-                    || active_composition_id.as_deref() != Some(composition_id.as_str())
-                    || (!self.tools_surface_active()
-                        && self.workspaces.pending_screen_after_tools.is_none())
-            })
-        {
-            self.workspaces.pending_studio_return_after_render = None;
-        }
 
         let queued_full_render = self
             .workspaces
@@ -1992,34 +1840,8 @@ impl TrackContentApp {
             .composition_render
             .has_pending_full_render();
         let has_pending_preview = self.workspaces.pending_studio_preview.is_some();
+        #[cfg(not(windows))]
         let render_requested = queued_full_render || has_pending_preview;
-
-        match legacy_render_gate(
-            cef_osr_mode,
-            render_requested,
-            self.workspaces.wait_for_tools_render_frame,
-            self.tools_surface_active(),
-            self.workspaces.pending_screen_after_tools.is_some(),
-        ) {
-            LegacyRenderGate::NotNeeded | LegacyRenderGate::Ready => {}
-            LegacyRenderGate::WaitForTransition => {
-                ctx.request_repaint_after(Duration::from_millis(100));
-                return;
-            }
-            LegacyRenderGate::WaitForFrame => {
-                self.workspaces.wait_for_tools_render_frame = false;
-                ctx.request_repaint_after(Duration::from_millis(50));
-                return;
-            }
-            LegacyRenderGate::Abort => {
-                self.workspaces.wait_for_tools_render_frame = false;
-                self.cancel_deferred_studio_render(
-                    "La surface Outils web n’a pas pu être activée; le rendu est annulé.".into(),
-                    ctx,
-                );
-                return;
-            }
-        }
 
         let renderer_surface = crate::webview_host::Surface::CanvasRenderer;
         if self.workspaces.canvas_renderer_lease.is_some() {
@@ -2072,66 +1894,16 @@ impl TrackContentApp {
                 self.start_deferred_studio_preview(ctx);
             }
         } else if queued_full_render {
-            match self
+            if let Err(_) = self
                 .workspaces
                 .editing_studio
                 .start_queued_composition_render()
             {
-                Ok(true) if mode == StudioRenderMode::ToolsIframe => {
-                    let run_id = self
-                        .workspaces
-                        .editing_studio
-                        .composition_render
-                        .status
-                        .as_ref()
-                        .map(|status| status.run_id.clone())
-                        .unwrap_or_default();
-                    if let Some(composition_id) = self
-                        .workspaces
-                        .editing_studio
-                        .composition
-                        .active
-                        .as_ref()
-                        .map(|composition| composition.composition_id.clone())
-                    {
-                        self.workspaces.pending_studio_return_after_render =
-                            Some((self.shell.project_id.clone(), composition_id, run_id));
-                    }
-                }
-                Ok(true) => {}
-                Ok(false) => {}
-                Err(_) => {
-                    self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
-                }
+                self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
             }
         }
 
         self.workspaces.editing_studio.poll_composition_render(ctx);
-
-        let pending_return = self.workspaces.pending_studio_return_after_render.clone();
-        let completed_return =
-            pending_return
-                .as_ref()
-                .is_some_and(|(project_id, composition_id, run_id)| {
-                    legacy_render_should_return_to_studio(
-                        cef_osr_mode,
-                        true,
-                        self.shell.project_id == *project_id,
-                        active_composition_id.as_deref() == Some(composition_id.as_str()),
-                        self.tools_surface_active(),
-                        self.workspaces.editing_studio.composition_render.running(),
-                        self.workspaces
-                            .editing_studio
-                            .composition_render
-                            .status
-                            .as_ref()
-                            .is_some_and(|status| status.run_id == *run_id),
-                    )
-                });
-        if completed_return {
-            self.workspaces.pending_studio_return_after_render = None;
-            self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
-        }
 
         // Restaure la composition d'origine quand la prévisualisation d'une
         // variante se termine, échoue ou est annulée.
@@ -2156,7 +1928,6 @@ impl TrackContentApp {
         ctx: &egui::Context,
         frame: &eframe::Frame,
     ) {
-        let mode = studio_render_mode_from_environment();
         let pending_preview = self.workspaces.pending_studio_preview.is_some();
         let pending_full_render = self
             .workspaces
@@ -2179,8 +1950,7 @@ impl TrackContentApp {
         {
             self.workspaces.canvas_renderer_quarantined_run_id = None;
         }
-        let studio_renderer_needed = mode == StudioRenderMode::CefOsr
-            && (pending_preview || pending_full_render || render_running);
+        let studio_renderer_needed = pending_preview || pending_full_render || render_running;
         let active_run_is_quarantined = active_studio_run_id.as_deref().is_some_and(|run_id| {
             self.workspaces
                 .canvas_renderer_quarantined_run_id
@@ -2294,17 +2064,6 @@ impl TrackContentApp {
             return;
         }
 
-        if should_prepare_legacy_tools(
-            mode == StudioRenderMode::CefOsr,
-            pending_full_render,
-            self.shell.screen == Screen::EditingStudio,
-            self.workspaces.pending_screen_after_tools.is_some(),
-            self.tools_surface_active(),
-        ) {
-            self.workspaces.wait_for_tools_render_frame = true;
-            self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Tools));
-            ctx.request_repaint();
-        }
         let _ = frame;
     }
 
@@ -2364,10 +2123,6 @@ impl TrackContentApp {
         );
         match result {
             Ok((run_id, report_path)) => {
-                if studio_render_mode_from_environment() == StudioRenderMode::ToolsIframe {
-                    self.workspaces.pending_studio_return_after_render =
-                        Some((project_id.clone(), composition_id.clone(), run_id.clone()));
-                }
                 let completion = Ok(json!({
                     "disposition":"preview_started",
                     "run_id":run_id,
@@ -2516,10 +2271,6 @@ impl TrackContentApp {
         );
         match result {
             Ok((run_id, report_path)) => {
-                if studio_render_mode_from_environment() == StudioRenderMode::ToolsIframe {
-                    self.workspaces.pending_studio_return_after_render =
-                        Some((project_id.clone(), composition_id.clone(), run_id.clone()));
-                }
                 self.workspaces.proposal_preview_restore = Some(ProposalPreviewRestore {
                     run_id: run_id.clone(),
                     original,
@@ -2630,13 +2381,7 @@ impl TrackContentApp {
                 .composition_render
                 .set_start_error(error, &render_project_id);
         }
-        self.workspaces.wait_for_tools_render_frame = false;
         self.workspaces.pending_studio_return_after_render = None;
-        if studio_render_mode_from_environment() == StudioRenderMode::ToolsIframe
-            && self.tools_surface_active()
-        {
-            self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
-        }
         ctx.request_repaint();
     }
 
@@ -2655,12 +2400,7 @@ impl TrackContentApp {
                 .composition_render
                 .has_pending_full_render();
         if !another_render_pending {
-            self.workspaces.wait_for_tools_render_frame = false;
-            if studio_render_mode_from_environment() == StudioRenderMode::ToolsIframe
-                && self.tools_surface_active()
-            {
-                self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
-            }
+            self.workspaces.pending_studio_return_after_render = None;
         }
         ctx.request_repaint();
     }
@@ -2748,12 +2488,10 @@ fn gemini_voiceover_runtime_state(
 mod tests {
     use super::PendingStudioPreview;
     use super::{
-        LegacyRenderGate, Screen, StudioRenderMode, acquire_canvas_renderer_lease,
-        authorize_canvas_renderer_lease, canvas_renderer_needed, is_current_agent_actor_generation,
-        gemini_voiceover_runtime_state, legacy_render_gate, legacy_render_should_return_to_studio,
+        Screen, acquire_canvas_renderer_lease, authorize_canvas_renderer_lease,
+        canvas_renderer_needed, gemini_voiceover_runtime_state, is_current_agent_actor_generation,
         next_agent_actor_generation, panel_is_visible, release_canvas_renderer_lease,
-        should_prepare_legacy_tools, studio_render_mode, take_expired_canvas_renderer_lease,
-        take_expired_pending_studio_preview,
+        take_expired_canvas_renderer_lease, take_expired_pending_studio_preview,
     };
     use crate::agent_runtime::contract::{Command, Request};
     use crate::app::editing_studio_ui::gemini_voiceover_bridge::{
@@ -2804,7 +2542,6 @@ mod tests {
 
     #[test]
     fn panel_visibility_matches_screens_that_render_the_shared_panel() {
-        assert!(!panel_is_visible(Screen::Tools, true));
         assert!(!panel_is_visible(Screen::Browser, true));
         assert!(panel_is_visible(Screen::Home, true));
         assert!(!panel_is_visible(Screen::Home, false));
@@ -2911,61 +2648,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn native_osr_is_default_and_tools_iframe_is_an_explicit_compatibility_override() {
-        assert_eq!(studio_render_mode(None), StudioRenderMode::CefOsr);
-        assert_eq!(
-            studio_render_mode(Some("tools_iframe")),
-            StudioRenderMode::ToolsIframe
-        );
-        assert_eq!(
-            studio_render_mode(Some("legacy")),
-            StudioRenderMode::ToolsIframe
-        );
-        assert_eq!(
-            studio_render_mode(Some("CEF_OSR")),
-            StudioRenderMode::CefOsr
-        );
-        assert_eq!(
-            studio_render_mode(Some("unknown")),
-            StudioRenderMode::CefOsr
-        );
-
-        assert!(should_prepare_legacy_tools(false, true, true, false, false));
-        assert!(!should_prepare_legacy_tools(false, true, true, false, true));
-        assert!(!should_prepare_legacy_tools(true, true, true, false, false));
-
-        assert_eq!(
-            legacy_render_gate(false, true, true, false, true),
-            LegacyRenderGate::WaitForTransition,
-        );
-        assert_eq!(
-            legacy_render_gate(false, true, true, true, false),
-            LegacyRenderGate::WaitForFrame,
-        );
-        assert_eq!(
-            legacy_render_gate(false, true, false, true, false),
-            LegacyRenderGate::Ready,
-        );
-        assert_eq!(
-            legacy_render_gate(false, true, false, false, false),
-            LegacyRenderGate::Abort,
-        );
-        assert_eq!(
-            legacy_render_gate(true, true, true, false, true),
-            LegacyRenderGate::NotNeeded,
-        );
-
-        assert!(legacy_render_should_return_to_studio(
-            false, true, true, true, true, false, true,
-        ));
-        assert!(!legacy_render_should_return_to_studio(
-            true, true, true, true, true, false, true,
-        ));
-        assert!(!legacy_render_should_return_to_studio(
-            false, true, true, true, true, true, true,
-        ));
-    }
 
     #[test]
     fn expired_pending_preview_is_removed_before_a_delayed_renderer_wake() {

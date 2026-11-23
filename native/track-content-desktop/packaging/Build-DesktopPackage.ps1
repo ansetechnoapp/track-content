@@ -433,6 +433,7 @@ try {
         'tools/studio-composition-render.mjs',
         'tools/studio-hyperframes-composition-render.mjs',
         'tools/studio-hyperframes-scene.mjs',
+        'tools/studio-hyperframes-image-sequencer.mjs',
         'tools/studio-hyperframes-audio.mjs',
         'tools/studio-composition-render-browser.mjs',
         'tools/studio-composition-render-client.js',

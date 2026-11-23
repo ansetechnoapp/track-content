@@ -16,6 +16,7 @@ use super::editing_studio_theme::*;
 
 const TEXT_AUDIO_TIMELINE_MIN_HEIGHT: f32 = 248.0;
 const TIMELINE_HEADER_WIDTH: f32 = 130.0;
+const TEXT_AUDIO_TIMELINE_COMPACT_TOOLBAR_WIDTH: f32 = 1_120.0;
 const TIMELINE_SNAP_THRESHOLD_PX: f32 = 10.0;
 #[cfg(feature = "gui-diagnostics")]
 pub(super) use super::panel_resize::TEXT_AUDIO_SCRIPT_MAX_WIDTH;
@@ -113,6 +114,28 @@ mod text_audio_timeline_scale_tests {
         assert_eq!(text_audio_timeline_tick_step(0.2), 300);
         assert_eq!(text_audio_timeline_tick_step(20.0), 5);
         assert_eq!(text_audio_timeline_tick_step(0.00001), 10_000_000);
+    }
+
+    #[test]
+    fn capcut_caption_shortcut_opens_video_montage_panel() {
+        use super::super::app_state::{
+            EditingStudioCompositionPanel, EditingStudioTimelineSidebar, EditingStudioView,
+        };
+
+        let mut state = EditingStudioUiState::default();
+        super::open_capcut_caption_panel(&mut state);
+
+        assert_eq!(state.view, EditingStudioView::MontageVideo);
+        assert_eq!(state.composition_panel, EditingStudioCompositionPanel::Text);
+        assert_eq!(
+            state.timeline_composition_panel,
+            EditingStudioCompositionPanel::Text
+        );
+        assert!(state.timeline_workspace_panel_open);
+        assert_eq!(
+            state.timeline_last_open_sidebar,
+            Some(EditingStudioTimelineSidebar::Workspace)
+        );
     }
 
     #[test]
@@ -799,6 +822,18 @@ mod text_audio_timeline_scale_tests {
     }
 }
 
+fn open_capcut_caption_panel(editor_ui: &mut EditingStudioUiState) {
+    use super::app_state::{
+        EditingStudioCompositionPanel, EditingStudioTimelineSidebar, EditingStudioView,
+    };
+
+    editor_ui.view = EditingStudioView::MontageVideo;
+    editor_ui.composition_panel = EditingStudioCompositionPanel::Text;
+    editor_ui.timeline_composition_panel = EditingStudioCompositionPanel::Text;
+    editor_ui.timeline_workspace_panel_open = true;
+    editor_ui.timeline_last_open_sidebar = Some(EditingStudioTimelineSidebar::Workspace);
+}
+
 pub(super) fn text_audio_workbench_ui(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -835,7 +870,12 @@ pub(super) fn text_audio_workbench_ui(
         } else if redo {
             workspace.composition.redo();
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::S)) {
+        if ctx.input(|i| {
+            i.key_pressed(egui::Key::S)
+                && !i.modifiers.command
+                && !i.modifiers.ctrl
+                && !i.modifiers.alt
+        }) {
             split_selected_passage(workspace, editor_ui);
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)) {
@@ -896,146 +936,146 @@ pub(super) fn text_audio_workbench_ui(
         _ => {}
     }
     let compact = ui.available_width() < 920.0;
-    #[cfg(windows)]
-    let inline_navigation =
-        super::editing_studio_ui::studio_navigation_is_inline(ui, workspace, editor_ui);
     #[cfg(not(windows))]
-    let inline_navigation = false;
-    #[cfg(windows)]
-    let navigation_header_in_previous_row = !inline_navigation
-        && super::editing_studio_editor_ui::studio_view_uses_merged_toolbar(workspace, editor_ui);
-    #[cfg(not(windows))]
-    let navigation_header_in_previous_row = false;
-    #[cfg(windows)]
-    let separate_common_toolbar = ui.available_width() < 920.0;
-    // Sous Windows, la barre de titre porte le titre, l'état et l'export ; la sidebar porte les vues.
-    #[cfg(windows)]
-    let views_in_sidebar = editor_ui.studio_views_in_sidebar;
-    #[cfg(not(windows))]
-    let views_in_sidebar = false;
-    let titlebar_carries_header = cfg!(windows);
-    let band_bounds = ui.available_rect_before_wrap();
-    let band_shape = ui.painter().add(egui::Shape::Noop);
-    let band = ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        ui.horizontal_wrapped(|ui| {
-            #[cfg(windows)]
-            {
-                if !editor_ui.design_board_open
-                    && !navigation_header_in_previous_row
-                    && !titlebar_carries_header
+    {
+        #[cfg(windows)]
+        let inline_navigation =
+            super::editing_studio_ui::studio_navigation_is_inline(ui, workspace, editor_ui);
+        #[cfg(not(windows))]
+        let inline_navigation = false;
+        #[cfg(windows)]
+        let navigation_header_in_previous_row = !inline_navigation
+            && super::editing_studio_editor_ui::studio_view_uses_merged_toolbar(
+                workspace, editor_ui,
+            );
+        #[cfg(not(windows))]
+        let navigation_header_in_previous_row = false;
+        #[cfg(windows)]
+        let separate_common_toolbar = ui.available_width() < 920.0;
+        // Sous Windows, la barre de titre porte le titre, l'état et l'export ; la sidebar porte les vues.
+        #[cfg(windows)]
+        let views_in_sidebar = editor_ui.studio_views_in_sidebar;
+        #[cfg(not(windows))]
+        let views_in_sidebar = false;
+        let titlebar_carries_header = cfg!(windows);
+        let band_bounds = ui.available_rect_before_wrap();
+        let band_shape = ui.painter().add(egui::Shape::Noop);
+        let band = ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.horizontal_wrapped(|ui| {
+                #[cfg(windows)]
                 {
-                    if inline_navigation {
-                        super::editing_studio_ui::studio_project_heading_inline(ui, project_title);
-                    } else {
-                        super::editing_studio_ui::studio_project_heading(ui, project_title);
+                    if !editor_ui.design_board_open
+                        && !navigation_header_in_previous_row
+                        && !titlebar_carries_header
+                    {
+                        if inline_navigation {
+                            super::editing_studio_ui::studio_project_heading_inline(
+                                ui,
+                                project_title,
+                            );
+                        } else {
+                            super::editing_studio_ui::studio_project_heading(ui, project_title);
+                        }
+                        ui.separator();
                     }
-                    ui.separator();
                 }
-            }
-            #[cfg(windows)]
-            if inline_navigation && !views_in_sidebar {
-                super::editing_studio_editor_ui::render_studio_view_navigation_inline(
-                    ui, workspace, editor_ui,
-                );
-            }
-            if !inline_navigation && !navigation_header_in_previous_row {
-                ui.heading(egui::RichText::new("Texte & audio").color(TEXT));
-            }
-            let selector_in_this_row = inline_navigation || navigation_header_in_previous_row;
-            if selector_in_this_row
-                && (!titlebar_carries_header || workspace.composition.compositions.len() > 1)
-            {
-                super::editing_studio_composition_ui::composition_selector(
-                    ui,
-                    &mut workspace.composition,
-                );
-            } else if !titlebar_carries_header {
-                if let Some(composition) = &workspace.composition.active {
-                    ui.label(
-                        egui::RichText::new(&composition.name)
-                            .small()
-                            .color(TEXT_MUTED),
+                #[cfg(windows)]
+                if inline_navigation && !views_in_sidebar {
+                    super::editing_studio_editor_ui::render_studio_view_navigation_inline(
+                        ui, workspace, editor_ui,
                     );
                 }
-            }
-            let can_undo = workspace.composition.can_undo();
-            if super::editing_studio_rush_ui::timeline_icon_text_button(
-                ui,
-                "text-audio-undo",
-                "Annuler la dernière modification (Ctrl+Z)",
-                "Annuler",
-                super::editing_studio_rush_ui::TimelineIcon::Undo,
-                can_undo,
-            ) {
-                workspace.composition.undo();
-            }
-            let can_redo = workspace.composition.can_redo();
-            if super::editing_studio_rush_ui::timeline_icon_text_button(
-                ui,
-                "text-audio-redo",
-                "Rétablir la modification annulée (Ctrl+Y ou Ctrl+Maj+Z)",
-                "Rétablir",
-                super::editing_studio_rush_ui::TimelineIcon::Redo,
-                can_redo,
-            ) {
-                workspace.composition.redo();
-            }
-            if !titlebar_carries_header {
-                ui.add_enabled(
-                    workspace.composition.dirty && !workspace.composition.saving,
-                    egui::Button::new("Enregistrer"),
-                )
-                .clicked()
-                .then(|| workspace.composition.retry_save());
-                let status = if workspace.composition.loading {
-                    "Chargement…"
-                } else if workspace.composition.saving {
-                    "Sauvegarde…"
-                } else if workspace.composition.dirty {
-                    "Modifications à enregistrer"
-                } else if workspace.composition.active.is_some() {
-                    "Enregistré"
-                } else {
-                    "Aucune composition"
-                };
-                ui.label(egui::RichText::new(status).small().color(TEXT_MUTED));
-            }
+                if !inline_navigation && !navigation_header_in_previous_row {
+                    ui.heading(egui::RichText::new("Texte & audio").color(TEXT));
+                }
+                let selector_in_this_row = inline_navigation || navigation_header_in_previous_row;
+                if selector_in_this_row
+                    && (!titlebar_carries_header || workspace.composition.compositions.len() > 1)
+                {
+                    super::editing_studio_composition_ui::composition_selector(
+                        ui,
+                        &mut workspace.composition,
+                    );
+                } else if !titlebar_carries_header {
+                    if let Some(composition) = &workspace.composition.active {
+                        ui.label(
+                            egui::RichText::new(&composition.name)
+                                .small()
+                                .color(TEXT_MUTED),
+                        );
+                    }
+                }
+                if !titlebar_carries_header {
+                    ui.add_enabled(
+                        workspace.composition.dirty && !workspace.composition.saving,
+                        egui::Button::new("Enregistrer"),
+                    )
+                    .clicked()
+                    .then(|| workspace.composition.retry_save());
+                    let status = if workspace.composition.loading {
+                        "Chargement…"
+                    } else if workspace.composition.saving {
+                        "Sauvegarde…"
+                    } else if workspace.composition.dirty {
+                        "Modifications à enregistrer"
+                    } else if workspace.composition.active.is_some() {
+                        "Enregistré"
+                    } else {
+                        "Aucune composition"
+                    };
+                    ui.label(egui::RichText::new(status).small().color(TEXT_MUTED));
+                }
+                #[cfg(windows)]
+                if !editor_ui.design_board_open
+                    && !separate_common_toolbar
+                    && !titlebar_carries_header
+                {
+                    ui.separator();
+                    super::editing_studio_ui::studio_action_bar(
+                        ui, workspace, editor_ui, ctx, true, false,
+                    );
+                }
+            });
             #[cfg(windows)]
-            if !editor_ui.design_board_open && !separate_common_toolbar && !titlebar_carries_header
-            {
-                ui.separator();
-                super::editing_studio_ui::studio_action_bar(
-                    ui, workspace, editor_ui, ctx, true, false,
-                );
+            if !editor_ui.design_board_open && separate_common_toolbar && !titlebar_carries_header {
+                ui.horizontal_wrapped(|ui| {
+                    let action_row_width = ui.available_width();
+                    ui.set_width(action_row_width);
+                    super::editing_studio_ui::studio_action_bar(
+                        ui, workspace, editor_ui, ctx, true, true,
+                    );
+                });
             }
         });
-        #[cfg(windows)]
-        if !editor_ui.design_board_open && separate_common_toolbar && !titlebar_carries_header {
-            ui.horizontal_wrapped(|ui| {
-                let action_row_width = ui.available_width();
-                ui.set_width(action_row_width);
-                super::editing_studio_ui::studio_action_bar(
-                    ui, workspace, editor_ui, ctx, true, true,
-                );
-            });
-        }
+        let band_rect = egui::Rect::from_min_max(
+            egui::pos2(band_bounds.left() - 10.0, band.response.rect.top() - 2.0),
+            egui::pos2(
+                band_bounds.right() + 10.0,
+                band.response.rect.bottom() + 4.0,
+            ),
+        );
+        ui.painter().set(
+            band_shape,
+            egui::Shape::rect_filled(band_rect, egui::CornerRadius::same(RADIUS_PANEL), STRIP),
+        );
+        ui.painter().line_segment(
+            [band_rect.left_bottom(), band_rect.right_bottom()],
+            egui::Stroke::new(1.0, SEPARATOR),
+        );
+    }
+
+    let open_capcut_captions = ui.horizontal(|ui| {
+        ui.button("Importer les légendes CapCut…")
+            .on_hover_text(
+                "Ouvre le précontrôle CapCut dans le montage vidéo, sans importer immédiatement.",
+            )
+            .clicked()
     });
-    let band_rect = egui::Rect::from_min_max(
-        egui::pos2(band_bounds.left() - 10.0, band.response.rect.top() - 2.0),
-        egui::pos2(
-            band_bounds.right() + 10.0,
-            band.response.rect.bottom() + 4.0,
-        ),
-    );
-    ui.painter().set(
-        band_shape,
-        egui::Shape::rect_filled(band_rect, egui::CornerRadius::same(RADIUS_PANEL), STRIP),
-    );
-    ui.painter().line_segment(
-        [band_rect.left_bottom(), band_rect.right_bottom()],
-        egui::Stroke::new(1.0, SEPARATOR),
-    );
+    if open_capcut_captions.inner {
+        open_capcut_caption_panel(editor_ui);
+        return None;
+    }
 
     if !editor_ui.design_board_open {
         super::editing_studio_ui::composition_render_status_ui(ui, workspace);
@@ -3499,6 +3539,66 @@ fn timeline_clamp_to_nearest_edge(
     None
 }
 
+fn render_text_audio_timeline_zoom_controls(
+    ui: &mut egui::Ui,
+    playhead_us: i64,
+    can_zoom: bool,
+    max_zoom: f32,
+    timeline_zoom: &mut f32,
+) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), 26.0),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+        ui.small(format!("Curseur · {:.3} s", seconds(playhead_us)));
+        if ui
+            .add_enabled(
+                can_zoom && *timeline_zoom != 1.0,
+                egui::Button::new("Tout ajuster"),
+            )
+            .on_hover_text("Afficher toute la durée à l’échelle ajustée")
+            .clicked()
+        {
+            *timeline_zoom = 1.0;
+        }
+        let mut zoom_value = *timeline_zoom;
+        ui.spacing_mut().slider_width = 78.0;
+        if ui
+            .add_enabled(
+                can_zoom && max_zoom > TEXT_AUDIO_TIMELINE_MIN_ZOOM,
+                egui::Slider::new(&mut zoom_value, TEXT_AUDIO_TIMELINE_MIN_ZOOM..=max_zoom)
+                    .logarithmic(true)
+                    .show_value(false),
+            )
+            .on_hover_text(format!("Zoom de la partition · {:.1}×", *timeline_zoom))
+            .changed()
+        {
+            *timeline_zoom = zoom_value;
+        }
+        if ui
+            .add_enabled(
+                can_zoom && *timeline_zoom < max_zoom,
+                egui::Button::new("+"),
+            )
+            .on_hover_text("Augmenter le zoom")
+            .clicked()
+        {
+            *timeline_zoom = (*timeline_zoom * 1.4).min(max_zoom);
+        }
+        if ui
+            .add_enabled(
+                can_zoom && *timeline_zoom > TEXT_AUDIO_TIMELINE_MIN_ZOOM,
+                egui::Button::new("−"),
+            )
+            .on_hover_text("Réduire le zoom")
+            .clicked()
+        {
+            *timeline_zoom = (*timeline_zoom / 1.4).max(TEXT_AUDIO_TIMELINE_MIN_ZOOM);
+        }
+        },
+    );
+}
+
 fn timeline_panel(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -3536,6 +3636,10 @@ fn timeline_panel(
                 .text_audio_timeline_zoom
                 .unwrap_or(1.0)
                 .clamp(TEXT_AUDIO_TIMELINE_MIN_ZOOM, max_zoom);
+            let compact_toolbar =
+                ui.available_width() < TEXT_AUDIO_TIMELINE_COMPACT_TOOLBAR_WIDTH;
+            let can_zoom = workspace.composition.active.is_some();
+            let playhead_us = workspace.composition.playhead_us;
             ui.horizontal_wrapped(|ui| {
                 ui.label(
                     egui::RichText::new("TIMELINE")
@@ -3543,6 +3647,34 @@ fn timeline_panel(
                         .strong()
                         .color(ACCENT),
                 );
+                let can_undo = workspace.composition.can_undo();
+                if super::editing_studio_rush_ui::timeline_icon_button(
+                    ui,
+                    "text-audio-timeline-undo",
+                    "Annuler la dernière modification (Ctrl+Z)",
+                    super::editing_studio_rush_ui::TimelineIcon::Undo,
+                    can_undo,
+                ) {
+                    workspace.composition.undo();
+                }
+                let can_redo = workspace.composition.can_redo();
+                if super::editing_studio_rush_ui::timeline_icon_button(
+                    ui,
+                    "text-audio-timeline-redo",
+                    "Rétablir la modification annulée (Ctrl+Y ou Ctrl+Maj+Z)",
+                    super::editing_studio_rush_ui::TimelineIcon::Redo,
+                    can_redo,
+                ) {
+                    workspace.composition.redo();
+                }
+                ui.separator();
+                #[cfg(windows)]
+                if workspace.composition.compositions.len() > 1 {
+                    super::editing_studio_composition_ui::composition_selector(
+                        ui,
+                        &mut workspace.composition,
+                    );
+                }
 
                 let can_add_passage = workspace
                     .composition
@@ -3564,7 +3696,8 @@ fn timeline_panel(
                         .as_ref()
                         .and_then(|c| c.text_audio.passages.iter().find(|p| &p.passage_id == passage_id))
                         .map(|p| {
-                            let snippet = p.text.chars().take(28).collect::<String>();
+                            let snippet_length = if compact_toolbar { 18 } else { 28 };
+                            let snippet = p.text.chars().take(snippet_length).collect::<String>();
                             format!("Passage · \"{snippet}\" ({:.2}–{:.2} s)", p.start_us as f64 / 1_000_000.0, p.end_us as f64 / 1_000_000.0)
                         })
                         .or_else(|| Some(format!("Passage · {passage_id}")))
@@ -3579,7 +3712,12 @@ fn timeline_panel(
                                 .iter()
                                 .find(|clip| &clip.clip_id == clip_id)
                                 .map(|clip| {
-                                    let snippet = clip.text.chars().take(28).collect::<String>();
+                                    let snippet_length = if compact_toolbar { 18 } else { 28 };
+                                    let snippet = clip
+                                        .text
+                                        .chars()
+                                        .take(snippet_length)
+                                        .collect::<String>();
                                     format!(
                                         "Clip texte · \"{snippet}\" ({:.2}–{:.2} s)",
                                         clip.start_us as f64 / 1_000_000.0,
@@ -3600,7 +3738,13 @@ fn timeline_panel(
                                             let name = composition
                                                 .asset(&clip.asset_id)
                                                 .map(|asset| {
-                                                    asset.name.chars().take(28).collect::<String>()
+                                                    let snippet_length =
+                                                        if compact_toolbar { 18 } else { 28 };
+                                                    asset
+                                                        .name
+                                                        .chars()
+                                                        .take(snippet_length)
+                                                        .collect::<String>()
                                                 })
                                                 .unwrap_or_else(|| clip.kind.label().into());
                                             format!(
@@ -3659,59 +3803,27 @@ fn timeline_panel(
                     }
                 }
 
-                ui.separator();
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.small(format!(
-                        "Curseur · {:.3} s",
-                        seconds(workspace.composition.playhead_us)
-                    ));
-                    let can_zoom = workspace.composition.active.is_some();
-                    if ui
-                        .add_enabled(
-                            can_zoom && timeline_zoom != 1.0,
-                            egui::Button::new("Tout ajuster"),
-                        )
-                        .on_hover_text("Afficher toute la durée à l’échelle ajustée")
-                        .clicked()
-                    {
-                        timeline_zoom = 1.0;
-                    }
-                    let mut zoom_value = timeline_zoom;
-                    ui.spacing_mut().slider_width = 78.0;
-                    if ui
-                        .add_enabled(
-                            can_zoom && max_zoom > TEXT_AUDIO_TIMELINE_MIN_ZOOM,
-                            egui::Slider::new(
-                                &mut zoom_value,
-                                TEXT_AUDIO_TIMELINE_MIN_ZOOM..=max_zoom,
-                            )
-                            .logarithmic(true)
-                            .show_value(false),
-                        )
-                        .on_hover_text(format!("Zoom de la partition · {:.1}×", timeline_zoom))
-                        .changed()
-                    {
-                        timeline_zoom = zoom_value;
-                    }
-                    if ui
-                        .add_enabled(can_zoom && timeline_zoom < max_zoom, egui::Button::new("+"))
-                        .on_hover_text("Augmenter le zoom")
-                        .clicked()
-                    {
-                        timeline_zoom = (timeline_zoom * 1.4).min(max_zoom);
-                    }
-                    if ui
-                        .add_enabled(
-                            can_zoom && timeline_zoom > TEXT_AUDIO_TIMELINE_MIN_ZOOM,
-                            egui::Button::new("−"),
-                        )
-                        .on_hover_text("Réduire le zoom")
-                        .clicked()
-                    {
-                        timeline_zoom = (timeline_zoom / 1.4).max(TEXT_AUDIO_TIMELINE_MIN_ZOOM);
-                    }
-                });
+                if !compact_toolbar {
+                    ui.separator();
+                    render_text_audio_timeline_zoom_controls(
+                        ui,
+                        playhead_us,
+                        can_zoom,
+                        max_zoom,
+                        &mut timeline_zoom,
+                    );
+                }
             });
+            if compact_toolbar {
+                ui.add_space(2.0);
+                render_text_audio_timeline_zoom_controls(
+                    ui,
+                    playhead_us,
+                    can_zoom,
+                    max_zoom,
+                    &mut timeline_zoom,
+                );
+            }
             editor_ui.text_audio_timeline_zoom = Some(timeline_zoom);
             let scale =
                 text_audio_timeline_scale(timeline_viewport_width, duration_seconds, timeline_zoom);

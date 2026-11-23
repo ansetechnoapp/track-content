@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   applyCapcutCaptionConversion,
+  requireCapcutProcessKnownClosed,
   preflightCapcutCaptionConversion,
 } from "./capcut-caption-conversion-service.mjs";
 
@@ -128,9 +129,10 @@ export async function createVerifiedBackup(preflight, draftId, operationId, { da
     const manifestPath = path.join(backupDirectory, "backup-manifest.json");
     await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, { flag: "wx" });
     const refreshed = await (revalidate || (() => preflightCapcutCaptionConversion(draftId)))();
-    if (refreshed.sourceFingerprint !== source.sha256 || refreshed.capcut.open) {
-      throw new Error("Le brouillon CapCut a changé ou CapCut s’est ouvert après la sauvegarde; l’écriture est annulée.");
+    if (refreshed.sourceFingerprint !== source.sha256) {
+      throw new Error("Le brouillon CapCut a changé après la sauvegarde; l’écriture est annulée.");
     }
+    requireCapcutProcessKnownClosed(refreshed.capcut);
     return { backupDirectory, manifestPath, manifest, latestPreflight: refreshed };
   } catch (error) {
     // Keep a verified backup if it is complete; remove only a partial folder.
@@ -154,7 +156,7 @@ export async function runCaptionConversion({ action, draftId }) {
     };
   }
   if (stopRequested) throw new Error("L’exécution a été annulée avant la sauvegarde.");
-  if (preflight.capcut.open) throw new Error("CapCut est ouvert. Ferme-le avant la conversion.");
+  requireCapcutProcessKnownClosed(preflight.capcut);
   const alreadyConverted = Boolean(preflight.existingTrackId && !preflight.needsSimpleTextRepair);
   if (alreadyConverted) {
     return {

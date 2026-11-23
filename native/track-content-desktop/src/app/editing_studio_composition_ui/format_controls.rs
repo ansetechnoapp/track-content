@@ -5,12 +5,26 @@ use crate::editing_studio::{
 
 use super::egui;
 
+fn creation_format_key(project_id: &str) -> egui::Id {
+    egui::Id::new(("studio-new-composition-aspect-ratio", project_id))
+}
+
+/// Le Hub Projets prépare le format choisi à la création du projet; le premier
+/// montage de ce projet démarre dessus, puis le choix reste modifiable.
+pub(crate) fn seed_creation_format(
+    ctx: &egui::Context,
+    project_id: &str,
+    aspect_ratio: CompositionAspectRatio,
+) {
+    ctx.data_mut(|data| data.insert_temp(creation_format_key(project_id), aspect_ratio));
+}
+
 pub(super) fn creation_format_selector(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     project_id: &str,
 ) -> CompositionAspectRatio {
-    let id = egui::Id::new(("studio-new-composition-aspect-ratio", project_id));
+    let id = creation_format_key(project_id);
     let mut selected = ctx
         .data_mut(|data| data.get_temp::<CompositionAspectRatio>(id))
         .unwrap_or_default();

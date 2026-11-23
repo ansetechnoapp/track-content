@@ -1,5 +1,7 @@
 # Piloter la fenêtre ouverte et partager le contexte
 
+> **État au 22 novembre 2026 :** la destination, le profil CEF et le cycle de vie Outils web ont été retirés du Desktop. `/tools` reste utilisable dans le navigateur après lancement manuel de `pnpm dev`; les mentions d’une page Outils intégrée ci-dessous sont historiques.
+
 ### Récupération du démarrage CEF — 29 octobre 2026
 
 Le worker attend au plus 30 s le verrou du profil, avec annulation. Les nouveaux reçus `session.json` (schema 5, lecture compatible 3–5) enregistrent le PID et l’heure de création du parent. Si le helper enregistré est encore vivant, la récupération vérifie son exécutable, sa création et l’absence de son propriétaire; elle demande une fermeture gracieuse puis, après 5 s, peut terminer ce seul processus revérifié. Une identité ou un propriétaire incertain bloque cette action. Le profil et les onglets sauvegardés sont conservés.

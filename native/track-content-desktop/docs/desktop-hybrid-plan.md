@@ -1,5 +1,7 @@
 # Plan de réalisation — Desktop natif et `/tools` intégré
 
+> **État au 22 novembre 2026 : plan historique.** L’intégration de `/tools` au logiciel Desktop a été retirée. Démarrer `pnpm dev` manuellement à la racine du dépôt et utiliser `http://127.0.0.1:3100/tools` dans un navigateur. Les sections suivantes décrivent les décisions et preuves datées de l’ancienne intégration.
+
 **Mise à jour du 24 octobre 2026 :** Navigateur est l’écran de base partagé par le navigateur de sessions, Outils web et HyperFrames Studio. Outils et HyperFrames utilisent des profils CEF distincts; le Studio de montage conserve son lecteur WebView2. Cette intégration remplace les écrans de premier niveau et la WebView2 uniquement pour ces deux surfaces. Les décisions et validations historiques ci-dessous décrivent leur état à la date indiquée; voir l’[audit d’unification](interface-ui-ux-reference.md).
 
 Date de décision : **3 octobre 2026**. Version du plan : **1.4**, mise à jour le 7 octobre 2026 pour distinguer les favoris de la navigation Sites et du catalogue d’agent.

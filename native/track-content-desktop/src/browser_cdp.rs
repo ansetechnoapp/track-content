@@ -15,8 +15,7 @@ pub fn catalog() -> Value {
         "protocol": "Chrome DevTools Protocol (CDP)",
         "endpoint_discovery_command": "browser cdp",
         "port_assignment": "automatic_per_surface",
-        "surfaces": ["tools", "canvas_renderer", "editing_studio", "hyperframes_studio", "chrome_sites"],
-        "tools": {"mode":"always_on","engine":"CEF Chrome style","profile":"tools-cef-profile","route":"/tools"},
+        "surfaces": ["canvas_renderer", "editing_studio", "hyperframes_studio", "chrome_sites"],
         "canvas_renderer": {"mode":"lazy_render_worker","engine":"CEF windowless/WebCodecs","profile":"canvas-renderer-cef-profile","route":"local render server only"},
         "editing_studio": {"mode":"when_open","engine":"WebView2","profile":"dedicated"},
         "hyperframes_studio": {"mode":"active_project_background","engine":"CEF Chrome style","profile":"hyperframes-studio-cef-profile","url_assignment":"canonical_folder_port_plus_worktree_offset","port_base":13002,"worktree_offset":crate::worktree_runtime::hyperframes_port_offset().unwrap_or(0),"identity_probe":"/__hyperframes_config"},
@@ -32,7 +31,6 @@ pub fn status() -> Result<Value, String> {
         "enabled": true,
         "mode": "per_surface",
         "surfaces": [
-            surface_status(&data_dir, "tools", "tools-cef-profile", "CEF Chrome style", true),
             surface_status(
                 &data_dir,
                 "canvas_renderer",

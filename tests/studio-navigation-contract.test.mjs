@@ -38,7 +38,7 @@ test("tools have a dedicated authenticated dashboard and shell", async () => {
   assert.match(shell, /renderToolsDashboard/);
   assert.match(shell, /<StudioToolsDashboard/);
   assert.match(dashboard, /ESPACE OUTILS/);
-  for (const label of ["Paroles et transcription", "Capture vidéo source", "Nettoyage voix off", "Transitions CapCut", "Convertir les légendes CapCut", "Motion"]) {
+  for (const label of ["Paroles et transcription", "Capture vidéo source", "Nettoyage voix off", "Transitions CapCut", "Motion"]) {
     assert.match(configuration, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
   assert.match(shell, /routeReady/);

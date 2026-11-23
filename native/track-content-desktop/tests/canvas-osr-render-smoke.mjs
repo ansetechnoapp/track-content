@@ -1121,7 +1121,6 @@ async function runSmoke() {
   await stageProgress('canvas_renderer_started_on_demand', { target_id: rendererTargetId, project_id: project.project_id });
   check('CanvasRenderer démarre à la demande avec une cible CEF dédiée', Boolean(rendererTargetId), {
     canvas_renderer_target_id: rendererTargetId,
-    tools_target_id: rendererState.browser_workspaces.tools_target_id,
   });
   const verifiedRuntimeState = await until('validation de contenu du runtime CEF par Desktop', async () => {
     const state = await sessionState();

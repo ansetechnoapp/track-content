@@ -1,6 +1,5 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Surface {
-    Tools,
     Sites,
     HyperframesStudio,
     /// Dedicated CEF process/profile kept warm for Canvas/WebCodecs and Studio renders.
@@ -21,7 +20,7 @@ pub(crate) fn browser_bounds(rect: eframe::egui::Rect) -> wry::Rect {
 }
 
 /// Owns native WebView2 and CEF children for embedded desktop surfaces.
-/// Tools and HyperFrames use isolated CEF profiles; CEF never borrows Sites sessions.
+/// HyperFrames uses an isolated CEF profile; CEF never borrows Sites sessions.
 #[cfg(windows)]
 #[derive(Default)]
 pub struct EmbeddedWebViewHost {
@@ -91,8 +90,8 @@ impl EmbeddedWebViewHost {
     }
 
     /// Starts the dedicated OSR browser worker without opening or activating
-    /// the Tools surface. Repeated calls are idempotent while the CEF surface
-    /// is starting or ready.
+    /// a user-facing surface. Repeated calls are idempotent while the CEF
+    /// surface is starting or ready.
     pub fn prepare_canvas_renderer(
         &mut self,
         ctx: &eframe::egui::Context,
@@ -198,37 +197,6 @@ impl EmbeddedWebViewHost {
 
     pub fn cdp_target_id(&self, surface: Surface) -> Option<String> {
         self.cef_views.get(&surface)?.target_id().map(str::to_owned)
-    }
-
-    pub fn ensure_ipc_bridge(
-        &mut self,
-        surface: Surface,
-        origin: &str,
-        script: &str,
-    ) -> Result<(), String> {
-        self.cef_views
-            .get_mut(&surface)
-            .ok_or("La surface CEF n’est pas disponible.")?
-            .ensure_ipc_bridge(origin, script)
-    }
-
-    pub fn take_bridge_events(&mut self, surface: Surface) -> Vec<crate::sites::CefBridgeEvent> {
-        self.cef_views
-            .get_mut(&surface)
-            .map(crate::sites::CefLocalSurface::take_bridge_events)
-            .unwrap_or_default()
-    }
-
-    pub fn evaluate_script(&mut self, surface: Surface, script: &str) -> Result<(), String> {
-        if let Some(view) = self.wry_view(surface) {
-            return view
-                .evaluate_script(script)
-                .map_err(|error| error.to_string());
-        }
-        self.cef_views
-            .get_mut(&surface)
-            .ok_or("La surface CEF n’est pas disponible.")?
-            .execute_javascript(script)
     }
 
     pub fn reload(&mut self, surface: Surface) -> Result<(), String> {
@@ -338,12 +306,12 @@ mod tests {
     #[test]
     fn activating_an_unprepared_cef_surface_preserves_the_current_surface() {
         let mut host = EmbeddedWebViewHost {
-            active: Some(Surface::Tools),
+            active: Some(Surface::Sites),
             ..Default::default()
         };
 
         assert!(host.activate_cef(Surface::HyperframesStudio).is_err());
-        assert_eq!(host.active, Some(Surface::Tools));
+        assert_eq!(host.active, Some(Surface::Sites));
     }
 }
 

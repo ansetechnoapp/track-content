@@ -369,6 +369,41 @@ impl CompositionSilenceState {
     }
 
     pub fn result_is_current(&self, editor: &CompositionEditorState, project_id: &str) -> bool {
+        self.result_is_current_for(editor, project_id, true)
+    }
+
+    /// Checks a review against its source composition while allowing another clip to be selected.
+    pub fn result_is_current_for_composition(
+        &self,
+        editor: &CompositionEditorState,
+        project_id: &str,
+    ) -> bool {
+        self.result_is_current_for(editor, project_id, false)
+    }
+
+    /// Returns fresh, currently included silence endpoints for image pacing.
+    pub fn current_voice_pause_cues(
+        &self,
+        editor: &CompositionEditorState,
+        project_id: &str,
+    ) -> Option<Vec<i64>> {
+        if !self.result_is_current_for_composition(editor, project_id) {
+            return None;
+        }
+        Some(
+            self.selected_ranges()
+                .into_iter()
+                .map(|(_, end_us)| end_us)
+                .collect(),
+        )
+    }
+
+    fn result_is_current_for(
+        &self,
+        editor: &CompositionEditorState,
+        project_id: &str,
+        require_selected_clip: bool,
+    ) -> bool {
         let Some(binding) = self.binding.as_ref() else {
             return false;
         };
@@ -382,7 +417,8 @@ impl CompositionSilenceState {
         if project_id != binding.project_id
             || composition.project_id != binding.project_id
             || composition.composition_id != binding.composition_id
-            || editor.selected_clip_id.as_deref() != Some(binding.clip_id.as_str())
+            || (require_selected_clip
+                && editor.selected_clip_id.as_deref() != Some(binding.clip_id.as_str()))
             || composition.fps_num != binding.fps_num
             || composition.fps_den != binding.fps_den
             || editor.edit_revision() != binding.edit_revision
@@ -756,19 +792,58 @@ pub(crate) fn detect_voice_pause_ends(
         return Err("La plage d’analyse de la voix est invalide.".into());
     }
     let mut pause_ends = Vec::new();
+    let has_strict_voiceover = composition
+        .audio_clips
+        .iter()
+        .any(|clip| clip.kind == AudioClipKind::Voiceover);
     let mut voice_clips = composition
         .audio_clips
         .iter()
         .filter(|clip| clip.kind == AudioClipKind::Voiceover)
         .filter_map(|clip| {
-            let timeline_start = composition
-                .effective_audio_clip_start_us(&clip.clip_id, clip.start_us);
+            let timeline_start =
+                composition.effective_audio_clip_start_us(&clip.clip_id, clip.start_us);
             let timeline_end = timeline_start.saturating_add(clip.duration_us);
-            (timeline_end > start_us && timeline_start < end_us)
-                .then_some((timeline_start, timeline_end, clip))
+            (timeline_end > start_us && timeline_start < end_us).then_some((
+                timeline_start,
+                timeline_end,
+                clip,
+            ))
         })
         .collect::<Vec<_>>();
     voice_clips.sort_by_key(|(start, _, _)| *start);
+    if voice_clips.is_empty() && !has_strict_voiceover {
+        let narration_track_ids = composition
+            .tracks
+            .iter()
+            .filter(|track| {
+                let name = track.name.to_ascii_lowercase();
+                ["narrat", "voice", "voix"]
+                    .iter()
+                    .any(|needle| name.contains(needle))
+            })
+            .map(|track| track.track_id.as_str())
+            .collect::<BTreeSet<_>>();
+        let mut narration_clips = composition
+            .audio_clips
+            .iter()
+            .filter(|clip| narration_track_ids.contains(clip.track_id.as_str()))
+            .filter_map(|clip| {
+                let timeline_start =
+                    composition.effective_audio_clip_start_us(&clip.clip_id, clip.start_us);
+                let timeline_end = timeline_start.saturating_add(clip.duration_us);
+                (timeline_end > start_us && timeline_start < end_us).then_some((
+                    timeline_start,
+                    timeline_end,
+                    clip,
+                ))
+            })
+            .collect::<Vec<_>>();
+        narration_clips.sort_by_key(|(start, _, _)| *start);
+        if let Some(first_narration_clip) = narration_clips.into_iter().next() {
+            voice_clips.push(first_narration_clip);
+        }
+    }
     for (timeline_start, timeline_end, clip) in voice_clips {
         let Some(asset) = composition.asset(&clip.asset_id) else {
             continue;
@@ -865,7 +940,8 @@ fn voice_analysis_source_slice(
     }
     let source_in_us = clip_source_in_us.saturating_add(timeline_start_us - clip_timeline_start_us);
     let timeline_duration_us = timeline_end_us - timeline_start_us;
-    let source_duration_us = timeline_duration_us.min(asset_duration_us.saturating_sub(source_in_us));
+    let source_duration_us =
+        timeline_duration_us.min(asset_duration_us.saturating_sub(source_in_us));
     (source_duration_us > 0).then_some((timeline_start_us, source_in_us, source_duration_us))
 }
 
@@ -1169,11 +1245,15 @@ mod tests {
     #[test]
     fn voice_analysis_reads_only_the_requested_timeline_overlap() {
         assert_eq!(
-            voice_analysis_source_slice(10_000_000, 50_000_000, 2_000_000, 60_000_000, 14_000_000, 20_000_000),
+            voice_analysis_source_slice(
+                10_000_000, 50_000_000, 2_000_000, 60_000_000, 14_000_000, 20_000_000
+            ),
             Some((14_000_000, 6_000_000, 6_000_000)),
         );
         assert_eq!(
-            voice_analysis_source_slice(10_000_000, 15_000_000, 2_000_000, 60_000_000, 20_000_000, 30_000_000),
+            voice_analysis_source_slice(
+                10_000_000, 15_000_000, 2_000_000, 60_000_000, 20_000_000, 30_000_000
+            ),
             None,
         );
     }
@@ -1186,6 +1266,9 @@ mod tests {
             "silence_start: 1.800",
         ]
         .join("\n");
-        assert_eq!(parse_completed_silence_ends(&log, 2_000_000), vec![1_100_000]);
+        assert_eq!(
+            parse_completed_silence_ends(&log, 2_000_000),
+            vec![1_100_000]
+        );
     }
 }

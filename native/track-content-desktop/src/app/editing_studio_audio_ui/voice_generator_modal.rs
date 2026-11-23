@@ -46,6 +46,7 @@ pub(super) fn close(editor_ui: &mut EditingStudioUiState) {
     editor_ui.gemini_voiceover_ui.suspend_preview();
 }
 
+#[allow(dead_code)]
 pub(super) fn take_opened_this_frame(ctx: &egui::Context) -> bool {
     ctx.data_mut(|data| {
         data.remove_temp::<bool>(egui::Id::new(OPENED_FRAME_ID))
@@ -53,6 +54,7 @@ pub(super) fn take_opened_this_frame(ctx: &egui::Context) -> bool {
     })
 }
 
+#[allow(dead_code)]
 pub(super) fn render(
     ctx: &egui::Context,
     workspace: &mut StudioWorkspace,

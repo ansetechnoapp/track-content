@@ -1,5 +1,7 @@
 # Sites et médias dans Track Content
 
+> **État au 22 novembre 2026 :** cette intégration conserve uniquement les parcours Navigateur/Sites et HyperFrames. Outils web n’est plus une surface interne de Desktop; ses anciennes descriptions ci-dessous sont historiques. Pour utiliser `/tools`, lancer manuellement `pnpm dev` et ouvrir la route dans un navigateur.
+
 ## Présentation CEF à la demande — 16 novembre 2026
 
 Sites CEF ne démarre plus avec la fenêtre Desktop et ne se préchauffe pas depuis Montage vidéo. Le premier lancement vient d’une entrée explicite dans Navigateur/Sites ou d’une commande explicite d’agent. Une demande d’agent peut charger et exposer CDP tout en conservant l’écran courant; son viewport reste alors masqué. Le mode manuel s’affiche uniquement dans l’écran Navigateur avec la surface Navigateur active, ou dans Sites avec un rectangle disponible. Le passage vers Home, Montage vidéo ou une autre surface masque le viewport immédiatement, même si le panneau Browser reste sélectionné.

@@ -27,6 +27,7 @@ import {
   validateCompositionReadiness,
   validateCompositionExportReadiness,
   validateCompositionRenderCompatibility,
+  collectReferencedAssets,
 } from "./studio-composition-render.mjs";
 import {
   buildStudioRenderAddress,
@@ -35,7 +36,7 @@ import {
   hasAnnexBStartCode,
   isBaselineH264Codec,
   rendererManifest,
-  rendererTargetMatchesMode,
+  rendererTargetIsDedicated,
   validateRendererReceipt,
 } from "./studio-composition-render-browser.mjs";
 import { isOffscreenRendererTargetAddress } from "./canvas-desktop-browser.mjs";
@@ -84,6 +85,7 @@ test("the render runner accepts the current composition schema", () => {
   assert.equal(isSupportedCompositionSchemaVersion(10), true);
   assert.equal(isSupportedCompositionSchemaVersion(11), true);
   assert.equal(isSupportedCompositionSchemaVersion(12), true);
+  assert.equal(isSupportedCompositionSchemaVersion(13), true);
 });
 
 test("Quiz cache validation samples visible clips and rejects nearly-black frames", () => {
@@ -170,7 +172,7 @@ test("Pixi renderer compatibility accepts supported motion while Studio export s
     quiz_clips: [],
   }, { motionCache: true }), /exige un élément motion design ou un clip Quiz/u);
   assert.throws(() => validateCompositionRenderCompatibility({
-    schema_version: 13,
+    schema_version: 14,
     render_engine: "pixi_webcodecs",
   }), /version de composition/u);
 });
@@ -194,6 +196,30 @@ test("motion-only compositions derive their duration from each supported anchor"
     schema_version: 11,
     text_audio: { motion_elements: [{ anchor: { kind: "time", end_us: 12_000_000 } }] },
   }), 12_000_000);
+});
+
+test("composition duration includes validated image-sequencer containers", () => {
+  assert.equal(calculateCompositionDurationUs({
+    image_sequencers: [
+      { start_us: 500_000, duration_us: 2_000_000 },
+      { start_us: 4_000_000, duration_us: 3_000_000 },
+    ],
+  }), 7_000_000);
+  assert.equal(calculateCompositionDurationUs({
+    imageSequencers: [{ startUs: 250_000, durationUs: 1_250_000 }],
+  }), 1_500_000);
+  assert.equal(calculateCompositionDurationUs({
+    imageSequencers: [],
+    image_sequencers: [{ start_us: 400_000, duration_us: 600_000 }],
+  }), 1_000_000);
+  assert.throws(() => calculateCompositionDurationUs({
+    imageSequencers: [{ startUs: 0, durationUs: 1_000_000 }],
+    image_sequencers: [{ start_us: 0, duration_us: 2_000_000 }],
+  }), /listes de séquenceurs.*ambiguës/u);
+  assert.throws(() => calculateCompositionDurationUs({ image_sequencers: null }), /liste des séquenceurs.*invalide/u);
+  assert.throws(() => calculateCompositionDurationUs({
+    image_sequencers: [{ start_us: 0, duration_us: 0 }],
+  }), /plage temporelle.*séquenceur/u);
 });
 
 test("the Pixi motion node ceiling counts all three base display objects and audio anchors", () => {
@@ -544,7 +570,7 @@ test("the renderer receipt is bound to one verified CEF mode and composition rev
     range: { startUs: 500_000, endUs: 1_000_000 },
   };
   const receipt = {
-    surface: "tools_cef",
+    surface: "canvas_renderer_cef",
     backend: "webgl2",
     visibilityState: "visible",
     projectId: "project-1",
@@ -563,21 +589,16 @@ test("the renderer receipt is bound to one verified CEF mode and composition rev
     bitstreamFormat: "annexb",
     encoder: { codec: "avc1.42001E", avc: { format: "annexb" } },
   };
-  for (const mode of ["tools_iframe", "cef_osr"]) {
-    const surface = mode === "cef_osr" ? "canvas_renderer_cef" : "tools_cef";
-    assert.equal(validateRendererReceipt({ ...receipt, surface, renderMode: mode }, prepared, "run-1", mode).renderMode, mode);
-  }
-  assert.throws(() => validateRendererReceipt({ ...receipt, renderMode: "tools_iframe" }, prepared, "run-1", "cef_osr"), /CEF\/WebGL 2\/WebCodecs/u);
-  assert.throws(() => validateRendererReceipt({ ...receipt, projectId: "project-2", renderMode: "tools_iframe" }, prepared, "run-1", "tools_iframe"), /CEF\/WebGL 2\/WebCodecs/u);
-  assert.throws(() => validateRendererReceipt({ ...receipt, runId: "run-2", renderMode: "cef_osr" }, prepared, "run-1", "cef_osr"), /CEF\/WebGL 2\/WebCodecs/u);
-  assert.throws(() => validateRendererReceipt({ ...receipt, surface: "studio_webview2", renderMode: "tools_iframe" }, prepared, "run-1", "tools_iframe"), /CEF\/WebGL 2\/WebCodecs/u);
-  assert.throws(() => validateRendererReceipt({ ...receipt, endUs: 1_000_001, renderMode: "tools_iframe" }, prepared, "run-1", "tools_iframe"), /CEF\/WebGL 2\/WebCodecs/u);
-  assert.throws(() => validateRendererReceipt({ ...receipt, renderMode: "unexpected" }, prepared, "run-1", "unexpected"), /CEF\/WebGL 2\/WebCodecs/u);
-  assert.equal(rendererTargetMatchesMode("tools_iframe", "tools-target", "tools-target"), true);
-  assert.equal(rendererTargetMatchesMode("cef_osr", "osr-target", "tools-target"), true);
-  assert.equal(rendererTargetMatchesMode("tools_iframe", "osr-target", "tools-target"), false);
-  assert.equal(rendererTargetMatchesMode("cef_osr", "tools-target", "tools-target"), false);
-  assert.equal(rendererTargetMatchesMode("unexpected", "tools-target", "tools-target"), false);
+  assert.equal(validateRendererReceipt({ ...receipt, renderMode: "cef_osr" }, prepared, "run-1").renderMode, "cef_osr");
+  assert.throws(() => validateRendererReceipt({ ...receipt, renderMode: "tools_iframe" }, prepared, "run-1"), /CEF\/WebGL 2\/WebCodecs/u);
+  assert.throws(() => validateRendererReceipt({ ...receipt, projectId: "project-2", renderMode: "cef_osr" }, prepared, "run-1"), /CEF\/WebGL 2\/WebCodecs/u);
+  assert.throws(() => validateRendererReceipt({ ...receipt, runId: "run-2", renderMode: "cef_osr" }, prepared, "run-1"), /CEF\/WebGL 2\/WebCodecs/u);
+  assert.throws(() => validateRendererReceipt({ ...receipt, surface: "studio_webview2", renderMode: "cef_osr" }, prepared, "run-1"), /CEF\/WebGL 2\/WebCodecs/u);
+  assert.throws(() => validateRendererReceipt({ ...receipt, endUs: 1_000_001, renderMode: "cef_osr" }, prepared, "run-1"), /CEF\/WebGL 2\/WebCodecs/u);
+  assert.throws(() => validateRendererReceipt({ ...receipt, renderMode: "unexpected" }, prepared, "run-1"), /CEF\/WebGL 2\/WebCodecs/u);
+  assert.equal(rendererTargetIsDedicated("renderer-target", "host-target"), true);
+  assert.equal(rendererTargetIsDedicated("host-target", "host-target"), false);
+  assert.equal(rendererTargetIsDedicated("renderer-target", null), false);
 });
 
 test("motion-cache pages use the authenticated CanvasRender route accepted by Desktop", () => {
@@ -587,7 +608,6 @@ test("motion-cache pages use the authenticated CanvasRender route accepted by De
     compositionId: "composition-1",
     revision: 7,
     runId: "motion-cache-1",
-    renderMode: "cef_osr",
   };
   const studioUrl = buildStudioRenderAddress("http://127.0.0.1:17384/", common);
   assert.equal(isOffscreenRendererTargetAddress(studioUrl, common.runId), true);
@@ -1640,4 +1660,256 @@ test("overlapping videos on one track are rejected, but touching clips are allow
       { track_id: "track-1", start_us: 5_000_000, duration_us: 2_000_000 },
     ],
   }));
+});
+
+test("Pixi admits validated static image sequencers and rejects incomplete layouts or styling", () => {
+  const base = {
+    schema_version: 13,
+    render_engine: "pixi_webcodecs",
+    tracks: [{ track_id: "track-1", visible: true, muted: false }],
+    assets: [{ asset_id: "image-1", kind: "image", duration_us: 1_000_000 }],
+    video_clips: [], image_clips: [], text_clips: [], quiz_clips: [], audio_clips: [],
+  };
+  const sequence = {
+    instance_id: "seq-1", track_id: "track-1", start_us: 0, duration_us: 1_000_000,
+    layout: "full_bleed", pacing_mode: "fixed_cadence", cadence_us: 500_000,
+    motion_style: "none", transition_style: "none", effect_style: "none", accent_color: "#EF476F",
+    slots: [{ slot_id: "slot-1", index: 0, asset_id: "image-1", duration_us: 1_000_000, crop_mode: "cover" }],
+  };
+  const sequenceComposition = { ...base, image_sequencers: [sequence] };
+  assert.doesNotThrow(() => validateCompositionRenderCompatibility({ ...base, image_sequencers: [] }));
+  assert.doesNotThrow(() => validateCompositionRenderCompatibility(sequenceComposition));
+  assert.doesNotThrow(() => validateCompositionReadiness(sequenceComposition, { preview: true }));
+  assert.doesNotThrow(() => validateCompositionExportReadiness(sequenceComposition));
+  assert.throws(() => validateCompositionRenderCompatibility({
+    ...sequenceComposition,
+    image_sequencers: [{ ...sequence, layout: "proof_stats" }],
+  }), /proof_stats exige des valeurs statistiques explicites/u);
+  assert.throws(() => validateCompositionRenderCompatibility({
+    ...sequenceComposition,
+    image_sequencers: [{ ...sequence, motion_style: "cinematic_push" }],
+  }), /mouvement du séquenceur.*pas encore/u);
+  assert.throws(() => validateCompositionRenderCompatibility({
+    ...base,
+    imageSequencers: [{ instanceId: "seq-1" }],
+    image_sequencers: [{ instance_id: "seq-2" }],
+  }), /listes de séquenceurs.*ambiguës/u);
+  assert.throws(() => validateCompositionRenderCompatibility({ ...base, image_sequencers: null }), /liste des séquenceurs.*invalide/u);
+});
+
+test("render preparation collects sequencer image assets and resolves slot URLs", () => {
+  const composition = {
+    tracks: [{ track_id: "visual", visible: true, muted: false }],
+    assets: [{ asset_id: "image-seq", kind: "image", duration_us: 1_000_000 }],
+    image_sequencers: [{
+      instance_id: "sequence-a", track_id: "visual", start_us: 500_000, duration_us: 1_000_000,
+      slots: [{ slot_id: "slot-a", asset_id: "image-seq", duration_us: 1_000_000 }],
+    }],
+    video_clips: [], image_clips: [], text_clips: [], quiz_clips: [], audio_clips: [],
+  };
+  const assets = collectReferencedAssets(composition);
+  assert.equal(assets.get("image-seq"), composition.assets[0]);
+  const manifest = rendererManifest(composition, assets, "http://127.0.0.1:4567", "a".repeat(48));
+  assert.equal(manifest.image_sequencers[0].track_index, 0);
+  assert.equal(manifest.image_sequencers[0].slots[0].url,
+    `http://127.0.0.1:4567/asset/image-seq?token=${"a".repeat(48)}`);
+});
+
+test("Pixi projects active sequencer slots, crop, visibility and the seven static layouts", async () => {
+  class Container {
+    constructor() {
+      this.children = [];
+      this.scale = { x: 1, y: 1, set(x, y = x) { this.x = x; this.y = y; } };
+      this.position = { x: 0, y: 0, set(x, y) { this.x = x; this.y = y; } };
+      this.pivot = { set() {} };
+      this.zIndex = 0;
+      this.visible = true;
+    }
+    addChild(...children) { this.children.push(...children); return children.at(-1); }
+    addChildAt(child, index) { this.children.splice(index, 0, child); return child; }
+    removeChild(child) { this.children = this.children.filter((item) => item !== child); }
+    sortChildren() { this.children.sort((left, right) => (left.zIndex || 0) - (right.zIndex || 0)); }
+    destroy() { this.destroyed = true; this.children = []; }
+  }
+  class Graphics {
+    rect() { return this; }
+    roundRect() { return this; }
+    fill() { return this; }
+    stroke() { return this; }
+    clear() { return this; }
+    destroy() {}
+  }
+  class Sprite {
+    constructor(texture) {
+      this.texture = texture;
+      this.anchor = { set() {} };
+      this.position = { set(x, y) { this.x = x; this.y = y; } };
+      this.scale = { x: 1, y: 1, set(x, y = x) { this.x = x; this.y = y; } };
+      this.visible = false;
+    }
+    set width(value) { this._width = value; this.scale.x = value / this.texture.width; }
+    set height(value) { this._height = value; this.scale.y = value / this.texture.height; }
+    destroy() { this.destroyed = true; }
+  }
+  class TextStyle { constructor(options) { Object.assign(this, options); } }
+  class Text {
+    constructor(options) {
+      this.text = options.text;
+      this.style = options.style;
+      this.anchor = { set() {} };
+      this.position = { set(x, y) { this.x = x; this.y = y; } };
+    }
+    destroy() {}
+  }
+  class Application {
+    constructor() {
+      this.canvas = { style: {}, setAttribute() {}, getContext() { return {}; } };
+      this.stage = new Container();
+      this.ticker = { stop() {} };
+      this.renderer = { resize() {}, render() {} };
+    }
+    async init() {}
+    destroy() {}
+  }
+  const loadedUrls = [];
+  const context = {
+    window: {
+      PIXIStudio: {
+        Application, Container, Sprite, Graphics, Text, TextStyle,
+        BlurFilter: class {}, ColorMatrixFilter: class {},
+        Assets: {
+          async load(url) {
+            loadedUrls.push(url);
+            return { width: 400, height: 300, source: {}, destroyed: false };
+          },
+          async unload() {},
+        },
+      },
+    },
+    document: { body: { appendChild() {} }, createElement() { return {}; } },
+    HTMLMediaElement: { HAVE_METADATA: 1, HAVE_CURRENT_DATA: 2 },
+    URL,
+    setTimeout,
+    clearTimeout,
+  };
+  const rendererSource = readFileSync(new URL("../native/track-content-desktop/src/editing_studio/composition-renderer.js", import.meta.url), "utf8");
+  vm.runInNewContext(rendererSource, context);
+  const layouts = ["full_bleed", "detail_pair", "collage_three", "split_compare", "filmstrip", "annotated_card", "timeline_axis"];
+  const slots = [
+    { slot_id: "slot-a", index: 0, asset_id: "image-a", duration_us: 500_000, crop_mode: "cover" },
+    { slot_id: "slot-b", index: 1, asset_id: "image-b", duration_us: 500_000, crop_mode: "contain" },
+    { slot_id: "slot-c", index: 2, asset_id: "image-c", custom_label: "Détail", duration_us: 500_000, crop_mode: "cover" },
+  ];
+  const composition = {
+    width: 640, height: 360, duration_us: 1_750_000, fps_num: 30, fps_den: 1,
+    tracks: [{ track_id: "visual", visible: true, muted: false }],
+    assets: ["a", "b", "c"].map((id) => ({ asset_id: `image-${id}`, kind: "image", url: `https://fixture/${id}.jpg` })),
+    image_sequencers: layouts.map((layout) => ({
+      instance_id: `seq-${layout}`, track_id: "visual", start_us: 250_000, duration_us: 1_500_000,
+      layout, pacing_mode: "fixed_cadence", cadence_us: 500_000, accent_color: "#EF476F",
+      motion_style: "none", transition_style: "none", effect_style: "none", slots,
+    })),
+    video_clips: [], image_clips: [], text_clips: [], quiz_clips: [], audio_clips: [],
+  };
+  const normalized = context.window.TCCompositionRenderer.normalizeComposition(composition);
+  assert.equal(normalized.imageSequencers.length, layouts.length);
+  assert.deepEqual([...normalized.imageSequencers.map(({ visible }) => visible)], layouts.map(() => true));
+  assert.equal(normalized.imageSequencers[0].slots[0].cropMode, "cover");
+  assert.equal(normalized.imageSequencers[0].slots[1].cropMode, "contain");
+  assert.equal(context.window.TCCompositionRenderer.normalizeComposition({
+    ...composition,
+    disabled_clip_ids: ["seq-full_bleed"],
+  }).imageSequencers[0].visible, false);
+  assert.equal(context.window.TCCompositionRenderer.normalizeComposition({
+    ...composition,
+    solo_track_id: "other-track",
+  }).imageSequencers[0].visible, false);
+  assert.equal(context.window.TCCompositionRenderer.normalizeComposition({
+    ...composition,
+    tracks: [{ track_id: "visual", visible: false, muted: false }],
+  }).imageSequencers[0].visible, false);
+
+  const renderer = await context.window.TCCompositionRenderer.createCompositionRenderer({ replaceChildren() {} }, {});
+  renderer.setComposition(composition, 249_999);
+  await renderer.seekAndRender(249_999);
+  const stage = renderer.app.stage.children[0];
+  const roots = () => stage.children.filter((child) => child.zIndex === 1.5);
+  assert.equal(roots().length, 0);
+
+  renderer.setComposition(composition, 250_000, { soloTrackId: "other-track" });
+  await renderer.seekAndRender(250_000);
+  assert.equal(roots().length, 0);
+
+  renderer.setComposition({
+    ...composition,
+    imageSequencers: [],
+    image_sequencers: composition.image_sequencers,
+  }, 250_000);
+  await renderer.seekAndRender(250_000);
+  assert.equal(roots().length, layouts.length);
+  assert.throws(() => renderer.setComposition({
+    ...composition,
+    imageSequencers: composition.image_sequencers,
+    image_sequencers: composition.image_sequencers.map((sequencer) => ({ ...sequencer, instance_id: `${sequencer.instance_id}-other` })),
+  }, 250_000), /listes de séquenceurs.*ambiguës/u);
+
+  assert.throws(() => renderer.setComposition({
+    ...composition,
+    image_sequencers: [{ ...composition.image_sequencers[0], layout: "proof_stats" }],
+  }, 250_000), /valeurs statistiques explicites/u);
+  assert.throws(() => renderer.setComposition({
+    ...composition,
+    assets: composition.assets.map(({ asset_id, kind }) => ({ asset_id, kind, url: "" })),
+  }, 250_000), /URL d’image résolue/u);
+  await renderer.seekAndRender(250_000);
+  assert.equal(roots().length, layouts.length);
+
+  renderer.setComposition(composition, 250_000);
+  await renderer.seekAndRender(250_000);
+  assert.equal(roots().length, layouts.length);
+  const cellsPerLayout = roots().map((root) => root.children.filter((child) => child instanceof Container).length);
+  assert.deepEqual(cellsPerLayout, [1, 3, 3, 2, 4, 1, 1]);
+  const nestedSprites = (node) => [
+    ...(node instanceof Sprite ? [node] : []),
+    ...(node.children || []).flatMap(nestedSprites),
+  ];
+  const firstFrameSprites = nestedSprites(roots()[0]);
+  assert.equal(firstFrameSprites.length, 1);
+  assert.equal(firstFrameSprites[0].scale.x, 1.6);
+  assert.ok(loadedUrls.includes("https://fixture/a.jpg"));
+
+  renderer.setComposition({ ...composition, disabled_clip_ids: ["seq-full_bleed"] }, 250_000);
+  await renderer.seekAndRender(250_000);
+  assert.equal(roots().length, layouts.length - 1);
+
+  renderer.setComposition({
+    ...composition,
+    tracks: [{ track_id: "visual", visible: false, muted: false }],
+  }, 250_000);
+  await renderer.seekAndRender(250_000);
+  assert.equal(roots().length, 0);
+
+  renderer.setComposition({
+    ...composition,
+    tracks: [{ track_id: "visual", visible: true, muted: true }],
+  }, 250_000);
+  await renderer.seekAndRender(250_000);
+  assert.equal(roots().length, layouts.length);
+
+  await renderer.seekAndRender(750_000);
+  assert.equal(roots().length, layouts.length);
+  const secondFrameSprites = nestedSprites(roots()[0]);
+  assert.equal(secondFrameSprites.length, 1);
+  assert.equal(secondFrameSprites[0].scale.x, 1.2);
+  assert.ok(loadedUrls.includes("https://fixture/b.jpg"));
+  renderer.setComposition({
+    ...composition,
+    image_sequencers: [],
+  }, 750_000);
+  assert.equal(roots().length, 0);
+  await renderer.seekAndRender(750_000);
+  assert.equal(roots().length, 0);
+  await renderer.seekAndRender(1_750_000);
+  assert.equal(roots().length, 0);
+  renderer.destroy();
 });

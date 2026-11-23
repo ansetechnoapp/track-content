@@ -204,7 +204,7 @@ pub fn decode_image_bytes(bytes: &[u8]) -> Result<egui::ColorImage, String> {
     ))
 }
 
-fn decode_svg_bytes(bytes: &[u8]) -> Result<egui::ColorImage, String> {
+pub fn decode_svg_bytes(bytes: &[u8]) -> Result<egui::ColorImage, String> {
     ensure_preview_bytes_within_limit(bytes.len() as u64)?;
     let options = svg_preview_options();
     let image = egui_extras::image::load_svg_bytes_with_size(

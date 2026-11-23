@@ -17,7 +17,6 @@ import {
   AudioPipelineWorkspace,
   CapCutControlRoom,
   CapCutFrameAnimationStudio,
-  CapCutReuseStudio,
   CapCutSpeechStudio,
   ContentMediaClassifier,
   HyperFramesWorkspace,
@@ -50,8 +49,6 @@ type Props = {
     label: string,
     projectPath?: string,
   ) => Promise<void>;
-  onCreateStudioProject?: (initialTitle?: string) => void;
-  projectSelectionControlled?: boolean;
   onAudacityLinkChanged: AudioPipelineWorkspaceProps["onAudacityLinkChanged"];
   onMediaChanged: (media: ContentMediaRecord[]) => Promise<void>;
 };
@@ -111,7 +108,6 @@ export default function StudioToolWorkspace({
   onNavigateCapcutMedia,
   onLinkDraft,
   onReplaceCapcutDraft,
-  projectSelectionControlled = false,
   onAudacityLinkChanged,
   onMediaChanged,
 }: Props) {
@@ -202,17 +198,6 @@ export default function StudioToolWorkspace({
           linkedDraftId={currentLinkedDraftId}
         />
       );
-    case "reuse":
-      return (
-        <CapCutReuseStudio
-          key={`reuse:${activeProjectId || "global"}:${currentLinkedDraftId}`}
-          embedded
-          projectId={activeProjectId}
-          initialDraftId={currentLinkedDraftId}
-          linkedDraftId={currentLinkedDraftId}
-          lockedDraftId={currentLinkedDraftId}
-        />
-      );
     case "motion":
       return (
         <MotionStudio
@@ -280,7 +265,7 @@ export default function StudioToolWorkspace({
         />
       );
     case "dossiers":
-      return <ProjectDossierPanel projectId={activeProjectId} projectSelectionControlled={projectSelectionControlled} />;
+      return <ProjectDossierPanel />;
     case "media":
       return (
         <ContentMediaClassifier

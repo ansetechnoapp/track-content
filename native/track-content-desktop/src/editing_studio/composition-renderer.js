@@ -6,6 +6,183 @@
     return value === undefined ? fallback : value;
   }
 
+  function imageSequencerCollection(source) {
+    const camel = source.imageSequencers;
+    const snake = source.image_sequencers;
+    if (camel !== undefined && snake !== undefined) {
+      if (camel === snake) return camel;
+      if (Array.isArray(camel) && Array.isArray(snake)) {
+        if (camel.length === 0) return snake;
+        if (snake.length === 0) return camel;
+      }
+      throw new Error("La composition fournit deux listes de séquenceurs d’images ambiguës.");
+    }
+    return camel === undefined ? (snake === undefined ? [] : snake) : camel;
+  }
+
+  const IMAGE_SEQUENCER_LAYOUTS = new Set([
+    "full_bleed",
+    "detail_pair",
+    "collage_three",
+    "split_compare",
+    "filmstrip",
+    "annotated_card",
+    "timeline_axis",
+  ]);
+  const SEQUENCER_PACING_MODES = new Set(["fixed_cadence", "equal_duration", "voice_sync", "marker_sync"]);
+  const MAX_SEQUENCER_DURATION_US = 6 * 60 * 60 * 1_000_000;
+
+  function sequencerInteger(value, label, minimum = 0) {
+    const number = Number(value);
+    if (!Number.isSafeInteger(number) || number < minimum) throw new Error(`${label} du séquenceur invalide.`);
+    return number;
+  }
+
+  function sequencerRect(x, y, width, height, extra = {}) {
+    return { x, y, width, height, ...extra };
+  }
+
+  function sequencerCellRects(layout, width, height) {
+    const shortSide = Math.min(width, height);
+    if (layout === "full_bleed" || layout === "timeline_axis") {
+      return { active: sequencerRect(0, 0, width, height) };
+    }
+    if (layout === "annotated_card") {
+      const cardWidth = width * 0.88;
+      const cardHeight = height * 0.88;
+      return {
+        active: sequencerRect((width - cardWidth) / 2, (height - cardHeight) / 2, cardWidth, cardHeight, { rounded: true }),
+      };
+    }
+    const detail = layout === "detail_pair";
+    const collage = layout === "collage_three";
+    const filmstrip = layout === "filmstrip";
+    const padding = shortSide * (detail ? 0.012 : (filmstrip || collage ? 0.01 : 0.01));
+    const gap = padding;
+    const innerWidth = Math.max(1, width - 2 * padding);
+    const innerHeight = Math.max(1, height - 2 * padding);
+    if (detail || collage) {
+      const ratio = detail ? 1.75 : 1.55;
+      const columnWidth = Math.max(1, innerWidth - gap) / (ratio + 1) * ratio;
+      const rightWidth = Math.max(1, innerWidth - gap - columnWidth);
+      const rowHeight = Math.max(1, innerHeight - gap) / 2;
+      return detail ? {
+        hero: sequencerRect(padding, padding, columnWidth, innerHeight),
+        leftDetail: sequencerRect(padding + columnWidth + gap, padding, rightWidth, rowHeight),
+        rightDetail: sequencerRect(padding + columnWidth + gap, padding + rowHeight + gap, rightWidth, rowHeight),
+      } : {
+        lead: sequencerRect(padding, padding, columnWidth, innerHeight),
+        upperRight: sequencerRect(padding + columnWidth + gap, padding, rightWidth, rowHeight),
+        lowerRight: sequencerRect(padding + columnWidth + gap, padding + rowHeight + gap, rightWidth, rowHeight),
+      };
+    }
+    if (filmstrip) {
+      const stripHeight = height * 0.23;
+      const heroHeight = Math.max(1, innerHeight - gap - stripHeight);
+      const thumbnailWidth = Math.max(1, (innerWidth - 2 * gap) / 3);
+      const stripY = padding + heroHeight + gap;
+      return {
+        hero: sequencerRect(padding, padding, innerWidth, heroHeight),
+        previousThumbnail: sequencerRect(padding, stripY, thumbnailWidth, stripHeight),
+        activeThumbnail: sequencerRect(padding + thumbnailWidth + gap, stripY, thumbnailWidth, stripHeight),
+        nextThumbnail: sequencerRect(padding + 2 * (thumbnailWidth + gap), stripY, thumbnailWidth, stripHeight),
+      };
+    }
+    const columnWidth = Math.max(1, (innerWidth - gap) / 2);
+    return {
+      left: sequencerRect(padding, padding, columnWidth, innerHeight),
+      right: sequencerRect(padding + columnWidth + gap, padding, columnWidth, innerHeight),
+    };
+  }
+
+  function projectImageSequencerFrame(sequence, timeUs, width, height) {
+    if (!sequence || !Number.isSafeInteger(Number(timeUs))) throw new Error("Le temps de projection du séquenceur est invalide.");
+    if (sequence.visible === false) return null;
+    const time = Number(timeUs);
+    const startUs = sequence.startUs;
+    const endUs = startUs + sequence.durationUs;
+    if (time < startUs || time >= endUs) return null;
+    const slots = sequence.slots;
+    let low = 0;
+    let high = slots.length;
+    let activeIndex = -1;
+    while (low < high) {
+      const middle = low + Math.floor((high - low) / 2);
+      const slot = slots[middle];
+      if (time < slot.startUs) high = middle;
+      else if (time >= slot.endUs) low = middle + 1;
+      else {
+        activeIndex = middle;
+        break;
+      }
+    }
+    if (activeIndex < 0) return null;
+    const active = slots[activeIndex];
+    const rects = sequencerCellRects(sequence.layout, width, height);
+    const take = (index, role) => {
+      const slot = slots[index] || null;
+      const rect = rects[role];
+      if (!rect) return null;
+      return {
+        role,
+        slotId: slot?.id ?? null,
+        slotIndex: slot?.index ?? null,
+        assetId: slot?.assetId ?? null,
+        url: slot?.url ?? "",
+        cropMode: slot?.cropMode ?? "cover",
+        label: slot?.label ?? "",
+        ...rect,
+      };
+    };
+    let cells;
+    switch (sequence.layout) {
+      case "full_bleed":
+        cells = [take(activeIndex, "active")];
+        break;
+      case "detail_pair":
+        cells = [take(activeIndex, "hero"), take(activeIndex - 1, "leftDetail"), take(activeIndex + 1, "rightDetail")];
+        break;
+      case "collage_three":
+        cells = [take(activeIndex, "lead"), take(activeIndex + 1, "upperRight"), take(activeIndex + 2, "lowerRight")];
+        break;
+      case "split_compare":
+        cells = [take(activeIndex, "left"), take(activeIndex + 1, "right")];
+        break;
+      case "filmstrip":
+        cells = [
+          take(activeIndex, "hero"),
+          take(activeIndex - 1, "previousThumbnail"),
+          take(activeIndex, "activeThumbnail"),
+          take(activeIndex + 1, "nextThumbnail"),
+        ];
+        break;
+      case "annotated_card":
+        cells = [take(activeIndex, "active")];
+        break;
+      case "timeline_axis":
+        cells = [take(activeIndex, "active")];
+        break;
+      default:
+        throw new Error("La mise en page du séquenceur n’est pas prise en charge par PixiJS.");
+    }
+    return {
+      instanceId: sequence.id,
+      trackIndex: sequence.trackIndex,
+      layout: sequence.layout,
+      accentColor: sequence.accentColor,
+      startUs,
+      endUs,
+      activeSlotIndex: activeIndex,
+      activeSlotId: active.id,
+      position: activeIndex + 1,
+      total: slots.length,
+      progress: Math.max(0, Math.min(1, (time - startUs) / sequence.durationUs)),
+      annotation: active.label,
+      frameKey: sequence.id + ":" + activeIndex,
+      cells: cells.filter(Boolean),
+    };
+  }
+
   function isQuizPortraitFormat(width, height) {
     return Number.isSafeInteger(width) && Number.isSafeInteger(height)
       && width > 0 && height > 0 && width * 16 === height * 9;
@@ -147,7 +324,7 @@
     return clip.muted === true || clip.sourceAudioMuted === true;
   }
 
-  function normalizeComposition(source) {
+  function normalizeComposition(source, renderOptions = {}) {
     const videoPlaybackRates = first(source, "videoPlaybackRates", "video_playback_rates", {}) || {};
     const videoFitModes = first(source, "videoFitModes", "video_fit_modes", {}) || {};
     const visualFitModes = first(source, "visualFitModes", "visual_fit_modes", {}) || {};
@@ -201,24 +378,157 @@
         };
       });
     }
-    const tracks = (first(source, "tracks", "tracks", []) || []).map((track) => ({
+    const sourceTracks = first(source, "tracks", "tracks", []) || [];
+    if (!Array.isArray(sourceTracks)) throw new Error("La liste des pistes de la composition est invalide.");
+    const tracks = sourceTracks.map((track) => ({
       locked: Boolean(track.locked),
       visible: first(track, "visible", "visible", true) !== false,
       muted: first(track, "muted", "muted", false) === true,
     }));
+    const soloTrackIdValue = first(renderOptions, "soloTrackId", "solo_track_id",
+      first(source, "soloTrackId", "solo_track_id", ""));
+    const soloTrackId = soloTrackIdValue === null || soloTrackIdValue === undefined || soloTrackIdValue === ""
+      ? ""
+      : String(soloTrackIdValue);
     const trackState = (clip) => {
       const trackIndex = Number(first(clip, "trackIndex", "track_index", 0));
       const track = tracks[trackIndex] || {};
       const disabled = disabledClipIds.has(first(clip, "id", "clip_id", ""));
+      const sourceTrackId = String(first(clip, "trackId", "track_id", sourceTracks[trackIndex]?.track_id ?? ""));
+      const soloHidden = Boolean(soloTrackId && sourceTrackId && sourceTrackId !== soloTrackId);
       return {
         trackIndex,
-        visible: !disabled
+        visible: !disabled && !soloHidden
           && first(clip, "visible", "visible", track.visible ?? true) !== false,
         muted: disabled
+          || soloHidden
           || first(clip, "muted", "muted", false) === true
           || track.muted === true,
       };
     };
+    const rawSequencers = imageSequencerCollection(source);
+    if (!Array.isArray(rawSequencers)) throw new Error("La liste des séquenceurs d’images est invalide.");
+    if (rawSequencers.length > 10_000) throw new Error("La composition dépasse 10 000 séquenceurs d’images.");
+    const sourceAssetsValue = first(source, "assets", "assets", undefined);
+    if (sourceAssetsValue !== undefined && !Array.isArray(sourceAssetsValue)) {
+      throw new Error("La liste des assets de la composition est invalide.");
+    }
+    const sourceAssets = Array.isArray(sourceAssetsValue) ? sourceAssetsValue : [];
+    const assetsById = new Map();
+    for (const asset of sourceAssets) {
+      const assetId = String(first(asset, "assetId", "asset_id", ""));
+      if (!assetId) continue;
+      if (assetsById.has(assetId)) throw new Error("Un asset du séquenceur est dupliqué.");
+      assetsById.set(assetId, asset);
+    }
+    const assetUrls = first(source, "assetUrls", "asset_urls", {});
+    if (!assetUrls || typeof assetUrls !== "object" || Array.isArray(assetUrls)) {
+      throw new Error("La table d’URLs des assets est invalide.");
+    }
+    const normalizedImageSequencers = [];
+    let sequencerItemCount = rawSequencers.length;
+    const instanceIds = new Set();
+    for (const instance of rawSequencers) {
+      if (!instance || typeof instance !== "object" || Array.isArray(instance)) {
+        throw new Error("Une instance de séquenceur d’images est invalide.");
+      }
+      const id = String(first(instance, "instanceId", "instance_id", ""));
+      const trackId = String(first(instance, "trackId", "track_id", ""));
+      if (!id || id.length > 120 || instanceIds.has(id)) {
+        throw new Error("Les identifiants des séquenceurs d’images doivent être uniques et non vides.");
+      }
+      instanceIds.add(id);
+      const trackMatches = sourceTracks.map((track, index) => ({ track, index }))
+        .filter(({ track }) => String(first(track, "trackId", "track_id", "")) === trackId);
+      if (!trackId || trackMatches.length !== 1) {
+        throw new Error("Un séquenceur d’images référence une piste absente ou dupliquée.");
+      }
+      const trackIndex = trackMatches[0].index;
+      const track = tracks[trackIndex];
+      const startUs = sequencerInteger(first(instance, "startUs", "start_us", undefined), "Le début");
+      const durationUs = sequencerInteger(first(instance, "durationUs", "duration_us", undefined), "La durée", 1);
+      const endUs = startUs + durationUs;
+      if (!Number.isSafeInteger(endUs) || endUs > MAX_SEQUENCER_DURATION_US) {
+        throw new Error("La plage du séquenceur dépasse six heures.");
+      }
+      const layout = String(first(instance, "layout", "layout", "full_bleed"));
+      if (layout === "proof_stats") throw new Error("Le layout proof_stats exige des valeurs statistiques explicites.");
+      if (layout === "reveal_cta") throw new Error("Le layout reveal_cta exige un texte d’appel à l’action explicite.");
+      if (!IMAGE_SEQUENCER_LAYOUTS.has(layout)) throw new Error("La mise en page du séquenceur n’est pas prise en charge par PixiJS.");
+      const pacingMode = String(first(instance, "pacingMode", "pacing_mode", "fixed_cadence"));
+      if (!SEQUENCER_PACING_MODES.has(pacingMode)) throw new Error("Le mode de pacing du séquenceur n’est pas pris en charge.");
+      const cadenceUs = sequencerInteger(first(instance, "cadenceUs", "cadence_us", 500_000), "La cadence", 1);
+      if (cadenceUs < 250_000 || cadenceUs > 3_000_000) throw new Error("La cadence du séquenceur est hors limites.");
+      for (const [style, fallback] of [["motionStyle", "none"], ["transitionStyle", "none"], ["effectStyle", "none"]]) {
+        if (String(first(instance, style, style.replace(/[A-Z]/gu, (letter) => "_" + letter.toLowerCase()), fallback)) !== "none") {
+          throw new Error("Les mouvements, transitions et effets du séquenceur ne sont pas pris en charge par PixiJS.");
+        }
+      }
+      const accentColor = String(first(instance, "accentColor", "accent_color", "#EF476F"));
+      if (!/^#[0-9a-f]{6}$/iu.test(accentColor)) throw new Error("La couleur d’accent du séquenceur est invalide.");
+      const rawSlots = first(instance, "slots", "slots", []);
+      if (!Array.isArray(rawSlots) || rawSlots.length < 1 || rawSlots.length > 10_000) {
+        throw new Error("Un séquenceur Pixi doit contenir entre un et 10 000 slots.");
+      }
+      sequencerItemCount += rawSlots.length;
+      if (sequencerItemCount > 10_000) throw new Error("La composition dépasse la limite de 10 000 clips et slots.");
+      const slotIds = new Set();
+      let cursorUs = startUs;
+      const slots = rawSlots.map((slot, index) => {
+        if (!slot || typeof slot !== "object" || Array.isArray(slot)) throw new Error("Un slot du séquenceur est invalide.");
+        const slotId = String(first(slot, "slotId", "slot_id", ""));
+        if (!slotId || slotId.length > 120 || slotIds.has(slotId)
+          || Number(first(slot, "index", "index", -1)) !== index) {
+          throw new Error("Les slots doivent avoir des identifiants uniques et un ordre continu.");
+        }
+        slotIds.add(slotId);
+        const slotDurationUs = sequencerInteger(first(slot, "durationUs", "duration_us", undefined), "La durée du slot", 1);
+        cursorUs += slotDurationUs;
+        if (!Number.isSafeInteger(cursorUs) || cursorUs > endUs) throw new Error("Les slots dépassent le conteneur du séquenceur.");
+        const rawAssetId = first(slot, "assetId", "asset_id", null);
+        const assetId = rawAssetId === null || rawAssetId === undefined ? null : String(rawAssetId);
+        const asset = assetId === null ? null : assetsById.get(assetId);
+        if (assetId !== null && sourceAssetsValue !== undefined && (!asset || String(asset.kind) !== "image")) {
+          throw new Error("Un slot du séquenceur référence une image absente ou non image.");
+        }
+        const rawLabel = first(slot, "customLabel", "custom_label", "");
+        const label = String(rawLabel ?? "");
+        if (label.length > 120) throw new Error("Le libellé d’un slot dépasse 120 caractères.");
+        const cropMode = String(first(slot, "cropMode", "crop_mode", "cover"));
+        if (cropMode !== "cover" && cropMode !== "contain") throw new Error("Le cadrage du slot n’est pas pris en charge.");
+        const url = assetId === null ? "" : String(first(slot, "url", "url",
+          asset?.url || assetUrls[assetId] || ""));
+        return {
+          id: slotId,
+          index,
+          assetId,
+          label,
+          durationUs: slotDurationUs,
+          cropMode,
+          url,
+          startUs: cursorUs - slotDurationUs,
+          endUs: cursorUs,
+        };
+      });
+      if (cursorUs !== endUs) throw new Error("La somme des slots doit correspondre à la durée du séquenceur.");
+      const disabled = disabledClipIds.has(id);
+      const soloHidden = Boolean(soloTrackId && trackId !== soloTrackId);
+      normalizedImageSequencers.push({
+        id,
+        trackId,
+        trackIndex,
+        startUs,
+        durationUs,
+        endUs,
+        layout,
+        pacingMode,
+        cadenceUs,
+        accentColor,
+        slots,
+        visible: !disabled && !soloHidden && track.visible !== false,
+        muted: disabled || soloHidden || track.muted === true,
+      });
+    }
     return {
       width: Number(source.width),
       height: Number(source.height),
@@ -238,6 +548,8 @@
       clipVisualVariations,
       clipEffects,
       tracks,
+      soloTrackId,
+      imageSequencers: normalizedImageSequencers,
       textAudio: normalizeTextAudio(first(source, "textAudio", "text_audio", {})),
       keyframes: (source.keyframes || []).map((key) => ({
         id: first(key, "id", "keyframe_id", ""),
@@ -1029,6 +1341,7 @@
     let textSprites = [];
     let quizRuntimes = [];
     const imageSprites = new Map();
+    const sequencerRuntimes = new Map();
     const imageAssetOperations = new Map();
     const pendingImageReleases = new Map();
     const creativeMotion = global.StudioCreativeMotion?.create(
@@ -2135,6 +2448,31 @@
       }
     }
 
+    function destroySequencerRuntime(instanceId) {
+      const runtime = sequencerRuntimes.get(instanceId);
+      if (!runtime) return;
+      for (const [clipId, parent] of runtime.cellParents) {
+        const record = imageSprites.get(clipId);
+        if (record?.sprite) {
+          try { parent.removeChild(record.sprite); } catch {}
+        }
+      }
+      try {
+        stage.removeChild(runtime.root);
+        runtime.root.destroy({ children: true });
+      } catch {}
+      sequencerRuntimes.delete(instanceId);
+    }
+
+    function clearSequencerRuntimes() {
+      for (const instanceId of [...sequencerRuntimes.keys()]) destroySequencerRuntime(instanceId);
+    }
+
+    function sequencerCellClipId(instanceId, role, slotId) {
+      return "\u0000sequencer:" + encodeURIComponent(instanceId) + ":"
+        + encodeURIComponent(role) + ":" + encodeURIComponent(slotId);
+    }
+
     async function loadImage(clip) {
       let record = imageSprites.get(clip.id);
       if (record && record.url !== clip.url) {
@@ -2199,14 +2537,180 @@
       return loaded;
     }
 
+    function sequencerText(parent, value, x, y, fontSize, maxWidth, options = {}) {
+      const node = new PIXI.Text({
+        text: String(value ?? ""),
+        style: new PIXI.TextStyle({
+          fontFamily: "Arial, Helvetica, sans-serif",
+          fontSize,
+          fontWeight: String(options.weight || 700),
+          fill: options.color || "#ffffff",
+          align: options.align || "left",
+          wordWrap: true,
+          wordWrapWidth: Math.max(1, maxWidth),
+          lineHeight: Math.round(fontSize * 1.08),
+        }),
+      });
+      node.anchor.set(options.anchorX ?? 0, options.anchorY ?? 0);
+      node.position.set(x, y);
+      parent.addChild(node);
+      return node;
+    }
+
+    function createSequencerRuntime(frame, loadedById) {
+      const root = new PIXI.Container();
+      root.zIndex = trackLayerZ(frame.trackIndex, 1.5);
+      root.eventMode = "none";
+      const cellParents = new Map();
+      const clipIds = [];
+      const width = composition.width;
+      const height = composition.height;
+      const shortSide = Math.min(width, height);
+      if (frame.layout !== "full_bleed" && frame.layout !== "timeline_axis") {
+        const backdrop = new PIXI.Graphics();
+        backdrop.rect(0, 0, width, height).fill("#07111b");
+        root.addChild(backdrop);
+      }
+      for (const cell of frame.cells) {
+        const viewport = new PIXI.Container();
+        viewport.position.set(cell.x, cell.y);
+        const background = new PIXI.Graphics();
+        if (cell.rounded) background.roundRect(0, 0, cell.width, cell.height, Math.min(18, shortSide * 0.018)).fill("#0b2030");
+        else background.rect(0, 0, cell.width, cell.height).fill("#0b2030");
+        viewport.addChild(background);
+
+        const mask = new PIXI.Graphics();
+        if (cell.rounded) mask.roundRect(0, 0, cell.width, cell.height, Math.min(18, shortSide * 0.018)).fill("#ffffff");
+        else mask.rect(0, 0, cell.width, cell.height).fill("#ffffff");
+        const content = new PIXI.Container();
+        content.mask = mask;
+        // Pixi v8 requires a mask to be on the display list before its masked content.
+        viewport.addChild(mask, content);
+
+        if (cell.assetId) {
+          if (!cell.clipId) throw new Error("L’image du slot ne possède pas d’identifiant de rendu.");
+          const loaded = loadedById.get(cell.clipId);
+          if (!loaded?.sprite?.texture || loaded.sprite.texture.destroyed
+            || !loaded.sprite.texture.width || !loaded.sprite.texture.height) {
+            throw new Error(`L’image du slot ${cell.slotId} n’a pas fourni de texture utilisable.`);
+          }
+          const sprite = loaded.sprite;
+          stage.removeChild(sprite);
+          content.addChild(sprite);
+          const scaleMethod = cell.cropMode === "cover" ? Math.max : Math.min;
+          const scale = scaleMethod(cell.width / sprite.texture.width, cell.height / sprite.texture.height);
+          sprite.scale.set(scale);
+          sprite.position.set(cell.width / 2, cell.height / 2);
+          sprite.visible = true;
+          cellParents.set(cell.clipId, content);
+          clipIds.push(cell.clipId);
+        }
+
+        if (cell.label) {
+          const labelSize = Math.max(12, Math.min(16, shortSide * 0.018));
+          const padX = Math.max(7, shortSide * 0.008);
+          const padY = Math.max(3, shortSide * 0.004);
+          const labelBg = new PIXI.Graphics();
+          labelBg.roundRect(
+            shortSide * 0.04,
+            Math.max(0, cell.height - labelSize - 2 * padY - shortSide * 0.04),
+            Math.min(cell.width * 0.72, Math.max(90, String(cell.label).length * labelSize * 0.65 + 2 * padX)),
+            labelSize + 2 * padY,
+            5,
+          ).fill({ color: "#08111f", alpha: 0.82 });
+          viewport.addChild(labelBg);
+          sequencerText(
+            viewport,
+            cell.label,
+            shortSide * 0.04 + padX,
+            Math.max(0, cell.height - labelSize - padY - shortSide * 0.04),
+            labelSize,
+            cell.width * 0.66,
+          );
+        }
+        root.addChild(viewport);
+      }
+
+      if (frame.layout === "annotated_card") {
+        const card = frame.cells[0];
+        const border = new PIXI.Graphics();
+        border.roundRect(card.x, card.y, card.width, card.height, Math.min(18, shortSide * 0.018))
+          .stroke({ color: frame.accentColor, width: Math.max(3, shortSide * 0.003) });
+        root.addChild(border);
+        if (frame.annotation) {
+          const badgeX = card.x + card.width * 0.04;
+          const badgeY = card.y + card.height * 0.04;
+          const badgeWidth = Math.min(card.width * 0.6, Math.max(120, frame.annotation.length * shortSide * 0.014 + 24));
+          const badgeHeight = Math.max(28, shortSide * 0.04);
+          const badge = new PIXI.Graphics();
+          badge.roundRect(badgeX, badgeY, badgeWidth, badgeHeight, badgeHeight / 2)
+            .fill({ color: "#07111b", alpha: 0.9 });
+          root.addChild(badge);
+          sequencerText(root, frame.annotation, badgeX + 10, badgeY + badgeHeight * 0.16,
+            Math.max(16, shortSide * 0.022), badgeWidth - 20, { weight: 800 });
+        }
+      }
+
+      if (frame.layout === "timeline_axis") {
+        const barX = width * 0.05;
+        const barY = height * 0.94;
+        const barWidth = width * 0.9;
+        const barHeight = Math.max(8, shortSide * 0.012);
+        const progressBar = new PIXI.Graphics();
+        progressBar.roundRect(barX, barY, barWidth, barHeight, barHeight / 2)
+          .fill({ color: "#08111f", alpha: 0.82 });
+        progressBar.roundRect(barX + 1, barY + 1, Math.max(0, (barWidth - 2) * frame.progress), Math.max(1, barHeight - 2), barHeight / 2)
+          .fill(frame.accentColor);
+        root.addChild(progressBar);
+        sequencerText(root, `${frame.position} / ${frame.total}`, width * 0.95, height * 0.88,
+          Math.max(13, shortSide * 0.018), width * 0.35, { anchorX: 1, align: "right" });
+      }
+
+      stage.addChild(root);
+      return { root, cellParents, clipIds, frameKey: frame.frameKey };
+    }
+
     async function updateImages(timeUs) {
       const currentComposition = composition;
       const clips = currentComposition.imageClips
         .filter((clip) => clip.visible !== false
           && timeUs >= clip.startUs && timeUs < clip.startUs + clip.durationUs)
         .sort((left, right) => right.trackIndex - left.trackIndex);
-      clearImages(new Set(clips.map((clip) => clip.id)));
-      const loaded = await Promise.all(clips.map((clip) => loadImage(clip)));
+
+      const sequenceFrames = currentComposition.imageSequencers
+        .map((sequencer) => projectImageSequencerFrame(
+          sequencer, timeUs, currentComposition.width, currentComposition.height,
+        ))
+        .filter(Boolean);
+      const sequenceClips = [];
+      for (const frame of sequenceFrames) {
+        for (const cell of frame.cells) {
+          if (!cell.assetId) continue;
+          if (!cell.url) throw new Error(`Le slot ${cell.slotId} ne possède pas d’URL d’image résolue.`);
+          cell.clipId = sequencerCellClipId(frame.instanceId, cell.role, cell.slotId);
+          sequenceClips.push({
+            id: cell.clipId,
+            assetId: cell.assetId,
+            url: cell.url,
+            startUs: frame.startUs,
+            durationUs: frame.endUs - frame.startUs,
+            trackIndex: frame.trackIndex,
+            visible: true,
+            sequencerCell: cell,
+          });
+        }
+      }
+      const framesById = new Map(sequenceFrames.map((frame) => [frame.instanceId, frame]));
+      for (const [instanceId, runtime] of sequencerRuntimes) {
+        const nextFrame = framesById.get(instanceId);
+        if (!nextFrame || nextFrame.frameKey !== runtime.frameKey) destroySequencerRuntime(instanceId);
+      }
+      const keepIds = new Set([...clips.map((clip) => clip.id), ...sequenceClips.map((clip) => clip.id)]);
+      clearImages(keepIds);
+      const [loaded, loadedSequences] = await Promise.all([
+        Promise.all(clips.map((clip) => loadImage(clip))),
+        Promise.all(sequenceClips.map((clip) => loadImage(clip))),
+      ]);
       if (composition !== currentComposition || disposed) return;
       for (let index = 0; index < loaded.length; index += 1) {
         const { sprite, backgroundSprite } = loaded[index];
@@ -2228,11 +2732,23 @@
           base.scaleY,
         );
       }
+      const loadedById = new Map(sequenceClips.map((clip, index) => [clip.id, loadedSequences[index]]));
+      for (const frame of sequenceFrames) {
+        if (sequencerRuntimes.has(frame.instanceId)) continue;
+        sequencerRuntimes.set(frame.instanceId, createSequencerRuntime(frame, loadedById));
+      }
       stage.sortChildren();
     }
 
     function setComposition(source, timeUs = lastTimeUs, renderOptions = {}) {
-      const nextComposition = normalizeComposition(source);
+      const nextComposition = normalizeComposition(source, renderOptions);
+      for (const sequencer of nextComposition.imageSequencers) {
+        for (const slot of sequencer.slots) {
+          if (slot.assetId !== null && !slot.url.trim()) {
+            throw new Error(`Le slot ${slot.id} du séquenceur ${sequencer.id} ne possède pas d’URL d’image résolue.`);
+          }
+        }
+      }
       if (!Number.isInteger(nextComposition.width) || !Number.isInteger(nextComposition.height)
         || nextComposition.width < 1 || nextComposition.height < 1) {
         throw new Error("La résolution du montage est invalide.");
@@ -2256,6 +2772,7 @@
       previewShouldPlay = false;
       pendingPreview = null;
       const nextTimeUs = Math.max(0, Math.min(nextComposition.durationUs, Number(timeUs) || 0));
+      clearSequencerRuntimes();
       composition = nextComposition;
       creativeMotion?.reset();
       syncVideoRuntimes(composition.videoClips);
@@ -2264,10 +2781,21 @@
         if (runtime.sprite) runtime.sprite.visible = false;
         if (runtime.backgroundSprite) runtime.backgroundSprite.visible = false;
       }
-      clearImages(new Set(composition.imageClips
+      const imageKeepIds = new Set(composition.imageClips
         .filter((clip) => clip.visible !== false
           && nextTimeUs >= clip.startUs && nextTimeUs < clip.startUs + clip.durationUs)
-        .map((clip) => clip.id)));
+        .map((clip) => clip.id));
+      for (const sequencer of composition.imageSequencers) {
+        const frame = projectImageSequencerFrame(
+          sequencer, nextTimeUs, composition.width, composition.height,
+        );
+        if (!frame) continue;
+        for (const cell of frame.cells) {
+          if (!cell.assetId) continue;
+          imageKeepIds.add(sequencerCellClipId(frame.instanceId, cell.role, cell.slotId));
+        }
+      }
+      clearImages(imageKeepIds);
       renderWidth = outputWidth;
       renderHeight = outputHeight;
       app.renderer.resize(renderWidth, renderHeight);
@@ -2624,6 +3152,7 @@
         creativeMotion?.destroy();
         clearText();
         clearQuizRuntimes();
+        clearSequencerRuntimes();
         clearImages();
         app.destroy(true);
       },
@@ -2657,7 +3186,7 @@
 
   async function probeH264Encoder(width, height, fps) {
     if (typeof VideoEncoder === "undefined") {
-      throw new Error("VideoEncoder WebCodecs n’est pas disponible dans la surface CEF Outils web.");
+      throw new Error("VideoEncoder WebCodecs n’est pas disponible dans CanvasRenderer CEF windowless.");
     }
     const config = {
       codec: baselineH264Codec(width, height, fps),
@@ -2674,19 +3203,19 @@
     try {
       supported = await VideoEncoder.isConfigSupported(config);
     } catch (error) {
-      throw new Error("La surface CEF Outils web n’a pas pu vérifier son encodeur H.264 Annex B.", { cause: error });
+      throw new Error("CanvasRenderer CEF windowless n’a pas pu vérifier son encodeur H.264 Annex B.", { cause: error });
     }
     if (!supported.supported || supported.config?.codec !== config.codec
       || supported.config?.width !== width || supported.config?.height !== height
       || supported.config?.avc?.format !== "annexb") {
-      throw new Error(`La surface CEF Outils web ne peut pas encoder ${width} × ${height} à ${fps} i/s en H.264 Baseline Annex B (${config.codec}).`);
+      throw new Error(`CanvasRenderer CEF windowless ne peut pas encoder ${width} × ${height} à ${fps} i/s en H.264 Baseline Annex B (${config.codec}).`);
     }
     return supported.config;
   }
 
   async function encodeComposition(renderer, source, uploadUrl, options) {
     if (!renderer || typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") {
-      throw new Error("VideoEncoder H.264 et VideoFrame WebCodecs doivent être disponibles dans la surface CEF Outils web.");
+      throw new Error("VideoEncoder H.264 et VideoFrame WebCodecs doivent être disponibles dans CanvasRenderer CEF windowless.");
     }
     const composition = normalizeComposition(source);
     if (composition.quizClips.length

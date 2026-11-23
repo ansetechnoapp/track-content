@@ -60,67 +60,126 @@ pub fn read_canonical_projects_at(
     root: &Path,
     cached: &[ProjectRegistryProjection],
 ) -> Result<Vec<ProjectRegistryProjection>, String> {
-    let mut projects = Vec::new();
-    let mut ids = HashSet::new();
-    let mut drafts = HashSet::new();
+    let (projects, warning) = read_canonical_projects_for_display_at(root, cached)?;
+    if let Some(warning) = warning {
+        return Err(warning);
+    }
+    Ok(projects)
+}
+
+/// Recover valid rows for the project picker without weakening the registry
+/// sync preflight. A malformed folder is omitted and reported while other
+/// readable canonical folders remain available to the UI.
+pub fn read_canonical_projects_for_display(
+    cached: &[ProjectRegistryProjection],
+) -> Result<(Vec<ProjectRegistryProjection>, Option<String>), String> {
+    let root = canonical_root()?;
+    read_canonical_projects_for_display_at(&root, cached)
+}
+
+pub fn read_canonical_projects_for_display_at(
+    root: &Path,
+    cached: &[ProjectRegistryProjection],
+) -> Result<(Vec<ProjectRegistryProjection>, Option<String>), String> {
+    let mut candidates = Vec::new();
+    let mut issues = Vec::new();
     for entry in fs::read_dir(root).map_err(|error| error.to_string())? {
-        let entry = entry.map_err(|error| error.to_string())?;
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                issues.push(format!("Lecture du registre project/ impossible : {error}"));
+                continue;
+            }
+        };
         let folder_id = entry.file_name().to_string_lossy().into_owned();
         if folder_id.len() < 8 || !folder_id.bytes().all(|byte| byte.is_ascii_digit()) {
             continue;
         }
-        if !entry
-            .file_type()
-            .map_err(|error| error.to_string())?
-            .is_dir()
-        {
-            return Err(format!("{folder_id} n’est pas un dossier régulier."));
-        }
-        let contents = fs::read_to_string(entry.path().join("Info.md")).map_err(|error| {
-            if error.kind() == std::io::ErrorKind::NotFound {
-                format!("{folder_id}/Info.md est absent; initialise ce dossier avec le gestionnaire canonique de projets.")
-            } else {
-                format!("{folder_id}/Info.md illisible : {error}")
+        let is_directory = match entry.file_type() {
+            Ok(file_type) => file_type.is_dir(),
+            Err(error) => {
+                issues.push(format!("Impossible de vérifier {folder_id} : {error}"));
+                continue;
             }
-        })?;
+        };
+        if !is_directory {
+            issues.push(format!("{folder_id} n’est pas un dossier régulier."));
+            continue;
+        }
+        let contents = match fs::read_to_string(entry.path().join("Info.md")) {
+            Ok(contents) => contents,
+            Err(error) => {
+                issues.push(if error.kind() == std::io::ErrorKind::NotFound {
+                    format!("{folder_id}/Info.md est absent; initialise ce dossier avec le gestionnaire canonique de projets.")
+                } else {
+                    format!("{folder_id}/Info.md illisible : {error}")
+                });
+                continue;
+            }
+        };
         let project_id = info_value(&contents, "- Identifiant Studio (`projectId`)");
         let title = info_value(&contents, "- Titre exact du projet");
         let draft = info_value(&contents, "- Identifiant CapCut (`draftId`)");
         let draft_id = (!draft.is_empty()).then_some(draft);
-        if project_id.is_empty()
-            || title.is_empty()
-            || !ids.insert(project_id.clone())
-            || draft_id
-                .as_ref()
-                .is_some_and(|draft| !drafts.insert(draft.clone()))
-        {
-            return Err(format!(
-                "Identité canonique absente ou dupliquée dans {folder_id}."
-            ));
-        }
         let archived = info_value(&contents, "- État de la liaison")
             .to_lowercase()
             .starts_with("studio archivé")
             || info_value(&contents, "- Statut du projet").to_lowercase() == "archivé";
-        let observed = cached.iter().find(|row| {
-            row.folder_id == folder_id
-                && row.project_id == project_id
-                && row.title == title
-                && row.draft_id == draft_id
-                && row.archived == archived
-        });
-        projects.push(ProjectRegistryProjection {
+        candidates.push(ProjectRegistryProjection {
             folder_id,
             project_id,
             title,
             draft_id,
             archived,
-            link_status: observed
-                .map(|row| row.link_status.clone())
-                .unwrap_or_else(|| "unverified".to_owned()),
-            observed_capcut_title: observed.and_then(|row| row.observed_capcut_title.clone()),
-            link_issue: observed.and_then(|row| row.link_issue.clone()),
+            link_status: String::new(),
+            observed_capcut_title: None,
+            link_issue: None,
         });
+    }
+
+    let mut id_counts = std::collections::HashMap::<String, usize>::new();
+    let mut draft_counts = std::collections::HashMap::<String, usize>::new();
+    for project in &candidates {
+        if !project.project_id.is_empty() {
+            *id_counts.entry(project.project_id.clone()).or_default() += 1;
+        }
+        if let Some(draft) = &project.draft_id {
+            *draft_counts.entry(draft.clone()).or_default() += 1;
+        }
+    }
+
+    let mut projects = Vec::new();
+    for mut project in candidates {
+        let duplicate_id = id_counts.get(&project.project_id).copied().unwrap_or(0) > 1;
+        let duplicate_draft = project
+            .draft_id
+            .as_ref()
+            .and_then(|draft| draft_counts.get(draft).copied())
+            .is_some_and(|count| count > 1);
+        if project.project_id.is_empty()
+            || project.title.is_empty()
+            || duplicate_id
+            || duplicate_draft
+        {
+            issues.push(format!(
+                "Identité canonique absente ou dupliquée dans {}.",
+                project.folder_id
+            ));
+            continue;
+        }
+        let observed = cached.iter().find(|row| {
+            row.folder_id == project.folder_id
+                && row.project_id == project.project_id
+                && row.title == project.title
+                && row.draft_id == project.draft_id
+                && row.archived == project.archived
+        });
+        project.link_status = observed
+            .map(|row| row.link_status.clone())
+            .unwrap_or_else(|| "unverified".to_owned());
+        project.observed_capcut_title = observed.and_then(|row| row.observed_capcut_title.clone());
+        project.link_issue = observed.and_then(|row| row.link_issue.clone());
+        projects.push(project);
     }
     projects.sort_by(|left, right| {
         left.folder_id
@@ -128,7 +187,7 @@ pub fn read_canonical_projects_at(
             .cmp(&right.folder_id.len())
             .then(left.folder_id.cmp(&right.folder_id))
     });
-    Ok(projects)
+    Ok((projects, (!issues.is_empty()).then(|| issues.join(" "))))
 }
 
 fn info_value(contents: &str, prefix: &str) -> String {

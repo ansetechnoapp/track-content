@@ -1,5 +1,7 @@
 # Inventaire de parité `/tools` → Track Content Desktop
 
+> **État au 22 novembre 2026 :** le catalogue natif reste indépendant de l’application `/tools`, utilisée manuellement dans un navigateur. Les descriptions d’une surface Outils intégrée ci-dessous sont historiques.
+
 **Retrait du 18 novembre 2026 :** l’écran natif **Compilation rapide**, son entrée de catalogue et ses scripts dédiés ont été supprimés. La matrice ci-dessous conserve l’état historique du 3 octobre 2026; sa ligne Compilation et les anciennes preuves de paquet ne décrivent plus une fonction disponible dans la branche courante.
 
 **Retrait du 18 novembre 2026 (quiz) :** l’écran natif **Quiz vidéo**, la page web `/tools?tool=quiz-video`, leur entrée de catalogue, les commandes CLI `quiz-video validate|export` et les scripts `quiz-video.preflight` / `quiz-video.render` ont été supprimés. Le quiz se conçoit et se rend désormais uniquement dans le Studio de montage. La ligne `quiz-video` ci-dessous reste l’état historique du 3 octobre 2026 et ne décrit plus une fonction disponible dans la branche courante.

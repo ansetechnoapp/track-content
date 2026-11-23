@@ -1,12 +1,11 @@
 //! Application construction, project selection, and durable workspace state.
 
 use super::{
-    Arc, ArtifactJobs, ArtifactRecord, BTreeMap, BTreeSet, BrowserSurface,
-    Database, DossierImportMessage, Instant, NativeProjectSummary, OperationRecord, PathBuf,
+    ArtifactJobs, ArtifactRecord, BTreeMap, BTreeSet, BrowserSurface, Database, Instant,
+    NativeProjectSummary, OperationRecord, PathBuf, ProjectCreationStep, ProjectHubFilter,
     ProjectRegistrySyncUiState, Receiver, RecipeManifest, RunPlan, RunSummary, Screen,
-    TrackContentApp, VOICE_TTS_DEFAULT_VOICE, Value, VideoPreviewPlayer, WorkspaceTab,
-    audacity_comparison_ui, catalog, egui,
-    voice_tts_default_settings,
+    TrackContentApp, VOICE_TTS_DEFAULT_VOICE, Value, VideoPreviewPlayer, WorkspaceTab, catalog,
+    egui, voice_tts_default_settings,
 };
 
 pub(super) struct ShellUiState {
@@ -50,9 +49,6 @@ pub(super) struct ShellUiState {
     pub(super) project_selector_popup_was_open: bool,
     pub(super) open_tabs: Vec<WorkspaceTab>,
     pub(super) active_tab_index: usize,
-    pub(super) selected_tool_id: String,
-    pub(super) selected_reference_id: String,
-    pub(super) module_search: String,
     pub(super) module_action_id: String,
     pub(super) project_id: String,
     pub(super) draft_id: String,
@@ -88,20 +84,9 @@ pub(super) struct DossierUiState {
     pub(super) users_draft: String,
     pub(super) users_drafts: std::collections::HashMap<String, String>,
     pub(super) reload_confirmation: bool,
-    pub(super) export_path: String,
     pub(super) conflict: Option<(String, String)>,
     pub(super) search: String,
-    pub(super) group_by_type: bool,
-    pub(super) import_path: String,
-    pub(super) import_preview: Option<crate::dossiers::DossierImportPreview>,
-    pub(super) import_report: Option<crate::dossiers::DossierImportReport>,
-    pub(super) import_rx: Option<Receiver<DossierImportMessage>>,
-    pub(super) import_control: Option<Arc<crate::dossiers::DossierImportControl>>,
-    pub(super) import_busy: bool,
-    pub(super) import_status: Option<String>,
     pub(super) create_preview: Option<crate::dossiers::DossierCreatePreview>,
-    pub(super) reference_name: String,
-    pub(super) reference_content: String,
     pub(super) error: Option<String>,
     pub(super) notice: Option<String>,
 }
@@ -112,9 +97,14 @@ pub(super) struct ProjectCatalogUiState {
     pub(super) registry_projects: Vec<crate::storage::ProjectRegistryProjection>,
     pub(super) archived_registry_projects: Vec<crate::storage::ProjectRegistryProjection>,
     pub(super) creation_open: bool,
+    pub(super) creation_step: ProjectCreationStep,
+    pub(super) creation_format: crate::editing_studio::CompositionAspectRatio,
+    pub(super) creation_recipe: Option<usize>,
     pub(super) creation_title: String,
     pub(super) creation_preview: Option<Value>,
     pub(super) creation_rx: Option<Receiver<Result<Value, String>>>,
+    pub(super) hub_query: String,
+    pub(super) hub_filter: ProjectHubFilter,
     pub(super) registry_sync_run_id: Option<String>,
     pub(super) registry_sync_starting: bool,
     pub(super) registry_sync_state: ProjectRegistrySyncUiState,
@@ -251,30 +241,15 @@ pub(super) struct ScriptUiState {
 }
 
 pub(super) struct CaptureUiState {
-    pub(super) caption_conversion_generation: u64,
-    pub(super) caption_conversion_context_project_id: String,
-    pub(super) caption_conversion_context_run_id: String,
-    pub(super) caption_conversion_context_run_project_id: String,
-    pub(super) caption_conversion_context_script_id: String,
-    pub(super) caption_conversion_context_draft_id: String,
-    pub(super) caption_conversion_loading: bool,
-    pub(super) caption_conversion_rx:
-        Option<Receiver<super::capture_ui::CaptionConversionWorkerMessage>>,
-    pub(super) caption_conversion_result: Option<Value>,
-    pub(super) caption_conversion_report_path: Option<PathBuf>,
-    pub(super) caption_conversion_backup_path: Option<PathBuf>,
-    pub(super) caption_conversion_loaded_run_id: String,
-    pub(super) caption_conversion_result_error: Option<String>,
-    pub(super) caption_conversion_retry_context:
-        Option<super::capture_ui::CaptionConversionWorkerContext>,
-    pub(super) desktop_open_rx: Option<Receiver<super::capture_ui::DesktopExplorerOpenMessage>>,
+    pub(super) desktop_open_rx:
+        Option<Receiver<super::editing_studio_capcut_conversion::DesktopExplorerOpenMessage>>,
     pub(super) desktop_open_generation: u64,
     pub(super) desktop_open_pending: bool,
     pub(super) desktop_open_error: Option<String>,
 }
 
 pub(super) struct CapCutUiState {
-    pub(super) io: super::capcut_ui::CapCutIoState,
+    pub(super) io: super::capcut_support::CapCutIoState,
     pub(super) audit_report: Option<Value>,
     pub(super) audit_report_path: Option<PathBuf>,
     pub(super) audit_loading: bool,
@@ -301,39 +276,8 @@ pub(super) struct CapCutUiState {
     pub(super) preview_error: Option<String>,
 }
 
-pub(super) struct FrameAnimationUiState {
-    pub(super) io: Option<super::frame_animation_ui::FrameAnimationIoState>,
-    pub(super) loaded_project_id: String,
-    pub(super) report: Option<Value>,
-    pub(super) preflight: Option<Value>,
-    pub(super) selected_ids: BTreeSet<String>,
-    pub(super) session: Option<Value>,
-    pub(super) render: Option<Value>,
-    pub(super) insert_result: Option<Value>,
-    pub(super) templates: Vec<crate::frame_animation::FrameAnimationTemplate>,
-    pub(super) template: crate::frame_animation::FrameAnimationTemplate,
-    pub(super) mode: String,
-    pub(super) capture_density: String,
-    pub(super) capture_count: u32,
-    pub(super) duration: u32,
-    pub(super) audio: bool,
-    pub(super) insert_at: String,
-    pub(super) insert_time: f64,
-    pub(super) output_title: String,
-    pub(super) selected_capture: usize,
-    pub(super) capture_artifacts: Vec<Value>,
-    pub(super) registered_run_id: String,
-    pub(super) error: Option<String>,
-    pub(super) notice: Option<String>,
-    pub(super) import_path: String,
-    pub(super) export_path: String,
-    pub(super) save_path: String,
-    pub(super) preview: Option<(String, egui::TextureHandle)>,
-    pub(super) preview_pending_ref: Option<String>,
-}
-
 pub(super) struct HyperFramesUiState {
-    pub(super) io: super::hyperframes_ui::HyperFramesUiIoState,
+    pub(super) io: super::hyperframes_support::HyperFramesUiIoState,
     pub(super) registered_run_id: String,
     pub(super) error: Option<String>,
     pub(super) notice: Option<String>,
@@ -364,8 +308,7 @@ pub(super) struct VoiceTtsState {
 }
 
 pub(super) struct AudacityUiState {
-    pub(super) io: super::audacity_ui::AudacityUiIoState,
-    pub(super) comparison: audacity_comparison_ui::AudacityComparisonState,
+    pub(super) io: super::audacity_sources_support::AudacityUiIoState,
     pub(super) loaded_project_id: String,
     pub(super) project_path: String,
     pub(super) app_version: String,
@@ -387,63 +330,46 @@ pub(super) struct AudacityUiState {
     pub(super) next_watch_poll: Instant,
 }
 
-pub(super) struct SpeechUiState {
-    pub(super) io: super::speech_ui::SpeechUiIoState,
-    pub(super) review: crate::speech::ReviewRequest,
-    pub(super) import_path: String,
-    pub(super) search: String,
-    pub(super) error: Option<String>,
-    pub(super) notice: Option<String>,
-    pub(super) sources: Vec<Value>,
-    pub(super) selected_media_id: String,
-    pub(super) preview_timestamp: f64,
-    pub(super) preview_image: Option<(String, u64, egui::ColorImage)>,
-    pub(super) preview_texture: Option<(String, u64, egui::TextureHandle)>,
-    pub(super) preview_error: Option<String>,
-    pub(super) loaded_context: String,
-    pub(super) preflight: Option<Value>,
-    pub(super) registered_runs: BTreeSet<String>,
-    pub(super) action_request_sha256: String,
-}
-
-pub(super) struct MediaUiState {
-    pub(super) records: Vec<crate::media::ContentMediaRecord>,
-    pub(super) loaded_project_id: String,
-    pub(super) loaded_revision: i64,
-    pub(super) load_rx: Option<Receiver<super::media_ui::MediaLoadMessage>>,
-    pub(super) loading_project_id: Option<String>,
-    pub(super) load_failed_project_id: Option<String>,
-    pub(super) dirty: bool,
-    pub(super) error: Option<String>,
-    pub(super) notice: Option<String>,
-    pub(super) origin_filter: String,
-    pub(super) classification_filter: String,
-    pub(super) detail_filter: String,
-    pub(super) surface_filter: String,
-    pub(super) treatment_filter: String,
-    pub(super) search_query: String,
-    pub(super) capcut_inspection_report: Option<Value>,
-    pub(super) capcut_inspection_run_id: String,
-}
-
 pub(super) struct VectorizeUiState {
-    pub(super) io: super::vectorize_ui::VectorizeUiIoState,
+    pub(super) io: super::vectorize_support::VectorizeUiIoState,
     pub(super) sources_report: Option<Value>,
-    pub(super) loaded_project_id: String,
     pub(super) selected_media_id: String,
     pub(super) profile: String,
     pub(super) prompt: String,
-    pub(super) preview: Option<(String, egui::TextureHandle)>,
     pub(super) error: Option<String>,
     pub(super) notice: Option<String>,
     pub(super) loading: bool,
     pub(super) request_started_at: Option<Instant>,
     pub(super) preflight: Option<Value>,
     pub(super) job_id: String,
-    pub(super) result: Option<Value>,
     pub(super) registered_runs: BTreeSet<String>,
     pub(super) progress: Option<Value>,
     pub(super) progress_poll_at: Instant,
+    pub(super) pending_studio_target: Option<VectorizeStudioTarget>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct VectorizeStudioTarget {
+    pub(super) project_id: String,
+    pub(super) composition_id: String,
+    pub(super) source_path: String,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct VectorizeStudioAction {
+    pub(super) project_id: String,
+    pub(super) composition_id: String,
+    pub(super) asset_id: String,
+    pub(super) source_path: String,
+    pub(super) sha256: String,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct VectorizeSvgOffer {
+    pub(super) project_id: String,
+    pub(super) composition_id: String,
+    pub(super) path: String,
+    pub(super) sha256: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -466,6 +392,7 @@ pub(super) enum EditingStudioCompositionPanel {
     Sequences,
     #[default]
     Media,
+    Text,
     Skills,
     Effects,
     Quiz,
@@ -479,6 +406,7 @@ pub(super) enum EditingStudioCompactCompositionPane {
     Effects,
     Quiz,
     Template,
+    Rhythm,
     #[default]
     Preview,
     Inspector,
@@ -500,6 +428,7 @@ pub(super) enum EditingStudioView {
     TextAudioWorkshop,
     AudioWorkshop,
     ScriptVisuals,
+    Rhythm,
 }
 
 impl EditingStudioView {
@@ -511,8 +440,17 @@ impl EditingStudioView {
                 | Self::TextAudioWorkshop
                 | Self::AudioWorkshop
                 | Self::ScriptVisuals
+                | Self::Rhythm
         )
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(super) enum RhythmToolChoice {
+    #[default]
+    Broll,
+    Recap,
+    Sequencer,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -695,6 +633,10 @@ pub(super) struct ScriptVisualsUiState {
     pub(super) destination_composition_id: String,
     pub(super) destination_track_id: String,
     pub(super) timeline_pixels_per_second: f32,
+    pub(super) timeline_height: f32,
+    pub(super) timeline_pip_open: bool,
+    pub(super) timeline_snapping: bool,
+    pub(super) timeline_scroll_x: f32,
 }
 
 impl Default for ScriptVisualsUiState {
@@ -769,6 +711,10 @@ impl Default for ScriptVisualsUiState {
             destination_composition_id: String::new(),
             destination_track_id: String::new(),
             timeline_pixels_per_second: 72.0,
+            timeline_height: 280.0,
+            timeline_pip_open: true,
+            timeline_snapping: true,
+            timeline_scroll_x: 0.0,
         }
     }
 }
@@ -874,7 +820,8 @@ pub(super) struct DesignTimelineTrimDrag {
 
 #[derive(Default)]
 pub(super) struct EditingStudioUiState {
-    pub(super) broll_assembly: super::editing_studio_broll_modal_ui::BrollAssemblyUiState,
+    pub(super) broll_assembly: super::editing_studio_broll_ui::BrollAssemblyUiState,
+    pub(super) media_sourcing: super::editing_studio_media_sourcing::MediaSourcingState,
     pub(super) context_share: super::agent_context_share::ContextShareUiState,
     pub(super) library_tab: EditingStudioLibraryTab,
     pub(super) composition_panel: EditingStudioCompositionPanel,
@@ -887,6 +834,7 @@ pub(super) struct EditingStudioUiState {
     pub(super) template_inspector_show_native_layer: bool,
     pub(super) recap: super::editing_studio_recap_ui::RecapUiState,
     pub(super) compact_quiz_inspector_clip_id: Option<String>,
+    pub(super) capcut_caption: super::editing_studio_capcut_ui::CapcutCaptionUiState,
     pub(super) timeline_composition_panel: EditingStudioCompositionPanel,
     pub(super) timeline_workspace_panel_open: bool,
     pub(super) timeline_inspector_panel_open: bool,
@@ -899,6 +847,10 @@ pub(super) struct EditingStudioUiState {
     pub(super) design_timeline: DesignTimelineUiState,
     pub(super) video_review_list_width_override: Option<f32>,
     pub(super) view: EditingStudioView,
+    pub(super) rhythm_tool: RhythmToolChoice,
+    pub(super) rhythm_sequencer_layout: crate::editing_studio::image_sequencer::SequencerLayout,
+    pub(super) rhythm_sequencer_cadence_us: Option<i64>,
+    pub(super) rhythm_sequencer_new_open: bool,
     /// Posé chaque pass par l'écran du Studio : la sidebar affiche la section « Vues du Studio »,
     /// donc l'en-tête de navigation et les duplicatas de la barre de titre peuvent s'effacer.
     pub(super) studio_views_in_sidebar: bool,
@@ -965,6 +917,8 @@ pub(super) struct EditingStudioUiState {
     pub(super) script_visuals: ScriptVisualsUiState,
     pub(super) script_visuals_pending_open_composition_id: Option<String>,
     pub(super) opentoonz_action_requested: Option<String>,
+    pub(super) vectorize_action_requested: Option<VectorizeStudioAction>,
+    pub(super) vectorize_svg_offer: Option<VectorizeSvgOffer>,
     pub(super) video_ab_assembly: VideoAbAssemblyUiState,
     pub(super) creative_proposal_context: Option<(String, String)>,
     pub(super) creative_proposal_set: Option<crate::editing_studio::ProposalSet>,
@@ -1207,6 +1161,7 @@ mod composition_player_view_tests {
         assert!(EditingStudioView::Timeline.uses_composition_player());
         assert!(EditingStudioView::TextAudioWorkshop.uses_composition_player());
         assert!(EditingStudioView::AudioWorkshop.uses_composition_player());
+        assert!(EditingStudioView::Rhythm.uses_composition_player());
         assert!(!EditingStudioView::FrameReview.uses_composition_player());
         assert!(!EditingStudioView::VideoReview.uses_composition_player());
     }
@@ -1392,18 +1347,13 @@ impl EditingStudioUiState {
 
 pub(super) struct WorkspaceUiState {
     pub(super) motion_workspace: crate::motion::Workspace,
-    pub(super) motion_io: super::motion_ui::MotionUiIoState,
+    pub(super) motion_io: super::motion_support::MotionUiIoState,
     pub(super) motion_template_workspace: crate::motion_templates::Workspace,
     pub(super) sites_workspace: crate::sites::Workspace,
     pub(super) webview_host: crate::webview_host::EmbeddedWebViewHost,
-    pub(super) tools_web_workspace: crate::tools_web_workspace::Workspace,
     pub(super) editing_studio: crate::editing_studio::Workspace,
     pub(super) editing_studio_ui: EditingStudioUiState,
     pub(super) hyperframes_studio: crate::hyperframes_studio::Workspace,
-    pub(super) pending_screen_after_tools: Option<Screen>,
-    pub(super) pending_tab_after_tools: Option<usize>,
-    pub(super) pending_close_tab_after_tools: Option<usize>,
-    pub(super) pending_browser_surface_after_tools: Option<BrowserSurface>,
     pub(super) pending_studio_preview: Option<PendingStudioPreview>,
     pub(super) pending_broll_assembly: Option<PendingBrollAssembly>,
     pub(super) pending_canvas_renderer_command: Option<PendingCanvasRendererCommand>,
@@ -1412,7 +1362,6 @@ pub(super) struct WorkspaceUiState {
     pub(super) canvas_renderer_quarantined_run_id: Option<String>,
     pub(super) canvas_renderer_prepare_error: Option<String>,
     pub(super) pending_studio_return_after_render: Option<(String, String, String)>,
-    pub(super) wait_for_tools_render_frame: bool,
     pub(super) proposal_preview_restore: Option<ProposalPreviewRestore>,
     pub(super) panel: crate::work_panel::Workspace,
 }
@@ -1475,7 +1424,7 @@ impl TrackContentApp {
                     last_native_screen: Screen::EditingStudio,
                     browser_return_tab: None,
                     ui_density: crate::ui_theme::Density::Standard,
-                    ui_appearance: crate::ui_theme::Appearance::Auto,
+                    ui_appearance: crate::ui_theme::Appearance::Dark,
                     browser_restore_tabs: true,
                     settings_feedback: None,
                     settings_io: super::workspace_screens_ui::SettingsIoState::default(),
@@ -1510,9 +1459,6 @@ impl TrackContentApp {
                         WorkspaceTab::for_screen(Screen::Browser),
                     ],
                     active_tab_index: 0,
-                    selected_tool_id: "speech".to_owned(),
-                    selected_reference_id: String::new(),
-                    module_search: String::new(),
                     module_action_id: String::new(),
                     project_id: String::new(),
                     draft_id: String::new(),
@@ -1547,20 +1493,9 @@ impl TrackContentApp {
                     users_draft: String::new(),
                     users_drafts: std::collections::HashMap::new(),
                     reload_confirmation: false,
-                    export_path: String::new(),
                     conflict: None,
                     search: String::new(),
-                    group_by_type: false,
-                    import_path: String::new(),
-                    import_preview: None,
-                    import_report: None,
-                    import_rx: None,
-                    import_control: None,
-                    import_busy: false,
-                    import_status: None,
                     create_preview: None,
-                    reference_name: String::new(),
-                    reference_content: String::new(),
                     error: None,
                     notice: None,
                 },
@@ -1570,9 +1505,14 @@ impl TrackContentApp {
                     registry_projects: Vec::new(),
                     archived_registry_projects: Vec::new(),
                     creation_open: false,
+                    creation_step: ProjectCreationStep::default(),
+                    creation_format: crate::editing_studio::CompositionAspectRatio::default(),
+                    creation_recipe: None,
                     creation_title: String::new(),
                     creation_preview: None,
                     creation_rx: None,
+                    hub_query: String::new(),
+                    hub_filter: ProjectHubFilter::default(),
                     registry_sync_run_id: None,
                     registry_sync_starting: false,
                     registry_sync_state: ProjectRegistrySyncUiState::Pending,
@@ -1668,27 +1608,13 @@ impl TrackContentApp {
                     next_status_poll: Instant::now(),
                 },
                 capture: CaptureUiState {
-                    caption_conversion_generation: 0,
-                    caption_conversion_context_project_id: String::new(),
-                    caption_conversion_context_run_id: String::new(),
-                    caption_conversion_context_run_project_id: String::new(),
-                    caption_conversion_context_script_id: String::new(),
-                    caption_conversion_context_draft_id: String::new(),
-                    caption_conversion_loading: false,
-                    caption_conversion_rx: None,
-                    caption_conversion_result: None,
-                    caption_conversion_report_path: None,
-                    caption_conversion_backup_path: None,
-                    caption_conversion_loaded_run_id: String::new(),
-                    caption_conversion_result_error: None,
-                    caption_conversion_retry_context: None,
                     desktop_open_rx: None,
                     desktop_open_generation: 0,
                     desktop_open_pending: false,
                     desktop_open_error: None,
                 },
                 capcut: CapCutUiState {
-                    io: super::capcut_ui::CapCutIoState::default(),
+                    io: super::capcut_support::CapCutIoState::default(),
                     audit_report: None,
                     audit_report_path: None,
                     audit_loading: false,
@@ -1714,38 +1640,8 @@ impl TrackContentApp {
                     preview_textures: None,
                     preview_error: None,
                 },
-                frame_animation: FrameAnimationUiState {
-                    io: None,
-                    loaded_project_id: String::new(),
-                    report: None,
-                    preflight: None,
-                    selected_ids: BTreeSet::new(),
-                    session: None,
-                    render: None,
-                    insert_result: None,
-                    templates: crate::frame_animation::FrameAnimationTemplate::builtins(),
-                    template: crate::frame_animation::FrameAnimationTemplate::builtins()[0].clone(),
-                    mode: "single".to_owned(),
-                    capture_density: "auto".to_owned(),
-                    capture_count: 30,
-                    duration: 5,
-                    audio: false,
-                    insert_at: "end".to_owned(),
-                    insert_time: 0.0,
-                    output_title: String::new(),
-                    selected_capture: 0,
-                    capture_artifacts: Vec::new(),
-                    registered_run_id: String::new(),
-                    error: None,
-                    notice: None,
-                    import_path: String::new(),
-                    export_path: String::new(),
-                    save_path: String::new(),
-                    preview: None,
-                    preview_pending_ref: None,
-                },
                 hyperframes: HyperFramesUiState {
-                    io: super::hyperframes_ui::HyperFramesUiIoState::default(),
+                    io: super::hyperframes_support::HyperFramesUiIoState::default(),
                     registered_run_id: String::new(),
                     error: None,
                     notice: None,
@@ -1774,8 +1670,7 @@ impl TrackContentApp {
                     tts_error: None,
                 },
                 audacity: AudacityUiState {
-                    io: super::audacity_ui::AudacityUiIoState::default(),
-                    comparison: audacity_comparison_ui::AudacityComparisonState::default(),
+                    io: super::audacity_sources_support::AudacityUiIoState::default(),
                     loaded_project_id: String::new(),
                     project_path: String::new(),
                     app_version: "3.7.x".to_owned(),
@@ -1796,76 +1691,32 @@ impl TrackContentApp {
                     watch_poll_plan_pending: None,
                     next_watch_poll: Instant::now(),
                 },
-                speech: SpeechUiState {
-                    io: super::speech_ui::SpeechUiIoState::default(),
-                    review: crate::speech::ReviewRequest::empty(),
-                    import_path: String::new(),
-                    search: String::new(),
-                    error: None,
-                    notice: None,
-                    sources: Vec::new(),
-                    selected_media_id: String::new(),
-                    preview_timestamp: 0.0,
-                    preview_image: None,
-                    preview_texture: None,
-                    preview_error: None,
-                    loaded_context: String::new(),
-                    preflight: None,
-                    registered_runs: BTreeSet::new(),
-                    action_request_sha256: String::new(),
-                },
-                media: MediaUiState {
-                    records: Vec::new(),
-                    loaded_project_id: String::new(),
-                    loaded_revision: 0,
-                    load_rx: None,
-                    loading_project_id: None,
-                    load_failed_project_id: None,
-                    dirty: false,
-                    error: None,
-                    notice: None,
-                    origin_filter: "all".to_owned(),
-                    classification_filter: "all".to_owned(),
-                    detail_filter: "all".to_owned(),
-                    surface_filter: "all".to_owned(),
-                    treatment_filter: "all".to_owned(),
-                    search_query: String::new(),
-                    capcut_inspection_report: None,
-                    capcut_inspection_run_id: String::new(),
-                },
                 vectorize: VectorizeUiState {
-                    io: super::vectorize_ui::VectorizeUiIoState::default(),
+                    io: super::vectorize_support::VectorizeUiIoState::default(),
                     sources_report: None,
-                    loaded_project_id: String::new(),
                     selected_media_id: String::new(),
                     profile: "illustration-couleur".to_owned(),
                     prompt: String::new(),
-                    preview: None,
                     error: None,
                     notice: None,
                     loading: false,
                     request_started_at: None,
                     preflight: None,
                     job_id: String::new(),
-                    result: None,
                     registered_runs: BTreeSet::new(),
                     progress: None,
                     progress_poll_at: Instant::now(),
+                    pending_studio_target: None,
                 },
                 workspaces: WorkspaceUiState {
                     motion_workspace: crate::motion::Workspace::default(),
-                    motion_io: super::motion_ui::MotionUiIoState::default(),
+                    motion_io: super::motion_support::MotionUiIoState::default(),
                     motion_template_workspace: crate::motion_templates::Workspace::default(),
                     sites_workspace: crate::sites::Workspace::default(),
                     webview_host: crate::webview_host::EmbeddedWebViewHost::default(),
-                    tools_web_workspace: crate::tools_web_workspace::Workspace::default(),
                     editing_studio: crate::editing_studio::Workspace::default(),
                     editing_studio_ui: EditingStudioUiState::default(),
                     hyperframes_studio: crate::hyperframes_studio::Workspace::default(),
-                    pending_screen_after_tools: None,
-                    pending_tab_after_tools: None,
-                    pending_close_tab_after_tools: None,
-                    pending_browser_surface_after_tools: None,
                     pending_studio_preview: None,
                     pending_broll_assembly: None,
                     pending_canvas_renderer_command: None,
@@ -1874,7 +1725,6 @@ impl TrackContentApp {
                     canvas_renderer_quarantined_run_id: None,
                     canvas_renderer_prepare_error: None,
                     pending_studio_return_after_render: None,
-                    wait_for_tools_render_frame: false,
                     proposal_preview_restore: None,
                     panel: crate::work_panel::Workspace::default(),
                 },
@@ -1894,7 +1744,7 @@ impl TrackContentApp {
                     last_native_screen: Screen::EditingStudio,
                     browser_return_tab: None,
                     ui_density: crate::ui_theme::Density::Standard,
-                    ui_appearance: crate::ui_theme::Appearance::Auto,
+                    ui_appearance: crate::ui_theme::Appearance::Dark,
                     browser_restore_tabs: true,
                     settings_feedback: None,
                     settings_io: super::workspace_screens_ui::SettingsIoState::default(),
@@ -1929,9 +1779,6 @@ impl TrackContentApp {
                         WorkspaceTab::for_screen(Screen::Browser),
                     ],
                     active_tab_index: 0,
-                    selected_tool_id: "speech".to_owned(),
-                    selected_reference_id: String::new(),
-                    module_search: String::new(),
                     module_action_id: String::new(),
                     project_id: String::new(),
                     draft_id: String::new(),
@@ -1966,20 +1813,9 @@ impl TrackContentApp {
                     users_draft: String::new(),
                     users_drafts: std::collections::HashMap::new(),
                     reload_confirmation: false,
-                    export_path: String::new(),
                     conflict: None,
                     search: String::new(),
-                    group_by_type: false,
-                    import_path: String::new(),
-                    import_preview: None,
-                    import_report: None,
-                    import_rx: None,
-                    import_control: None,
-                    import_busy: false,
-                    import_status: None,
                     create_preview: None,
-                    reference_name: String::new(),
-                    reference_content: String::new(),
                     error: None,
                     notice: None,
                 },
@@ -1989,9 +1825,14 @@ impl TrackContentApp {
                     registry_projects: Vec::new(),
                     archived_registry_projects: Vec::new(),
                     creation_open: false,
+                    creation_step: ProjectCreationStep::default(),
+                    creation_format: crate::editing_studio::CompositionAspectRatio::default(),
+                    creation_recipe: None,
                     creation_title: String::new(),
                     creation_preview: None,
                     creation_rx: None,
+                    hub_query: String::new(),
+                    hub_filter: ProjectHubFilter::default(),
                     registry_sync_run_id: None,
                     registry_sync_starting: false,
                     registry_sync_state: ProjectRegistrySyncUiState::Pending,
@@ -2087,27 +1928,13 @@ impl TrackContentApp {
                     next_status_poll: Instant::now(),
                 },
                 capture: CaptureUiState {
-                    caption_conversion_generation: 0,
-                    caption_conversion_context_project_id: String::new(),
-                    caption_conversion_context_run_id: String::new(),
-                    caption_conversion_context_run_project_id: String::new(),
-                    caption_conversion_context_script_id: String::new(),
-                    caption_conversion_context_draft_id: String::new(),
-                    caption_conversion_loading: false,
-                    caption_conversion_rx: None,
-                    caption_conversion_result: None,
-                    caption_conversion_report_path: None,
-                    caption_conversion_backup_path: None,
-                    caption_conversion_loaded_run_id: String::new(),
-                    caption_conversion_result_error: None,
-                    caption_conversion_retry_context: None,
                     desktop_open_rx: None,
                     desktop_open_generation: 0,
                     desktop_open_pending: false,
                     desktop_open_error: None,
                 },
                 capcut: CapCutUiState {
-                    io: super::capcut_ui::CapCutIoState::default(),
+                    io: super::capcut_support::CapCutIoState::default(),
                     audit_report: None,
                     audit_report_path: None,
                     audit_loading: false,
@@ -2133,38 +1960,8 @@ impl TrackContentApp {
                     preview_textures: None,
                     preview_error: None,
                 },
-                frame_animation: FrameAnimationUiState {
-                    io: None,
-                    loaded_project_id: String::new(),
-                    report: None,
-                    preflight: None,
-                    selected_ids: BTreeSet::new(),
-                    session: None,
-                    render: None,
-                    insert_result: None,
-                    templates: crate::frame_animation::FrameAnimationTemplate::builtins(),
-                    template: crate::frame_animation::FrameAnimationTemplate::builtins()[0].clone(),
-                    mode: "single".to_owned(),
-                    capture_density: "auto".to_owned(),
-                    capture_count: 30,
-                    duration: 5,
-                    audio: false,
-                    insert_at: "end".to_owned(),
-                    insert_time: 0.0,
-                    output_title: String::new(),
-                    selected_capture: 0,
-                    capture_artifacts: Vec::new(),
-                    registered_run_id: String::new(),
-                    error: None,
-                    notice: None,
-                    import_path: String::new(),
-                    export_path: String::new(),
-                    save_path: String::new(),
-                    preview: None,
-                    preview_pending_ref: None,
-                },
                 hyperframes: HyperFramesUiState {
-                    io: super::hyperframes_ui::HyperFramesUiIoState::default(),
+                    io: super::hyperframes_support::HyperFramesUiIoState::default(),
                     registered_run_id: String::new(),
                     error: None,
                     notice: None,
@@ -2193,8 +1990,7 @@ impl TrackContentApp {
                     tts_error: None,
                 },
                 audacity: AudacityUiState {
-                    io: super::audacity_ui::AudacityUiIoState::default(),
-                    comparison: audacity_comparison_ui::AudacityComparisonState::default(),
+                    io: super::audacity_sources_support::AudacityUiIoState::default(),
                     loaded_project_id: String::new(),
                     project_path: String::new(),
                     app_version: "3.7.x".to_owned(),
@@ -2215,76 +2011,32 @@ impl TrackContentApp {
                     watch_poll_plan_pending: None,
                     next_watch_poll: Instant::now(),
                 },
-                speech: SpeechUiState {
-                    io: super::speech_ui::SpeechUiIoState::default(),
-                    review: crate::speech::ReviewRequest::empty(),
-                    import_path: String::new(),
-                    search: String::new(),
-                    error: None,
-                    notice: None,
-                    sources: Vec::new(),
-                    selected_media_id: String::new(),
-                    preview_timestamp: 0.0,
-                    preview_image: None,
-                    preview_texture: None,
-                    preview_error: None,
-                    loaded_context: String::new(),
-                    preflight: None,
-                    registered_runs: BTreeSet::new(),
-                    action_request_sha256: String::new(),
-                },
-                media: MediaUiState {
-                    records: Vec::new(),
-                    loaded_project_id: String::new(),
-                    loaded_revision: 0,
-                    load_rx: None,
-                    loading_project_id: None,
-                    load_failed_project_id: None,
-                    dirty: false,
-                    error: None,
-                    notice: None,
-                    origin_filter: "all".to_owned(),
-                    classification_filter: "all".to_owned(),
-                    detail_filter: "all".to_owned(),
-                    surface_filter: "all".to_owned(),
-                    treatment_filter: "all".to_owned(),
-                    search_query: String::new(),
-                    capcut_inspection_report: None,
-                    capcut_inspection_run_id: String::new(),
-                },
                 vectorize: VectorizeUiState {
-                    io: super::vectorize_ui::VectorizeUiIoState::default(),
+                    io: super::vectorize_support::VectorizeUiIoState::default(),
                     sources_report: None,
-                    loaded_project_id: String::new(),
                     selected_media_id: String::new(),
                     profile: "illustration-couleur".to_owned(),
                     prompt: String::new(),
-                    preview: None,
                     error: None,
                     notice: None,
                     loading: false,
                     request_started_at: None,
                     preflight: None,
                     job_id: String::new(),
-                    result: None,
                     registered_runs: BTreeSet::new(),
                     progress: None,
                     progress_poll_at: Instant::now(),
+                    pending_studio_target: None,
                 },
                 workspaces: WorkspaceUiState {
                     motion_workspace: crate::motion::Workspace::default(),
-                    motion_io: super::motion_ui::MotionUiIoState::default(),
+                    motion_io: super::motion_support::MotionUiIoState::default(),
                     motion_template_workspace: crate::motion_templates::Workspace::default(),
                     sites_workspace: crate::sites::Workspace::default(),
                     webview_host: crate::webview_host::EmbeddedWebViewHost::default(),
-                    tools_web_workspace: crate::tools_web_workspace::Workspace::default(),
                     editing_studio: crate::editing_studio::Workspace::default(),
                     editing_studio_ui: EditingStudioUiState::default(),
                     hyperframes_studio: crate::hyperframes_studio::Workspace::default(),
-                    pending_screen_after_tools: None,
-                    pending_tab_after_tools: None,
-                    pending_close_tab_after_tools: None,
-                    pending_browser_surface_after_tools: None,
                     pending_studio_preview: None,
                     pending_broll_assembly: None,
                     pending_canvas_renderer_command: None,
@@ -2293,7 +2045,6 @@ impl TrackContentApp {
                     canvas_renderer_quarantined_run_id: None,
                     canvas_renderer_prepare_error: None,
                     pending_studio_return_after_render: None,
-                    wait_for_tools_render_frame: false,
                     proposal_preview_restore: None,
                     panel: crate::work_panel::Workspace::default(),
                 },
@@ -2538,6 +2289,12 @@ impl TrackContentApp {
     #[cfg(feature = "gui-diagnostics")]
     pub fn diagnostic_surface(surface: &str) -> Result<Self, String> {
         let surface = surface.strip_suffix("-hover").unwrap_or(surface);
+        let rhythm_fixture = surface == "editing-studio-rhythm";
+        let surface = if rhythm_fixture {
+            "editing-studio-montage-video"
+        } else {
+            surface
+        };
         let workspace_panel_collapsed = surface.ends_with("-panel-collapsed");
         let surface = surface.strip_suffix("-panel-collapsed").unwrap_or(surface);
         let mut app = Self::new();
@@ -2799,6 +2556,44 @@ impl TrackContentApp {
                 let share_selection_fixture =
                     matches!(share_selection_fixture_state.as_str(), "1" | "inactive");
                 let share_selection_fixture_inactive = share_selection_fixture_state == "inactive";
+                let broll_timeline_fixture =
+                    std::env::var("TRACK_GUI_BROLL_TIMELINE_FIXTURE").as_deref() == Ok("1");
+                let broll_video_path = if broll_timeline_fixture {
+                    std::env::var("TRACK_GUI_BROLL_VIDEO_PATH")
+                        .unwrap_or_else(|_| "C:/gui-fixture/Plan vidéo.mp4".into())
+                } else {
+                    "C:/gui-fixture/Plan vidéo.mp4".into()
+                };
+                let broll_video_sha256 = if broll_timeline_fixture {
+                    std::env::var("TRACK_GUI_BROLL_VIDEO_SHA256").unwrap_or_else(|_| "0".repeat(64))
+                } else {
+                    "0".repeat(64)
+                };
+                let broll_image_path = if broll_timeline_fixture {
+                    std::env::var("TRACK_GUI_BROLL_IMAGE_PATH")
+                        .unwrap_or_else(|_| "C:/gui-fixture/Visuel synthétique.png".into())
+                } else {
+                    "C:/gui-fixture/Visuel photo.png".into()
+                };
+                let broll_image_sha256 = if broll_timeline_fixture {
+                    std::env::var("TRACK_GUI_BROLL_IMAGE_SHA256").unwrap_or_else(|_| "1".repeat(64))
+                } else {
+                    "1".repeat(64)
+                };
+                let broll_audio_path = if broll_timeline_fixture {
+                    std::env::var("TRACK_GUI_BROLL_AUDIO_PATH")
+                        .unwrap_or_else(|_| "C:/gui-fixture/Voix synthétique.wav".into())
+                } else {
+                    "C:/gui-fixture/Ambiance.wav".into()
+                };
+                let broll_audio_sha256 = if broll_timeline_fixture {
+                    std::env::var("TRACK_GUI_BROLL_AUDIO_SHA256").unwrap_or_else(|_| "2".repeat(64))
+                } else {
+                    "2".repeat(64)
+                };
+                let broll_waveform_path = broll_timeline_fixture
+                    .then(|| std::env::var("TRACK_GUI_BROLL_WAVEFORM_PATH").ok())
+                    .flatten();
                 let mut composition = crate::editing_studio::Composition::blank(
                     "gui-fixture",
                     "Montage multi-assets",
@@ -2838,7 +2633,11 @@ impl TrackContentApp {
                         },
                         crate::editing_studio::CompositionTrack {
                             track_id: "track-3".into(),
-                            name: "Audio".into(),
+                            name: if broll_timeline_fixture {
+                                "Voix".into()
+                            } else {
+                                "Audio".into()
+                            },
                             locked: false,
                             visible: true,
                             muted: false,
@@ -2850,8 +2649,8 @@ impl TrackContentApp {
                         asset_id: "mixed-video".into(),
                         kind: crate::editing_studio::CompositionAssetKind::Video,
                         name: "Plan vidéo.mp4".into(),
-                        path: "C:/gui-fixture/Plan vidéo.mp4".into(),
-                        sha256: "0".repeat(64),
+                        path: broll_video_path,
+                        sha256: broll_video_sha256,
                         duration_us: 4_000_000,
                         width: 1280,
                         height: 720,
@@ -2862,9 +2661,13 @@ impl TrackContentApp {
                     crate::editing_studio::CompositionAsset {
                         asset_id: "mixed-image".into(),
                         kind: crate::editing_studio::CompositionAssetKind::Image,
-                        name: "Visuel photo.png".into(),
-                        path: "C:/gui-fixture/Visuel photo.png".into(),
-                        sha256: "1".repeat(64),
+                        name: if broll_timeline_fixture {
+                            "Visuel synthétique.png".into()
+                        } else {
+                            "Visuel photo.png".into()
+                        },
+                        path: broll_image_path,
+                        sha256: broll_image_sha256,
                         duration_us: 4_000_000,
                         width: 1280,
                         height: 720,
@@ -2875,15 +2678,23 @@ impl TrackContentApp {
                     crate::editing_studio::CompositionAsset {
                         asset_id: "mixed-audio".into(),
                         kind: crate::editing_studio::CompositionAssetKind::Audio,
-                        name: "Ambiance.wav".into(),
-                        path: "C:/gui-fixture/Ambiance.wav".into(),
-                        sha256: "2".repeat(64),
-                        duration_us: 4_000_000,
+                        name: if broll_timeline_fixture {
+                            "Voix synthétique.wav".into()
+                        } else {
+                            "Ambiance.wav".into()
+                        },
+                        path: broll_audio_path,
+                        sha256: broll_audio_sha256,
+                        duration_us: if broll_timeline_fixture {
+                            16_000_000
+                        } else {
+                            4_000_000
+                        },
                         width: 0,
                         height: 0,
                         fps_num: 0,
                         fps_den: 1,
-                        waveform_path: None,
+                        waveform_path: broll_waveform_path,
                     },
                 ];
                 if surface == "editing-studio-montage-video"
@@ -2915,7 +2726,11 @@ impl TrackContentApp {
                         asset_id: "mixed-image".into(),
                         track_id: "track-1".into(),
                         start_us: 4_000_000,
-                        duration_us: 4_000_000,
+                        duration_us: if broll_timeline_fixture {
+                            12_000_000
+                        } else {
+                            4_000_000
+                        },
                         design_frame_id: None,
                         scene_id: None,
                         auto_timing: false,
@@ -2950,10 +2765,22 @@ impl TrackContentApp {
                         } else {
                             "track-3".into()
                         },
-                        kind: crate::editing_studio::AudioClipKind::Music,
-                        start_us: 12_000_000,
+                        kind: if broll_timeline_fixture {
+                            crate::editing_studio::AudioClipKind::Voiceover
+                        } else {
+                            crate::editing_studio::AudioClipKind::Music
+                        },
+                        start_us: if broll_timeline_fixture {
+                            8_000_000
+                        } else {
+                            12_000_000
+                        },
                         source_in_us: 0,
-                        duration_us: 4_000_000,
+                        duration_us: if broll_timeline_fixture {
+                            8_000_000
+                        } else {
+                            4_000_000
+                        },
                         gain: 0.8,
                         fade_in_us: 0,
                         fade_out_us: 0,
@@ -2983,13 +2810,11 @@ impl TrackContentApp {
                     .set_diagnostic_composition(composition)?;
                 #[cfg(feature = "gui-diagnostics")]
                 if std::env::var("TRACK_GUI_WORK_AREA_FIXTURE").as_deref() == Ok("1") {
-                    workspace.composition.work_area = Some(
-                        crate::editing_studio::WorkAreaRange {
-                            in_us: Some(2_000_000),
-                            out_us: Some(14_120_000),
-                            track_ids: None,
-                        },
-                    );
+                    workspace.composition.work_area = Some(crate::editing_studio::WorkAreaRange {
+                        in_us: Some(2_000_000),
+                        out_us: Some(14_120_000),
+                        track_ids: None,
+                    });
                 }
                 if share_selection_fixture {
                     let (context, duration_us) = {
@@ -3053,6 +2878,16 @@ impl TrackContentApp {
                     if let Some(clip_id) = clip_id {
                         workspace.composition.select_clip(Some(clip_id.to_owned()));
                     }
+                }
+                #[cfg(feature = "gui-diagnostics")]
+                if surface == "editing-studio-montage-video"
+                    && std::env::var("TRACK_GUI_STUDIO_TEXT_PANEL_FIXTURE").as_deref() == Ok("1")
+                {
+                    editor_ui.composition_panel = EditingStudioCompositionPanel::Text;
+                    editor_ui.timeline_composition_panel = EditingStudioCompositionPanel::Text;
+                    editor_ui.timeline_workspace_panel_open = true;
+                    editor_ui.timeline_last_open_sidebar =
+                        Some(EditingStudioTimelineSidebar::Workspace);
                 }
                 #[cfg(feature = "gui-diagnostics")]
                 if surface == "editing-studio-montage-video"
@@ -4043,11 +3878,8 @@ impl TrackContentApp {
             | "sites-flow-dock"
             | "sites-flow" => Screen::Sites,
             "browser-workspace-navigator"
-            | "browser-workspace-tools"
             | "browser-workspace-hyperframes-studio"
             | "browser-workspace-hyperframes-studio-primary-section-open" => Screen::Browser,
-            "tools" | "tools-recovery" | "tools-terminal" | "tools-panel-bottom"
-            | "tools-panel-right" => Screen::Tools,
             "hyperframes-studio" => Screen::HyperframesStudio,
             "editing-studio"
             | "editing-studio-compact"
@@ -4069,20 +3901,10 @@ impl TrackContentApp {
             | "editing-studio-library"
             | "editing-studio-empty" => Screen::EditingStudio,
             "settings" => Screen::Settings,
-            "motion-templates" => {
-                app.shell.selected_tool_id = "motion".to_owned();
-                app.workspaces.motion_template_workspace.active = true;
-                Screen::Module
-            }
-            module if crate::tool_catalog::find_module(module).is_some() => {
-                app.shell.selected_tool_id = module.to_owned();
-                Screen::Module
-            }
             _ => return Err("Surface de diagnostic inconnue.".to_owned()),
         };
         if let Some(browser_surface) = match surface {
             "browser-workspace-navigator" => Some(BrowserSurface::Navigator),
-            "browser-workspace-tools" => Some(BrowserSurface::Tools),
             "browser-workspace-hyperframes-studio"
             | "browser-workspace-hyperframes-studio-primary-section-open" => {
                 Some(BrowserSurface::HyperframesStudio)
@@ -4092,17 +3914,9 @@ impl TrackContentApp {
             app.shell.browser_surface = browser_surface;
             app.shell.open_tabs = vec![WorkspaceTab::browser(browser_surface)];
             app.shell.active_tab_index = 0;
-            if browser_surface == BrowserSurface::Tools {
-                app.workspaces
-                    .tools_web_workspace
-                    .prepare_diagnostic_log(false)?;
-            }
         }
         if surface == "production-brief" {
             app.shell.production_stage = 1;
-        }
-        if surface == "primary-section-open" {
-            app.shell.layout_preferences.navigation_visible = false;
         }
         if surface == "context-popover" {
             app.shell.ui_appearance = crate::ui_theme::Appearance::Dark;
@@ -4124,7 +3938,6 @@ impl TrackContentApp {
             } else {
                 crate::layout::DockPosition::Bottom
             };
-            app.shell.layout_preferences.navigation_visible = false;
             app.shell.layout_preferences.panel_visible = true;
             app.shell.layout_preferences.panel_dock = dock;
             app.shell.layout_preferences.panel_width = if surface.contains("compact") {
@@ -4170,7 +3983,6 @@ impl TrackContentApp {
             surface,
             "work-panel-agents-right" | "work-panel-agents-bottom"
         ) {
-            app.shell.layout_preferences.navigation_visible = false;
             app.shell.layout_preferences.panel_visible = true;
             app.shell.layout_preferences.panel_dock = if surface.ends_with("right") {
                 crate::layout::DockPosition::Right
@@ -4204,39 +4016,6 @@ impl TrackContentApp {
             }
             app.prepare_diagnostic_project_media_gallery(&project_id);
         }
-        if matches!(
-            surface,
-            "tools"
-                | "tools-recovery"
-                | "tools-terminal"
-                | "tools-panel-bottom"
-                | "tools-panel-right"
-        ) {
-            app.workspaces
-                .tools_web_workspace
-                .prepare_diagnostic_log(surface == "tools-recovery")?;
-            app.shell.layout_preferences.panel_visible = true;
-            if surface == "tools-panel-right" {
-                app.shell.layout_preferences.panel_dock = crate::layout::DockPosition::Right;
-            } else {
-                app.shell.layout_preferences.panel_dock = crate::layout::DockPosition::Bottom;
-            }
-            app.shell.layout_preferences.panel_width = 500.0;
-            app.shell.layout_preferences.panel_height = 300.0;
-            app.workspaces.panel.set_visible(true);
-            if matches!(
-                surface,
-                "tools-terminal" | "tools-panel-bottom" | "tools-panel-right"
-            ) {
-                app.workspaces
-                    .panel
-                    .activate(crate::work_panel::Tab::Terminal);
-            } else {
-                app.workspaces
-                    .panel
-                    .activate(crate::work_panel::Tab::Journal);
-            }
-        }
         if surface == "sites-flow" {
             #[cfg(windows)]
             app.workspaces
@@ -4254,7 +4033,6 @@ impl TrackContentApp {
                 | "sites-bookmarks-dock"
                 | "sites-flow-dock"
         ) {
-            app.shell.layout_preferences.navigation_visible = false;
             app.workspaces.sites_workspace.selected_provider = "pexels".to_owned();
             if matches!(
                 surface,
@@ -4333,6 +4111,112 @@ impl TrackContentApp {
                 );
             }
         }
+        // Fixtures du Hub Projets et du sourcing Médias : des lignes synthétiques
+        // suffisent à rendre ces trois écrans, aucune requête réseau ni écriture.
+        if surface == "projects" {
+            let hub_fixture = std::env::var("TRACK_GUI_PROJECTS_HUB_FIXTURE")
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            if !hub_fixture.is_empty() && hub_fixture != "0" {
+                let row = |folder_id: &str,
+                           project_id: &str,
+                           title: &str,
+                           draft_id: Option<&str>,
+                           link_status: &str,
+                           link_issue: Option<&str>| {
+                    crate::storage::ProjectRegistryProjection {
+                        folder_id: folder_id.to_owned(),
+                        project_id: project_id.to_owned(),
+                        title: title.to_owned(),
+                        draft_id: draft_id.map(str::to_owned),
+                        archived: false,
+                        link_status: link_status.to_owned(),
+                        observed_capcut_title: draft_id.map(str::to_owned),
+                        link_issue: link_issue.map(str::to_owned),
+                    }
+                };
+                app.project_catalog.registry_projects = vec![
+                    row(
+                        "1042",
+                        "gui-fixture-hub-a",
+                        "Comprendre la coupe d'onglet",
+                        Some("DRAFT-HUB-A"),
+                        "verified",
+                        None,
+                    ),
+                    row(
+                        "1043",
+                        "gui-fixture-hub-b",
+                        "Série atelier — épisode 4",
+                        Some("DRAFT-HUB-B"),
+                        "unverified",
+                        Some("Titre CapCut différent du titre canonique."),
+                    ),
+                    row(
+                        "1044",
+                        "gui-fixture-hub-c",
+                        "Mini-conférence sur les bois masses",
+                        None,
+                        "missing",
+                        None,
+                    ),
+                    row(
+                        "1045",
+                        "gui-fixture-hub-d",
+                        "Plan de tournage du 12 décembre",
+                        Some("DRAFT-HUB-D"),
+                        "verified",
+                        None,
+                    ),
+                ];
+                app.project_catalog.archived_registry_projects =
+                    vec![crate::storage::ProjectRegistryProjection {
+                        folder_id: "1046".to_owned(),
+                        project_id: "gui-fixture-hub-e".to_owned(),
+                        title: "Essai de voix off duo".to_owned(),
+                        draft_id: None,
+                        archived: true,
+                        link_status: "archived_unavailable".to_owned(),
+                        observed_capcut_title: None,
+                        link_issue: None,
+                    }];
+                app.project_catalog.registry_sync_state = ProjectRegistrySyncUiState::Succeeded;
+                app.project_catalog.registry_sync_status =
+                    "Registre lu depuis la fixture de diagnostic".to_owned();
+                app.shell.project_id = "gui-fixture-hub-a".to_owned();
+                app.shell.project_title = "Comprendre la coupe d'onglet".to_owned();
+            }
+            let creation_fixture = std::env::var("TRACK_GUI_PROJECT_CREATION_FIXTURE")
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            if matches!(creation_fixture.as_str(), "format" | "details") {
+                app.project_catalog.creation_open = true;
+                app.project_catalog.creation_step = if creation_fixture == "details" {
+                    ProjectCreationStep::Details
+                } else {
+                    ProjectCreationStep::Format
+                };
+                app.project_catalog.creation_format =
+                    crate::editing_studio::CompositionAspectRatio::Portrait9x16;
+                app.project_catalog.creation_recipe = Some(0);
+                app.project_catalog.creation_title = if creation_fixture == "details" {
+                    "Montrer l'affûtage d'un fer".to_owned()
+                } else {
+                    String::new()
+                };
+            }
+        }
+        if surface == "editing-studio-timeline"
+            && std::env::var("TRACK_GUI_MEDIA_SOURCING_FIXTURE").as_deref() == Ok("1")
+        {
+            app.workspaces.editing_studio_ui.media_sourcing =
+                super::editing_studio_media_sourcing::diagnostic_fixture("gui-fixture");
+        }
+        if rhythm_fixture {
+            app.workspaces.editing_studio_ui.view = EditingStudioView::Rhythm;
+        }
         Ok(app)
     }
 
@@ -4405,7 +4289,6 @@ impl TrackContentApp {
     ) {
         self.shell.screen = Screen::Home;
         self.shell.ui_appearance = crate::ui_theme::Appearance::Dark;
-        self.shell.layout_preferences.navigation_visible = false;
         self.shell.layout_preferences.panel_visible = true;
         self.shell.layout_preferences.panel_dock = dock;
         self.shell.layout_preferences.panel_width = 800.0;

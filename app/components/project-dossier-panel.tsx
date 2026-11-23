@@ -83,11 +83,6 @@ function downloadText(fileName: string, value: string): void {
   URL.revokeObjectURL(url);
 }
 
-type ProjectDossierPanelProps = {
-  projectId?: string;
-  projectSelectionControlled?: boolean;
-};
-
 const USER_DRAFT_STORAGE_PREFIX = "track-content:project-dossier-users-draft:";
 
 type StoredUserDraft = { content: string; baseSha256: string };
@@ -115,7 +110,7 @@ function writeStoredUserDraft(folderId: string, draft: StoredUserDraft | null): 
   }
 }
 
-export default function ProjectDossierPanel({ projectId = "", projectSelectionControlled = false }: ProjectDossierPanelProps) {
+export default function ProjectDossierPanel() {
   const [projects, setProjects] = useState<DossierSummary[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [activeFile, setActiveFile] = useState<DossierFile>("plan.md");
@@ -137,9 +132,7 @@ export default function ProjectDossierPanel({ projectId = "", projectSelectionCo
       const response = await fetch(PROJECT_DOSSIER_API, { cache: "no-store" });
       const body = await response.json() as { projects?: DossierSummary[]; error?: string };
       if (!response.ok) throw new Error(body.error || "Liste des dossiers indisponible.");
-      const next = projectSelectionControlled
-        ? (body.projects || []).filter((item) => Boolean(projectId) && item.projectId === projectId)
-        : body.projects || [];
+      const next = body.projects || [];
       setProjects(next);
       setSelectedId((current) => next.some((item) => item.folderId === current) ? current : next[0]?.folderId || "");
     } catch (cause) {
@@ -147,7 +140,7 @@ export default function ProjectDossierPanel({ projectId = "", projectSelectionCo
     } finally {
       setLoading(false);
     }
-  }, [projectId, projectSelectionControlled]);
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void loadList(), 0);

@@ -1245,29 +1245,62 @@ mod tests {
         store: Option<StudioStore>,
         project_id: String,
         composition_id: String,
-        project_directory: PathBuf,
-        media_directory: PathBuf,
-        desktop_root: PathBuf,
+        _project_root_environment: ProjectRootEnvironment,
+        _temp_root: TempFixtureRoot,
     }
 
     impl Drop for TransferFixture {
         fn drop(&mut self) {
             drop(self.store.take());
-            let _ = fs::remove_dir_all(&self.desktop_root);
-            let _ = fs::remove_dir_all(&self.project_directory);
-            let _ = fs::remove_dir_all(&self.media_directory);
+        }
+    }
+
+    struct TempFixtureRoot(PathBuf);
+
+    impl Drop for TempFixtureRoot {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    struct ProjectRootEnvironment {
+        previous: Option<std::ffi::OsString>,
+    }
+
+    impl ProjectRootEnvironment {
+        fn use_root(root: &Path) -> Self {
+            let previous = std::env::var_os("TRACK_CONTENT_PROJECT_ROOT");
+            // The native test command runs with --test-threads=1 because this
+            // process-wide override must not overlap another project-root test.
+            unsafe { std::env::set_var("TRACK_CONTENT_PROJECT_ROOT", root) };
+            Self { previous }
+        }
+    }
+
+    impl Drop for ProjectRootEnvironment {
+        fn drop(&mut self) {
+            unsafe {
+                if let Some(previous) = self.previous.take() {
+                    std::env::set_var("TRACK_CONTENT_PROJECT_ROOT", previous);
+                } else {
+                    std::env::remove_var("TRACK_CONTENT_PROJECT_ROOT");
+                }
+            }
         }
     }
 
     fn transfer_fixture() -> TransferFixture {
-        let desktop_root = std::env::temp_dir().join(format!(
+        let temp_root = TempFixtureRoot(std::env::temp_dir().join(format!(
             "track-content-script-visual-transfer-{}",
             uuid::Uuid::new_v4()
-        ));
+        )));
+        let canonical_project_root = temp_root.0.join("project");
+        let desktop_root = temp_root.0.join("desktop");
+        fs::create_dir_all(&canonical_project_root).unwrap();
         fs::create_dir_all(&desktop_root).unwrap();
-
-        let canonical_project_root =
-            crate::project_root::discover_canonical_project_root().unwrap();
+        fs::write(canonical_project_root.join("AGENTS.md"), "# Test registry\n").unwrap();
+        fs::write(canonical_project_root.join("Index.md"), "# Test index\n").unwrap();
+        let project_root_environment = ProjectRootEnvironment::use_root(&canonical_project_root);
         let (folder_id, project_directory) = loop {
             let folder_id = format!(
                 "9{:012}",
@@ -1367,9 +1400,8 @@ mod tests {
             store: Some(store),
             project_id,
             composition_id: composition.composition_id,
-            project_directory,
-            media_directory,
-            desktop_root,
+            _project_root_environment: project_root_environment,
+            _temp_root: temp_root,
         }
     }
 

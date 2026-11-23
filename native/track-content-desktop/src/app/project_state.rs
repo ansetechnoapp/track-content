@@ -1,6 +1,6 @@
 use super::{
-    Database, Duration, Instant, NativeProjectSummary, PathBuf, ProjectRegistrySyncUiState,
-    TrackContentApp, TryRecvError, app_state::ProjectCatalogSnapshot, egui,
+    Database, Duration, Instant, PathBuf, ProjectRegistrySyncUiState, Screen, TrackContentApp,
+    TryRecvError, app_state::ProjectCatalogSnapshot, egui,
 };
 use serde_json::{Value, json};
 
@@ -56,14 +56,30 @@ fn read_project_catalog() -> Result<ProjectCatalogSnapshot, String> {
         .chain(archived_registry_projects.iter())
         .cloned()
         .collect::<Vec<_>>();
-    let (archived_registry_projects, registry_projects, registry_refresh_error) =
-        match crate::project_registry_sync::read_canonical_projects(&cached) {
-            Ok(rows) => {
-                let (archived, active) = rows.into_iter().partition(|row| row.archived);
-                (archived, active, None)
+    let (rows, registry_refresh_error) =
+        match crate::project_registry_sync::read_canonical_projects_for_display(&cached) {
+            Ok((canonical, None)) => (canonical, None),
+            Ok((canonical, Some(error))) => {
+                let mut rows = cached.clone();
+                for project in canonical {
+                    if let Some(existing) = rows
+                        .iter_mut()
+                        .find(|row| row.folder_id == project.folder_id)
+                    {
+                        *existing = project;
+                    } else if rows
+                        .iter()
+                        .all(|row| row.project_id != project.project_id)
+                    {
+                        rows.push(project);
+                    }
+                }
+                (rows, Some(error))
             }
-            Err(error) => (archived_registry_projects, registry_projects, Some(error)),
+            Err(error) => (cached, Some(error)),
         };
+    let (archived_registry_projects, registry_projects) =
+        rows.into_iter().partition(|row| row.archived);
     Ok(ProjectCatalogSnapshot {
         projects,
         archived_projects,
@@ -570,11 +586,39 @@ impl TrackContentApp {
                     if receipt.get("mode").is_some() {
                         self.project_catalog.creation_preview = Some(receipt);
                     } else {
-                        self.shell.notice = Some(format!("Projet « {} » prêt dans le registre commun et Desktop.", receipt["title"].as_str().unwrap_or_default()));
-                        self.project_catalog.creation_open = false;
-                        self.project_catalog.creation_preview = None;
+                        let title = receipt["title"].as_str().unwrap_or_default().to_owned();
+                        let project_id = receipt["projectId"].as_str().unwrap_or_default().to_owned();
+                        let draft_id = receipt["draftId"].as_str().unwrap_or_default().to_owned();
+                        let recipe = self.project_catalog.creation_recipe;
+                        let aspect_ratio = self.project_catalog.creation_format;
+                        self.close_project_creation();
                         self.refresh_projects();
                         self.project_catalog.next_registry_sync = Instant::now();
+                        if let Some(index) = recipe.filter(|index| *index < self.shell.recipes.len())
+                        {
+                            self.shell.selected_recipe = index;
+                            self.shell.current_plan = None;
+                            self.shell.production_stage = 0;
+                            self.shell.input_values.clear();
+                        }
+                        if !project_id.is_empty() {
+                            super::editing_studio_composition_ui::format_controls::seed_creation_format(
+                                ctx,
+                                &project_id,
+                                aspect_ratio,
+                            );
+                            if let Err(error) =
+                                self.try_activate_project_identity(&project_id, &title, &draft_id)
+                            {
+                                self.shell.error = Some(error);
+                            } else {
+                                self.navigate_to_primary(Screen::EditingStudio);
+                            }
+                        } else {
+                            self.shell.notice = Some(format!(
+                                "Projet « {title} » prêt dans le registre commun et Desktop."
+                            ));
+                        }
                     }
                 }
                 Ok(Err(error)) => self.shell.error = Some(error),
@@ -627,14 +671,6 @@ impl TrackContentApp {
             json!({"script_id":"project.registry-sync"}),
         );
         ctx.request_repaint_after(Duration::from_millis(400));
-    }
-
-    pub(super) fn activate_project(&mut self, project: &NativeProjectSummary) {
-        self.activate_project_identity(
-            &project.project_id,
-            &project.title,
-            project.draft_id.as_deref().unwrap_or_default(),
-        );
     }
 
     pub(super) fn activate_project_identity(&mut self, id: &str, title: &str, draft: &str) {

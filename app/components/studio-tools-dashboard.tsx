@@ -21,10 +21,9 @@ type Props = {
   onNavigate: (patch: Partial<StudioRoute>, replace?: boolean) => void;
   onCreateProject: () => void;
   onOpenProjectManager: () => void;
-  projectSelectionControlled?: boolean;
 };
 
-export default function StudioToolsDashboard({ activeProjectId, activeProject, projects, projectsReady, onNavigate, onCreateProject, onOpenProjectManager, projectSelectionControlled = false }: Props) {
+export default function StudioToolsDashboard({ activeProjectId, activeProject, projects, projectsReady, onNavigate, onCreateProject, onOpenProjectManager }: Props) {
     const [maintenanceOpen, setMaintenanceOpen] = useState(false);
     const hasProject = Boolean(activeProjectId && activeProject);
     const hasCapCut = Boolean(hasProject && activeProject && !activeCapCutLinkRequirementError(activeProject));
@@ -34,7 +33,7 @@ export default function StudioToolsDashboard({ activeProjectId, activeProject, p
       { label: "Construire", detail: "Préparer une structure sans remplacer CapCut.", keys: ["motion", "frame-animation"] },
       { label: "Vectoriser", detail: "Préparer une illustration en animation pour CapCut.", keys: ["vectorize"] },
       { label: "Dossiers et automatisation", detail: "Suivre les projets, copier les prompts et lancer des tâches locales déclarées.", keys: ["dossiers", "scripts"] },
-      { label: "Contrôler CapCut", detail: "Auditer, sécuriser et documenter un brouillon.", keys: ["capcut", "reuse"] },
+      { label: "Contrôler CapCut", detail: "Auditer, sécuriser et documenter un brouillon.", keys: ["capcut"] },
     ];
     return (
       <section className={`tools-dashboard ${hasProject ? "is-ready" : "is-setup"}`} aria-labelledby="tools-dashboard-title" data-dashboard-state={hasProject ? "ready" : "setup"}>
@@ -46,8 +45,8 @@ export default function StudioToolsDashboard({ activeProjectId, activeProject, p
           </div>
           <div className={`tools-dashboard-context ${hasProject ? "" : "is-empty"}`} data-context-mode={hasProject ? "project" : "setup"}>
             <span>{hasProject ? "DOSSIER VIDÉO ACTIF" : "PREMIÈRE ÉTAPE"}</span>
-            <strong>{hasProject ? activeProject?.title || "Dossier vidéo actif" : projectSelectionControlled ? "Aucun projet global sélectionné" : "Créer ou lier un dossier"}</strong>
-            <small>{hasProject ? (hasCapCut ? "Projet actif · CapCut lié." : "Projet actif · sans liaison CapCut valide.") : projectSelectionControlled ? "Choisis le projet dans le sélecteur global du logiciel Track Content Desktop." : "La liaison CapCut est vérifiée uniquement pour les outils qui en ont besoin."}</small>
+            <strong>{hasProject ? activeProject?.title || "Dossier vidéo actif" : "Créer ou lier un dossier"}</strong>
+            <small>{hasProject ? (hasCapCut ? "Projet actif · CapCut lié." : "Projet actif · sans liaison CapCut valide.") : "La liaison CapCut est vérifiée uniquement pour les outils qui en ont besoin."}</small>
           </div>
         </header>
         <div className="tools-dashboard-panels tools-dashboard-operations-global">
@@ -57,7 +56,6 @@ export default function StudioToolsDashboard({ activeProjectId, activeProject, p
             projectsReady={projectsReady}
             onNavigate={onNavigate}
             onOpenProjectManager={onOpenProjectManager}
-            projectSelectionControlled={projectSelectionControlled}
           />
         </div>
         {hasProject ? <>
@@ -74,24 +72,14 @@ export default function StudioToolsDashboard({ activeProjectId, activeProject, p
             <span className="tools-dashboard-setup-icon" aria-hidden="true">01</span>
             <span className="tools-dashboard-setup-kicker">À FAIRE POUR COMMENCER</span>
             <h2 id="tools-dashboard-setup-title">Choisis ton projet de création.</h2>
-            <p>{projectSelectionControlled
-              ? "Le projet actif vient du sélecteur global de Track Content Desktop. Les outils indiquent si un projet ou une liaison CapCut est nécessaire."
-              : "Dans la version web, le gestionnaire guide la création ou la liaison avec une destination CapCut exacte. La création dépend du service CapCut local et de la vérification du registre."}</p>
-            {!projectSelectionControlled ? <button type="button" className="tools-dashboard-setup-action" onClick={onCreateProject}>Créer ou lier un dossier <span aria-hidden="true">→</span></button> : null}
-            {projectSelectionControlled
-              ? <small>Choisis le projet dans le sélecteur global du logiciel Track Content Desktop.</small>
-              : <small>Tu peux changer de projet depuis la barre supérieure; le gestionnaire vérifie le titre exact lors de la liaison CapCut.</small>}
+            <p>Le gestionnaire guide la création ou la liaison avec une destination CapCut exacte. La création dépend du service CapCut local et de la vérification du registre.</p>
+            <button type="button" className="tools-dashboard-setup-action" onClick={onCreateProject}>Créer ou lier un dossier <span aria-hidden="true">→</span></button>
+            <small>Tu peux changer de projet depuis la barre supérieure; le gestionnaire vérifie le titre exact lors de la liaison CapCut.</small>
           </div>
           <ol className="tools-dashboard-setup-steps">
-            {projectSelectionControlled ? <>
-              <li className="is-current"><span>01</span><div><strong>Sélectionner le projet global</strong><small>Le sélecteur Desktop définit le contexte des outils intégrés.</small></div></li>
-              <li><span>02</span><div><strong>Choisir un outil adapté</strong><small>Les cartes distinguent outils autonomes, outils liés au projet et outils CapCut.</small></div></li>
-              <li><span>03</span><div><strong>Lier CapCut si nécessaire</strong><small>Seules les opérations qui utilisent un brouillon CapCut demandent une liaison valide.</small></div></li>
-            </> : <>
-              <li className="is-current"><span>01</span><div><strong>Définir le projet</strong><small>Saisis le titre, l’objectif, les sources et les opérations prévues.</small></div></li>
-              <li><span>02</span><div><strong>Choisir la destination CapCut</strong><small>Le gestionnaire vérifie un brouillon existant au titre exact ou crée un brouillon vide avec le service local.</small></div></li>
-              <li><span>03</span><div><strong>Vérifier et confirmer</strong><small>Le registre et le titre de la destination sont contrôlés avant la création ou la liaison.</small></div></li>
-            </>}
+            <li className="is-current"><span>01</span><div><strong>Définir le projet</strong><small>Saisis le titre, l’objectif, les sources et les opérations prévues.</small></div></li>
+            <li><span>02</span><div><strong>Choisir la destination CapCut</strong><small>Le gestionnaire vérifie un brouillon existant au titre exact ou crée un brouillon vide avec le service local.</small></div></li>
+            <li><span>03</span><div><strong>Vérifier et confirmer</strong><small>Le registre et le titre de la destination sont contrôlés avant la création ou la liaison.</small></div></li>
           </ol>
         </section>}
         <div className="tools-dashboard-groups">
@@ -107,13 +95,13 @@ export default function StudioToolsDashboard({ activeProjectId, activeProject, p
                   const standalone = requirement === "none";
                   const usable = standalone || (requirement === "project" ? hasProject : hasCapCut);
                   return <article className={`tools-dashboard-card tools-dashboard-card-${index + 1} ${usable ? "" : "is-locked"}`} key={item.key}>
-                    <div className="tools-dashboard-card-icon" aria-hidden="true">{item.key === "speech" ? "◌" : item.key === "captures" ? "▣" : item.key === "voice" ? "⌁" : item.key === "capcut" ? "◇" : item.key === "reuse" ? "↻" : item.key === "motion" || item.key === "motion-hyperframes" ? "✧" : item.key === "frame-animation" ? "▤" : item.key === "hyperframes" ? "◆" : item.key === "vectorize" ? "⬡" : standalone ? "▤" : "⇄"}</div>
+                    <div className="tools-dashboard-card-icon" aria-hidden="true">{item.key === "speech" ? "◌" : item.key === "captures" ? "▣" : item.key === "voice" ? "⌁" : item.key === "capcut" ? "◇" : item.key === "motion" || item.key === "motion-hyperframes" ? "✧" : item.key === "frame-animation" ? "▤" : item.key === "hyperframes" ? "◆" : item.key === "vectorize" ? "⬡" : standalone ? "▤" : "⇄"}</div>
                     <span className="tools-dashboard-card-kicker">OUTIL {String(index + 1).padStart(2, "0")} · {requirement === "capcut" ? "CAPCUT" : standalone ? "INDEX LOCAL" : "PROJET"}</span>
                     <h3>{item.label}</h3>
                     <p>{item.detail}</p>
                     <div className="tools-dashboard-card-footer">
                       <span className={usable ? "is-ready" : "is-pending"}><i aria-hidden="true" />{standalone ? "Index local" : usable ? (requirement === "capcut" ? "CapCut lié" : "Projet actif") : requirement === "capcut" ? "Liaison CapCut requise" : "Projet requis"}</span>
-                      <button type="button" aria-label={(usable ? "Ouvrir " : "Configurer ") + item.label} onClick={() => usable ? onNavigate({ environment: "tools", tool: item.key }) : projectSelectionControlled ? undefined : onCreateProject()} disabled={projectSelectionControlled && !usable && !standalone}>{usable ? "Ouvrir" : projectSelectionControlled ? (hasProject ? "Liaison CapCut requise" : "Projet global requis") : "Configurer"} {!projectSelectionControlled || usable || standalone ? <span aria-hidden="true">→</span> : null}</button>
+                      <button type="button" aria-label={(usable ? "Ouvrir " : "Configurer ") + item.label} onClick={() => usable ? onNavigate({ environment: "tools", tool: item.key }) : onCreateProject()}>{usable ? "Ouvrir" : "Configurer"} <span aria-hidden="true">→</span></button>
                     </div>
                   </article>;
                 })}
@@ -131,9 +119,9 @@ export default function StudioToolsDashboard({ activeProjectId, activeProject, p
                 <p>{item.detail}</p>
                 <button type="button" onClick={() => {
                   if (hasProject) onNavigate({ environment: "tools", tool: item.key });
-                  else if (!projectSelectionControlled) onCreateProject();
-                }} disabled={projectSelectionControlled && !hasProject}>
-                  {hasProject ? "Reprendre" : projectSelectionControlled ? "Projet global requis" : "Configurer"}
+                  else onCreateProject();
+                }}>
+                  {hasProject ? "Reprendre" : "Configurer"}
                 </button>
               </article>
             ))}

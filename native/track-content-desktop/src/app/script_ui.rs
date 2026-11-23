@@ -1,8 +1,8 @@
 //! Shared script request, polling, and tool action form UI.
 
 use super::{
-    ArtifactAction, Command, Duration, Instant, Path, PathBuf, ProjectRegistrySyncUiState, Screen,
-    TrackContentApp, Value, WorkspaceTab, audacity_audio_comparison_candidates, egui, json,
+    ArtifactAction, Command, Duration, Instant, Path, PathBuf, ProjectRegistrySyncUiState,
+    TrackContentApp, Value, egui, json,
     local_desktop_artifact_path, parse_run_timestamp_ms, script_stdout_json,
 };
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -543,7 +543,7 @@ impl TrackContentApp {
                 if command == "approve" {
                     self.clear_pending_script_approval();
                 }
-                self.media.error = Some("Action bloquée : choisis un projet natif lié au draftId CapCut exact, avec des titres Studio et CapCut identiques.".to_owned());
+                self.shell.error = Some("Action bloquée : choisis un projet natif lié au draftId CapCut exact, avec des titres Studio et CapCut identiques.".to_owned());
                 return false;
             }
         }
@@ -1417,7 +1417,7 @@ impl TrackContentApp {
         self.start_audacity_file_validation(context.project_id, ctx);
     }
 
-    fn audacity_file_validation_is_valid(&self) -> bool {
+    pub(super) fn audacity_file_validation_is_valid(&self) -> bool {
         let context = self.audacity_file_validation_context();
         self.scripts
             .artifact_io
@@ -1589,6 +1589,8 @@ impl TrackContentApp {
                     self.vectorize.loading = false;
                     self.vectorize.request_started_at = None;
                     self.vectorize.error = Some(error.to_owned());
+                    self.vectorize.pending_studio_target = None;
+                    self.shell.error = Some(error.to_owned());
                     continue;
                 }
                 if matches!(
@@ -1780,21 +1782,67 @@ impl TrackContentApp {
                     });
                     if !result_matches_active {
                         self.vectorize.error = Some("Résultat ignoré : la liaison CapCut ou le projet actif a changé pendant l’inspection.".to_owned());
+                        self.vectorize.pending_studio_target = None;
                         continue;
                     }
                     self.vectorize.sources_report = Some(result.clone());
                     self.vectorize.error = None;
-                    let first_photo = result
+                    let target = self.vectorize.pending_studio_target.clone();
+                    let selected_media_id = if let Some(target) = target.as_ref() {
+                        if target.project_id != self.shell.project_id {
+                            self.vectorize.error = Some(
+                                "Le projet a changé avant la sélection de la source Vectorize."
+                                    .to_owned(),
+                            );
+                            self.vectorize.pending_studio_target = None;
+                            None
+                        } else {
+                            result
+                                .get("images")
+                                .and_then(Value::as_array)
+                                .into_iter()
+                                .flatten()
+                                .find(|image| {
+                                    image.get("kind").and_then(Value::as_str) == Some("photo")
+                                        && image.get("available").and_then(Value::as_bool)
+                                            == Some(true)
+                                        && image.get("path").and_then(Value::as_str).is_some_and(
+                                            |path| {
+                                                super::vectorize_support::vectorize_paths_match(
+                                                    &target.source_path,
+                                                    path,
+                                                )
+                                            },
+                                        )
+                                })
+                                .and_then(|image| image.get("mediaId"))
+                                .and_then(Value::as_str)
+                                .map(str::to_owned)
+                                .or_else(|| {
+                                    self.vectorize.error = Some(
+                                        "Cette image du montage ne figure pas parmi les photos disponibles du brouillon CapCut lié."
+                                            .to_owned(),
+                                    );
+                                    self.vectorize.pending_studio_target = None;
+                                    None
+                                })
+                        }
+                    } else {
+                        result
                         .get("images")
                         .and_then(Value::as_array)
                         .into_iter()
                         .flatten()
-                        .find(|image| image.get("kind").and_then(Value::as_str) == Some("photo"))
+                        .find(|image| {
+                            image.get("kind").and_then(Value::as_str) == Some("photo")
+                                && image.get("available").and_then(Value::as_bool) == Some(true)
+                        })
                         .and_then(|image| image.get("mediaId"))
                         .and_then(Value::as_str)
-                        .map(str::to_owned);
-                    self.vectorize.selected_media_id = first_photo.unwrap_or_default();
-                    self.vectorize.preview = None;
+                        .map(str::to_owned)
+                    };
+                    self.vectorize.selected_media_id = selected_media_id.unwrap_or_default();
+                    self.shell.error = self.vectorize.error.clone();
                     self.vectorize.preflight = None;
                     self.scripts.plan = None;
                     self.vectorize.notice = Some(format!(
@@ -1809,6 +1857,24 @@ impl TrackContentApp {
                             )
                             .count()
                     ));
+                    if target.is_some() && !self.vectorize.selected_media_id.is_empty() {
+                        self.shell.module_action_id = "vectorize.preflight".to_owned();
+                        self.scripts.selected_id = "vectorize.preflight".to_owned();
+                        self.scripts.search.clear();
+                        self.scripts.family_filter = "Tout".to_owned();
+                        self.scripts.run = None;
+                        self.scripts.plan = None;
+                        self.scripts.plan_pending = false;
+                        self.scripts.plan_project_id.clear();
+                        self.scripts.stage = 0;
+                        self.clear_pending_script_approval();
+                        self.sync_vectorize_script_inputs();
+                        self.vectorize.notice = Some(
+                            "Source du montage retrouvée dans le brouillon lié. Lance le précontrôle dans Sortie; le rendu demandera ensuite une confirmation Desktop."
+                                .to_owned(),
+                        );
+                        self.open_studio_script_output();
+                    }
                     if let Some(started) = request_started {
                         self.record_vectorize_sources_operation(
                             result,
@@ -1845,7 +1911,6 @@ impl TrackContentApp {
                         self.process_motion_sequence_script_result(&run);
                     }
                     for run in self.scripts.history.clone() {
-                        self.process_motion_template_script_result(&run);
                         self.process_audacity_script_result(&run);
                         self.process_capcut_transition_script_result(&run);
                     }
@@ -1927,13 +1992,9 @@ impl TrackContentApp {
                         self.scripts.stage = 3;
                     }
                     self.scripts.next_status_poll = Instant::now();
-                    self.process_motion_template_script_result(result);
                     self.process_motion_sequence_script_result(result);
-                    self.process_media_inspection_script_result(result);
-                    self.process_frame_animation_script_result(result);
                     self.process_voice_tts_script_result(result);
                     self.process_hyperframes_script_result(result);
-                    self.process_speech_script_result(result);
                     self.process_vectorize_script_result(result);
                     self.process_audacity_script_result(result);
                     self.process_capcut_transition_script_result(result);
@@ -1951,13 +2012,9 @@ impl TrackContentApp {
                             .and_then(Value::as_str)
                             .is_some_and(|status| !matches!(status, "queued" | "running"))
                     {
-                        self.process_motion_template_script_result(result);
                         self.process_motion_sequence_script_result(result);
-                        self.process_media_inspection_script_result(result);
-                        self.process_frame_animation_script_result(result);
                         self.process_voice_tts_script_result(result);
                         self.process_hyperframes_script_result(result);
-                        self.process_speech_script_result(result);
                         self.process_vectorize_script_result(result);
                         self.process_audacity_script_result(result);
                         self.process_capcut_transition_script_result(result);
@@ -2005,46 +2062,11 @@ impl TrackContentApp {
         }
     }
 
-    pub(super) fn script_module_screen(&mut self, ui: &mut egui::Ui) {
+
+    pub(super) fn work_panel_scripts_contents(&mut self, ui: &mut egui::Ui) {
         if !self.scripts.catalog_requested {
             self.scripts.catalog_requested = true;
             self.send_script_request("scripts.catalog", "catalog", json!({}));
-            self.send_script_request(
-                "scripts.history",
-                "runs",
-                json!({
-                    "project_id": if self.shell.project_id.is_empty() {
-                        "desktop-global"
-                    } else {
-                        self.shell.project_id.as_str()
-                    }
-                }),
-            );
-        }
-
-        if !self.scripts.selected_id.is_empty()
-            && !self.scripts.catalog.iter().any(|script| {
-                script.get("id").and_then(Value::as_str) == Some(self.scripts.selected_id.as_str())
-            })
-            && !self.scripts.catalog.is_empty()
-        {
-            self.scripts.selected_id = self.scripts.catalog[0]
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            self.scripts.inputs.clear();
-            self.scripts.plan = None;
-            self.scripts.plan_pending = false;
-            self.scripts.plan_project_id.clear();
-            self.clear_pending_script_approval();
-            self.scripts.stage = 0;
-        }
-
-        if self.scripts.plan.is_some()
-            && self.scripts.plan_project_id.as_str() != self.shell.project_id.as_str()
-        {
-            self.clear_pending_script_approval();
         }
 
         let active_run = self.scripts.run.as_ref().is_some_and(|run| {
@@ -2056,45 +2078,95 @@ impl TrackContentApp {
             self.scripts.stage = 3;
         }
 
-        ui.heading("Scripts agents");
-        ui.label("Parcours les commandes autorisées, contrôle leur plan, puis confirme chaque écriture ou rendu dans Desktop.");
-        crate::ui_theme::workspace_panel(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new("PROJET ACTIF").strong());
-                if self.shell.project_id.is_empty() {
-                    ui.label("Aucun projet actif · seules les actions compatibles avec cet état pourront passer le précontrôle.");
-                } else {
-                    ui.label(&self.shell.project_title);
-                    ui.small(format!("projectId · {}", self.shell.project_id));
-                }
-                ui.separator();
-                if active_run {
-                    ui.colored_label(crate::ui_theme::warning(ui), "Une exécution est active");
-                } else {
-                    ui.label("Aucune exécution active");
-                }
-            });
+        ui.horizontal_wrapped(|ui| {
+            ui.heading("Scripts agents");
+            if self.scripts.plan_pending {
+                ui.spinner();
+                ui.small("Précontrôle en cours…");
+            }
         });
-
         self.render_script_stepper(ui, active_run);
-        ui.add_space(8.0);
+        ui.separator();
         match self.scripts.stage {
-            0 => self.render_script_catalog_stage(ui),
+            0 => self.render_script_catalog_stage_for_work_panel(ui),
             1 => self.render_script_preflight_stage(ui),
             2 => self.render_script_confirmation_stage(ui),
             _ => self.render_script_results_stage(ui),
         }
-        if let Some(error) = &self.shell.error {
-            ui.colored_label(crate::ui_theme::error(ui), error);
+
+        if self.scripts.selected_id.starts_with("vectorize.") && self.scripts.stage != 0 {
+            self.render_vectorize_status(ui);
         }
-        if let Some(notice) = &self.shell.notice {
-            ui.colored_label(crate::ui_theme::success(ui), notice);
+        if self.scripts.selected_id.starts_with("hyperframes.") {
+            self.render_hyperframes_status(ui);
         }
+        self.script_artifact_io_status_ui(ui);
+        if self.scripts.selected_id.starts_with("audacity.")
+            || self.shell.module_action_id == "audacity.run-files"
+        {
+            self.audacity_file_validation_status_ui(ui);
+        }
+    }
+
+    fn render_script_catalog_stage_for_work_panel(&mut self, ui: &mut egui::Ui) {
+        let families = self
+            .scripts
+            .catalog
+            .iter()
+            .filter_map(|script| script.get("family").and_then(Value::as_str))
+            .map(str::to_owned)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        if self.scripts.family_filter != "Tout" && !families.contains(&self.scripts.family_filter) {
+            self.scripts.family_filter = "Tout".to_owned();
+        }
+        let search = self.scripts.search.trim().to_lowercase();
+        let filtered = self
+            .scripts
+            .catalog
+            .iter()
+            .filter(|script| {
+                let family_matches = self.scripts.family_filter == "Tout"
+                    || script.get("family").and_then(Value::as_str)
+                        == Some(self.scripts.family_filter.as_str());
+                let search_matches = search.is_empty()
+                    || ["id", "name", "family", "description", "entrypoint"]
+                        .iter()
+                        .filter_map(|key| script.get(*key).and_then(Value::as_str))
+                        .any(|value| value.to_lowercase().contains(&search));
+                family_matches && search_matches
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Rechercher une action");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.scripts.search)
+                    .hint_text("Nom, famille ou identifiant…")
+                    .desired_width(210.0),
+            );
+            if ui.small_button("Actualiser").clicked() {
+                self.send_script_request("scripts.catalog", "catalog", json!({}));
+            }
+        });
+        self.render_script_families(ui, &families, true);
+        ui.small(format!(
+            "{} action(s) · {} résultat(s)",
+            self.scripts.catalog.len(),
+            filtered.len()
+        ));
+        egui::ScrollArea::vertical()
+            .id_salt("work-panel-agent-script-actions")
+            .max_height(220.0)
+            .show(ui, |ui| self.render_script_action_list(ui, &filtered));
+        self.render_script_action_details(ui);
     }
 
     fn render_script_stepper(&mut self, ui: &mut egui::Ui, active_run: bool) {
         let labels = ["Catalogue", "Précontrôle", "Confirmation", "Résultats"];
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for (index, label) in labels.iter().enumerate() {
                 let enabled = if active_run {
                     index == 3
@@ -2126,101 +2198,6 @@ impl TrackContentApp {
                 }
             }
         });
-    }
-
-    fn render_script_catalog_stage(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Rechercher une action");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.scripts.search)
-                    .hint_text("Nom, famille, identifiant ou commande…")
-                    .desired_width(360.0),
-            );
-            if ui.button("Actualiser le registre").clicked() {
-                self.send_script_request("scripts.catalog", "catalog", json!({}));
-            }
-        });
-
-        let mut families: Vec<String> = self
-            .scripts
-            .catalog
-            .iter()
-            .filter_map(|script| script.get("family").and_then(Value::as_str))
-            .map(str::to_owned)
-            .collect();
-        families.sort();
-        families.dedup();
-        if self.scripts.family_filter != "Tout" && !families.contains(&self.scripts.family_filter) {
-            self.scripts.family_filter = "Tout".to_owned();
-        }
-        let search = self.scripts.search.trim().to_lowercase();
-        let filtered: Vec<Value> = self
-            .scripts
-            .catalog
-            .iter()
-            .filter(|script| {
-                let family_matches = self.scripts.family_filter == "Tout"
-                    || script.get("family").and_then(Value::as_str)
-                        == Some(self.scripts.family_filter.as_str());
-                let search_matches = search.is_empty()
-                    || ["id", "name", "family", "description", "entrypoint"]
-                        .iter()
-                        .filter_map(|key| script.get(*key).and_then(Value::as_str))
-                        .any(|value| value.to_lowercase().contains(&search));
-                family_matches && search_matches
-            })
-            .cloned()
-            .collect();
-
-        ui.add_space(8.0);
-        ui.label(format!(
-            "{} action(s) dans le registre · {} résultat(s)",
-            self.scripts.catalog.len(),
-            filtered.len()
-        ));
-        let available = ui.available_size();
-        if available.x >= 960.0 {
-            let family_width = 190.0;
-            let action_width = (available.x * 0.29).clamp(300.0, 370.0);
-            let detail_width = (available.x - family_width - action_width - 24.0).max(320.0);
-            ui.horizontal_top(|ui| {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(family_width, available.y),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| self.render_script_families(ui, &families, false),
-                );
-                ui.separator();
-                ui.allocate_ui_with_layout(
-                    egui::vec2(action_width, available.y),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| self.render_script_action_list(ui, &filtered),
-                );
-                ui.separator();
-                ui.allocate_ui_with_layout(
-                    egui::vec2(detail_width, available.y),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| self.render_script_action_details(ui),
-                );
-            });
-        } else {
-            self.render_script_families(ui, &families, true);
-            let available = ui.available_size();
-            let action_width = (available.x * 0.40).clamp(190.0, 250.0);
-            let detail_width = (available.x - action_width - 12.0).max(260.0);
-            ui.horizontal_top(|ui| {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(action_width, available.y),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| self.render_script_action_list(ui, &filtered),
-                );
-                ui.separator();
-                ui.allocate_ui_with_layout(
-                    egui::vec2(detail_width, available.y),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| self.render_script_action_details(ui),
-                );
-            });
-        }
     }
 
     fn render_script_families(&mut self, ui: &mut egui::Ui, families: &[String], compact: bool) {
@@ -2405,6 +2382,9 @@ impl TrackContentApp {
             .cloned()
             .unwrap_or_default();
         let mut missing = Vec::new();
+        if script_id == "vectorize.run" && !self.vectorize_preflight_matches_current() {
+            missing.push("précontrôle Vectorize frais".to_owned());
+        }
 
         crate::ui_theme::workspace_panel(ui, |ui| {
             egui::ScrollArea::vertical()
@@ -2414,6 +2394,9 @@ impl TrackContentApp {
                     ui.small(format!("ACTION SÉLECTIONNÉE · {family}"));
                     ui.heading(&name);
                     ui.label(&description);
+                    if script_id.starts_with("vectorize.") {
+                        self.render_vectorize_status(ui);
+                    }
                     ui.small(format!(
                         "{} · risque {} · durée estimée {} s · {}",
                         language,
@@ -2443,7 +2426,11 @@ impl TrackContentApp {
                             let resolved = if id == "projectId" {
                                 self.shell.project_id.clone()
                             } else {
-                                placeholder.clone()
+                                self.scripts
+                                    .inputs
+                                    .get(&id)
+                                    .cloned()
+                                    .unwrap_or_else(|| placeholder.clone())
                             };
                             self.scripts.inputs.insert(id.clone(), resolved.clone());
                             ui.push_id(("agent-script-hidden-input", script_id.as_str(), id.as_str()), |ui| {
@@ -2613,6 +2600,8 @@ impl TrackContentApp {
             });
         context_matches
             && self.scripts.plan_project_id.as_str() == self.shell.project_id.as_str()
+            && (self.scripts.selected_id != "vectorize.run"
+                || self.vectorize_preflight_matches_current())
             && (plan_script_id.is_none()
                 || plan_script_id == Some(self.scripts.selected_id.as_str()))
             && plan.get("resolved_inputs") == Some(&current_inputs)
@@ -3129,833 +3118,6 @@ impl TrackContentApp {
         });
     }
 
-    pub(super) fn render_module_action_form(&mut self, ui: &mut egui::Ui, module_id: &str) {
-        self.scripts.artifact_io.ui_context = Some(ui.ctx().clone());
-        self.poll_script_artifact_io(ui.ctx());
-        self.script_artifact_io_status_ui(ui);
-        let available = crate::tool_catalog::available_script_ids(module_id).to_vec();
-        if available.is_empty() {
-            return;
-        }
-        if !self.scripts.catalog_requested {
-            self.scripts.catalog_requested = true;
-            self.send_script_request("scripts.catalog", "catalog", json!({}));
-            self.send_script_request("scripts.history", "runs", json!({
-                "project_id": if self.shell.project_id.is_empty() { "desktop-global" } else { self.shell.project_id.as_str() }
-            }));
-        }
-        if self.shell.module_action_id.is_empty() {
-            ui.small("Les commandes allowlistées apparaissent ici après sélection. Les modules sans commande enregistrée restent signalés comme non raccordés.");
-            return;
-        }
-        if !available.contains(&self.shell.module_action_id.as_str()) {
-            self.shell.module_action_id.clear();
-            return;
-        }
-        let script_id = self.shell.module_action_id.clone();
-        let audacity_file_required = module_id == "audio"
-            && matches!(
-                script_id.as_str(),
-                "audacity.project-info" | "audacity.link-preflight" | "audacity.link-save"
-            );
-        if audacity_file_required {
-            self.ensure_audacity_file_validation(ui.ctx());
-            self.audacity_file_validation_status_ui(ui);
-        }
-        let previous_inputs = self.scripts.inputs.clone();
-        let Some(script) = self
-            .scripts
-            .catalog
-            .iter()
-            .find(|script| script.get("id").and_then(Value::as_str) == Some(script_id.as_str()))
-            .cloned()
-        else {
-            ui.small(if self.scripts.catalog.is_empty() {
-                "Chargement du registre natif…"
-            } else {
-                "Cette commande n’existe plus dans le registre allowlisté. Actualise le module Scripts agents."
-            });
-            return;
-        };
-
-        let name = script
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or(&script_id);
-        let risk = script
-            .get("risk")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown");
-        ui.add_space(8.0);
-        crate::ui_theme::workspace_panel(ui, |ui| {
-            ui.heading(name);
-            if let Some(description) = script.get("description").and_then(Value::as_str) {
-                ui.label(description);
-            }
-            ui.small(format!(
-                "Commande {} · risque {} · durée estimée {} s · projet {}",
-                script_id,
-                risk,
-                script
-                    .get("estimatedDurationSeconds")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0),
-                if self.shell.project_id.is_empty() {
-                    "desktop-global"
-                } else {
-                    &self.shell.project_id
-                }
-            ));
-            if let Some(resources) = script.get("resources") {
-                ui.small(format!("Bail partagé déclaré : {resources}"));
-            }
-        });
-
-        let definitions = script
-            .get("inputs")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        ui.label(egui::RichText::new("Paramètres de cette action").strong());
-        for definition in &definitions {
-            if definition
-                .get("hidden")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-            {
-                continue;
-            }
-            let id = definition
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            if id.is_empty() {
-                continue;
-            }
-            let label = definition
-                .get("label")
-                .and_then(Value::as_str)
-                .unwrap_or(&id)
-                .to_owned();
-            let required = definition
-                .get("required")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let placeholder = definition
-                .get("placeholder")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned();
-            let input_type = definition
-                .get("type")
-                .and_then(Value::as_str)
-                .unwrap_or("text");
-            let linked_draft = (id == "draftId").then(|| self.shell.draft_id.clone());
-            let locked_audacity_value = if module_id == "audio" {
-                match id.as_str() {
-                    "projectPath" => Some(self.audacity.project_path.clone()),
-                    "appVersion" => Some(self.audacity.app_version.clone()),
-                    "fingerprint" => Some(
-                        self.audacity
-                            .project_info
-                            .as_ref()
-                            .and_then(|project| project.get("fingerprint"))
-                            .and_then(Value::as_str)
-                            .or_else(|| {
-                                self.audacity
-                                    .link_preflight
-                                    .as_ref()
-                                    .and_then(|preflight| preflight.get("fingerprint"))
-                                    .and_then(Value::as_str)
-                            })
-                            .unwrap_or_default()
-                            .to_owned(),
-                    ),
-                    "trackId" => Some(self.audacity.selected_track_id.clone()),
-                    "trackName" => Some(
-                        self.audacity
-                            .project_info
-                            .as_ref()
-                            .and_then(|project| project.get("tracks"))
-                            .and_then(Value::as_array)
-                            .into_iter()
-                            .flatten()
-                            .find(|track| {
-                                track.get("trackId").and_then(Value::as_str)
-                                    == Some(self.audacity.selected_track_id.as_str())
-                            })
-                            .and_then(|track| track.get("name"))
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
-                    ),
-                    "runId" => Some(self.audacity.selected_run_id.clone()),
-                    "variantProfile" => Some(self.audacity.variant_profile.clone()),
-                    "audioApproved" => Some(self.audacity.audio_approved.to_string()),
-                    "transcriptionApproved" => {
-                        Some(self.audacity.transcription_approved.to_string())
-                    }
-                    "replaceExisting" => Some(self.audacity.replace_existing.to_string()),
-                    "expectedCurrentFingerprint" => Some(
-                        self.audacity
-                            .link_status
-                            .as_ref()
-                            .and_then(|status| status.pointer("/link/fingerprint"))
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
-                    ),
-                    _ => None,
-                }
-            } else {
-                None
-            };
-            let default = linked_draft.clone().unwrap_or_else(|| {
-                if input_type == "choice" {
-                    placeholder.clone()
-                } else {
-                    String::new()
-                }
-            });
-            let value = self.scripts.inputs.entry(id.clone()).or_insert(default);
-            if let Some(draft_id) = linked_draft {
-                *value = draft_id.clone();
-                ui.horizontal(|ui| {
-                    ui.label(format!("{}{}", label, if required { " *" } else { "" }));
-                    ui.monospace(if draft_id.is_empty() {
-                        "Aucune liaison CapCut".to_owned()
-                    } else {
-                        draft_id
-                    });
-                });
-                ui.small("Le brouillon cible est repris du projet actif; il ne peut pas être remplacé par une autre valeur ici.");
-            } else if let Some(locked) = locked_audacity_value {
-                *value = locked.clone();
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(format!("{}{}", label, if required { " *" } else { "" }));
-                    ui.monospace(if locked.is_empty() {
-                        "À renseigner dans le parcours guidé ci-dessus".to_owned()
-                    } else {
-                        locked
-                    });
-                });
-                ui.small("Cette valeur provient du fichier, de la piste, de la prise ou du projet actif; elle n’est pas ressaisie dans ce formulaire.");
-            } else if let Some(choices) = definition.get("choices").and_then(Value::as_array) {
-                let choices: Vec<String> = choices
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect();
-                ui.horizontal(|ui| {
-                    ui.label(format!("{}{}", label, if required { " *" } else { "" }));
-                    egui::ComboBox::from_id_salt((
-                        "module-action-choice",
-                        module_id,
-                        script_id.as_str(),
-                        id.as_str(),
-                    ))
-                    .selected_text(if value.is_empty() {
-                        "Choisir une valeur…"
-                    } else {
-                        value.as_str()
-                    })
-                    .show_ui(ui, |ui| {
-                        for choice in choices {
-                            ui.selectable_value(value, choice.clone(), choice);
-                        }
-                    });
-                });
-            } else {
-                ui.horizontal(|ui| {
-                    ui.label(format!("{}{}", label, if required { " *" } else { "" }));
-                    if matches!(input_type, "textarea" | "multiline") {
-                        ui.add(
-                            egui::TextEdit::multiline(value)
-                                .hint_text(&placeholder)
-                                .desired_rows(3)
-                                .desired_width(ui.available_width()),
-                        );
-                    } else {
-                        ui.add(
-                            egui::TextEdit::singleline(value)
-                                .hint_text(&placeholder)
-                                .desired_width(ui.available_width()),
-                        );
-                    }
-                });
-            }
-            if let Some(minimum) = definition.get("minimum") {
-                ui.small(format!("Valeur minimale déclarée : {minimum}"));
-            }
-            if let Some(maximum) = definition.get("maximum") {
-                ui.small(format!("Valeur maximale déclarée : {maximum}"));
-            }
-        }
-        if definitions.is_empty() {
-            ui.small("Cette commande n’a aucune entrée à renseigner.");
-        }
-
-        if self.scripts.inputs != previous_inputs {
-            self.scripts.write_confirmed = false;
-        }
-
-        if let Some(outputs) = script.get("outputs").and_then(Value::as_array) {
-            ui.label(egui::RichText::new("Sorties annoncées").strong());
-            for output in outputs.iter().filter_map(Value::as_str) {
-                ui.label(format!("• {output}"));
-            }
-        }
-
-        let current_inputs = json!(self.scripts.inputs);
-        let plan_matches_inputs = self.scripts.plan.as_ref().is_some_and(|plan| {
-            plan.pointer("/script/id").and_then(Value::as_str) == Some(script_id.as_str())
-                && self.scripts.plan_project_id.as_str() == self.shell.project_id.as_str()
-                && plan.get("resolved_inputs") == Some(&current_inputs)
-        });
-        if self.scripts.plan.is_some()
-            && self.scripts.plan_project_id.as_str() != self.shell.project_id.as_str()
-        {
-            self.clear_pending_script_approval();
-        }
-        let requires_approval = risk != "read"
-            || script
-                .get("desktopApprovalOnly")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-        let active = self.scripts.run.as_ref().is_some_and(|run| {
-            run.get("scriptId").and_then(Value::as_str) == Some(script_id.as_str())
-                && run
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .is_some_and(|status| matches!(status, "queued" | "running"))
-        });
-        let speech_preflight_valid =
-            script_id != "speech.analyze" || self.speech_analysis_preflight_matches();
-        let vectorize_context_valid = if module_id != "vectorize" {
-            true
-        } else {
-            match script_id.as_str() {
-                "vectorize.preflight" | "vectorize.run" => {
-                    self.vectorize_link_ready() && self.vectorize_selected_photo_available()
-                }
-                "vectorize.export" => self.vectorize_result_matches_current(),
-                _ => true,
-            }
-        };
-        let vectorize_preflight_valid =
-            script_id != "vectorize.run" || self.vectorize_preflight_matches_current();
-        let audacity_status_poll_busy =
-            module_id == "audio" && self.audacity.watch_poll_plan_pending.is_some();
-        let audio_active_project = self
-            .project_catalog
-            .projects
-            .iter()
-            .find(|project| project.project_id == self.shell.project_id);
-        let audio_capcut_target_valid = module_id != "audio"
-            || audio_active_project.is_some_and(|project| {
-                !self.shell.draft_id.is_empty()
-                    && project.draft_id.as_deref() == Some(self.shell.draft_id.as_str())
-                    && project.capcut_title.as_deref() == Some(project.title.as_str())
-            });
-        let audacity_file_valid =
-            !audacity_file_required || self.audacity_file_validation_is_valid();
-        let audacity_linked = self
-            .audacity
-            .link_status
-            .as_ref()
-            .and_then(|status| status.get("link"))
-            .is_some_and(|link| !link.is_null());
-        let audacity_run_selected = !self.audacity.selected_run_id.is_empty()
-            && self.audacity.watch_status.as_ref().is_some_and(|status| {
-                status
-                    .get("runs")
-                    .and_then(Value::as_array)
-                    .is_some_and(|runs| {
-                        runs.iter().any(|run| {
-                            run.get("runId").and_then(Value::as_str)
-                                == Some(self.audacity.selected_run_id.as_str())
-                        })
-                    })
-            });
-        let audacity_context_valid = if module_id != "audio" {
-            true
-        } else {
-            match script_id.as_str() {
-                "audacity.health"
-                | "audacity.projects"
-                | "audacity.link-status"
-                | "audacity.watch-status" => !self.shell.project_id.trim().is_empty(),
-                "audacity.project-info" | "audacity.link-preflight" => {
-                    !self.shell.project_id.trim().is_empty() && audacity_file_valid
-                }
-                "audacity.link-save" => {
-                    !self.shell.project_id.trim().is_empty()
-                        && audacity_file_valid
-                        && !self.audacity.selected_track_id.is_empty()
-                        && self.audacity_link_preflight_matches_current()
-                        && (!self.audacity.replace_existing
-                            || !self
-                                .audacity
-                                .link_status
-                                .as_ref()
-                                .and_then(|status| status.pointer("/link/fingerprint"))
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .is_empty())
-                }
-                "audacity.watch-start" => audacity_linked,
-                "audacity.watch-stop" => !self.shell.project_id.trim().is_empty(),
-                "audacity.run-files" => audacity_run_selected,
-                "audacity.run-approve" => {
-                    audacity_run_selected
-                        && self.audacity.audio_approved
-                        && self.audacity_selected_variant_ready()
-                        && self.audacity_selected_run_awaits_validation()
-                }
-                "audacity.capcut-preflight" => {
-                    audacity_run_selected
-                        && audio_capcut_target_valid
-                        && self.audacity_audio_approval_matches_current()
-                }
-                "audacity.capcut-apply" => {
-                    audacity_run_selected
-                        && audio_capcut_target_valid
-                        && self.audacity_audio_approval_matches_current()
-                        && self.audacity_capcut_preflight_matches_current()
-                }
-                _ => true,
-            }
-        };
-        let mut plan_clicked = false;
-        let mut run_clicked = false;
-        let mut cancel_clicked = false;
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    audacity_context_valid && !audacity_status_poll_busy,
-                    egui::Button::new("Précontrôler cette action"),
-                )
-                .clicked()
-            {
-                plan_clicked = true;
-            }
-            if requires_approval {
-                ui.checkbox(
-                    &mut self.scripts.write_confirmed,
-                    "Confirmer le rendu ou l’écriture",
-                );
-            }
-            let can_run = !active
-                && plan_matches_inputs
-                && speech_preflight_valid
-                && vectorize_context_valid
-                && vectorize_preflight_valid
-                && audacity_context_valid
-                && !audacity_status_poll_busy
-                && (!requires_approval || self.scripts.write_confirmed);
-            if ui
-                .add_enabled(
-                    can_run,
-                    egui::Button::new(if requires_approval {
-                        "Confirmer et démarrer"
-                    } else {
-                        "Démarrer"
-                    }),
-                )
-                .clicked()
-            {
-                run_clicked = true;
-            }
-            if active && ui.button("Annuler").clicked() {
-                cancel_clicked = true;
-            }
-            if ui.button("Historique des opérations >").clicked() {
-                self.shell.operations_search = script_id.clone();
-                self.shell.screen = Screen::History;
-                self.refresh_operations();
-            }
-        });
-        if self.scripts.plan.is_some() && !plan_matches_inputs {
-            ui.colored_label(crate::ui_theme::warning(ui), "Les paramètres ont changé depuis le précontrôle. Valide-les à nouveau avant de démarrer.");
-        }
-        if !speech_preflight_valid {
-            ui.colored_label(crate::ui_theme::warning(ui), "Le précontrôle moteur/source/espace doit être prêt et correspondre à la vidéo et aux réglages avant le lancement.");
-        }
-        if !vectorize_context_valid {
-            ui.colored_label(crate::ui_theme::warning(ui), if script_id == "vectorize.export" {
-                "Un rendu Vectorize terminé, vérifié et lié au projet actif est requis avant l’export."
-            } else {
-                "Choisis une photo disponible dans le brouillon CapCut lié et vérifie à nouveau le contexte du projet."
-            });
-        }
-        if !vectorize_preflight_valid {
-            ui.colored_label(crate::ui_theme::warning(ui), "Le précontrôle Vectorize doit être prêt et correspondre au projet, à la photo, au profil et au prompt actuels.");
-        }
-        if !audacity_context_valid {
-            ui.colored_label(crate::ui_theme::warning(ui), match script_id.as_str() {
-                "audacity.project-info" | "audacity.link-preflight" => "Choisis un .aup3 existant dont le nom correspond exactement au projet Desktop, puis confirme la version Audacity.",
-                "audacity.link-save" => "Charge les pistes, sélectionne une piste et réussis le précontrôle du fichier avant la liaison.",
-                "audacity.watch-start" => "Recharge ou crée d’abord la liaison Audacity exacte du projet actif.",
-                "audacity.run-files" | "audacity.run-approve" => "Actualise l’état Audacity puis sélectionne une prise du projet actif.",
-                "audacity.capcut-preflight" => "Sélectionne une prise et approuve son audio; le draftId et le titre CapCut exact doivent être liés.",
-                "audacity.capcut-apply" => "Précontrôle CapCut réussi, approbation audio et liaison exacte requis avant ajout.",
-                _ => "Le contexte projet requis n’est pas disponible.",
-            });
-        }
-        if audacity_status_poll_busy {
-            ui.small("Actualisation du watcher en cours; l’action attend que son précontrôle de lecture seule termine.");
-        }
-        let input_object = self
-            .scripts
-            .inputs
-            .iter()
-            .map(|(key, value)| (key.clone(), json!(value)))
-            .collect::<serde_json::Map<_, _>>();
-        if plan_clicked {
-            self.scripts.plan = None;
-            self.scripts.plan_project_id = self.shell.project_id.clone();
-            self.clear_pending_script_approval();
-            self.send_script_request(
-                "module-action.plan",
-                "plan",
-                json!({ "script_id": script_id, "inputs": input_object }),
-            );
-        }
-        if run_clicked {
-            let payload = json!({
-                "script_id": script_id,
-                "project_id": if self.shell.project_id.trim().is_empty() { "desktop-global" } else { self.shell.project_id.as_str() },
-                "inputs": input_object
-            });
-            if requires_approval {
-                self.scripts.pending_approval = Some(payload.clone());
-                self.send_script_request("module-action.approve", "approve", payload);
-            } else {
-                self.send_script_request("module-action.run", "run", payload);
-            }
-        }
-        if cancel_clicked {
-            if let Some(run) = &self.scripts.run {
-                self.send_script_request(
-                    "module-action.cancel",
-                    "cancel",
-                    json!({
-                        "run_id": run.get("runId"),
-                        "project_id": run.get("projectId")
-                    }),
-                );
-            }
-        }
-        if let Some(plan) = self.scripts.plan.as_ref().filter(|plan| {
-            plan.pointer("/script/id").and_then(Value::as_str) == Some(script_id.as_str())
-        }) {
-            crate::ui_theme::workspace_panel(ui, |ui| {
-                ui.label(egui::RichText::new("Précontrôle et ressources").strong());
-                if let Some(commands) = plan.get("resolved_commands") {
-                    ui.monospace(serde_json::to_string_pretty(commands).unwrap_or_default());
-                }
-                if let Some(resources) = plan
-                    .get("script")
-                    .and_then(|script| script.get("resources"))
-                {
-                    ui.small(format!("Réservation demandée : {resources}"));
-                }
-            });
-        }
-        let saved_audacity_run = (module_id == "audio" && script_id == "audacity.run-files")
-            .then(|| {
-                self.audacity.run_files_result.as_ref().map(|output| {
-                    json!({
-                        "scriptId": "audacity.run-files",
-                        "status": "completed",
-                        "runId": output.get("runId"),
-                        "createdAt": "résultat conservé dans Desktop",
-                        "logs": [{
-                            "stream": "stdout",
-                            "message": serde_json::to_string(output).unwrap_or_default(),
-                        }],
-                    })
-                })
-            })
-            .flatten();
-        let display_run = self
-            .scripts
-            .run
-            .as_ref()
-            .filter(|run| {
-                run.get("scriptId").and_then(Value::as_str) == Some(script_id.as_str())
-                    && (module_id != "audio"
-                        || run.get("projectId").and_then(Value::as_str)
-                            == Some(self.shell.project_id.as_str()))
-            })
-            .cloned()
-            .or(saved_audacity_run);
-        if let Some(run) = display_run.as_ref() {
-            let audacity_files = if module_id == "audio" && script_id == "audacity.run-files" {
-                script_stdout_json(run)
-                    .filter(|result| {
-                        result.get("format").and_then(Value::as_str)
-                            == Some("track-content-audacity-run-files-v1")
-                    })
-                    .and_then(|result| result.get("files").and_then(Value::as_array).cloned())
-            } else {
-                None
-            };
-            let audacity_run_id = script_stdout_json(run)
-                .and_then(|result| {
-                    result
-                        .get("runId")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                })
-                .or_else(|| run.get("runId").and_then(Value::as_str).map(str::to_owned))
-                .unwrap_or_default();
-            let audacity_audio_candidates = audacity_files
-                .as_deref()
-                .map(audacity_audio_comparison_candidates)
-                .unwrap_or_default();
-            let audacity_draft_id = self
-                .draft_id_if_project(&self.shell.project_id)
-                .unwrap_or_default()
-                .to_owned();
-            let mut requested_audacity_file_action: Option<(
-                String,
-                String,
-                String,
-                String,
-                String,
-                ScriptArtifactIoAction,
-            )> = None;
-            let mut requested_audacity_audio_preview: Option<(String, String, String)> = None;
-            crate::ui_theme::workspace_panel(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.strong("Exécution");
-                    ui.label(run.get("status").and_then(Value::as_str).unwrap_or("—"));
-                    if active {
-                        ui.spinner();
-                    }
-                });
-                ui.small(format!(
-                    "{} · {}",
-                    run.get("runId").and_then(Value::as_str).unwrap_or("—"),
-                    run.get("createdAt")
-                        .and_then(Value::as_str)
-                        .unwrap_or("date inconnue")
-                ));
-                if let Some(error) = run.get("error").and_then(Value::as_str) {
-                    ui.colored_label(crate::ui_theme::error(ui), error);
-                }
-                if let Some(outputs) = run.get("outputs") {
-                    ui.label("Sorties enregistrées par le moteur");
-                    ui.monospace(serde_json::to_string_pretty(outputs).unwrap_or_default());
-                }
-                if let Some(files) = &audacity_files {
-                    ui.add_space(6.0);
-                    ui.label(egui::RichText::new("Fichiers du run Audacity").strong());
-                    ui.small("Chaque accès revalide le chemin sous les données Desktop. Les fichiers audio s’ouvrent avec l’application Windows associée.");
-                    for item in files {
-                        let name = item
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .unwrap_or("fichier sans nom");
-                        if item.get("available").and_then(Value::as_bool) != Some(true) {
-                            ui.colored_label(
-                                crate::ui_theme::warning(ui),
-                                format!(
-                                    "{name} · {}",
-                                    item.get("error")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or("indisponible")
-                                ),
-                            );
-                            continue;
-                        }
-                        let storage_ref = item
-                            .get("storageRef")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default();
-                        let artifact_id = item
-                            .get("artifactId")
-                            .and_then(Value::as_str)
-                            .filter(|artifact_id| !artifact_id.is_empty())
-                            .unwrap_or(storage_ref)
-                            .to_owned();
-                        let sha256 = item
-                            .get("sha256")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned();
-                        let access_enabled = !storage_ref.is_empty()
-                            && sha256.len() == 64
-                            && sha256.bytes().all(|byte| byte.is_ascii_hexdigit());
-                        let is_text_content = Path::new(storage_ref)
-                            .extension()
-                            .and_then(|extension| extension.to_str())
-                            .is_some_and(|extension| {
-                                extension.eq_ignore_ascii_case("json")
-                                    || extension.eq_ignore_ascii_case("srt")
-                            });
-                        let cached_text = self
-                            .scripts
-                            .artifact_io
-                            .text_cache
-                            .as_ref()
-                            .filter(|cache| {
-                                cache.project_id == self.shell.project_id
-                                    && cache.draft_id == audacity_draft_id
-                                    && cache.run_id == audacity_run_id
-                                    && cache.artifact_id == artifact_id
-                                    && cache.sha256.eq_ignore_ascii_case(&sha256)
-                            })
-                            .map(|cache| cache.contents.clone());
-                        crate::ui_theme::workspace_panel(ui, |ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.strong(name);
-                                ui.label(format!(
-                                    "{} octets",
-                                    item.get("sizeBytes").and_then(Value::as_u64).unwrap_or(0)
-                                ));
-                                if ui.small_button("Copier le chemin").clicked() {
-                                    ui.ctx().copy_text(storage_ref.to_owned());
-                                }
-                                if ui
-                                    .add_enabled(access_enabled, egui::Button::new("Ouvrir"))
-                                    .clicked()
-                                {
-                                    requested_audacity_file_action = Some((
-                                        audacity_run_id.clone(),
-                                        artifact_id.clone(),
-                                        storage_ref.to_owned(),
-                                        name.to_owned(),
-                                        sha256.clone(),
-                                        ScriptArtifactIoAction::Open,
-                                    ));
-                                }
-                                if ui
-                                    .add_enabled(
-                                        access_enabled,
-                                        egui::Button::new("Enregistrer une copie"),
-                                    )
-                                    .clicked()
-                                {
-                                    requested_audacity_file_action = Some((
-                                        audacity_run_id.clone(),
-                                        artifact_id.clone(),
-                                        storage_ref.to_owned(),
-                                        name.to_owned(),
-                                        sha256.clone(),
-                                        ScriptArtifactIoAction::Export(None),
-                                    ));
-                                }
-                                if item
-                                    .get("mimeType")
-                                    .and_then(Value::as_str)
-                                    .is_some_and(|mime| mime.starts_with("audio/"))
-                                {
-                                    if ui
-                                        .add_enabled(
-                                            access_enabled,
-                                            egui::Button::new("Écouter dans Desktop"),
-                                        )
-                                        .clicked()
-                                    {
-                                        requested_audacity_audio_preview = Some((
-                                            name.to_owned(),
-                                            storage_ref.to_owned(),
-                                            sha256.clone(),
-                                        ));
-                                    }
-                                }
-                                if is_text_content {
-                                    if ui
-                                        .add_enabled(
-                                            access_enabled,
-                                            egui::Button::new("Copier le contenu"),
-                                        )
-                                        .clicked()
-                                    {
-                                        if let Some(contents) = &cached_text {
-                                            ui.ctx().copy_text(contents.clone());
-                                        } else {
-                                            requested_audacity_file_action = Some((
-                                                audacity_run_id.clone(),
-                                                artifact_id.clone(),
-                                                storage_ref.to_owned(),
-                                                name.to_owned(),
-                                                sha256.clone(),
-                                                ScriptArtifactIoAction::CopyText,
-                                            ));
-                                        }
-                                    }
-                                }
-                            });
-                            ui.small(format!(
-                                "SHA-256 {}",
-                                item.get("sha256")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("absent")
-                            ));
-                        });
-                    }
-                }
-                if let Some(logs) = run.get("logs").and_then(Value::as_array) {
-                    let text = logs
-                        .iter()
-                        .map(|entry| {
-                            format!(
-                                "{} [{}] {}",
-                                entry.get("timestamp").and_then(Value::as_str).unwrap_or(""),
-                                entry.get("stream").and_then(Value::as_str).unwrap_or(""),
-                                entry.get("message").and_then(Value::as_str).unwrap_or("")
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    if ui.button("Copier les journaux").clicked() {
-                        ui.ctx().copy_text(text);
-                    }
-                    egui::ScrollArea::vertical()
-                        .max_height(180.0)
-                        .show(ui, |ui| {
-                            for entry in logs.iter().rev().take(80).rev() {
-                                ui.monospace(
-                                    entry.get("message").and_then(Value::as_str).unwrap_or(""),
-                                );
-                            }
-                        });
-                }
-            });
-            if module_id == "audio" && script_id == "audacity.run-files" {
-                self.audacity_comparison_screen(ui, &audacity_run_id, &audacity_audio_candidates);
-            }
-            if let Some((name, storage_ref, expected_sha256)) = requested_audacity_audio_preview {
-                self.start_artifact_audio_preview(name, storage_ref, expected_sha256);
-            }
-            if module_id == "audio" {
-                self.artifact_audio_preview_screen(ui);
-            }
-            if let Some((run_id, artifact_id, storage_ref, name, sha256, action)) =
-                requested_audacity_file_action
-            {
-                self.start_script_artifact_action(
-                    &run_id,
-                    &artifact_id,
-                    &storage_ref,
-                    &name,
-                    &sha256,
-                    action,
-                    ui.ctx(),
-                );
-            }
-        }
-        if let Some(error) = &self.shell.error {
-            ui.colored_label(crate::ui_theme::error(ui), error);
-        }
-        if let Some(notice) = &self.shell.notice {
-            ui.colored_label(crate::ui_theme::success(ui), notice);
-        }
-    }
 
     pub(super) fn draft_id_if_project(&self, project_id: &str) -> Option<&str> {
         self.project_catalog
@@ -3965,269 +3127,8 @@ impl TrackContentApp {
             .and_then(|project| project.draft_id.as_deref())
     }
 
-    pub(super) fn render_module_action_shortcuts(&mut self, ui: &mut egui::Ui, module_id: &str) {
-        self.render_module_action_shortcuts_layout(ui, module_id, None, 34.0, true);
-    }
 
-    pub(super) fn render_module_action_shortcuts_contents(
-        &mut self,
-        ui: &mut egui::Ui,
-        module_id: &str,
-        column_count_override: Option<usize>,
-        button_height: f32,
-    ) {
-        self.render_module_action_shortcuts_layout(
-            ui,
-            module_id,
-            column_count_override,
-            button_height,
-            false,
-        );
-    }
 
-    fn render_module_action_shortcuts_layout(
-        &mut self,
-        ui: &mut egui::Ui,
-        module_id: &str,
-        column_count_override: Option<usize>,
-        button_height: f32,
-        framed: bool,
-    ) {
-        let related_scripts = crate::tool_catalog::available_script_ids(module_id);
-        if related_scripts.is_empty() {
-            return;
-        }
-        if !self.scripts.catalog_requested {
-            self.scripts.catalog_requested = true;
-            self.send_script_request("scripts.catalog", "catalog", json!({}));
-            self.send_script_request("scripts.history", "runs", json!({
-                "project_id": if self.shell.project_id.is_empty() { "desktop-global" } else { self.shell.project_id.as_str() }
-            }));
-        }
-        let inline_scripts: Vec<&str> = related_scripts
-            .iter()
-            .copied()
-            .filter(|script_id| !(module_id == "speech" && *script_id == "speech.separate-copy"))
-            .collect();
-        let shortcut_actions: Vec<(String, String)> = inline_scripts
-            .iter()
-            .map(|script_id| {
-                let title = self
-                    .scripts
-                    .catalog
-                    .iter()
-                    .find(|script| script.get("id").and_then(Value::as_str) == Some(script_id))
-                    .and_then(|script| script.get("name").and_then(Value::as_str))
-                    .unwrap_or(script_id);
-                ((*script_id).to_owned(), title.to_owned())
-            })
-            .collect();
-        let mut render_contents = |ui: &mut egui::Ui| {
-            ui.label(
-                egui::RichText::new(if module_id == "hyperframes" {
-                    "Actions HyperFrames"
-                } else {
-                    "Actions natives déjà raccordées"
-                })
-                .strong(),
-            );
-            ui.small(if module_id == "hyperframes" {
-                "Choisir une action ouvre son formulaire dans Scripts agents. Rien ne démarre depuis ces boutons. Le rendu demande ensuite un précontrôle et une confirmation Desktop."
-            } else {
-                "Les formulaires utilisent les entrées et précontrôles du registre partagé; les écritures et rendus nécessitent une confirmation Desktop."
-            });
-            let max_columns = column_count_override.unwrap_or_else(|| {
-                if ui.available_width() >= 1100.0 {
-                    4
-                } else if ui.available_width() >= 620.0 {
-                    2
-                } else {
-                    1
-                }
-            });
-            let column_count = max_columns.min(shortcut_actions.len()).max(1);
-            let column_width = ((ui.available_width() - 8.0 * (column_count - 1) as f32)
-                / column_count as f32)
-                .max(140.0);
-            egui::Grid::new(("module-action-shortcuts", module_id))
-                .num_columns(column_count)
-                .spacing(egui::vec2(8.0, 8.0))
-                .show(ui, |ui| {
-                    for (index, (script_id, title)) in shortcut_actions.iter().enumerate() {
-                        let selected =
-                            module_id != "hyperframes" && self.shell.module_action_id == *script_id;
-                        let tile_fill = if selected {
-                            ui.visuals().selection.bg_fill
-                        } else {
-                            ui.visuals().widgets.inactive.bg_fill
-                        };
-                        let clicked = ui
-                            .add_sized(
-                                [column_width, button_height],
-                                egui::Button::new(title)
-                                    .selected(selected)
-                                    .fill(tile_fill)
-                                    .stroke(ui.visuals().widgets.inactive.bg_stroke)
-                                    .wrap(),
-                            )
-                            .clicked();
-                        if clicked {
-                            if self.shell.module_action_id != *script_id {
-                                self.scripts.inputs.clear();
-                                self.scripts.plan = None;
-                                self.scripts.plan_project_id.clear();
-                                self.clear_pending_script_approval();
-                            }
-                            self.shell.module_action_id = script_id.clone();
-                            self.scripts.selected_id = script_id.clone();
-                            if module_id == "hyperframes" {
-                                self.open_or_focus_tab(WorkspaceTab::module("scripts"));
-                            }
-                        }
-                        if index % column_count == column_count - 1
-                            || index + 1 == shortcut_actions.len()
-                        {
-                            ui.end_row();
-                        }
-                    }
-                });
-        };
-        if framed {
-            crate::ui_theme::workspace_panel(ui, render_contents);
-        } else {
-            render_contents(ui);
-        }
-        if module_id == "media" {
-            self.sync_media_inspection_inputs();
-        }
-        if module_id == "speech" {
-            self.sync_speech_script_inputs();
-        }
-        if module_id == "vectorize" {
-            self.sync_vectorize_script_inputs();
-        }
-        if module_id == "audio" {
-            let title = self
-                .project_catalog
-                .projects
-                .iter()
-                .find(|project| project.project_id == self.shell.project_id)
-                .map(|project| project.title.clone())
-                .unwrap_or_default();
-            self.scripts
-                .inputs
-                .insert("projectId".to_owned(), self.shell.project_id.clone());
-            self.scripts.inputs.insert("projectTitle".to_owned(), title);
-        }
-        if module_id == "capcut"
-            && self
-                .shell
-                .module_action_id
-                .starts_with("capcut.transitions-")
-        {
-            let project = self
-                .project_catalog
-                .projects
-                .iter()
-                .find(|project| project.project_id == self.shell.project_id);
-            let values = [
-                ("projectId", self.shell.project_id.clone()),
-                (
-                    "draftId",
-                    project
-                        .and_then(|item| item.draft_id.clone())
-                        .unwrap_or_default(),
-                ),
-                (
-                    "projectTitle",
-                    project.map(|item| item.title.clone()).unwrap_or_default(),
-                ),
-                (
-                    "expectedFingerprint",
-                    self.capcut
-                        .audit_report
-                        .as_ref()
-                        .and_then(|report| report.pointer("/audit/timelineHashes"))
-                        .and_then(Value::as_array)
-                        .map(|hashes| {
-                            hashes
-                                .iter()
-                                .filter_map(Value::as_str)
-                                .collect::<Vec<_>>()
-                                .join(":")
-                        })
-                        .unwrap_or_default(),
-                ),
-            ];
-            for (key, value) in values {
-                self.scripts.inputs.insert(key.to_owned(), value);
-            }
-            self.scripts
-                .inputs
-                .entry("targetAction".to_owned())
-                .or_insert_with(|| "apply".to_owned());
-        }
-        if module_id == "hyperframes" && self.shell.module_action_id.starts_with("hyperframes.") {
-            let project_changed = self
-                .scripts
-                .inputs
-                .get("projectId")
-                .is_some_and(|value| value != &self.shell.project_id);
-            self.scripts
-                .inputs
-                .insert("projectId".to_owned(), self.shell.project_id.clone());
-            self.scripts
-                .inputs
-                .entry("quality".to_owned())
-                .or_insert_with(|| "preview".to_owned());
-            if project_changed {
-                self.scripts.plan = None;
-            }
-        }
-        if module_id == "capcut" && self.shell.module_action_id == "capcut.transitions-restore" {
-            let backups = self
-                .shell
-                .operations
-                .iter()
-                .filter(|operation| {
-                    operation.project_id == self.shell.project_id
-                        && operation.tool_id == "capcut"
-                        && operation.draft_id.as_deref() == Some(self.shell.draft_id.as_str())
-                })
-                .filter_map(|operation| {
-                    operation
-                        .outputs
-                        .get("backup")
-                        .and_then(Value::as_str)
-                        .map(|backup| (backup.to_owned(), operation.operation_id.clone()))
-                })
-                .collect::<Vec<_>>();
-            if !backups.is_empty() {
-                crate::ui_theme::workspace_panel(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new("Sauvegardes enregistrées pour ce brouillon").strong(),
-                    );
-                    for (backup, operation_id) in backups.iter().take(12) {
-                        let selected = self
-                            .scripts
-                            .inputs
-                            .get("backup")
-                            .is_some_and(|current| current == backup);
-                        if ui
-                            .selectable_label(selected, format!("{} · {}", operation_id, backup))
-                            .clicked()
-                        {
-                            self.scripts
-                                .inputs
-                                .insert("backup".to_owned(), backup.clone());
-                            self.scripts.plan = None;
-                        }
-                    }
-                });
-            }
-        }
-        self.render_module_action_form(ui, module_id);
-    }
 }
 
 fn validate_motion_request_file(context: &MotionValidationContext) -> Result<(), String> {

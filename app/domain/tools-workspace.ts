@@ -27,12 +27,14 @@ export type MediaAsset = {
 };
 
 export type ToolRunStatus = "queued" | "running" | "completed" | "failed" | "cancelled" | "interrupted";
+/** `reuse` is accepted only to keep archived result history readable; it is no longer navigable. */
+export type ToolOrigin = ToolId | "reuse";
 
 export type ToolRun = {
   operationId: string;
   ownerKey: string;
   ownerGeneration: number;
-  toolId: ToolId;
+  toolId: ToolOrigin;
   projectId: string;
   draftId: string;
   inputAssetIds: string[];
@@ -62,7 +64,7 @@ export type ToolArtifactJsonValue = string | number | boolean | null | ToolArtif
 export type ToolArtifact = {
   artifactId: string;
   projectId: string;
-  toolId: ToolId;
+  toolId: ToolOrigin;
   name: string;
   kind: ToolArtifactKind;
   mimeType: string;
@@ -118,7 +120,7 @@ function validateToolArtifact(value: unknown, path: string): ToolArtifact {
   const artifact = isRecord(value) ? value : invalidToolArtifact(path);
   requiredArtifactString(artifact.artifactId, `${path}.artifactId`);
   requiredArtifactString(artifact.projectId, `${path}.projectId`);
-  if (!(TOOL_IDS as readonly string[]).includes(String(artifact.toolId))) invalidToolArtifact(`${path}.toolId`);
+  if (!(TOOL_IDS as readonly string[]).includes(String(artifact.toolId)) && artifact.toolId !== "reuse") invalidToolArtifact(`${path}.toolId`);
   requiredArtifactString(artifact.name, `${path}.name`);
   if (!TOOL_ARTIFACT_KINDS.includes(artifact.kind as ToolArtifactKind)) invalidToolArtifact(`${path}.kind`);
   requiredArtifactString(artifact.mimeType, `${path}.mimeType`);

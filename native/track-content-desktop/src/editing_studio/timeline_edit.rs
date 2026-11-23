@@ -11,6 +11,9 @@ use super::{
     animation::{prune_keyframes_for_clip, split_keyframes},
     frame_to_us, scale_video_time_us, us_to_frame, validate_video_playback_rate,
 };
+use super::image_sequencer::{
+    ImageSequencerInstance, SequencerPacingMode, recalculate_sequencer_timing,
+};
 
 pub const VIDEO_AB_BLOCK_DURATION_US: i64 = 3_000_000;
 const MAX_RIPPLE_REMOVAL_RANGES: usize = 2_000;
@@ -138,6 +141,14 @@ pub enum TimelineEdit {
     Move {
         clip_id: String,
         start_us: i64,
+    },
+    /// Moves one boundary between adjacent image slots without splitting either slot.
+    MoveImageSequencerBoundary {
+        instance_id: String,
+        left_slot_id: String,
+        right_slot_id: String,
+        /// Absolute timeline timecode of the shared boundary.
+        boundary_us: i64,
     },
     Delete {
         clip_id: String,
@@ -305,6 +316,205 @@ pub(crate) enum SequenceEdit {
         /// sequence is translated while preserving its contiguous order.
         target_start_us: Option<i64>,
     },
+}
+
+fn timeline_edit_clip_id(edit: &TimelineEdit) -> Option<&str> {
+    match edit {
+        TimelineEdit::Split { clip_id, .. }
+        | TimelineEdit::Trim { clip_id, .. }
+        | TimelineEdit::SetBounds { clip_id, .. }
+        | TimelineEdit::Move { clip_id, .. }
+        | TimelineEdit::Delete { clip_id, .. }
+        | TimelineEdit::DeleteWithTrackRipple { clip_id, .. }
+        | TimelineEdit::RemoveRanges { clip_id, .. }
+        | TimelineEdit::KeepRange { clip_id, .. }
+        | TimelineEdit::SetPlaybackRate { clip_id, .. }
+        | TimelineEdit::SetFitMode { clip_id, .. }
+        | TimelineEdit::SetFramingMode { clip_id, .. }
+        | TimelineEdit::SetCanvasBackgroundColor { clip_id, .. }
+        | TimelineEdit::AddClipEffect { clip_id, .. }
+        | TimelineEdit::SetClipEffectIntensity { clip_id, .. }
+        | TimelineEdit::SetClipEffectEnabled { clip_id, .. }
+        | TimelineEdit::RemoveClipEffect { clip_id, .. }
+        | TimelineEdit::ReplaceClipAsset { clip_id, .. }
+        | TimelineEdit::SetClipTrack { clip_id, .. }
+        | TimelineEdit::SetKeyframe { clip_id, .. }
+        | TimelineEdit::RemoveKeyframe { clip_id, .. } => Some(clip_id),
+        _ => None,
+    }
+}
+
+fn move_image_sequencer_boundary(
+    instance: &mut ImageSequencerInstance,
+    left_slot_id: &str,
+    right_slot_id: &str,
+    boundary_us: i64,
+) -> Result<(), String> {
+    let left_index = instance
+        .slots
+        .iter()
+        .position(|slot| slot.slot_id == left_slot_id)
+        .ok_or("Le slot gauche n’existe pas dans ce séquenceur.")?;
+    let right_index = instance
+        .slots
+        .iter()
+        .position(|slot| slot.slot_id == right_slot_id)
+        .ok_or("Le slot droit n’existe pas dans ce séquenceur.")?;
+    if right_index != left_index + 1 {
+        return Err("La frontière doit séparer deux slots adjacents.".into());
+    }
+
+    let mut left_start_us = instance.start_us;
+    for slot in &instance.slots[..left_index] {
+        left_start_us = left_start_us
+            .checked_add(slot.duration_us)
+            .ok_or("La position de la frontière dépasse les limites temporelles.")?;
+    }
+    let left_end_us = left_start_us
+        .checked_add(instance.slots[left_index].duration_us)
+        .ok_or("La position de la frontière dépasse les limites temporelles.")?;
+    let right_end_us = left_end_us
+        .checked_add(instance.slots[right_index].duration_us)
+        .ok_or("La position de la frontière dépasse les limites temporelles.")?;
+    if boundary_us <= left_start_us || boundary_us >= right_end_us {
+        return Err("La frontière doit laisser une durée positive aux deux slots.".into());
+    }
+
+    let left_duration_us = boundary_us - left_start_us;
+    let right_duration_us = right_end_us - boundary_us;
+    let left_slot = &mut instance.slots[left_index];
+    left_slot.duration_us = left_duration_us;
+    left_slot.manual_timing = true;
+    let right_slot = &mut instance.slots[right_index];
+    right_slot.duration_us = right_duration_us;
+    right_slot.manual_timing = true;
+    Ok(())
+}
+
+fn trim_image_sequencer_right(
+    instance: &mut ImageSequencerInstance,
+    duration_us: i64,
+    marker_cues: &[i64],
+) -> Result<(), String> {
+    if duration_us <= 0 {
+        return Err("La durée du séquenceur doit rester positive.".into());
+    }
+    if duration_us == instance.duration_us {
+        return Ok(());
+    }
+    let new_end_us = instance
+        .start_us
+        .checked_add(duration_us)
+        .ok_or("La plage du séquenceur dépasse les limites temporelles.")?;
+    if instance.start_us < 0 || new_end_us > MAX_COMPOSITION_DURATION_US {
+        return Err("La plage du séquenceur est invalide.".into());
+    }
+    if instance.slots.is_empty() {
+        instance.duration_us = duration_us;
+        return Ok(());
+    }
+    if !instance.slots.is_empty() && duration_us < instance.slots.len() as i64 {
+        return Err("Le trim doit conserver au moins une microseconde par slot.".into());
+    }
+
+    let duration_delta_us = duration_us.saturating_sub(instance.duration_us);
+    match instance.pacing_mode {
+        SequencerPacingMode::EqualDuration => {
+            let manual_duration_us = instance
+                .slots
+                .iter()
+                .filter(|slot| slot.manual_timing)
+                .try_fold(0_i64, |sum, slot| sum.checked_add(slot.duration_us))
+                .ok_or("La durée manuelle cumulée dépasse les limites temporelles.")?;
+            if manual_duration_us > duration_us {
+                return Err("Les slots manuels dépassent la durée du trim.".into());
+            }
+            if instance.slots.iter().all(|slot| slot.manual_timing)
+                && manual_duration_us != duration_us
+            {
+                return Err(
+                    "La durée du trim ne correspond pas aux slots manuels; leur durée est préservée.".into(),
+                );
+            }
+            instance.duration_us = duration_us;
+            recalculate_sequencer_timing(instance, &[])?;
+        }
+        SequencerPacingMode::MarkerSync => {
+            instance.duration_us = duration_us;
+            recalculate_sequencer_timing(instance, marker_cues)?;
+        }
+        SequencerPacingMode::VoiceSync => {
+            let last_slot = instance
+                .slots
+                .last_mut()
+                .ok_or("Le séquenceur ne contient aucun slot à rogner.")?;
+            let last_duration_us = last_slot
+                .duration_us
+                .checked_add(duration_delta_us)
+                .ok_or("La durée du dernier slot dépasse les limites temporelles.")?;
+            if last_duration_us <= 0 {
+                return Err("Le trim doit conserver au moins une microseconde par slot.".into());
+            }
+            last_slot.duration_us = last_duration_us;
+            last_slot.manual_timing = true;
+            instance.duration_us = duration_us;
+        }
+        SequencerPacingMode::FixedCadence => {
+            adjust_sequencer_suffix(instance, duration_us)?;
+        }
+    }
+    Ok(())
+}
+
+fn adjust_sequencer_suffix(
+    instance: &mut ImageSequencerInstance,
+    duration_us: i64,
+) -> Result<(), String> {
+    let current_duration_us = instance.slots.iter().try_fold(0_i64, |sum, slot| {
+        sum.checked_add(slot.duration_us)
+    });
+    let current_duration_us = current_duration_us
+        .ok_or("La durée cumulée des slots dépasse les limites temporelles.")?;
+    if instance.slots.is_empty() {
+        instance.duration_us = duration_us;
+        return Ok(());
+    }
+
+    if duration_us > current_duration_us {
+        let last_slot = instance
+            .slots
+            .iter_mut()
+            .rev()
+            .find(|slot| !slot.manual_timing)
+            .ok_or("Le trim ne peut pas modifier les slots manuels.")?;
+        last_slot.duration_us = last_slot
+            .duration_us
+            .checked_add(duration_us - current_duration_us)
+            .ok_or("La durée du dernier slot dépasse les limites temporelles.")?;
+        last_slot.manual_timing = true;
+    } else if duration_us < current_duration_us {
+        let mut remaining_us = current_duration_us - duration_us;
+        for slot in instance.slots.iter_mut().rev().filter(|slot| !slot.manual_timing) {
+            if remaining_us == 0 {
+                break;
+            }
+            let reducible_us = slot.duration_us - 1;
+            let reduction_us = reducible_us.min(remaining_us);
+            slot.duration_us -= reduction_us;
+            remaining_us -= reduction_us;
+            if reduction_us > 0 {
+                slot.manual_timing = true;
+            }
+        }
+        if remaining_us > 0 {
+            return Err(
+                "Les slots automatiques ne disposent pas d’assez de durée pour ce trim sans modifier les slots manuels.".into(),
+            );
+        }
+    }
+
+    instance.duration_us = duration_us;
+    Ok(())
 }
 
 impl Composition {
@@ -676,6 +886,39 @@ impl Composition {
     /// Returns the new clip ID for a split, the existing clip ID for a retained
     /// selection, or `None` after deletion.
     pub fn apply_timeline_edit(&mut self, edit: &TimelineEdit) -> Result<Option<String>, String> {
+        // Existing ripple operations do not move macro sequencers. Refuse them until
+        // they can update every affected container in the same transaction.
+        if !self.image_sequencers.is_empty()
+            && matches!(
+                edit,
+                TimelineEdit::Delete { ripple: true, .. }
+                    | TimelineEdit::DeleteWithTrackRipple { .. }
+                    | TimelineEdit::RemoveRanges { .. }
+            )
+        {
+            return Err("Les modifications ripple ne prennent pas encore en charge les séquenceurs d’images.".into());
+        }
+        if let TimelineEdit::MoveImageSequencerBoundary { instance_id, .. } = edit {
+            return self.apply_image_sequencer_timeline_edit(edit, instance_id);
+        }
+        if let Some(instance_id) = timeline_edit_clip_id(edit)
+            && self
+                .image_sequencers
+                .iter()
+                .any(|instance| instance.instance_id == instance_id)
+        {
+            return self.apply_image_sequencer_timeline_edit(edit, instance_id);
+        }
+        if let TimelineEdit::SetClipsEnabled { clip_ids, .. }
+            | TimelineEdit::SetClipVariation { clip_ids, .. } = edit
+            && clip_ids.iter().any(|clip_id| {
+                self.image_sequencers
+                    .iter()
+                    .any(|instance| instance.instance_id == *clip_id)
+            })
+        {
+            return Err("Cette opération n’est pas disponible pour un séquenceur d’images.".into());
+        }
         if let TimelineEdit::Split { clip_id, .. } = edit
             && self.quiz_clips.iter().any(|clip| clip.clip_id == *clip_id)
         {
@@ -952,6 +1195,9 @@ impl Composition {
                     }
                     move_clip(&mut candidate, clip_id, *start_us)?;
                     Some(clip_id.clone())
+                }
+                TimelineEdit::MoveImageSequencerBoundary { .. } => {
+                    return Err("La frontière du séquenceur n’a pas été routée correctement.".into());
                 }
                 TimelineEdit::SetPlaybackRate {
                     clip_id,
@@ -1263,6 +1509,155 @@ impl Composition {
             validate_video_sequence(&candidate.video_clips)?;
             validate_text_sequence(&candidate.text_clips, &candidate.text_audio.treatments)?;
         }
+        *self = candidate;
+        Ok(selection)
+    }
+
+    fn apply_image_sequencer_timeline_edit(
+        &mut self,
+        edit: &TimelineEdit,
+        instance_id: &str,
+    ) -> Result<Option<String>, String> {
+        let mut candidate = self.clone();
+        let instance_index = candidate
+            .image_sequencers
+            .iter()
+            .position(|instance| instance.instance_id == instance_id)
+            .ok_or("Le séquenceur ciblé n’existe pas dans cette composition.")?;
+        let source_track_id = candidate.image_sequencers[instance_index].track_id.clone();
+
+        if !matches!(edit, TimelineEdit::Delete { ripple: false, .. })
+            && candidate.track_is_locked(&source_track_id)
+        {
+            return Err("La piste du séquenceur est verrouillée.".into());
+        }
+
+        let selection = match edit {
+            TimelineEdit::Move { start_us, .. } => {
+                candidate.image_sequencers[instance_index].start_us = *start_us;
+                Some(instance_id.to_owned())
+            }
+            TimelineEdit::MoveImageSequencerBoundary {
+                left_slot_id,
+                right_slot_id,
+                boundary_us,
+                ..
+            } => {
+                move_image_sequencer_boundary(
+                    &mut candidate.image_sequencers[instance_index],
+                    left_slot_id,
+                    right_slot_id,
+                    *boundary_us,
+                )?;
+                Some(instance_id.to_owned())
+            }
+            TimelineEdit::Trim {
+                source_in_us,
+                duration_us,
+                ..
+            } => {
+                if *source_in_us != 0 {
+                    return Err(
+                        "Un séquenceur d’images ne prend pas en charge un point d’entrée source.".into(),
+                    );
+                }
+                let marker_cues = candidate
+                    .timeline_markers
+                    .iter()
+                    .map(|marker| marker.time_us)
+                    .collect::<Vec<_>>();
+                trim_image_sequencer_right(
+                    &mut candidate.image_sequencers[instance_index],
+                    *duration_us,
+                    &marker_cues,
+                )?;
+                Some(instance_id.to_owned())
+            }
+            TimelineEdit::SetBounds {
+                start_us,
+                source_in_us,
+                duration_us,
+                ..
+            } => {
+                if *source_in_us != 0 {
+                    return Err(
+                        "Un séquenceur d’images ne prend pas en charge un point d’entrée source.".into(),
+                    );
+                }
+                let instance = &mut candidate.image_sequencers[instance_index];
+                if *start_us != instance.start_us {
+                    let old_end_us = instance
+                        .start_us
+                        .checked_add(instance.duration_us)
+                        .ok_or("La plage du séquenceur dépasse les limites temporelles.")?;
+                    let new_end_us = start_us
+                        .checked_add(*duration_us)
+                        .ok_or("La plage du séquenceur dépasse les limites temporelles.")?;
+                    if new_end_us != old_end_us {
+                        return Err(
+                            "Le trim gauche du séquenceur doit conserver son point de sortie."
+                                .into(),
+                        );
+                    }
+                    let start_delta_us = start_us.saturating_sub(instance.start_us);
+                    if let Some(first_slot) = instance.slots.first_mut() {
+                        let first_duration_us = first_slot
+                            .duration_us
+                            .checked_sub(start_delta_us)
+                            .ok_or("La durée du premier slot dépasse les limites temporelles.")?;
+                        if first_duration_us <= 0 {
+                            return Err(
+                                "Le trim gauche doit conserver au moins une microseconde dans le premier slot."
+                                    .into(),
+                            );
+                        }
+                        first_slot.duration_us = first_duration_us;
+                        first_slot.manual_timing = true;
+                    }
+                    instance.start_us = *start_us;
+                    instance.duration_us = *duration_us;
+                } else {
+                    let marker_cues = candidate
+                        .timeline_markers
+                        .iter()
+                        .map(|marker| marker.time_us)
+                        .collect::<Vec<_>>();
+                    trim_image_sequencer_right(instance, *duration_us, &marker_cues)?;
+                }
+                Some(instance_id.to_owned())
+            }
+            TimelineEdit::Delete { ripple, .. } => {
+                if *ripple {
+                    return Err(
+                        "La suppression avec ripple n’est pas prise en charge pour un séquenceur d’images.".into(),
+                    );
+                }
+                candidate.image_sequencers.remove(instance_index);
+                None
+            }
+            TimelineEdit::SetClipTrack { track_id, .. } => {
+                if candidate.track_is_locked(track_id) {
+                    return Err("La piste de destination est verrouillée.".into());
+                }
+                if candidate.track_index(track_id).is_none() {
+                    return Err("La piste de destination n’existe pas.".into());
+                }
+                candidate.image_sequencers[instance_index].track_id = track_id.clone();
+                Some(instance_id.to_owned())
+            }
+            TimelineEdit::DeleteWithTrackRipple { .. } => {
+                return Err(
+                    "La suppression avec ripple n’est pas prise en charge pour un séquenceur d’images.".into(),
+                );
+            }
+            _ => {
+                return Err(
+                    "Cette opération n’est pas prise en charge pour un séquenceur d’images.".into(),
+                );
+            }
+        };
+
+        candidate.validate()?;
         *self = candidate;
         Ok(selection)
     }
@@ -2668,6 +3063,7 @@ fn delete_track(composition: &mut Composition, track_id: &str) -> Result<(), Str
     if composition.tracks[index].locked {
         return Err("Déverrouille la piste avant de la supprimer.".into());
     }
+    composition.remove_image_sequencers_for_track(track_id)?;
     if composition.text_audio.passage_source_track_id.as_deref() == Some(track_id) {
         composition.text_audio.passage_source_track_id = None;
     }
@@ -3931,6 +4327,9 @@ mod tests {
         KeyframeInterpolation, PassageReviewState, TextAlignment, TextAudioEdit, TextPassage,
         TimingSource, frame_to_us,
     };
+    use crate::editing_studio::image_sequencer::{
+        ImageSequencerInstance, SequencerPacingMode, SequencerSlot,
+    };
 
     fn sample_composition() -> Composition {
         let mut composition = Composition::blank("project-a", "Timeline de test");
@@ -4085,6 +4484,413 @@ mod tests {
             .unwrap();
         composition.validate().unwrap();
         composition
+    }
+
+    fn add_test_sequencer(
+        composition: &mut Composition,
+        instance_id: &str,
+        mode: SequencerPacingMode,
+        start_us: i64,
+        durations: &[i64],
+        asset_id: Option<&str>,
+    ) {
+        let slots = durations
+            .iter()
+            .enumerate()
+            .map(|(index, duration_us)| {
+                SequencerSlot::new(
+                    format!("{instance_id}-slot-{index}"),
+                    index,
+                    asset_id.map(str::to_owned),
+                    *duration_us,
+                )
+            })
+            .collect::<Vec<_>>();
+        let duration_us = durations.iter().sum();
+        let mut instance = ImageSequencerInstance::new(
+            instance_id,
+            "track-1",
+            start_us,
+            duration_us,
+            slots,
+        );
+        instance.pacing_mode = mode;
+        composition.add_image_sequencer(instance).unwrap();
+    }
+
+    fn add_test_image_asset(composition: &mut Composition) {
+        composition.assets.push(CompositionAsset {
+            asset_id: "sequencer-image".into(),
+            kind: CompositionAssetKind::Image,
+            name: "still.png".into(),
+            path: "still.png".into(),
+            sha256: "3".repeat(64),
+            duration_us: 1_000_000,
+            width: 1280,
+            height: 720,
+            fps_num: 0,
+            fps_den: 1,
+            waveform_path: None,
+        });
+    }
+
+    #[test]
+    fn ripple_edit_with_sequencer_is_rejected_atomically() {
+        let mut composition = sample_composition();
+        add_test_sequencer(
+            &mut composition,
+            "sequencer-a",
+            SequencerPacingMode::FixedCadence,
+            12_000_000,
+            &[500_000, 500_000],
+            None,
+        );
+        let before = composition.clone();
+        let result = composition.apply_timeline_edit(&TimelineEdit::Delete {
+            clip_id: "video-a".into(),
+            ripple: true,
+        });
+        assert!(result.unwrap_err().contains("ripple"));
+        assert_eq!(composition, before);
+    }
+
+    #[test]
+    fn image_sequencer_boundary_moves_only_between_adjacent_slots() {
+        let mut composition = sample_composition();
+        add_test_image_asset(&mut composition);
+        add_test_sequencer(
+            &mut composition,
+            "sequencer-a",
+            SequencerPacingMode::FixedCadence,
+            12_000_000,
+            &[500_000, 500_000, 500_000],
+            Some("sequencer-image"),
+        );
+        let assets_before = composition.assets.clone();
+
+        composition
+            .apply_timeline_edit(&TimelineEdit::MoveImageSequencerBoundary {
+                instance_id: "sequencer-a".into(),
+                left_slot_id: "sequencer-a-slot-0".into(),
+                right_slot_id: "sequencer-a-slot-1".into(),
+                boundary_us: 12_700_000,
+            })
+            .unwrap();
+
+        let instance = &composition.image_sequencers[0];
+        assert_eq!(instance.slots[0].duration_us, 700_000);
+        assert_eq!(instance.slots[1].duration_us, 300_000);
+        assert_eq!(instance.slots[2].duration_us, 500_000);
+        assert!(instance.slots[0].manual_timing && instance.slots[1].manual_timing);
+        assert_eq!(instance.slots.iter().map(|slot| slot.duration_us).sum::<i64>(), 1_500_000);
+        assert_eq!(
+            instance.slots.iter().map(|slot| slot.asset_id.as_deref()).collect::<Vec<_>>(),
+            [Some("sequencer-image"); 3]
+        );
+        assert_eq!(composition.assets, assets_before);
+
+        let before_invalid_edit = composition.clone();
+        let error = composition
+            .apply_timeline_edit(&TimelineEdit::MoveImageSequencerBoundary {
+                instance_id: "sequencer-a".into(),
+                left_slot_id: "sequencer-a-slot-0".into(),
+                right_slot_id: "sequencer-a-slot-2".into(),
+                boundary_us: 12_800_000,
+            })
+            .unwrap_err();
+        assert!(error.contains("adjacents"));
+        assert_eq!(composition, before_invalid_edit);
+    }
+
+    #[test]
+    fn image_sequencer_move_transfer_and_delete_preserve_assets() {
+        let mut composition = sample_composition();
+        add_test_image_asset(&mut composition);
+        composition.tracks.push(CompositionTrack {
+            track_id: "track-2".into(),
+            name: "Images".into(),
+            locked: false,
+            visible: true,
+            muted: false,
+        });
+        add_test_sequencer(
+            &mut composition,
+            "sequencer-a",
+            SequencerPacingMode::EqualDuration,
+            12_000_000,
+            &[500_000, 500_000],
+            Some("sequencer-image"),
+        );
+        let assets_before = composition.assets.clone();
+        let slots_before = composition.image_sequencers[0].slots.clone();
+
+        composition
+            .apply_timeline_edit(&TimelineEdit::Move {
+                clip_id: "sequencer-a".into(),
+                start_us: 14_000_000,
+            })
+            .unwrap();
+        composition
+            .apply_timeline_edit(&TimelineEdit::SetClipTrack {
+                clip_id: "sequencer-a".into(),
+                track_id: "track-2".into(),
+            })
+            .unwrap();
+        assert_eq!(composition.image_sequencers[0].start_us, 14_000_000);
+        assert_eq!(composition.image_sequencers[0].track_id, "track-2");
+        assert_eq!(composition.image_sequencers[0].slots, slots_before);
+
+        let before_ripple = composition.clone();
+        assert!(composition
+            .apply_timeline_edit(&TimelineEdit::Delete {
+                clip_id: "sequencer-a".into(),
+                ripple: true,
+            })
+            .unwrap_err()
+            .contains("ripple"));
+        assert_eq!(composition, before_ripple);
+
+        composition
+            .apply_timeline_edit(&TimelineEdit::Delete {
+                clip_id: "sequencer-a".into(),
+                ripple: false,
+            })
+            .unwrap();
+        assert!(composition.image_sequencers.is_empty());
+        assert_eq!(composition.assets, assets_before);
+    }
+
+    #[test]
+    fn image_sequencer_trim_respects_equal_marker_and_voice_sync() {
+        let mut composition = sample_composition();
+        add_test_sequencer(
+            &mut composition,
+            "equal-sequencer",
+            SequencerPacingMode::EqualDuration,
+            12_000_000,
+            &[500_000, 500_000, 500_000],
+            None,
+        );
+        composition.image_sequencers[0].slots[0].manual_timing = true;
+        composition
+            .apply_timeline_edit(&TimelineEdit::Trim {
+                clip_id: "equal-sequencer".into(),
+                source_in_us: 0,
+                duration_us: 1_200_000,
+            })
+            .unwrap();
+        let equal = &composition.image_sequencers[0];
+        assert_eq!(equal.slots[0].duration_us, 500_000);
+        assert_eq!(equal.slots.iter().map(|slot| slot.duration_us).sum::<i64>(), 1_200_000);
+        let before_impossible_trim = composition.clone();
+        assert!(composition
+            .apply_timeline_edit(&TimelineEdit::Trim {
+                clip_id: "equal-sequencer".into(),
+                source_in_us: 0,
+                duration_us: 400_000,
+            })
+            .is_err());
+        assert_eq!(composition, before_impossible_trim);
+
+        add_test_sequencer(
+            &mut composition,
+            "marker-sequencer",
+            SequencerPacingMode::MarkerSync,
+            20_000_000,
+            &[500_000, 500_000, 500_000],
+            None,
+        );
+        composition.timeline_markers.push(super::super::composition::TimelineMarker {
+            marker_id: "sync-marker".into(),
+            time_us: 20_600_000,
+            label: "Repère".into(),
+        });
+        composition
+            .apply_timeline_edit(&TimelineEdit::Trim {
+                clip_id: "marker-sequencer".into(),
+                source_in_us: 0,
+                duration_us: 1_600_000,
+            })
+            .unwrap();
+        assert_eq!(composition.image_sequencers[1].slots[0].duration_us, 600_000);
+        assert_eq!(
+            composition.image_sequencers[1].slots[1..]
+                .iter()
+                .map(|slot| slot.duration_us)
+                .sum::<i64>(),
+            1_000_000
+        );
+
+        add_test_sequencer(
+            &mut composition,
+            "voice-sequencer",
+            SequencerPacingMode::VoiceSync,
+            30_000_000,
+            &[500_000, 500_000, 500_000],
+            None,
+        );
+        composition
+            .apply_timeline_edit(&TimelineEdit::Trim {
+                clip_id: "voice-sequencer".into(),
+                source_in_us: 0,
+                duration_us: 1_400_000,
+            })
+            .unwrap();
+        assert_eq!(composition.image_sequencers[2].duration_us, 1_400_000);
+        assert_eq!(composition.image_sequencers[2].slots[2].duration_us, 400_000);
+        assert!(composition.image_sequencers[2].slots[2].manual_timing);
+
+        add_test_sequencer(
+            &mut composition,
+            "manual-voice-sequencer",
+            SequencerPacingMode::VoiceSync,
+            32_000_000,
+            &[500_000, 500_000],
+            None,
+        );
+        for slot in &mut composition.image_sequencers[3].slots {
+            slot.manual_timing = true;
+        }
+        composition
+            .apply_timeline_edit(&TimelineEdit::Trim {
+                clip_id: "manual-voice-sequencer".into(),
+                source_in_us: 0,
+                duration_us: 900_000,
+            })
+            .unwrap();
+        assert_eq!(composition.image_sequencers[3].duration_us, 900_000);
+        assert_eq!(composition.image_sequencers[3].slots[1].duration_us, 400_000);
+        assert!(composition.image_sequencers[3].slots[1].manual_timing);
+    }
+
+    #[test]
+    fn image_sequencer_left_trim_preserves_the_exit_and_inner_slot_boundaries() {
+        let mut composition = sample_composition();
+        add_test_sequencer(
+            &mut composition,
+            "left-trim-sequencer",
+            SequencerPacingMode::VoiceSync,
+            12_000_000,
+            &[500_000, 500_000, 500_000],
+            None,
+        );
+
+        composition
+            .apply_timeline_edit(&TimelineEdit::SetBounds {
+                clip_id: "left-trim-sequencer".into(),
+                start_us: 12_200_000,
+                source_in_us: 0,
+                duration_us: 1_300_000,
+            })
+            .unwrap();
+
+        let instance = &composition.image_sequencers[0];
+        assert_eq!(instance.start_us, 12_200_000);
+        assert_eq!(instance.duration_us, 1_300_000);
+        assert_eq!(
+            instance.slots.iter().map(|slot| slot.duration_us).collect::<Vec<_>>(),
+            [300_000, 500_000, 500_000]
+        );
+        assert!(instance.slots[0].manual_timing);
+
+        let before_invalid_trim = composition.clone();
+        assert!(composition
+            .apply_timeline_edit(&TimelineEdit::SetBounds {
+                clip_id: "left-trim-sequencer".into(),
+                start_us: 12_400_000,
+                source_in_us: 0,
+                duration_us: 1_300_000,
+            })
+            .unwrap_err()
+            .contains("point de sortie"));
+        assert_eq!(composition, before_invalid_trim);
+    }
+
+    #[test]
+    fn fixed_cadence_trim_preserves_manual_slots() {
+        let mut composition = sample_composition();
+        add_test_sequencer(
+            &mut composition,
+            "fixed-sequencer",
+            SequencerPacingMode::FixedCadence,
+            12_000_000,
+            &[500_000, 500_000, 500_000],
+            None,
+        );
+        composition.image_sequencers[0].slots[0].manual_timing = true;
+        composition.image_sequencers[0].slots[2].manual_timing = true;
+        composition
+            .apply_timeline_edit(&TimelineEdit::Trim {
+                clip_id: "fixed-sequencer".into(),
+                source_in_us: 0,
+                duration_us: 1_700_000,
+            })
+            .unwrap();
+        let slots = &composition.image_sequencers[0].slots;
+        assert_eq!(slots[0].duration_us, 500_000);
+        assert_eq!(slots[1].duration_us, 700_000);
+        assert_eq!(slots[2].duration_us, 500_000);
+
+        let before = composition.clone();
+        assert!(composition
+            .apply_timeline_edit(&TimelineEdit::Trim {
+                clip_id: "fixed-sequencer".into(),
+                source_in_us: 0,
+                duration_us: 1_200_000,
+            })
+            .is_err());
+        assert_eq!(composition, before);
+    }
+
+    #[test]
+    fn fixed_cadence_trim_changes_suffix_without_dropping_slots_or_assets() {
+        let mut composition = sample_composition();
+        add_test_image_asset(&mut composition);
+        add_test_sequencer(
+            &mut composition,
+            "fixed-sequencer",
+            SequencerPacingMode::FixedCadence,
+            12_000_000,
+            &[500_000, 500_000, 500_000],
+            Some("sequencer-image"),
+        );
+
+        composition
+            .apply_timeline_edit(&TimelineEdit::Trim {
+                clip_id: "fixed-sequencer".into(),
+                source_in_us: 0,
+                duration_us: 1_700_000,
+            })
+            .unwrap();
+        assert_eq!(composition.image_sequencers[0].slots[2].duration_us, 700_000);
+        assert!(composition.image_sequencers[0].slots[2].manual_timing);
+
+        composition
+            .apply_timeline_edit(&TimelineEdit::Trim {
+                clip_id: "fixed-sequencer".into(),
+                source_in_us: 0,
+                duration_us: 800_000,
+            })
+            .unwrap();
+        let slots = &composition.image_sequencers[0].slots;
+        assert_eq!(slots.len(), 3);
+        assert_eq!(slots.iter().map(|slot| slot.duration_us).sum::<i64>(), 800_000);
+        assert!(slots.iter().all(|slot| slot.duration_us > 0));
+        assert_eq!(slots[2].duration_us, 700_000);
+        assert!(slots[2].manual_timing);
+        assert_eq!(slots[0].duration_us + slots[1].duration_us, 100_000);
+        assert!(slots.iter().all(|slot| slot.asset_id.as_deref() == Some("sequencer-image")));
+
+        let before_insufficient_auto_trim = composition.clone();
+        let error = composition
+            .apply_timeline_edit(&TimelineEdit::Trim {
+                clip_id: "fixed-sequencer".into(),
+                source_in_us: 0,
+                duration_us: 700_001,
+            })
+            .unwrap_err();
+        assert!(error.contains("slots manuels"));
+        assert_eq!(composition, before_insufficient_auto_trim);
     }
 
     #[test]

@@ -79,7 +79,7 @@ export function validateVideoColorRange(video) {
   return video.color_range;
 }
 export function canvasStyleFrameRenderProof(browser, expectedMode) {
-  if (!["cef_osr", "tools_iframe"].includes(expectedMode) || browser?.renderMode !== expectedMode) {
+  if (expectedMode !== "cef_osr" || browser?.renderMode !== expectedMode) {
     throw new Error("Le mode de rendu de la preuve de frame Canvas ne correspond pas à la surface sélectionnée.");
   }
   const { targetId, rendererHostTargetId } = browser;
@@ -87,15 +87,12 @@ export function canvasStyleFrameRenderProof(browser, expectedMode) {
     || typeof rendererHostTargetId !== "string" || !rendererHostTargetId.trim()) {
     throw new Error("La preuve de frame Canvas exige les identifiants CDP du moteur et de sa surface hôte.");
   }
-  if (expectedMode === "cef_osr" && (targetId === rendererHostTargetId || browser.visibilityState !== "visible")) {
+  if (targetId === rendererHostTargetId || browser.visibilityState !== "visible") {
     throw new Error("La preuve de frame Canvas exige une cible windowless visible distincte de son hôte.");
-  }
-  if (expectedMode === "tools_iframe" && targetId !== rendererHostTargetId) {
-    throw new Error("La preuve de frame Canvas doit pointer vers la cible CEF Outils web qui héberge son iframe.");
   }
   return {
     renderMode: expectedMode,
-    renderSurface: expectedMode === "cef_osr" ? "CanvasRenderer CEF windowless" : "Outils web CEF iframe",
+    renderSurface: "CanvasRenderer CEF windowless",
     renderTargetId: targetId,
     rendererHostTargetId,
     rendererVisibilityState: browser.visibilityState ?? null,
@@ -298,7 +295,7 @@ async function encodeInChrome({ desktopContext, project, width, height, bitrate,
   const server = createServer(async (request, response) => {
     try {
       const url = new URL(request.url || "/", "http://127.0.0.1");
-      if (!canvasRenderRequestAuthorized(url, request.headers.cookie, renderIdentity, desktopContext.renderMode)) {
+      if (!canvasRenderRequestAuthorized(url, request.headers.cookie, renderIdentity)) {
         request.resume(); response.writeHead(403, { "Cache-Control": "no-store", Connection: "close" }); response.end("Identité du moteur Canvas invalide"); return;
       }
       if (request.method === "POST" && !isSameOriginMutation(request, expectedOrigin)) { rejectMutation(request, response); return; }
@@ -377,7 +374,7 @@ async function exportFrameInChrome({ desktopContext, project, frameIndex, tempRo
   const server = createServer(async (request, response) => {
     try {
       const url = new URL(request.url || "/", "http://127.0.0.1");
-      if (!canvasRenderRequestAuthorized(url, request.headers.cookie, renderIdentity, desktopContext.renderMode)) {
+      if (!canvasRenderRequestAuthorized(url, request.headers.cookie, renderIdentity)) {
         request.resume(); response.writeHead(403, { "Cache-Control": "no-store", Connection: "close" }); response.end("Identité du moteur Canvas invalide"); return;
       }
       if (request.method === "POST" && !isSameOriginMutation(request, expectedOrigin)) { rejectMutation(request, response); return; }
@@ -441,7 +438,7 @@ async function main() {
   const { action, projectId, manifestArg, quality, frameIndex } = parseArgs(process.argv.slice(2));
   const project = await loadProject({ projectId, manifestArg, requireAudio: action === "render", quality });
   const runId = randomUUID();
-  const desktopContext = await desktopCanvasContext(project.projectId, undefined, runId);
+  const desktopContext = await desktopCanvasContext(project.projectId, runId);
   try {
   if (action === "export-frame") {
     if (!Number.isSafeInteger(frameIndex) || frameIndex < 0 || frameIndex >= project.frames) throw new Error(`frame-index doit être entre 0 et ${project.frames - 1}.`);
@@ -555,7 +552,7 @@ async function main() {
       renderEngine: "Canvas 2D + WebCodecs H.264",
       browser: "CEF intégré à Track Content Desktop",
       renderMode: encoded.renderMode,
-      renderSurface: encoded.renderMode === "cef_osr" ? "CanvasRenderer CEF windowless" : "Outils web CEF iframe",
+      renderSurface: "CanvasRenderer CEF windowless",
       renderTargetId: encoded.renderTargetId,
       rendererHostTargetId: encoded.rendererHostTargetId,
       rendererVisibilityState: encoded.rendererVisibilityState,

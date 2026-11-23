@@ -25,6 +25,9 @@ use crate::editing_studio::{
     AnimationProperty, AudioClipKind, CanvasBackgroundMode, Composition, CompositionAsset,
     MediaFitMode, TextAlignment, Version, evaluate_property, parse_color,
 };
+use crate::editing_studio::image_sequencer::{
+    ImageSequencerInstance, SequencerCropMode, SequencerLayout,
+};
 
 #[path = "engine/motion_painter.rs"]
 mod motion_painter;
@@ -37,12 +40,34 @@ const MAX_AUDIO_SEGMENT_BYTES: usize = 10 * 1024 * 1024;
 
 #[derive(Clone)]
 pub(crate) struct PreviewLayer {
-    pub(crate) texture: egui::TextureHandle,
+    pub(crate) texture: Option<egui::TextureHandle>,
     pub(crate) fit_mode: MediaFitMode,
     canvas_background: Option<egui::Color32>,
     pub(crate) track_index: usize,
     animation: Option<PreviewAnimation>,
     flip_horizontal: bool,
+    sequencer: Option<SequencerPreview>,
+    ready: bool,
+}
+
+#[derive(Clone)]
+struct SequencerPreview {
+    layout: SequencerLayout,
+    cells: Vec<SequencerPreviewCell>,
+    accent: egui::Color32,
+    annotation: String,
+    position: usize,
+    total: usize,
+    progress: f32,
+}
+
+#[derive(Clone)]
+struct SequencerPreviewCell {
+    texture: Option<egui::TextureHandle>,
+    requires_texture: bool,
+    relative_rect: egui::Rect,
+    fit_mode: MediaFitMode,
+    label: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -351,6 +376,12 @@ impl NativePlaybackEngine {
         solo_track_id: Option<&str>,
         seek_generation: u64,
     ) -> (i64, bool) {
+        if let Err(error) = composition.validate_render_support() {
+            self.clear_active_media();
+            self.set_position(playhead_us, false);
+            self.error = Some(error);
+            return (playhead_us.max(0), false);
+        }
         self.update_ffmpeg(ffmpeg);
         if self
             .asset_signature_checked_at
@@ -578,9 +609,23 @@ impl NativePlaybackEngine {
             clip.start_us <= render_time_us
                 && render_time_us < clip.start_us.saturating_add(clip.duration_us)
                 && clip_renders(composition, &clip.clip_id, &clip.track_id, solo_track_id)
+        }) || composition.image_sequencers.iter().any(|instance| {
+            instance.start_us <= render_time_us
+                && render_time_us < instance.start_us.saturating_add(instance.duration_us)
+                && clip_renders(
+                    composition,
+                    &instance.instance_id,
+                    &instance.track_id,
+                    solo_track_id,
+                )
         });
-        if !has_visual_at_time || !self.preview_layers.is_empty() {
+        if !has_visual_at_time
+            || (!self.preview_layers.is_empty()
+                && self.preview_layers.iter().all(|layer| layer.ready))
+        {
             self.last_frame_ready = true;
+        } else if self.preview_layers.iter().any(|layer| !layer.ready) {
+            self.last_frame_ready = false;
         }
         (self.current_time_us(), self.is_loading())
     }
@@ -740,12 +785,14 @@ impl NativePlaybackEngine {
             self.poll_video_frames(ctx, render_time_us);
             if let Some(texture) = self.video_textures.get("review") {
                 self.preview_layers = vec![PreviewLayer {
-                    texture: texture.clone(),
+                    texture: Some(texture.clone()),
                     fit_mode: MediaFitMode::Contain,
                     canvas_background: None,
                     track_index: 0,
                     animation: None,
                     flip_horizontal: false,
+                    sequencer: None,
+                    ready: true,
                 }];
                 self.last_frame_ready = true;
             }
@@ -840,11 +887,13 @@ impl NativePlaybackEngine {
     pub(crate) fn paint_review(&self, painter: &egui::Painter, rect: egui::Rect) {
         let clip_painter = painter.with_clip_rect(rect);
         for layer in &self.preview_layers {
-            if self.review_actual_size {
+            if self.review_actual_size && layer.sequencer.is_none() {
                 if let Some(color) = layer.canvas_background {
                     clip_painter.rect_filled(rect, 0.0, color);
                 }
-                paint_texture_actual(&clip_painter, rect, &layer.texture);
+                if let Some(texture) = layer.texture.as_ref() {
+                    paint_texture_actual(&clip_painter, rect, texture);
+                }
             } else {
                 paint_preview_layer(&clip_painter, rect, layer);
             }
@@ -1125,12 +1174,14 @@ impl NativePlaybackEngine {
         self.poll_video_frames(ctx, time_us);
         if let Some(texture) = self.video_textures.get("motion-cache") {
             self.preview_layers = vec![PreviewLayer {
-                texture: texture.clone(),
+                texture: Some(texture.clone()),
                 fit_mode: MediaFitMode::Contain,
                 canvas_background: None,
                 track_index: 0,
                 animation: None,
                 flip_horizontal: false,
+                sequencer: None,
+                ready: true,
             }];
             self.last_frame_ready = true;
         }
@@ -1373,6 +1424,48 @@ impl NativePlaybackEngine {
                     &asset.sha256,
                     Path::new(&asset.path),
                 );
+            }
+        }
+        for instance in &composition.image_sequencers {
+            if !clip_renders(
+                composition,
+                &instance.instance_id,
+                &instance.track_id,
+                solo_track_id,
+            ) {
+                continue;
+            }
+            let active = playhead_us >= instance.start_us
+                && playhead_us < instance.start_us.saturating_add(instance.duration_us);
+            let upcoming = playing
+                && instance.start_us > playhead_us
+                && instance.start_us.saturating_sub(playhead_us) <= PREFETCH_LEAD_US;
+            if !active && !upcoming {
+                continue;
+            }
+            let reference_time_us = if active { playhead_us } else { instance.start_us };
+            let Some(active_index) = sequencer_active_slot_index(instance, reference_time_us) else {
+                continue;
+            };
+            for (slot_index, _) in sequencer_cells_for_layout(
+                instance.layout,
+                active_index,
+                composition.width,
+                composition.height,
+            ) {
+                let Some(asset_id) = slot_index
+                    .and_then(|index| instance.slots.get(index))
+                    .and_then(|slot| slot.asset_id.as_deref())
+                else {
+                    continue;
+                };
+                if self.image_textures.contains_key(asset_id) {
+                    continue;
+                }
+                let Some(asset) = composition.asset(asset_id) else {
+                    continue;
+                };
+                self.request_image_load(ctx, &asset.asset_id, &asset.sha256, Path::new(&asset.path));
             }
         }
         for clip in &composition.quiz_clips {
@@ -1740,7 +1833,7 @@ impl NativePlaybackEngine {
         }) {
             if let Some(texture) = self.video_textures.get(&clip.clip_id) {
                 layers.push(PreviewLayer {
-                    texture: texture.clone(),
+                    texture: Some(texture.clone()),
                     fit_mode: composition.video_fit_mode(&clip.clip_id),
                     canvas_background: canvas_background_color(composition, &clip.clip_id),
                     track_index: composition.track_index(&clip.track_id).unwrap_or_default(),
@@ -1754,6 +1847,8 @@ impl NativePlaybackEngine {
                     flip_horizontal: composition
                         .clip_visual_variations(&clip.clip_id)
                         .flip_horizontal,
+                    sequencer: None,
+                    ready: true,
                 });
             }
         }
@@ -1764,7 +1859,7 @@ impl NativePlaybackEngine {
         }) {
             if let Some(texture) = self.image_textures.get(&clip.asset_id) {
                 layers.push(PreviewLayer {
-                    texture: texture.clone(),
+                    texture: Some(texture.clone()),
                     fit_mode: composition.media_fit_mode(&clip.clip_id),
                     canvas_background: canvas_background_color(composition, &clip.clip_id),
                     track_index: composition.track_index(&clip.track_id).unwrap_or_default(),
@@ -1775,10 +1870,218 @@ impl NativePlaybackEngine {
                         time_us,
                     )),
                     flip_horizontal: false,
+                    sequencer: None,
+                    ready: true,
                 });
             }
         }
+        for instance in composition.image_sequencers.iter().filter(|instance| {
+            time_us >= instance.start_us
+                && time_us < instance.start_us.saturating_add(instance.duration_us)
+                && clip_renders(
+                    composition,
+                    &instance.instance_id,
+                    &instance.track_id,
+                    solo_track_id,
+                )
+        }) {
+            let Some(active_index) = sequencer_active_slot_index(instance, time_us) else {
+                continue;
+            };
+            let accent = parse_color(&instance.accent_color).map_or(
+                egui::Color32::from_rgb(239, 71, 111),
+                |[red, green, blue]| egui::Color32::from_rgb(red, green, blue),
+            );
+            let cells = sequencer_cells_for_layout(
+                instance.layout,
+                active_index,
+                composition.width,
+                composition.height,
+            )
+            .into_iter()
+            .map(|(slot_index, relative_rect)| {
+                let slot = slot_index.and_then(|index| instance.slots.get(index));
+                let asset_id = slot.and_then(|slot| slot.asset_id.as_deref());
+                let texture = asset_id
+                    .and_then(|asset_id| self.image_textures.get(asset_id))
+                    .cloned();
+                SequencerPreviewCell {
+                    texture,
+                    requires_texture: asset_id.is_some(),
+                    relative_rect,
+                    fit_mode: match slot.map(|slot| slot.crop_mode).unwrap_or_default() {
+                        SequencerCropMode::Cover => MediaFitMode::Cover,
+                        SequencerCropMode::Contain => MediaFitMode::Contain,
+                    },
+                    label: slot.map_or_else(String::new, |slot| slot.custom_label.clone()),
+                }
+            })
+            .collect::<Vec<_>>();
+            let required_assets_ready = cells
+                .iter()
+                .all(|cell| !cell.requires_texture || cell.texture.is_some());
+            let active_slot = &instance.slots[active_index];
+            let total = instance.slots.len();
+            layers.push(PreviewLayer {
+                texture: cells.iter().find_map(|cell| cell.texture.clone()),
+                fit_mode: MediaFitMode::Cover,
+                canvas_background: None,
+                track_index: composition.track_index(&instance.track_id).unwrap_or_default(),
+                animation: None,
+                flip_horizontal: false,
+                sequencer: Some(SequencerPreview {
+                    layout: instance.layout,
+                    cells,
+                    accent,
+                    annotation: active_slot.custom_label.clone(),
+                    position: active_index + 1,
+                    total,
+                    progress: (time_us.saturating_sub(instance.start_us) as f32
+                        / instance.duration_us.max(1) as f32)
+                        .clamp(0.0, 1.0),
+                }),
+                ready: required_assets_ready,
+            });
+        }
         self.preview_layers = layers;
+    }
+}
+
+fn sequencer_active_slot_index(instance: &ImageSequencerInstance, time_us: i64) -> Option<usize> {
+    if time_us < instance.start_us
+        || time_us >= instance.start_us.saturating_add(instance.duration_us)
+    {
+        return None;
+    }
+    let local_time_us = time_us.saturating_sub(instance.start_us);
+    let mut cursor_us = 0_i64;
+    for (index, slot) in instance.slots.iter().enumerate() {
+        let end_us = cursor_us.saturating_add(slot.duration_us);
+        if local_time_us < end_us {
+            return Some(index);
+        }
+        cursor_us = end_us;
+    }
+    None
+}
+
+fn sequencer_cells_for_layout(
+    layout: SequencerLayout,
+    active_index: usize,
+    width: u32,
+    height: u32,
+) -> Vec<(Option<usize>, egui::Rect)> {
+    let canvas_width = width.max(1) as f32;
+    let canvas_height = height.max(1) as f32;
+    let rect = |x: f32, y: f32, cell_width: f32, cell_height: f32| {
+        egui::Rect::from_min_max(
+            egui::pos2(x / canvas_width, y / canvas_height),
+            egui::pos2(
+                (x + cell_width).min(canvas_width) / canvas_width,
+                (y + cell_height).min(canvas_height) / canvas_height,
+            ),
+        )
+    };
+    let slot_index = |offset: isize| {
+        let index = active_index as isize + offset;
+        (index >= 0).then_some(index as usize)
+    };
+    match layout {
+        SequencerLayout::FullBleed | SequencerLayout::TimelineAxis => {
+            vec![(Some(active_index), rect(0.0, 0.0, canvas_width, canvas_height))]
+        }
+        SequencerLayout::AnnotatedCard => vec![(
+            Some(active_index),
+            rect(
+                canvas_width * 0.06,
+                canvas_height * 0.06,
+                canvas_width * 0.88,
+                canvas_height * 0.88,
+            ),
+        )],
+        SequencerLayout::DetailPair | SequencerLayout::CollageThree => {
+            let detail = layout == SequencerLayout::DetailPair;
+            let padding = canvas_width.min(canvas_height) * if detail { 0.012 } else { 0.01 };
+            let gap = padding;
+            let inner_width = (canvas_width - 2.0 * padding).max(1.0);
+            let inner_height = (canvas_height - 2.0 * padding).max(1.0);
+            let ratio = if detail { 1.75 } else { 1.55 };
+            let column_width = ((inner_width - gap).max(1.0) / (ratio + 1.0)) * ratio;
+            let right_width = (inner_width - gap - column_width).max(1.0);
+            let row_height = ((inner_height - gap).max(1.0) / 2.0).max(1.0);
+            let lead = rect(padding, padding, column_width, inner_height);
+            let upper = rect(padding + column_width + gap, padding, right_width, row_height);
+            let lower = rect(
+                padding + column_width + gap,
+                padding + row_height + gap,
+                right_width,
+                row_height,
+            );
+            if detail {
+                vec![
+                    (Some(active_index), lead),
+                    (slot_index(-1), upper),
+                    (slot_index(1), lower),
+                ]
+            } else {
+                vec![
+                    (Some(active_index), lead),
+                    (slot_index(1), upper),
+                    (slot_index(2), lower),
+                ]
+            }
+        }
+        SequencerLayout::SplitCompare => {
+            let padding = canvas_width.min(canvas_height) * 0.01;
+            let gap = padding;
+            let inner_width = (canvas_width - 2.0 * padding).max(1.0);
+            let inner_height = (canvas_height - 2.0 * padding).max(1.0);
+            let column_width = ((inner_width - gap).max(1.0) / 2.0).max(1.0);
+            vec![
+                (
+                    Some(active_index),
+                    rect(padding, padding, column_width, inner_height),
+                ),
+                (
+                    slot_index(1),
+                    rect(padding + column_width + gap, padding, column_width, inner_height),
+                ),
+            ]
+        }
+        SequencerLayout::Filmstrip => {
+            let padding = canvas_width.min(canvas_height) * 0.01;
+            let gap = padding;
+            let inner_width = (canvas_width - 2.0 * padding).max(1.0);
+            let inner_height = (canvas_height - 2.0 * padding).max(1.0);
+            let strip_height = canvas_height * 0.23;
+            let hero_height = (inner_height - gap - strip_height).max(1.0);
+            let thumbnail_width = ((inner_width - 2.0 * gap).max(1.0) / 3.0).max(1.0);
+            let strip_y = padding + hero_height + gap;
+            vec![
+                (
+                    Some(active_index),
+                    rect(padding, padding, inner_width, hero_height),
+                ),
+                (
+                    slot_index(-1),
+                    rect(padding, strip_y, thumbnail_width, strip_height),
+                ),
+                (
+                    Some(active_index),
+                    rect(padding + thumbnail_width + gap, strip_y, thumbnail_width, strip_height),
+                ),
+                (
+                    slot_index(1),
+                    rect(
+                        padding + 2.0 * (thumbnail_width + gap),
+                        strip_y,
+                        thumbnail_width,
+                        strip_height,
+                    ),
+                ),
+            ]
+        }
+        SequencerLayout::ProofStats | SequencerLayout::RevealCta => Vec::new(),
     }
 }
 
@@ -2386,17 +2689,150 @@ fn lower_video_for_quiz<'a>(
 }
 
 fn paint_preview_layer(painter: &egui::Painter, rect: egui::Rect, layer: &PreviewLayer) {
+    if let Some(sequencer) = layer.sequencer.as_ref() {
+        paint_sequencer_preview(painter, rect, sequencer);
+        return;
+    }
     if let Some(color) = layer.canvas_background {
         painter.rect_filled(rect, 0.0, color);
     }
-    paint_texture_fit(
-        painter,
-        rect,
-        &layer.texture,
-        layer.fit_mode,
-        layer.animation,
-        layer.flip_horizontal,
-    );
+    if let Some(texture) = layer.texture.as_ref() {
+        paint_texture_fit(
+            painter,
+            rect,
+            texture,
+            layer.fit_mode,
+            layer.animation,
+            layer.flip_horizontal,
+        );
+    }
+}
+
+fn paint_sequencer_preview(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    sequencer: &SequencerPreview,
+) {
+    if !matches!(
+        sequencer.layout,
+        SequencerLayout::FullBleed | SequencerLayout::TimelineAxis
+    ) {
+        painter.rect_filled(rect, 0.0, egui::Color32::from_rgb(7, 17, 27));
+    }
+    for cell in &sequencer.cells {
+        let cell_rect = egui::Rect::from_min_max(
+            egui::pos2(
+                rect.left() + cell.relative_rect.left() * rect.width(),
+                rect.top() + cell.relative_rect.top() * rect.height(),
+            ),
+            egui::pos2(
+                rect.left() + cell.relative_rect.right() * rect.width(),
+                rect.top() + cell.relative_rect.bottom() * rect.height(),
+            ),
+        );
+        if !cell_rect.is_positive() {
+            continue;
+        }
+        painter.rect_filled(cell_rect, 0.0, egui::Color32::from_rgb(11, 32, 48));
+        if let Some(texture) = cell.texture.as_ref() {
+            paint_texture_fit(
+                painter,
+                cell_rect,
+                texture,
+                cell.fit_mode,
+                None,
+                false,
+            );
+        }
+        if !cell.label.trim().is_empty() {
+            let pad = (cell_rect.height() * 0.04).clamp(3.0, 12.0);
+            let label_rect = egui::Rect::from_min_max(
+                egui::pos2(cell_rect.left() + pad, cell_rect.bottom() - pad - 24.0),
+                egui::pos2(cell_rect.right() - pad, cell_rect.bottom() - pad),
+            );
+            painter.rect_filled(
+                label_rect,
+                egui::CornerRadius::same(5),
+                egui::Color32::from_rgba_unmultiplied(8, 17, 31, 220),
+            );
+            painter.text(
+                label_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                &cell.label,
+                egui::FontId::proportional((cell_rect.height() * 0.045).clamp(10.0, 16.0)),
+                egui::Color32::WHITE,
+            );
+        }
+    }
+
+    match sequencer.layout {
+        SequencerLayout::AnnotatedCard => {
+            if let Some(cell) = sequencer.cells.first() {
+                let card = egui::Rect::from_min_max(
+                    egui::pos2(
+                        rect.left() + cell.relative_rect.left() * rect.width(),
+                        rect.top() + cell.relative_rect.top() * rect.height(),
+                    ),
+                    egui::pos2(
+                        rect.left() + cell.relative_rect.right() * rect.width(),
+                        rect.top() + cell.relative_rect.bottom() * rect.height(),
+                    ),
+                );
+                let radius = (rect.size().min_elem() * 0.018).clamp(0.0, 255.0) as u8;
+                painter.rect_stroke(
+                    card,
+                    egui::CornerRadius::same(radius),
+                    egui::Stroke::new((rect.size().min_elem() * 0.003).max(2.0), sequencer.accent),
+                    egui::StrokeKind::Inside,
+                );
+                let title = if sequencer.annotation.trim().is_empty() {
+                    "DÉTAIL"
+                } else {
+                    &sequencer.annotation
+                };
+                let badge = egui::Rect::from_min_size(
+                    card.left_top() + egui::vec2(rect.width() * 0.035, rect.height() * 0.035),
+                    egui::vec2((card.width() * 0.55).min(240.0).max(96.0), 28.0),
+                );
+                painter.rect_filled(
+                    badge,
+                    egui::CornerRadius::same(12),
+                    egui::Color32::from_rgba_unmultiplied(7, 17, 27, 225),
+                );
+                painter.text(
+                    badge.center(),
+                    egui::Align2::CENTER_CENTER,
+                    title,
+                    egui::FontId::proportional(15.0),
+                    egui::Color32::WHITE,
+                );
+            }
+        }
+        SequencerLayout::TimelineAxis => {
+            let bar = egui::Rect::from_min_size(
+                egui::pos2(rect.left() + rect.width() * 0.05, rect.bottom() - rect.height() * 0.08),
+                egui::vec2(rect.width() * 0.9, (rect.height() * 0.012).max(6.0)),
+            );
+            painter.rect_filled(
+                bar,
+                egui::CornerRadius::same((bar.height() * 0.5) as u8),
+                egui::Color32::from_rgba_unmultiplied(8, 17, 31, 220),
+            );
+            let progress = egui::Rect::from_min_size(
+                bar.left_top(),
+                egui::vec2(bar.width() * sequencer.progress.clamp(0.0, 1.0), bar.height()),
+            );
+            painter.rect_filled(progress, egui::CornerRadius::same((bar.height() * 0.5) as u8), sequencer.accent);
+            painter.text(
+                egui::pos2(rect.right() - rect.width() * 0.05, bar.top() - 5.0),
+                egui::Align2::RIGHT_BOTTOM,
+                format!("{} / {}", sequencer.position, sequencer.total),
+                egui::FontId::proportional((rect.height() * 0.018).clamp(12.0, 18.0)),
+                egui::Color32::WHITE,
+            );
+        }
+        _ => {}
+    }
 }
 
 fn paint_texture_fit(
@@ -2497,6 +2933,93 @@ fn paint_texture_actual(painter: &egui::Painter, rect: egui::Rect, texture: &egu
 mod image_preview_tests {
     use super::*;
     use crate::editing_studio::ImageClip;
+
+    #[test]
+    fn native_preview_projects_static_image_sequencer_frames() {
+        use crate::editing_studio::{CompositionAsset, CompositionAssetKind};
+        use crate::editing_studio::image_sequencer::{
+            ImageSequencerInstance, SequencerSlot,
+        };
+
+        let mut composition = Composition::blank("project", "Sequencer test");
+        composition.assets.push(CompositionAsset {
+            asset_id: "image-asset".into(),
+            kind: CompositionAssetKind::Image,
+            name: "Image test.png".into(),
+            path: "C:/fixture/image-test.png".into(),
+            sha256: "a".repeat(64),
+            duration_us: 1_000_000,
+            width: 1280,
+            height: 720,
+            fps_num: 0,
+            fps_den: 1,
+            waveform_path: None,
+        });
+        composition
+            .image_sequencers
+            .push(ImageSequencerInstance::new(
+                "sequencer-1",
+                composition.tracks[0].track_id.clone(),
+                0,
+                1_000_000,
+                vec![SequencerSlot::new(
+                    "slot-1",
+                    0,
+                    Some("image-asset".into()),
+                    1_000_000,
+                )],
+            ));
+        let mut engine = NativePlaybackEngine::default();
+        let context = egui::Context::default();
+        let texture = context.load_texture(
+            "sequencer-preview-image",
+            egui::ColorImage::new([1, 1], vec![egui::Color32::WHITE]),
+            egui::TextureOptions::LINEAR,
+        );
+        engine.image_textures.insert("image-asset".into(), texture);
+        let result = engine.sync_composition(
+            &context,
+            None,
+            &composition,
+            0,
+            200_000,
+            true,
+            None,
+            0,
+        );
+        assert_eq!(result.0, 200_000);
+        assert!(!result.1);
+        assert_eq!(engine.preview_layers.len(), 1);
+        assert!(engine.preview_layers[0].ready);
+        let frame = engine.preview_layers[0].sequencer.as_ref().unwrap();
+        assert_eq!(frame.position, 1);
+        assert_eq!(frame.total, 1);
+        assert_eq!(frame.cells.len(), 1);
+    }
+
+    #[test]
+    fn native_sequencer_layouts_create_bounded_cell_rectangles() {
+        let layouts = [
+            SequencerLayout::FullBleed,
+            SequencerLayout::DetailPair,
+            SequencerLayout::CollageThree,
+            SequencerLayout::SplitCompare,
+            SequencerLayout::Filmstrip,
+            SequencerLayout::AnnotatedCard,
+            SequencerLayout::TimelineAxis,
+        ];
+        for layout in layouts {
+            let cells = sequencer_cells_for_layout(layout, 1, 1920, 1080);
+            assert!(!cells.is_empty(), "{layout:?} doit produire des cellules.");
+            assert!(cells.iter().all(|(_, rect)| {
+                rect.is_positive()
+                    && rect.left() >= 0.0
+                    && rect.top() >= 0.0
+                    && rect.right() <= 1.0
+                    && rect.bottom() <= 1.0
+            }));
+        }
+    }
 
     #[test]
     fn native_image_preview_uses_the_clip_fit_mode() {

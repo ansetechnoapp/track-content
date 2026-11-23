@@ -1,6 +1,6 @@
 use super::super::{
     app_state::EditingStudioUiState,
-    editing_studio_rush_ui::{TimelineIcon, timeline_toggle_icon_button},
+    editing_studio_rush_ui::{TimelineIcon, timeline_icon_button, timeline_toggle_icon_button},
     editing_studio_theme::*,
     egui,
 };
@@ -81,6 +81,32 @@ pub(super) fn draw_timeline_toolbar(
                 .color(TEXT_MUTED),
         );
     }
+    vertical_separator(&mut left_ui);
+
+    // Annuler (Undo)
+    if timeline_icon_button(
+        &mut left_ui,
+        "audio-timeline-undo",
+        "Annuler (Ctrl+Z)",
+        TimelineIcon::Undo,
+        workspace.composition.can_undo(),
+    ) {
+        workspace.composition.undo();
+        ctx.request_repaint();
+    }
+
+    // Rétablir (Redo)
+    if timeline_icon_button(
+        &mut left_ui,
+        "audio-timeline-redo",
+        "Rétablir (Ctrl+Y)",
+        TimelineIcon::Redo,
+        workspace.composition.can_redo(),
+    ) {
+        workspace.composition.redo();
+        ctx.request_repaint();
+    }
+
     vertical_separator(&mut left_ui);
 
     let split_targets = workspace

@@ -96,16 +96,17 @@ function isTransitionMaterial(material) {
 function capcutOpenStatus() {
   if (process.platform !== "win32") return { open: false, processes: [], detectable: false, detectionError: "Windows est requis pour détecter CapCut." };
   const windowsRoot = String(process.env.SystemRoot || process.env.WINDIR || "C:\\Windows").trim();
-  const tasklist = path.join(windowsRoot, "System32", "tasklist.exe");
-  const result = spawnSync(tasklist, ["/FO", "CSV", "/NH"], {
+  const powershell = path.join(windowsRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const command = "$ErrorActionPreference = 'Stop'; try { Get-Process | Where-Object { $_.ProcessName -ieq 'CapCut' } | ForEach-Object { $_.ProcessName }; exit 0 } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }";
+  const result = spawnSync(powershell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command], {
     encoding: "utf8", windowsHide: true, timeout: 15000, maxBuffer: 4 * 1024 * 1024,
   });
   const detectable = !result.error && result.status === 0;
   const detectionError = result.error?.message || (result.status !== 0
-    ? String(result.stderr || `tasklist a quitté avec le code ${result.status}.`).trim()
+    ? String(result.stderr || `PowerShell a quitté avec le code ${result.status}.`).trim()
     : "");
-  const lines = String(result.stdout || "").split(/\r?\n/).filter(Boolean);
-  const processes = lines.filter((line) => /"?capcut(?:\.exe)?"?/i.test(line)).map((line) => line.split(",")[0].replaceAll('"', "")).filter(Boolean);
+  const lines = String(result.stdout || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const processes = lines.filter((line) => /^capcut$/i.test(line)).map((name) => `${name}.exe`);
   return { open: detectable && processes.length > 0, processes, detectable, detectionError };
 }
 

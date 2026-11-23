@@ -331,7 +331,7 @@ export const AGENT_SCRIPTS = Object.freeze([
     name: "Rendre une composition Canvas/WebCodecs depuis son manifeste",
     type: "task",
     family: "Animation · Canvas/WebCodecs",
-    description: "Rend une composition JavaScript pilotée par manifeste de projet avec Canvas 2D + WebCodecs H.264 dans la surface CEF intégrée Outils web de Track Content, puis ajoute la narration et vérifie le MP4 complet.",
+    description: "Rend une composition JavaScript pilotée par manifeste de projet dans Canvas 2D via CanvasRenderer CEF windowless et WebCodecs H.264, puis ajoute la narration et vérifie le MP4 complet.",
     agentRole: "rendu Canvas/WebCodecs",
     language: "node",
     risk: "render",
@@ -341,7 +341,7 @@ export const AGENT_SCRIPTS = Object.freeze([
     gracefulCancellation: true,
     timeoutSeconds: 5400,
     resources: { profile: "render", memoryMiB: 2048, cpuThreads: 2, locks: ["heavy-render"] },
-    entrypoint: "tools/canvas-webcodecs-render.mjs --action render --project-id <projectId> --manifest <project/.../manifest.json> --quality <preview|final> (CEF Outils web; approval required)",
+    entrypoint: "tools/canvas-webcodecs-render.mjs --action render --project-id <projectId> --manifest <project/.../manifest.json> --quality <preview|final> (CanvasRenderer CEF windowless; approval required)",
     command: { executable: process.execPath, args: ["tools/canvas-webcodecs-render.mjs", "--action", "render", "--project-id", arg("projectId"), "--manifest", arg("manifestPath"), "--quality", arg("quality")] },
     inputs: [
       input("projectId", "Projet Desktop actif", "text", { required: true, hidden: true }),

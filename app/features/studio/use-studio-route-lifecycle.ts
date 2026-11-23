@@ -38,12 +38,6 @@ type Options = {
   requestedProjectMissing: boolean;
   staleToolsProject: boolean;
   toolsDashboard: boolean;
-  desktopProjectContext?: {
-    controlled: boolean;
-    ready: boolean;
-    projectId: string;
-    result: "applied" | "rejected" | null;
-  };
   sessionBootstrapReadyRef: MutableRefObject<boolean>;
   setMountedEnvironments: Dispatch<SetStateAction<Set<StudioEnvironment>>>;
   setRouteReady: Dispatch<SetStateAction<boolean>>;
@@ -66,16 +60,11 @@ export function useStudioRouteLifecycle({
   requestedProjectMissing,
   staleToolsProject,
   toolsDashboard,
-  desktopProjectContext,
   sessionBootstrapReadyRef,
   setMountedEnvironments,
   setRouteReady,
   setToolsDashboard,
 }: Options): void {
-  const desktopContextControlled = workspace === "tools" && desktopProjectContext?.controlled === true;
-  const desktopContextReady = !desktopContextControlled || desktopProjectContext?.ready === true;
-  const desktopProjectId = desktopProjectContext?.projectId || "";
-
   useEffect(() => {
     if (workspace !== "content" || initialRoute.environment !== "tools") return;
     window.location.replace(toolsHref(initialRoute));
@@ -93,67 +82,18 @@ export function useStudioRouteLifecycle({
 
   useEffect(() => {
     const rawTool = search.get("tool");
-    const requestedTool = rawTool === "export" ? "reuse" : rawTool;
+    const requestedTool = rawTool;
     if (
       workspace !== "tools" ||
       !requestedTool ||
       requestedTool === "analyse-cto" ||
       toolOptions.some((item) => item.key === requestedTool)
-    ) {
-      if (workspace === "tools" && rawTool === "export") {
-        window.history.replaceState(
-          null,
-          "",
-          toolsHref({ ...initialRoute, tool: "reuse" }, false),
-        );
-      }
-      return;
-    }
+    ) return;
     window.history.replaceState(null, "", toolsHref(initialRoute, true));
   }, [initialRoute, search, toolOptions, workspace]);
 
   useEffect(() => {
     const saved = readStudioSession(workspace);
-    if (desktopContextControlled) {
-      const hasUrlRoute = Boolean(window.location.search);
-      const dashboard = hasUrlRoute
-        ? isDashboardSearch(new URLSearchParams(window.location.search))
-        : saved?.toolsDashboard === true;
-      const source = hasUrlRoute ? initialRoute : saved || initialRoute;
-      const next = normalizeStudioRoute({
-        ...source,
-        environment: "tools",
-        projectId: desktopProjectId,
-        ideaId: "",
-        capcutDraftId: "",
-        capcutMediaId: "",
-      });
-      sessionBootstrapReadyRef.current = true;
-      dispatch(routeHydrated(next));
-      setMountedEnvironments((current) => new Set(current).add("tools"));
-      setToolsDashboard(dashboard);
-      window.history.replaceState(null, "", toolsHref(next, dashboard));
-      const readyTimer = window.setTimeout(() => setRouteReady(true), 0);
-      const onPopState = () => {
-        const parsed = normalizeStudioRoute({
-          ...parseStudioSearch(window.location.search),
-          environment: "tools",
-          projectId: desktopProjectId,
-          ideaId: "",
-          capcutDraftId: "",
-          capcutMediaId: "",
-        });
-        dispatch(routeHydrated(parsed));
-        setMountedEnvironments((current) => new Set(current).add("tools"));
-        setToolsDashboard(isDashboardSearch(new URLSearchParams(window.location.search)));
-        setRouteReady(true);
-      };
-      window.addEventListener("popstate", onPopState);
-      return () => {
-        window.clearTimeout(readyTimer);
-        window.removeEventListener("popstate", onPopState);
-      };
-    }
     if (!window.location.search && saved) {
       const timer = window.setTimeout(() => {
         sessionBootstrapReadyRef.current = true;
@@ -224,16 +164,10 @@ export function useStudioRouteLifecycle({
     setRouteReady,
     setToolsDashboard,
     workspace,
-    desktopContextControlled,
-    desktopProjectId,
     initialRoute,
   ]);
 
   useEffect(() => {
-    // Desktop snapshots already apply the controlled route. This delayed
-    // reconciliation is only for browser-owned routes and could commit a stale
-    // project captured before a rapid A → B switch.
-    if (desktopContextControlled) return;
     if (
       !workspaceHydrated ||
       !sessionBootstrapReadyRef.current ||
@@ -298,16 +232,13 @@ export function useStudioRouteLifecycle({
     toolsProject,
     workspace,
     workspaceHydrated,
-    desktopContextControlled,
   ]);
 
   useEffect(() => {
-    if (!workspaceHydrated || !sessionBootstrapReadyRef.current || !desktopContextReady) return;
-    const storedProjectId = desktopContextControlled
-      ? desktopProjectId
-      : route.environment === "tools" && route.tool === "speech"
-        ? route.projectId
-        : activeProjectId;
+    if (!workspaceHydrated || !sessionBootstrapReadyRef.current) return;
+    const storedProjectId = route.environment === "tools" && route.tool === "speech"
+      ? route.projectId
+      : activeProjectId;
     writeStudioSession(
       {
         ...route,
@@ -325,8 +256,5 @@ export function useStudioRouteLifecycle({
     toolsDashboard,
     workspace,
     workspaceHydrated,
-    desktopContextReady,
-    desktopContextControlled,
-    desktopProjectId,
   ]);
 }

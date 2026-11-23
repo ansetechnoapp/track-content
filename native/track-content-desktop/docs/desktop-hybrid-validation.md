@@ -1,5 +1,7 @@
 # Validation de la première tranche Desktop hybride
 
+> **État au 22 novembre 2026 : archive de validation.** La surface `/tools` intégrée et son démarrage depuis Desktop ont été retirés. Ce document conserve seulement les preuves historiques de cette tranche.
+
 ## Addendum navigateur CEF — 10 octobre 2026
 
 Le compte rendu historique ci-dessous décrit la tranche `/tools`; ses anciennes mentions d’un seul hôte WebView pour Tools/Sites ne décrivent plus l’architecture actuelle de Sites. Outils web conserve Wry/WebView2. Sites dispose maintenant du composant CEF documenté dans [sites-integration.md](sites-integration.md).

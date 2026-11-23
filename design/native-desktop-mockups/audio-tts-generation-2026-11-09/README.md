@@ -2,6 +2,14 @@
 
 > Mise à jour du 10 novembre 2026 : cette proposition concerne uniquement le TTS de l’atelier **Audio / Montage vidéo**. L’écran distinct **Voix · Nettoyage et narration** a été supprimé définitivement; ses maquettes ne sont pas une cible d’implémentation. La génération dans cet atelier reste individuelle, sans comparatif batch.
 
+## Décision du 22 novembre 2026 — retrait du raccourci Sources
+
+À la demande de l’utilisateur, le bouton `+ Générer une voix` disparaît de **Sources**, en mode large comme compact et avec une liste vide comme avec des clips. Le champ **Rechercher…** récupère l’espace horizontal libéré; **Tri : Nom**, les filtres, les clips et leur comportement restent en place. Le générateur reste accessible depuis l’onglet **Voix** déjà présent dans la rangée d’onglets du panneau.
+
+La capture live de référence avant modification est [baseline](C:/Users/kevin/.track-content/TrackContent/Desktop/agent-snapshots/08b489f04f84eb1ce49102a6fb7546f564dd2235c729a4a989091e33e09108bd.png), 1920 × 1028 px, `pixels_per_point: 1`, vue **Audio**, projet `projet-93c33ff9-7199-4c6b-9bac-4342b2502069`, composition `de77dfcf-61b8-49c2-9d62-4d0d590c64fd`, révision 234. Elle montre les cinq onglets (`Sources`, `Repères`, `Skills`, `Bibliothèque`, `Voix`) et le bouton à retirer. SHA-256 : `b116052d6cad8a99c8e40cf6c1e99266a3eed3a9b70159c3220a8e61d21d1027`.
+
+La cible [maquettée](mockup/source-button-removed-2026-11-22.png) agrandit la recherche jusqu’au tri et garde l’onglet **Voix** visible. Le rendu déterministe est produit par `render-source-button-removal.mjs` à partir d’une capture 1920 × 1028; SHA-256 `69ba1288f9ee2527c6257f733b9ba86720b3780585cfa9a97b10ed2349e9dcea`. Cette image est une proposition pré-code; elle ne prouve pas encore le rendu post-build.
+
 ## 1. Objectif
 
 Ajouter **Générer une voix TTS** à l’atelier **Audio** natif de Track Content Desktop (Rust + egui). L’utilisateur saisit son texte, choisit une voix classée parmi les 15 voix autorisées du catalogue, écoute le résultat exact, puis décide ou non de l’insérer dans la timeline sur la piste Voix. La génération réutilise Edge TTS (`audio.tts-preflight` et `audio.tts-generate`) sans créer de second moteur vocal.

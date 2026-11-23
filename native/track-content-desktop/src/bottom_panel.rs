@@ -236,17 +236,13 @@ impl UtilityViews {
         &mut self,
         ui: &mut egui::Ui,
         ctx: &egui::Context,
-        tools: &mut crate::tools_web_workspace::Workspace,
         selected_script_run: Option<&Value>,
-        show_tools_status: bool,
         tab: crate::work_panel::Tab,
     ) -> bool {
-        if show_tools_status {
-            tools.show_panel_status_ui(ui);
-        }
         match tab {
             crate::work_panel::Tab::Journal => {
-                tools.show_task_journal_ui(ui);
+                ui.strong("Journal des services");
+                ui.weak("Les outils web sont démarrés manuellement hors du logiciel.");
                 false
             }
             crate::work_panel::Tab::Ports => {

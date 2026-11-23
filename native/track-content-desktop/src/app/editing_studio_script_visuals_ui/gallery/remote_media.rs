@@ -586,10 +586,21 @@ fn resolve_open_graph_page(provider: Provider, page_url: &Url) -> Result<Resolve
             url.path().to_ascii_lowercase().ends_with(".mp4")
                 && validate_url(provider, url.as_str(), RequestKind::Asset).is_ok()
         });
+    let (full_media_url, full_media_mime) = if let Some(video_url) = video.as_ref() {
+        (Some(video_url.to_string()), Some("video/mp4".to_owned()))
+    } else if let Some(image_url) = image.as_ref() {
+        let inferred_mime = match infer_media_type_from_path(image_url) {
+            Ok((mime, _, _, _)) => mime.to_owned(),
+            Err(_) => "image/jpeg".to_owned(),
+        };
+        (Some(image_url.to_string()), Some(inferred_mime))
+    } else {
+        (None, None)
+    };
     Ok(ResolvedSource {
         preview_url: image.map(|url| url.to_string()),
-        full_media_url: video.as_ref().map(ToString::to_string),
-        full_media_mime: video.as_ref().map(|_| "video/mp4".to_owned()),
+        full_media_url,
+        full_media_mime,
     })
 }
 
@@ -818,7 +829,7 @@ fn send_bounded_request_until(
             .connect_timeout(Duration::from_secs(8))
             .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())
-            .user_agent("TrackContent Desktop/1.0")
+            .user_agent("TrackContentDesktop/1.0 (https://github.com/track-content; contact@trackcontent.local)")
             .build()
             .map_err(|error| {
                 format!(

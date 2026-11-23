@@ -14,6 +14,7 @@ pub enum Tab {
     Browser,
     ArtifactPreview,
     MediaViewer,
+    Dossier,
 }
 
 pub struct Workspace {
@@ -60,6 +61,7 @@ impl Tab {
         Self::Browser,
         Self::ArtifactPreview,
         Self::MediaViewer,
+        Self::Dossier,
     ];
 
     pub fn usage_index(self) -> Option<usize> {
@@ -77,6 +79,7 @@ impl Tab {
             Self::Browser => "Navigateur",
             Self::ArtifactPreview => "Aperçu vidéo",
             Self::MediaViewer => "Média",
+            Self::Dossier => "Dossier & Prompts",
         }
     }
 }
@@ -389,9 +392,10 @@ mod tests {
         assert_eq!(Tab::USAGE_ORDER[1], Tab::Output);
         assert_eq!(Tab::USAGE_ORDER[2], Tab::Ports);
         assert_eq!(Tab::USAGE_ORDER[3], Tab::Terminal);
+        assert_eq!(Tab::USAGE_ORDER[7], Tab::Dossier);
         assert_eq!(
             Workspace::ranked_views(
-                &[0; 7],
+                &[0; 8],
                 [
                     Tab::Terminal,
                     Tab::Ports,
@@ -408,7 +412,7 @@ mod tests {
                 Tab::Terminal
             ]
         );
-        let mut browser_usage = [0; 7];
+        let mut browser_usage = [0; 8];
         browser_usage[0] = 10;
         browser_usage[4] = 1;
         assert_eq!(
@@ -418,7 +422,7 @@ mod tests {
 
         let mut panel = Workspace::default();
         assert_eq!(panel.active_tab, Tab::Browser);
-        assert_eq!(preferences.panel_view_usage, [0; 7]);
+        assert_eq!(preferences.panel_view_usage, [0; 8]);
         panel.select(Tab::Journal);
         panel.record_explicit_choice(&mut preferences);
         panel.select(Tab::Terminal);

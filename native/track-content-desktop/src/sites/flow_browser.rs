@@ -52,7 +52,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) use local_surface::{CefBridgeEvent, CefLocalSurface};
+pub(crate) use local_surface::CefLocalSurface;
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(30);

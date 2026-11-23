@@ -1,7 +1,7 @@
 //! Menu contextuel du clic droit sur un clip de la timeline, dans l'ordre CapCut.
 
 use super::super::{
-    editing_studio_ab_ui, editing_studio_audio_ui, editing_studio_broll_modal_ui,
+    editing_studio_ab_ui, editing_studio_audio_ui, editing_studio_broll_ui,
     editing_studio_recap_ui,
 };
 use super::*;
@@ -128,6 +128,9 @@ struct ClipMenu<'a> {
 impl ClipMenu<'_> {
     fn show(&mut self, root: &mut egui::Ui) {
         begin_clip_menu(root);
+        if self.clip.kind == TimelineClipKind::Sequencer {
+            self.sequencer_group(root);
+        }
         self.voiceover_group(root);
         self.edit_pilot_group(root);
         self.clipboard_group(root);
@@ -151,6 +154,66 @@ impl ClipMenu<'_> {
 
     fn apply(&mut self, edits: Vec<TimelineEdit>) {
         self.workspace.composition.apply_edits(&edits);
+    }
+
+    fn sequencer_group(&mut self, ui: &mut egui::Ui) {
+        let clip_id = self.clip.id.clone();
+        let read_only = self.workspace.composition.read_only();
+        let import_pending = self.workspace.composition.media_import_pending();
+        let has_assigned_images = self
+            .workspace
+            .composition
+            .active
+            .as_ref()
+            .and_then(|composition| {
+                composition
+                    .image_sequencers
+                    .iter()
+                    .find(|instance| instance.instance_id == clip_id)
+            })
+            .is_some_and(|instance| instance.has_assigned_images());
+        let can_decompose =
+            !read_only && !import_pending && !self.track_locked && has_assigned_images;
+        let hint = if read_only {
+            "Le montage est en lecture seule."
+        } else if import_pending {
+            "Attends la fin de l’opération média en cours."
+        } else if self.track_locked {
+            "Déverrouille la piste avant de décomposer le séquenceur."
+        } else if !has_assigned_images {
+            "Ajoute au moins une image au séquenceur avant de le décomposer."
+        } else {
+            "Extrait chaque slot renseigné sous forme de clip Image indépendant sur la timeline."
+        };
+        self.row(
+            ui,
+            "📦 Décomposer en clips d'images libres",
+            None,
+            None,
+            can_decompose,
+            Some(hint),
+            move |menu| {
+                let instance = menu
+                    .workspace
+                    .composition
+                    .active
+                    .as_ref()
+                    .and_then(|composition| {
+                        composition
+                            .image_sequencers
+                            .iter()
+                            .find(|instance| instance.instance_id == clip_id)
+                            .cloned()
+                    });
+                if let Some(instance) = instance.filter(|instance| instance.has_assigned_images()) {
+                    super::super::editing_studio_sequencer_ui::decompose_sequencer_to_clips(
+                        menu.workspace,
+                        &instance,
+                    );
+                }
+            },
+        );
+        ui.separator();
     }
 
     /// Les prompts d’agent existants décrivent la zone In/Out : on cale cette zone sur le clip.
@@ -271,8 +334,10 @@ impl ClipMenu<'_> {
         let continuation = self.facts.continuation;
         self.submenu(ui, "EditPilot", true, None, |menu, child| {
             menu.copy_clip_context_json(child);
-            child.separator();
-            menu.toggle_passage_selection(child);
+            if menu.editor_ui.view == EditingStudioView::Rhythm {
+                child.separator();
+                menu.toggle_passage_selection(child);
+            }
             child.separator();
             menu.continue_cuts_from_rush(child, continuation);
         });
@@ -801,23 +866,25 @@ impl ClipMenu<'_> {
                         }
                     },
                 );
-                menu.row(
-                    child,
-                    "Habiller cette plage en B-roll…",
-                    None,
-                    None,
-                    menu.editable(),
-                    Some("Ouvre l’atelier d’habillage par des plans de couverture."),
-                    |menu| {
-                        let editor = &menu.workspace.composition;
-                        let ctx = menu.ctx;
-                        editing_studio_broll_modal_ui::open_broll_assembly(
-                            &mut menu.editor_ui.broll_assembly,
-                            editor,
-                            ctx,
-                        );
-                    },
-                );
+                if menu.editor_ui.view == EditingStudioView::Rhythm {
+                    menu.row(
+                        child,
+                        "Habiller cette plage en B-roll…",
+                        None,
+                        None,
+                        menu.editable(),
+                        Some("Ouvre l’atelier d’habillage par des plans de couverture."),
+                        |menu| {
+                            let editor = &menu.workspace.composition;
+                            let ctx = menu.ctx;
+                            editing_studio_broll_ui::begin_broll_assembly(
+                                &mut menu.editor_ui.broll_assembly,
+                                editor,
+                                ctx,
+                            );
+                        },
+                    );
+                }
             },
         );
     }
@@ -968,34 +1035,36 @@ impl ClipMenu<'_> {
             },
         );
         let is_video = self.clip.kind == TimelineClipKind::Video;
-        self.row(
-            ui,
-            "Assembler A/B (multi-caméra)",
-            None,
-            None,
-            is_video && editable && !locked,
-            Some("Sélectionne deux angles puis lance l’assemblage alterné."),
-            |menu| {
-                let project_id = menu.workspace.composition.project_id.clone();
-                let Some(composition_id) = menu
-                    .workspace
-                    .composition
-                    .active
-                    .as_ref()
-                    .map(|composition| composition.composition_id.clone())
-                else {
-                    return;
-                };
-                let clip_id = menu.clip.id.clone();
-                menu.editor_ui.video_ab_assembly.begin(&project_id, &composition_id);
-                let workspace = &mut *menu.workspace;
-                editing_studio_ab_ui::select_timeline_clip(
-                    &mut menu.editor_ui.video_ab_assembly,
-                    workspace,
-                    &clip_id,
-                );
-            },
-        );
+        if self.editor_ui.view == EditingStudioView::Rhythm {
+            self.row(
+                ui,
+                "Assembler A/B (multi-caméra)",
+                None,
+                None,
+                is_video && editable && !locked,
+                Some("Sélectionne deux angles puis lance l’assemblage alterné."),
+                |menu| {
+                    let project_id = menu.workspace.composition.project_id.clone();
+                    let Some(composition_id) = menu
+                        .workspace
+                        .composition
+                        .active
+                        .as_ref()
+                        .map(|composition| composition.composition_id.clone())
+                    else {
+                        return;
+                    };
+                    let clip_id = menu.clip.id.clone();
+                    menu.editor_ui.video_ab_assembly.begin(&project_id, &composition_id);
+                    let workspace = &mut *menu.workspace;
+                    editing_studio_ab_ui::select_timeline_clip(
+                        &mut menu.editor_ui.video_ab_assembly,
+                        workspace,
+                        &clip_id,
+                    );
+                },
+            );
+        }
         let is_text = self.clip.kind == TimelineClipKind::Text;
         let preset_enabled = if is_text {
             editable && !locked
@@ -1397,7 +1466,8 @@ fn speed_tab_index(kind: TimelineClipKind) -> usize {
         TimelineClipKind::Audio
         | TimelineClipKind::Image
         | TimelineClipKind::Text
-        | TimelineClipKind::Quiz => 1,
+        | TimelineClipKind::Quiz
+        | TimelineClipKind::Sequencer => 1,
     }
 }
 
@@ -1568,6 +1638,7 @@ impl ClipFacts {
                             | TimelineClipKind::Image
                             | TimelineClipKind::Text
                             | TimelineClipKind::Quiz
+                            | TimelineClipKind::Sequencer
                     )
                 )
             }),
@@ -1717,6 +1788,12 @@ fn clip_kind(composition: &Composition, clip_id: &str) -> Option<TimelineClipKin
         .any(|clip| clip.clip_id == clip_id)
     {
         Some(TimelineClipKind::Audio)
+    } else if composition
+        .image_sequencers
+        .iter()
+        .any(|instance| instance.instance_id == clip_id)
+    {
+        Some(TimelineClipKind::Sequencer)
     } else {
         None
     }
@@ -1767,6 +1844,13 @@ fn clip_ranges(composition: &Composition) -> Vec<(String, i64, i64)> {
                 .iter()
                 .map(|clip| (clip.clip_id.clone(), clip.start_us, clip.duration_us)),
         )
+        .chain(composition.image_sequencers.iter().map(|instance| {
+            (
+                instance.instance_id.clone(),
+                instance.start_us,
+                instance.duration_us,
+            )
+        }))
         .collect()
 }
 
@@ -2021,5 +2105,33 @@ mod tests {
             Some(TimelineClipKind::Audio)
         );
         assert_eq!(clip_kind(&composition, "inconnu"), None);
+    }
+
+    #[test]
+    fn image_sequencer_is_a_visual_clip_with_selection_bounds() {
+        let mut composition = Composition::blank("project-menu", "Montage menu");
+        composition.image_sequencers.push(
+            crate::editing_studio::image_sequencer::ImageSequencerInstance::new(
+                "sequencer-a",
+                "track-sequencer",
+                3_000_000,
+                2_000_000,
+                vec![crate::editing_studio::image_sequencer::SequencerSlot::new(
+                    "slot-a",
+                    0,
+                    Some("asset-image".to_owned()),
+                    2_000_000,
+                )],
+            ),
+        );
+
+        assert_eq!(
+            clip_kind(&composition, "sequencer-a"),
+            Some(TimelineClipKind::Sequencer)
+        );
+        assert_eq!(
+            selection_bounds(&composition, &["sequencer-a".to_owned()]),
+            Some((3_000_000, 5_000_000))
+        );
     }
 }

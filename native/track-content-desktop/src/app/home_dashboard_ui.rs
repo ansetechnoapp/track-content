@@ -9,6 +9,23 @@ impl TrackContentApp {
             .show(ui, |ui| self.home_dashboard_contents(ui));
     }
 
+    /// Plan servant à l'Accueil et au compteur Copilote : celui de la session,
+    /// sinon le dernier connu, uniquement s'il appartient au projet actif.
+    pub(super) fn dashboard_plan(&self) -> Option<crate::domain::RunPlan> {
+        self.shell
+            .current_plan
+            .as_ref()
+            .filter(|plan| self.plan_matches_active_project(plan))
+            .cloned()
+            .or_else(|| {
+                self.shell
+                    .home_latest_plan
+                    .as_ref()
+                    .filter(|plan| self.plan_matches_active_project(plan))
+                    .cloned()
+            })
+    }
+
     fn home_dashboard_contents(&mut self, ui: &mut egui::Ui) {
         self.refresh_home_snapshot_if_needed();
 
@@ -30,19 +47,7 @@ impl TrackContentApp {
             active.project_id == "gui-fixture"
                 && active.draft_id.as_deref() == Some("GUI-FIXTURE-DRAFT")
         });
-        let dashboard_plan = self
-            .shell
-            .current_plan
-            .as_ref()
-            .filter(|plan| self.plan_matches_active_project(plan))
-            .cloned()
-            .or_else(|| {
-                self.shell
-                    .home_latest_plan
-                    .as_ref()
-                    .filter(|plan| self.plan_matches_active_project(plan))
-                    .cloned()
-            });
+        let dashboard_plan = self.dashboard_plan();
         let recent_plan_runs = self
             .shell
             .history
@@ -726,12 +731,7 @@ pub(super) fn unresolved_home_issues(
         issues.extend(
             plan.tasks
                 .iter()
-                .filter(|task| {
-                    matches!(
-                        task.status.as_str(),
-                        "failed" | "blocked_dependency" | "interrupted"
-                    )
-                })
+                .filter(|task| plan_task_is_unresolved(task.status.as_str()))
                 .take(5)
                 .map(|task| {
                     format!(
@@ -750,12 +750,7 @@ pub(super) fn unresolved_home_issues(
         app.shell
             .operations
             .iter()
-            .filter(|operation| {
-                matches!(
-                    operation.status.as_str(),
-                    "failed" | "blocked" | "interrupted"
-                )
-            })
+            .filter(|operation| operation_is_unresolved(operation.status.as_str()))
             .take(5usize.saturating_sub(issues.len()))
             .map(|operation| {
                 format!(
@@ -773,34 +768,7 @@ pub(super) fn unresolved_home_issues(
         app.scripts
             .history
             .iter()
-            .filter(|run| {
-                let is_failed = run
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .is_some_and(|status| matches!(status, "failed" | "blocked"));
-                if !is_failed {
-                    return false;
-                }
-                if run.get("scriptId").and_then(Value::as_str) != Some("project.registry-sync") {
-                    return true;
-                }
-                let (Some(project_id), Some(failed_started_at)) = (
-                    run.get("projectId").and_then(Value::as_str),
-                    run.get("startedAt").and_then(Value::as_str),
-                ) else {
-                    return true;
-                };
-                !app.scripts.history.iter().any(|candidate| {
-                    candidate.get("scriptId").and_then(Value::as_str)
-                        == Some("project.registry-sync")
-                        && candidate.get("projectId").and_then(Value::as_str) == Some(project_id)
-                        && candidate.get("status").and_then(Value::as_str) == Some("completed")
-                        && candidate
-                            .get("completedAt")
-                            .and_then(Value::as_str)
-                            .is_some_and(|completed_at| completed_at > failed_started_at)
-                })
-            })
+            .filter(|run| script_run_is_unresolved(run, &app.scripts.history))
             .take(5usize.saturating_sub(issues.len()))
             .map(|run| {
                 format!(
@@ -815,4 +783,69 @@ pub(super) fn unresolved_home_issues(
             }),
     );
     issues
+}
+
+fn plan_task_is_unresolved(status: &str) -> bool {
+    matches!(status, "failed" | "blocked_dependency" | "interrupted")
+}
+
+fn operation_is_unresolved(status: &str) -> bool {
+    matches!(status, "failed" | "blocked" | "interrupted")
+}
+
+fn script_run_is_unresolved(run: &Value, history: &[Value]) -> bool {
+    let is_failed = run
+        .get("status")
+        .and_then(Value::as_str)
+        .is_some_and(|status| matches!(status, "failed" | "blocked"));
+    if !is_failed {
+        return false;
+    }
+    if run.get("scriptId").and_then(Value::as_str) != Some("project.registry-sync") {
+        return true;
+    }
+    let (Some(project_id), Some(failed_started_at)) = (
+        run.get("projectId").and_then(Value::as_str),
+        run.get("startedAt").and_then(Value::as_str),
+    ) else {
+        return true;
+    };
+    !history.iter().any(|candidate| {
+        candidate.get("scriptId").and_then(Value::as_str) == Some("project.registry-sync")
+            && candidate.get("projectId").and_then(Value::as_str) == Some(project_id)
+            && candidate.get("status").and_then(Value::as_str) == Some("completed")
+            && candidate
+                .get("completedAt")
+                .and_then(Value::as_str)
+                .is_some_and(|completed_at| completed_at > failed_started_at)
+    })
+}
+
+/// Nombre entier des reprises en attente, sans le plafond d'affichage de
+/// l'Accueil : c'est lui qui alimente le compteur Copilote de la barre de titre.
+pub(super) fn unresolved_home_issue_count(
+    app: &TrackContentApp,
+    dashboard_plan: Option<&crate::domain::RunPlan>,
+) -> usize {
+    let tasks = dashboard_plan
+        .map(|plan| {
+            plan.tasks
+                .iter()
+                .filter(|task| plan_task_is_unresolved(task.status.as_str()))
+                .count()
+        })
+        .unwrap_or_default();
+    let operations = app
+        .shell
+        .operations
+        .iter()
+        .filter(|operation| operation_is_unresolved(operation.status.as_str()))
+        .count();
+    let runs = app
+        .scripts
+        .history
+        .iter()
+        .filter(|run| script_run_is_unresolved(run, &app.scripts.history))
+        .count();
+    tasks + operations + runs
 }
