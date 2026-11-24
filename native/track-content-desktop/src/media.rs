@@ -651,6 +651,7 @@ pub fn project_classification_summary_json(media_value: &Value) -> Value {
     })
 }
 
+#[cfg(test)]
 pub fn add_origin_segment(
     record: &mut ContentMediaRecord,
     kind: &str,
@@ -684,6 +685,7 @@ pub fn add_origin_segment(
     Ok(())
 }
 
+#[cfg(test)]
 pub fn add_treatment(
     record: &mut ContentMediaRecord,
     treatment: &str,
@@ -702,6 +704,7 @@ pub fn add_treatment(
     Ok(())
 }
 
+#[cfg(test)]
 pub fn derive_media(
     parent: &ContentMediaRecord,
     treatment: &str,
@@ -732,6 +735,7 @@ pub fn derive_media(
     Ok(derived)
 }
 
+#[cfg(test)]
 pub fn treatment_label(value: &str) -> &'static str {
     match value {
         "montage-improvement" => "Amélioration du montage",
@@ -753,6 +757,7 @@ pub fn treatment_label(value: &str) -> &'static str {
     }
 }
 
+#[cfg(test)]
 pub fn origin_label(value: &str) -> &'static str {
     match value {
         "original" => "Contenu original",

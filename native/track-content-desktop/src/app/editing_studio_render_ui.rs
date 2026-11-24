@@ -6,6 +6,7 @@ use super::{
     egui,
 };
 use crate::editing_studio::{Comment, ReviewFilter, Version, Workspace as StudioWorkspace};
+use super::editing_studio_theme as theme;
 
 #[derive(Clone, Copy)]
 pub(super) enum StudioAction {
@@ -235,7 +236,7 @@ pub(super) fn reader_ui(
     ui.painter().rect_stroke(
         video_rect,
         egui::CornerRadius::same(5),
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(55, 69, 69)),
+        egui::Stroke::new(1.0, theme::SEPARATOR()),
         egui::StrokeKind::Inside,
     );
     if selected.is_none() {
@@ -269,8 +270,8 @@ pub(super) fn reader_ui(
             ui.set_width(video_width);
             ui.set_clip_rect(controls_bounds);
             let controls_frame = egui::Frame::new()
-                .fill(egui::Color32::from_rgb(25, 35, 37))
-                .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(54, 69, 70)))
+                .fill(theme::PANEL_RAISED())
+                .stroke(egui::Stroke::new(1.0, theme::SEPARATOR()))
                 .corner_radius(egui::CornerRadius::same(7))
                 .inner_margin(egui::Margin::symmetric(8, 5))
                 .show(ui, |ui| {
@@ -481,7 +482,7 @@ pub(super) fn reader_ui(
             ui.painter().rect_stroke(
                 visible_controls_rect,
                 egui::CornerRadius::same(7),
-                egui::Stroke::new(1.0, egui::Color32::from_rgb(54, 69, 70)),
+                egui::Stroke::new(1.0, theme::SEPARATOR()),
                 egui::StrokeKind::Inside,
             );
         },
@@ -499,7 +500,7 @@ pub(super) fn review_panel_ui(
         ui.heading("Commentaires");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             egui::Frame::new()
-                .fill(egui::Color32::from_rgb(27, 75, 64))
+                .fill(theme::STATUS_SUCCESS_BG())
                 .corner_radius(egui::CornerRadius::same(6))
                 .inner_margin(egui::Margin::symmetric(10, 3))
                 .show(ui, |ui| {
@@ -507,7 +508,7 @@ pub(super) fn review_panel_ui(
                         egui::RichText::new(workspace.comments.len().to_string())
                             .small()
                             .strong()
-                            .color(egui::Color32::from_rgb(177, 243, 224)),
+                            .color(theme::STATUS_SUCCESS()),
                     );
                 });
         });
@@ -745,10 +746,10 @@ fn comment_card(ui: &mut egui::Ui, workspace: &mut StudioWorkspace, comment: &Co
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     egui::Frame::new()
-                        .fill(crate::ui_theme::STUDIO_SURFACE_BG)
+                        .fill(super::editing_studio_theme::PANEL())
                         .stroke(egui::Stroke::new(
                             1.0,
-                            crate::ui_theme::STUDIO_BORDER_ACTIVE,
+                            super::editing_studio_theme::SEPARATOR(),
                         ))
                         .corner_radius(egui::CornerRadius::same(5))
                         .inner_margin(egui::Margin::symmetric(8, 3))
@@ -756,7 +757,11 @@ fn comment_card(ui: &mut egui::Ui, workspace: &mut StudioWorkspace, comment: &Co
                             ui.label(
                                 egui::RichText::new(status_label(&comment.status))
                                     .small()
-                                    .color(crate::ui_theme::warning(ui)),
+                                    .color(if comment.status == "to_verify" {
+                                        super::editing_studio_theme::COMMENT_TO_VERIFY()
+                                    } else {
+                                        crate::ui_theme::warning(ui)
+                                    }),
                             );
                         });
                 });

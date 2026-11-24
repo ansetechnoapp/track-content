@@ -12,52 +12,75 @@ pub(super) fn chronology_tabs_bar(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     workspace: &mut StudioWorkspace,
-) {
+) -> egui::Rect {
     let compositions = workspace.composition.compositions.clone();
-    if compositions.len() < 2 {
-        return;
-    }
+    let has_tabs = compositions.len() >= 2;
     let width = ui.available_width();
-    let tab_layouts = compositions
-        .iter()
-        .enumerate()
-        .map(|(index, composition)| {
-            let is_active = workspace
-                .composition
-                .active
-                .as_ref()
-                .is_some_and(|active| active.composition_id == composition.composition_id);
-            let display_name = workspace
-                .composition
-                .chronology_display_name(&composition.composition_id);
-            let pinned = index == 0;
-            let menu_width = if is_active { 20.0 } else { 0.0 };
-            let pin_width = if pinned { 17.0 } else { 8.0 };
-            let tab_width =
-                (display_name.chars().count() as f32 * 7.2 + pin_width + menu_width + 18.0)
-                    .clamp(106.0, 220.0);
-            (composition, display_name, is_active, pinned, tab_width)
-        })
-        .collect::<Vec<_>>();
+    let tab_layouts = if has_tabs {
+        compositions
+            .iter()
+            .enumerate()
+            .map(|(index, composition)| {
+                let is_active = workspace
+                    .composition
+                    .active
+                    .as_ref()
+                    .is_some_and(|active| active.composition_id == composition.composition_id);
+                let display_name = workspace
+                    .composition
+                    .chronology_display_name(&composition.composition_id);
+                let pinned = index == 0;
+                let menu_width = if is_active { 20.0 } else { 0.0 };
+                let pin_width = if pinned { 17.0 } else { 8.0 };
+                let tab_width =
+                    (display_name.chars().count() as f32 * 7.2 + pin_width + menu_width + 18.0)
+                        .clamp(106.0, 220.0);
+                (composition, display_name, is_active, pinned, tab_width)
+            })
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     let item_spacing = ui.spacing().item_spacing.x;
     let content_width = tab_layouts.iter().map(|tab| tab.4).sum::<f32>()
         + item_spacing * tab_layouts.len().saturating_sub(1) as f32;
-    let has_overflow = content_width > (width - 6.0).max(0.0);
+    let tabs_width = (width - 38.0).max(0.0);
+    let has_overflow = content_width > (tabs_width - 6.0).max(0.0);
     let bar_height = if has_overflow { 36.0 } else { 28.0 };
     let (bar_rect, _) = ui.allocate_exact_size(egui::vec2(width, bar_height), egui::Sense::hover());
     ui.painter()
-        .rect_filled(bar_rect, egui::CornerRadius::ZERO, STRIP);
+        .rect_filled(bar_rect, egui::CornerRadius::ZERO, STRIP());
     ui.painter().line_segment(
         [bar_rect.left_bottom(), bar_rect.right_bottom()],
-        egui::Stroke::new(1.0, SEPARATOR),
+        egui::Stroke::new(1.0, SEPARATOR()),
     );
     let mut tabs_container = ui.new_child(
         egui::UiBuilder::new()
             .id_salt("studio-chronology-tabs")
-            .max_rect(bar_rect.shrink2(egui::vec2(3.0, 1.0)))
+            .max_rect(egui::Rect::from_min_max(
+                bar_rect.min + egui::vec2(3.0, 1.0),
+                egui::pos2((bar_rect.right() - 35.0).max(bar_rect.left()), bar_rect.bottom() - 1.0),
+            ))
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
     tabs_container.set_clip_rect(bar_rect);
+    let create_rect = egui::Rect::from_min_max(
+        egui::pos2((bar_rect.right() - 32.0).max(bar_rect.left()), bar_rect.top() + 1.0),
+        egui::pos2(bar_rect.right() - 2.0, bar_rect.bottom() - 1.0),
+    );
+    let mut create_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("studio-chronology-create")
+            .max_rect(create_rect)
+            .layout(egui::Layout::top_down(egui::Align::Center)),
+    );
+    let create_enabled = workspace.composition.can_create_chronology();
+    let create_response = create_ui
+        .add_enabled(create_enabled, egui::Button::new("+"))
+        .on_hover_text("Créer une chronologie");
+    if create_response.clicked() {
+        workspace.composition.create_new_chronology();
+    }
     let active_id = workspace
         .composition
         .active
@@ -101,14 +124,14 @@ pub(super) fn chronology_tabs_bar(
                                 sw: 0,
                                 se: 0,
                             },
-                            PANEL_RAISED,
+                            PANEL_RAISED(),
                         );
                     } else if tab_response.hovered() {
                         tabs_ui
                             .painter()
-                            .rect_filled(tab_rect, egui::CornerRadius::same(4), HOVER);
+                            .rect_filled(tab_rect, egui::CornerRadius::same(4), HOVER());
                     }
-                    let label_color = if *is_active { TEXT } else { TEXT_MUTED };
+                    let label_color = if *is_active { TEXT() } else { TEXT_MUTED() };
                     let mut text_left = tab_rect.left() + 9.0;
                     if *pinned {
                         let center = egui::pos2(text_left + 5.0, tab_rect.center().y);
@@ -234,6 +257,7 @@ pub(super) fn chronology_tabs_bar(
     if requested_active_scroll {
         ctx.request_repaint();
     }
+    bar_rect
 }
 
 fn fit_tab_label(
@@ -333,7 +357,7 @@ pub(super) fn chronology_rename_dialog(
             let invalid = composition.chronology_rename_draft.trim().is_empty()
                 || composition.chronology_rename_draft.trim().chars().count() > 80;
             if invalid {
-                ui.colored_label(ERROR, "Saisis un nom de 1 à 80 caractères.");
+                ui.colored_label(ERROR(), "Saisis un nom de 1 à 80 caractères.");
             }
             let enter =
                 response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));

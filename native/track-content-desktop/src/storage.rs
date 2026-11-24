@@ -122,7 +122,6 @@ pub struct NativeProjectSummary {
     pub project_id: String,
     pub title: String,
     pub current_revision: i64,
-    pub source: String,
     pub draft_id: Option<String>,
     pub capcut_title: Option<String>,
 }
@@ -2348,6 +2347,7 @@ impl Database {
         )
     }
 
+    #[cfg(test)]
     pub fn replace_capcut_link_with_decision_and_artifacts(
         &mut self,
         project_id: &str,
@@ -3247,7 +3247,7 @@ impl Database {
         let mut statement = self
             .connection
             .prepare(&format!(
-                "SELECT p.project_id,p.title,p.current_revision,p.source,l.draft_id,l.capcut_title
+                "SELECT p.project_id,p.title,p.current_revision,l.draft_id,l.capcut_title
              FROM projects p LEFT JOIN capcut_links l ON l.project_id=p.project_id
              WHERE {archive_filter} ORDER BY p.updated_at_ms DESC,p.project_id"
             ))
@@ -3258,9 +3258,8 @@ impl Database {
                     project_id: row.get(0)?,
                     title: row.get(1)?,
                     current_revision: row.get(2)?,
-                    source: row.get(3)?,
-                    draft_id: row.get(4)?,
-                    capcut_title: row.get(5)?,
+                    draft_id: row.get(3)?,
+                    capcut_title: row.get(4)?,
                 })
             })
             .map_err(|error| format!("Impossible de parcourir les projets natifs : {error}"))?;
@@ -3401,7 +3400,6 @@ impl Database {
                 project_id: project_id.to_owned(),
                 title: title.to_owned(),
                 current_revision: revision,
-                source,
                 draft_id: Some(draft_id.to_owned()),
                 capcut_title: Some(title.to_owned()),
             });
@@ -3461,7 +3459,6 @@ impl Database {
             project_id: project_id.to_owned(),
             title: title.to_owned(),
             current_revision: 1,
-            source: "native".to_owned(),
             draft_id: Some(draft_id.to_owned()),
             capcut_title: Some(title.to_owned()),
         })
@@ -5422,7 +5419,7 @@ fn design_frame_duration_migration_preserves_legacy_rows_as_unassigned() {
                 "approval-1",
             )
             .unwrap();
-        assert_eq!(saved.source, "native");
+        assert_eq!(saved.title, "Projet exact");
         assert_eq!(saved.draft_id.as_deref(), Some("draft-exact"));
         assert_eq!(database.list_projects().unwrap().len(), 1);
         assert_eq!(

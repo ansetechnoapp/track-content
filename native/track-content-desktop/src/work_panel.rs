@@ -9,7 +9,6 @@ pub enum Tab {
     Terminal,
     Journal,
     Ports,
-    Output,
     #[default]
     Browser,
     ArtifactPreview,
@@ -55,7 +54,6 @@ impl Tab {
     /// Stable first-use order for views that can accumulate local usage.
     pub const USAGE_ORDER: [Self; crate::layout::PANEL_VIEW_USAGE_COUNT] = [
         Self::Journal,
-        Self::Output,
         Self::Ports,
         Self::Terminal,
         Self::Browser,
@@ -75,7 +73,6 @@ impl Tab {
             Self::Terminal => "Terminal",
             Self::Journal => "Journal",
             Self::Ports => "Ports",
-            Self::Output => "Sortie",
             Self::Browser => "Navigateur",
             Self::ArtifactPreview => "Aperçu vidéo",
             Self::MediaViewer => "Média",
@@ -103,10 +100,6 @@ impl Workspace {
         }
         self.active_tab = tab;
         self.terminal.set_visible(tab == Tab::Terminal);
-    }
-
-    pub fn open_tabs(&self) -> &[Tab] {
-        &self.open_tabs
     }
 
     pub fn is_tab_open(&self, tab: Tab) -> bool {
@@ -212,7 +205,7 @@ mod tests {
         let mut panel = Workspace::default();
 
         assert_eq!(panel.active_tab, Tab::Browser);
-        assert_eq!(panel.open_tabs(), &[Tab::Browser]);
+        assert_eq!(panel.open_tabs.as_slice(), &[Tab::Browser]);
         assert!(!panel.browser_open);
         assert!(panel.terminal.session_ids().is_empty());
         panel.set_visible(true);
@@ -260,7 +253,7 @@ mod tests {
         panel.set_visible(false);
         panel.set_visible(true);
         assert_eq!(panel.active_tab, Tab::Journal);
-        assert_eq!(panel.open_tabs(), &[Tab::Browser, Tab::Journal]);
+        assert_eq!(panel.open_tabs.as_slice(), &[Tab::Browser, Tab::Journal]);
         assert_eq!(panel.terminal.session_ids(), session_ids);
     }
 
@@ -347,10 +340,10 @@ mod tests {
         panel.select(Tab::Journal);
 
         assert_eq!(panel.active_tab, Tab::Journal);
-        assert_eq!(panel.open_tabs(), &[Tab::Browser, Tab::Journal]);
+        assert_eq!(panel.open_tabs.as_slice(), &[Tab::Browser, Tab::Journal]);
         assert!(panel.close_tab(Tab::Browser));
         assert_eq!(panel.active_tab, Tab::Journal);
-        assert_eq!(panel.open_tabs(), &[Tab::Journal]);
+        assert_eq!(panel.open_tabs.as_slice(), &[Tab::Journal]);
         assert!(!panel.close_tab(Tab::Browser));
         assert!(!panel.close_tab(Tab::Home));
     }
@@ -361,12 +354,9 @@ mod tests {
         let terminal_session_ids = panel.terminal.session_ids();
         panel.select(Tab::Terminal);
         panel.select(Tab::Ports);
-        panel.select(Tab::Output);
-
-        assert!(panel.close_tab(Tab::Output));
         assert_eq!(panel.active_tab, Tab::Ports);
         assert_eq!(
-            panel.open_tabs(),
+            panel.open_tabs.as_slice(),
             &[Tab::Browser, Tab::Terminal, Tab::Ports]
         );
         assert!(panel.is_tab_open(Tab::Terminal));
@@ -375,60 +365,47 @@ mod tests {
 
         assert!(panel.close_tab(Tab::Ports));
         assert_eq!(panel.active_tab, Tab::Terminal);
-        assert_eq!(panel.open_tabs(), &[Tab::Browser, Tab::Terminal]);
+        assert_eq!(panel.open_tabs.as_slice(), &[Tab::Browser, Tab::Terminal]);
         assert!(panel.is_tab_open(Tab::Terminal));
         assert_eq!(panel.terminal.session_ids(), terminal_session_ids);
         assert!(!panel.terminal.has_running_sessions());
 
         assert!(panel.close_tab(Tab::Terminal));
         assert_eq!(panel.active_tab, Tab::Browser);
-        assert_eq!(panel.open_tabs(), &[Tab::Browser]);
+        assert_eq!(panel.open_tabs.as_slice(), &[Tab::Browser]);
     }
 
     #[test]
     fn first_use_order_is_stable_and_explicit_choices_rank_by_saturating_counts() {
         let mut preferences = LayoutPreferences::default();
         assert_eq!(Tab::USAGE_ORDER[0], Tab::Journal);
-        assert_eq!(Tab::USAGE_ORDER[1], Tab::Output);
-        assert_eq!(Tab::USAGE_ORDER[2], Tab::Ports);
-        assert_eq!(Tab::USAGE_ORDER[3], Tab::Terminal);
-        assert_eq!(Tab::USAGE_ORDER[7], Tab::Dossier);
+        assert_eq!(Tab::USAGE_ORDER[1], Tab::Ports);
+        assert_eq!(Tab::USAGE_ORDER[2], Tab::Terminal);
+        assert_eq!(Tab::USAGE_ORDER[6], Tab::Dossier);
         assert_eq!(
             Workspace::ranked_views(
-                &[0; 8],
-                [
-                    Tab::Terminal,
-                    Tab::Ports,
-                    Tab::Journal,
-                    Tab::Browser,
-                    Tab::Output
-                ],
+                &[0; 7],
+                [Tab::Terminal, Tab::Ports, Tab::Journal, Tab::Browser],
             ),
-            [
-                Tab::Browser,
-                Tab::Journal,
-                Tab::Output,
-                Tab::Ports,
-                Tab::Terminal
-            ]
+            [Tab::Browser, Tab::Journal, Tab::Ports, Tab::Terminal]
         );
-        let mut browser_usage = [0; 8];
+        let mut browser_usage = [0; 7];
         browser_usage[0] = 10;
-        browser_usage[4] = 1;
+        browser_usage[3] = 1;
         assert_eq!(
-            Workspace::ranked_views(&browser_usage, [Tab::Browser, Tab::Journal, Tab::Output],),
-            [Tab::Browser, Tab::Journal, Tab::Output]
+            Workspace::ranked_views(&browser_usage, [Tab::Browser, Tab::Journal, Tab::Ports],),
+            [Tab::Browser, Tab::Journal, Tab::Ports]
         );
 
         let mut panel = Workspace::default();
         assert_eq!(panel.active_tab, Tab::Browser);
-        assert_eq!(preferences.panel_view_usage, [0; 8]);
+        assert_eq!(preferences.panel_view_usage, [0; 7]);
         panel.select(Tab::Journal);
         panel.record_explicit_choice(&mut preferences);
         panel.select(Tab::Terminal);
         panel.record_explicit_choice(&mut preferences);
         assert_eq!(preferences.panel_view_usage[0], 1);
-        assert_eq!(preferences.panel_view_usage[3], 1);
+        assert_eq!(preferences.panel_view_usage[2], 1);
 
         preferences.panel_view_usage[0] = u64::MAX;
         panel.select(Tab::Journal);
@@ -439,11 +416,8 @@ mod tests {
         let restored: LayoutPreferences = serde_json::from_str(&serialized).unwrap();
         let ranked = Workspace::ranked_views(
             &restored.normalized().panel_view_usage,
-            [Tab::Terminal, Tab::Ports, Tab::Journal, Tab::Output],
+            [Tab::Terminal, Tab::Ports, Tab::Journal],
         );
-        assert_eq!(
-            ranked,
-            [Tab::Journal, Tab::Terminal, Tab::Output, Tab::Ports]
-        );
+        assert_eq!(ranked, [Tab::Journal, Tab::Terminal, Tab::Ports]);
     }
 }

@@ -13,16 +13,28 @@ use serde_json::{Value, json};
 
 use crate::editing_studio::{
     Composition, FramePoint, TimelineShareSnapshot, TimelineShareTarget, Version,
-    extract_frame_png, hash_file, timeline_share_target_label,
+    extract_frame_png, extract_frame_png_at_us, hash_file, timeline_share_target_label,
 };
 
 #[path = "agent_context_share/continue_cuts.rs"]
 mod continue_cuts;
+#[path = "agent_context_share/comparison.rs"]
+mod comparison;
 #[path = "agent_context_share/share_menu.rs"]
 mod share_menu;
 
+pub(super) use comparison::{ComparisonExampleTarget, comparison_instant_payload};
 pub(super) use continue_cuts::{continue_cuts_availability, continue_cuts_payload};
 pub(super) use share_menu::share_mode_icon_button;
+
+pub(super) struct ExtraFrameAttachment {
+    pub(super) filename: String,
+    pub(super) label: String,
+    pub(super) source_path: PathBuf,
+    pub(super) expected_sha256: String,
+    pub(super) timestamp_us: i64,
+    pub(super) metadata: Value,
+}
 
 pub(super) enum FrameAttachment {
     RenderFile {
@@ -49,6 +61,7 @@ pub(super) struct ContextSharePayload {
     pub(super) target_label: String,
     pub(super) clipboard_task_prompt: Option<String>,
     pub(super) frame: Option<FrameAttachment>,
+    pub(super) extra_frames: Vec<ExtraFrameAttachment>,
 }
 
 #[derive(Clone, Debug)]
@@ -57,6 +70,7 @@ pub(super) struct ShareBundle {
     pub(super) manifest_path: PathBuf,
     pub(super) summary_path: PathBuf,
     pub(super) frame_path: Option<PathBuf>,
+    pub(super) extra_frame_paths: Vec<(String, PathBuf)>,
     pub(super) clipboard_text: String,
     clipboard_task_prompt: Option<String>,
     target_label: String,
@@ -67,6 +81,7 @@ pub(super) enum ShareSurface {
     ReviewInstant,
     CompositionSelection,
     CompositionShareMenu,
+    ComparisonGlobal,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -402,13 +417,13 @@ impl ContextShareUiState {
                         if self.folder_open_receiver.is_some() {
                             ui.label(
                                 egui::RichText::new("Ouverture du dossier…")
-                                    .color(super::editing_studio_theme::ACCENT)
+                                    .color(super::editing_studio_theme::ACCENT())
                                     .size(11.0),
                             );
                         } else if ui
                             .link(
                                 egui::RichText::new("Ouvrir le dossier ↗")
-                                    .color(super::editing_studio_theme::ACCENT)
+                                    .color(super::editing_studio_theme::ACCENT())
                                     .size(11.0),
                             )
                             .clicked()
@@ -551,6 +566,7 @@ pub(super) fn selection_payload(
         target_label,
         clipboard_task_prompt: None,
         frame: None,
+        extra_frames: Vec::new(),
     })
 }
 
@@ -597,6 +613,7 @@ pub(super) fn review_instant_payload(
             time_base_num: version.time_base_num,
             time_base_den: version.time_base_den,
         }),
+        extra_frames: Vec::new(),
     };
     if project_id.trim().is_empty() {
         return Err("Aucun projet actif ne permet de partager cet instant.".into());
@@ -671,6 +688,7 @@ pub(super) fn composition_instant_payload(
             time_base_num: 1,
             time_base_den: 1_000_000,
         }),
+        extra_frames: Vec::new(),
     })
 }
 
@@ -1063,7 +1081,19 @@ fn export_bundle_to(
     bundle.folder = folder.clone();
     bundle.manifest_path = folder.join("manifest.json");
     bundle.summary_path = folder.join("summary.md");
-    bundle.frame_path = bundle.frame_path.map(|_| folder.join("frame.png"));
+    bundle.frame_path = bundle.frame_path.map(|path| {
+        folder.join(path.file_name().unwrap_or_else(|| std::ffi::OsStr::new("frame.png")))
+    });
+    bundle.extra_frame_paths = bundle
+        .extra_frame_paths
+        .iter()
+        .map(|(label, path)| {
+            (
+                label.clone(),
+                folder.join(path.file_name().unwrap_or_else(|| std::ffi::OsStr::new("frame.png"))),
+            )
+        })
+        .collect();
     bundle.clipboard_text = clipboard_reference(
         &folder,
         &bundle,
@@ -1080,7 +1110,13 @@ fn write_staged_bundle(
     timestamp_ms: u128,
 ) -> Result<ShareBundle, String> {
     let mut frame_path = None;
-    if let Some(frame) = payload.frame {
+    let has_extra_frames = !payload.extra_frames.is_empty();
+    let main_frame_name = if has_extra_frames {
+        "montage_frame.png"
+    } else {
+        "frame.png"
+    };
+    if let Some(frame) = payload.frame.take() {
         let (bytes, image_metadata) = match frame {
             FrameAttachment::RenderFile {
                 source_path,
@@ -1146,7 +1182,7 @@ fn write_staged_bundle(
                 )
             }
         };
-        let path = staging.join("frame.png");
+        let path = staging.join(main_frame_name);
         let (image_width, image_height) = png_dimensions(&bytes)
             .ok_or_else(|| "L’en-tête de l’image PNG est invalide.".to_owned())?;
         if image_width == 0
@@ -1160,14 +1196,67 @@ fn write_staged_bundle(
         image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
             .map_err(|error| format!("L’image PNG est incomplète ou illisible : {error}"))?;
         write_new(&path, &bytes)?;
-        frame_path = Some(final_folder.join("frame.png"));
+        frame_path = Some(final_folder.join(main_frame_name));
         payload.manifest["image"] = json!({
-            "path":final_folder.join("frame.png").to_string_lossy(),
+            "path":final_folder.join(main_frame_name).to_string_lossy(),
             "mime_type":"image/png",
             "width":image_width,
             "height":image_height,
             "capture":image_metadata
         });
+    }
+    let mut extra_frame_paths = Vec::new();
+    let mut comparison_frames = Vec::new();
+    let mut used_names = std::collections::HashSet::new();
+    if has_extra_frames {
+        used_names.insert(main_frame_name.to_owned());
+    }
+    for extra in payload.extra_frames {
+        if !safe_png_filename(&extra.filename) || !used_names.insert(extra.filename.clone()) {
+            return Err(format!("Nom d’image comparative invalide ou répété : {}", extra.filename));
+        }
+        let source = extra.source_path.canonicalize().map_err(|error| {
+            format!("Le média source de {} n’est plus accessible : {error}", extra.label)
+        })?;
+        let initial_hash = hash_file(&source)?;
+        if !initial_hash.eq_ignore_ascii_case(&extra.expected_sha256) {
+            return Err(format!("Le média source de {} a changé depuis la capture.", extra.label));
+        }
+        let bytes = extract_frame_png_at_us(&source, extra.timestamp_us)?;
+        let final_hash = hash_file(&source)?;
+        if !final_hash.eq_ignore_ascii_case(&initial_hash) {
+            return Err(format!("Le média source de {} a changé pendant l’extraction.", extra.label));
+        }
+        let (image_width, image_height) = png_dimensions(&bytes)
+            .ok_or_else(|| format!("L’image PNG de {} est invalide.", extra.label))?;
+        if image_width == 0
+            || image_height == 0
+            || image_width > 16_384
+            || image_height > 16_384
+            || u64::from(image_width) * u64::from(image_height) > 33_177_600
+        {
+            return Err(format!("Les dimensions de l’image de {} dépassent la limite.", extra.label));
+        }
+        image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+            .map_err(|error| format!("L’image PNG de {} est illisible : {error}", extra.label))?;
+        write_new(&staging.join(&extra.filename), &bytes)?;
+        let path = final_folder.join(&extra.filename);
+        comparison_frames.push(json!({
+            "label":extra.label,
+            "path":path.to_string_lossy(),
+            "filename":extra.filename,
+            "mime_type":"image/png",
+            "width":image_width,
+            "height":image_height,
+            "timestamp_us":extra.timestamp_us,
+            "source_path":source.to_string_lossy(),
+            "source_sha256":initial_hash,
+            "capture":extra.metadata
+        }));
+        extra_frame_paths.push((extra.label, path));
+    }
+    if !comparison_frames.is_empty() {
+        payload.manifest["comparison_frames"] = json!(comparison_frames);
     }
     let summary_path = final_folder.join("summary.md");
     let manifest_path = final_folder.join("manifest.json");
@@ -1177,7 +1266,8 @@ fn write_staged_bundle(
     payload.manifest["files"] = json!({
         "summary_markdown":summary_path.to_string_lossy(),
         "manifest_json":manifest_path.to_string_lossy(),
-        "frame_png":frame_path.as_ref().map(|path|path.to_string_lossy().into_owned())
+        "frame_png":frame_path.as_ref().map(|path|path.to_string_lossy().into_owned()),
+        "extra_frames":extra_frame_paths.iter().map(|(_, path)|path.to_string_lossy().into_owned()).collect::<Vec<_>>()
     });
     let mut summary = payload.summary_markdown;
     summary.push_str("\n\n## Fichiers produits\n\n");
@@ -1185,6 +1275,9 @@ fn write_staged_bundle(
     summary.push_str(&format!("- Résumé : `{}`\n", summary_path.display()));
     if let Some(path) = &frame_path {
         summary.push_str(&format!("- Image exacte : `{}`\n", path.display()));
+    }
+    for (label, path) in &extra_frame_paths {
+        summary.push_str(&format!("- {label} : `{}`\n", path.display()));
     }
     write_new(
         &staging.join("manifest.json"),
@@ -1199,6 +1292,7 @@ fn write_staged_bundle(
         manifest_path,
         summary_path,
         frame_path,
+        extra_frame_paths,
         clipboard_text: String::new(),
         clipboard_task_prompt: payload.clipboard_task_prompt,
         target_label,
@@ -1227,6 +1321,16 @@ fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     ))
 }
 
+fn safe_png_filename(filename: &str) -> bool {
+    !filename.is_empty()
+        && filename.len() <= 128
+        && filename.ends_with(".png")
+        && filename != ".png"
+        && filename
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+}
+
 fn clipboard_reference(
     folder: &Path,
     bundle: &ShareBundle,
@@ -1242,8 +1346,11 @@ fn clipboard_reference(
         "Manifeste : {}",
         folder.join("manifest.json").display()
     ));
-    if bundle.frame_path.is_some() {
-        lines.push(format!("Image : {}", folder.join("frame.png").display()));
+    if let Some(path) = bundle.frame_path.as_ref() {
+        lines.push(format!("Image montage : {}", path.display()));
+    }
+    for (label, path) in &bundle.extra_frame_paths {
+        lines.push(format!("Image {label} : {}", path.display()));
     }
     lines.join("\n")
 }
@@ -1383,6 +1490,7 @@ mod tests {
             manifest_path: folder.join("manifest.json"),
             summary_path: folder.join("summary.md"),
             frame_path: None,
+            extra_frame_paths: Vec::new(),
             clipboard_text: String::new(),
             clipboard_task_prompt: None,
             target_label: "test".to_owned(),
@@ -1421,6 +1529,7 @@ mod tests {
             manifest_path: folder.join("manifest.json"),
             summary_path: folder.join("summary.md"),
             frame_path: None,
+            extra_frame_paths: Vec::new(),
             clipboard_text: String::new(),
             clipboard_task_prompt: None,
             target_label: "test".to_owned(),
@@ -1452,6 +1561,7 @@ mod tests {
             manifest_path: folder.join("manifest.json"),
             summary_path: folder.join("summary.md"),
             frame_path: None,
+            extra_frame_paths: Vec::new(),
             clipboard_text: String::new(),
             clipboard_task_prompt: None,
             target_label: "test".to_owned(),
@@ -1503,6 +1613,7 @@ mod tests {
             target_label: "clip-test".into(),
             clipboard_task_prompt: None,
             frame: None,
+            extra_frames: Vec::new(),
         }
     }
 

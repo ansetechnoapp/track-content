@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\fde3f5923d9c76dc9b65bd3fe99ef64bd520cc07e57395e7de03307a11575cf0\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1920,
+    "height": 1028
+  },
+  "projectState": "active",
+  "projectTitle": "Diagnostic natif — fixture synthétique",
+  "scriptSourceScenario": null,
+  "scriptSourceWidthOverridePoints": null,
+  "selectedClipKind": null,
+  "selectedClipKindOverride": null,
+  "scriptSourceSelectedClipId": null,
+  "studioQuizFixture": false,
+  "themeOverride": "dark",
+  "executableSha256": "ea98e26126d7e93ed658716380d72285ab8bf122ad4087288bb381d91497dffb",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-gmhw3Q",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "active blank audio composition with no video, text, audio clips, or passages; synthetic data only",
+  "studioFixture": "audio-empty",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "snapshots": [
+    {
+      "surface": "editing-studio-audio",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\global-theme-2026-11-23\\implementation-captures-audit-final-v2\\audio-clean-dark\\editing-studio-audio.png",
+      "sha256": "d88d07d2facc49091ef6b20a8e35ead9f0e2c0961757f23e40f34cb1244d2d54",
+      "width": 1920,
+      "height": 1028
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

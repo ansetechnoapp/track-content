@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\frame-comments-verified\\debug\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 980,
+    "height": 680
+  },
+  "projectState": "active",
+  "projectTitle": "L'énigme de Chevaline : 8 minutes, 25 douilles, 0 mobile",
+  "scriptSourceScenario": null,
+  "scriptSourceWidthOverridePoints": null,
+  "selectedClipKind": null,
+  "selectedClipKindOverride": null,
+  "scriptSourceSelectedClipId": null,
+  "studioQuizFixture": false,
+  "comparisonVisibleSlots": null,
+  "themeOverride": "dark",
+  "executableSha256": "51cedfc52acd1ff0aa89b039d2b08afab249406db4c5be4a32d276b109597a47",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-4pQDhW",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "studioFixture": "empty",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "snapshots": [
+    {
+      "surface": "editing-studio-frame",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\frame-comments-relocation-2026-11-24\\implementation-captures-audit-2026-11-24\\compact-980x680\\editing-studio-frame.png",
+      "sha256": "26fbfbf87105242b68cae190e7ad9ac3175293513caca9ded963162fcbac32a4",
+      "width": 980,
+      "height": 680
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

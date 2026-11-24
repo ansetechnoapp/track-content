@@ -123,7 +123,7 @@ pub(super) fn media_sourcing_panel_ui(
         egui::RichText::new("SOURCING MÉDIA · BANQUES LIBRES")
             .small()
             .strong()
-            .color(super::editing_studio_theme::TEXT_MUTED),
+            .color(super::editing_studio_theme::TEXT_MUTED()),
     );
 
     let mut search_requested = false;
@@ -220,7 +220,7 @@ pub(super) fn media_sourcing_panel_ui(
             egui::Label::new(
                 egui::RichText::new(label)
                     .small()
-                    .color(super::editing_studio_theme::TEXT),
+                    .color(super::editing_studio_theme::TEXT()),
             )
             .truncate(),
         );
@@ -235,7 +235,7 @@ pub(super) fn media_sourcing_panel_ui(
             ui.label(
                 egui::RichText::new(meta.join(" · "))
                     .small()
-                    .color(super::editing_studio_theme::TEXT_MUTED),
+                    .color(super::editing_studio_theme::TEXT_MUTED()),
             );
             let busy = editor.media_import_pending();
             let downloading = matches!(

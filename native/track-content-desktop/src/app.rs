@@ -1,5 +1,7 @@
 #[path = "app/agent_context_share.rs"]
 mod agent_context_share;
+#[path = "app/agent_scripts/mod.rs"]
+mod agent_scripts;
 #[path = "app/agent_runtime_input.rs"]
 mod agent_runtime_input;
 #[path = "app/agent_runtime_state.rs"]
@@ -12,58 +14,67 @@ mod application_shutdown;
 mod artifact_preview_ui;
 #[path = "app/audacity_sources_support.rs"]
 mod audacity_sources_support;
+#[path = "app/capcut_motion_templates_ui.rs"]
+mod capcut_motion_templates_ui;
 #[path = "app/capcut_support.rs"]
 mod capcut_support;
-#[path = "app/editing_studio_capcut_conversion.rs"]
-mod editing_studio_capcut_conversion;
 #[path = "app/editing_studio_ab_ui.rs"]
 mod editing_studio_ab_ui;
 #[path = "app/editing_studio_audio_ui.rs"]
 mod editing_studio_audio_ui;
+#[path = "app/editing_studio_empty_timeline_ui.rs"]
+mod editing_studio_empty_timeline_ui;
 #[path = "app/editing_studio_broll_ui.rs"]
 mod editing_studio_broll_ui;
+#[path = "app/editing_studio_capcut_conversion.rs"]
+mod editing_studio_capcut_conversion;
 #[path = "app/editing_studio_capcut_ui.rs"]
 mod editing_studio_capcut_ui;
 #[path = "app/editing_studio_composition_ui.rs"]
 mod editing_studio_composition_ui;
+mod editing_studio_comparison_ui;
 #[path = "app/editing_studio_creative_system_ui.rs"]
 mod editing_studio_creative_system_ui;
-#[path = "app/editing_studio_design_ui.rs"]
-mod editing_studio_design_ui;
-#[path = "app/editing_studio_media_sourcing.rs"]
-mod editing_studio_media_sourcing;
 #[path = "app/editing_studio_design_timeline_ui.rs"]
 mod editing_studio_design_timeline_ui;
+#[path = "app/editing_studio_design_ui.rs"]
+mod editing_studio_design_ui;
+#[path = "app/editing_studio_code_artefacts_ui.rs"]
+mod editing_studio_code_artefacts_ui;
 #[path = "app/editing_studio_editor_ui.rs"]
 mod editing_studio_editor_ui;
+#[path = "app/editing_studio_media_sourcing.rs"]
+mod editing_studio_media_sourcing;
 #[path = "app/editing_studio_pause_ui.rs"]
 mod editing_studio_pause_ui;
+#[path = "app/editing_studio_quiz_ui.rs"]
+mod editing_studio_quiz_ui;
 #[path = "app/editing_studio_recap_ui.rs"]
 mod editing_studio_recap_ui;
 #[path = "app/editing_studio_render_ui.rs"]
 mod editing_studio_render_ui;
+#[path = "app/editing_studio_rhythm_ui.rs"]
+mod editing_studio_rhythm_ui;
 #[path = "app/editing_studio_rush_ui.rs"]
 mod editing_studio_rush_ui;
 #[path = "app/editing_studio_script_visuals_ui.rs"]
 mod editing_studio_script_visuals_ui;
-#[path = "app/editing_studio_rhythm_ui.rs"]
-mod editing_studio_rhythm_ui;
 #[path = "app/editing_studio_sequencer_ui.rs"]
 mod editing_studio_sequencer_ui;
 #[path = "app/editing_studio_skill_manager_ui.rs"]
 mod editing_studio_skill_manager_ui;
 #[path = "app/editing_studio_skills_ui.rs"]
 mod editing_studio_skills_ui;
-#[path = "app/editing_studio_quiz_ui.rs"]
-mod editing_studio_quiz_ui;
-#[path = "app/editing_studio_template_ui.rs"]
-mod editing_studio_template_ui;
 #[path = "app/editing_studio_speech_ui.rs"]
 mod editing_studio_speech_ui;
+#[path = "app/editing_studio_template_ui.rs"]
+mod editing_studio_template_ui;
 #[path = "app/editing_studio_text_audio_ui.rs"]
 mod editing_studio_text_audio_ui;
 #[path = "app/editing_studio_theme.rs"]
 mod editing_studio_theme;
+#[path = "app/editing_studio_timeline_cursor.rs"]
+mod editing_studio_timeline_cursor;
 #[path = "app/editing_studio_ui.rs"]
 mod editing_studio_ui;
 #[path = "app/editing_studio_video_capture_ui.rs"]
@@ -228,8 +239,8 @@ impl Drop for VideoPreviewPlayer {
 #[cfg(test)]
 mod video_frame_reader_tests {
     use super::{
-        VIDEO_PREVIEW_DURATION_MS, VIDEO_PREVIEW_LAST_FRAME_MS,
-        VideoPreviewPlayer, read_video_rgba_frame,
+        VIDEO_PREVIEW_DURATION_MS, VIDEO_PREVIEW_LAST_FRAME_MS, VideoPreviewPlayer,
+        read_video_rgba_frame,
     };
     use std::io::{Cursor, ErrorKind};
 
@@ -272,20 +283,18 @@ mod video_frame_reader_tests {
         player.external_duration_ms = Some(200);
         assert_eq!(player.active_duration_ms(), 1_000);
     }
-
 }
-
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Screen {
     Home,
+    AgentScripts,
     Settings,
     Browser,
     EditingStudio,
+    Motion,
     HyperframesStudio,
-    Sites,
     Production,
-    History,
     Projects,
     Import,
 }
@@ -298,8 +307,8 @@ fn sites_browser_surface_is_visible(
     browser_rect_available: bool,
 ) -> bool {
     browser_rect_available
-        && (screen == Screen::Sites
-            || (screen == Screen::Browser && browser_surface == BrowserSurface::Navigator))
+        && screen == Screen::Browser
+        && browser_surface == BrowserSurface::Navigator
 }
 
 #[derive(Clone)]
@@ -334,17 +343,6 @@ enum ProjectRegistrySyncUiState {
     Running,
     Succeeded,
     Failed,
-}
-
-/// Filtres du Hub Projets, calculés uniquement sur les colonnes réellement
-/// projetées depuis le registre canonique (archive + état de liaison CapCut).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum ProjectHubFilter {
-    #[default]
-    All,
-    Verified,
-    NeedsAttention,
-    Archived,
 }
 
 /// Étape de la modale de création : le format et le profil sont choisis avant
@@ -423,6 +421,7 @@ pub struct TrackContentApp {
     artifacts: app_state::ArtifactUiState,
     media_viewer: app_state::MediaViewerUiState,
     scripts: app_state::ScriptUiState,
+    agent_scripts: agent_scripts::AgentScriptsWorkspaceState,
     capture: app_state::CaptureUiState,
     capcut: app_state::CapCutUiState,
     hyperframes: app_state::HyperFramesUiState,
@@ -435,6 +434,8 @@ pub struct TrackContentApp {
     diagnostic_open_project_picker: bool,
     #[cfg(feature = "gui-diagnostics")]
     diagnostic_skip_composition_player: bool,
+    #[cfg(feature = "gui-diagnostics")]
+    diagnostic_studio_view_override: Option<app_state::EditingStudioView>,
 }
 
 fn parse_run_timestamp_ms(value: &Value) -> Option<i64> {
@@ -487,7 +488,6 @@ fn parse_run_timestamp_ms(value: &Value) -> Option<i64> {
     let days_since_epoch = era * 146_097 + day_of_era - 719_468;
     Some((((days_since_epoch * 24 + hour) * 60 + minute) * 60 + second) * 1000 + fraction_ms)
 }
-
 
 fn parse_hex_color(value: &str) -> Option<egui::Color32> {
     let hex = value.strip_prefix('#')?;
@@ -1383,10 +1383,10 @@ mod desktop_mode_tests {
 
     #[test]
     fn native_mode_returns_to_the_last_native_screen_and_rejects_other_surfaces() {
-        assert!(TrackContentApp::is_native_mode_screen(Screen::Projects));
-        assert!(!TrackContentApp::is_native_mode_screen(Screen::Sites));
-        assert!(TrackContentApp::native_mode_destination(Screen::Projects) == Screen::Projects);
-        assert!(TrackContentApp::native_mode_destination(Screen::Sites) == Screen::Home);
+        assert!(!TrackContentApp::is_native_mode_screen(Screen::Projects));
+        assert!(
+            TrackContentApp::native_mode_destination(Screen::Projects) == Screen::EditingStudio
+        );
     }
 }
 
@@ -1395,14 +1395,9 @@ mod sites_browser_visibility_tests {
     use super::{BrowserSurface, Screen, sites_browser_surface_is_visible};
 
     #[test]
-    fn sites_cef_is_visible_only_on_its_explicit_screen_with_a_dock_rect() {
+    fn navigator_cef_is_visible_only_on_its_browser_screen_with_a_dock_rect() {
         assert!(sites_browser_surface_is_visible(
             Screen::Browser,
-            BrowserSurface::Navigator,
-            true,
-        ));
-        assert!(sites_browser_surface_is_visible(
-            Screen::Sites,
             BrowserSurface::Navigator,
             true,
         ));
@@ -2206,6 +2201,14 @@ impl eframe::App for TrackContentApp {
         self.advance_studio_render(ctx);
         self.receive_agent_snapshot(ctx);
         self.poll_agent_runtime(ctx);
+        editing_studio_comparison_ui::poll_pending_frame_capture(
+            &mut self.workspaces.editing_studio_ui,
+            ctx,
+        );
+        #[cfg(feature = "gui-diagnostics")]
+        if let Some(view) = self.diagnostic_studio_view_override {
+            self.workspaces.editing_studio_ui.view = view;
+        }
         self.shell.ui_appearance.apply(ctx);
         crate::ui_theme::configure(ctx, self.shell.ui_density);
         self.poll_desktop_path_open(ctx);
@@ -2222,7 +2225,8 @@ impl eframe::App for TrackContentApp {
         let close_requested = ctx.input(|input| input.viewport().close_requested());
         if close_requested {
             self.request_application_close(ctx);
-        }        if self.artifacts.video_preview_name.is_some()
+        }
+        if self.artifacts.video_preview_name.is_some()
             && self.artifacts.video_preview_project_id != self.shell.project_id
         {
             self.close_artifact_video_preview(ctx);
@@ -2246,7 +2250,7 @@ impl eframe::App for TrackContentApp {
         self.workspaces.panel.utility_views.poll(ctx);
         self.poll_worker(ctx);
         self.poll_operations_refresh(ctx);
-        self.poll_script_bridge();
+        self.poll_script_bridge(ctx);
         self.refresh_hyperframes_progress(ctx);
         self.poll_hyperframes_ui_io(ctx);
         self.poll_capcut_io(ctx);
@@ -2261,7 +2265,11 @@ impl eframe::App for TrackContentApp {
             .sites_workspace
             .poll(ctx, &self.shell.project_id)
         {
-            self.shell.screen = Screen::Sites;
+            self.shell.screen = Screen::Home;
+            home_dashboard_ui::request_unified_zone_focus(
+                ctx,
+                home_dashboard_ui::UnifiedZone::Sites,
+            );
             self.workspaces.sites_workspace.selected_provider = provider;
         }
         if let Some((project_id, operation_id)) =
@@ -2281,7 +2289,7 @@ impl eframe::App for TrackContentApp {
             }
             #[cfg(not(windows))]
             {
-                self.shell.screen = Screen::Projects;
+                self.open_project_sidebar();
             }
         }
         self.tick_motion_preview(ctx);
@@ -2296,9 +2304,7 @@ impl eframe::App for TrackContentApp {
             .and_then(|run| run.get("status"))
             .and_then(Value::as_str)
             .is_some_and(|status| matches!(status, "queued" | "running"));
-        if self.shell.worker_active
-            || script_active
-        {
+        if self.shell.worker_active || script_active {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
         if self.shell.screen == Screen::Home {
@@ -2439,10 +2445,16 @@ impl eframe::App for TrackContentApp {
         {
             self.workspaces.panel.expanded = false;
         }
+        if self.shell.screen == Screen::Projects {
+            self.open_project_sidebar();
+            #[cfg(windows)]
+            self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
+        }
         #[cfg(windows)]
         {
             self.active_project_sidebar(ctx);
         }
+        #[cfg(not(windows))]
         if !matches!(
             self.shell.screen,
             Screen::Browser | Screen::EditingStudio | Screen::HyperframesStudio
@@ -2486,11 +2498,7 @@ impl eframe::App for TrackContentApp {
         if self.shell.screen != Screen::Browser {
             if let Some(panel) = self.render_work_panel(ctx, &mut sites_browser_rect) {
                 if let Some(width) = panel.resized_width {
-                    if self.shell.screen == Screen::Sites {
-                        self.shell.layout_preferences.set_sites_panel_width(width);
-                    } else {
-                        self.shell.layout_preferences.set_panel_width(width);
-                    }
+                    self.shell.layout_preferences.set_panel_width(width);
                     self.mark_layout_preferences_dirty();
                 }
                 if let Some(height) = panel.resized_height {
@@ -2498,18 +2506,22 @@ impl eframe::App for TrackContentApp {
                     self.mark_layout_preferences_dirty();
                 }
                 if panel.open_history {
-                    self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::History));
+                    self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Home));
+                    home_dashboard_ui::request_unified_zone_focus(
+                        ctx,
+                        home_dashboard_ui::UnifiedZone::Operations,
+                    );
+                    self.refresh_operations();
                 }
             }
         }
-        let workspace_screen_before_render = self.shell.screen;
         if self.shell.screen == Screen::Browser || !self.workspaces.panel.expanded {
             let workspace_frame = match self.shell.screen {
                 Screen::Browser => egui::Frame::new()
                     .fill(ctx.style().visuals.panel_fill)
                     .inner_margin(egui::Margin::ZERO),
                 Screen::EditingStudio => egui::Frame::new()
-                    .fill(editing_studio_theme::STUDIO_CANVAS)
+                    .fill(editing_studio_theme::STUDIO_CANVAS())
                     .inner_margin(egui::Margin::ZERO),
                 _ => egui::Frame::central_panel(&ctx.style()),
             };
@@ -2521,17 +2533,17 @@ impl eframe::App for TrackContentApp {
                             .auto_shrink([false, false])
                             .show(ui, |ui| self.home_screen(ui));
                     }
+                    Screen::AgentScripts => self.agent_scripts_screen(ui),
                     Screen::Settings => self.settings_screen(ui),
                     Screen::Browser => {
-                        (
-                            sites_browser_rect,
-                            hyperframes_browser_rect,
-                        ) = self.browser_workspace_screen(ui, ctx);
+                        (sites_browser_rect, hyperframes_browser_rect) =
+                            self.browser_workspace_screen(ui, ctx);
                     }
                     Screen::EditingStudio => {
                         (studio_player_rect, studio_project_picker_open) =
                             self.editing_studio_screen(ui, ctx);
                     }
+                    Screen::Motion => self.motion_module_screen(ui),
                     Screen::HyperframesStudio => {
                         hyperframes_browser_rect = self.workspaces.hyperframes_studio.ui(
                             ui,
@@ -2539,31 +2551,15 @@ impl eframe::App for TrackContentApp {
                             false,
                         );
                     }
-                    Screen::Sites => {
-                        self.workspaces
-                            .sites_workspace
-                            .ui(ui, &self.shell.project_id);
-                        if self
-                            .workspaces
-                            .sites_workspace
-                            .take_browser_screen_request()
-                        {
-                            // An explicit return to Browser wins over a stale Sites reroute.
-                            let _ = self.workspaces.sites_workspace.take_sites_screen_request();
-                            self.navigate_to_primary(Screen::Browser);
-                        }
-                    }
                     Screen::Projects => {
-                        egui::ScrollArea::vertical()
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| self.projects_screen(ui));
+                        (studio_player_rect, studio_project_picker_open) =
+                            self.editing_studio_screen(ui, ctx);
                     }
                     Screen::Production => {
                         egui::ScrollArea::vertical()
                             .auto_shrink([false, false])
                             .show(ui, |ui| self.production_screen(ui));
                     }
-                    Screen::History => self.history_screen(ui),
                     Screen::Import => {
                         egui::ScrollArea::vertical()
                             .auto_shrink([false, false])
@@ -2571,15 +2567,30 @@ impl eframe::App for TrackContentApp {
                     }
                 });
         }
-        if self.workspaces.sites_workspace.take_sites_screen_request()
-            && self.shell.screen == workspace_screen_before_render
-            && self.shell.screen != Screen::Sites
-        {
-            self.navigate_to_primary(Screen::Sites);
+        if self.project_catalog.creation_open {
+            self.projects_creation_modal_ui(ctx);
+        }
+        if !self.project_catalog.gallery_project_id.is_empty() {
+            self.project_media_gallery_ui(ctx);
+        }
+        let browser_screen_requested = self
+            .workspaces
+            .sites_workspace
+            .take_browser_screen_request();
+        if browser_screen_requested {
+            let _ = self.workspaces.sites_workspace.take_sites_screen_request();
+            self.navigate_to_primary(Screen::Browser);
+        } else if self.workspaces.sites_workspace.take_sites_screen_request() {
+            home_dashboard_ui::request_unified_zone_focus(
+                ctx,
+                home_dashboard_ui::UnifiedZone::Sites,
+            );
+            self.navigate_to_primary(Screen::Home);
         }
         let ffmpeg = Self::ffmpeg_executable().ok();
         let studio_active = self.shell.screen == Screen::EditingStudio;
         let workspace = &mut self.workspaces.editing_studio;
+        let editor_ui = &self.workspaces.editing_studio_ui;
         let version = workspace.current_version().cloned();
         #[cfg(feature = "gui-diagnostics")]
         let diagnostic_skip_composition_player = self.diagnostic_skip_composition_player;
@@ -2615,11 +2626,15 @@ impl eframe::App for TrackContentApp {
             .map(|preview| &preview.playback_composition);
         let stale_subrender = workspace.subrender_preview.as_ref().is_some_and(|asset| {
             workspace.project_id != asset.project_id
-                || workspace.composition.active.as_ref().is_none_or(|composition| {
-                    composition.composition_id != asset.composition_id
-                        || composition.revision != asset.revision
-                        || workspace.composition.edit_revision() != asset.edit_revision
-                })
+                || workspace
+                    .composition
+                    .active
+                    .as_ref()
+                    .is_none_or(|composition| {
+                        composition.composition_id != asset.composition_id
+                            || composition.revision != asset.revision
+                            || workspace.composition.edit_revision() != asset.edit_revision
+                    })
         });
         if stale_subrender {
             workspace.stop_subrender_preview();
@@ -2630,16 +2645,19 @@ impl eframe::App for TrackContentApp {
             if proposal_preview_composition.is_none()
                 && let Some(asset) = workspace.subrender_preview.as_ref().filter(|asset| {
                     workspace.project_id == asset.project_id
-                        && workspace.composition.active.as_ref().is_some_and(|composition| {
-                            composition.composition_id == asset.composition_id
-                                && composition.revision == asset.revision
-                                && workspace.composition.edit_revision() == asset.edit_revision
-                        })
+                        && workspace
+                            .composition
+                            .active
+                            .as_ref()
+                            .is_some_and(|composition| {
+                                composition.composition_id == asset.composition_id
+                                    && composition.revision == asset.revision
+                                    && workspace.composition.edit_revision() == asset.edit_revision
+                            })
                 })
             {
-                let preview_playhead_us = (workspace.current_time_seconds * 1_000_000.0).round()
-                    as i64
-                    - asset.start_us;
+                let preview_playhead_us =
+                    (workspace.current_time_seconds * 1_000_000.0).round() as i64 - asset.start_us;
                 Some(crate::editing_studio::PlayerMedia::CompositionPreview {
                     asset,
                     playhead_us: preview_playhead_us.clamp(0, asset.duration_us()),
@@ -2649,21 +2667,24 @@ impl eframe::App for TrackContentApp {
                 proposal_preview_composition
                     .or(workspace.composition.active.as_ref())
                     .map(
-                    |composition| crate::editing_studio::PlayerMedia::Composition {
-                        composition,
-                        edit_revision: workspace.composition.edit_revision(),
-                        playhead_us: workspace.composition.playhead_us,
-                        playing: workspace.is_playing,
-                        solo_track_id: workspace.composition.temporary_solo_track_id(),
-                    },
+                        |composition| crate::editing_studio::PlayerMedia::Composition {
+                            composition,
+                            edit_revision: workspace.composition.edit_revision(),
+                            playhead_us: workspace.composition.playhead_us,
+                            playing: workspace.is_playing,
+                            solo_track_id: workspace.composition.temporary_solo_track_id(),
+                        },
                     )
             }
         } else {
-            version.as_ref().map(|version| crate::editing_studio::PlayerMedia::Review {
-                version,
-                playhead_us: (workspace.current_time_seconds.max(0.0) * 1_000_000.0).round() as i64,
-                playing: workspace.is_playing,
-            })
+            version
+                .as_ref()
+                .map(|version| crate::editing_studio::PlayerMedia::Review {
+                    version,
+                    playhead_us: (workspace.current_time_seconds.max(0.0) * 1_000_000.0).round()
+                        as i64,
+                    playing: workspace.is_playing,
+                })
         };
         workspace.player.sync(
             ctx,
@@ -2673,6 +2694,50 @@ impl eframe::App for TrackContentApp {
             ffmpeg.as_deref(),
             media,
         );
+        let comparison_active = studio_active
+            && !editor_ui.design_board_open
+            && editor_ui.view == crate::app::app_state::EditingStudioView::ReferenceComparison;
+        workspace.reference_players.poll_slots_playback(
+            ctx,
+            ffmpeg.as_deref(),
+            comparison_active,
+            studio_project_picker_open,
+        );
+        if comparison_active {
+            let slot_rects = editor_ui.reference_comparison.slot_rects;
+            for (slot_index, rect) in slot_rects.into_iter().enumerate() {
+                workspace.reference_players.sync_slot_player(
+                    slot_index,
+                    ctx,
+                    rect,
+                    ffmpeg.as_deref(),
+                    true,
+                    studio_project_picker_open,
+                );
+            }
+            if workspace
+                .reference_players
+                .visible_slots()
+                .any(|slot| slot.playing)
+            {
+                ctx.request_repaint_after(Duration::from_millis(33));
+            }
+        } else {
+            workspace.reference_players.pause_all_slots();
+            workspace
+                .reference_players
+                .restore_montage_mute_override(&mut workspace.player);
+            for slot_index in 0..crate::editing_studio::MAX_REFERENCE_SLOTS {
+                workspace.reference_players.sync_slot_player(
+                    slot_index,
+                    ctx,
+                    None,
+                    ffmpeg.as_deref(),
+                    false,
+                    studio_project_picker_open,
+                );
+            }
+        }
         if !studio_active || media.is_none() {
             // Clearing the media source invalidates pending player events, including pause.
             workspace.is_playing = false;
@@ -2710,14 +2775,15 @@ impl eframe::App for TrackContentApp {
             self.shell.browser_surface,
             sites_browser_rect.is_some(),
         );
-        let browser_rect = sites_browser_visible.then_some(sites_browser_rect).flatten();
+        let browser_rect = sites_browser_visible
+            .then_some(sites_browser_rect)
+            .flatten();
         self.workspaces.sites_workspace.sync_browser(
             ctx,
             frame,
             sites_browser_visible,
             browser_rect,
-            self.shell.primary_section_popup_open
-                || self.shell.active_project_selector_popup_open,
+            self.shell.primary_section_popup_open || self.shell.active_project_selector_popup_open,
             &mut self.workspaces.webview_host,
         );
         let hyperframes_error_events = self
@@ -2746,7 +2812,7 @@ impl eframe::App for TrackContentApp {
         let audio_workspace_open = self.shell.screen == Screen::EditingStudio
             && self.workspaces.editing_studio_ui.view
                 == app_state::EditingStudioView::AudioWorkshop;
-        if self.shell.screen != Screen::History
+        if self.shell.screen != Screen::Home
             && !audio_workspace_open
             && self.artifacts.audio_preview_name.is_some()
             && (self.artifacts.audio_preview_loading || self.artifacts.audio_player.is_open())

@@ -17,8 +17,8 @@ pub(super) fn running_status_ui(ui: &mut egui::Ui, workspace: &mut Workspace) {
             "Annuler l’analyse"
         };
     egui::Frame::new()
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .corner_radius(egui::CornerRadius::same(7))
         .inner_margin(egui::Margin::symmetric(10, 7))
         .show(ui, |ui| {
@@ -29,7 +29,7 @@ pub(super) fn running_status_ui(ui: &mut egui::Ui, workspace: &mut Workspace) {
                         "Analyse locale du clip sélectionné · {}",
                         workspace.composition_speech.progress
                     ))
-                    .color(TEXT),
+                    .color(TEXT()),
                 );
                 if ui.small_button(cancel_label).clicked() {
                     workspace.composition_speech.cancel();
@@ -52,8 +52,8 @@ pub(super) fn classification_panel(
 
     ui.add_space(10.0);
     egui::Frame::new()
-        .fill(PANEL_RAISED)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL_RAISED())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .corner_radius(egui::CornerRadius::same(RADIUS_CONTROL))
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
@@ -61,14 +61,14 @@ pub(super) fn classification_panel(
                 egui::RichText::new("PAROLES ET TRANSCRIPTION")
                     .small()
                     .strong()
-                    .color(ACCENT),
+                    .color(ACCENT()),
             );
             ui.add_space(4.0);
             ui.label(
                 egui::RichText::new("Classer les paroles du clip")
                     .size(TEXT_BODY)
                     .strong()
-                    .color(TEXT),
+                    .color(TEXT()),
             );
             ui.add_space(3.0);
             ui.label(
@@ -76,7 +76,7 @@ pub(super) fn classification_panel(
                     "L’analyse locale repère les passages parlés et cherche une personne visible. Après vérification, le Studio crée trois pistes natives : parole avec personne visible, parole sans personne détectée, et reste.",
                 )
                 .size(TEXT_SMALL)
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
             ui.add_space(4.0);
             ui.label(
@@ -84,13 +84,13 @@ pub(super) fn classification_panel(
                     "Le clip original et son audio restent en place. Pour isoler les catégories à l’image, masque la piste source puis affiche les pistes voulues. Cette visibilité s’applique aussi aux autres clips sur cette piste; l’audio du clip source reste disponible. Les nouvelles pistes sont masquées au départ.",
                 )
                 .size(TEXT_SMALL)
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
             ui.add_space(8.0);
 
             let running = workspace.composition_speech.is_running();
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Sensibilité").size(TEXT_SMALL).color(TEXT_MUTED));
+                ui.label(egui::RichText::new("Sensibilité").size(TEXT_SMALL).color(TEXT_MUTED()));
                 egui::ComboBox::from_id_salt("composition-speech-sensitivity")
                     .selected_text(sensitivity_label(&workspace.composition_speech.sensitivity))
                     .width((ui.available_width() - 8.0).max(110.0))
@@ -138,8 +138,8 @@ pub(super) fn classification_panel(
                 !running,
                 egui::Button::new("Analyser la vidéo sélectionnée")
                     .min_size(egui::vec2(ui.available_width(), 28.0))
-                    .fill(PANEL_HEADER)
-                    .stroke(egui::Stroke::new(1.0, SEPARATOR)),
+                    .fill(PANEL_HEADER())
+                    .stroke(egui::Stroke::new(1.0, SEPARATOR())),
             );
             if button
                 .on_hover_text("Analyse uniquement la portion source correspondant à ce clip, en local.")
@@ -217,7 +217,7 @@ pub(super) fn classification_panel(
                         "Aucune parole n’a été confirmée dans le clip. Si tu appliques le résultat, toute sa durée ira dans la piste Reste.",
                     )
                     .size(TEXT_SMALL)
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
                 );
             }
             if review.visual_status != "used" && !review.segments.is_empty() {
@@ -272,8 +272,8 @@ pub(super) fn classification_panel(
                 for index in start_index..end_index {
                     let segment = &review.segments[index];
                     egui::Frame::new()
-                        .fill(PANEL_HEADER)
-                        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                        .fill(PANEL_HEADER())
+                        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
                         .corner_radius(egui::CornerRadius::same(RADIUS_CONTROL))
                         .inner_margin(egui::Margin::same(7))
                         .show(ui, |ui| {
@@ -286,7 +286,7 @@ pub(super) fn classification_panel(
                                     ))
                                     .strong()
                                     .size(TEXT_SMALL)
-                                    .color(TEXT),
+                                    .color(TEXT()),
                                 );
                                 if let Some(confidence) = segment.confidence {
                                     ui.small(format!("{:.0} %", confidence.clamp(0.0, 1.0) * 100.0));
@@ -315,7 +315,7 @@ pub(super) fn classification_panel(
                                 ui.label(
                                     egui::RichText::new(&segment.text)
                                         .size(TEXT_SMALL)
-                                        .color(TEXT_MUTED),
+                                        .color(TEXT_MUTED()),
                                 );
                             }
                             if !segment.reason.trim().is_empty() {
@@ -366,8 +366,8 @@ pub(super) fn classification_panel(
                 can_apply,
                 egui::Button::new("Créer les trois pistes classées")
                     .min_size(egui::vec2(ui.available_width(), 30.0))
-                    .fill(if can_apply { ACCENT } else { PANEL_HEADER })
-                    .stroke(egui::Stroke::new(1.0, SEPARATOR)),
+                    .fill(if can_apply { ACCENT() } else { PANEL_HEADER() })
+                    .stroke(egui::Stroke::new(1.0, SEPARATOR())),
             );
             if apply
                 .on_hover_text("Vérifie à nouveau l’empreinte source puis ajoute une modification annulable au montage.")

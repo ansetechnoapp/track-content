@@ -293,12 +293,12 @@ fn draw_strip(
     painter.rect_filled(
         strip,
         egui::CornerRadius::same(RADIUS_PANEL),
-        egui::Color32::from_rgba_unmultiplied(STRIP.r(), STRIP.g(), STRIP.b(), 150),
+        egui::Color32::from_rgba_unmultiplied(STRIP().r(), STRIP().g(), STRIP().b(), 150),
     );
     painter.rect_stroke(
         strip,
         egui::CornerRadius::same(RADIUS_PANEL),
-        egui::Stroke::new(1.0, SEPARATOR),
+        egui::Stroke::new(1.0, SEPARATOR()),
         egui::StrokeKind::Inside,
     );
 
@@ -317,7 +317,7 @@ fn draw_strip(
         egui::Align2::LEFT_CENTER,
         label,
         label_font.clone(),
-        TEXT,
+        TEXT(),
     );
 
     // Gain du bus, en dB, sous l'en-tête. Le double-clic remet la tranche à
@@ -329,7 +329,7 @@ fn draw_strip(
         egui::Align2::CENTER_CENTER,
         format_gain(gain),
         value_font,
-        TEXT_MUTED,
+        TEXT_MUTED(),
     );
     let value_rect = egui::Rect::from_min_size(
         egui::pos2(strip.left() + 2.0, head.bottom()),
@@ -388,7 +388,7 @@ fn draw_strip(
         Some(_) => row.is_some_and(|state| state.muted),
         None => workspace.player.listen_muted(),
     };
-    if toggle_button(ui, ctx, mute_rect, "M", muted, ERROR) {
+    if toggle_button(ui, ctx, mute_rect, "M", muted, ERROR()) {
         match spec.row {
             Some(index) => set_track_flag(workspace, index, TrackFlag::Muted, !muted),
             None => workspace.player.set_listen_muted(!muted),
@@ -401,7 +401,7 @@ fn draw_strip(
             egui::vec2(24.0, 16.0),
         );
         let solo = row.is_some_and(|state| state.solo);
-        if toggle_button(ui, ctx, solo_rect, "S", solo, WARNING) {
+        if toggle_button(ui, ctx, solo_rect, "S", solo, WARNING()) {
             set_track_flag(workspace, index, TrackFlag::Solo, !solo);
             ctx.request_repaint();
         }
@@ -423,16 +423,16 @@ fn draw_strip(
         egui::Sense::click(),
     );
     let fill = if on {
-        egui::Color32::from_rgb(74, 56, 26)
+        STATUS_WARNING_BG()
     } else {
-        INPUT_BG
+        INPUT_BG()
     };
     let painter = ui.painter_at(duck_rect.expand(2.0));
     painter.rect_filled(duck_rect, egui::CornerRadius::same(3), fill);
     painter.rect_stroke(
         duck_rect,
         egui::CornerRadius::same(3),
-        egui::Stroke::new(1.0, if on { WARNING } else { SEPARATOR }),
+        egui::Stroke::new(1.0, if on { WARNING() } else { SEPARATOR() }),
         egui::StrokeKind::Inside,
     );
     painter.text(
@@ -440,7 +440,7 @@ fn draw_strip(
         egui::Align2::CENTER_CENTER,
         "S'efface",
         ui_font(ctx, TEXT_TINY - 1.0),
-        if on { WARNING } else { TEXT_MUTED },
+        if on { WARNING() } else { TEXT_MUTED() },
     );
     if response.clicked() && ducking.is_some() {
         set_track_ducking(workspace, kind, !on);
@@ -542,21 +542,21 @@ fn paint_fader(painter: &egui::Painter, rect: egui::Rect, position: f32) {
         egui::pos2(rect.left(), rect.bottom() - rect.height() * position),
         rect.right_bottom(),
     );
-    painter.rect_filled(fill, egui::CornerRadius::same(2), alpha(ACCENT, 90));
+    painter.rect_filled(fill, egui::CornerRadius::same(2), alpha(ACCENT(), 90));
     let knob_y = rect.bottom() - rect.height() * position;
     painter.line_segment(
         [
             egui::pos2(rect.left() - 2.0, knob_y),
             egui::pos2(rect.right() + 2.0, knob_y),
         ],
-        egui::Stroke::new(2.0, ACCENT),
+        egui::Stroke::new(2.0, ACCENT()),
     );
 }
 
 /// Barre segmentée, remplie depuis le bas, avec son marqueur de crête. La
 /// couleur dépend de la hauteur du segment, pas de son ordonnée absolue.
 fn paint_stereo_meter(painter: &egui::Painter, rect: egui::Rect, level: f32, hold: f32) {
-    painter.rect_filled(rect, 1.0, INPUT_BG);
+    painter.rect_filled(rect, 1.0, INPUT_BG());
     let segments = (rect.height() / 4.0).max(1.0) as usize;
     let segment_height = rect.height() / segments as f32;
     let filled = level.clamp(0.0, 1.0) * segments as f32;
@@ -581,7 +581,7 @@ fn paint_stereo_meter(painter: &egui::Painter, rect: egui::Rect, level: f32, hol
             egui::pos2(rect.left() - 1.0, hold_y),
             egui::pos2(rect.right() + 1.0, hold_y),
         ],
-        egui::Stroke::new(1.0, TEXT),
+        egui::Stroke::new(1.0, TEXT()),
     );
 }
 
@@ -601,7 +601,7 @@ fn paint_meter_scale(
                 egui::pos2(meter.right() + 1.0, y),
                 egui::pos2(left + 1.0, y),
             ],
-            egui::Stroke::new(0.5, TEXT_DISABLED),
+            egui::Stroke::new(0.5, TEXT_DISABLED()),
         );
         painter.text(
             egui::pos2(left + 3.0, y),
@@ -612,7 +612,7 @@ fn paint_meter_scale(
                 format!("{db:.0}")
             },
             font.clone(),
-            TEXT_DISABLED,
+            TEXT_DISABLED(),
         );
     }
 }
@@ -681,13 +681,13 @@ fn toggle_button(
                 70,
             )
         } else {
-            INPUT_BG
+            INPUT_BG()
         },
     );
     painter.rect_stroke(
         rect,
         egui::CornerRadius::same(3),
-        egui::Stroke::new(1.0, if active { active_color } else { SEPARATOR }),
+        egui::Stroke::new(1.0, if active { active_color } else { SEPARATOR() }),
         egui::StrokeKind::Inside,
     );
     painter.text(
@@ -695,7 +695,7 @@ fn toggle_button(
         egui::Align2::CENTER_CENTER,
         label,
         bold_font(ctx, TEXT_TINY),
-        if active { active_color } else { TEXT_MUTED },
+        if active { active_color } else { TEXT_MUTED() },
     );
     response.clicked()
 }
@@ -725,7 +725,7 @@ fn draw_measures_rack(
         egui::RichText::new("MESURES & ÉCOUTE")
             .small()
             .strong()
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
     );
 
     let target_id = egui::Id::new("audio-loudness-target");
@@ -746,13 +746,13 @@ fn draw_measures_rack(
                             preset.target_lufs()
                         ))
                         .small()
-                        .color(if selected { ACCENT } else { TEXT_MUTED }),
+                        .color(if selected { ACCENT() } else { TEXT_MUTED() }),
                     )
                     .stroke(egui::Stroke::new(
                         1.0,
-                        if selected { ACCENT } else { SEPARATOR },
+                        if selected { ACCENT() } else { SEPARATOR() },
                     ))
-                    .fill(if selected { PANEL_RAISED } else { INPUT_BG }),
+                    .fill(if selected { PANEL_RAISED() } else { INPUT_BG() }),
                 )
                 .on_hover_text(preset.label())
                 .clicked()
@@ -802,13 +802,13 @@ fn draw_measures_rack(
                 ui.label(
                     egui::RichText::new(label)
                         .small()
-                        .color(TEXT_MUTED)
+                        .color(TEXT_MUTED())
                         .font(font.clone()),
                 );
                 ui.label(
                     egui::RichText::new(&value)
                         .small()
-                        .color(TEXT)
+                        .color(TEXT())
                         .font(font.clone()),
                 );
                 // `num_columns` ne renvoie pas la ligne en egui 0.33 : sans cet
@@ -829,7 +829,7 @@ fn draw_measures_rack(
             ))
             .small()
             .strong()
-            .color(ERROR),
+            .color(ERROR()),
         );
     } else if measured && snapshot.short_term_lufs.is_finite() {
         let distance = snapshot.short_term_lufs - target.target_lufs();
@@ -837,9 +837,9 @@ fn draw_measures_rack(
             egui::RichText::new(format!("Écart à la cible : {:+.1} LU", distance))
                 .small()
                 .color(if distance.abs() <= 1.0 {
-                    COMMENT_RESOLVED
+                    COMMENT_RESOLVED()
                 } else {
-                    TEXT_MUTED
+                    TEXT_MUTED()
                 }),
         );
     }
@@ -864,7 +864,7 @@ fn draw_measures_rack(
             }
         ))
         .small()
-        .color(TEXT_MUTED),
+        .color(TEXT_MUTED()),
     );
 
     // Écoute.
@@ -874,15 +874,15 @@ fn draw_measures_rack(
         if ui
             .add(
                 egui::Button::new(egui::RichText::new("Mono").small().color(if mono {
-                    ACCENT
+                    ACCENT()
                 } else {
-                    TEXT_MUTED
+                    TEXT_MUTED()
                 }))
                 .stroke(egui::Stroke::new(
                     1.0,
-                    if mono { ACCENT } else { SEPARATOR },
+                    if mono { ACCENT() } else { SEPARATOR() },
                 ))
-                .fill(if mono { PANEL_RAISED } else { INPUT_BG }),
+                .fill(if mono { PANEL_RAISED() } else { INPUT_BG() }),
             )
             .on_hover_text("Additionne les deux canaux : ce qu'entend un téléphone")
             .clicked()
@@ -893,12 +893,12 @@ fn draw_measures_rack(
         if ui
             .add(
                 egui::Button::new(egui::RichText::new("−12 dB").small().color(if dim {
-                    ACCENT
+                    ACCENT()
                 } else {
-                    TEXT_MUTED
+                    TEXT_MUTED()
                 }))
-                .stroke(egui::Stroke::new(1.0, if dim { ACCENT } else { SEPARATOR }))
-                .fill(if dim { PANEL_RAISED } else { INPUT_BG }),
+                .stroke(egui::Stroke::new(1.0, if dim { ACCENT() } else { SEPARATOR() }))
+                .fill(if dim { PANEL_RAISED() } else { INPUT_BG() }),
             )
             .on_hover_text("Atténue seulement l'écoute, jamais la mesure ni le rendu")
             .clicked()
@@ -908,7 +908,7 @@ fn draw_measures_rack(
     });
     let mut level = workspace.player.listen_level();
     child.horizontal(|ui| {
-        ui.label(egui::RichText::new("Écoute").small().color(TEXT_MUTED));
+        ui.label(egui::RichText::new("Écoute").small().color(TEXT_MUTED()));
         if ui
             .add(
                 egui::Slider::new(&mut level, 0.0..=1.0)
@@ -922,7 +922,7 @@ fn draw_measures_rack(
         ui.label(
             egui::RichText::new(format!("{:.0} %", level * 100.0))
                 .small()
-                .color(TEXT),
+                .color(TEXT()),
         );
     });
     // La consigne reste dans le rack : elle fait partie des mesures.
@@ -930,7 +930,7 @@ fn draw_measures_rack(
         child.label(
             egui::RichText::new("Lance la lecture pour mesurer le mix.")
                 .small()
-                .color(TEXT_DISABLED),
+                .color(TEXT_DISABLED()),
         );
     }
 
@@ -942,21 +942,21 @@ fn draw_measures_rack(
 }
 
 fn paint_phase_bar(painter: &egui::Painter, rect: egui::Rect, value: f32, measured: bool) {
-    painter.rect_filled(rect, 2.0, INPUT_BG);
+    painter.rect_filled(rect, 2.0, INPUT_BG());
     let center = rect.center().x;
     painter.line_segment(
         [
             egui::pos2(center, rect.top()),
             egui::pos2(center, rect.bottom()),
         ],
-        egui::Stroke::new(1.0, TEXT_DISABLED),
+        egui::Stroke::new(1.0, TEXT_DISABLED()),
     );
     if !measured {
         return;
     }
     let value = value.clamp(-1.0, 1.0);
     let cursor = center + (rect.width() * 0.5) * value;
-    let color = if value > 0.0 { COMMENT_RESOLVED } else { ERROR };
+    let color = if value > 0.0 { COMMENT_RESOLVED() } else { ERROR() };
     let from = center.min(cursor);
     let to = center.max(cursor);
     painter.rect_filled(

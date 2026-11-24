@@ -112,12 +112,12 @@ pub(super) fn render_project_audio_results(
         ui.label(
             egui::RichText::new("Vérification des reçus et empreintes du projet…")
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
     if let Some(error) = editor_ui.project_audio_results.error.as_deref() {
-        ui.colored_label(WARNING, format!("Actualisation impossible : {error}"));
+        ui.colored_label(WARNING(), format!("Actualisation impossible : {error}"));
     }
 
     let active_composition = workspace
@@ -132,7 +132,7 @@ pub(super) fn render_project_audio_results(
         ui.label(
             egui::RichText::new("Aucun rendu en attente dans ce projet.")
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
         return;
     }
@@ -144,14 +144,14 @@ pub(super) fn render_project_audio_results(
         let approved_for_composition = result.review_status.as_deref() == Some("approved")
             && result.review_composition_id.as_deref() == active_composition_id.as_deref();
         egui::Frame::new()
-            .fill(PANEL_RAISED)
-            .stroke(egui::Stroke::new(1.0, SEPARATOR))
+            .fill(PANEL_RAISED())
+            .stroke(egui::Stroke::new(1.0, SEPARATOR()))
             .corner_radius(RADIUS_CONTROL)
             .inner_margin(egui::Margin::same(8))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new(&result.title).strong().color(TEXT));
+                    ui.label(egui::RichText::new(&result.title).strong().color(TEXT()));
                     let status = if inserted_for_composition {
                         "Déjà insérée dans ce montage"
                     } else if approved_for_composition {
@@ -161,7 +161,7 @@ pub(super) fn render_project_audio_results(
                     } else {
                         "À écouter"
                     };
-                    ui.label(egui::RichText::new(status).small().color(if approved_for_composition || inserted_for_composition { ACCENT } else { WARNING }));
+                    ui.label(egui::RichText::new(status).small().color(if approved_for_composition || inserted_for_composition { ACCENT() } else { WARNING() }));
                 });
                 ui.label(
                     egui::RichText::new(format!(
@@ -172,7 +172,7 @@ pub(super) fn render_project_audio_results(
                         result.text_audit.word_count,
                     ))
                     .small()
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
                 );
                 let voices = result
                     .voices
@@ -180,10 +180,10 @@ pub(super) fn render_project_audio_results(
                     .map(|voice| format!("{} · {}", voice.speaker_label, voice.voice_label))
                     .collect::<Vec<_>>()
                     .join("  +  ");
-                ui.label(egui::RichText::new(voices).small().color(TEXT_MUTED));
+                ui.label(egui::RichText::new(voices).small().color(TEXT_MUTED()));
                 if result.word_timing_status != "complete" {
                     ui.colored_label(
-                        WARNING,
+                        WARNING(),
                         result
                             .word_timing_warning
                             .as_deref()
@@ -202,15 +202,15 @@ pub(super) fn render_project_audio_results(
                 if ui
                     .add_enabled(
                         has_composition && !editor_ui.project_audio_results.loading,
-                        egui::Button::new(egui::RichText::new(action).strong().color(ACCENT))
-                            .stroke(egui::Stroke::new(1.0, ACCENT)),
+                        egui::Button::new(egui::RichText::new(action).strong().color(ACCENT()))
+                            .stroke(egui::Stroke::new(1.0, ACCENT())),
                     )
                     .clicked()
                 {
                     open_project_result(ctx, workspace, editor_ui, result.clone(), true);
                 }
                 if !has_composition {
-                    ui.label(egui::RichText::new("Ouvre une composition du projet pour écouter et valider ce rendu.").small().color(TEXT_MUTED));
+                    ui.label(egui::RichText::new("Ouvre une composition du projet pour écouter et valider ce rendu.").small().color(TEXT_MUTED()));
                 }
             });
         ui.add_space(6.0);

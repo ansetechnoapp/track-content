@@ -121,8 +121,8 @@ function makeVisualFixturePng() {
 const values = new Map();
 for (let index = 2; index < process.argv.length; index += 2) {
   const key = process.argv[index];
-  if (!["--executable", "--output-dir", "--working-dir", "--surface", "--size", "--project-state", "--project-title", "--studio-fixture"].includes(key) || values.has(key) || !process.argv[index + 1]) {
-    throw new Error("Arguments fermés : --executable, --output-dir, --working-dir, et éventuellement --surface/--size/--project-state/--project-title/--studio-fixture.");
+  if (!["--executable", "--output-dir", "--working-dir", "--surface", "--size", "--project-state", "--project-title", "--studio-fixture", "--theme"].includes(key) || values.has(key) || !process.argv[index + 1]) {
+    throw new Error("Arguments fermés : --executable, --output-dir, --working-dir, et éventuellement --surface/--size/--project-state/--project-title/--studio-fixture/--theme.");
   }
   values.set(key, process.argv[index + 1]);
 }
@@ -130,7 +130,9 @@ const executable = values.get("--executable");
 const outputDir = values.get("--output-dir");
 const cwd = values.get("--working-dir");
 const studioFixture = values.get("--studio-fixture") || "empty";
-if (!["empty", "review", "composition", "creative", "missing-media", "broll-assembly", "broll-empty", "motion-templates", "script-visuals", "script-source", "audio-sources", "audio-mix", "audio-empty", "audio-candidate", "chronologies", "projects-hub", "project-creation-format", "project-creation-details", "media-sourcing"].includes(studioFixture)) throw new Error("Fixtures Studio prises en charge : empty, review, composition, creative, missing-media, broll-assembly, broll-empty, motion-templates, script-visuals, script-source, audio-sources, audio-mix, audio-empty, audio-candidate, chronologies, projects-hub, project-creation-format, project-creation-details ou media-sourcing.");
+const themeOverride = values.get("--theme");
+if (themeOverride && !["light", "dark"].includes(themeOverride)) throw new Error("Thèmes diagnostiques pris en charge : light ou dark.");
+if (!["empty", "empty-workspace", "review", "composition", "creative", "missing-media", "broll-assembly", "broll-empty", "motion-templates", "script-visuals", "script-source", "audio-sources", "audio-mix", "audio-empty", "audio-candidate", "chronologies", "projects-hub", "project-creation-format", "project-creation-details", "media-sourcing"].includes(studioFixture)) throw new Error("Fixtures Studio prises en charge : empty, empty-workspace, review, composition, creative, missing-media, broll-assembly, broll-empty, motion-templates, script-visuals, script-source, audio-sources, audio-mix, audio-empty, audio-candidate, chronologies, projects-hub, project-creation-format, project-creation-details ou media-sourcing.");
 if (["projects-hub", "project-creation-format", "project-creation-details"].includes(studioFixture) && values.get("--surface") !== "projects") throw new Error("Les fixtures du Hub Projets exigent --surface projects.");
 if (studioFixture === "media-sourcing" && values.get("--surface") !== "editing-studio-timeline") throw new Error("La fixture media-sourcing exige --surface editing-studio-timeline (le panneau Médias y est déjà ouvert).");
 const voiceGeneratorProvider = process.env.TRACK_GUI_VOICE_GENERATOR_PROVIDER;
@@ -141,7 +143,7 @@ const scriptSourceWidth = process.env.TRACK_GUI_SCRIPT_SOURCE_WIDTH;
 if (scriptSourceWidth && (!Number.isFinite(Number(scriptSourceWidth)) || Number(scriptSourceWidth) < 180 || Number(scriptSourceWidth) > 520)) throw new Error("La largeur de stress Script source doit être comprise entre 180 et 520 points.");
 if (scriptSourceWidth && (studioFixture !== "script-source" || values.get("--surface") !== "editing-studio-text-audio" || values.get("--size") !== "1920x1028")) throw new Error("La largeur forcée Script source exige la fixture script-source, la surface large et le viewport 1920 × 1028; la disposition empilée et les autres fixtures ignorent ce réglage.");
 if (studioFixture === "missing-media" && values.get("--surface") !== "editing-studio-montage-video") throw new Error("La fixture missing-media exige --surface editing-studio-montage-video.");
-if (["broll-assembly", "broll-empty"].includes(studioFixture) && values.get("--surface") !== "editing-studio-montage-video") throw new Error("Les fixtures B-roll exigent --surface editing-studio-montage-video.");
+if (["broll-assembly", "broll-empty"].includes(studioFixture) && !(["editing-studio-montage-video", "editing-studio-comparison", "editing-studio-comparison-four"].includes(values.get("--surface")))) throw new Error("Les fixtures B-roll exigent une surface Montage ou Comparaison.");
 if (studioFixture === "motion-templates" && values.get("--surface") !== "editing-studio-montage-video") throw new Error("La fixture motion-templates exige --surface editing-studio-montage-video.");
 if (studioFixture === "script-visuals" && !["editing-studio-script-visuals", "editing-studio-script-visuals-compact", "editing-studio-script-visuals-research"].includes(values.get("--surface"))) throw new Error("La fixture script-visuals exige une surface Visuels du script.");
 if (studioFixture === "script-source" && !["editing-studio-text-audio", "editing-studio-text-audio-compact"].includes(values.get("--surface"))) throw new Error("La fixture script-source exige une surface Texte & audio.");
@@ -294,6 +296,7 @@ const additionalEnv = {
   TRACK_GUI_SNAPSHOT_DESKTOP_DATA_DIR: data,
   TRACK_CONTENT_PROJECT_ROOT: canonicalProjectRoot,
   TRACK_GUI_SNAPSHOT_PROJECT_TITLE: projectTitle,
+  ...(themeOverride ? { TRACK_GUI_SNAPSHOT_THEME_OVERRIDE: themeOverride } : {}),
   // Les crêtes dessinées dans un clip ne sortent que d'un fichier réellement
   // décodable, et le décodeur refuse toute source hors du dossier Desktop du
   // Studio : la fixture audio-mix pose donc ses deux waves sous `data`.
@@ -301,6 +304,7 @@ const additionalEnv = {
   ...(scriptVisualMediaPath ? { TRACK_GUI_SCRIPT_VISUAL_MEDIA_PATH: scriptVisualMediaPath } : {}),
   ...(studioFixture === "audio-candidate" ? { TRACK_GUI_AUDIO_CANDIDATE_WAVEFORM_PATH: candidateWaveformPath } : {}),
   TRACK_GUI_MISSING_MEDIA_FIXTURE: studioFixture === "missing-media" ? "1" : "0",
+  ...(studioFixture === "empty-workspace" ? { TRACK_GUI_STUDIO_EMPTY_WORKSPACE_FIXTURE: "1" } : {}),
   ...(brollFixture ? {
     TRACK_GUI_BROLL_TIMELINE_FIXTURE: "1",
     TRACK_GUI_BROLL_VIDEO_PATH: brollVideoPath,
@@ -367,8 +371,9 @@ if (initialized.code !== 0) throw new Error(initialized.stderr);
 const catalog = await run(["tools"]);
 if (catalog.code !== 0) throw new Error(catalog.stderr);
 const tools = JSON.parse(catalog.stdout);
-const surfaces = ["home", "primary-section-open", "browser-workspace-hyperframes-studio", "browser-workspace-hyperframes-studio-primary-section-open", "work-panel-bottom", "work-panel-right", "work-panel-home-bottom", "work-panel-home-right", "work-panel-home-compact-right", "work-panel-agents-right", "work-panel-agents-bottom", "work-panel-tabs-bottom", "work-panel-tabs-right", "work-panel-tabs-compact-right", "projects", "history", "production", "production-brief", "import", "sites", "sites-media-search", "sites-browser-dock", "sites-bookmarks-dock", "sites-browser-tabs-wide-dock", "sites-browser-tabs-wide-dock-overlay", "sites-flow-dock", "settings",  "editing-studio", "editing-studio-compact", "editing-studio-terminal", "editing-studio-home-panel", "editing-studio-project-picker", "editing-studio-design", "editing-studio-text-audio", "editing-studio-text-audio-compact", "editing-studio-audio", "editing-studio-audio-compact", "editing-studio-script-visuals", "editing-studio-script-visuals-compact", "editing-studio-timeline", "editing-studio-frame", "motion-templates", ...tools.modules.map((module) => module.id), ...tools.reference_pages.map((reference) => reference.id)];
-surfaces.push("editing-studio-video", "editing-studio-montage-video", "editing-studio-rhythm", "editing-studio-script-visuals-research");
+const surfaces = ["home", "primary-section-open", "browser-workspace-hyperframes-studio", "browser-workspace-hyperframes-studio-primary-section-open", "work-panel-bottom", "work-panel-right", "work-panel-home-bottom", "work-panel-home-right", "work-panel-home-compact-right", "work-panel-agents-right", "work-panel-agents-bottom", "work-panel-tabs-bottom", "work-panel-tabs-right", "work-panel-tabs-compact-right", "projects", "history", "production", "production-brief", "import", "sites", "sites-media-search", "sites-browser-dock", "sites-bookmarks-dock", "sites-browser-tabs-wide-dock", "sites-browser-tabs-wide-dock-overlay", "sites-flow-dock", "settings", "settings-theme-light", "settings-theme-dark", "editing-studio", "editing-studio-theme-light", "editing-studio-theme-dark", "editing-studio-compact", "editing-studio-terminal", "editing-studio-home-panel", "editing-studio-project-picker", "editing-studio-design", "editing-studio-text-audio", "editing-studio-text-audio-compact", "editing-studio-audio", "editing-studio-audio-compact", "editing-studio-script-visuals", "editing-studio-script-visuals-compact", "editing-studio-timeline", "editing-studio-frame", "motion-templates", ...tools.modules.map((module) => module.id), ...tools.reference_pages.map((reference) => reference.id)];
+surfaces.push("editing-studio-video", "editing-studio-montage-video", "editing-studio-comparison", "editing-studio-comparison-four", "editing-studio-rhythm", "editing-studio-script-visuals-research");
+surfaces.push("agent-scripts", "agent-scripts-light", "agent-scripts-compact", "agent-scripts-console-dry-run", "agent-scripts-history", "agent-scripts-opentoonz", "agent-scripts-vectorize");
 const requestedSurface = values.get("--surface");
 if (requestedSurface && !surfaces.includes(requestedSurface)) throw new Error("Surface absente du catalogue.");
 const requestedSize = values.get("--size") || "1280x820";
@@ -636,9 +641,13 @@ const manifest = { schemaVersion: 1, purpose: "native-read-only-framebuffer-diag
   selectedClipKindOverride,
   scriptSourceSelectedClipId,
   studioQuizFixture: quizFixture,
+  comparisonVisibleSlots: values.get("--surface") === "editing-studio-comparison-four" ? 4 : values.get("--surface") === "editing-studio-comparison" ? 1 : null,
+  themeOverride: themeOverride || null,
   executableSha256: createHash("sha256").update(await readFile(executable)).digest("hex"), profile,
   buildFeature: "gui-diagnostics", releasePackageTested: false,
-  fixture: studioFixture === "audio-empty"
+  fixture: studioFixture === "empty-workspace"
+    ? "synthetic project opened on empty Montage vidéo or Visuels workspace; no composition or script-visual document injected; no saved user data"
+    : studioFixture === "audio-empty"
     ? "active blank audio composition with no video, text, audio clips, or passages; synthetic data only"
     : studioFixture === "audio-candidate"
       ? "synthetic selected Edge TTS candidate with provenance and waveform on the Voice track; no generated or user media"

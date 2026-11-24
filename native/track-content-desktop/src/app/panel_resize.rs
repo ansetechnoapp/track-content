@@ -214,9 +214,9 @@ pub(super) fn vertical_panel_resize_handle(
     let center_x = rect.center().x;
     if active {
         let grip_color = if response.dragged() {
-            editing_studio_theme::ACCENT_HOVER
+            editing_studio_theme::ACCENT_HOVER()
         } else {
-            editing_studio_theme::ACCENT
+            editing_studio_theme::ACCENT()
         };
         let line_rect = egui::Rect::from_x_y_ranges(
             (center_x - 1.0)..=(center_x + 1.0),
@@ -230,7 +230,7 @@ pub(super) fn vertical_panel_resize_handle(
                 egui::pos2(center_x, rect.top()),
                 egui::pos2(center_x, rect.bottom()),
             ],
-            egui::Stroke::new(1.0, editing_studio_theme::SEPARATOR),
+            egui::Stroke::new(1.0, editing_studio_theme::SEPARATOR()),
         );
     }
 
@@ -280,9 +280,9 @@ pub(super) fn horizontal_panel_resize_handle(
     let center_y = rect.center().y;
     if active {
         let grip_color = if response.dragged() || response.has_focus() {
-            editing_studio_theme::ACCENT_HOVER
+            editing_studio_theme::ACCENT_HOVER()
         } else {
-            editing_studio_theme::ACCENT
+            editing_studio_theme::ACCENT()
         };
         let line_rect = egui::Rect::from_x_y_ranges(
             (rect.left() + 4.0)..=(rect.right() - 4.0),
@@ -296,7 +296,7 @@ pub(super) fn horizontal_panel_resize_handle(
                 egui::pos2(rect.left(), center_y),
                 egui::pos2(rect.right(), center_y),
             ],
-            egui::Stroke::new(1.0, editing_studio_theme::SEPARATOR),
+            egui::Stroke::new(1.0, editing_studio_theme::SEPARATOR()),
         );
     }
 

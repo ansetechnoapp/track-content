@@ -68,7 +68,7 @@ impl TrackContentApp {
                     .resizable(!self.workspaces.panel.expanded)
                     .show_separator_line(!studio_dock)
                     .frame(egui::Frame::new().fill(if studio_dock {
-                        super::editing_studio_theme::STUDIO_CANVAS
+                        super::editing_studio_theme::STUDIO_CANVAS()
                     } else {
                         ctx.style().visuals.panel_fill
                     }))
@@ -89,7 +89,7 @@ impl TrackContentApp {
                                     ui.painter().rect_filled(
                                         gutter_rect,
                                         egui::CornerRadius::ZERO,
-                                        super::editing_studio_theme::STUDIO_CANVAS,
+                                        super::editing_studio_theme::STUDIO_CANVAS(),
                                     );
                                 }
                             }
@@ -107,9 +107,9 @@ impl TrackContentApp {
                         .as_ref()
                         .is_some_and(|response| response.hovered() || response.dragged())
                     {
-                        super::editing_studio_theme::STUDIO_ACCENT
+                        super::editing_studio_theme::STUDIO_ACCENT()
                     } else {
-                        super::editing_studio_theme::STUDIO_BORDER
+                        super::editing_studio_theme::STUDIO_BORDER()
                     };
                     ctx.layer_painter(egui::LayerId::background()).vline(
                         output.response.rect.left() + 0.5,
@@ -182,7 +182,9 @@ impl TrackContentApp {
     ) {
         let mut requested_tab = None;
         let mut toggle_expanded = false;
-        let active = self.workspaces.panel.active_tab;
+        if self.shell.screen == super::Screen::EditingStudio {
+            super::editing_studio_editor_ui::apply_studio_theme(ui);
+        }
 
         let active_content = self.workspaces.panel.active_tab;
         if self.workspaces.panel.is_tab_open(active_content) {
@@ -193,9 +195,6 @@ impl TrackContentApp {
                 RightPanelTab::Terminal => {
                     let panel_expanded = self.workspaces.panel.expanded;
                     let show_focus = self.shell.screen != super::Screen::Browser;
-                    if self.shell.screen == super::Screen::EditingStudio {
-                        super::editing_studio_editor_ui::apply_studio_theme(ui);
-                    }
                     toggle_expanded = self.workspaces.panel.terminal.show_in_work_panel(
                         ui,
                         ctx,
@@ -204,28 +203,11 @@ impl TrackContentApp {
                     );
                 }
                 RightPanelTab::Journal | RightPanelTab::Ports => {
-                    *open_history = self.workspaces.panel.utility_views.show(
-                        ui,
-                        ctx,
-                        self.scripts.run.as_ref(),
-                        active,
-                    );
-                }
-                RightPanelTab::Output => {
-                    egui::CollapsingHeader::new("Scripts agents")
-                        .default_open(true)
-                        .show(ui, |ui| self.work_panel_scripts_contents(ui));
-                    ui.separator();
-                    egui::CollapsingHeader::new("Sorties du panneau")
-                        .default_open(false)
-                        .show(ui, |ui| {
-                            *open_history = self.workspaces.panel.utility_views.show(
-                                ui,
-                                ctx,
-                                self.scripts.run.as_ref(),
-                                active,
-                            );
-                        });
+                    *open_history = self
+                        .workspaces
+                        .panel
+                        .utility_views
+                        .show(ui, ctx, active_content);
                 }
                 RightPanelTab::Browser => {
                     if self.shell.screen == super::Screen::HyperframesStudio {
@@ -254,9 +236,6 @@ impl TrackContentApp {
                         .show(ui, |ui| self.render_media_viewer(ui));
                 }
                 RightPanelTab::Dossier => {
-                    if self.shell.screen == super::Screen::EditingStudio {
-                        super::editing_studio_editor_ui::apply_studio_theme(ui);
-                    }
                     self.work_panel_dossier_contents(ui);
                 }
             }
@@ -297,7 +276,6 @@ impl TrackContentApp {
         let mut views = vec![
             RightPanelTab::Browser,
             RightPanelTab::Journal,
-            RightPanelTab::Output,
             RightPanelTab::Ports,
             RightPanelTab::Terminal,
         ];
@@ -481,7 +459,6 @@ fn work_panel_view_card(ui: &mut egui::Ui, tab: RightPanelTab) -> egui::Response
         RightPanelTab::Terminal => "Accéder au shell système et aux services intégrés",
         RightPanelTab::Journal => "Suivre le journal des services",
         RightPanelTab::Ports => "Repérer les ports locaux actifs",
-        RightPanelTab::Output => "Consulter les sorties d’exécution",
         RightPanelTab::ArtifactPreview => "Reprendre l’aperçu vidéo",
         RightPanelTab::MediaViewer => "Revenir à l’image ou la vidéo",
         RightPanelTab::Dossier => {
@@ -560,7 +537,6 @@ fn openable_work_panel_views(
         RightPanelTab::Terminal,
         RightPanelTab::Journal,
         RightPanelTab::Ports,
-        RightPanelTab::Output,
     ];
     if artifact_video_available {
         views.push(RightPanelTab::ArtifactPreview);
@@ -584,7 +560,6 @@ mod tests {
                 RightPanelTab::Terminal,
                 RightPanelTab::Journal,
                 RightPanelTab::Ports,
-                RightPanelTab::Output,
             ]
         );
         assert_eq!(
@@ -594,7 +569,6 @@ mod tests {
                 RightPanelTab::Terminal,
                 RightPanelTab::Journal,
                 RightPanelTab::Ports,
-                RightPanelTab::Output,
                 RightPanelTab::ArtifactPreview,
                 RightPanelTab::MediaViewer,
             ]

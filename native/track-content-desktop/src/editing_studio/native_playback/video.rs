@@ -13,7 +13,7 @@ use std::{
 
 const DEFAULT_RING_FRAMES: usize = 15;
 const MAX_RECYCLED_FRAME_BUFFERS: usize = 3;
-const MAX_PREVIEW_LONG_EDGE: u32 = 1920;
+pub(crate) const MAX_PREVIEW_LONG_EDGE: u32 = 1920;
 
 #[derive(Clone, Debug)]
 pub(crate) struct DecodedFrame {
@@ -116,6 +116,21 @@ pub(crate) fn preview_dimensions(width: u32, height: u32) -> (u32, u32) {
         return (width, height);
     }
     let scale = MAX_PREVIEW_LONG_EDGE as f64 / long_edge as f64;
+    let scaled = |value: u32| ((value as f64 * scale).round() as u32).max(2) & !1;
+    (scaled(width), scaled(height))
+}
+
+pub(crate) fn preview_dimensions_capped(
+    width: u32,
+    height: u32,
+    max_long_edge: u32,
+) -> (u32, u32) {
+    let cap = max_long_edge.clamp(240, MAX_PREVIEW_LONG_EDGE);
+    let long_edge = width.max(height);
+    if long_edge <= cap || long_edge == 0 {
+        return (width, height);
+    }
+    let scale = cap as f64 / long_edge as f64;
     let scaled = |value: u32| ((value as f64 * scale).round() as u32).max(2) & !1;
     (scaled(width), scaled(height))
 }

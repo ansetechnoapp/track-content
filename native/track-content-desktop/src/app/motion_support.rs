@@ -2716,4 +2716,358 @@ impl TrackContentApp {
         self.workspaces.motion_template_workspace.active = templates_active;
     }
 
+    pub(super) fn motion_module_screen(&mut self, ui: &mut egui::Ui) {
+        self.motion_workspace_mode_switcher(ui);
+        if self.workspaces.motion_template_workspace.active {
+            self.motion_templates_screen(ui);
+            return;
+        }
+        let ui_context = ui.ctx().clone();
+        self.workspaces.motion_io.ui_context = Some(ui_context.clone());
+        self.ensure_motion_workspace_loaded(&ui_context);
+        self.poll_motion_io(&ui_context);
+        let project_id = self.shell.project_id.clone();
+        let draft_id = self.shell.draft_id.clone();
+        let mut persist = false;
+        let mut do_export = false;
+        let mut do_import = false;
+        let mut do_prepare_sequence_request = false;
+        let mut do_prepare_sequence_render = false;
+        let mut confirm_import = false;
+        let mut cancel_import = false;
+        let mut pick_media: Option<&'static str> = None;
+        let mut copy_export: Option<PathBuf> = None;
+        let mut open_export_folder: Option<PathBuf> = None;
+        ui.label("Éditeur natif · brouillon isolé par projectId · 53 séquences · médias conservés dans Desktop");
+        let has_active_project = self
+            .project_catalog
+            .projects
+            .iter()
+            .any(|project| project.project_id == project_id);
+        if !has_active_project {
+            crate::ui_theme::workspace_panel(ui, |ui| {
+                ui.label(
+                    egui::RichText::new("CONTEXTE REQUIS")
+                        .small()
+                        .color(crate::ui_theme::warning(ui)),
+                );
+                ui.heading("Aucun projet Motion actif");
+                ui.label(
+                    "Les séquences et le brouillon Motion sont enregistrés séparément pour chaque projet. Aucun projet n’est sélectionné.",
+                );
+                if ui.button("Choisir un projet natif…").clicked() {
+                    self.open_project_sidebar();
+                }
+            });
+            return;
+        }
+        ui.small(format!(
+            "projectId : {} · draftId CapCut : {}",
+            project_id,
+            if draft_id.is_empty() {
+                "aucun"
+            } else {
+                draft_id.as_str()
+            }
+        ));
+        let workspace_load_pending = self.workspaces.motion_io.pending.values().any(|pending| {
+            pending.context.project_id == project_id
+                && matches!(&pending.job, MotionIoJob::LoadWorkspace { .. })
+        });
+        let workspace_load_failed = self
+            .workspaces
+            .motion_io
+            .retries
+            .get(&project_id)
+            .is_some_and(|pending| matches!(&pending.job, MotionIoJob::LoadWorkspace { .. }));
+        if workspace_load_pending || workspace_load_failed {
+            ui.label(
+                "Le brouillon Motion reste en lecture seule jusqu’à la fin du chargement SQLite.",
+            );
+            self.motion_io_status_ui(ui);
+            return;
+        }
+        self.motion_io_status_ui(ui);
+        let workspace = &mut self.workspaces.motion_workspace;
+        if let Some(error) = &workspace.error {
+            ui.colored_label(crate::ui_theme::error(ui), error);
+        }
+        if let Some(notice) = &workspace.notice {
+            ui.colored_label(crate::ui_theme::success(ui), notice);
+        }
+        if let Some(path) = workspace.last_export_path.clone() {
+            ui.horizontal_wrapped(|ui| {
+                ui.small(format!("Dernier résultat : {}", path.display()));
+                if ui.button("Copier le JSON").clicked() {
+                    copy_export = Some(path.clone());
+                }
+                if ui.button("Ouvrir le dossier du résultat").clicked() {
+                    open_export_folder = Some(path.clone());
+                }
+            });
+        }
+        let Some(snapshot) = workspace.snapshot.as_mut() else {
+            ui.colored_label(
+                crate::ui_theme::error(ui),
+                "Le brouillon Motion n’a pas pu être chargé.",
+            );
+            return;
+        };
+        let compact_layout = ui.available_width() < 760.0;
+        if compact_layout {
+            ui.horizontal_wrapped(|ui| {
+                Self::render_motion_mode_controls(ui, snapshot, &mut persist);
+            });
+            ui.horizontal_wrapped(|ui| {
+                Self::render_motion_format_and_config_controls(
+                    ui,
+                    snapshot,
+                    &mut persist,
+                    &mut do_import,
+                    &mut do_export,
+                );
+            });
+            ui.horizontal_wrapped(|ui| {
+                Self::render_motion_webm_control(
+                    ui,
+                    snapshot,
+                    &project_id,
+                    &mut do_prepare_sequence_request,
+                );
+            });
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                Self::render_motion_mode_controls(ui, snapshot, &mut persist);
+                Self::render_motion_format_and_config_controls(
+                    ui,
+                    snapshot,
+                    &mut persist,
+                    &mut do_import,
+                    &mut do_export,
+                );
+                Self::render_motion_webm_control(
+                    ui,
+                    snapshot,
+                    &project_id,
+                    &mut do_prepare_sequence_request,
+                );
+            });
+        }
+        if let Some(preflight) = workspace.preflight.as_ref() {
+            crate::ui_theme::workspace_panel(ui, |ui| {
+                ui.heading("Précontrôle du rendu WebM");
+                let scenes = preflight
+                    .get("scene_keys")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join(" · ")
+                    })
+                    .unwrap_or_else(|| "Séquences inconnues".to_owned());
+                ui.label(format!(
+                    "{} · {} × {} · {} fps · {:.2} s",
+                    scenes,
+                    preflight.get("width").and_then(Value::as_u64).unwrap_or(0),
+                    preflight.get("height").and_then(Value::as_u64).unwrap_or(0),
+                    preflight.get("fps").and_then(Value::as_u64).unwrap_or(0),
+                    preflight
+                        .get("duration_seconds")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.0),
+                ));
+                if let Some(disk) = preflight.get("disk") {
+                    ui.small(format!(
+                        "Disque : {} Mio libres · estimation {} Mio",
+                        disk.get("available_mib")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0),
+                        disk.get("required_free_mib")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0),
+                    ));
+                }
+                if ui.button("Préparer le plan de rendu WebM…").clicked() {
+                    do_prepare_sequence_render = true;
+                }
+            });
+        }
+        if compact_layout {
+            let sequence_count = crate::motion::catalog().sequences.len();
+            egui::CollapsingHeader::new(format!("Bibliothèque · {sequence_count}"))
+                .id_salt("motion-library-compact")
+                .default_open(false)
+                .show(ui, |ui| {
+                    crate::ui_theme::workspace_panel(ui, |ui| {
+                        persist |= Self::render_motion_library_panel(
+                            ui,
+                            &mut workspace.search,
+                            snapshot,
+                            235.0,
+                        );
+                    });
+                });
+        }
+
+        if compact_layout {
+            if snapshot.active_view == "montage" {
+                Self::render_motion_montage(ui, snapshot, &mut persist);
+            } else {
+                Self::render_motion_editor_preview(
+                    ui,
+                    &mut workspace.playing_since,
+                    &mut workspace.preview_progress,
+                    snapshot,
+                    &mut persist,
+                );
+            }
+        } else {
+            let total_width = ui.available_width();
+            let sidebar_width = (total_width * 0.25).clamp(244.0, 270.0);
+            let item_spacing = ui.spacing().item_spacing.x;
+            ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(sidebar_width, 360.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |library_ui| {
+                        crate::ui_theme::workspace_panel(library_ui, |panel| {
+                            panel.set_min_height(335.0);
+                            persist |= Self::render_motion_library_panel(
+                                panel,
+                                &mut workspace.search,
+                                snapshot,
+                                235.0,
+                            );
+                        });
+                    },
+                );
+                let main_width = (total_width - sidebar_width - item_spacing).max(250.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(main_width, 360.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |main_ui| {
+                        if snapshot.active_view == "montage" {
+                            Self::render_motion_montage(main_ui, snapshot, &mut persist);
+                        } else {
+                            Self::render_motion_editor_preview(
+                                main_ui,
+                                &mut workspace.playing_since,
+                                &mut workspace.preview_progress,
+                                snapshot,
+                                &mut persist,
+                            );
+                        }
+                    },
+                );
+            });
+        }
+
+        if snapshot.active_view == "editor" {
+            if let Some(sequence) = snapshot.selected_sequence().cloned() {
+                Self::render_motion_settings_panel(
+                    ui,
+                    &sequence,
+                    snapshot,
+                    &mut persist,
+                    &mut pick_media,
+                );
+            } else {
+                crate::ui_theme::workspace_panel(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.heading("Réglages de la séquence");
+                        ui.separator();
+                        ui.small("Sélectionnez une animation pour afficher ses réglages.");
+                        ui.small("Aucune séquence sélectionnée");
+                    });
+                });
+            }
+        }
+        let pending_import_preview = workspace.pending_import.clone();
+        if let Some(snapshot) = pending_import_preview.as_ref() {
+            ui.separator();
+            crate::ui_theme::workspace_panel(ui, |ui| {
+                ui.heading("Aperçu de l’import");
+                ui.label(format!(
+                    "Projet {} · séquence {} · format {} · {} entrée(s) de montage",
+                    snapshot.project_id,
+                    snapshot
+                        .selected_sequence()
+                        .map(|item| item.title.as_str())
+                        .unwrap_or("aucune"),
+                    snapshot.format,
+                    snapshot.montage.len()
+                ));
+                ui.horizontal(|ui| {
+                    if ui
+                        .button("Confirmer et remplacer le brouillon courant")
+                        .clicked()
+                    {
+                        confirm_import = true;
+                    }
+                    if ui.button("Annuler").clicked() {
+                        cancel_import = true;
+                    }
+                });
+            });
+        }
+        if cancel_import {
+            workspace.pending_import = None;
+        }
+        let imported_snapshot = if confirm_import {
+            workspace.pending_import.take()
+        } else {
+            None
+        };
+        let _ = workspace;
+        if let Some(path) = copy_export {
+            self.enqueue_motion_io(
+                &ui_context,
+                project_id.clone(),
+                String::new(),
+                String::new(),
+                MotionIoJob::CopyExportJson { path },
+                "Lecture du JSON Motion pour le presse-papiers…",
+            );
+        }
+        if let Some(path) = open_export_folder {
+            self.enqueue_motion_io(
+                &ui_context,
+                project_id.clone(),
+                String::new(),
+                String::new(),
+                MotionIoJob::OpenExportFolder { path },
+                "Ouverture du dossier de résultat Motion…",
+            );
+        }
+        if persist {
+            self.persist_motion_snapshot(&ui_context);
+        }
+        if do_import {
+            self.import_motion_configuration(&ui_context);
+        }
+        if do_export {
+            self.export_motion_configuration(&ui_context);
+        }
+        if do_prepare_sequence_request {
+            self.prepare_motion_sequence_request(&ui_context);
+        }
+        if do_prepare_sequence_render {
+            self.prepare_motion_sequence_render_action(&ui_context);
+        }
+        if let Some(imported) = imported_snapshot {
+            self.workspaces.motion_workspace.snapshot = Some(imported);
+            self.persist_motion_snapshot(&ui_context);
+            self.workspaces.motion_workspace.notice = Some(
+                "Configuration importée; enregistrement durable en cours pour ce projet."
+                    .to_owned(),
+            );
+        }
+        if let Some(kind) = pick_media {
+            self.import_motion_media(&ui_context, kind);
+        }
+        ui.separator();
+        ui.small("Les 53 séquences Motion disposent d’un précontrôle et d’un rendu WebM HyperFrames approuvé, avec validation du reçu et historique SQLite. Les 123 templates HyperFrames sont disponibles dans leur écran dédié; les commandes d’overlay restent accessibles ci-dessous.");
+    }
 }

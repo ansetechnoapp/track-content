@@ -47,6 +47,7 @@ struct HistoryRow {
 #[derive(Default)]
 struct HistoryEffects {
     open_plan: Option<String>,
+    open_agent_script: Option<Value>,
     artifact_job: Option<(ArtifactRecord, ArtifactAction)>,
     artifact_export: Option<ArtifactRecord>,
     artifact_open: Option<(ArtifactRecord, bool)>,
@@ -73,7 +74,7 @@ fn status_color(ui: &egui::Ui, status: &str) -> egui::Color32 {
 }
 
 impl TrackContentApp {
-    pub(super) fn history_screen_redesigned(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn unified_operations_panel(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.heading("Opérations et résultats");
@@ -91,49 +92,23 @@ impl TrackContentApp {
             });
         });
 
-        let active_project = self
-            .project_catalog
-            .projects
-            .iter()
-            .find(|project| project.project_id == self.shell.project_id);
-        crate::ui_theme::workspace_panel(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(
-                        egui::RichText::new(if active_project.is_some() {
-                            "PROJET ACTIF"
-                        } else {
-                            "PÉRIMÈTRE GLOBAL"
-                        })
-                        .size(10.0)
-                        .strong()
-                        .color(crate::ui_theme::accent(ui)),
-                    );
-                    if let Some(project) = active_project {
-                        ui.label(egui::RichText::new(&project.title).size(17.0).strong());
-                        ui.small(format!("projectId · {}", project.project_id));
-                    } else {
-                        ui.label(egui::RichText::new("Aucun projet actif").size(17.0).strong());
-                        ui.small("Les plans natifs et les scripts globaux restent consultables.");
-                    }
-                });
-                ui.separator();
-                ui.vertical(|ui| {
-                    ui.label("Portée des données");
-                    ui.small(format!(
-                        "Plans natifs sur cet ordinateur · scripts agents ({})",
-                        if self.shell.project_id.trim().is_empty() {
-                            "desktop-global"
-                        } else {
-                            self.shell.project_id.as_str()
-                        }
-                    ));
-                    ui.small(
-                        "Opérations et artefacts sont limités au projectId actif; les fichiers restent sur disque.",
-                    );
-                });
-            });
-        });
+        ui.label(
+            egui::RichText::new("Portée des données")
+                .strong()
+                .color(crate::ui_theme::accent(ui)),
+        );
+        ui.small(format!(
+            "Plans natifs sur cet ordinateur · scripts agents ({})",
+            if self.shell.project_id.trim().is_empty() {
+                "desktop-global"
+            } else {
+                self.shell.project_id.as_str()
+            }
+        ));
+        ui.small(
+            "Opérations et artefacts sont limités au projectId actif; les fichiers restent sur disque.",
+        );
+        ui.add_space(6.0);
 
         let mut available_statuses = vec!["Tous".to_owned()];
         available_statuses.extend(self.shell.history.iter().map(|run| run.status.clone()));
@@ -359,13 +334,13 @@ impl TrackContentApp {
         ));
         ui.add_space(8.0);
 
-        let min_panel_height = if ui.available_width() >= 1_000.0 {
-            610.0
+        let min_panel_height = if ui.available_width() >= 620.0 {
+            430.0
         } else {
-            390.0
+            340.0
         };
         let mut effects = HistoryEffects::default();
-        if ui.available_width() >= 1_000.0 {
+        if ui.available_width() >= 620.0 {
             ui.columns(2, |columns| {
                 self.history_journal_panel(&mut columns[0], &rows, min_panel_height);
                 effects = self.history_inspector_panel(&mut columns[1], &rows, min_panel_height);
@@ -378,6 +353,9 @@ impl TrackContentApp {
 
         if let Some(run_id) = effects.open_plan {
             self.open_run(&run_id);
+        }
+        if let Some(run) = effects.open_agent_script {
+            self.open_agent_scripts_for_run(run);
         }
         if let Some((artifact, action)) = effects.artifact_job {
             self.start_artifact_job(&artifact, action);
@@ -696,6 +674,9 @@ impl TrackContentApp {
                                         });
                                     }
                                 });
+                            }
+                            if ui.button("Ouvrir dans Scripts agents").clicked() {
+                                effects.open_agent_script = Some(run.clone());
                             }
                         } else {
                             ui.label("Cette exécution de script n’est plus présente dans l’historique chargé.");

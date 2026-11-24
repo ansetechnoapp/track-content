@@ -167,14 +167,14 @@ pub(super) fn motion_templates_panel(
         egui::RichText::new("TEMPLATES MOTION")
             .small()
             .strong()
-            .color(ACCENT),
+            .color(ACCENT()),
     );
     ui.label(
         egui::RichText::new(
             "Scènes décomposables de 30 s et briques superposables, posées en calques natifs.",
         )
         .small()
-        .color(TEXT_MUTED),
+        .color(TEXT_MUTED()),
     );
     ui.add_space(8.0);
 
@@ -258,7 +258,7 @@ fn scenes_tab(
         ui.label(
             egui::RichText::new("Aucun gabarit motion disponible.")
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
         return;
     }
@@ -310,8 +310,8 @@ fn scene_card(
     let thumb_h = (inner_w * 0.65).max(46.0);
 
     egui::Frame::new()
-        .fill(PANEL_RAISED)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL_RAISED())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .corner_radius(egui::CornerRadius::same(6))
         .inner_margin(egui::Margin::same(6))
         .show(ui, |ui| {
@@ -356,7 +356,7 @@ fn scene_card(
                 egui::CornerRadius::same(4),
                 egui::Stroke::new(
                     if is_active { 1.5 } else { 1.0 },
-                    if is_active { ACCENT } else { SEPARATOR },
+                    if is_active { ACCENT() } else { SEPARATOR() },
                 ),
                 egui::StrokeKind::Inside,
             );
@@ -364,7 +364,7 @@ fn scene_card(
             let font = egui::FontId::proportional(8.5);
             let formats_badge = format!("{} · {} s", formats, manifest.duration_seconds_default);
             let badge_fits = painter
-                .layout_no_wrap(formats_badge.clone(), font.clone(), TEXT_MUTED)
+                .layout_no_wrap(formats_badge.clone(), font.clone(), TEXT_MUTED())
                 .size()
                 .x
                 <= thumb_rect.width() - 14.0;
@@ -374,7 +374,7 @@ fn scene_card(
                 format!("{} s", manifest.duration_seconds_default)
             };
             let badge_width = painter
-                .layout_no_wrap(badge_text.clone(), font.clone(), TEXT_MUTED)
+                .layout_no_wrap(badge_text.clone(), font.clone(), TEXT_MUTED())
                 .size()
                 .x
                 + 8.0;
@@ -392,7 +392,7 @@ fn scene_card(
                 egui::Align2::CENTER_CENTER,
                 badge_text,
                 font,
-                TEXT_MUTED,
+                TEXT_MUTED(),
             );
 
             let icon_center = egui::pos2(thumb_rect.right() - 12.0, thumb_rect.bottom() - 12.0);
@@ -403,11 +403,11 @@ fn scene_card(
                 egui::Stroke::new(1.0, egui::Color32::from_white_alpha(50)),
             );
             let icon_color = if !can_edit {
-                TEXT_DISABLED
+                TEXT_DISABLED()
             } else if is_active {
-                ACCENT
+                ACCENT()
             } else {
-                TEXT
+                TEXT()
             };
             painter.line_segment(
                 [
@@ -432,7 +432,7 @@ fn scene_card(
                     egui::RichText::new(&manifest.name)
                         .small()
                         .strong()
-                        .color(if is_active { ACCENT } else { TEXT }),
+                        .color(if is_active { ACCENT() } else { TEXT() }),
                 )
                 .truncate(),
             );
@@ -444,11 +444,11 @@ fn scene_card(
                     egui::CursorIcon::NotAllowed
                 })
                 .on_hover_ui(|ui| {
-                    ui.label(egui::RichText::new(&manifest.name).strong().color(TEXT));
+                    ui.label(egui::RichText::new(&manifest.name).strong().color(TEXT()));
                     ui.label(
                         egui::RichText::new(&manifest.description)
                             .size(TEXT_SMALL)
-                            .color(TEXT_MUTED),
+                            .color(TEXT_MUTED()),
                     );
                     ui.label(
                         egui::RichText::new(format!(
@@ -456,7 +456,7 @@ fn scene_card(
                             manifest.duration_seconds_default, brick_count, formats
                         ))
                         .size(TEXT_TINY)
-                        .color(ACCENT),
+                        .color(ACCENT()),
                     );
                 });
             });
@@ -515,7 +515,7 @@ fn components_tab(
             "Une brique = une piste sémantique du gabarit, posée seule et sans fond.",
         )
         .small()
-        .color(TEXT_MUTED),
+        .color(TEXT_MUTED()),
     );
     search_field(ui, &mut editor_ui.template_search_query, "Rechercher une brique");
     ui.add_space(6.0);
@@ -553,8 +553,8 @@ fn components_tab(
                     .count();
                 let row_id = format!("{}::{}", manifest.id, track_name);
                 egui::Frame::new()
-                    .fill(PANEL_RAISED)
-                    .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                    .fill(PANEL_RAISED())
+                    .stroke(egui::Stroke::new(1.0, SEPARATOR()))
                     .corner_radius(egui::CornerRadius::same(6))
                     .inner_margin(egui::Margin::same(6))
                     .show(ui, |ui| {
@@ -611,9 +611,9 @@ fn components_tab(
                                             .small()
                                             .strong()
                                             .color(if drag_response.hovered() {
-                                                ACCENT
+                                                ACCENT()
                                             } else {
-                                                TEXT
+                                                TEXT()
                                             }),
                                         )
                                         .truncate(),
@@ -627,7 +627,7 @@ fn components_tab(
                                                 if clip_count > 1 { "s" } else { "" }
                                             ))
                                             .size(TEXT_TINY)
-                                            .color(TEXT_MUTED),
+                                            .color(TEXT_MUTED()),
                                         )
                                         .truncate(),
                                     );
@@ -639,7 +639,7 @@ fn components_tab(
                                         egui::Button::new(
                                             egui::RichText::new("+ Superposer")
                                                 .size(TEXT_TINY)
-                                                .color(if can_edit { ACCENT } else { TEXT_DISABLED }),
+                                                .color(if can_edit { ACCENT() } else { TEXT_DISABLED() }),
                                         )
                                         .frame(false),
                                     )
@@ -716,8 +716,8 @@ fn web_styles_tab(
         "Crée un gabarit motion réutilisable avec son fond et ses couleurs."
     };
     egui::Frame::new()
-        .fill(PANEL_RAISED)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL_RAISED())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .corner_radius(egui::CornerRadius::same(6))
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
@@ -726,7 +726,7 @@ fn web_styles_tab(
                 egui::RichText::new("ENREGISTRER LA SÉLECTION")
                     .small()
                     .strong()
-                    .color(ACCENT),
+                    .color(ACCENT()),
             );
             ui.label(
                 egui::RichText::new(format!(
@@ -736,7 +736,7 @@ fn web_styles_tab(
                     if selected_text_count > 1 { "s" } else { "" }
                 ))
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -768,8 +768,8 @@ fn web_styles_tab(
     ui.add_space(10.0);
 
     egui::Frame::new()
-        .fill(PANEL_RAISED)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL_RAISED())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .corner_radius(egui::CornerRadius::same(6))
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
@@ -778,14 +778,14 @@ fn web_styles_tab(
                 egui::RichText::new("EXTRACTEUR DE STYLE WEB")
                     .small()
                     .strong()
-                    .color(ACCENT),
+                    .color(ACCENT()),
             );
             ui.label(
                 egui::RichText::new(
                     "Analyse une vidéo de référence (30 s max) et produit un blueprint JSON réutilisable.",
                 )
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
             ui.add_space(6.0);
             ui.add(
@@ -842,8 +842,8 @@ fn search_field(ui: &mut egui::Ui, query: &mut String, hint: &str) {
 }
 
 fn paint_scene_thumbnail(painter: &egui::Painter, rect: egui::Rect, manifest: &TemplateManifest) {
-    let background = manifest_color(manifest, "backgroundColor", PANEL);
-    let accent = manifest_color(manifest, "accentColor", ACCENT);
+    let background = manifest_color(manifest, "backgroundColor", PANEL());
+    let accent = manifest_color(manifest, "accentColor", ACCENT());
     let secondary = manifest_color(manifest, "secondaryColor", accent);
     painter.rect_filled(rect, egui::CornerRadius::same(4), background);
     match manifest.id.as_str() {
@@ -860,7 +860,7 @@ fn paint_scene_thumbnail(painter: &egui::Painter, rect: egui::Rect, manifest: &T
                 rect.left_top() + egui::vec2(rect.width() * 0.08, rect.height() * 0.42),
                 rect.right_bottom() - egui::vec2(rect.width() * 0.3, rect.height() * 0.16),
             );
-            painter.rect_filled(terminal, egui::CornerRadius::same(2), PANEL_HEADER);
+            painter.rect_filled(terminal, egui::CornerRadius::same(2), PANEL_HEADER());
             for line in 0..3 {
                 painter.line_segment(
                     [
@@ -911,7 +911,7 @@ fn paint_scene_thumbnail(painter: &egui::Painter, rect: egui::Rect, manifest: &T
             ];
             painter.add(egui::Shape::convex_polygon(
                 tilted,
-                PANEL_HEADER,
+                PANEL_HEADER(),
                 egui::Stroke::new(1.2, accent),
             ));
             let center = rect.left_top() + egui::vec2(rect.width() * 0.74, rect.height() * 0.52);
@@ -1007,7 +1007,7 @@ fn paint_scene_thumbnail(painter: &egui::Painter, rect: egui::Rect, manifest: &T
     painter.rect_stroke(
         rect,
         egui::CornerRadius::same(4),
-        egui::Stroke::new(1.0, SEPARATOR),
+        egui::Stroke::new(1.0, SEPARATOR()),
         egui::StrokeKind::Inside,
     );
 }
@@ -1018,8 +1018,8 @@ fn paint_brick_thumbnail(
     manifest: &TemplateManifest,
     track_name: &str,
 ) {
-    let accent = manifest_color(manifest, "accentColor", ACCENT);
-    painter.rect_filled(rect, egui::CornerRadius::same(3), PANEL);
+    let accent = manifest_color(manifest, "accentColor", ACCENT());
+    painter.rect_filled(rect, egui::CornerRadius::same(3), PANEL());
     let clips = manifest
         .timeline_recipe
         .clips
@@ -1052,7 +1052,7 @@ fn paint_brick_thumbnail(
     painter.rect_stroke(
         rect,
         egui::CornerRadius::same(3),
-        egui::Stroke::new(1.0, SEPARATOR),
+        egui::Stroke::new(1.0, SEPARATOR()),
         egui::StrokeKind::Inside,
     );
 }
@@ -1101,7 +1101,7 @@ pub(super) fn motion_template_inspector(
         ))
         .small()
         .strong()
-        .color(ACCENT),
+        .color(ACCENT()),
     );
     let component_total = instance.track_ids.len();
     let hidden_tracks = workspace
@@ -1122,7 +1122,7 @@ pub(super) fn motion_template_inspector(
             }
         ))
         .small()
-        .color(TEXT_MUTED),
+        .color(TEXT_MUTED()),
     );
     ui.add_space(8.0);
 
@@ -1185,7 +1185,7 @@ pub(super) fn motion_template_inspector(
         egui::RichText::new("STRUCTURE")
             .small()
             .strong()
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
     );
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
@@ -1241,7 +1241,7 @@ fn components_block(
         egui::RichText::new("COMPOSANTS DÉCOMPOSABLES")
             .small()
             .strong()
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
     );
     let tracks = manifest
         .timeline_recipe
@@ -1284,18 +1284,18 @@ fn components_block(
             ui.label(
                 egui::RichText::new(brick_label(&manifest.id, track_name))
                     .small()
-                    .color(if visible { TEXT } else { TEXT_MUTED }),
+                    .color(if visible { TEXT() } else { TEXT_MUTED() }),
             );
             ui.label(
                 egui::RichText::new(format!("{count}"))
                     .size(TEXT_TINY)
-                    .color(TEXT_DISABLED),
+                    .color(TEXT_DISABLED()),
             );
             if hidden_tracks.contains(track_id) {
                 ui.label(
                     egui::RichText::new("repliée")
                         .size(TEXT_TINY)
-                        .color(TEXT_DISABLED),
+                        .color(TEXT_DISABLED()),
                 );
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1332,7 +1332,7 @@ fn components_block(
                         egui::Button::new(
                             egui::RichText::new(if visible { "Affiché" } else { "Masqué" })
                                 .size(TEXT_TINY)
-                                .color(if visible { ACCENT } else { TEXT_DISABLED }),
+                                .color(if visible { ACCENT() } else { TEXT_DISABLED() }),
                         )
                         .frame(false),
                     )
@@ -1439,7 +1439,7 @@ fn palette_row(
         egui::RichText::new("PALETTES DE RÉFÉRENCE")
             .small()
             .strong()
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
     );
     let mut applied: Option<Map<String, Value>> = None;
     ui.horizontal_wrapped(|ui| {
@@ -1471,9 +1471,9 @@ fn palette_row(
                 .add_enabled(
                     !read_only,
                     egui::Button::new(
-                        egui::RichText::new(label).size(TEXT_TINY).color(TEXT),
+                        egui::RichText::new(label).size(TEXT_TINY).color(TEXT()),
                     )
-                    .fill(from_hex(accent, PANEL_RAISED)),
+                    .fill(from_hex(accent, PANEL_RAISED())),
                 )
                 .on_hover_text(format!("Fond {background} · accent {accent} · secondaire {secondary}"));
             if response.clicked() {
@@ -1499,7 +1499,7 @@ fn parameter_form(
         egui::RichText::new("PARAMÈTRES DU GABARIT")
             .small()
             .strong()
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
     );
     let mut parameters = instance
         .parameters
@@ -1568,7 +1568,7 @@ fn parameter_form(
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.label(&parameter.label);
-                        let mut color = from_hex(&hex, PANEL_RAISED);
+                        let mut color = from_hex(&hex, PANEL_RAISED());
                         if ui.color_edit_button_srgba(&mut color).changed() {
                             parameters.insert(parameter.key.clone(), Value::String(to_hex(color)));
                             changed = true;
@@ -1721,7 +1721,7 @@ fn list_parameter(
     if values.len() < maximum
         && ui
             .add(
-                egui::Button::new(egui::RichText::new("+ Ajouter").size(TEXT_TINY).color(ACCENT))
+                egui::Button::new(egui::RichText::new("+ Ajouter").size(TEXT_TINY).color(ACCENT()))
                     .frame(false),
             )
             .clicked()

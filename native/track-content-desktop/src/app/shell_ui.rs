@@ -15,6 +15,7 @@ struct ApplicationMenuActions {
     toggle_right_panel_focus: bool,
 }
 
+#[cfg(not(windows))]
 #[derive(Clone, Copy)]
 enum NavigationRailEntry {
     Separator,
@@ -26,11 +27,17 @@ enum NavigationRailEntry {
     Settings,
 }
 
-const NAVIGATION_RAIL_ORDER: [NavigationRailEntry; 7] = [
+#[cfg(not(windows))]
+const NAVIGATION_RAIL_ORDER: [NavigationRailEntry; 6] = [
     NavigationRailEntry::Destination {
         screen: Screen::Home,
         icon: crate::shell_icons::Icon::Home,
         tooltip: "Accueil agents",
+    },
+    NavigationRailEntry::Destination {
+        screen: Screen::AgentScripts,
+        icon: crate::shell_icons::Icon::AgentScripts,
+        tooltip: "Scripts agents",
     },
     NavigationRailEntry::Destination {
         screen: Screen::Projects,
@@ -42,18 +49,8 @@ const NAVIGATION_RAIL_ORDER: [NavigationRailEntry; 7] = [
         icon: crate::shell_icons::Icon::Production,
         tooltip: "Nouvelle production",
     },
-    NavigationRailEntry::Destination {
-        screen: Screen::History,
-        icon: crate::shell_icons::Icon::History,
-        tooltip: "Opérations et résultats",
-    },
     NavigationRailEntry::Settings,
     NavigationRailEntry::Separator,
-    NavigationRailEntry::Destination {
-        screen: Screen::Sites,
-        icon: crate::shell_icons::Icon::Sites,
-        tooltip: "Sites et médias",
-    },
 ];
 
 fn is_fixed_right_dock_screen(screen: Screen) -> bool {
@@ -141,44 +138,6 @@ fn work_panel_add_menu(
     actions
 }
 
-fn application_titlebar_visuals() -> egui::Visuals {
-    let background = egui::Color32::from_rgb(31, 31, 31);
-    let foreground = egui::Color32::from_rgb(189, 192, 196);
-    let hover_background = egui::Color32::from_rgb(55, 56, 59);
-    let active_background = egui::Color32::from_rgb(67, 68, 71);
-
-    let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = background;
-    visuals.window_fill = egui::Color32::from_rgb(38, 39, 41);
-    visuals.window_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(65, 66, 69));
-    visuals.window_corner_radius = egui::CornerRadius::same(4);
-    visuals.menu_corner_radius = egui::CornerRadius::same(4);
-    visuals.hyperlink_color = foreground;
-
-    visuals.widgets.noninteractive.bg_fill = background;
-    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::NONE;
-    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, foreground);
-
-    visuals.widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
-    visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
-    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, foreground);
-
-    visuals.widgets.hovered.weak_bg_fill = hover_background;
-    visuals.widgets.hovered.bg_stroke = egui::Stroke::NONE;
-    visuals.widgets.hovered.fg_stroke =
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(232, 234, 237));
-
-    visuals.widgets.active.weak_bg_fill = active_background;
-    visuals.widgets.active.bg_stroke = egui::Stroke::NONE;
-    visuals.widgets.active.fg_stroke =
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(232, 234, 237));
-
-    visuals.selection.bg_fill = crate::ui_theme::STUDIO_SELECTION;
-    visuals.selection.stroke = egui::Stroke::new(1.0, crate::ui_theme::STUDIO_ACCENT);
-    visuals.widgets.open = visuals.widgets.hovered;
-    visuals
-}
-
 fn effective_work_panel_dock(
     screen: Screen,
     preferred: crate::layout::DockPosition,
@@ -212,8 +171,6 @@ fn primary_section_label(screen: Screen) -> &'static str {
         Screen::Browser => "Navigateur",
         Screen::EditingStudio => "Studio de montage",
         Screen::HyperframesStudio => "HyperFrames Studio",
-        // Sites is a separate rail destination; the selector remains a route back to the Atelier.
-        Screen::Sites => "Atelier natif",
         _ => "Atelier natif",
     }
 }
@@ -270,7 +227,7 @@ fn sidebar_workspace_title_selector(
         widget.bg_fill = egui::Color32::TRANSPARENT;
         widget.weak_bg_fill = egui::Color32::TRANSPARENT;
         widget.bg_stroke = egui::Stroke::NONE;
-        widget.fg_stroke = egui::Stroke::new(1.0, tokens::TEXT_PRIMARY);
+        widget.fg_stroke = egui::Stroke::new(1.0, tokens::TEXT_PRIMARY());
     }
 
     let mut selected_action = None;
@@ -281,14 +238,14 @@ fn sidebar_workspace_title_selector(
                 egui::RichText::new("Track Content")
                     .size(13.5)
                     .strong()
-                    .color(tokens::TEXT_PRIMARY),
+                    .color(tokens::TEXT_PRIMARY()),
             )
             .icon(|ui, rect, _visuals, _open| {
                 crate::shell_icons::paint(
                     ui.painter(),
                     rect,
                     crate::shell_icons::Icon::ChevronDown,
-                    tokens::TEXT_SECONDARY,
+                    tokens::TEXT_SECONDARY(),
                 );
             })
             // Le titre cède la place aux deux icônes de l'en-tête (2 × 26 + espacements).
@@ -407,27 +364,27 @@ impl TrackContentApp {
     ) -> (String, crate::shell_icons::Icon) {
         let (mut title, icon) = match tab.screen {
             Screen::Home => ("Accueil agents".to_owned(), crate::shell_icons::Icon::Home),
+            Screen::AgentScripts => (
+                "Scripts agents".to_owned(),
+                crate::shell_icons::Icon::AgentScripts,
+            ),
             Screen::Settings => ("Paramètres".to_owned(), crate::shell_icons::Icon::Settings),
             Screen::Browser => ("Navigateur".to_owned(), crate::shell_icons::Icon::Browser),
             Screen::EditingStudio => (
                 "Studio de montage".to_owned(),
                 crate::shell_icons::Icon::Play,
             ),
+            Screen::Motion => (
+                "Motion natif".to_owned(),
+                crate::shell_icons::Icon::Timeline,
+            ),
             Screen::HyperframesStudio => (
                 "HyperFrames Studio".to_owned(),
                 crate::shell_icons::Icon::Play,
             ),
-            Screen::Sites => (
-                "Sites et médias".to_owned(),
-                crate::shell_icons::Icon::Sites,
-            ),
             Screen::Production => (
                 "Nouvelle production".to_owned(),
                 crate::shell_icons::Icon::Production,
-            ),
-            Screen::History => (
-                "Opérations et résultats".to_owned(),
-                crate::shell_icons::Icon::History,
             ),
             Screen::Projects => ("Projets".to_owned(), crate::shell_icons::Icon::Projects),
             Screen::Import => (
@@ -482,6 +439,18 @@ impl TrackContentApp {
         let Some(tab) = self.shell.open_tabs.get(index).cloned() else {
             return;
         };
+        if tab.screen == Screen::Projects {
+            self.shell.open_tabs[index] = WorkspaceTab::for_screen(Screen::EditingStudio);
+            self.shell.active_tab_index = index;
+            self.shell.screen = Screen::EditingStudio;
+            self.shell.browser_surface = BrowserSurface::Navigator;
+            #[cfg(windows)]
+            self.shell
+                .project_panel_interaction
+                .open_pinned(&mut self.shell.project_panel_open);
+            self.refresh_screen_on_activation();
+            return;
+        }
         self.shell.active_tab_index = index;
         self.shell.screen = tab.screen;
         self.shell.browser_surface = tab.browser_surface;
@@ -493,11 +462,6 @@ impl TrackContentApp {
     }
 
     fn refresh_screen_on_activation(&mut self) {
-        if self.shell.screen == Screen::Projects {
-            self.refresh_projects();
-        } else if self.shell.screen == Screen::History {
-            self.refresh_operations();
-        }
         if Self::is_native_mode_screen(self.shell.screen) {
             self.shell.last_native_screen = self.shell.screen;
         }
@@ -511,6 +475,10 @@ impl TrackContentApp {
     }
 
     pub(super) fn open_or_focus_tab(&mut self, target: WorkspaceTab) -> bool {
+        if target.screen == Screen::Projects {
+            self.open_project_sidebar();
+            return false;
+        }
         self.sync_active_tab_from_screen();
         let target_surface = target.browser_surface;
         let index = if let Some(index) = self.tab_index_for(&target) {
@@ -522,7 +490,12 @@ impl TrackContentApp {
         self.request_tab_activation(index, target_surface)
     }
 
+    #[cfg(not(windows))]
     fn open_new_tab(&mut self, target: WorkspaceTab) -> bool {
+        if target.screen == Screen::Projects {
+            self.open_project_sidebar();
+            return false;
+        }
         self.sync_active_tab_from_screen();
         if target.screen == Screen::Browser {
             return self.open_or_focus_tab(target);
@@ -532,36 +505,18 @@ impl TrackContentApp {
         self.request_tab_activation(self.shell.open_tabs.len() - 1, target_surface)
     }
 
+    #[cfg(not(windows))]
     fn open_navigation_destination(&mut self, screen: Screen) {
+        if screen == Screen::Projects {
+            self.open_project_sidebar();
+            return;
+        }
         let target = WorkspaceTab::for_screen(screen);
         if target.screen == Screen::Browser {
             self.open_or_focus_tab(target);
             return;
         }
         self.open_new_tab(target);
-    }
-
-    pub(super) fn open_studio_script_output(&mut self) {
-        self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
-        self.workspaces.panel.activate(RightPanelTab::Output);
-        self.workspaces.panel.set_visible(true);
-        self.shell.layout_preferences.panel_visible = true;
-        self.mark_layout_preferences_dirty();
-    }
-
-    fn navigate_current_tab(&mut self, target: WorkspaceTab) {
-        if self.shell.open_tabs.is_empty() {
-            self.shell.open_tabs.push(target);
-            self.shell.active_tab_index = 0;
-        } else {
-            self.shell.active_tab_index = self
-                .shell
-                .active_tab_index
-                .min(self.shell.open_tabs.len() - 1);
-            self.shell.open_tabs[self.shell.active_tab_index] = target;
-        }
-        let surface = self.shell.open_tabs[self.shell.active_tab_index].browser_surface;
-        self.request_tab_activation(self.shell.active_tab_index, surface);
     }
 
     fn request_tab_activation(&mut self, index: usize, browser_surface: BrowserSurface) -> bool {
@@ -601,7 +556,24 @@ impl TrackContentApp {
     }
 
     pub(super) fn navigate_to_primary(&mut self, screen: Screen) {
+        if screen == Screen::Projects {
+            self.open_project_sidebar();
+            return;
+        }
         self.open_or_focus_tab(WorkspaceTab::for_screen(screen));
+    }
+
+    /// Ouvre la Sidebar Projets en gardant l'espace central courant.
+    pub(super) fn open_project_sidebar(&mut self) {
+        #[cfg(windows)]
+        self.shell
+            .project_panel_interaction
+            .open_pinned(&mut self.shell.project_panel_open);
+
+        #[cfg(not(windows))]
+        {
+            self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
+        }
     }
 
     pub(super) fn close_tab_now(&mut self, index: usize) {
@@ -644,12 +616,14 @@ impl TrackContentApp {
     pub(super) fn is_native_mode_screen(screen: Screen) -> bool {
         !matches!(
             screen,
-            Screen::Browser | Screen::Sites | Screen::EditingStudio | Screen::HyperframesStudio
+            Screen::Browser | Screen::EditingStudio | Screen::HyperframesStudio | Screen::Projects
         )
     }
 
     pub(super) fn native_mode_destination(last_native_screen: Screen) -> Screen {
-        if Self::is_native_mode_screen(last_native_screen) {
+        if last_native_screen == Screen::Projects {
+            Screen::EditingStudio
+        } else if Self::is_native_mode_screen(last_native_screen) {
             last_native_screen
         } else {
             Screen::Home
@@ -675,7 +649,6 @@ impl TrackContentApp {
                     crate::layout::LayoutSurface::HyperframesStudio
                 }
             },
-            Screen::Sites => crate::layout::LayoutSurface::Sites,
             Screen::EditingStudio => crate::layout::LayoutSurface::EditingStudio,
             Screen::HyperframesStudio => crate::layout::LayoutSurface::HyperframesStudio,
             _ => crate::layout::LayoutSurface::Workspace,
@@ -836,27 +809,6 @@ impl TrackContentApp {
         }
     }
 
-    pub(super) fn select_fallback_right_panel_tab(&mut self) {
-        let tab = self
-            .workspaces
-            .panel
-            .open_tabs()
-            .iter()
-            .rev()
-            .copied()
-            .find(|tab| match tab {
-                RightPanelTab::Browser => self.workspaces.panel.browser_open,
-                RightPanelTab::ArtifactPreview => self.artifact_video_preview_available(),
-                RightPanelTab::MediaViewer => self.media_viewer.open,
-                _ => true,
-            })
-            .unwrap_or(RightPanelTab::Browser);
-        if tab == RightPanelTab::Browser {
-            self.workspaces.panel.browser_open = true;
-        }
-        self.workspaces.panel.select(tab);
-    }
-
     pub(super) fn set_work_panel_visible(&mut self, visible: bool, ctx: &egui::Context) {
         self.shell.layout_preferences.panel_visible = visible;
         self.workspaces.panel.set_visible(visible);
@@ -968,7 +920,7 @@ impl TrackContentApp {
                 self.mark_layout_preferences_dirty();
                 self.workspaces.panel.activate(RightPanelTab::MediaViewer);
             }
-            RightPanelTab::Journal | RightPanelTab::Ports | RightPanelTab::Output => {
+            RightPanelTab::Journal | RightPanelTab::Ports => {
                 self.shell.layout_preferences.panel_visible = true;
                 self.workspaces.panel.activate(tab);
                 self.mark_layout_preferences_dirty();
@@ -1085,12 +1037,7 @@ impl TrackContentApp {
         let workspace_actions_visible = true;
         let browser_screen = self.shell.screen == Screen::Browser;
         let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
-        let studio_sidebar = self.shell.screen == Screen::EditingStudio;
-        let panel_was_open = if studio_sidebar {
-            super::project_selector_ui::projects_list_expanded(ctx)
-        } else {
-            self.shell.project_panel_open
-        };
+        let panel_was_open = self.shell.project_panel_open;
         let mut menu_actions = ApplicationMenuActions::default();
         let mut window_control = None;
         let mut action_responses = crate::app::native_titlebar::ActionButtonResponses::default();
@@ -1122,12 +1069,12 @@ impl TrackContentApp {
             .exact_height(crate::app::native_titlebar::HEIGHT)
             .frame(
                 egui::Frame::new()
-                    .fill(egui::Color32::from_rgb(31, 31, 31))
+                    .fill(crate::ui_theme::application_titlebar_visuals().panel_fill)
                     .stroke(egui::Stroke::NONE)
                     .inner_margin(egui::Margin::same(0)),
             )
             .show(ctx, |ui| {
-                ui.style_mut().visuals = application_titlebar_visuals();
+                ui.style_mut().visuals = crate::ui_theme::application_titlebar_visuals();
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.horizontal(|ui| {
                     ui.add_space(1.0);
@@ -1135,19 +1082,12 @@ impl TrackContentApp {
                         super::project_selector_ui::project_panel_toggle_button(
                             ui,
                             panel_was_open,
-                            studio_sidebar,
                         );
-                    if studio_sidebar {
-                        if project_panel_toggle_response.clicked() {
-                            super::project_selector_ui::toggle_projects_list(ctx);
-                        }
-                    } else {
-                        self.shell.project_panel_interaction.observe_toggle(
-                            ctx,
-                            &project_panel_toggle_response,
-                            &mut self.shell.project_panel_open,
-                        );
-                    }
+                    self.shell.project_panel_interaction.observe_toggle(
+                        ctx,
+                        &project_panel_toggle_response,
+                        &mut self.shell.project_panel_open,
+                    );
                     if application_menus_visible {
                         ui.add_space(8.0);
                         menu_actions = self.draw_application_menus(ui);
@@ -1202,13 +1142,9 @@ impl TrackContentApp {
                                 &self.shell.project_title,
                             );
                             if capsule.clicked() {
-                                if studio_sidebar {
-                                    super::project_selector_ui::toggle_projects_list(ctx);
-                                } else {
-                                    self.shell
-                                        .project_panel_interaction
-                                        .toggle_pinned(ctx, &mut self.shell.project_panel_open);
-                                }
+                                self.shell
+                                    .project_panel_interaction
+                                    .toggle_pinned(ctx, &mut self.shell.project_panel_open);
                             }
                             crate::app::native_titlebar::titlebar_drag_zone(
                                 ui,
@@ -1236,6 +1172,7 @@ impl TrackContentApp {
                                 let editing_view_active = matches!(
                                     editor_ui.view,
                                     super::app_state::EditingStudioView::MontageVideo
+                                        | super::app_state::EditingStudioView::ReferenceComparison
                                         | super::app_state::EditingStudioView::Timeline
                                         | super::app_state::EditingStudioView::TextAudioWorkshop
                                         | super::app_state::EditingStudioView::AudioWorkshop
@@ -1254,21 +1191,21 @@ impl TrackContentApp {
                                 let (status_label, status_color) = if composition.error.is_some() {
                                     (
                                         "Montage en erreur",
-                                        super::editing_studio_theme::ERROR,
+                                        super::editing_studio_theme::ERROR(),
                                     )
                                 } else if composition.loading {
-                                    ("Chargement…", crate::app::studio_shell_theme::TEXT_SECONDARY)
+                                    ("Chargement…", crate::app::studio_shell_theme::TEXT_SECONDARY())
                                 } else if composition.saving {
                                     (
                                         "Enregistrement…",
-                                        crate::app::studio_shell_theme::TEXT_SECONDARY,
+                                        crate::app::studio_shell_theme::TEXT_SECONDARY(),
                                     )
                                 } else if composition.dirty {
-                                    ("À enregistrer", crate::app::studio_shell_theme::TEXT_SECONDARY)
+                                    ("À enregistrer", crate::app::studio_shell_theme::TEXT_SECONDARY())
                                 } else if composition.active.is_some() {
-                                    ("Enregistré", crate::app::studio_shell_theme::ACCENT)
+                                    ("Enregistré", crate::app::studio_shell_theme::ACCENT())
                                 } else {
-                                    ("Aucun montage", crate::app::studio_shell_theme::TEXT_SECONDARY)
+                                    ("Aucun montage", crate::app::studio_shell_theme::TEXT_SECONDARY())
                                 };
                                 let save_on_click =
                                     composition.dirty && !composition.saving;
@@ -1296,7 +1233,7 @@ impl TrackContentApp {
                                         ui,
                                         &copilote_label,
                                         if copilote_issues == 0 {
-                                            crate::app::studio_shell_theme::TEXT_SECONDARY
+                                            crate::app::studio_shell_theme::TEXT_SECONDARY()
                                         } else {
                                             crate::ui_theme::warning(ui)
                                         },
@@ -1426,6 +1363,14 @@ impl TrackContentApp {
 
     fn draw_application_menus(&mut self, ui: &mut egui::Ui) -> ApplicationMenuActions {
         let mut actions = ApplicationMenuActions::default();
+        ui.menu_button("Menu", |ui| {
+            actions = self.draw_application_menu_groups(ui);
+        });
+        actions
+    }
+
+    fn draw_application_menu_groups(&mut self, ui: &mut egui::Ui) -> ApplicationMenuActions {
+        let mut actions = ApplicationMenuActions::default();
         let right_panel_focus_enabled = self.right_panel_focus_control_enabled();
 
         ui.menu_button("Fichier", |ui| {
@@ -1447,8 +1392,6 @@ impl TrackContentApp {
                 ui.close();
             }
         });
-        #[cfg(windows)]
-        ui.add_space(7.0);
         ui.menu_button("Modifier", |ui| {
             let can_copy_project = !self.shell.project_id.is_empty();
             if ui
@@ -1473,15 +1416,15 @@ impl TrackContentApp {
                 ui.close();
             }
             if ui.button("Effacer les recherches").clicked() {
-                self.scripts.search.clear();
+                self.agent_scripts.search.clear();
+                self.agent_scripts.history_search.clear();
+                self.agent_scripts.log_search.clear();
                 self.shell.operations_search.clear();
                 self.dossier.search.clear();
                 self.capcut.history_search.clear();
                 ui.close();
             }
         });
-        #[cfg(windows)]
-        ui.add_space(7.0);
         ui.menu_button("Affichage", |ui| {
             if ui
                 .add_enabled(
@@ -1502,12 +1445,21 @@ impl TrackContentApp {
                 actions.toggle_right_panel_focus = true;
                 ui.close();
             }
+            let can_toggle_work_panel = self.shell.screen != Screen::Browser;
+            let toggle_work_panel_label = match (
+                self.shell.layout_preferences.panel_visible,
+                can_toggle_work_panel,
+            ) {
+                (true, true) => "Masquer le panneau  Ctrl+J",
+                (false, true) => "Afficher le panneau  Ctrl+J",
+                (true, false) => "Masquer le panneau",
+                (false, false) => "Afficher le panneau",
+            };
             if ui
-                .button(if self.shell.layout_preferences.panel_visible {
-                    "Masquer le panneau  Ctrl+J"
-                } else {
-                    "Afficher le panneau  Ctrl+J"
-                })
+                .add_enabled(
+                    can_toggle_work_panel,
+                    egui::Button::new(toggle_work_panel_label),
+                )
                 .clicked()
             {
                 actions.toggle_work_panel = true;
@@ -1543,21 +1495,27 @@ impl TrackContentApp {
                 ui.close();
             }
             if ui.button("Opérations et résultats").clicked() {
-                self.shell.screen = Screen::History;
+                self.navigate_to_primary(Screen::Home);
+                super::home_dashboard_ui::request_unified_zone_focus(
+                    ui.ctx(),
+                    super::home_dashboard_ui::UnifiedZone::Operations,
+                );
                 self.refresh_operations();
                 ui.close();
             }
             if ui.button("Sites et médias").clicked() {
-                self.navigate_to_primary(Screen::Sites);
+                self.navigate_to_primary(Screen::Home);
+                super::home_dashboard_ui::request_unified_zone_focus(
+                    ui.ctx(),
+                    super::home_dashboard_ui::UnifiedZone::Sites,
+                );
                 ui.close();
             }
             if ui.button("Scripts agents").clicked() {
-                self.open_studio_script_output();
+                self.open_agent_scripts();
                 ui.close();
             }
         });
-        #[cfg(windows)]
-        ui.add_space(7.0);
         ui.menu_button("Aide", |ui| {
             if ui.button("Paramètres et informations").clicked() {
                 self.shell.screen = Screen::Settings;
@@ -2055,6 +2013,10 @@ impl TrackContentApp {
                                     Some(WorkspaceTab::for_screen(Screen::EditingStudio));
                                 ui.close();
                             }
+                            if ui.button("Motion natif").clicked() {
+                                open_new_target = Some(WorkspaceTab::for_screen(Screen::Motion));
+                                ui.close();
+                            }
                             if ui.button("Accueil agents").clicked() {
                                 open_new_target = Some(WorkspaceTab::for_screen(Screen::Home));
                                 ui.close();
@@ -2069,6 +2031,10 @@ impl TrackContentApp {
                                     Some(WorkspaceTab::browser(BrowserSurface::HyperframesStudio));
                                 ui.close();
                             }
+            if ui.button("Scripts agents").clicked() {
+                open_new_target = Some(WorkspaceTab::for_screen(Screen::AgentScripts));
+                ui.close();
+            }
                             ui.separator();
                             ui.label(
                                 egui::RichText::new("VUES DE PRODUCTION")
@@ -2082,14 +2048,6 @@ impl TrackContentApp {
                             if ui.button("Nouvelle production").clicked() {
                                 open_new_target =
                                     Some(WorkspaceTab::for_screen(Screen::Production));
-                                ui.close();
-                            }
-                            if ui.button("Opérations et résultats").clicked() {
-                                open_new_target = Some(WorkspaceTab::for_screen(Screen::History));
-                                ui.close();
-                            }
-                            if ui.button("Sites et médias").clicked() {
-                                open_new_target = Some(WorkspaceTab::for_screen(Screen::Sites));
                                 ui.close();
                             }
                         });
@@ -2125,7 +2083,7 @@ impl TrackContentApp {
 
         let screen = self.shell.screen;
         let studio_sidebar = screen == Screen::EditingStudio;
-        let panel_open = self.shell.project_panel_open || studio_sidebar;
+        let panel_open = self.shell.project_panel_open;
         let sidebar_width = if studio_sidebar {
             crate::layout::STUDIO_NAV_SIDEBAR_WIDTH
         } else {
@@ -2137,8 +2095,10 @@ impl TrackContentApp {
             ctx,
             panel_open,
             sidebar_width,
+            screen,
             studio_sidebar,
             &self.project_catalog.registry_projects,
+            &self.project_catalog.archived_registry_projects,
             &self.shell.project_id,
             &mut self.shell.project_selector_search_query,
             &self.workspaces.editing_studio,
@@ -2148,11 +2108,9 @@ impl TrackContentApp {
                     sidebar_workspace_title_selector(ui, screen, &mut primary_section_popup_open);
             },
         );
-        if !studio_sidebar {
-            self.shell
-                .project_panel_interaction
-                .update_hover_visibility(ctx, sidebar.rect, &mut self.shell.project_panel_open);
-        }
+        self.shell
+            .project_panel_interaction
+            .update_hover_visibility(ctx, sidebar.rect, &mut self.shell.project_panel_open);
         if panel_open {
             self.shell.primary_section_popup_open = primary_section_popup_open;
         }
@@ -2169,6 +2127,9 @@ impl TrackContentApp {
         };
 
         let sidebar_departure_authorized = match sidebar.request {
+            Some(super::project_selector_ui::ProjectSidebarRequest::NavigateTo(screen)) => {
+                self.open_or_focus_tab(WorkspaceTab::for_screen(screen))
+            }
             Some(super::project_selector_ui::ProjectSidebarRequest::OpenDossierTab) => {
                 self.workspaces.panel.activate(RightPanelTab::Dossier);
                 self.workspaces.panel.set_visible(true);
@@ -2193,10 +2154,6 @@ impl TrackContentApp {
                 ctx.request_repaint();
                 false
             }
-            Some(super::project_selector_ui::ProjectSidebarRequest::OpenAgentScripts) => {
-                self.open_studio_script_output();
-                false
-            }
             Some(super::project_selector_ui::ProjectSidebarRequest::StudioViewSelected(view)) => {
                 super::editing_studio_editor_ui::select_studio_view(
                     &mut self.workspaces.editing_studio_ui,
@@ -2209,22 +2166,76 @@ impl TrackContentApp {
                     false
                 }
             }
+            Some(super::project_selector_ui::ProjectSidebarRequest::ActivateProject(project)) => {
+                if let Err(error) = self.try_activate_project_identity(
+                    &project.project_id,
+                    &project.title,
+                    project.draft_id.as_deref().unwrap_or_default(),
+                ) {
+                    self.shell.error = Some(error);
+                    false
+                } else {
+                    self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio))
+                }
+            }
+            Some(super::project_selector_ui::ProjectSidebarRequest::OpenExplorer(folder_id)) => {
+                self.open_project_folder_in_explorer(&folder_id);
+                false
+            }
+            Some(super::project_selector_ui::ProjectSidebarRequest::OpenMediaGallery(
+                project_id,
+            )) => {
+                self.open_project_media_gallery(&project_id, None);
+                false
+            }
+            Some(super::project_selector_ui::ProjectSidebarRequest::OpenCreationModal) => {
+                self.project_catalog.creation_open = true;
+                self.shell.error = None;
+                false
+            }
+            Some(super::project_selector_ui::ProjectSidebarRequest::OpenDossierTabFor(
+                folder_id,
+            )) => {
+                self.workspaces.panel.activate(RightPanelTab::Dossier);
+                self.workspaces.panel.set_visible(true);
+                self.shell.layout_preferences.panel_visible = true;
+                self.work_panel_open_dossier(&folder_id, false);
+                self.mark_layout_preferences_dirty();
+                false
+            }
             None => false,
         };
         let tools_departure_authorized = tools_departure_authorized || sidebar_departure_authorized;
 
-        if let Some(project) = sidebar.selected_project {
-            if let Err(error) = self.try_activate_project_identity(
-                &project.project_id,
-                &project.title,
-                project.draft_id.as_deref().unwrap_or_default(),
-            ) {
-                self.shell.error = Some(error);
-            }
-        }
         tools_departure_authorized
     }
 
+    #[cfg(windows)]
+    fn open_project_folder_in_explorer(&mut self, folder_id: &str) {
+        let result = (|| {
+            if folder_id.len() < 8 || !folder_id.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err("L’identifiant du dossier projet est invalide.".to_owned());
+            }
+            let root = crate::project_root::discover_canonical_project_root()?;
+            let target = root
+                .join(folder_id)
+                .canonicalize()
+                .map_err(|error| format!("Le dossier projet n’est pas accessible : {error}"))?;
+            if !target.starts_with(&root) || !target.is_dir() {
+                return Err("Le chemin demandé n’est pas un dossier projet canonique.".to_owned());
+            }
+            std::process::Command::new("explorer.exe")
+                .arg(&target)
+                .spawn()
+                .map(|_| ())
+                .map_err(|error| format!("Impossible d’ouvrir l’Explorateur Windows : {error}"))
+        })();
+        if let Err(error) = result {
+            self.shell.error = Some(error);
+        }
+    }
+
+    #[cfg(not(windows))]
     pub(super) fn navigation_rail(&mut self, ctx: &egui::Context) {
         let mut selected_screen = None;
         egui::SidePanel::left("navigation-rail")
@@ -2255,16 +2266,25 @@ impl TrackContentApp {
                                         icon,
                                         tooltip,
                                     } => {
+                                        let project_toggle = screen == Screen::Projects;
                                         if rail_button(
                                             ui,
                                             icon,
                                             tooltip,
-                                            self.shell.screen == screen,
+                                            if project_toggle {
+                                                self.shell.project_panel_open
+                                            } else {
+                                                self.shell.screen == screen
+                                            },
                                             true,
                                         )
                                         .clicked()
                                         {
-                                            selected_screen = Some(screen);
+                                            selected_screen = Some(if project_toggle {
+                                                Screen::EditingStudio
+                                            } else {
+                                                screen
+                                            });
                                         }
                                         ui.add_space(4.0);
                                     }
@@ -2734,25 +2754,26 @@ impl TrackContentApp {
     fn screen_context_title(&self) -> &'static str {
         match self.shell.screen {
             Screen::Home => "Accueil agents",
+            Screen::AgentScripts => "Scripts agents",
             Screen::Settings => "Paramètres",
             Screen::Browser => "Navigateur",
             Screen::EditingStudio => "Studio de montage",
+            Screen::Motion => "Motion natif",
             Screen::HyperframesStudio => "HyperFrames Studio",
-            Screen::Sites => "Sites et médias",
             Screen::Production => "Nouvelle production",
-            Screen::History => "Opérations et résultats",
             Screen::Projects => "Projets",
             Screen::Import => "Importer les projets",
         }
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 mod navigation_rail_order_tests {
-    use super::{NAVIGATION_RAIL_ORDER, NavigationRailEntry, Screen, primary_section_label};
+    use super::{NAVIGATION_RAIL_ORDER, NavigationRailEntry, Screen};
 
     #[test]
-    fn sites_is_the_final_rail_destination_below_settings() {
+    fn consolidated_screens_are_removed_from_the_primary_rail() {
+        assert_eq!(NAVIGATION_RAIL_ORDER.len(), 6);
         assert!(matches!(
             NAVIGATION_RAIL_ORDER.first(),
             Some(NavigationRailEntry::Destination {
@@ -2768,14 +2789,6 @@ mod navigation_rail_order_tests {
         assert!(matches!(
             NAVIGATION_RAIL_ORDER.get(5),
             Some(NavigationRailEntry::Separator)
-        ));
-        assert!(matches!(
-            NAVIGATION_RAIL_ORDER.last(),
-            Some(NavigationRailEntry::Destination {
-                screen: Screen::Sites,
-                icon: crate::shell_icons::Icon::Sites,
-                tooltip: "Sites et médias",
-            })
         ));
         assert_eq!(
             NAVIGATION_RAIL_ORDER
@@ -2796,18 +2809,12 @@ mod navigation_rail_order_tests {
             destinations
                 == [
                     Screen::Home,
+                    Screen::AgentScripts,
                     Screen::Projects,
-                    Screen::Production,
-                    Screen::History,
-                    Screen::Sites,
+                    Screen::Production
                 ],
             "navigation rail destinations changed order"
         );
-    }
-
-    #[test]
-    fn sites_does_not_appear_as_a_primary_section() {
-        assert_eq!(primary_section_label(Screen::Sites), "Atelier natif");
     }
 }
 
@@ -2903,8 +2910,6 @@ mod navigation_workspace_tests {
             Screen::Home,
             Screen::Projects,
             Screen::Production,
-            Screen::History,
-            Screen::Sites,
             Screen::HyperframesStudio,
         ];
         for screen in screens {
@@ -2915,8 +2920,6 @@ mod navigation_workspace_tests {
                     | Screen::Home
                     | Screen::Projects
                     | Screen::Production
-                    | Screen::History
-                    | Screen::Sites
                     | Screen::Browser
             ));
         }

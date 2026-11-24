@@ -13,13 +13,15 @@ use crate::editing_studio::Workspace as StudioWorkspace;
 
 use super::editing_studio_theme::*;
 
-const STUDIO_VIEWS: [EditingStudioView; 8] = [
+const STUDIO_VIEWS: [EditingStudioView; 10] = [
     EditingStudioView::MontageVideo,
+    EditingStudioView::ReferenceComparison,
     EditingStudioView::Timeline,
     EditingStudioView::TextAudioWorkshop,
     EditingStudioView::AudioWorkshop,
     EditingStudioView::ScriptVisuals,
     EditingStudioView::Rhythm,
+    EditingStudioView::CodeArtefacts,
     EditingStudioView::FrameReview,
     EditingStudioView::VideoReview,
 ];
@@ -27,7 +29,13 @@ const STUDIO_VIEWS: [EditingStudioView; 8] = [
 const REVIEW_COLUMN_GAP: f32 = 12.0;
 const REVIEW_SPLITTER_WIDTH: f32 = panel_resize::SPLITTER_WIDTH;
 const REVIEW_PANEL_MIN_WIDTH: f32 = 220.0;
-const FRAME_REVIEW_STAGE_MIN_WIDTH: f32 = 294.0;
+const FRAME_REVIEW_LEFT_COLUMN_MIN_WIDTH: f32 = 600.0;
+const FRAME_REVIEW_BOARD_COLUMN_MIN_WIDTH: f32 = 320.0;
+const FRAME_REVIEW_WIDE_MIN_WIDTH: f32 = 1000.0;
+const FRAME_REVIEW_WIDE_MIN_HEIGHT: f32 = 480.0;
+const FRAME_REVIEW_PREVIEW_MIN_HEIGHT: f32 = 190.0;
+const FRAME_REVIEW_COMPACT_PREVIEW_MAX_HEIGHT: f32 = 410.0;
+const FRAME_REVIEW_COMPACT_COMMENTS_MIN_HEIGHT: f32 = 180.0;
 const VIDEO_REVIEW_STAGE_MIN_WIDTH: f32 = 250.0;
 const FRAME_REVIEW_TIMELINE_DEFAULT_HEIGHT: f32 = 240.0;
 const FRAME_REVIEW_TIMELINE_MIN_HEIGHT: f32 = 180.0;
@@ -59,10 +67,12 @@ impl ViewAvailability {
 fn empty_view_status(view: EditingStudioView) -> &'static str {
     match view {
         EditingStudioView::MontageVideo | EditingStudioView::Timeline => "aucun média ni clip",
+        EditingStudioView::ReferenceComparison => "aucune vidéo exemple chargée",
         EditingStudioView::TextAudioWorkshop => "atelier disponible",
         EditingStudioView::AudioWorkshop => "atelier audio disponible",
         EditingStudioView::ScriptVisuals => "recherche et synchronisation indépendantes",
         EditingStudioView::Rhythm => "atelier de rythme disponible",
+        EditingStudioView::CodeArtefacts => "code de fabrication & hygiène disque",
         EditingStudioView::FrameReview => "aucune frame",
         EditingStudioView::VideoReview => "aucun rendu",
     }
@@ -100,10 +110,27 @@ fn view_availability(workspace: &StudioWorkspace, view: EditingStudioView) -> Vi
     }
 
     match view {
+        EditingStudioView::ReferenceComparison => {
+            let references = &workspace.reference_players;
+            if references
+                .visible_slots()
+                .any(|slot| slot.source.is_some())
+                || !references.catalog.is_empty()
+            {
+                ViewAvailability::Present
+            } else if references.catalog_loading {
+                ViewAvailability::Loading
+            } else if references.catalog_error.is_some() {
+                ViewAvailability::Error
+            } else {
+                ViewAvailability::Empty
+            }
+        }
         EditingStudioView::TextAudioWorkshop
         | EditingStudioView::AudioWorkshop
         | EditingStudioView::ScriptVisuals
         | EditingStudioView::Rhythm => ViewAvailability::Present,
+        EditingStudioView::CodeArtefacts => ViewAvailability::Present,
         EditingStudioView::MontageVideo | EditingStudioView::Timeline => {
             let editor = &workspace.composition;
             if editor.project_id != project_id || !editor.loaded_for(project_id) {
@@ -188,6 +215,7 @@ fn composition_has_content(composition: &crate::editing_studio::Composition) -> 
 fn studio_view_label(view: EditingStudioView) -> &'static str {
     match view {
         EditingStudioView::MontageVideo => "Montage vidéo",
+        EditingStudioView::ReferenceComparison => "Comparaison",
         EditingStudioView::FrameReview => "Frame sélectionnée",
         EditingStudioView::VideoReview => "Lecteur vidéo",
         EditingStudioView::Timeline => "Timeline",
@@ -195,6 +223,7 @@ fn studio_view_label(view: EditingStudioView) -> &'static str {
         EditingStudioView::AudioWorkshop => "Audio",
         EditingStudioView::ScriptVisuals => "Visuels",
         EditingStudioView::Rhythm => "Rythme",
+        EditingStudioView::CodeArtefacts => "Code & Artefacts",
     }
 }
 
@@ -265,11 +294,13 @@ pub(super) fn studio_view_uses_merged_toolbar(
     matches!(
         view,
         EditingStudioView::MontageVideo
+            | EditingStudioView::ReferenceComparison
             | EditingStudioView::Timeline
             | EditingStudioView::TextAudioWorkshop
             | EditingStudioView::AudioWorkshop
             | EditingStudioView::ScriptVisuals
             | EditingStudioView::Rhythm
+            | EditingStudioView::CodeArtefacts
     )
 }
 
@@ -284,7 +315,7 @@ pub(super) fn render_studio_view_navigation_inline(
     for view in visible_studio_views(workspace, editor_ui) {
         let label = studio_view_label(view);
         let selected = editor_ui.view == view;
-        let color = if selected { TEXT } else { TEXT_MUTED };
+        let color = if selected { TEXT() } else { TEXT_MUTED() };
         let response = ui.add(
             egui::Button::new(egui::RichText::new(label).size(13.0).color(color))
                 .frame(false)
@@ -296,7 +327,7 @@ pub(super) fn render_studio_view_navigation_inline(
                     egui::pos2(response.rect.left(), response.rect.bottom()),
                     egui::pos2(response.rect.right(), response.rect.bottom()),
                 ],
-                egui::Stroke::new(2.0, ACCENT),
+                egui::Stroke::new(2.0, ACCENT()),
             );
         }
         if response.clicked() {
@@ -313,11 +344,13 @@ pub(super) fn render_studio_view_navigation_inline(
 fn studio_view_sidebar_icon(view: EditingStudioView) -> crate::shell_icons::Icon {
     match view {
         EditingStudioView::MontageVideo => crate::shell_icons::Icon::Production,
+        EditingStudioView::ReferenceComparison => crate::shell_icons::Icon::PanelLayout,
         EditingStudioView::Timeline => crate::shell_icons::Icon::Timeline,
         EditingStudioView::TextAudioWorkshop => crate::shell_icons::Icon::TextLines,
         EditingStudioView::AudioWorkshop => crate::shell_icons::Icon::Microphone,
         EditingStudioView::ScriptVisuals => crate::shell_icons::Icon::SelectMedia,
         EditingStudioView::Rhythm => crate::shell_icons::Icon::Timeline,
+        EditingStudioView::CodeArtefacts => crate::shell_icons::Icon::Terminal,
         EditingStudioView::FrameReview => crate::shell_icons::Icon::FrameTarget,
         EditingStudioView::VideoReview => crate::shell_icons::Icon::Play,
     }
@@ -336,7 +369,7 @@ pub(super) fn studio_views_sidebar_ui(
         ui.label(
             egui::RichText::new("Aucune vue disponible pour ce projet.")
                 .size(11.5)
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
         return None;
     }
@@ -372,7 +405,7 @@ fn render_studio_project_navigation_header(
         |ui| {
             let rect = ui.max_rect();
             ui.painter()
-                .rect_filled(rect, egui::CornerRadius::same(RADIUS_PANEL), STRIP);
+                .rect_filled(rect, egui::CornerRadius::same(RADIUS_PANEL), STRIP());
             ui.horizontal_wrapped(|ui| {
                 ui.add_space(6.0);
                 super::editing_studio_ui::studio_project_heading_inline(ui, project_title);
@@ -408,27 +441,27 @@ pub(super) fn studio_view_visibility_control(
         ui.painter().rect_stroke(
             button_response.rect,
             egui::CornerRadius::same(4),
-            egui::Stroke::new(1.0, ACCENT),
+            egui::Stroke::new(1.0, ACCENT()),
             egui::StrokeKind::Inside,
         );
     }
 
     let mut popup_style = ui.style().as_ref().clone();
-    popup_style.visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, TEXT);
-    popup_style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.5, ACCENT);
-    popup_style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, SEPARATOR);
-    popup_style.visuals.widgets.hovered.bg_fill = HOVER;
-    popup_style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.5, TEXT);
-    popup_style.visuals.widgets.active.bg_fill = ACTIVE;
-    popup_style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.5, TEXT);
+    popup_style.visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, TEXT());
+    popup_style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.5, ACCENT());
+    popup_style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, SEPARATOR());
+    popup_style.visuals.widgets.hovered.bg_fill = HOVER();
+    popup_style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.5, TEXT());
+    popup_style.visuals.widgets.active.bg_fill = ACTIVE();
+    popup_style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.5, TEXT());
     egui::Popup::menu(&button_response)
         .align(egui::RectAlign::BOTTOM_END)
         .width(328.0)
         .style(move |style: &mut egui::Style| *style = popup_style.clone())
         .frame(
             egui::Frame::new()
-                .fill(PANEL)
-                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .fill(PANEL())
+                .stroke(egui::Stroke::new(1.0, SEPARATOR()))
                 .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                 .inner_margin(egui::Margin::same(8)),
         )
@@ -443,7 +476,7 @@ pub(super) fn studio_view_visibility_control(
                     egui::RichText::new("Vues du Studio")
                         .size(15.0)
                         .strong()
-                        .color(TEXT),
+                        .color(TEXT()),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
@@ -452,7 +485,7 @@ pub(super) fn studio_view_visibility_control(
                             visible_studio_views(workspace, editor_ui).len()
                         ))
                         .size(12.0)
-                        .color(TEXT_MUTED),
+                        .color(TEXT_MUTED()),
                     );
                 });
             });
@@ -467,7 +500,7 @@ pub(super) fn studio_view_visibility_control(
                     &mut visible,
                     egui::RichText::new(studio_view_label(view))
                         .size(14.0)
-                        .color(TEXT),
+                        .color(TEXT()),
                 );
                 if response.changed() && enabled {
                     editor_ui.set_studio_view_visibility_override(
@@ -478,7 +511,7 @@ pub(super) fn studio_view_visibility_control(
                 }
                 let status = visibility_status(availability, view, override_value);
                 ui.indent(("studio-view-status", studio_view_label(view)), |ui| {
-                    ui.label(egui::RichText::new(status).size(12.5).color(TEXT_MUTED));
+                    ui.label(egui::RichText::new(status).size(12.5).color(TEXT_MUTED()));
                 });
                 if view != EditingStudioView::Timeline {
                     ui.separator();
@@ -546,21 +579,8 @@ pub(super) fn render_editor_workspace(
             && (editor_ui.design_board_open || editor_ui.view == EditingStudioView::FrameReview),
     );
 
-    // Le titre de page donne un repère stable sous la barre native commune. Les ateliers
-    // Windows fusionnent volontairement leur ancienne barre de projet dans la titlebar;
-    // cette ligne identifie donc la destination sans dupliquer les actions globales.
-    #[cfg(windows)]
-    if has_visible_views && !editor_ui.design_board_open {
-        ui.horizontal(|ui| {
-            ui.heading(
-                egui::RichText::new(studio_view_label(editor_ui.view))
-                    .size(17.0)
-                    .strong()
-                    .color(TEXT),
-            );
-        });
-        ui.add_space(6.0);
-    }
+    // Sous Windows, la sidebar « VUES DU STUDIO » affiche déjà en direct la vue active :
+    // aucun titre de page redondant n’est dessiné en haut afin de libérer l’espace vertical.
 
     let mut reader_rect = None;
     let mut add_render_requested = false;
@@ -606,11 +626,37 @@ pub(super) fn render_editor_workspace(
                     })
                     .inner;
             }
+            EditingStudioView::CodeArtefacts => {
+                workspace
+                    .composition
+                    .ensure_loaded(&workspace.project_id, ctx);
+                reader_rect = super::editing_studio_code_artefacts_ui::code_artefacts_workbench_ui(
+                    ui,
+                    ctx,
+                    workspace,
+                    editor_ui,
+                    project_title,
+                );
+            }
+            EditingStudioView::ReferenceComparison => {
+                workspace
+                    .composition
+                    .ensure_loaded(&workspace.project_id, ctx);
+                reader_rect = super::editing_studio_comparison_ui::comparison_workbench_ui(
+                    ui,
+                    ctx,
+                    workspace,
+                    editor_ui,
+                    project_title,
+                );
+            }
             EditingStudioView::FrameReview => {
                 workspace
                     .composition
                     .ensure_loaded(&workspace.project_id, ctx);
-                ui.add_space(8.0);
+                if !navigation_inline && !cfg!(windows) {
+                    ui.add_space(8.0);
+                }
                 if workspace.design.stale_cache {
                     ui.horizontal(|ui| {
                         ui.small(if workspace.design.loading {
@@ -633,7 +679,9 @@ pub(super) fn render_editor_workspace(
                 });
             }
             EditingStudioView::VideoReview => {
-                ui.add_space(8.0);
+                if !navigation_inline && !cfg!(windows) {
+                    ui.add_space(8.0);
+                }
                 if workspace.render_list_loading()
                     && workspace.renders_loaded_for(&workspace.project_id)
                 {
@@ -770,8 +818,8 @@ pub(super) fn render_editor_workspace(
     } else {
         ui.add_space(8.0);
         egui::Frame::group(ui.style())
-            .fill(PANEL)
-            .stroke(egui::Stroke::new(1.0, SEPARATOR))
+            .fill(PANEL())
+            .stroke(egui::Stroke::new(1.0, SEPARATOR()))
             .inner_margin(egui::Margin::same(24))
             .show(ui, |ui| {
                 ui.set_min_height(180.0);
@@ -851,6 +899,13 @@ fn render_view_navigation(
             "Montage",
             "Rushs · coupes · titres · son",
             if compact_labels { 72.0 } else { 166.0 },
+        ),
+        (
+            EditingStudioView::ReferenceComparison,
+            "Comparaison",
+            "Comparaison",
+            "Montage · exemples 1–4",
+            if compact_labels { 82.0 } else { 166.0 },
         ),
         (
             EditingStudioView::FrameReview,
@@ -934,14 +989,14 @@ fn render_view_navigation(
             ui.painter().rect_filled(
                 navigation_rect,
                 egui::CornerRadius::same(RADIUS_PANEL),
-                STRIP,
+                STRIP(),
             );
             ui.painter().line_segment(
                 [
                     navigation_rect.left_bottom(),
                     navigation_rect.right_bottom(),
                 ],
-                egui::Stroke::new(1.0, SEPARATOR),
+                egui::Stroke::new(1.0, SEPARATOR()),
             );
             ui.add_space(4.0);
             ui.spacing_mut().item_spacing.x = 4.0;
@@ -949,7 +1004,7 @@ fn render_view_navigation(
                 ui.add_space(6.0);
                 for (view, full_label, compact_label, detail, button_width) in entries {
                     let selected = editor_ui.view == view;
-                    let color = if selected { TEXT } else { TEXT_MUTED };
+                    let color = if selected { TEXT() } else { TEXT_MUTED() };
                     let label = if compact_labels {
                         compact_label
                     } else {
@@ -967,7 +1022,7 @@ fn render_view_navigation(
                                 egui::pos2(rect.left() + 6.0, rect.bottom()),
                                 egui::pos2(rect.right() - 6.0, rect.bottom()),
                             ],
-                            egui::Stroke::new(2.0, ACCENT),
+                            egui::Stroke::new(2.0, ACCENT()),
                         );
                     }
                     if response.clicked() {
@@ -1002,49 +1057,13 @@ pub(super) fn studio_content_height(ui: &egui::Ui, ctx: &egui::Context) -> f32 {
     ui.available_height().min(height_to_visible_bottom)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct FrameReviewStageLayout {
-    board_beside_preview: bool,
-    board_width: f32,
-    preview_width: f32,
-    stacked_preview_height: f32,
-    stacked_board_height: f32,
-}
-
-fn frame_review_stage_layout(width: f32, height: f32) -> FrameReviewStageLayout {
-    frame_review_stage_layout_with_override(width, height, None)
-}
-
-fn frame_review_stage_layout_with_override(
-    width: f32,
-    height: f32,
-    board_width_override: Option<f32>,
-) -> FrameReviewStageLayout {
-    let board_gap = panel_resize::SPLITTER_WIDTH;
-    let board_beside_preview = width >= 900.0;
-    let board_width = if board_beside_preview {
-        let maximum = panel_resize::maximum_panel_width(width, 200.0, 1, 0.0, 160.0, 520.0);
-        board_width_override
-            .unwrap_or_else(|| (width * 0.38).clamp(160.0, 520.0))
-            .clamp(160.0, maximum)
-    } else {
-        width
-    };
-    let preview_width = if board_beside_preview {
-        width - board_width - board_gap
-    } else {
-        width
-    };
-    let stacked_preview_height = (height * 0.65).clamp(360.0, 640.0);
-    let stacked_board_height = (height - stacked_preview_height - board_gap).max(160.0);
-
-    FrameReviewStageLayout {
-        board_beside_preview,
-        board_width,
-        preview_width,
-        stacked_preview_height,
-        stacked_board_height,
-    }
+fn frame_review_columns_fit(width: f32, height: f32) -> bool {
+    let minimum_width = (FRAME_REVIEW_LEFT_COLUMN_MIN_WIDTH
+        + FRAME_REVIEW_BOARD_COLUMN_MIN_WIDTH
+        + REVIEW_COLUMN_GAP
+        + REVIEW_SPLITTER_WIDTH)
+        .max(FRAME_REVIEW_WIDE_MIN_WIDTH);
+    width >= minimum_width && height >= FRAME_REVIEW_WIDE_MIN_HEIGHT
 }
 
 fn frame_review_layout(
@@ -1210,73 +1229,105 @@ fn frame_review_panels_layout(
         .design_timeline
         .scrub_preview_revision_id
         .is_some();
-    // Keep the comments inspector below the review stage while the editor
-    // viewport is narrow enough that egui's child widgets would force the
-    // nominal side-by-side widths to overflow.
-    let columns_fit = available.x
-        >= FRAME_REVIEW_STAGE_MIN_WIDTH + REVIEW_PANEL_MIN_WIDTH + REVIEW_SPLITTER_WIDTH + 280.0;
+    let columns_fit = frame_review_columns_fit(available.x, available.y);
     if columns_fit {
-        let automatic_inspector_width = if available.x < 1100.0 {
-            (available.x * 0.42).clamp(320.0, 400.0)
-        } else {
-            500.0
-        };
-        let maximum_inspector_width = panel_resize::maximum_panel_width(
-            available.x,
-            FRAME_REVIEW_STAGE_MIN_WIDTH,
-            1,
-            0.0,
-            REVIEW_PANEL_MIN_WIDTH,
-            500.0,
-        );
-        let inspector_width = editor_ui
-            .frame_review_comments_width_override
-            .unwrap_or(automatic_inspector_width)
-            .clamp(REVIEW_PANEL_MIN_WIDTH, maximum_inspector_width);
-        let stage_width = available.x - inspector_width - REVIEW_SPLITTER_WIDTH;
+        let maximum_left_width = available.x
+            - FRAME_REVIEW_BOARD_COLUMN_MIN_WIDTH
+            - REVIEW_COLUMN_GAP
+            - REVIEW_SPLITTER_WIDTH;
+        let default_left_width = (available.x * 0.42).clamp(600.0, 720.0);
+        let left_width = editor_ui
+            .frame_review_left_column_width_override
+            .unwrap_or(default_left_width)
+            .clamp(FRAME_REVIEW_LEFT_COLUMN_MIN_WIDTH, maximum_left_width);
+        let board_width = (available.x - left_width - REVIEW_COLUMN_GAP - REVIEW_SPLITTER_WIDTH)
+            .max(FRAME_REVIEW_BOARD_COLUMN_MIN_WIDTH);
+        let preview_height = (available.y * 0.62)
+            .min((available.y - 202.0).max(FRAME_REVIEW_PREVIEW_MIN_HEIGHT))
+            .clamp(FRAME_REVIEW_PREVIEW_MIN_HEIGHT, 520.0);
+        let comments_height = (available.y - preview_height - REVIEW_COLUMN_GAP).max(140.0);
         let mut review_delta = None;
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            frame_review_stage_panel(ui, ctx, workspace, editor_ui, stage_width, available.y);
+            ui.allocate_ui_with_layout(
+                egui::vec2(left_width, available.y),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    frame_review_preview_panel(ui, ctx, workspace, editor_ui, left_width, preview_height);
+                    ui.add_space(REVIEW_COLUMN_GAP);
+                    frame_review_comments_panel(
+                        ui,
+                        workspace,
+                        left_width,
+                        comments_height,
+                        false,
+                        scrub_preview_active,
+                    );
+                },
+            );
             review_delta = panel_resize::vertical_panel_resize_handle(
                 ui,
                 ctx,
                 "frame-review-comments-resize-handle",
-                "Redimensionner la largeur des commentaires de Frame sélectionnée",
-                "Glisser vers la droite réduit les commentaires; vers la gauche, les élargit.",
+                "Redimensionner la colonne aperçu et commentaires",
+                "Glisser vers la droite élargit cette colonne; vers la gauche, la réduit au profit de la planche.",
             );
-            frame_review_comments_panel(
+            board_inline_panel_ui(
                 ui,
-                workspace,
-                inspector_width,
+                board_width,
                 available.y,
-                scrub_preview_active,
+                workspace,
+                editor_ui,
             );
         });
         if let Some(delta) = review_delta {
-            editor_ui.frame_review_comments_width_override = Some(
-                (inspector_width - delta).clamp(REVIEW_PANEL_MIN_WIDTH, maximum_inspector_width),
+            editor_ui.frame_review_left_column_width_override = Some(
+                (left_width + delta).clamp(FRAME_REVIEW_LEFT_COLUMN_MIN_WIDTH, maximum_left_width),
             );
             ctx.request_repaint();
         }
     } else {
-        let stage_height = (available.y * 0.65).clamp(360.0, 560.0);
-        let comments_height = (available.y * 0.65).clamp(320.0, 500.0);
+        let preview_min_height = if workspace.video_capture.active
+            || !workspace.design.selected_revision_id.is_empty()
+        {
+            330.0
+        } else {
+            FRAME_REVIEW_PREVIEW_MIN_HEIGHT
+        };
+        let preview_height =
+            (available.y * 0.4).clamp(preview_min_height, FRAME_REVIEW_COMPACT_PREVIEW_MAX_HEIGHT);
+        let comments_height = (available.y - preview_height - REVIEW_COLUMN_GAP)
+            .max(FRAME_REVIEW_COMPACT_COMMENTS_MIN_HEIGHT);
+        let board_height = (available.y * 0.65).clamp(220.0, 420.0);
         let scroll_output = egui::ScrollArea::vertical()
             .id_salt("editing-studio-frame-review-columns-stack")
             .auto_shrink([false, false])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
             .max_height(available.y)
             .show(ui, |ui| {
-                ui.set_width(available.x);
-                ui.spacing_mut().item_spacing.y = REVIEW_COLUMN_GAP;
-                frame_review_stage_panel(ui, ctx, workspace, editor_ui, available.x, stage_height);
+                let stack_width = ui.available_width().max(1.0);
+                ui.set_width(stack_width);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                frame_review_preview_panel(
+                    ui,
+                    ctx,
+                    workspace,
+                    editor_ui,
+                    stack_width,
+                    preview_height,
+                );
+                ui.add_space(REVIEW_COLUMN_GAP);
                 frame_review_comments_panel(
                     ui,
                     workspace,
-                    available.x,
+                    stack_width,
                     comments_height,
+                    true,
                     scrub_preview_active,
                 );
+                ui.add_space(REVIEW_COLUMN_GAP);
+                board_inline_panel_ui(ui, stack_width, board_height, workspace, editor_ui);
             });
         workspace.design.image_rect = workspace
             .design
@@ -1286,7 +1337,7 @@ fn frame_review_panels_layout(
     }
 }
 
-fn frame_review_stage_panel(
+fn frame_review_preview_panel(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     workspace: &mut StudioWorkspace,
@@ -1295,99 +1346,29 @@ fn frame_review_stage_panel(
     height: f32,
 ) {
     let preview_revision_id = editor_ui.design_timeline.scrub_preview_revision_id.clone();
-    let stage_inner_width = (width - 34.0).max(180.0);
-    let stage_inner_height = (height - 34.0).max(200.0);
-    let layout = match editor_ui.frame_review_board_width_override {
-        Some(board_width) => frame_review_stage_layout_with_override(
-            stage_inner_width,
-            stage_inner_height,
-            Some(board_width),
-        ),
-        None => frame_review_stage_layout(stage_inner_width, stage_inner_height),
-    };
-    let mut board_resize_delta = None;
     ui.allocate_ui_with_layout(
         egui::vec2(width, height),
         egui::Layout::top_down(egui::Align::Min),
         |ui| {
             egui::Frame::new()
-                .fill(PANEL)
-                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .fill(PANEL())
+                .stroke(egui::Stroke::new(1.0, SEPARATOR()))
                 .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
-                .inner_margin(egui::Margin::same(16))
+                .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
-                    ui.set_min_size(egui::vec2(stage_inner_width, stage_inner_height));
-                    if layout.board_beside_preview {
-                        ui.horizontal_top(|ui| {
-                            ui.spacing_mut().item_spacing.x = 0.0;
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(layout.preview_width, stage_inner_height),
-                                egui::Layout::top_down(egui::Align::Min),
-                                |ui| {
-                                    frame_panel_ui(
-                                        ui,
-                                        ctx,
-                                        workspace,
-                                        stage_inner_height,
-                                        preview_revision_id.as_deref(),
-                                    )
-                                },
-                            );
-                            board_resize_delta = panel_resize::vertical_panel_resize_handle(
-                                ui,
-                                ctx,
-                                "frame-review-board-resize-handle",
-                                "Redimensionner la largeur de la planche de frames",
-                                "Glisser vers la droite réduit la planche; vers la gauche, l’élargit.",
-                            );
-                            board_inline_panel_ui(
-                                ui,
-                                layout.board_width,
-                                stage_inner_height,
-                                workspace,
-                                editor_ui,
-                            );
-                        });
-                    } else {
-                        egui::ScrollArea::vertical()
-                            .id_salt("editing-studio-frame-review-stacked-scroll")
-                            .auto_shrink([false, false])
-                            .max_height(stage_inner_height)
-                            .show(ui, |ui| {
-                                ui.set_width(stage_inner_width);
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(layout.preview_width, layout.stacked_preview_height),
-                                    egui::Layout::top_down(egui::Align::Min),
-                                    |ui| {
-                                        frame_panel_ui(
-                                            ui,
-                                            ctx,
-                                            workspace,
-                                            layout.stacked_preview_height,
-                                            preview_revision_id.as_deref(),
-                                        )
-                                    },
-                                );
-                                ui.add_space(REVIEW_COLUMN_GAP);
-                                board_inline_panel_ui(
-                                    ui,
-                                    layout.board_width,
-                                    layout.stacked_board_height,
-                                    workspace,
-                                    editor_ui,
-                                );
-                            });
-                    }
+                    let inner_width = (width - 22.0).max(120.0);
+                    let inner_height = (height - 22.0).max(120.0);
+                    ui.set_min_size(egui::vec2(inner_width, inner_height));
+                    frame_panel_ui(
+                        ui,
+                        ctx,
+                        workspace,
+                        inner_height,
+                        preview_revision_id.as_deref(),
+                    );
                 });
         },
     );
-    if let Some(delta) = board_resize_delta {
-        let maximum_board_width =
-            panel_resize::maximum_panel_width(stage_inner_width, 200.0, 1, 0.0, 160.0, 520.0);
-        editor_ui.frame_review_board_width_override =
-            Some((layout.board_width - delta).clamp(160.0, maximum_board_width));
-        ctx.request_repaint();
-    }
 }
 
 fn frame_review_comments_panel(
@@ -1395,6 +1376,7 @@ fn frame_review_comments_panel(
     workspace: &mut StudioWorkspace,
     width: f32,
     height: f32,
+    compact_stack: bool,
     scrub_preview_active: bool,
 ) {
     ui.allocate_ui_with_layout(
@@ -1402,20 +1384,20 @@ fn frame_review_comments_panel(
         egui::Layout::top_down(egui::Align::Min),
         |ui| {
             egui::Frame::new()
-                .fill(PANEL)
-                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .fill(PANEL())
+                .stroke(egui::Stroke::new(1.0, SEPARATOR()))
                 .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                 .inner_margin(egui::Margin::same(14))
                 .show(ui, |ui| {
                     if scrub_preview_active {
-                        ui.label(egui::RichText::new("Commentaires").strong().color(TEXT));
+                        ui.label(egui::RichText::new("Commentaires").strong().color(TEXT()));
                         ui.add_space(8.0);
                         ui.colored_label(
-                            ACCENT,
+                            ACCENT(),
                             "Relâche le curseur pour synchroniser les remarques avec cette frame.",
                         );
                     } else {
-                        comments_panel_ui(ui, workspace);
+                        comments_panel_ui(ui, workspace, compact_stack);
                     }
                 });
         },
@@ -1434,8 +1416,8 @@ fn board_inline_panel_ui(
         egui::Layout::top_down(egui::Align::Min),
         |ui| {
             egui::Frame::new()
-                .fill(PANEL)
-                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .fill(PANEL())
+                .stroke(egui::Stroke::new(1.0, SEPARATOR()))
                 .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                 .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
@@ -1485,8 +1467,8 @@ fn design_board_modal(
             ui.set_min_size(panel_rect.size());
             ui.set_max_size(panel_rect.size());
             egui::Frame::new()
-                .fill(PANEL)
-                .stroke(egui::Stroke::new(1.0, ACCENT))
+                .fill(PANEL())
+                .stroke(egui::Stroke::new(1.0, ACCENT()))
                 .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                 .inner_margin(egui::Margin::same(14))
                 .show(ui, |ui| {
@@ -1539,7 +1521,7 @@ pub(super) fn studio_backdrop(
         .show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(bounds.size(), egui::Sense::hover());
             ui.painter()
-                .rect_filled(rect, egui::CornerRadius::ZERO, BACKDROP);
+                .rect_filled(rect, egui::CornerRadius::ZERO, BACKDROP());
         })
         .response
 }
@@ -1662,12 +1644,15 @@ fn video_review_stage_panel(
         egui::Layout::top_down(egui::Align::Min),
         |ui| {
             egui::Frame::new()
-                .fill(PANEL)
-                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .fill(PANEL())
+                .stroke(egui::Stroke::new(1.0, SEPARATOR()))
                 .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                 .inner_margin(egui::Margin::same(16))
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
+                        #[cfg(windows)]
+                        ui.heading("Aperçu");
+                        #[cfg(not(windows))]
                         ui.heading("Lecteur vidéo");
                         if workspace.frame_index.is_none() && workspace.current_version().is_some()
                         {
@@ -1702,8 +1687,8 @@ fn video_review_panel(
         egui::Layout::top_down(egui::Align::Min),
         |ui| {
             egui::Frame::new()
-                .fill(PANEL)
-                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .fill(PANEL())
+                .stroke(egui::Stroke::new(1.0, SEPARATOR()))
                 .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                 .inner_margin(egui::Margin::same(14))
                 .show(ui, |ui| review_panel_ui(ui, workspace, ctx));
@@ -1734,8 +1719,8 @@ fn library_drawer(
             ui.set_width(drawer_width);
             ui.set_max_height((studio_bounds.bottom() - drawer_top - 8.0).max(120.0));
             egui::Frame::new()
-                .fill(PANEL)
-                .stroke(egui::Stroke::new(1.0, ACCENT))
+                .fill(PANEL())
+                .stroke(egui::Stroke::new(1.0, ACCENT()))
                 .corner_radius(egui::CornerRadius::same(12))
                 .inner_margin(egui::Margin::same(14))
                 .show(ui, |ui| {
@@ -1772,8 +1757,8 @@ fn library_panel_ui(
 ) -> bool {
     let mut add_render_requested = false;
     egui::Frame::new()
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
         .inner_margin(egui::Margin::same(11))
         .show(ui, |ui| {
@@ -1902,7 +1887,7 @@ fn compositions_tab(
 mod tests {
     use super::{
         composition_has_content, design_board_modal, design_board_panel_rect,
-        design_board_work_area, egui, frame_review_stage_layout, library_drawer,
+        design_board_work_area, egui, frame_review_columns_fit, library_drawer,
     };
     use crate::{
         app::app_state::EditingStudioUiState,
@@ -1948,19 +1933,13 @@ mod tests {
     }
 
     #[test]
-    fn frame_review_stage_keeps_preview_and_board_accessible_at_compact_sizes() {
-        let side_by_side = frame_review_stage_layout(376.0, 500.0);
-        assert!(side_by_side.board_beside_preview);
-        assert_eq!(side_by_side.preview_width, 212.0);
-        assert_eq!(side_by_side.board_width, 160.0);
-
-        let stacked = frame_review_stage_layout(320.0, 300.0);
-        assert!(!stacked.board_beside_preview);
-        assert_eq!(stacked.preview_width, 320.0);
-        assert_eq!(stacked.board_width, 320.0);
-        assert_eq!(stacked.stacked_preview_height, 360.0);
-        assert_eq!(stacked.stacked_board_height, 160.0);
-        assert!(stacked.stacked_preview_height + 12.0 + stacked.stacked_board_height > 300.0);
+    fn frame_review_columns_follow_current_width_and_height_breakpoints() {
+        assert!(frame_review_columns_fit(1000.0, 480.0));
+        assert!(frame_review_columns_fit(1920.0, 1028.0));
+        assert!(frame_review_columns_fit(1280.0, 820.0));
+        assert!(!frame_review_columns_fit(999.0, 680.0));
+        assert!(!frame_review_columns_fit(980.0, 680.0));
+        assert!(!frame_review_columns_fit(1280.0, 479.0));
     }
 
     #[test]
@@ -2075,9 +2054,11 @@ mod tests {
 
 #[cfg(test)]
 mod rhythm_view_navigation_tests {
+    use super::super::egui;
     use super::{STUDIO_VIEWS, select_studio_view, visible_studio_views};
     use crate::app::app_state::{
-        EditingStudioCompactCompositionPane, EditingStudioUiState, EditingStudioView,
+        AudacityReviewState, AudacityUiState, EditingStudioCompactCompositionPane,
+        EditingStudioUiState, EditingStudioView, ScriptUiState,
     };
     use crate::editing_studio::Workspace as StudioWorkspace;
 
@@ -2087,6 +2068,10 @@ mod rhythm_view_navigation_tests {
         let editor_ui = EditingStudioUiState::default();
 
         assert_eq!(visible_studio_views(&workspace, &editor_ui), STUDIO_VIEWS);
+        assert!(STUDIO_VIEWS.contains(&EditingStudioView::ReferenceComparison));
+        let mut comparison_ui = EditingStudioUiState::default();
+        select_studio_view(&mut comparison_ui, EditingStudioView::ReferenceComparison);
+        assert!(super::studio_view_uses_merged_toolbar(&workspace, &comparison_ui));
     }
 
     #[test]
@@ -2106,5 +2091,131 @@ mod rhythm_view_navigation_tests {
             editor_ui.composition_compact_pane,
             EditingStudioCompactCompositionPane::Preview,
         );
+    }
+
+    #[cfg(windows)]
+    fn collect_text_shapes(shape: &egui::epaint::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+        match shape {
+            egui::epaint::Shape::Text(text) => {
+                out.push((text.galley.text().to_owned(), text.pos));
+            }
+            egui::epaint::Shape::Vec(shapes) => {
+                for child in shapes {
+                    collect_text_shapes(child, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_studio_views_omit_duplicate_top_title_and_free_top_space() {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0));
+        let mut audacity = AudacityUiState {
+            io: Default::default(),
+            loaded_project_id: String::new(),
+            project_path: String::new(),
+            app_version: "3.7.x".to_owned(),
+            project_info: None,
+            link_preflight: None,
+            link_status: None,
+            watch_status: None,
+            run_files_result: None,
+            capcut_preflight: None,
+            selected_track_id: String::new(),
+            selected_run_id: String::new(),
+            variant_profile: String::new(),
+            approved_variant_profile: String::new(),
+            audio_approved: false,
+            transcription_approved: false,
+            review: AudacityReviewState::default(),
+            replace_existing: false,
+            last_workflow_run_signature: String::new(),
+            watch_poll_plan_pending: None,
+            next_watch_poll: std::time::Instant::now(),
+        };
+        let mut scripts = ScriptUiState {
+            artifact_io: Default::default(),
+            bridge: None,
+            catalog: Vec::new(),
+            history: Vec::new(),
+            stage: 0,
+            selected_id: String::new(),
+            inputs: Default::default(),
+            plan: None,
+            plan_pending: false,
+            plan_project_id: String::new(),
+            run: None,
+            pending_approval: None,
+            approval_sequence: 0,
+            pending_approval_request_id: None,
+            write_confirmed: false,
+            catalog_requested: false,
+            next_status_poll: std::time::Instant::now(),
+        };
+
+        for view in STUDIO_VIEWS {
+            let ctx = egui::Context::default();
+            let mut workspace = StudioWorkspace::default();
+            let mut editor_ui = EditingStudioUiState::default();
+            editor_ui.studio_views_in_sidebar = true;
+            select_studio_view(&mut editor_ui, view);
+            let mut sites_workspace = crate::sites::Workspace::default();
+            let mut top_after_header = None;
+
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE.inner_margin(egui::Margin::ZERO))
+                        .show(ctx, |ui| {
+                            top_after_header = Some(ui.available_rect_before_wrap().top());
+                            super::render_editor_workspace(
+                                ui,
+                                ctx,
+                                &mut workspace,
+                                &mut editor_ui,
+                                &mut sites_workspace,
+                                screen,
+                                "Projet test",
+                                &mut audacity,
+                                &mut scripts,
+                            );
+                        });
+                },
+            );
+
+            assert_eq!(top_after_header, Some(0.0));
+            let mut texts = Vec::new();
+            for clipped in &output.shapes {
+                collect_text_shapes(&clipped.shape, &mut texts);
+            }
+            let expected_label = super::studio_view_label(view);
+            assert!(
+                !texts.iter().any(|(text, _)| text == expected_label),
+                "unexpected duplicate view heading {:?} rendered in {:?}",
+                expected_label,
+                view
+            );
+            if matches!(
+                view,
+                EditingStudioView::FrameReview | EditingStudioView::VideoReview
+            ) {
+                let min_text_y = texts
+                    .iter()
+                    .map(|(_, pos)| pos.y)
+                    .fold(f32::INFINITY, f32::min);
+                assert!(
+                    min_text_y <= 24.0,
+                    "expected {:?} content to start near top without spacer, got min_text_y={}",
+                    view,
+                    min_text_y
+                );
+            }
+        }
     }
 }

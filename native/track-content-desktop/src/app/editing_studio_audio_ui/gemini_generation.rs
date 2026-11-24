@@ -102,16 +102,16 @@ pub(super) fn render_content(
         .id_salt("gemini-voiceover-scroll")
         .max_height(scroll_max_height)
         .show(ui, |ui| {
-                    ui.label(egui::RichText::new(if candidate_mode { "Génération directe · dépôt sur la timeline comme prise candidate" } else { "1  Essai     ›     2  Narration     ›     3  Timeline" }).color(ACCENT));
+                    ui.label(egui::RichText::new(if candidate_mode { "Génération directe · dépôt sur la timeline comme prise candidate" } else { "1  Essai     ›     2  Narration     ›     3  Timeline" }).color(ACCENT()));
                     if other_provider_busy {
                         ui.colored_label(
-                            WARNING,
+                            WARNING(),
                             "Edge TTS est en cours. Termine cette opération avant de lancer Google Gemini.",
                         );
                     }
                     ui.add_space(10.0);
-                    if !context_valid { ui.colored_label(ERROR, "Le projet ou la composition a changé. Ferme cette fenêtre et recommence."); }
-                    ui.label(egui::RichText::new("Texte de narration").strong().color(TEXT));
+                    if !context_valid { ui.colored_label(ERROR(), "Le projet ou la composition a changé. Ferme cette fenêtre et recommence."); }
+                    ui.label(egui::RichText::new("Texte de narration").strong().color(TEXT()));
                     changed |= ui.add_enabled(!busy && context_valid, egui::TextEdit::multiline(&mut state.text).desired_rows(5).desired_width(f32::INFINITY).hint_text("Texte complet à faire lire…")).changed();
                     ui.small(format!("{} caractères · essai limité aux 1 500 premiers caractères", state.text.chars().count()));
                     ui.add_space(8.0);
@@ -142,7 +142,7 @@ pub(super) fn render_content(
                     changed |= ui.add_enabled(!busy && context_valid, egui::TextEdit::multiline(&mut state.style).desired_rows(2).desired_width(f32::INFINITY).hint_text("calm and documentary")).changed();
                     ui.small(format!("{} / 500 caractères", state.style.chars().count()));
                     ui.small("Pas de clé à coller ici : le moteur lit la variable Windows GEMINI_API_KEY.");
-                    if let Some(error) = &state.error { ui.colored_label(ERROR, error); }
+                    if let Some(error) = &state.error { ui.colored_label(ERROR(), error); }
                     if let Some(notice) = &state.notice { ui.label(notice); }
                     if busy {
                         ui.horizontal(|ui| { ui.spinner(); ui.label("Opération en cours…"); });
@@ -161,7 +161,7 @@ pub(super) fn render_content(
         state.action = Some(Action::Reset);
     }
     ui.colored_label(
-        WARNING,
+        WARNING(),
         "Projet AI Studio en offre gratuite uniquement. Le texte est envoyé à Google; les entrées et sorties peuvent servir à améliorer ses produits et être examinées par des personnes. Générer autorise cet envoi.",
     );
     ui.horizontal_wrapped(|ui| {
@@ -192,7 +192,7 @@ pub(super) fn render_content(
                     } else {
                         "Générer une prise candidate"
                     })
-                    .fill(ACCENT),
+                    .fill(ACCENT()),
                 )
                 .clicked()
         {
@@ -245,9 +245,9 @@ pub(super) fn render_content(
             .add_enabled(
                 can_insert,
                 egui::Button::new("Insérer dans la timeline").fill(if can_insert {
-                    ACCENT
+                    ACCENT()
                 } else {
-                    PANEL
+                    PANEL()
                 }),
             )
             .clicked()

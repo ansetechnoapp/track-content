@@ -7,17 +7,27 @@ use eframe::egui;
 use super::app_state::{
     EditingStudioUiState, VideoAbAssemblyUiState, VideoAbAudioModeUi, VideoAbPatternUi,
 };
+use super::editing_studio_theme as theme;
 
-const PANEL: egui::Color32 = egui::Color32::from_rgb(28, 28, 33);
-const LINE: egui::Color32 = egui::Color32::from_rgb(58, 58, 67);
-const TEXT: egui::Color32 = egui::Color32::from_rgb(226, 231, 232);
-const MUTED: egui::Color32 = egui::Color32::from_rgb(158, 160, 169);
-const ACCENT: egui::Color32 = egui::Color32::from_rgb(0, 193, 205);
-const A_FILL: egui::Color32 = egui::Color32::from_rgb(25, 47, 51);
-const B_ACCENT: egui::Color32 = egui::Color32::from_rgb(160, 138, 255);
-const B_FILL: egui::Color32 = egui::Color32::from_rgb(43, 39, 55);
-const ERROR: egui::Color32 = egui::Color32::from_rgb(246, 157, 157);
-const SUCCESS: egui::Color32 = egui::Color32::from_rgb(133, 220, 170);
+#[allow(non_snake_case)] fn PANEL() -> egui::Color32 { theme::PANEL() }
+#[allow(non_snake_case)] fn LINE() -> egui::Color32 { theme::SEPARATOR() }
+#[allow(non_snake_case)] fn TEXT() -> egui::Color32 { theme::TEXT() }
+#[allow(non_snake_case)] fn MUTED() -> egui::Color32 { theme::TEXT_MUTED() }
+#[allow(non_snake_case)] fn ACCENT() -> egui::Color32 { theme::ACCENT() }
+#[allow(non_snake_case)] fn A_FILL() -> egui::Color32 {
+    if crate::ui_theme::is_dark_mode() { egui::Color32::from_rgb(25, 47, 51) }
+    else { egui::Color32::from_rgb(216, 239, 243) }
+}
+#[allow(non_snake_case)] fn B_ACCENT() -> egui::Color32 {
+    if crate::ui_theme::is_dark_mode() { egui::Color32::from_rgb(160, 138, 255) }
+    else { egui::Color32::from_rgb(104, 70, 166) }
+}
+#[allow(non_snake_case)] fn B_FILL() -> egui::Color32 {
+    if crate::ui_theme::is_dark_mode() { egui::Color32::from_rgb(43, 39, 55) }
+    else { egui::Color32::from_rgb(231, 225, 244) }
+}
+#[allow(non_snake_case)] fn ERROR() -> egui::Color32 { theme::ERROR() }
+#[allow(non_snake_case)] fn SUCCESS() -> egui::Color32 { theme::STATUS_SUCCESS() }
 
 struct ClipSummary {
     title: String,
@@ -205,8 +215,8 @@ pub(super) fn draw_inspector_panel(
 
     // ── En-tête / Badge d'état ───────────────────────────────────────────────────
     egui::Frame::new()
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, LINE))
+        .fill(PANEL())
+        .stroke(egui::Stroke::new(1.0, LINE()))
         .corner_radius(egui::CornerRadius::same(6))
         .inner_margin(egui::Margin::symmetric(10, 8))
         .show(ui, |ui| {
@@ -215,18 +225,18 @@ pub(super) fn draw_inspector_panel(
                     egui::RichText::new("ASSEMBLAGE A/B")
                         .strong()
                         .size(12.0)
-                        .color(ACCENT),
+                        .color(ACCENT()),
                 );
                 let (badge_text, badge_color, badge_bg) = if eligible_preview.is_some() {
-                    ("PRÊT", SUCCESS, egui::Color32::from_rgb(20, 50, 30))
+                    ("PRÊT", SUCCESS(), theme::STATUS_SUCCESS_BG())
                 } else if state.clip_a_id.is_some() || state.clip_b_id.is_some() {
                     (
                         "EN COURS",
-                        egui::Color32::from_rgb(230, 180, 80),
-                        egui::Color32::from_rgb(50, 40, 20),
+                        theme::WARNING(),
+                        theme::STATUS_WARNING_BG(),
                     )
                 } else {
-                    ("SÉLECTION", MUTED, egui::Color32::from_rgb(40, 40, 45))
+                    ("SÉLECTION", MUTED(), theme::STATUS_NEUTRAL_BG())
                 };
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     egui::Frame::new()
@@ -257,7 +267,7 @@ pub(super) fn draw_inspector_panel(
         egui::RichText::new("SOURCES VIDÉO")
             .strong()
             .size(10.5)
-            .color(MUTED),
+            .color(MUTED()),
     );
     ui.add_space(4.0);
 
@@ -296,7 +306,7 @@ pub(super) fn draw_inspector_panel(
         egui::RichText::new("MODÈLE D’ALTERNANCE")
             .strong()
             .size(10.5)
-            .color(MUTED),
+            .color(MUTED()),
     );
     ui.add_space(4.0);
 
@@ -339,7 +349,7 @@ pub(super) fn draw_inspector_panel(
             "Tension dramatique : les segments raccourcissent progressivement jusqu'à 0.5 s."
         }
     };
-    ui.label(egui::RichText::new(pattern_desc).size(10.0).color(MUTED));
+    ui.label(egui::RichText::new(pattern_desc).size(10.0).color(MUTED()));
 
     ui.add_space(8.0);
     ui.separator();
@@ -350,14 +360,14 @@ pub(super) fn draw_inspector_panel(
         egui::RichText::new("RYTHME & DURÉES")
             .strong()
             .size(10.5)
-            .color(MUTED),
+            .color(MUTED()),
     );
     ui.add_space(4.0);
 
     match state.pattern {
         VideoAbPatternUi::Regular => {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Durée du bloc :").size(11.0).color(TEXT));
+                ui.label(egui::RichText::new("Durée du bloc :").size(11.0).color(TEXT()));
                 ui.add(
                     egui::Slider::new(&mut state.duration_a_seconds, 0.5..=8.0)
                         .step_by(0.5)
@@ -384,7 +394,7 @@ pub(super) fn draw_inspector_panel(
         }
         VideoAbPatternUi::Asymmetric => {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Durée A (sujet) :").size(11.0).color(ACCENT));
+                ui.label(egui::RichText::new("Durée A (sujet) :").size(11.0).color(ACCENT()));
                 ui.add(
                     egui::Slider::new(&mut state.duration_a_seconds, 1.0..=8.0)
                         .step_by(0.5)
@@ -392,7 +402,7 @@ pub(super) fn draw_inspector_panel(
                 );
             });
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Durée B (coupe) :").size(11.0).color(B_ACCENT));
+                ui.label(egui::RichText::new("Durée B (coupe) :").size(11.0).color(B_ACCENT()));
                 ui.add(
                     egui::Slider::new(&mut state.duration_b_seconds, 0.5..=5.0)
                         .step_by(0.5)
@@ -418,7 +428,7 @@ pub(super) fn draw_inspector_panel(
         }
         VideoAbPatternUi::Crescendo => {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Départ crescendo :").size(11.0).color(TEXT));
+                ui.label(egui::RichText::new("Départ crescendo :").size(11.0).color(TEXT()));
                 ui.add(
                     egui::Slider::new(&mut state.duration_a_seconds, 2.0..=6.0)
                         .step_by(0.5)
@@ -454,7 +464,7 @@ pub(super) fn draw_inspector_panel(
         egui::RichText::new("GESTION AUDIO")
             .strong()
             .size(10.5)
-            .color(MUTED),
+            .color(MUTED()),
     );
     ui.add_space(4.0);
 
@@ -462,7 +472,7 @@ pub(super) fn draw_inspector_panel(
     ui.label(
         egui::RichText::new("   Préserve les pistes voix-off et musique de la timeline.")
             .size(9.5)
-            .color(MUTED),
+            .color(MUTED()),
     );
     ui.add_space(2.0);
 
@@ -474,7 +484,7 @@ pub(super) fn draw_inspector_panel(
     ui.label(
         egui::RichText::new("   Seul A conserve son audio sous l’alternance.")
             .size(9.5)
-            .color(MUTED),
+            .color(MUTED()),
     );
     ui.add_space(2.0);
 
@@ -486,7 +496,7 @@ pub(super) fn draw_inspector_panel(
     ui.label(
         egui::RichText::new("   Chaque segment A ou B joue son propre audio d’origine.")
             .size(9.5)
-            .color(MUTED),
+            .color(MUTED()),
     );
 
     ui.add_space(8.0);
@@ -498,7 +508,7 @@ pub(super) fn draw_inspector_panel(
         egui::RichText::new("APERÇU DU DÉCOUPAGE")
             .strong()
             .size(10.5)
-            .color(MUTED),
+            .color(MUTED()),
     );
     ui.add_space(4.0);
 
@@ -511,7 +521,7 @@ pub(super) fn draw_inspector_panel(
             ))
             .strong()
             .size(11.0)
-            .color(SUCCESS),
+            .color(SUCCESS()),
         );
         ui.add_space(4.0);
 
@@ -520,7 +530,7 @@ pub(super) fn draw_inspector_panel(
         let hint = eligibility_error
             .or(incomplete_reason)
             .unwrap_or("Sélectionne A et B pour afficher l'aperçu.");
-        ui.label(egui::RichText::new(hint).size(10.5).color(ERROR));
+        ui.label(egui::RichText::new(hint).size(10.5).color(ERROR()));
     }
 
     ui.add_space(10.0);
@@ -532,9 +542,9 @@ pub(super) fn draw_inspector_panel(
             egui::Button::new(
                 egui::RichText::new("Créer l’alternance")
                     .strong()
-                    .color(egui::Color32::BLACK),
+                    .color(theme::ON_ACCENT()),
             )
-            .fill(ACCENT)
+            .fill(ACCENT())
             .min_size(egui::vec2(ui.available_width(), 32.0)),
         )
         .on_hover_text(
@@ -579,11 +589,11 @@ fn draw_preview_strip(ui: &mut egui::Ui, preview: &VideoAbAssemblyPreview) {
     let (rect, _response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     let painter = ui.painter_at(rect);
 
-    painter.rect_filled(rect, egui::CornerRadius::same(3), egui::Color32::from_rgb(15, 15, 18));
+    painter.rect_filled(rect, egui::CornerRadius::same(3), theme::PANEL_RAISED());
     painter.rect_stroke(
         rect,
         egui::CornerRadius::same(3),
-        egui::Stroke::new(1.0, LINE),
+        egui::Stroke::new(1.0, LINE()),
         egui::StrokeKind::Inside,
     );
 
@@ -601,8 +611,8 @@ fn draw_preview_strip(ui: &mut egui::Ui, preview: &VideoAbAssemblyPreview) {
             egui::pos2((current_x + seg_w).min(rect.right()), rect.bottom()),
         );
         let is_a = segment.source == VideoAbSource::A;
-        let fill = if is_a { A_FILL } else { B_FILL };
-        let stroke_color = if is_a { ACCENT } else { B_ACCENT };
+        let fill = if is_a { A_FILL() } else { B_FILL() };
+        let stroke_color = if is_a { ACCENT() } else { B_ACCENT() };
 
         painter.rect_filled(seg_rect, egui::CornerRadius::ZERO, fill);
         painter.rect_stroke(
@@ -678,8 +688,8 @@ fn draw_active_controls(
         .map(String::as_str);
 
     egui::Frame::new()
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, LINE))
+        .fill(PANEL())
+        .stroke(egui::Stroke::new(1.0, LINE()))
         .corner_radius(egui::CornerRadius::same(5))
         .inner_margin(egui::Margin::symmetric(8, 5))
         .show(ui, |ui| {
@@ -688,7 +698,7 @@ fn draw_active_controls(
                     egui::RichText::new("ASSEMBLER A/B")
                         .strong()
                         .size(10.5)
-                        .color(ACCENT),
+                        .color(ACCENT()),
                 );
                 if draw_slot_card(ui, "A", summary_a.as_ref(), 180.0) {
                     state.clip_a_id = None;
@@ -718,8 +728,8 @@ fn draw_slot_card(
     width: f32,
 ) -> bool {
     let is_a = role == "A";
-    let accent = if is_a { ACCENT } else { B_ACCENT };
-    let fill = if is_a { A_FILL } else { B_FILL };
+    let accent = if is_a { ACCENT() } else { B_ACCENT() };
+    let fill = if is_a { A_FILL() } else { B_FILL() };
     let mut remove = false;
     ui.allocate_ui_with_layout(
         egui::vec2(width, 48.0),
@@ -737,7 +747,7 @@ fn draw_slot_card(
                         if let Some(summary) = summary {
                             ui.add(
                                 egui::Label::new(
-                                    egui::RichText::new(&summary.title).strong().color(TEXT),
+                                    egui::RichText::new(&summary.title).strong().color(TEXT()),
                                 )
                                 .truncate(),
                             );
@@ -749,13 +759,13 @@ fn draw_slot_card(
                                 remove = true;
                             }
                         } else {
-                            ui.label(egui::RichText::new("Choisir dans la timeline").color(MUTED));
+                            ui.label(egui::RichText::new("Choisir dans la timeline").color(MUTED()));
                         }
                     });
                     if let Some(summary) = summary {
                         ui.add(
                             egui::Label::new(
-                                egui::RichText::new(&summary.details).size(9.5).color(MUTED),
+                                egui::RichText::new(&summary.details).size(9.5).color(MUTED()),
                             )
                             .truncate(),
                         );
@@ -803,11 +813,11 @@ fn draw_actions(
     };
     let status = state.message.as_deref().unwrap_or(&status);
     let status_color = if preview.is_some() {
-        SUCCESS
+        SUCCESS()
     } else if eligibility_error.is_some() || incomplete_reason.is_some() {
-        ERROR
+        ERROR()
     } else {
-        MUTED
+        MUTED()
     };
     ui.add(egui::Label::new(egui::RichText::new(status).size(10.0).color(status_color)).truncate());
 
@@ -817,9 +827,9 @@ fn draw_actions(
             egui::Button::new(
                 egui::RichText::new("Créer l’alternance")
                     .strong()
-                    .color(egui::Color32::BLACK),
+                    .color(theme::ON_ACCENT()),
             )
-            .fill(ACCENT),
+            .fill(ACCENT()),
         )
         .on_hover_text(
             eligibility_error
@@ -843,7 +853,7 @@ fn draw_actions(
         }
     }
 
-    ui.label(egui::RichText::new("Réglages dans l’Inspecteur ➔").color(ACCENT).size(10.0));
+    ui.label(egui::RichText::new("Réglages dans l’Inspecteur ➔").color(ACCENT()).size(10.0));
 
     if ui.button("Quitter").clicked() {
         state.reset();

@@ -2,6 +2,23 @@
 
 use super::{Screen, TrackContentApp, Value, egui, summarize_task_statuses};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum UnifiedZone {
+    Sites,
+    #[default]
+    Operations,
+}
+
+const UNIFIED_ZONE_FOCUS_ID: &str = "production-home-unified-zone-focus";
+
+pub(super) fn request_unified_zone_focus(ctx: &egui::Context, zone: UnifiedZone) {
+    ctx.data_mut(|data| data.insert_temp(egui::Id::new(UNIFIED_ZONE_FOCUS_ID), zone));
+}
+
+fn take_unified_zone_focus(ctx: &egui::Context) -> Option<UnifiedZone> {
+    ctx.data_mut(|data| data.remove_temp(egui::Id::new(UNIFIED_ZONE_FOCUS_ID)))
+}
+
 impl TrackContentApp {
     pub(super) fn home_screen(&mut self, ui: &mut egui::Ui) {
         egui::Frame::new()
@@ -187,7 +204,7 @@ impl TrackContentApp {
             self.navigate_to_primary(Screen::Projects);
         }
         if open_history {
-            self.shell.screen = Screen::History;
+            request_unified_zone_focus(ui.ctx(), UnifiedZone::Operations);
             self.refresh_operations();
         }
         if refresh {
@@ -214,7 +231,7 @@ impl TrackContentApp {
                 "erreurs non résolues",
             ),
         ];
-        let metric_columns = if ui.available_width() >= 1_100.0 {
+        let metric_columns = if ui.available_width() >= 820.0 {
             4
         } else if ui.available_width() >= 520.0 {
             2
@@ -228,44 +245,108 @@ impl TrackContentApp {
         });
         ui.add_space(16.0);
 
+        let project_id = self.shell.project_id.clone();
         let content_width = ui.available_width();
-        if content_width >= 1_300.0 {
-            ui.columns(3, |columns| {
-                home_panel(&mut columns[0], 420.0, |ui| {
-                    show_home_plan(ui, self, active_project.is_some(), dashboard_plan.as_ref());
-                });
-                home_panel(&mut columns[1], 420.0, |ui| {
-                    show_home_executions(ui, self, &recent_plan_runs, active_scripts);
-                });
-                home_panel(&mut columns[2], 420.0, |ui| {
-                    show_home_issues(ui, self, &issues);
-                });
+        let mut sites_response = None;
+        let mut operations_response = None;
+        if content_width >= 1_500.0 {
+            ui.horizontal_top(|row| {
+                let gap = row.spacing().item_spacing.x;
+                let column_width = ((row.available_width() - gap * 2.0) * 0.24).max(260.0);
+                let operations_width =
+                    (row.available_width() - gap * 2.0 - column_width * 2.0).max(520.0);
+                row.allocate_ui_with_layout(
+                    egui::vec2(column_width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |column| {
+                        home_agents_panel(
+                            column,
+                            self,
+                            active_project.is_some(),
+                            dashboard_plan.as_ref(),
+                            &recent_plan_runs,
+                            active_scripts,
+                            &issues,
+                            520.0,
+                        );
+                    },
+                );
+                row.add_space(gap);
+                let sites = row.allocate_ui_with_layout(
+                    egui::vec2(column_width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |column| home_sites_panel(column, self, &project_id, 520.0),
+                );
+                sites_response = Some(sites.response);
+                row.add_space(gap);
+                let operations = row.allocate_ui_with_layout(
+                    egui::vec2(operations_width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |column| home_operations_panel(column, self, 520.0),
+                );
+                operations_response = Some(operations.response);
             });
-        } else if content_width >= 920.0 {
-            ui.columns(2, |columns| {
-                home_panel(&mut columns[0], 280.0, |ui| {
-                    show_home_plan(ui, self, active_project.is_some(), dashboard_plan.as_ref());
-                });
-                home_panel(&mut columns[1], 280.0, |ui| {
-                    show_home_issues(ui, self, &issues);
-                });
-            });
-            ui.add_space(12.0);
-            home_panel(ui, 250.0, |ui| {
-                show_home_executions(ui, self, &recent_plan_runs, active_scripts);
+        } else if content_width >= 820.0 {
+            ui.horizontal_top(|row| {
+                let gap = row.spacing().item_spacing.x;
+                let available = row.available_width() - gap;
+                let left_width = available * 0.42;
+                let operations_width = available - left_width;
+                row.allocate_ui_with_layout(
+                    egui::vec2(left_width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |column| {
+                        home_agents_panel(
+                            column,
+                            self,
+                            active_project.is_some(),
+                            dashboard_plan.as_ref(),
+                            &recent_plan_runs,
+                            active_scripts,
+                            &issues,
+                            360.0,
+                        );
+                        column.add_space(10.0);
+                        sites_response = Some(home_sites_panel(column, self, &project_id, 380.0));
+                    },
+                );
+                row.add_space(gap);
+                let operations = row.allocate_ui_with_layout(
+                    egui::vec2(operations_width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |column| home_operations_panel(column, self, 520.0),
+                );
+                operations_response = Some(operations.response);
             });
         } else {
-            home_panel(ui, 240.0, |ui| {
-                show_home_plan(ui, self, active_project.is_some(), dashboard_plan.as_ref());
-            });
-            ui.add_space(16.0);
-            home_panel(ui, 240.0, |ui| {
-                show_home_executions(ui, self, &recent_plan_runs, active_scripts);
-            });
-            ui.add_space(16.0);
-            home_panel(ui, 240.0, |ui| {
-                show_home_issues(ui, self, &issues);
-            });
+            home_agents_panel(
+                ui,
+                self,
+                active_project.is_some(),
+                dashboard_plan.as_ref(),
+                &recent_plan_runs,
+                active_scripts,
+                &issues,
+                240.0,
+            );
+            ui.add_space(10.0);
+            sites_response = Some(home_sites_panel(ui, self, &project_id, 360.0));
+            ui.add_space(10.0);
+            operations_response = Some(home_operations_panel(ui, self, 420.0));
+        }
+
+        match take_unified_zone_focus(ui.ctx()) {
+            Some(UnifiedZone::Sites) => {
+                if let Some(response) = sites_response {
+                    response.scroll_to_me(Some(egui::Align::Min));
+                }
+            }
+            Some(UnifiedZone::Operations) => {
+                if let Some(response) = operations_response {
+                    response.scroll_to_me(Some(egui::Align::Min));
+                }
+            }
+            None => {}
         }
     }
 }
@@ -297,7 +378,7 @@ fn home_header(ui: &mut egui::Ui, has_project: bool) -> (egui::Response, egui::R
             "Choisis un projet avant de créer un plan."
         })
     }
-    if ui.available_width() < 900.0 {
+    if ui.available_width() < 820.0 {
         let text_rect = ui.vertical(text).response.rect;
         ui.add_space(8.0);
         (action(ui, has_project), text_rect)
@@ -327,7 +408,7 @@ mod header_tests {
     use super::*;
     #[test]
     fn title_help_and_action_do_not_overlap_at_dock_widths() {
-        for width in [300.0, 420.0, 640.0, 899.0, 900.0, 1100.0] {
+        for width in [300.0, 420.0, 640.0, 819.0, 820.0, 899.0, 900.0, 1100.0] {
             for enabled in [false, true] {
                 let ctx = egui::Context::default();
                 for _ in 0..3 {
@@ -389,7 +470,11 @@ fn home_primary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     .inner
 }
 
-fn home_panel(ui: &mut egui::Ui, min_height: f32, add_contents: impl FnOnce(&mut egui::Ui)) {
+fn home_panel(
+    ui: &mut egui::Ui,
+    min_height: f32,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
     egui::Frame::new()
         .fill(ui.visuals().window_fill())
         .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
@@ -399,7 +484,53 @@ fn home_panel(ui: &mut egui::Ui, min_height: f32, add_contents: impl FnOnce(&mut
             ui.set_min_width(ui.available_width());
             ui.set_min_height(min_height);
             add_contents(ui);
-        });
+        })
+        .response
+}
+
+fn home_agents_panel(
+    ui: &mut egui::Ui,
+    app: &mut TrackContentApp,
+    has_active_project: bool,
+    dashboard_plan: Option<&crate::domain::RunPlan>,
+    recent_plan_runs: &[crate::domain::RunSummary],
+    active_scripts: usize,
+    issues: &[String],
+    min_height: f32,
+) -> egui::Response {
+    home_panel(ui, min_height, |ui| {
+        show_home_plan(ui, app, has_active_project, dashboard_plan);
+        ui.add_space(10.0);
+        show_home_executions(ui, app, recent_plan_runs, active_scripts);
+        ui.add_space(10.0);
+        show_home_issues(ui, app, issues);
+    })
+}
+
+fn home_sites_panel(
+    ui: &mut egui::Ui,
+    app: &mut TrackContentApp,
+    project_id: &str,
+    min_height: f32,
+) -> egui::Response {
+    home_panel(ui, min_height, |ui| {
+        ui.heading("Sites et médias");
+        ui.label("Recherche de vidéos et d’images pour le projet actif.");
+        ui.add_space(8.0);
+        app.workspaces
+            .sites_workspace
+            .unified_panel_ui(ui, project_id);
+    })
+}
+
+fn home_operations_panel(
+    ui: &mut egui::Ui,
+    app: &mut TrackContentApp,
+    min_height: f32,
+) -> egui::Response {
+    home_panel(ui, min_height, |ui| {
+        app.unified_operations_panel(ui);
+    })
 }
 
 fn home_metric(ui: &mut egui::Ui, label: &str, value: &str, detail: &str) {
@@ -599,7 +730,8 @@ fn show_home_issues(ui: &mut egui::Ui, app: &mut TrackContentApp, issues: &[Stri
         )
         .clicked()
     {
-        app.shell.screen = Screen::History;
+        app.shell.screen = Screen::Home;
+        request_unified_zone_focus(ui.ctx(), UnifiedZone::Operations);
         app.refresh_operations();
     }
 }
@@ -695,8 +827,7 @@ pub(super) fn show_home_executions(
                 ui.colored_label(status_color(ui, status), status);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if !run_id.is_empty() && ui.small_button("Détails").clicked() {
-                        app.scripts.run = Some(run.clone());
-                        app.shell.screen = Screen::History;
+                        app.open_agent_scripts_for_run(run.clone());
                     }
                 });
             });

@@ -2,7 +2,7 @@
 
 use super::{
     ArtifactJobs, ArtifactRecord, BTreeMap, BTreeSet, BrowserSurface, Database, Instant,
-    NativeProjectSummary, OperationRecord, PathBuf, ProjectCreationStep, ProjectHubFilter,
+    NativeProjectSummary, OperationRecord, PathBuf, ProjectCreationStep,
     ProjectRegistrySyncUiState, Receiver, RecipeManifest, RunPlan, RunSummary, Screen,
     TrackContentApp, VOICE_TTS_DEFAULT_VOICE, Value, VideoPreviewPlayer, WorkspaceTab, catalog,
     egui, voice_tts_default_settings,
@@ -103,8 +103,6 @@ pub(super) struct ProjectCatalogUiState {
     pub(super) creation_title: String,
     pub(super) creation_preview: Option<Value>,
     pub(super) creation_rx: Option<Receiver<Result<Value, String>>>,
-    pub(super) hub_query: String,
-    pub(super) hub_filter: ProjectHubFilter,
     pub(super) registry_sync_run_id: Option<String>,
     pub(super) registry_sync_starting: bool,
     pub(super) registry_sync_state: ProjectRegistrySyncUiState,
@@ -222,9 +220,6 @@ pub(super) struct ScriptUiState {
     pub(super) catalog: Vec<Value>,
     pub(super) history: Vec<Value>,
     pub(super) stage: usize,
-    pub(super) family_filter: String,
-    pub(super) search: String,
-    pub(super) history_search: String,
     pub(super) selected_id: String,
     pub(super) inputs: BTreeMap<String, String>,
     pub(super) plan: Option<Value>,
@@ -307,6 +302,16 @@ pub(super) struct VoiceTtsState {
     pub(super) tts_error: Option<String>,
 }
 
+#[derive(Default, Clone, Copy)]
+pub(super) struct AudacityReviewState {
+    pub(super) variant_ready: bool,
+    pub(super) awaits_validation: bool,
+    pub(super) run_approved: bool,
+    pub(super) audio_approval_matches: bool,
+    pub(super) transcription_complete: bool,
+    pub(super) capcut_preflight_matches: bool,
+}
+
 pub(super) struct AudacityUiState {
     pub(super) io: super::audacity_sources_support::AudacityUiIoState,
     pub(super) loaded_project_id: String,
@@ -324,6 +329,7 @@ pub(super) struct AudacityUiState {
     pub(super) approved_variant_profile: String,
     pub(super) audio_approved: bool,
     pub(super) transcription_approved: bool,
+    pub(super) review: AudacityReviewState,
     pub(super) replace_existing: bool,
     pub(super) last_workflow_run_signature: String,
     pub(super) watch_poll_plan_pending: Option<Value>,
@@ -421,6 +427,7 @@ pub(super) enum EditingStudioTimelineSidebar {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum EditingStudioView {
     MontageVideo,
+    ReferenceComparison,
     #[default]
     FrameReview,
     VideoReview,
@@ -429,6 +436,7 @@ pub(super) enum EditingStudioView {
     AudioWorkshop,
     ScriptVisuals,
     Rhythm,
+    CodeArtefacts,
 }
 
 impl EditingStudioView {
@@ -436,11 +444,13 @@ impl EditingStudioView {
         matches!(
             self,
             Self::MontageVideo
+                | Self::ReferenceComparison
                 | Self::Timeline
                 | Self::TextAudioWorkshop
                 | Self::AudioWorkshop
                 | Self::ScriptVisuals
                 | Self::Rhythm
+                | Self::CodeArtefacts
         )
     }
 }
@@ -488,6 +498,32 @@ pub(super) struct ScriptVisualTransferTargetKey {
     pub(super) candidate_duration_us: i64,
     pub(super) composition_fps_num: u32,
     pub(super) composition_fps_den: u32,
+}
+
+pub(super) struct ReferenceComparisonUiState {
+    pub(super) split_ratio: f32,
+    pub(super) mute_montage_on_example_audio: bool,
+    pub(super) slot_rects: [Option<eframe::egui::Rect>; 4],
+    pub(super) pending_frame_capture: Option<PendingReferenceComparisonCapture>,
+}
+
+pub(super) struct PendingReferenceComparisonCapture {
+    pub(super) request_id: String,
+    pub(super) montage_rect: eframe::egui::Rect,
+    pub(super) screen_rect: eframe::egui::Rect,
+    pub(super) requested_at: std::time::Instant,
+    pub(super) sender: std::sync::mpsc::Sender<Result<Vec<u8>, String>>,
+}
+
+impl Default for ReferenceComparisonUiState {
+    fn default() -> Self {
+        Self {
+            split_ratio: 0.45,
+            mute_montage_on_example_audio: false,
+            slot_rects: [None; 4],
+            pending_frame_capture: None,
+        }
+    }
 }
 
 pub(super) struct ScriptVisualCandidateImportMessage {
@@ -613,6 +649,7 @@ pub(super) struct ScriptVisualsUiState {
     pub(super) cached_script_sha256: String,
     pub(super) script_tokens: Vec<crate::editing_studio::ScriptVisualToken>,
     pub(super) selected_source_composition_id: String,
+    pub(super) pending_source_import: Option<crate::editing_studio::Composition>,
     pub(super) selected_voice_clip_id: String,
     pub(super) selected_passage_id: Option<String>,
     pub(super) selected_candidate_id: Option<String>,
@@ -691,6 +728,7 @@ impl Default for ScriptVisualsUiState {
             cached_script_sha256: String::new(),
             script_tokens: Vec::new(),
             selected_source_composition_id: String::new(),
+            pending_source_import: None,
             selected_voice_clip_id: String::new(),
             selected_passage_id: None,
             selected_candidate_id: None,
@@ -821,6 +859,8 @@ pub(super) struct DesignTimelineTrimDrag {
 #[derive(Default)]
 pub(super) struct EditingStudioUiState {
     pub(super) broll_assembly: super::editing_studio_broll_ui::BrollAssemblyUiState,
+    pub(super) code_artefacts: CodeArtefactsUiState,
+    pub(super) reference_comparison: ReferenceComparisonUiState,
     pub(super) media_sourcing: super::editing_studio_media_sourcing::MediaSourcingState,
     pub(super) context_share: super::agent_context_share::ContextShareUiState,
     pub(super) library_tab: EditingStudioLibraryTab,
@@ -841,8 +881,7 @@ pub(super) struct EditingStudioUiState {
     pub(super) timeline_last_open_sidebar: Option<EditingStudioTimelineSidebar>,
     pub(super) timeline_workspace_width_override: Option<f32>,
     pub(super) timeline_inspector_width_override: Option<f32>,
-    pub(super) frame_review_board_width_override: Option<f32>,
-    pub(super) frame_review_comments_width_override: Option<f32>,
+    pub(super) frame_review_left_column_width_override: Option<f32>,
     pub(super) frame_review_timeline_height_override: Option<f32>,
     pub(super) design_timeline: DesignTimelineUiState,
     pub(super) video_review_list_width_override: Option<f32>,
@@ -979,6 +1018,30 @@ pub(super) struct EditingStudioUiState {
     pub(super) audio_tts_candidate_replace_clip_id: Option<String>,
     pub(super) voiceover_candidate_drafts: BTreeMap<String, VoiceoverCandidateDraft>,
     pub(super) audio_tts_workflow: AudioTtsWorkflow,
+}
+
+#[derive(Default)]
+pub(super) struct CodeArtefactsUiState {
+    pub(super) filter_category: crate::editing_studio::CodeArtifactCategoryFilter,
+    pub(super) filter_role: Option<crate::editing_studio::ArtifactCreativeRole>,
+    pub(super) search_query: String,
+    pub(super) selected_artifact_id: Option<String>,
+    pub(super) scan_snapshot: Option<crate::editing_studio::ProjectCodeArtifactsSnapshot>,
+    pub(super) scan_receiver: Option<
+        std::sync::mpsc::Receiver<Result<crate::editing_studio::ProjectCodeArtifactsSnapshot, String>>,
+    >,
+    pub(super) classification_receiver: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
+    pub(super) purge_receiver: Option<
+        std::sync::mpsc::Receiver<Result<Vec<crate::editing_studio::ArtifactPurgeOutcome>, String>>,
+    >,
+    pub(super) last_scan_instant: Option<std::time::Instant>,
+    pub(super) scan_project_id: String,
+    pub(super) is_scanning: bool,
+    pub(super) pending_delete_paths: Vec<String>,
+    pub(super) preview_path: Option<std::path::PathBuf>,
+    pub(super) preview_contents: Option<String>,
+    pub(super) error: Option<String>,
+    pub(super) notice: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1158,10 +1221,12 @@ mod composition_player_view_tests {
     fn script_visuals_uses_the_shared_composition_player() {
         assert!(EditingStudioView::ScriptVisuals.uses_composition_player());
         assert!(EditingStudioView::MontageVideo.uses_composition_player());
+        assert!(EditingStudioView::ReferenceComparison.uses_composition_player());
         assert!(EditingStudioView::Timeline.uses_composition_player());
         assert!(EditingStudioView::TextAudioWorkshop.uses_composition_player());
         assert!(EditingStudioView::AudioWorkshop.uses_composition_player());
         assert!(EditingStudioView::Rhythm.uses_composition_player());
+        assert!(EditingStudioView::CodeArtefacts.uses_composition_player());
         assert!(!EditingStudioView::FrameReview.uses_composition_player());
         assert!(!EditingStudioView::VideoReview.uses_composition_player());
     }
@@ -1511,8 +1576,6 @@ impl TrackContentApp {
                     creation_title: String::new(),
                     creation_preview: None,
                     creation_rx: None,
-                    hub_query: String::new(),
-                    hub_filter: ProjectHubFilter::default(),
                     registry_sync_run_id: None,
                     registry_sync_starting: false,
                     registry_sync_state: ProjectRegistrySyncUiState::Pending,
@@ -1591,9 +1654,6 @@ impl TrackContentApp {
                     catalog: Vec::new(),
                     history: Vec::new(),
                     stage: 0,
-                    family_filter: "Tout".to_owned(),
-                    search: String::new(),
-                    history_search: String::new(),
                     selected_id: String::new(),
                     inputs: BTreeMap::new(),
                     plan: None,
@@ -1607,6 +1667,7 @@ impl TrackContentApp {
                     catalog_requested: false,
                     next_status_poll: Instant::now(),
                 },
+                agent_scripts: super::agent_scripts::AgentScriptsWorkspaceState::default(),
                 capture: CaptureUiState {
                     desktop_open_rx: None,
                     desktop_open_generation: 0,
@@ -1686,6 +1747,7 @@ impl TrackContentApp {
                     approved_variant_profile: String::new(),
                     audio_approved: false,
                     transcription_approved: false,
+                    review: AudacityReviewState::default(),
                     replace_existing: false,
                     last_workflow_run_signature: String::new(),
                     watch_poll_plan_pending: None,
@@ -1733,6 +1795,8 @@ impl TrackContentApp {
                 diagnostic_open_project_picker: false,
                 #[cfg(feature = "gui-diagnostics")]
                 diagnostic_skip_composition_player: false,
+                #[cfg(feature = "gui-diagnostics")]
+                diagnostic_studio_view_override: None,
             },
             Err(error) => Self {
                 shell: ShellUiState {
@@ -1831,8 +1895,6 @@ impl TrackContentApp {
                     creation_title: String::new(),
                     creation_preview: None,
                     creation_rx: None,
-                    hub_query: String::new(),
-                    hub_filter: ProjectHubFilter::default(),
                     registry_sync_run_id: None,
                     registry_sync_starting: false,
                     registry_sync_state: ProjectRegistrySyncUiState::Pending,
@@ -1911,9 +1973,6 @@ impl TrackContentApp {
                     catalog: Vec::new(),
                     history: Vec::new(),
                     stage: 0,
-                    family_filter: "Tout".to_owned(),
-                    search: String::new(),
-                    history_search: String::new(),
                     selected_id: String::new(),
                     inputs: BTreeMap::new(),
                     plan: None,
@@ -1927,6 +1986,7 @@ impl TrackContentApp {
                     catalog_requested: false,
                     next_status_poll: Instant::now(),
                 },
+                agent_scripts: super::agent_scripts::AgentScriptsWorkspaceState::default(),
                 capture: CaptureUiState {
                     desktop_open_rx: None,
                     desktop_open_generation: 0,
@@ -2006,6 +2066,7 @@ impl TrackContentApp {
                     approved_variant_profile: String::new(),
                     audio_approved: false,
                     transcription_approved: false,
+                    review: AudacityReviewState::default(),
                     replace_existing: false,
                     last_workflow_run_signature: String::new(),
                     watch_poll_plan_pending: None,
@@ -2053,6 +2114,8 @@ impl TrackContentApp {
                 diagnostic_open_project_picker: false,
                 #[cfg(feature = "gui-diagnostics")]
                 diagnostic_skip_composition_player: false,
+                #[cfg(feature = "gui-diagnostics")]
+                diagnostic_studio_view_override: None,
             },
         };
         match Database::open().and_then(|mut database| database.recover_interrupted()) {
@@ -2290,6 +2353,15 @@ impl TrackContentApp {
     pub fn diagnostic_surface(surface: &str) -> Result<Self, String> {
         let surface = surface.strip_suffix("-hover").unwrap_or(surface);
         let rhythm_fixture = surface == "editing-studio-rhythm";
+        let comparison_fixture = matches!(
+            surface,
+            "editing-studio-comparison" | "editing-studio-comparison-four"
+        );
+        let comparison_slot_count = if surface == "editing-studio-comparison-four" {
+            4
+        } else {
+            1
+        };
         let surface = if rhythm_fixture {
             "editing-studio-montage-video"
         } else {
@@ -2297,6 +2369,8 @@ impl TrackContentApp {
         };
         let workspace_panel_collapsed = surface.ends_with("-panel-collapsed");
         let surface = surface.strip_suffix("-panel-collapsed").unwrap_or(surface);
+        let empty_cockpit_fixture =
+            std::env::var("TRACK_GUI_STUDIO_EMPTY_WORKSPACE_FIXTURE").as_deref() == Ok("1");
         let mut app = Self::new();
         if workspace_panel_collapsed {
             app.workspaces
@@ -2322,7 +2396,7 @@ impl TrackContentApp {
         app.shell.last_native_screen = Screen::Home;
         app.shell.open_tabs = vec![
             WorkspaceTab::for_screen(Screen::Home),
-            WorkspaceTab::for_screen(Screen::Projects),
+            WorkspaceTab::for_screen(Screen::EditingStudio),
             WorkspaceTab::for_screen(Screen::Production),
         ];
         app.shell.active_tab_index = 0;
@@ -2337,7 +2411,9 @@ impl TrackContentApp {
             || std::env::var("TRACK_GUI_PROJECT_PANEL").as_deref() == Ok("1");
         app.diagnostic_skip_composition_player = matches!(
             surface,
-            "editing-studio-timeline"
+            "editing-studio-theme-light"
+                | "editing-studio-theme-dark"
+                | "editing-studio-timeline"
                 | "editing-studio-montage-video"
                 | "editing-studio-script-visuals"
                 | "editing-studio-script-visuals-compact"
@@ -2351,6 +2427,8 @@ impl TrackContentApp {
         if matches!(
             surface,
             "editing-studio"
+                | "editing-studio-theme-light"
+                | "editing-studio-theme-dark"
                 | "editing-studio-compact"
                 | "editing-studio-terminal"
                 | "editing-studio-home-panel"
@@ -2367,6 +2445,8 @@ impl TrackContentApp {
                 | "editing-studio-video"
                 | "editing-studio-timeline"
                 | "editing-studio-montage-video"
+                | "editing-studio-comparison"
+                | "editing-studio-comparison-four"
                 | "editing-studio-library"
         ) {
             let fixture_project_title = std::env::var("TRACK_GUI_SNAPSHOT_PROJECT_TITLE")
@@ -2403,6 +2483,8 @@ impl TrackContentApp {
                     | "editing-studio-text-audio-compact"
                     | "editing-studio-audio"
                     | "editing-studio-audio-compact"
+                    | "editing-studio-comparison"
+                    | "editing-studio-comparison-four"
             ) {
                 let project = &app.project_catalog.registry_projects[0];
                 let database = Database::open()?;
@@ -2461,6 +2543,8 @@ impl TrackContentApp {
                 | "editing-studio-video"
                 | "editing-studio-timeline"
                 | "editing-studio-montage-video"
+                | "editing-studio-comparison"
+                | "editing-studio-comparison-four"
                 | "editing-studio-library"
         ) {
             let workspace = &mut app.workspaces.editing_studio;
@@ -2490,6 +2574,10 @@ impl TrackContentApp {
                 }
                 "editing-studio-montage-video" => {
                     editor_ui.view = EditingStudioView::MontageVideo;
+                    editor_ui.design_board_open = false;
+                }
+                "editing-studio-comparison" | "editing-studio-comparison-four" => {
+                    editor_ui.view = EditingStudioView::ReferenceComparison;
                     editor_ui.design_board_open = false;
                 }
                 "editing-studio-library" => {
@@ -2549,8 +2637,12 @@ impl TrackContentApp {
             }
             if matches!(
                 surface,
-                "editing-studio-timeline" | "editing-studio-montage-video"
-            ) {
+                "editing-studio-timeline"
+                    | "editing-studio-montage-video"
+                    | "editing-studio-comparison"
+                    | "editing-studio-comparison-four"
+            ) && !empty_cockpit_fixture
+            {
                 let share_selection_fixture_state =
                     std::env::var("TRACK_GUI_SHARE_SELECTION_FIXTURE").unwrap_or_default();
                 let share_selection_fixture =
@@ -2805,9 +2897,46 @@ impl TrackContentApp {
                 if !share_selection_fixture {
                     composition.link_clips("mixed-video-clip", "mixed-text")?;
                 }
+                let diagnostic_reference_source = comparison_fixture.then(|| {
+                    composition
+                        .assets
+                        .iter()
+                        .find(|asset| {
+                            asset.kind == crate::editing_studio::CompositionAssetKind::Video
+                        })
+                        .map(|asset| crate::editing_studio::ReferenceMediaCandidate {
+                            id: asset.asset_id.clone(),
+                            label: asset.name.clone(),
+                            path: std::path::PathBuf::from(&asset.path),
+                            sha256: asset.sha256.clone(),
+                            duration_us: asset.duration_us,
+                            width: asset.width,
+                            height: asset.height,
+                            fps_num: asset.fps_num,
+                            fps_den: asset.fps_den,
+                            origin: crate::editing_studio::ReferenceMediaOrigin::CompositionAssets,
+                        })
+                }).flatten();
                 workspace
                     .composition
                     .set_diagnostic_composition(composition)?;
+                if let Some(source) = diagnostic_reference_source {
+                    workspace.reference_players.set_visible_count(comparison_slot_count);
+                    for slot_index in 0..comparison_slot_count {
+                        let mut candidate = source.clone();
+                        candidate.id = format!("diagnostic-reference-{slot_index}");
+                        candidate.label = [
+                            "Rythme d’ouverture",
+                            "Découpage du geste",
+                            "Cadence des plans",
+                            "Transition de sortie",
+                        ][slot_index]
+                            .to_owned();
+                        workspace
+                            .reference_players
+                            .set_slot_source(slot_index, candidate);
+                    }
+                }
                 #[cfg(feature = "gui-diagnostics")]
                 if std::env::var("TRACK_GUI_WORK_AREA_FIXTURE").as_deref() == Ok("1") {
                     workspace.composition.work_area = Some(crate::editing_studio::WorkAreaRange {
@@ -3723,7 +3852,8 @@ impl TrackContentApp {
                 "editing-studio-script-visuals"
                     | "editing-studio-script-visuals-compact"
                     | "editing-studio-script-visuals-research"
-            ) {
+            ) && !empty_cockpit_fixture
+            {
                 let script = "Au lever du jour, la lumière traverse la vieille ville.";
                 let passage_text = "la lumière traverse la vieille ville";
                 let passage_start = script
@@ -3851,6 +3981,122 @@ impl TrackContentApp {
             }
         }
         app.shell.screen = match surface {
+            "agent-scripts"
+            | "agent-scripts-light"
+            | "agent-scripts-compact"
+            | "agent-scripts-console-dry-run"
+            | "agent-scripts-history"
+            | "agent-scripts-opentoonz"
+            | "agent-scripts-vectorize" => {
+                use super::agent_scripts::{AgentScriptsScope, AgentScriptsTab};
+                app.agent_scripts.catalog_requested = true;
+                app.agent_scripts.history_requested = true;
+                app.agent_scripts.history_scope = Some(AgentScriptsScope::TousLesProjets);
+                app.agent_scripts.next_scheduler_refresh =
+                    Some(Instant::now() + std::time::Duration::from_secs(3600));
+                app.agent_scripts.scheduler = Some(serde_json::json!({
+                    "availableMemoryMiB": 6144,
+                    "limits": { "totalMemoryMiB": 8192, "minimumFreeMemoryMiB": 1024, "cpuThreads": 4 },
+                    "active": [{ "id": "capture-fixture", "resources": { "cpuThreads": 1, "memoryMiB": 256, "locks": ["heavy-render"] } }]
+                }));
+                app.agent_scripts.catalog = vec![
+                    serde_json::json!({
+                        "id": "runtime.node-version", "name": "Vérifier Node.js", "family": "Runtime",
+                        "description": "Affiche la version de Node.js disponible.", "risk": "read", "type": "utility", "enabled": true,
+                        "inputs": [], "outputs": ["Version Node.js"]
+                    }),
+                    serde_json::json!({
+                        "id": "video.tools-check", "name": "Vérifier les outils vidéo", "family": "Vidéo",
+                        "description": "Vérifie les exécutables vidéo configurés.", "risk": "read", "type": "utility", "enabled": true,
+                        "inputs": [], "outputs": ["Disponibilité des outils"]
+                    }),
+                    serde_json::json!({
+                        "id": "opentoonz.render", "name": "Rendre la scène OpenToonz", "family": "Animation",
+                        "description": "Produit un rendu de personnage à partir d’une scène préparée.", "risk": "write", "type": "task", "enabled": true,
+                        "inputs": [{ "id": "manifestPath", "label": "Manifeste", "type": "file", "required": true }],
+                        "outputs": ["Séquence PNG", "Vidéo WebM VP9 avec alpha"]
+                    }),
+                    serde_json::json!({
+                        "id": "opentoonz.preflight", "name": "Précontrôler une scène OpenToonz", "family": "Animation",
+                        "description": "Vérifie un manifeste de scène sans démarrer de rendu.", "risk": "read", "type": "task", "enabled": true,
+                        "inputs": [{ "id": "manifestPath", "label": "Manifeste", "type": "file", "required": true }],
+                        "outputs": ["Rapport de précontrôle"]
+                    }),
+                    serde_json::json!({
+                        "id": "vectorize.preflight", "name": "Précontrôler les sources Vectorize", "family": "Illustration",
+                        "description": "Inspecte les paramètres d’une source sans modifier le projet.", "risk": "read", "type": "task", "enabled": true,
+                        "inputs": [{ "id": "sourcePath", "label": "Image source", "type": "file", "required": true }],
+                        "outputs": ["État des sources"]
+                    })
+                ];
+                app.agent_scripts.selected_script_id = "opentoonz.render".to_owned();
+                app.agent_scripts.inputs.insert("manifestPath".to_owned(), "project/scene.json".to_owned());
+                app.agent_scripts.plan = Some(serde_json::json!({
+                    "script": { "id": "opentoonz.render", "name": "Rendre la scène OpenToonz" },
+                    "risk": "write", "requires_human_approval": true,
+                    "resolved_inputs": { "manifestPath": "project/scene.json" },
+                    "resolved_commands": [{ "executable": "tcomposer", "args": ["--preflight", "project/scene.json"] }],
+                    "checks": [{ "label": "Manifeste présent", "status": "passed" }],
+                    "actions": [{ "label": "Rendre la scène", "detail": "Le rendu attend l’approbation explicite." }]
+                }));
+                app.agent_scripts.plan_project_id = app.shell.project_id.clone();
+                app.agent_scripts.tab = AgentScriptsTab::Inspecteur;
+                if surface == "agent-scripts-history" {
+                    app.agent_scripts.scope = AgentScriptsScope::Bureau;
+                    app.agent_scripts.history_scope = Some(AgentScriptsScope::Bureau);
+                    app.agent_scripts.history_project_id = "desktop-global".to_owned();
+                    app.agent_scripts.history = vec![
+                        serde_json::json!({
+                            "runId": "agent-run-capture-completed", "projectId": "desktop-global",
+                            "scriptId": "runtime.node-version", "status": "completed",
+                            "createdAt": "2026-11-24T09:28:00.000Z", "updatedAt": "2026-11-24T09:28:01.000Z",
+                            "inputs": {}, "logs": []
+                        }),
+                        serde_json::json!({
+                            "runId": "agent-run-capture-failed", "projectId": "desktop-global",
+                            "scriptId": "video.tools-check", "status": "failed",
+                            "createdAt": "2026-11-24T09:29:00.000Z", "updatedAt": "2026-11-24T09:29:01.000Z",
+                            "inputs": {}, "logs": [], "error": "Fixture de démonstration — aucun run réel."
+                        })
+                    ];
+                    app.agent_scripts.tab = AgentScriptsTab::Historique;
+                } else if surface == "agent-scripts-opentoonz" {
+                    app.agent_scripts.selected_script_id = "opentoonz.preflight".to_owned();
+                    app.agent_scripts.inputs.insert("manifestPath".to_owned(), "project/scene.json".to_owned());
+                    app.agent_scripts.origin = super::agent_scripts::AgentScriptsOrigin::OpenToonz;
+                    app.agent_scripts.plan = None;
+                    app.agent_scripts.plan_project_id.clear();
+                    app.agent_scripts.approval_id = None;
+                    app.agent_scripts.write_confirmed = false;
+                } else if surface == "agent-scripts-vectorize" {
+                    app.agent_scripts.selected_script_id = "vectorize.preflight".to_owned();
+                    app.agent_scripts.inputs.insert("sourcePath".to_owned(), "medias/source.png".to_owned());
+                    app.agent_scripts.origin = super::agent_scripts::AgentScriptsOrigin::Vectorize;
+                    app.agent_scripts.plan = None;
+                    app.agent_scripts.plan_project_id.clear();
+                    app.agent_scripts.approval_id = None;
+                    app.agent_scripts.write_confirmed = false;
+                }
+                if surface == "agent-scripts-console-dry-run" {
+                    app.agent_scripts.selected_script_id = "video.tools-check".to_owned();
+                    app.agent_scripts.selected_run_id = "agent-run-capture-dry-run".to_owned();
+                    app.agent_scripts.run = Some(serde_json::json!({
+                        "runId": "agent-run-capture-dry-run", "projectId": "desktop-global",
+                        "scriptId": "video.tools-check", "status": "completed", "dryRun": true,
+                        "createdAt": "2026-11-24T09:30:00.000Z", "logs": [
+                            { "timestamp": "2026-11-24T09:30:00.000Z", "stream": "system", "message": "Prévisualisation uniquement : aucune commande n’est exécutée." },
+                            { "timestamp": "2026-11-24T09:30:00.000Z", "stream": "system", "message": "Run de simulation enregistré." }
+                        ], "outputs": { "dryRun": true, "commandsExecuted": 0 }
+                    }));
+                    app.agent_scripts.tab = AgentScriptsTab::Console;
+                }
+                app.shell.ui_appearance = if matches!(surface, "agent-scripts-compact" | "agent-scripts-light") {
+                    crate::ui_theme::Appearance::Light
+                } else {
+                    crate::ui_theme::Appearance::Dark
+                };
+                Screen::AgentScripts
+            }
             "home"
             | "primary-section-open"
             | "work-panel-bottom"
@@ -3866,7 +4112,7 @@ impl TrackContentApp {
             | "context-popover"
             | "context-notification" => Screen::Home,
             "projects" | "project-media-gallery" => Screen::Projects,
-            "history" => Screen::History,
+            "history" => Screen::Home,
             "production" | "production-brief" => Screen::Production,
             "import" => Screen::Import,
             "sites"
@@ -3876,12 +4122,14 @@ impl TrackContentApp {
             | "sites-browser-tabs-wide-dock-overlay"
             | "sites-bookmarks-dock"
             | "sites-flow-dock"
-            | "sites-flow" => Screen::Sites,
+            | "sites-flow" => Screen::Home,
             "browser-workspace-navigator"
             | "browser-workspace-hyperframes-studio"
             | "browser-workspace-hyperframes-studio-primary-section-open" => Screen::Browser,
             "hyperframes-studio" => Screen::HyperframesStudio,
             "editing-studio"
+            | "editing-studio-theme-light"
+            | "editing-studio-theme-dark"
             | "editing-studio-compact"
             | "editing-studio-terminal"
             | "editing-studio-home-panel"
@@ -3898,9 +4146,11 @@ impl TrackContentApp {
             | "editing-studio-video"
             | "editing-studio-timeline"
             | "editing-studio-montage-video"
+            | "editing-studio-comparison"
+            | "editing-studio-comparison-four"
             | "editing-studio-library"
             | "editing-studio-empty" => Screen::EditingStudio,
-            "settings" => Screen::Settings,
+            "settings" | "settings-theme-light" | "settings-theme-dark" => Screen::Settings,
             _ => return Err("Surface de diagnostic inconnue.".to_owned()),
         };
         if let Some(browser_surface) = match surface {
@@ -3956,7 +4206,6 @@ impl TrackContentApp {
                     crate::work_panel::Tab::Browser,
                     crate::work_panel::Tab::Journal,
                     crate::work_panel::Tab::Ports,
-                    crate::work_panel::Tab::Output,
                     crate::work_panel::Tab::Terminal,
                 ] {
                     app.workspaces.panel.activate(tab);
@@ -4001,6 +4250,27 @@ impl TrackContentApp {
             app.workspaces.panel.set_visible(true);
             app.workspaces.panel.activate(crate::work_panel::Tab::Home);
         }
+        if matches!(
+            surface,
+            "editing-studio-theme-light"
+                | "editing-studio-theme-dark"
+                | "settings-theme-light"
+                | "settings-theme-dark"
+        ) {
+            app.shell.layout_preferences.panel_visible = true;
+            app.shell.layout_preferences.panel_dock = crate::layout::DockPosition::Right;
+            app.shell.layout_preferences.panel_width = 460.0;
+            app.workspaces.panel.set_visible(true);
+            app.workspaces.panel.activate(crate::work_panel::Tab::Home);
+            if surface.starts_with("editing-studio-theme-") {
+                app.workspaces.editing_studio_ui.view = EditingStudioView::MontageVideo;
+            }
+            app.shell.ui_appearance = if surface.ends_with("theme-light") {
+                crate::ui_theme::Appearance::Light
+            } else {
+                crate::ui_theme::Appearance::Dark
+            };
+        }
         if surface == "context-notification" {
             app.shell.ui_appearance = crate::ui_theme::Appearance::Dark;
             app.shell.context_notification_text = "Accueil agents · Projet de démonstration avec un intitulé volontairement long pour vérifier la troncature".to_owned();
@@ -4044,7 +4314,7 @@ impl TrackContentApp {
             ) {
                 app.shell.layout_preferences.panel_visible = true;
                 app.shell.layout_preferences.panel_dock = crate::layout::DockPosition::Right;
-                app.shell.layout_preferences.set_sites_panel_width(
+                app.shell.layout_preferences.set_panel_width(
                     if matches!(
                         surface,
                         "sites-browser-tabs-wide-dock" | "sites-browser-tabs-wide-dock-overlay"
@@ -4217,6 +4487,23 @@ impl TrackContentApp {
         if rhythm_fixture {
             app.workspaces.editing_studio_ui.view = EditingStudioView::Rhythm;
         }
+        if comparison_fixture {
+            let editor_ui = &mut app.workspaces.editing_studio_ui;
+            editor_ui.set_studio_view_visibility_override(
+                "gui-fixture",
+                EditingStudioView::ReferenceComparison,
+                true,
+            );
+            editor_ui.view = EditingStudioView::ReferenceComparison;
+        }
+        app.diagnostic_studio_view_override = comparison_fixture
+            .then_some(EditingStudioView::ReferenceComparison);
+        match std::env::var("TRACK_GUI_SNAPSHOT_THEME_OVERRIDE").as_deref() {
+            Ok("light") => app.shell.ui_appearance = crate::ui_theme::Appearance::Light,
+            Ok("dark") => app.shell.ui_appearance = crate::ui_theme::Appearance::Dark,
+            Ok(_) => return Err("Thème de capture diagnostique invalide.".to_owned()),
+            Err(_) => {}
+        }
         Ok(app)
     }
 
@@ -4311,11 +4598,7 @@ impl TrackContentApp {
         let rect =
             egui::containers::panel::PanelState::load(ctx, egui::Id::new("workbench-shared-panel"))
                 .map(|state| state.rect);
-        let saved_width = if self.shell.screen == Screen::Sites {
-            self.shell.layout_preferences.sites_panel_width
-        } else {
-            self.shell.layout_preferences.panel_width
-        };
+        let saved_width = self.shell.layout_preferences.panel_width;
         let terminal_layout = self.workspaces.panel.terminal.diagnostic_layout_json()?;
         Ok(serde_json::json!({
             "panel":rect.map(|rect| serde_json::json!({"x":rect.min.x,"y":rect.min.y,"width":rect.width(),"height":rect.height()})),

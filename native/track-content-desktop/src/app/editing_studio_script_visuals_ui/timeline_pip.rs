@@ -1,5 +1,5 @@
 use super::egui;
-use super::{ScriptVisualsUiState, TEXT_MUTED};
+use super::{PANEL, PANEL_RAISED, SEPARATOR, ScriptVisualsUiState, TEXT, TEXT_MUTED};
 use crate::editing_studio::Workspace as StudioWorkspace;
 
 pub(super) const PIP_WIDTH: f32 = 216.0;
@@ -15,10 +15,10 @@ pub(super) fn draw_pip_preview(
         return;
     }
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, egui::CornerRadius::ZERO, egui::Color32::from_rgb(18, 22, 30));
+    painter.rect_filled(rect, egui::CornerRadius::ZERO, PANEL());
     painter.line_segment(
         [rect.left_top(), rect.left_bottom()],
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(52, 62, 80)),
+        egui::Stroke::new(1.0, SEPARATOR()),
     );
 
     // En-tête.
@@ -28,20 +28,20 @@ pub(super) fn draw_pip_preview(
         egui::Align2::LEFT_CENTER,
         "Aperçu Vidéo (PiP)",
         egui::FontId::proportional(11.0),
-        egui::Color32::WHITE,
+        TEXT(),
     );
     let collapse_rect = egui::Rect::from_min_size(
         egui::pos2(header.right() - 70.0, header.top() + 4.0),
         egui::vec2(62.0, 16.0),
     );
     let collapse_resp = ui.interact(collapse_rect, egui::Id::new("pip-collapse"), egui::Sense::click());
-    painter.rect_filled(collapse_rect, 4.0, egui::Color32::from_rgb(38, 46, 58));
+    painter.rect_filled(collapse_rect, 4.0, PANEL_RAISED());
     painter.text(
         collapse_rect.center(),
         egui::Align2::CENTER_CENTER,
         "⇲ Replier",
         egui::FontId::proportional(9.0),
-        TEXT_MUTED,
+        TEXT_MUTED(),
     );
     if collapse_resp.clicked() {
         state.timeline_pip_open = false;
@@ -55,7 +55,7 @@ pub(super) fn draw_pip_preview(
         egui::pos2(rect.left() + 8.0, video_top),
         egui::vec2(rect.width() - 16.0, video_height),
     );
-    painter.rect_filled(video_rect, 4.0, egui::Color32::from_rgb(10, 13, 18));
+    painter.rect_filled(video_rect, 4.0, super::PLAYER_BG());
     if let Some(composition) = workspace.composition.active.as_ref() {
         let aspect = composition.width.max(1) as f32 / composition.height.max(1) as f32;
         let avail_w = video_rect.width();
@@ -79,7 +79,7 @@ pub(super) fn draw_pip_preview(
     painter.rect_stroke(
         video_rect,
         4.0,
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(52, 62, 80)),
+        egui::Stroke::new(1.0, SEPARATOR()),
         egui::StrokeKind::Inside,
     );
     // Timecode en surimpression.
@@ -104,7 +104,7 @@ pub(super) fn draw_pip_preview(
             egui::Align2::LEFT_TOP,
             line,
             egui::FontId::proportional(9.0),
-            TEXT_MUTED,
+            TEXT_MUTED(),
         );
         meta_y += 14.0;
     }
@@ -115,13 +115,13 @@ pub(super) fn draw_pip_preview(
         egui::vec2(rect.width() - 16.0, 22.0),
     );
     let fs_resp = ui.interact(fs_rect, egui::Id::new("pip-fullscreen"), egui::Sense::click());
-    painter.rect_filled(fs_rect, 4.0, egui::Color32::from_rgb(38, 46, 58));
+    painter.rect_filled(fs_rect, 4.0, PANEL_RAISED());
     painter.text(
         fs_rect.center(),
         egui::Align2::CENTER_CENTER,
         "Plein écran ⤢",
         egui::FontId::proportional(10.0),
-        TEXT_MUTED,
+        TEXT_MUTED(),
     );
     if fs_resp.clicked() {
         ctx.request_repaint();

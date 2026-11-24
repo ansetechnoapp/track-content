@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\457bc734f076a523e7f9687903c6e23b8776f313db5add07e05844eaf74db2b0\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1280,
+    "height": 820
+  },
+  "projectState": "active",
+  "projectTitle": "Diagnostic natif — fixture synthétique",
+  "scriptSourceScenario": null,
+  "scriptSourceWidthOverridePoints": null,
+  "selectedClipKind": null,
+  "selectedClipKindOverride": null,
+  "scriptSourceSelectedClipId": null,
+  "studioQuizFixture": false,
+  "themeOverride": null,
+  "executableSha256": "4f6e4d755d3418ba3cf94c993405e604fd4b14e2677fba09dcbca95148a87cbb",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-PZqR05",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic project opened on empty Montage vidéo or Visuels workspace; no composition or script-visual document injected; no saved user data",
+  "studioFixture": "empty-workspace",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "editing-studio-script-visuals",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-workspace-redesign-2026-11-23\\post-build-cockpit-final-build\\visuels\\editing-studio-script-visuals.png",
+      "sha256": "3a7c0c1c96b2914feeeaccb1d83e0acd609e2c58e2587383034c5c4a497cca60",
+      "width": 1280,
+      "height": 820
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

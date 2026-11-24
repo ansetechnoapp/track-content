@@ -4,7 +4,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{Comment, CommentDraft, FrameIndex, MediaInfo, Player, Render, StudioStore, Version};
+use super::{
+    Comment, CommentDraft, FrameIndex, MediaInfo, Player, ReferencePlayersState, Render,
+    StudioStore, Version,
+};
 use eframe::egui;
 
 mod comment_composer;
@@ -39,6 +42,7 @@ pub use work_area::{WorkAreaRange, snap_time_to_timeline};
 
 pub struct Workspace {
     pub player: Player,
+    pub reference_players: ReferencePlayersState,
     pub design: DesignUiState,
     pub composition: CompositionEditorState,
     pub composition_render: CompositionRenderState,
@@ -221,6 +225,7 @@ struct CommentPreviewResult {
 
 struct ProjectReviewCache {
     project_id: String,
+    reference_players: ReferencePlayersState,
     renders: Vec<Render>,
     render_id: String,
     versions: Vec<Version>,
@@ -285,6 +290,7 @@ impl Default for Workspace {
     fn default() -> Self {
         Self {
             player: Player::default(),
+            reference_players: ReferencePlayersState::default(),
             design: DesignUiState::default(),
             composition: CompositionEditorState::default(),
             composition_render: CompositionRenderState::default(),
@@ -470,6 +476,9 @@ impl Workspace {
         if self.project_id == project_id {
             return Ok(());
         }
+        self.reference_players.pause_all_slots();
+        self.reference_players
+            .restore_montage_mute_override(&mut self.player);
         if self.render_mutation_request.is_some() || self.design_mutation_locked() {
             return Err(
                 "Une écriture Studio attend sa confirmation; reprends-la ou abandonne-la avant de changer de projet.".into(),
@@ -528,7 +537,8 @@ impl Workspace {
                 && self.versions.is_empty()
                 && self.comments.is_empty()
                 && self.preview_textures.is_empty()
-                && self.frame_index.is_none())
+                && self.frame_index.is_none()
+                && !self.reference_players.has_cached_state())
         {
             return None;
         }
@@ -551,6 +561,7 @@ impl Workspace {
 
         Some(ProjectReviewCache {
             project_id: self.project_id.clone(),
+            reference_players: std::mem::take(&mut self.reference_players),
             renders: std::mem::take(&mut self.renders),
             render_id: std::mem::take(&mut self.render_id),
             versions: std::mem::take(&mut self.versions),
@@ -568,6 +579,7 @@ impl Workspace {
 
     fn restore_project_review_cache(&mut self, cache: ProjectReviewCache) {
         debug_assert_eq!(cache.project_id, self.project_id);
+        self.reference_players = cache.reference_players;
         self.renders = cache.renders;
         self.renders_loaded_project_id = cache.project_id;
         self.render_id = cache.render_id;
@@ -618,6 +630,7 @@ impl Workspace {
         self.render_mutation_request = None;
         self.render_mutation_error = None;
         self.project_id = project_id.to_owned();
+        self.reference_players = ReferencePlayersState::new(project_id);
         self.design = DesignUiState::default();
         self.design.inactive_project_cache = outgoing_design_cache.or(previous_design_cache);
         self.composition.switch_project(project_id);

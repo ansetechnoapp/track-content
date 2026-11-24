@@ -409,7 +409,7 @@ fn draw_one_clip(
         painter.rect_filled(
             item_rect,
             egui::CornerRadius::same(RADIUS_CLIP),
-            egui::Color32::from_rgba_unmultiplied(APP_BG.r(), APP_BG.g(), APP_BG.b(), 118),
+            egui::Color32::from_rgba_unmultiplied(APP_BG().r(), APP_BG().g(), APP_BG().b(), 118),
         );
     }
     if item.is_candidate {
@@ -425,13 +425,13 @@ fn draw_one_clip(
         painter.rect_stroke(
             item_rect,
             egui::CornerRadius::same(RADIUS_CLIP),
-            egui::Stroke::new(1.5, egui::Color32::from_rgb(240, 240, 240)),
+            egui::Stroke::new(1.5, TEXT()),
             egui::StrokeKind::Inside,
         );
         ui.painter_at(item_rect.expand(3.0)).rect_stroke(
             item_rect.expand(2.0),
             egui::CornerRadius::same(RADIUS_CLIP + 1),
-            egui::Stroke::new(1.0, alpha(ACCENT, 150)),
+            egui::Stroke::new(1.0, alpha(ACCENT(), 150)),
             egui::StrokeKind::Outside,
         );
     }
@@ -440,7 +440,8 @@ fn draw_one_clip(
         .input(|input| input.pointer.hover_pos())
         .is_some_and(|pos| item_rect.contains(pos));
     let show_controls = selected || pointer_over;
-    let movable = !row_locked && !item.show_anchor_icon;
+    let clip_locked = row_locked || clip_track_is_locked(workspace, &item.id);
+    let movable = !clip_locked && !item.show_anchor_icon;
 
     // Le corps du clip est enregistré avant les poignées : egui donne le geste
     // au dernier widget inscrit sous le curseur. Dans l’ordre inverse, le corps
@@ -453,6 +454,17 @@ fn draw_one_clip(
         egui::Sense::click()
     };
     let response = ui.interact(item_rect, clip_id, sense);
+    if response.hovered() {
+        response.clone().on_hover_cursor(if clip_locked {
+            egui::CursorIcon::NotAllowed
+        } else if response.dragged() {
+            egui::CursorIcon::Grabbing
+        } else if movable {
+            egui::CursorIcon::Grab
+        } else {
+            egui::CursorIcon::NotAllowed
+        });
+    }
 
     if movable {
         paint_and_handle_trim(ui, ctx, workspace, item, view, item_rect, pixels_per_second);
@@ -515,27 +527,27 @@ struct Palette {
 fn clip_palette(row_index: usize, candidate: bool) -> Palette {
     let (body, band, wave) = match row_index {
         1 => (
-            AUDIO_CLIP_VOICE_BODY,
-            AUDIO_CLIP_VOICE_BAND,
-            AUDIO_CLIP_VOICE_WAVE,
+            AUDIO_CLIP_VOICE_BODY(),
+            AUDIO_CLIP_VOICE_BAND(),
+            AUDIO_CLIP_VOICE_WAVE(),
         ),
         2 => (
-            AUDIO_CLIP_MUSIC_BODY,
-            AUDIO_CLIP_MUSIC_BAND,
-            AUDIO_CLIP_MUSIC_WAVE,
+            AUDIO_CLIP_MUSIC_BODY(),
+            AUDIO_CLIP_MUSIC_BAND(),
+            AUDIO_CLIP_MUSIC_WAVE(),
         ),
         _ => (
-            AUDIO_CLIP_EFFECT_BODY,
-            AUDIO_CLIP_EFFECT_BAND,
-            AUDIO_CLIP_EFFECT_WAVE,
+            AUDIO_CLIP_EFFECT_BODY(),
+            AUDIO_CLIP_EFFECT_BAND(),
+            AUDIO_CLIP_EFFECT_WAVE(),
         ),
     };
     if candidate {
         Palette {
-            body: AUDIO_CLIP_CANDIDATE_BODY,
-            band: AUDIO_CLIP_CANDIDATE_BAND,
-            wave: AUDIO_CLIP_CANDIDATE_WAVE,
-            edge: AUDIO_CLIP_CANDIDATE_EDGE,
+            body: AUDIO_CLIP_CANDIDATE_BODY(),
+            band: AUDIO_CLIP_CANDIDATE_BAND(),
+            wave: AUDIO_CLIP_CANDIDATE_WAVE(),
+            edge: AUDIO_CLIP_CANDIDATE_EDGE(),
         }
     } else {
         Palette {
@@ -585,7 +597,7 @@ fn paint_peak_bars(painter: &egui::Painter, wave: egui::Rect, bars: &[f32], colo
         let x = wave.left() + index as f32 * BAR_PITCH;
         let half = (level * wave.height() * 0.5).max(0.6);
         let bar_color = if *level > CLIPPING_LEVEL {
-            ERROR
+            ERROR()
         } else {
             color
         };
@@ -714,7 +726,7 @@ fn paint_silence_ranges(
         );
         painter.line_segment(
             [rect.left_bottom(), rect.right_bottom()],
-            egui::Stroke::new(2.0, ERROR),
+            egui::Stroke::new(2.0, ERROR()),
         );
     }
 }
@@ -751,7 +763,7 @@ fn paint_fades(
             if let Some(previous) = previous {
                 painter.line_segment(
                     [previous, egui::pos2(x, y)],
-                    egui::Stroke::new(1.0, alpha(TEXT, 150)),
+                    egui::Stroke::new(1.0, alpha(TEXT(), 150)),
                 );
             }
             previous = Some(egui::pos2(x, y));
@@ -781,11 +793,11 @@ fn paint_envelope(
         .map(|point| envelope_point_pos(point, view, item_rect, wave, pixels_per_second))
         .collect();
     for pair in points.windows(2) {
-        painter.line_segment([pair[0], pair[1]], egui::Stroke::new(1.2, alpha(TEXT, 190)));
+        painter.line_segment([pair[0], pair[1]], egui::Stroke::new(1.2, alpha(TEXT(), 190)));
     }
     for point in &points {
-        painter.circle_filled(*point, 2.0, PANEL_RAISED);
-        painter.circle_stroke(*point, 2.0, egui::Stroke::new(1.0, TEXT));
+        painter.circle_filled(*point, 2.0, PANEL_RAISED());
+        painter.circle_stroke(*point, 2.0, egui::Stroke::new(1.0, TEXT()));
     }
 }
 
@@ -818,7 +830,7 @@ fn paint_band(
     painter.rect_filled(band, egui::CornerRadius::same(RADIUS_CLIP), band_color);
     painter.line_segment(
         [band.left_bottom(), band.right_bottom()],
-        egui::Stroke::new(0.5, alpha(SEPARATOR, 200)),
+        egui::Stroke::new(0.5, alpha(SEPARATOR(), 200)),
     );
 
     let mut right = band.right() - 5.0;
@@ -832,8 +844,8 @@ fn paint_band(
             ctx,
             egui::pos2(right, band.center().y),
             "À VALIDER",
-            egui::Color32::from_rgb(72, 52, 27),
-            egui::Color32::from_rgb(255, 215, 145),
+            STATUS_WARNING_BG(),
+            WARNING(),
         );
     }
     if view.duck.is_some() && band.width() >= 96.0 {
@@ -842,8 +854,8 @@ fn paint_band(
             ctx,
             egui::pos2(right, band.center().y),
             "DUCK",
-            WARNING,
-            APP_BG,
+            WARNING(),
+            APP_BG(),
         );
     }
     if (view.gain - 1.0).abs() > 0.01 && band.width() >= 76.0 {
@@ -852,8 +864,8 @@ fn paint_band(
             ctx,
             egui::pos2(right, band.center().y),
             &format!("{:+.1} dB", amplitude_to_db(view.gain)),
-            INPUT_BG,
-            TEXT_MUTED,
+            INPUT_BG(),
+            TEXT_MUTED(),
         );
     }
 
@@ -869,9 +881,9 @@ fn paint_band(
         label,
         bold_font(ctx, TEXT_TINY + 1.0),
         if row_muted || view.muted {
-            TEXT_DISABLED
+            TEXT_DISABLED()
         } else {
-            TEXT
+            TEXT()
         },
     );
 }
@@ -917,7 +929,7 @@ fn paint_pill(
 /// Ancre peinte : la police embarquée n’a pas le glyphe, et un carré vide dans
 /// le bandeau ne dirait rien au monteur.
 fn paint_anchor(painter: &egui::Painter, center: egui::Pos2) {
-    let stroke = egui::Stroke::new(1.2, TEXT_MUTED);
+    let stroke = egui::Stroke::new(1.2, TEXT_MUTED());
     painter.circle_stroke(egui::pos2(center.x, center.y - 4.0), 2.0, stroke);
     painter.line_segment(
         [
@@ -994,12 +1006,19 @@ fn paint_and_handle_trim(
             egui::Id::new(("audio-tl-trim", item.id.as_str(), side.tag())),
             egui::Sense::drag(),
         );
+        let cursor = match side {
+            Side::Left => egui::CursorIcon::ResizeEast,
+            Side::Right => egui::CursorIcon::ResizeWest,
+        };
         if response.hovered() || response.dragged() {
-            ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            response.clone().on_hover_cursor(cursor);
+            ctx.set_cursor_icon(cursor);
+        }
+        if response.hovered() || response.dragged() {
             painter.rect_filled(
                 rect,
                 0.0,
-                egui::Color32::from_rgba_unmultiplied(ACCENT.r(), ACCENT.g(), ACCENT.b(), 90),
+                egui::Color32::from_rgba_unmultiplied(ACCENT().r(), ACCENT().g(), ACCENT().b(), 90),
             );
         }
         if !response.dragged() {
@@ -1107,15 +1126,20 @@ fn handle_fade_drag(
             egui::Id::new(("audio-tl-fade", item.id.as_str(), side.tag())),
             egui::Sense::drag(),
         );
-        let painter = ui.painter_at(rect.expand(2.0));
-        if response.hovered() {
-            ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        let cursor = match side {
+            Side::Left => egui::CursorIcon::ResizeEast,
+            Side::Right => egui::CursorIcon::ResizeWest,
+        };
+        if response.hovered() || response.dragged() {
+            response.clone().on_hover_cursor(cursor);
+            ctx.set_cursor_icon(cursor);
         }
+        let painter = ui.painter_at(rect.expand(2.0));
         painter.circle(
             at,
             FADE_HANDLE_RADIUS,
-            if response.dragged() { ACCENT } else { INPUT_BG },
-            egui::Stroke::new(1.2, ACCENT),
+            if response.dragged() { ACCENT() } else { INPUT_BG() },
+            egui::Stroke::new(1.2, ACCENT()),
         );
         if !response.dragged() {
             continue;
@@ -1176,11 +1200,20 @@ fn handle_envelope_drag(
             egui::Id::new(("audio-tl-envelope", item.id.as_str(), index)),
             egui::Sense::click_and_drag(),
         );
+        if response.dragged() {
+            response
+                .clone()
+                .on_hover_and_drag_cursor(egui::CursorIcon::Grabbing);
+        } else {
+            response
+                .clone()
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+        }
         let painter = ui.painter_at(rect.expand(2.0));
         painter.circle_stroke(
             at,
             ENVELOPE_POINT_RADIUS,
-            egui::Stroke::new(1.2, if response.dragged() { ACCENT } else { TEXT }),
+            egui::Stroke::new(1.2, if response.dragged() { ACCENT() } else { TEXT() }),
         );
         if response.dragged() {
             let delta_us = px_to_time(response.drag_delta().x, pixels_per_second);
@@ -1267,6 +1300,9 @@ fn drag_move_clip(
     snap_targets: &[i64],
     snap_playhead: i64,
 ) {
+    if response.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    }
     let raw_id = egui::Id::new(("audio-tl-raw", item.id.as_str()));
     if response.drag_started() {
         ui.data_mut(|data| data.insert_temp(raw_id, item.start_us as f64));
@@ -1617,13 +1653,13 @@ fn draw_passage_clip(
         egui::Align2::LEFT_CENTER,
         label,
         ui_font(ctx, TEXT_TINY + 1.0),
-        if selected { TEXT } else { TEXT_MUTED },
+        if selected { TEXT() } else { TEXT_MUTED() },
     );
     if selected {
         painter.rect_stroke(
             item_rect,
             egui::CornerRadius::same(RADIUS_CLIP),
-            egui::Stroke::new(1.5, egui::Color32::from_rgb(240, 240, 240)),
+            egui::Stroke::new(1.5, TEXT()),
             egui::StrokeKind::Inside,
         );
     }

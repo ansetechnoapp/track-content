@@ -6,10 +6,12 @@ use crate::storage::{ArtifactRecord, Database, OperationRecord};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+#[cfg(test)]
 use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const REQUEST_FORMAT: &str = "track-content-speech-review-request-v1";
+#[cfg(test)]
 pub const ANALYSIS_VERSION: &str = "word-timecodes-v6-visual-context-speech-only";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -127,6 +129,7 @@ pub struct SavedReview {
     pub result_dir: PathBuf,
 }
 
+#[cfg(test)]
 pub struct SavedAnalysis {
     pub request: ReviewRequest,
     pub operation: OperationRecord,
@@ -134,6 +137,7 @@ pub struct SavedAnalysis {
 }
 
 impl ReviewRequest {
+    #[cfg(test)]
     pub fn empty() -> Self {
         Self {
             format: REQUEST_FORMAT.to_owned(),
@@ -153,6 +157,7 @@ impl ReviewRequest {
         }
     }
 
+    #[cfg(test)]
     pub fn from_analysis_json(
         input: &Value,
         project_id: &str,
@@ -524,6 +529,7 @@ impl ReviewRequest {
     }
 }
 
+#[cfg(test)]
 pub fn save_analysis_output(
     receipt: &Value,
     started_at_ms: Option<i64>,
@@ -751,6 +757,7 @@ pub fn validate_link(request: &ReviewRequest, database: &Database) -> Result<Str
 
 /// Persist the exact human-reviewed request for a Desktop-only CapCut action.
 /// The closed Node runner verifies the returned path's hash before use.
+#[cfg(test)]
 pub fn write_separation_action_request(
     request: &ReviewRequest,
 ) -> Result<(PathBuf, String), String> {

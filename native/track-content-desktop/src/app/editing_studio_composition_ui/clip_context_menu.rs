@@ -14,10 +14,13 @@ const SUBMENU_WIDTH: f32 = 252.0;
 const MENU_ROW_HEIGHT: f32 = 24.0;
 const MENU_ROW_PADDING: f32 = 8.0;
 const MENU_COLUMN_GAP: f32 = 8.0;
-const MENU_HOVER_BG: egui::Color32 = egui::Color32::from_rgb(42, 43, 46);
-const MENU_PRESSED_BG: egui::Color32 = egui::Color32::from_rgb(53, 54, 58);
+#[allow(non_snake_case)]
+fn MENU_HOVER_BG() -> egui::Color32 { super::HOVER() }
+#[allow(non_snake_case)]
+fn MENU_PRESSED_BG() -> egui::Color32 { super::ACTIVE() }
 /// Fond des badges d'opération locale, à la place des badges « Pro » payants de CapCut.
-const MENU_BADGE_LOCAL_BG: egui::Color32 = egui::Color32::from_rgb(19, 55, 58);
+#[allow(non_snake_case)]
+fn MENU_BADGE_LOCAL_BG() -> egui::Color32 { super::ROW_SELECTED() }
 const MENU_BADGE_LOCAL_LABEL: &str = "Local";
 
 const RIGHT_CLICK_TIME_ID: &str = "studio-clip-right-click-time-us";
@@ -1511,7 +1514,7 @@ pub(crate) fn menu_row(
     enabled: bool,
     hover_hint: Option<&str>,
 ) -> bool {
-    let badge = badge.map(|text| (text, MENU_BADGE_LOCAL_BG));
+    let badge = badge.map(|text| (text, MENU_BADGE_LOCAL_BG()));
     let (rect, response) = ui.allocate_at_least(
         egui::vec2(ui.available_width(), MENU_ROW_HEIGHT),
         egui::Sense::click(),
@@ -1519,9 +1522,9 @@ pub(crate) fn menu_row(
     let background = if !enabled {
         egui::Color32::TRANSPARENT
     } else if response.is_pointer_button_down_on() {
-        MENU_PRESSED_BG
+        MENU_PRESSED_BG()
     } else if response.hovered() {
-        MENU_HOVER_BG
+        MENU_HOVER_BG()
     } else {
         egui::Color32::TRANSPARENT
     };
@@ -1535,17 +1538,17 @@ pub(crate) fn menu_row(
     if let Some(shortcut) = shortcut {
         let galley = ui
             .painter()
-            .layout_no_wrap(shortcut.to_owned(), ui_font(ui.ctx(), TEXT_SMALL), TEXT_MUTED);
+            .layout_no_wrap(shortcut.to_owned(), ui_font(ui.ctx(), TEXT_SMALL), TEXT_MUTED());
         let size = galley.size();
         right -= size.x;
         ui.painter()
-            .galley(egui::pos2(right, center_y - size.y * 0.5), galley, TEXT_MUTED);
+            .galley(egui::pos2(right, center_y - size.y * 0.5), galley, TEXT_MUTED());
         right -= MENU_COLUMN_GAP;
     }
     if let Some((badge_text, badge_background)) = badge {
         let galley = ui
             .painter()
-            .layout_no_wrap(badge_text.to_owned(), ui_font(ui.ctx(), TEXT_TINY), ACCENT);
+            .layout_no_wrap(badge_text.to_owned(), ui_font(ui.ctx(), TEXT_TINY), ACCENT());
         let size = galley.size();
         let badge_rect = egui::Rect::from_min_size(
             egui::pos2(right - size.x - 6.0, center_y - size.y * 0.5 - 2.0),
@@ -1559,7 +1562,7 @@ pub(crate) fn menu_row(
         ui.painter().galley(
             egui::pos2(badge_rect.left() + 6.0, badge_rect.top() + 2.0),
             galley,
-            ACCENT,
+            ACCENT(),
         );
         right = badge_rect.left() - MENU_COLUMN_GAP;
     }
@@ -1567,7 +1570,7 @@ pub(crate) fn menu_row(
         egui::pos2(inner.left(), inner.top()),
         egui::pos2(right.max(inner.left()), inner.bottom()),
     );
-    let label_color = if enabled { TEXT } else { TEXT_DISABLED };
+    let label_color = if enabled { TEXT() } else { TEXT_DISABLED() };
     let label_font = ui_font(ui.ctx(), TEXT_BODY);
     ui.scope_builder(egui::UiBuilder::new().max_rect(label_rect), |cell| {
         cell.add(

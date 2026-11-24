@@ -1,4 +1,7 @@
 use eframe::egui;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static ACTIVE_THEME_IS_DARK: AtomicBool = AtomicBool::new(true);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Appearance {
@@ -86,6 +89,10 @@ const LIGHT_SURFACE: egui::Color32 = egui::Color32::from_rgb(255, 255, 255);
 const LIGHT_CANVAS: egui::Color32 = egui::Color32::from_rgb(246, 247, 249);
 const LIGHT_HOVER: egui::Color32 = egui::Color32::from_rgb(234, 238, 241);
 const LIGHT_SELECTION: egui::Color32 = egui::Color32::from_rgb(201, 232, 238);
+const DARK_TITLEBAR: egui::Color32 = egui::Color32::from_rgb(31, 31, 31);
+const LIGHT_TITLEBAR: egui::Color32 = egui::Color32::from_rgb(238, 241, 244);
+const DARK_SIDEBAR: egui::Color32 = egui::Color32::from_rgb(20, 22, 24);
+const LIGHT_SIDEBAR: egui::Color32 = egui::Color32::from_rgb(248, 249, 251);
 
 struct Palette {
     accent: egui::Color32,
@@ -98,6 +105,9 @@ struct Palette {
     hover: egui::Color32,
     active: egui::Color32,
     selection: egui::Color32,
+    titlebar: egui::Color32,
+    titlebar_surface: egui::Color32,
+    sidebar: egui::Color32,
 }
 
 impl Palette {
@@ -114,6 +124,9 @@ impl Palette {
                 hover: STUDIO_CARD_HOVER,
                 active: STUDIO_CARD_HOVER,
                 selection: STUDIO_SELECTION,
+                titlebar: DARK_TITLEBAR,
+                titlebar_surface: egui::Color32::from_rgb(38, 39, 41),
+                sidebar: DARK_SIDEBAR,
             }
         } else {
             Self {
@@ -127,57 +140,115 @@ impl Palette {
                 hover: LIGHT_HOVER,
                 active: LIGHT_SELECTION,
                 selection: LIGHT_SELECTION,
+                titlebar: LIGHT_TITLEBAR,
+                titlebar_surface: LIGHT_SURFACE,
+                sidebar: LIGHT_SIDEBAR,
             }
         }
     }
 }
 
+fn active_palette() -> Palette {
+    Palette::new(ACTIVE_THEME_IS_DARK.load(Ordering::Relaxed))
+}
+
+pub(crate) fn is_dark_mode() -> bool {
+    ACTIVE_THEME_IS_DARK.load(Ordering::Relaxed)
+}
+
+pub(crate) fn sidebar_bg() -> egui::Color32 {
+    active_palette().sidebar
+}
+
+pub(crate) fn application_titlebar_visuals() -> egui::Visuals {
+    let dark = is_dark_mode();
+    let palette = active_palette();
+    let mut visuals = if dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+    visuals.panel_fill = palette.titlebar;
+    visuals.window_fill = palette.titlebar_surface;
+    visuals.window_stroke = egui::Stroke::new(1.0, palette.border);
+    visuals.window_corner_radius = egui::CornerRadius::same(4);
+    visuals.menu_corner_radius = egui::CornerRadius::same(4);
+    visuals.hyperlink_color = palette.accent;
+    visuals.selection.bg_fill = palette.selection;
+    visuals.selection.stroke = egui::Stroke::new(1.0, palette.accent);
+    visuals.widgets.noninteractive.bg_fill = palette.titlebar;
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::NONE;
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, palette.muted);
+    visuals.widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, palette.muted);
+    visuals.widgets.hovered.weak_bg_fill = palette.hover;
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::NONE;
+    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, palette.text);
+    visuals.widgets.active.weak_bg_fill = palette.active;
+    visuals.widgets.active.bg_stroke = egui::Stroke::NONE;
+    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, palette.text);
+    visuals.widgets.open = visuals.widgets.hovered;
+    visuals
+}
+
+fn apply_visuals_to_style(style: &mut egui::Style, dark: bool) {
+    let palette = Palette::new(dark);
+    let mut visuals = if dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+    visuals.panel_fill = palette.canvas;
+    visuals.window_fill = palette.surface;
+    visuals.extreme_bg_color = if dark { STUDIO_APP_BG } else { palette.surface };
+    visuals.faint_bg_color = palette.hover;
+    visuals.hyperlink_color = palette.accent;
+    visuals.selection.bg_fill = palette.selection;
+    visuals.selection.stroke = egui::Stroke::new(1.0, palette.accent);
+    visuals.widgets.noninteractive.bg_fill = palette.surface;
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, palette.border);
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, palette.muted);
+    visuals.widgets.inactive.bg_fill = palette.surface;
+    visuals.widgets.inactive.weak_bg_fill = palette.surface;
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, palette.border);
+    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, palette.text);
+    visuals.widgets.hovered.bg_fill = palette.hover;
+    visuals.widgets.hovered.weak_bg_fill = palette.hover;
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, palette.border_active);
+    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, palette.text);
+    visuals.widgets.active.bg_fill = palette.active;
+    visuals.widgets.active.weak_bg_fill = palette.active;
+    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, palette.accent);
+    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, palette.text);
+    style.visuals = visuals;
+}
+
 pub fn configure(ctx: &egui::Context, density: Density) {
-    ctx.all_styles_mut(|style| {
-        let dark = style.visuals.dark_mode;
-        let palette = Palette::new(dark);
-        let mut visuals = if dark {
-            egui::Visuals::dark()
-        } else {
-            egui::Visuals::light()
-        };
-        visuals.panel_fill = palette.canvas;
-        visuals.window_fill = palette.surface;
-        visuals.extreme_bg_color = if dark { STUDIO_APP_BG } else { palette.surface };
-        visuals.faint_bg_color = palette.hover;
-        visuals.hyperlink_color = palette.accent;
-        visuals.selection.bg_fill = palette.selection;
-        visuals.selection.stroke = egui::Stroke::new(1.0, palette.accent);
-        visuals.widgets.noninteractive.bg_fill = palette.surface;
-        visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, palette.border);
-        visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, palette.muted);
-        visuals.widgets.inactive.bg_fill = palette.surface;
-        visuals.widgets.inactive.weak_bg_fill = palette.surface;
-        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, palette.border);
-        visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, palette.text);
-        visuals.widgets.hovered.bg_fill = palette.hover;
-        visuals.widgets.hovered.weak_bg_fill = palette.hover;
-        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, palette.border_active);
-        visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, palette.text);
-        visuals.widgets.active.bg_fill = palette.active;
-        visuals.widgets.active.weak_bg_fill = palette.active;
-        visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, palette.accent);
-        visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, palette.text);
-        style.visuals = visuals;
+    // Garder les deux palettes indépendantes : egui conserve un style par thème.
+    ctx.style_mut_of(egui::Theme::Dark, |style| {
+        apply_visuals_to_style(style, true);
     });
-    ctx.style_mut(|style| {
-        let (item_spacing, button_padding, interact_size) = match density {
-            Density::Compact => (
-                egui::vec2(6.0, 5.0),
-                egui::vec2(8.0, 4.0),
-                egui::vec2(22.0, 24.0),
-            ),
-            Density::Standard => (
-                egui::vec2(9.0, 9.0),
-                egui::vec2(10.0, 6.0),
-                egui::vec2(24.0, 28.0),
-            ),
-        };
+    ctx.style_mut_of(egui::Theme::Light, |style| {
+        apply_visuals_to_style(style, false);
+    });
+
+    let is_dark = ctx.theme() == egui::Theme::Dark;
+    ACTIVE_THEME_IS_DARK.store(is_dark, Ordering::Relaxed);
+
+    let (item_spacing, button_padding, interact_size) = match density {
+        Density::Compact => (
+            egui::vec2(6.0, 5.0),
+            egui::vec2(8.0, 4.0),
+            egui::vec2(22.0, 24.0),
+        ),
+        Density::Standard => (
+            egui::vec2(9.0, 9.0),
+            egui::vec2(10.0, 6.0),
+            egui::vec2(24.0, 28.0),
+        ),
+    };
+    ctx.all_styles_mut(|style| {
         style.spacing.item_spacing = item_spacing;
         style.spacing.button_padding = button_padding;
         style.spacing.interact_size = interact_size;
@@ -245,11 +316,8 @@ pub fn media_preview<R>(
     render: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<R> {
     egui::Frame::group(ui.style())
-        .fill(egui::Visuals::dark().panel_fill)
-        .show(ui, |ui| {
-            ui.style_mut().visuals = egui::Visuals::dark();
-            render(ui)
-        })
+        .fill(ui.visuals().panel_fill)
+        .show(ui, render)
 }
 
 #[cfg(test)]
@@ -318,6 +386,23 @@ mod tests {
         configure(&context, Density::Standard);
         let standard = context.style();
         assert_eq!(standard.spacing.item_spacing, egui::vec2(9.0, 9.0));
+    }
+
+    #[test]
+    fn theme_switching_preserves_dark_visuals() {
+        let context = egui::Context::default();
+        configure(&context, Density::Standard);
+
+        context.set_theme(egui::ThemePreference::Light);
+        configure(&context, Density::Standard);
+        assert!(!context.style().visuals.dark_mode);
+
+        context.set_theme(egui::ThemePreference::Dark);
+        configure(&context, Density::Standard);
+        assert!(
+            context.style().visuals.dark_mode,
+            "Le mode sombre a été écrasé par le mode clair !"
+        );
     }
 
     fn luminance(color: egui::Color32) -> f64 {

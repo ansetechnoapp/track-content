@@ -81,6 +81,7 @@
     "scripts:project-audit": "node tools/agent-script-manager.mjs quick project-audit",
     "scripts:refresh-index": "node tools/agent-script-manager.mjs quick refresh-index",
     "project:dossiers": "bun tools/project-dossier-manager.mjs",
+    "project:artifacts": "node tools/project-artifacts-cli.mjs",
     "project:registry-audit": "node tools/project-registry-audit.mjs",
     "project:capcut-title": "node tools/capcut-title-reconcile.mjs",
     "project:type-reconcile": "node tools/project-content-type-reconcile.mjs",

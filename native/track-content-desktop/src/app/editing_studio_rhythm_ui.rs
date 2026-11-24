@@ -25,13 +25,13 @@ pub(super) fn generator_panel(
             egui::RichText::new("RYTHME & DYNAMIQUE")
                 .small()
                 .strong()
-                .color(theme::TEXT_MUTED),
+                .color(theme::TEXT_MUTED()),
         );
         #[cfg(windows)]
         ui.label(
             egui::RichText::new("Rythme & dynamique · B-roll, teaser animé et séquenceur d'images")
                 .small()
-                .color(theme::TEXT_MUTED),
+                .color(theme::TEXT_MUTED()),
         );
         ui.add_space(5.0);
         ui.horizontal(|ui| {
@@ -122,7 +122,7 @@ fn sequencer_panel_ui(
                 egui::RichText::new("SÉQUENCEUR SÉLECTIONNÉ")
                     .small()
                     .strong()
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::TEXT_MUTED()),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("Nouvelle séquence").clicked() {
@@ -145,7 +145,7 @@ fn sequencer_panel_ui(
                 egui::RichText::new("CRÉER UNE AUTRE SÉQUENCE")
                     .small()
                     .strong()
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::TEXT_MUTED()),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("Paramètres sélectionnés").clicked() {
@@ -158,7 +158,7 @@ fn sequencer_panel_ui(
             egui::RichText::new("CRÉER UN SÉQUENCEUR D'IMAGES")
                 .small()
                 .strong()
-                .color(theme::TEXT_MUTED),
+                .color(theme::TEXT_MUTED()),
         );
     }
 
@@ -204,13 +204,13 @@ fn sequencer_panel_ui(
                 egui::RichText::new("IMAGES DU MONTAGE")
                     .small()
                     .strong()
-                    .color(theme::TEXT),
+                    .color(theme::TEXT()),
             );
             if image_assets.is_empty() {
                 ui.label(
                     egui::RichText::new("Aucune image importée dans cette composition.")
                         .small()
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::TEXT_MUTED()),
                 );
             } else {
                 for (asset_id, name) in &image_assets {
@@ -242,7 +242,7 @@ fn sequencer_panel_ui(
                     selected_ids.len()
                 ))
                 .small()
-                .color(theme::TEXT_MUTED),
+                .color(theme::TEXT_MUTED()),
             );
 
             ui.add_space(8.0);
@@ -250,7 +250,7 @@ fn sequencer_panel_ui(
                 egui::RichText::new("MISE EN PAGE")
                     .small()
                     .strong()
-                    .color(theme::TEXT),
+                    .color(theme::TEXT()),
             );
             let layouts = [
                 (SequencerLayout::FullBleed, "Plein écran", true),
@@ -322,7 +322,7 @@ fn sequencer_panel_ui(
                     } else {
                         "Créer le séquenceur d'images"
                     })
-                    .fill(theme::ACCENT)
+                    .fill(theme::ACCENT())
                     .stroke(egui::Stroke::NONE),
                 )
                 .on_disabled_hover_text(if workspace.composition.read_only() {
@@ -346,10 +346,10 @@ fn sequencer_panel_ui(
                 }
             }
             if let Some(error) = workspace.composition.error.as_deref() {
-                ui.colored_label(theme::ERROR, error);
+                ui.colored_label(theme::ERROR(), error);
             }
             if let Some(notice) = workspace.composition.notice.as_deref() {
-                ui.colored_label(theme::ACCENT, notice);
+                ui.colored_label(theme::ACCENT(), notice);
             }
         });
 }

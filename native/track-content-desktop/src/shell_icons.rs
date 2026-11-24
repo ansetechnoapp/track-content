@@ -6,7 +6,6 @@ pub enum Icon {
     Projects,
     Import,
     Production,
-    History,
     Sites,
     Browser,
     SelectMedia,
@@ -23,6 +22,7 @@ pub enum Icon {
     FullscreenExit,
     Share,
     Terminal,
+    AgentScripts,
     Navigation,
     StudioViews,
     CollapseSidebar,
@@ -38,7 +38,6 @@ pub enum Icon {
     Hide,
     Play,
     Stop,
-    NewTab,
     Download,
     Info,
     Check,
@@ -145,22 +144,6 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
             );
             line(painter, rect, &[(0.39, 0.16), (0.29, 0.36)], stroke);
             line(painter, rect, &[(0.64, 0.16), (0.54, 0.36)], stroke);
-        }
-        Icon::History => {
-            painter.circle_stroke(point(rect, 0.51, 0.51), rect.width() * 0.35, stroke);
-            line(
-                painter,
-                rect,
-                &[(0.51, 0.29), (0.51, 0.52), (0.69, 0.61)],
-                stroke,
-            );
-            line(
-                painter,
-                rect,
-                &[(0.15, 0.42), (0.15, 0.18), (0.38, 0.18)],
-                stroke,
-            );
-            line(painter, rect, &[(0.15, 0.18), (0.30, 0.32)], stroke);
         }
         Icon::Sites => {
             painter.circle_stroke(point(rect, 0.5, 0.5), rect.width() * 0.38, stroke);
@@ -443,6 +426,14 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
             );
             line(painter, rect, &[(0.51, 0.64), (0.72, 0.64)], stroke);
         }
+        Icon::AgentScripts => {
+            painter.circle_stroke(point(rect, 0.24, 0.28), rect.width() * 0.12, stroke);
+            painter.circle_stroke(point(rect, 0.76, 0.28), rect.width() * 0.12, stroke);
+            painter.circle_stroke(point(rect, 0.50, 0.76), rect.width() * 0.12, stroke);
+            line(painter, rect, &[(0.35, 0.34), (0.65, 0.34)], stroke);
+            line(painter, rect, &[(0.32, 0.39), (0.45, 0.64)], stroke);
+            line(painter, rect, &[(0.68, 0.39), (0.55, 0.64)], stroke);
+        }
         Icon::Navigation => {
             outline_rect(
                 painter,
@@ -607,20 +598,6 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
                 egui::Rect::from_min_max(point(rect, 0.23, 0.23), point(rect, 0.77, 0.77)),
                 egui::CornerRadius::same(1),
                 color,
-            );
-        }
-        Icon::NewTab => {
-            outline_rect(
-                painter,
-                egui::Rect::from_min_max(point(rect, 0.12, 0.28), point(rect, 0.70, 0.86)),
-                stroke,
-            );
-            line(painter, rect, &[(0.38, 0.61), (0.86, 0.13)], stroke);
-            line(
-                painter,
-                rect,
-                &[(0.60, 0.13), (0.86, 0.13), (0.86, 0.39)],
-                stroke,
             );
         }
         Icon::Download => {
@@ -951,6 +928,7 @@ pub fn toolbar_icon_button(
     }
 }
 
+#[cfg(not(windows))]
 pub fn rail_button(
     ui: &mut egui::Ui,
     icon: Icon,

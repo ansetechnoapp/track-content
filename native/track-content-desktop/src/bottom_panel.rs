@@ -2,7 +2,6 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use eframe::egui;
-use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ListeningPort {
@@ -236,7 +235,6 @@ impl UtilityViews {
         &mut self,
         ui: &mut egui::Ui,
         ctx: &egui::Context,
-        selected_script_run: Option<&Value>,
         tab: crate::work_panel::Tab,
     ) -> bool {
         match tab {
@@ -249,82 +247,9 @@ impl UtilityViews {
                 self.ports.show(ui, ctx);
                 false
             }
-            crate::work_panel::Tab::Output => show_output(ui, selected_script_run),
             _ => false,
         }
     }
-}
-
-fn show_output(ui: &mut egui::Ui, selected_script_run: Option<&Value>) -> bool {
-    let Some(run) = selected_script_run else {
-        ui.strong("Sortie d’exécution");
-        ui.weak("Aucune exécution de script n’est sélectionnée. Choisis « Détails » dans Opérations et résultats pour afficher ses sorties ici.");
-        return ui.button("Ouvrir Opérations et résultats").clicked();
-    };
-    let script = run
-        .get("scriptId")
-        .and_then(Value::as_str)
-        .unwrap_or("script");
-    let status = run
-        .get("status")
-        .and_then(Value::as_str)
-        .unwrap_or("état inconnu");
-    let run_id = run.get("runId").and_then(Value::as_str).unwrap_or("—");
-    ui.horizontal(|ui| {
-        ui.strong(format!("{script} · {status}"));
-        ui.weak(run_id);
-    });
-    let error = run.get("error").and_then(Value::as_str).map(str::to_owned);
-    let outputs = run.get("outputs").cloned();
-    let logs = run.get("logs").and_then(Value::as_array).cloned();
-    egui::ScrollArea::vertical()
-        .id_salt("bottom-panel-script-output-content")
-        .stick_to_bottom(true)
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            if let Some(error) = error {
-                ui.colored_label(crate::ui_theme::error(ui), error);
-            }
-            if let Some(outputs) = outputs {
-                let text =
-                    serde_json::to_string_pretty(&outputs).unwrap_or_else(|_| outputs.to_string());
-                ui.horizontal(|ui| {
-                    ui.label("Sorties déclarées");
-                    if ui.button("Copier les sorties").clicked() {
-                        ui.ctx().copy_text(text.clone());
-                    }
-                });
-                ui.monospace(text);
-            } else {
-                ui.weak("Aucune sortie déclarée pour cette exécution.");
-            }
-            if let Some(logs) = logs {
-                ui.horizontal(|ui| {
-                    ui.label(format!("Journal · {} ligne(s)", logs.len()));
-                    if ui.button("Copier les lignes").clicked() {
-                        let text = logs
-                            .iter()
-                            .map(|entry| {
-                                format!(
-                                    "{} [{}] {}",
-                                    entry.get("timestamp").and_then(Value::as_str).unwrap_or(""),
-                                    entry.get("stream").and_then(Value::as_str).unwrap_or(""),
-                                    entry.get("message").and_then(Value::as_str).unwrap_or("")
-                                )
-                            })
-                            .collect::<Vec<_>>()
-                            .join("\n");
-                        ui.ctx().copy_text(text);
-                    }
-                });
-                for entry in logs.iter().rev().take(100).rev() {
-                    if let Some(message) = entry.get("message").and_then(Value::as_str) {
-                        ui.monospace(message);
-                    }
-                }
-            }
-        });
-    false
 }
 
 #[cfg(test)]

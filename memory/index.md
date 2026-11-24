@@ -1,5 +1,7 @@
 # Mémoire opérationnelle du projet
 
+- 2026-11-23 — [Thème global et Paramètres Desktop](2026-11-23/theme-parameters-desktop.md) : styles egui clair/sombre isolés, bascule optimiste avec restauration en cas d’échec, ligne d’état stable et titre du projet visible. Six tests ciblés passent; la fenêtre Desktop vérifie clair, sombre, automatique et le projet « Maison dans la forêt ».
+
 - 2026-11-22 — [Recherche des pratiques Rust](../native/track-content-desktop/docs/rust-quality-reform.md#recherche-des-pratiques-rust--22-novembre-2026) : recommandations officielles sur erreurs, modularité, tests et Clippy, avec raisons d’application au crate Desktop et décisions locales.
 
 - 2026-11-22 — [Reprise de la réforme qualité Rust](../native/track-content-desktop/docs/rust-quality-reform.md#reprise-de-la-réforme--état-du-22-novembre-2026) : inventaire et priorités actualisés; le sous-lot de rafraîchissement Composition est validé par [8 tests ciblés](2026-11-22/rust-quality-l15c-external-composition-sync.md). Le contrôle `browser-runtime` reste limité par l’absence de CMake; C7 et L15c continuent.

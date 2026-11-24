@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "events": [
+    {
+      "event_id": "role-31400-1795450101945",
+      "timestamp_ms": 1795450101945,
+      "action": "role_classified",
+      "relative_path": "production/hyperframes/index.html",
+      "bytes_freed": 0,
+      "sha256": null,
+      "reason": "classification_creative_role",
+      "operator": "agent_cli",
+      "creative_role": "a_roll"
+    },
+    {
+      "event_id": "purge-32816-1795450191332",
+      "timestamp_ms": 1795450191332,
+      "action": "purge_started",
+      "relative_path": "medias/00000016/.staging/b-roll",
+      "bytes_freed": 0,
+      "sha256": null,
+      "reason": "orphan_or_staging_cleanup",
+      "operator": "agent_cli",
+      "creative_role": null
+    },
+    {
+      "event_id": "purged-32816-1795450191339",
+      "timestamp_ms": 1795450191339,
+      "action": "direct_purge",
+      "relative_path": "medias/00000016/.staging/b-roll",
+      "bytes_freed": 20,
+      "sha256": null,
+      "reason": "orphan_or_staging_cleanup",
+      "operator": "agent_cli",
+      "creative_role": null
+    }
+  ]
+}

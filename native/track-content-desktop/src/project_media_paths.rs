@@ -14,6 +14,7 @@ const MAX_FOLDER_ID_LENGTH: usize = 32;
 pub(crate) enum ProjectMediaCategory {
     Broll,
     Images,
+    References,
     SourceAudio,
     GeneratedVoice,
     FlowImages,
@@ -24,15 +25,17 @@ impl ProjectMediaCategory {
         match self {
             Self::Broll => &["01_sources", "b-roll"],
             Self::Images => &["01_sources", "images"],
+            Self::References => &["01_sources", "references"],
             Self::SourceAudio => &["01_sources", "audio"],
             Self::GeneratedVoice => &["02_generations", "voix"],
             Self::FlowImages => &["02_generations", "flow_images"],
         }
     }
 
-    const STANDARD: [Self; 5] = [
+    const STANDARD: [Self; 6] = [
         Self::Broll,
         Self::Images,
+        Self::References,
         Self::SourceAudio,
         Self::GeneratedVoice,
         Self::FlowImages,
@@ -70,14 +73,41 @@ impl ProjectMediaPaths {
     /// creating it. The returned directory is canonical and cannot traverse
     /// a symbolic link outside the hub.
     pub(crate) fn canonical_project_directory(&self) -> Result<PathBuf, String> {
+        self.existing_project_directory()?
+            .ok_or_else(|| format!("Dossier média du projet absent : {}", self.folder_id))
+    }
+
+    /// Resolve the project directory under the media hub when it exists.
+    /// Missing folders are normal for projects that have not imported media yet.
+    pub(crate) fn existing_project_directory(&self) -> Result<Option<PathBuf>, String> {
+        let root_metadata = match fs::symlink_metadata(&self.root) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(format!(
+                    "Impossible de lire le hub média {} : {error}",
+                    self.root.display()
+                ));
+            }
+        };
+        if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
+            return Err(format!(
+                "Le hub média doit être un dossier ordinaire : {}",
+                self.root.display()
+            ));
+        }
         let canonical_root = canonical_root(&self.root, false)?;
         let project_directory = canonical_root.join(&self.folder_id);
-        let metadata = fs::symlink_metadata(&project_directory).map_err(|error| {
-            format!(
-                "Dossier média du projet absent ou illisible ({}): {error}",
-                project_directory.display()
-            )
-        })?;
+        let metadata = match fs::symlink_metadata(&project_directory) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(format!(
+                    "Dossier média du projet illisible ({}): {error}",
+                    project_directory.display()
+                ));
+            }
+        };
         if metadata.file_type().is_symlink() || !metadata.is_dir() {
             return Err(format!(
                 "Dossier média du projet non régulier ou lien symbolique interdit : {}",
@@ -90,7 +120,7 @@ impl ProjectMediaPaths {
         if !canonical_directory.starts_with(&canonical_root) {
             return Err("Le dossier média du projet sort du hub partagé.".to_owned());
         }
-        Ok(canonical_directory)
+        Ok(Some(canonical_directory))
     }
 
     pub(crate) fn ensure_category_directory(
@@ -208,6 +238,84 @@ impl ProjectMediaPaths {
 pub(crate) fn resolve_media_root() -> Result<PathBuf, String> {
     let project_root = crate::project_root::discover_canonical_project_root()?;
     resolve_media_root_from(env::var_os("TRACK_CONTENT_MEDIA_ROOT").as_deref(), &project_root)
+}
+
+/// Resolves an asset path to an existing file on disk if possible.
+/// Supports absolute paths, relative paths into `medias/`, relative paths into `editing-studio`,
+/// and relative paths from the workspace root.
+pub(crate) fn resolve_existing_media_path(raw_path: &str) -> PathBuf {
+    let raw = raw_path.trim();
+    if raw.is_empty() {
+        return PathBuf::new();
+    }
+    let path = PathBuf::from(raw);
+    if path.is_file() {
+        return path;
+    }
+    // 1. Try resolving against medias/ hub
+    if let Ok(media_root) = resolve_media_root() {
+        let joined = media_root.join(&path);
+        if joined.is_file() {
+            return joined;
+        }
+        if let Ok(stripped) = path.strip_prefix("medias") {
+            let joined = media_root.join(stripped);
+            if joined.is_file() {
+                return joined;
+            }
+        }
+    }
+    // 2. Try resolving against desktop data roots (editing-studio, motion-media)
+    if let Ok(root) = crate::desktop_data::root() {
+        let studio_path = root.join("editing-studio").join(&path);
+        if studio_path.is_file() {
+            return studio_path;
+        }
+        let motion_path = root.join("motion-media").join(&path);
+        if motion_path.is_file() {
+            return motion_path;
+        }
+    }
+    // 3. Try resolving against project parent (workspace root)
+    if let Ok(project_root) = crate::project_root::discover_canonical_project_root() {
+        if let Some(parent) = project_root.parent() {
+            let joined = parent.join(&path);
+            if joined.is_file() {
+                return joined;
+            }
+        }
+    }
+    path
+}
+
+/// Returns whether the path is located within an allowed media storage location:
+/// - The desktop editing-studio media root
+/// - The canonical medias/ hub
+/// - The motion-media root
+pub(crate) fn is_allowed_media_path(path: &Path) -> bool {
+    let Ok(canonical) = path.canonicalize() else {
+        return false;
+    };
+    if let Ok(root) = crate::desktop_data::root() {
+        if let Ok(studio_root) = root.join("editing-studio").canonicalize() {
+            if canonical.starts_with(&studio_root) {
+                return true;
+            }
+        }
+        if let Ok(motion_root) = root.join("motion-media").canonicalize() {
+            if canonical.starts_with(&motion_root) {
+                return true;
+            }
+        }
+    }
+    if let Ok(media_root) = resolve_media_root() {
+        if let Ok(media_canonical) = media_root.canonicalize() {
+            if canonical.starts_with(&media_canonical) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn resolve_media_root_from(override_root: Option<&OsStr>, project_root: &Path) -> Result<PathBuf, String> {
@@ -524,6 +632,10 @@ mod tests {
         assert_eq!(
             ProjectMediaCategory::FlowImages.components(),
             &["02_generations", "flow_images"]
+        );
+        assert_eq!(
+            ProjectMediaCategory::References.components(),
+            &["01_sources", "references"]
         );
         assert!(ProjectMediaCategory::STANDARD.iter().all(|category| {
             category.components().iter().all(|component| {

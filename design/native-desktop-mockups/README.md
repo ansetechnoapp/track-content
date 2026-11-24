@@ -1,5 +1,37 @@
 # Maquettes de Track Content Desktop
 
+## Barre de menus native — regroupement sous « Menu » — 24 novembre 2026
+
+[Baseline, exploration pré-code, captures post-build et audit correctif Browser](application-menu-dropdown-2026-11-24/README.md) : les menus **Fichier**, **Modifier**, **Affichage** et **Aide** sont regroupés dans **Menu** avec leurs commandes conservées; l’action panneau et Ctrl+J sont cohérents en Browser.
+
+## Scripts agents — cockpit global — 24 novembre 2026
+
+[Comparaison pré-code, dock historique, quatre maquettes et spécification](agent-scripts-cockpit-2026-11-24/README.md) : **Scripts agents** devient une destination globale à état séparé; catalogue, runs, console, scheduler et approbation convergent dans le nouveau cockpit. L’ancienne proposition de panneau partagé du 23 novembre est conservée comme historique, mais son parcours est remplacé.
+
+## Sidebar Desktop — implémentation Option 1 — 24 novembre 2026
+
+[Captures live et diagnostiques, propositions large/compacte, spécification, rapport d’audit et suivi post-build](sidebar-option1-2026-11-24/README.md) : en-tête sur une rangée de 28 px, bouton **Nouveau projet / montage** remonté sous l’en-tête/recherche, destinations globales en trois capsules d’icône, vues du Studio et liste de projets conservées.
+
+## Thème global de toute l’interface — 23 novembre 2026
+
+[Baseline, propositions synthétiques clair/sombre, spécification et captures post-build](global-theme-2026-11-23/README.md) : le réglage d’apparence s’applique uniformément à la barre de titre, la navigation, les écrans natifs, le dock et le Studio; **Automatique** suit le système.
+
+## Timeline vide persistante — 23 novembre 2026
+
+[Captures live post-build, enquête CapCut, maquettes et fiche d’implémentation](studio-empty-timeline-2026-11-23/README.md) : la règle et les rangées de timeline restent affichées dans **Frame sélectionnée** et **Audio** même sans composition active, sans créer ni sauvegarder de montage.
+
+## Navigation globale dans la Sidebar — insertion initiale — 23 novembre 2026
+
+[Capture utilisateur, diagnostic source courant, maquette déterministe et spécification](global-navigation-sidebar-2026-11-23/README.md) : première insertion de **Accueil agents**, **Nouvelle production** et **Paramètres** dans la Sidebar; retrait du bouton **Projets** redondant et du rail sur Windows. La présentation verticale et la position basse du CTA ont été remplacées par l’Option 1 du 24 novembre, référencée en tête de ce registre.
+
+## Espace de production unifié — 23 novembre 2026
+
+[Maquette large, variante compacte, inventaire fonctionnel et spécification de l’écran unifié](production-media-operations-unified-2026-11-23/README.md) : réunit Agents, Sites et médias, puis Journal et Inspecteur dans Accueil agents. L’implémentation retire les anciennes pages et leurs destinations; les liens d’exécution et de reprise ciblent le Journal intégré.
+
+## Sidebar Projets unifiée — 23 novembre 2026
+
+[Capture live pré-code, trois maquettes déterministes, spécification et garde-fou d’archivage](project-sidebar-unified-2026-11-23/README.md) : lignes de 28 points avec statut CapCut et kebab, menu contextuel, projets archivés repliables, création depuis la Sidebar et bascule du rail sans quitter le centre. L’archivage reste désactivé tant qu’aucun coordinateur canonique ne peut synchroniser `project/`, Studio/D1 et Desktop.
+
 ## Refonte complète de VUES DU STUDIO — 23 novembre 2026
 
 [Huit maquettes déterministes, captures diagnostiques du build source courant, spécification et audit code/capture](studio-workspace-redesign-2026-11-23/README.md) : refonte proposée des destinations **Montage vidéo**, **Timeline**, **Texte**, **Audio**, **Visuels**, **Rythme**, **Frame sélectionnée** et **Lecteur vidéo**. La validation vise 1280 × 820; aucun Desktop live n’était disponible.
@@ -987,3 +1019,13 @@ La demande actuelle remplace le rétablissement de navigation du 8 novembre : ma
 ## Habillage B-roll — 22 novembre 2026
 
 [Maquettes, audit correctif et preuves du ruban timeline](studio-broll-timeline-2026-11-21/README.md) : défaut de plage pendant la lecture corrigé, build diagnostic réussi, quatre captures post-build inspectées en états prêt/vide aux viewports 1280 × 820 et 980 × 680; limites d’interaction et du lecteur consignées.
+
+## Studio de montage — Comparaison — 24 novembre 2026
+
+[Capture live pré-code, maquettes large/compacte et menu Médias, spécification et audit](studio-reference-comparison-2026-11-24/README.md) : aperçu Montage à gauche, un à quatre lecteurs de référence à droite et timeline Composition permanente en bas; le catalogue unifie `01_sources/references/` et les vidéos de Composition.
+
+## Frame sélectionnée — commentaires sous l’aperçu — 24 novembre 2026
+
+[Capture utilisateur, baselines diagnostiques, maquettes large/compacte et spécification](frame-comments-relocation-2026-11-24/README.md) : aperçu et commentaires regroupés à gauche, planche conservée à droite en large; pile défilable avec barre et repère d’orientation en compact.
+
+L’implémentation est vérifiée par build diagnostique isolé, un test ciblé du breakpoint et trois captures post-correction — 1920 × 1028, 1280 × 820 et 980 × 680 — sur fixture vide synthétique. Le seuil compact est de 1000 points de largeur utile ou 480 de hauteur; l’inspection et les limites sont dans la même fiche.

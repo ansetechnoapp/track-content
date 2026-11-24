@@ -896,6 +896,25 @@ impl StudioStore {
                 )
             })?;
         let mut operations = Vec::new();
+        let mut operation_ids = HashSet::new();
+        let mut recoverable_cursor = None;
+        loop {
+            let page = self.list_script_visual_transfer_recoverable_operation_page(
+                project_id,
+                document_id,
+                recoverable_cursor.as_ref(),
+                TRANSFER_HISTORY_PAGE_SIZE,
+            )?;
+            for operation in page.items {
+                if operation_ids.insert(operation.operation_id.clone()) {
+                    operations.push(operation);
+                }
+            }
+            match page.next_cursor {
+                Some(next_cursor) => recoverable_cursor = Some(next_cursor),
+                None => break,
+            }
+        }
         let mut cursor = None;
         loop {
             let page = self.list_script_visual_transfer_operation_page(
@@ -904,7 +923,11 @@ impl StudioStore {
                 cursor.as_ref(),
                 TRANSFER_HISTORY_PAGE_SIZE,
             )?;
-            operations.extend(page.items);
+            for operation in page.items {
+                if operation_ids.insert(operation.operation_id.clone()) {
+                    operations.push(operation);
+                }
+            }
             match page.next_cursor {
                 Some(next_cursor) => cursor = Some(next_cursor),
                 None => break,

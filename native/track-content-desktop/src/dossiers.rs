@@ -387,6 +387,7 @@ impl DossierStore {
         })
     }
 
+    #[cfg(test)]
     pub fn load_registry_document(&self, name: &str) -> Result<String, String> {
         if !matches!(name, "AGENTS.md" | "Index.md" | "memory-index.md") {
             return Err("Document de référence non autorisé.".to_owned());
@@ -1233,6 +1234,7 @@ impl DossierStore {
         })
     }
 
+    #[cfg(test)]
     pub fn export_copy(&self, destination: &Path, content: &str) -> Result<(), String> {
         if destination.exists() {
             return Err("Le fichier de destination existe déjà; choisis un autre nom pour éviter de l'écraser.".to_owned());
@@ -3712,7 +3714,6 @@ mod tests {
             project_id: project_id.to_owned(),
             title: title.to_owned(),
             current_revision: 1,
-            source: "d1".to_owned(),
             draft_id: Some(draft_id.to_owned()),
             capcut_title: Some(title.to_owned()),
         }

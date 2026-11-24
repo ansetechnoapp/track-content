@@ -41,8 +41,6 @@ use navigator_error_feedback::{
     BrowserErrorMessage, BrowserErrorPersistence, BrowserErrorSource, append_browser_error,
     should_show_browser_retry,
 };
-#[path = "sites/workspace_layout.rs"]
-mod workspace_layout;
 use bookmarks::normalize_navigation_url;
 #[cfg(windows)]
 #[path = "sites/flow_browser.rs"]
@@ -3911,67 +3909,22 @@ impl Workspace {
         opened_provider
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, project_id: &str) {
-        egui::ScrollArea::vertical()
-            .id_salt("sites-media-workspace")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.heading("Sites et médias");
-                ui.label("Recherche de vidéos et d’images pour le projet actif.");
-                ui.small("Gestion des favoris et sélection Flow : panneau droit → Navigateur.");
-                ui.add_space(8.0);
-                if project_id.trim().is_empty() {
-                    ui.colored_label(
-                        crate::ui_theme::warning(ui),
-                        "Sélectionne un projet natif avant de rechercher ou d’enregistrer des médias.",
-                    );
-                    ui.add_space(6.0);
-                }
+    pub fn unified_panel_ui(&mut self, ui: &mut egui::Ui, project_id: &str) {
+        if project_id.trim().is_empty() {
+            ui.colored_label(
+                crate::ui_theme::warning(ui),
+                "Sélectionne un projet natif avant de rechercher ou d’enregistrer des médias.",
+            );
+            ui.add_space(6.0);
+        }
 
-                if let Some((favorites_width, tasks_width)) =
-                    workspace_layout::column_widths(ui.available_width())
-                {
-                    crate::ui_theme::workspace_panel(ui, |panel| {
-                        self.search_panel(panel, project_id, true)
-                    });
-                    ui.add_space(10.0);
-                    let row_height = (ui.clip_rect().bottom() - ui.cursor().top()).max(360.0);
-                    ui.horizontal_top(|row| {
-                        row.spacing_mut().item_spacing.x = 0.0;
-                        row.allocate_ui_with_layout(
-                            egui::vec2(favorites_width, row_height),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |left| {
-                                crate::ui_theme::workspace_panel(left, |panel| {
-                                    self.favorites_panel(panel)
-                                });
-                            },
-                        );
-                        row.add_space(workspace_layout::COLUMN_GAP);
-                        row.allocate_ui_with_layout(
-                            egui::vec2(tasks_width, row_height),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |right| {
-                                crate::ui_theme::workspace_panel(right, |panel| {
-                                    self.tasks_panel(panel, project_id)
-                                });
-                            },
-                        );
-                    });
-                } else {
-                    crate::ui_theme::workspace_panel(ui, |panel| {
-                        self.search_panel(panel, project_id, false)
-                    });
-                    ui.add_space(10.0);
-                    crate::ui_theme::workspace_panel(ui, |panel| {
-                        self.favorites_panel(panel)
-                    });
-                    ui.add_space(10.0);
-                    crate::ui_theme::workspace_panel(ui, |panel| {
-                        self.tasks_panel(panel, project_id)
-                    });
-                }
-            });
+        self.search_panel(ui, project_id, false);
+        ui.add_space(8.0);
+        ui.separator();
+        ui.add_space(8.0);
+        self.favorites_panel(ui);
+        ui.add_space(8.0);
+        self.tasks_panel(ui, project_id);
     }
 
     fn favorites_panel(&mut self, ui: &mut egui::Ui) {

@@ -41,7 +41,7 @@ pub(super) fn sequencer_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
             egui::RichText::new("🎞️ SÉQUENCEUR D’IMAGES")
                 .small()
                 .strong()
-                .color(CLIP_SEQUENCER_HEAD),
+                .color(CLIP_SEQUENCER_HEAD()),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let collapse_label = if instance.is_collapsed { "▾ Déplier" } else { "▴ Replier" };
@@ -61,7 +61,7 @@ pub(super) fn sequencer_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
             instance.cadence_us as f64 / 1_000_000.0
         ))
         .small()
-        .color(TEXT_MUTED),
+        .color(TEXT_MUTED()),
     );
     ui.add_space(8.0);
 
@@ -82,7 +82,7 @@ pub(super) fn sequencer_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
             ui.label(
                 egui::RichText::new("Choisis l'agencement visuel des images à l'écran :")
                     .small()
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             );
             ui.add_space(4.0);
 
@@ -106,10 +106,10 @@ pub(super) fn sequencer_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
                         let selected = instance.layout == *layout;
                         let text = egui::RichText::new(format!("{}\n{}", title, subtitle))
                             .small()
-                            .color(if selected { egui::Color32::WHITE } else { TEXT });
+                            .color(if selected { egui::Color32::WHITE } else { TEXT() });
 
                         let btn = egui::Button::new(text)
-                            .fill(if selected { CLIP_SEQUENCER_HEAD } else { MENU_PRESSED_BG })
+                            .fill(if selected { CLIP_SEQUENCER_HEAD() } else { MENU_PRESSED_BG() })
                             .min_size(egui::vec2(90.0, 38.0));
                         let supported = !matches!(*layout, SequencerLayout::ProofStats | SequencerLayout::RevealCta);
                         let response = ui.add_enabled(supported, btn);
@@ -177,7 +177,7 @@ pub(super) fn sequencer_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
             ui.label(
                 egui::RichText::new("Stratégie de distribution du temps entre les images :")
                     .small()
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             );
             ui.add_space(4.0);
 
@@ -257,7 +257,7 @@ pub(super) fn sequencer_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
                             sec_per_slot, count
                         ))
                         .small()
-                        .color(TEXT_MUTED),
+                        .color(TEXT_MUTED()),
                     );
                 }
                 SequencerPacingMode::VoiceSync => {
@@ -266,7 +266,7 @@ pub(super) fn sequencer_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
                             "Les images se calent automatiquement sur les silences et pauses de la voix off.",
                         )
                         .small()
-                        .color(TEXT_MUTED),
+                        .color(TEXT_MUTED()),
                     );
                     if ui.button("⚡ Aligner maintenant sur la narration").clicked() {
                         recalculate_instance_timing(workspace, &instance.instance_id);
@@ -277,7 +277,7 @@ pub(super) fn sequencer_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
                     ui.label(
                         egui::RichText::new("Chaque repère posé sur la timeline déclenche l'image suivante.")
                             .small()
-                            .color(TEXT_MUTED),
+                            .color(TEXT_MUTED()),
                     );
                 }
             }
@@ -291,16 +291,31 @@ pub(super) fn sequencer_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
     ui.add_space(8.0);
 
     // ── SECTION 3 : STYLE & ANIMATION ───────────────────────────────────────
+    let has_unrendered_style = instance.motion_style != "none"
+        || instance.transition_style != "none"
+        || instance.effect_style != "none";
     egui::CollapsingHeader::new(egui::RichText::new("3. Style, mouvement & couleurs").strong())
-        .default_open(false)
+        .default_open(has_unrendered_style)
         .show(ui, |ui| {
             ui.label(
                 egui::RichText::new(
                     "Le rendu statique est pris en charge. Les préréglages animés restent indisponibles jusqu'à leur projection dans les lecteurs et l'export.",
                 )
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
+            if has_unrendered_style {
+                ui.colored_label(
+                    ERROR(),
+                    "Ce séquenceur contient un style hérité non rendu à l'export.",
+                );
+                if ui.small_button("Passer au style statique").clicked() {
+                    instance.motion_style = "none".to_owned();
+                    instance.transition_style = "none".to_owned();
+                    instance.effect_style = "none".to_owned();
+                    changed = true;
+                }
+            }
             ui.horizontal(|ui| {
                 ui.label("Mouvement :");
                 egui::ComboBox::from_id_salt("seq_motion_combo")
@@ -460,7 +475,7 @@ pub(super) fn sequencer_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
                     });
 
                     ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("Légende :").small().color(TEXT_MUTED));
+                        ui.label(egui::RichText::new("Légende :").small().color(TEXT_MUTED()));
                         if ui
                             .add(
                                 egui::TextEdit::singleline(&mut slot.custom_label)
@@ -473,7 +488,7 @@ pub(super) fn sequencer_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
                         }
 
                         let slot_sec = slot.duration_us as f64 / 1_000_000.0;
-                        ui.label(egui::RichText::new(format!("{:.2} s", slot_sec)).small().color(TEXT_MUTED));
+                        ui.label(egui::RichText::new(format!("{:.2} s", slot_sec)).small().color(TEXT_MUTED()));
                     });
                 });
             }

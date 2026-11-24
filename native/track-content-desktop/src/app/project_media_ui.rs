@@ -133,7 +133,6 @@ impl TrackContentApp {
         );
         self.project_catalog.gallery_project_id = project_id.to_owned();
         self.project_catalog.gallery_operation_id = operation_id;
-        self.shell.screen = super::Screen::Projects;
         if context_changed {
             self.project_catalog.gallery_entries.clear();
             self.project_catalog.gallery_operations.clear();
@@ -365,7 +364,53 @@ impl TrackContentApp {
         }
     }
 
-    pub(super) fn project_media_gallery_ui(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn project_media_gallery_ui(&mut self, ctx: &egui::Context) {
+        if self.project_catalog.gallery_project_id.is_empty() {
+            return;
+        }
+
+        let content_rect = ctx.content_rect();
+        let max_size = egui::vec2(
+            (content_rect.width() - 32.0).max(280.0),
+            (content_rect.height() - 32.0).max(220.0),
+        );
+        egui::Area::new(egui::Id::new("project-media-gallery-scrim"))
+            .order(egui::Order::Middle)
+            .fixed_pos(content_rect.min)
+            .show(ctx, |ui| {
+                let (rect, _) = ui.allocate_exact_size(content_rect.size(), egui::Sense::click());
+                ui.painter().rect_filled(
+                    rect,
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_black_alpha(150),
+                );
+            });
+
+        let mut gallery_open = true;
+        egui::Window::new("Galerie des médias")
+            .id(egui::Id::new("project-media-gallery-global"))
+            .order(egui::Order::Foreground)
+            .open(&mut gallery_open)
+            .collapsible(false)
+            .resizable(true)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .default_size(egui::vec2(960.0, 720.0).min(max_size))
+            .max_size(max_size)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("project-media-gallery-global-scroll")
+                    .max_height((max_size.y - 56.0).max(120.0))
+                    .show(ui, |ui| self.project_media_gallery_panel_ui(ui));
+            });
+        if !gallery_open {
+            self.project_catalog.gallery_project_id.clear();
+            self.project_catalog.gallery_operation_id = None;
+            self.project_catalog.gallery_pending_request = None;
+            self.project_catalog.gallery_action_error = None;
+        }
+    }
+
+    fn project_media_gallery_panel_ui(&mut self, ui: &mut egui::Ui) {
         let project_id = self.project_catalog.gallery_project_id.clone();
         if project_id.is_empty() {
             return;

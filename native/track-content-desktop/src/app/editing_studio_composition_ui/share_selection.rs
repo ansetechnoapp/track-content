@@ -6,7 +6,8 @@ use crate::editing_studio::{
 };
 
 use super::{
-    ACCENT, CANVAS, PANEL_RAISED, SEPARATOR, TEXT, TEXT_ICON, TEXT_MUTED, egui, format_timestamp,
+    ACCENT, CANVAS, ON_ACCENT, PANEL_RAISED, SEPARATOR, TEXT, TEXT_ICON, TEXT_MUTED, egui,
+    format_timestamp,
 };
 
 #[derive(Clone, Debug)]
@@ -118,13 +119,13 @@ pub(super) fn timeline_selection_button(ui: &mut egui::Ui, editor: &mut Composit
         egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, "Sélection de passages")
     });
     let icon_color = if !enabled {
-        TEXT_MUTED
+        TEXT_MUTED()
     } else if active {
-        ACCENT
+        ACCENT()
     } else if response.hovered() {
-        TEXT
+        TEXT()
     } else {
-        TEXT_ICON
+        TEXT_ICON()
     };
     let center = response.rect.center();
     let icon_stroke = egui::Stroke::new(1.5, icon_color);
@@ -198,10 +199,10 @@ pub(super) fn selection_bar(
     let (bar_rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 35.0), egui::Sense::hover());
     let painter = ui.painter_at(bar_rect);
-    painter.rect_filled(bar_rect, egui::CornerRadius::ZERO, CANVAS);
+    painter.rect_filled(bar_rect, egui::CornerRadius::ZERO, CANVAS());
     painter.line_segment(
         [bar_rect.left_bottom(), bar_rect.right_bottom()],
-        egui::Stroke::new(1.0, SEPARATOR),
+        egui::Stroke::new(1.0, SEPARATOR()),
     );
 
     let inner = bar_rect.shrink2(egui::vec2(8.0, 3.0));
@@ -217,7 +218,7 @@ pub(super) fn selection_bar(
         egui::RichText::new("À PARTAGER")
             .small()
             .strong()
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
     );
 
     let compact = bar_ui.available_width() < 560.0;
@@ -292,7 +293,7 @@ pub(super) fn selection_bar(
                                 },
                             )
                             .small()
-                            .color(TEXT_MUTED),
+                            .color(TEXT_MUTED()),
                         );
                     }
                 } else {
@@ -357,8 +358,8 @@ fn draw_target_chip(
     compact: bool,
 ) {
     egui::Frame::new()
-        .fill(PANEL_RAISED)
-        .stroke(egui::Stroke::new(1.0, ACCENT))
+        .fill(PANEL_RAISED())
+        .stroke(egui::Stroke::new(1.0, ACCENT()))
         .corner_radius(egui::CornerRadius::same(4))
         .inner_margin(egui::Margin::symmetric(5, 2))
         .show(ui, |ui| {
@@ -368,7 +369,7 @@ fn draw_target_chip(
                     egui::RichText::new(timeline_share_target_label(index))
                         .small()
                         .strong()
-                        .color(ACCENT),
+                        .color(ACCENT()),
                 );
                 match target {
                     TimelineShareTarget::Range {
@@ -383,7 +384,7 @@ fn draw_target_chip(
                         } else {
                             format!("PASSAGE · {start}–{end}")
                         };
-                        ui.label(egui::RichText::new(label).small().color(TEXT));
+                        ui.label(egui::RichText::new(label).small().color(TEXT()));
                         let selected_count = track_ids.as_ref().map(Vec::len);
                         let track_label = selected_count.map_or_else(
                             || {
@@ -468,7 +469,7 @@ fn draw_target_chip(
                                 )
                             },
                         );
-                        ui.label(egui::RichText::new(display_text).small().color(TEXT))
+                        ui.label(egui::RichText::new(display_text).small().color(TEXT()))
                             .on_hover_text(full_text);
                     }
                 }
@@ -622,7 +623,7 @@ pub(super) fn paint_range_targets(
                 painter.rect_stroke(
                     selection_rect,
                     egui::CornerRadius::ZERO,
-                    egui::Stroke::new(1.2, ACCENT),
+                    egui::Stroke::new(1.2, ACCENT()),
                     egui::StrokeKind::Inside,
                 );
                 if let Some(label) = &label {
@@ -630,13 +631,13 @@ pub(super) fn paint_range_targets(
                         selection_rect.left_top() + egui::vec2(4.0, 4.0),
                         egui::vec2(18.0, 16.0),
                     );
-                    painter.rect_filled(badge, egui::CornerRadius::same(2), ACCENT);
+                    painter.rect_filled(badge, egui::CornerRadius::same(2), ACCENT());
                     painter.text(
                         badge.center(),
                         egui::Align2::CENTER_CENTER,
                         label,
                         egui::FontId::proportional(10.0),
-                        egui::Color32::from_rgb(6, 40, 43),
+                        ON_ACCENT(),
                     );
                 }
             }

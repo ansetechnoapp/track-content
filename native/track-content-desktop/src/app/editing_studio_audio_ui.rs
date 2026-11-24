@@ -88,7 +88,7 @@ pub(super) fn render_audio_voice_generator(
     studio_bounds: egui::Rect,
 ) {
     if editor_ui.audio_voice_generator.open {
-        voice_generator_modal::render(ctx, workspace, editor_ui, studio_bounds);
+        render_audio_voice_generator(ctx, workspace, editor_ui, studio_bounds);
     }
 }
 
@@ -337,7 +337,7 @@ pub(super) fn audio_workbench_ui(
                 );
             }
             if !inline_navigation && !navigation_header_in_previous_row {
-                ui.heading(egui::RichText::new("Audio").color(TEXT));
+                ui.heading(egui::RichText::new("Audio").color(TEXT()));
             }
             let selector_in_this_row = inline_navigation || navigation_header_in_previous_row;
             if selector_in_this_row
@@ -352,7 +352,7 @@ pub(super) fn audio_workbench_ui(
                     ui.label(
                         egui::RichText::new(&composition.name)
                             .small()
-                            .color(TEXT_MUTED),
+                            .color(TEXT_MUTED()),
                     );
                 }
             }
@@ -377,15 +377,15 @@ pub(super) fn audio_workbench_ui(
             if !titlebar_carries_header {
                 let (status_icon, status_text, status_color, can_click) =
                     if workspace.composition.loading {
-                        ("⏳", "Chargement…", TEXT_MUTED, false)
+                        ("⏳", "Chargement…", TEXT_MUTED(), false)
                     } else if workspace.composition.saving {
-                        ("⏳", "Sauvegarde…", TEXT_MUTED, false)
+                        ("⏳", "Sauvegarde…", TEXT_MUTED(), false)
                     } else if workspace.composition.dirty {
-                        ("●", "Modifié", WARNING, true)
+                        ("●", "Modifié", WARNING(), true)
                     } else if workspace.composition.active.is_some() {
-                        ("✓", "Enregistré", COMMENT_RESOLVED, false)
+                        ("✓", "Enregistré", COMMENT_RESOLVED(), false)
                     } else {
-                        ("", "Aucune composition", TEXT_DISABLED, false)
+                        ("", "Aucune composition", TEXT_DISABLED(), false)
                     };
                 let status_resp = ui.add_enabled(
                     can_click,
@@ -429,11 +429,11 @@ pub(super) fn audio_workbench_ui(
     );
     ui.painter().set(
         band_shape,
-        egui::Shape::rect_filled(band_rect, egui::CornerRadius::same(RADIUS_PANEL), STRIP),
+        egui::Shape::rect_filled(band_rect, egui::CornerRadius::same(RADIUS_PANEL), STRIP()),
     );
     ui.painter().line_segment(
         [band_rect.left_bottom(), band_rect.right_bottom()],
-        egui::Stroke::new(1.0, SEPARATOR),
+        egui::Stroke::new(1.0, SEPARATOR()),
     );
 
     if !editor_ui.design_board_open {
@@ -719,14 +719,14 @@ fn audio_workbench_full(
             egui::pos2(splitter_rect.left(), y),
             egui::pos2(splitter_rect.right(), y),
         ],
-        egui::Stroke::new(1.0, SEPARATOR),
+        egui::Stroke::new(1.0, SEPARATOR()),
     );
     let grip_color = if splitter.dragged() {
-        ACCENT_HOVER
+        ACCENT_HOVER()
     } else if splitter.hovered() {
-        ACCENT
+        ACCENT()
     } else {
-        TEXT_MUTED
+        TEXT_MUTED()
     };
     ui.painter().rect_filled(
         egui::Rect::from_center_size(splitter_rect.center(), egui::vec2(48.0, 3.0)),
@@ -750,7 +750,7 @@ fn audio_workbench_full(
         super::editing_studio_skills_ui::audio_skill_guide_modal(ui, ctx, workspace, editor_ui);
     }
     if editor_ui.audio_voice_generator.open {
-        voice_generator_modal::render(ctx, workspace, editor_ui, studio_bounds);
+        render_audio_voice_generator(ctx, workspace, editor_ui, studio_bounds);
     }
     native_preview_rect(editor_ui, preview_rect)
 }
@@ -804,9 +804,9 @@ fn audio_workbench_compact(
             if ui
                 .add(
                     egui::Button::new(egui::RichText::new(label).small().color(if selected {
-                        ACCENT
+                        ACCENT()
                     } else {
-                        TEXT_MUTED
+                        TEXT_MUTED()
                     }))
                     .frame(false),
                 )
@@ -862,14 +862,14 @@ fn audio_workbench_compact(
             egui::pos2(splitter_rect.left(), y),
             egui::pos2(splitter_rect.right(), y),
         ],
-        egui::Stroke::new(1.0, SEPARATOR),
+        egui::Stroke::new(1.0, SEPARATOR()),
     );
     let grip_color = if splitter.dragged() {
-        ACCENT_HOVER
+        ACCENT_HOVER()
     } else if splitter.hovered() {
-        ACCENT
+        ACCENT()
     } else {
-        TEXT_MUTED
+        TEXT_MUTED()
     };
     ui.painter().rect_filled(
         egui::Rect::from_center_size(splitter_rect.center(), egui::vec2(48.0, 3.0)),

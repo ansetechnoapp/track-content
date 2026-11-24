@@ -562,16 +562,15 @@ impl TrackContentApp {
                                         && self.vectorize_preflight_matches_current()
                                     {
                                         self.shell.module_action_id = "vectorize.run".to_owned();
-                                        self.scripts.selected_id = "vectorize.run".to_owned();
-                                        self.scripts.run = None;
-                                        self.scripts.plan = None;
-                                        self.scripts.plan_pending = false;
-                                        self.scripts.plan_project_id.clear();
-                                        self.scripts.stage = 0;
-                                        self.clear_pending_script_approval();
+                                        self.agent_scripts.selected_script_id = "vectorize.run".to_owned();
+                                        self.agent_scripts.run = None;
+                                        self.agent_scripts.run_pending = false;
+                                        self.agent_scripts.selected_run_id.clear();
+                                        self.agent_scripts.clear_plan();
+                                        self.agent_scripts.origin = super::agent_scripts::AgentScriptsOrigin::Vectorize;
                                         self.sync_vectorize_script_inputs();
                                         self.shell.notice = Some(
-                                            "Précontrôle Vectorize prêt. Le rendu est sélectionné dans Sortie et attend le plan puis la confirmation Desktop."
+                                            "Précontrôle Vectorize prêt. Le rendu est sélectionné dans Scripts agents et attend le plan puis la confirmation Desktop."
                                                 .to_owned(),
                                         );
                                     }
@@ -890,22 +889,16 @@ impl TrackContentApp {
         self.vectorize.preflight = None;
         self.vectorize.error = None;
         self.vectorize.notice = None;
-        self.scripts.plan = None;
-        self.scripts.plan_pending = false;
-        self.scripts.plan_project_id.clear();
-        self.clear_pending_script_approval();
+        self.agent_scripts.clear_plan();
+        self.agent_scripts.run_pending = false;
         self.shell.error = None;
         self.shell.module_action_id = "vectorize.preflight".to_owned();
-        self.scripts.selected_id = "vectorize.preflight".to_owned();
-        self.scripts.search.clear();
-        self.scripts.family_filter = "Tout".to_owned();
-        self.scripts.run = None;
-        self.scripts.stage = 0;
+        self.agent_scripts.selected_script_id = "vectorize.preflight".to_owned();
+        self.agent_scripts.run = None;
+        self.agent_scripts.selected_run_id.clear();
+        self.agent_scripts.origin = super::agent_scripts::AgentScriptsOrigin::Vectorize;
         self.sync_vectorize_script_inputs();
-        if !self.scripts.catalog_requested {
-            self.scripts.catalog_requested = true;
-            self.send_script_request("scripts.catalog", "catalog", json!({}));
-        }
+        self.open_agent_scripts_for_vectorize();
         self.request_vectorize_sources();
         if !self.vectorize.loading {
             self.workspaces.editing_studio.notice = self.vectorize.error.clone();
@@ -914,7 +907,7 @@ impl TrackContentApp {
         }
         self.workspaces.editing_studio.notice =
             Some("Lecture des sources du brouillon CapCut avant le précontrôle Vectorize…".to_owned());
-        self.open_studio_script_output();
+        self.open_agent_scripts();
         true
     }
 
@@ -1512,7 +1505,7 @@ impl TrackContentApp {
         })
     }
     fn refresh_vectorize_progress(&mut self, ctx: &egui::Context) {
-        let Some(run) = self.scripts.run.as_ref() else {
+        let Some(run) = self.agent_scripts.run.as_ref() else {
             return;
         };
         let run_id = run.get("runId").and_then(Value::as_str).unwrap_or_default();
@@ -1630,7 +1623,7 @@ impl TrackContentApp {
             values.push(("jobId", self.vectorize.job_id.clone()));
         }
         let relevant_ids: BTreeSet<&str> = values.iter().map(|(id, _)| *id).collect();
-        let changed = self.scripts.inputs.iter().any(|(id, old)| {
+        let changed = self.agent_scripts.inputs.iter().any(|(id, old)| {
             !relevant_ids.contains(id.as_str())
                 || values
                     .iter()
@@ -1638,15 +1631,15 @@ impl TrackContentApp {
                     .is_some_and(|(_, value)| value != old)
         }) || values
             .iter()
-            .any(|(id, _)| !self.scripts.inputs.contains_key(*id));
-        self.scripts
+            .any(|(id, _)| !self.agent_scripts.inputs.contains_key(*id));
+        self.agent_scripts
             .inputs
             .retain(|id, _| relevant_ids.contains(id.as_str()));
         for (id, value) in values {
-            self.scripts.inputs.insert(id.to_owned(), value);
+            self.agent_scripts.inputs.insert(id.to_owned(), value);
         }
         if changed {
-            self.scripts.plan = None;
+            self.agent_scripts.clear_plan();
         }
     }
 
@@ -1705,7 +1698,7 @@ impl TrackContentApp {
             .as_ref()
             .filter(|(project_id, run_id, _)| {
                 project_id == &self.shell.project_id
-                    && self.scripts.run.as_ref().is_some_and(|run| {
+                    && self.agent_scripts.run.as_ref().is_some_and(|run| {
                         run.get("runId").and_then(Value::as_str) == Some(run_id.as_str())
                     })
             })

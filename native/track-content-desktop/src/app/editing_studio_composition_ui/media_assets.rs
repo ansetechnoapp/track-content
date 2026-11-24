@@ -79,16 +79,16 @@ pub(super) fn add_to_timeline_button(
         },
     );
     let fill = if response.hovered() && enabled {
-        ACCENT
+        ACCENT()
     } else {
-        egui::Color32::from_rgb(27, 59, 62)
+        STATUS_ACCENT_BG()
     };
     ui.painter()
         .rect_filled(rect, egui::CornerRadius::same(11), fill);
     ui.painter().rect_stroke(
         rect,
         egui::CornerRadius::same(11),
-        egui::Stroke::new(1.0, ACCENT),
+        egui::Stroke::new(1.0, ACCENT()),
         egui::StrokeKind::Inside,
     );
     ui.painter().text(
@@ -96,7 +96,7 @@ pub(super) fn add_to_timeline_button(
         egui::Align2::CENTER_CENTER,
         "+",
         bold_font(ui.ctx(), 16.0),
-        if enabled { TEXT } else { TEXT_DISABLED },
+        if enabled { TEXT() } else { TEXT_DISABLED() },
     );
     response
         .on_hover_cursor(if enabled {

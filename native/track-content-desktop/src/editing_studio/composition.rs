@@ -3,7 +3,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::animation::{CompositionKeyframe, validate_keyframes};
-use super::store::Version;
 
 pub const COMPOSITION_SCHEMA_VERSION: u32 = 13;
 pub const MAX_COMPOSITION_DURATION_US: i64 = 6 * 60 * 60 * 1_000_000;
@@ -944,25 +943,14 @@ impl Composition {
             .map(Vec::as_slice)
     }
 
-    pub fn link_clips(&mut self, first_id: &str, second_id: &str) -> Result<(), String> {
+    pub fn can_link_clips(&self, first_id: &str, second_id: &str) -> Result<(), String> {
         if first_id == second_id {
             return Err("Choisis deux clips différents pour les lier.".into());
         }
         if !self.clip_exists(first_id) || !self.clip_exists(second_id) {
             return Err("Un des clips à lier n’existe plus dans ce montage.".into());
         }
-        let mut combined = HashSet::from([first_id.to_owned(), second_id.to_owned()]);
-        loop {
-            let previous_len = combined.len();
-            for group in &self.linked_clip_groups {
-                if group.iter().any(|member| combined.contains(member)) {
-                    combined.extend(group.iter().cloned());
-                }
-            }
-            if combined.len() == previous_len {
-                break;
-            }
-        }
+        let combined = self.linked_clip_members_for_pair(first_id, second_id);
         let linked_sequence_count = self
             .sequences
             .iter()
@@ -986,9 +974,32 @@ impl Composition {
             })
         {
             return Err(
-                "Un audio ancré à un passage ne peut pas suivre automatiquement une séquence narrative.".into(),
+                "Un audio ancré à un passage ne peut pas suivre automatiquement une séquence narrative."
+                    .into(),
             );
         }
+        Ok(())
+    }
+
+    fn linked_clip_members_for_pair(&self, first_id: &str, second_id: &str) -> HashSet<String> {
+        let mut combined = HashSet::from([first_id.to_owned(), second_id.to_owned()]);
+        loop {
+            let previous_len = combined.len();
+            for group in &self.linked_clip_groups {
+                if group.iter().any(|member| combined.contains(member)) {
+                    combined.extend(group.iter().cloned());
+                }
+            }
+            if combined.len() == previous_len {
+                break;
+            }
+        }
+        combined
+    }
+
+    pub fn link_clips(&mut self, first_id: &str, second_id: &str) -> Result<(), String> {
+        self.can_link_clips(first_id, second_id)?;
+        let combined = self.linked_clip_members_for_pair(first_id, second_id);
         self.linked_clip_groups.retain(|group| {
             if group.iter().any(|member| combined.contains(member)) {
                 false
@@ -1194,39 +1205,6 @@ impl Composition {
         }
     }
 
-    pub fn from_version(project_id: &str, version: &Version) -> Self {
-        let mut composition = Self::blank(project_id, "Montage principal");
-        let (width, height) = composition_canvas_size(version.width, version.height);
-        let (fps_num, fps_den) = composition_frame_rate(version.fps_num, version.fps_den);
-        let asset_id = uuid::Uuid::new_v4().to_string();
-        composition.width = width;
-        composition.height = height;
-        composition.fps_num = fps_num;
-        composition.fps_den = fps_den;
-        composition.assets.push(CompositionAsset {
-            asset_id: asset_id.clone(),
-            kind: CompositionAssetKind::Video,
-            name: format!("Rendu source · v{}", version.version_number),
-            path: version.storage_path.clone(),
-            sha256: version.sha256.clone(),
-            duration_us: version.duration_us,
-            width: version.width,
-            height: version.height,
-            fps_num: version.fps_num,
-            fps_den: version.fps_den.max(1),
-            waveform_path: None,
-        });
-        composition.video_clips.push(VideoClip {
-            clip_id: uuid::Uuid::new_v4().to_string(),
-            asset_id,
-            track_id: DEFAULT_TRACK_ID.into(),
-            start_us: 0,
-            source_in_us: 0,
-            duration_us: version.duration_us.max(1),
-        });
-        composition
-    }
-
     pub fn blank_with_aspect_ratio(
         project_id: &str,
         name: &str,
@@ -1234,25 +1212,6 @@ impl Composition {
     ) -> Self {
         let mut composition = Self::blank(project_id, name);
         composition.set_aspect_ratio(aspect_ratio);
-        composition
-    }
-
-    pub fn from_version_with_aspect_ratio(
-        project_id: &str,
-        version: &Version,
-        aspect_ratio: CompositionAspectRatio,
-        fit_mode: MediaFitMode,
-    ) -> Self {
-        let mut composition = Self::from_version(project_id, version);
-        composition.set_aspect_ratio(aspect_ratio);
-        if fit_mode != MediaFitMode::Contain
-            && let Some(clip_id) = composition
-                .video_clips
-                .first()
-                .map(|clip| clip.clip_id.clone())
-        {
-            composition.video_fit_modes.insert(clip_id, fit_mode);
-        }
         composition
     }
 
@@ -1446,6 +1405,7 @@ impl Composition {
         if source_schema_version < COMPOSITION_SCHEMA_VERSION && self.aspect_ratio.is_none() {
             self.aspect_ratio = CompositionAspectRatio::from_dimensions(self.width, self.height);
         }
+        self.normalize_legacy_sequencer_styles();
         Ok(())
     }
 
@@ -1454,9 +1414,13 @@ impl Composition {
             return None;
         }
         let track_id = format!("track-{}", uuid::Uuid::new_v4());
+        let mut number = 1;
+        while self.tracks.iter().any(|t| t.name == format!("Piste {number}")) {
+            number += 1;
+        }
         self.tracks.push(CompositionTrack {
             track_id: track_id.clone(),
-            name: format!("Piste {}", self.tracks.len() + 1),
+            name: format!("Piste {number}"),
             locked: false,
             visible: true,
             muted: false,
@@ -3241,6 +3205,8 @@ mod tests {
             box_style: None,
         });
 
+        assert!(composition.can_link_clips("video", "title").is_ok());
+        assert!(composition.can_link_clips("video", "video").is_err());
         composition.link_clips("video", "title").unwrap();
         assert_eq!(composition.linked_clip_group("video").unwrap().len(), 2);
         assert!(composition.unlink_clip("video"));

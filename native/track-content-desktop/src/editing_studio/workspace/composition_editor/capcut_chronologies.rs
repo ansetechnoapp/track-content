@@ -37,6 +37,70 @@ fn test_text_clip(clip_id: &str) -> TextClip {
 }
 
 #[test]
+fn an_empty_successful_load_creates_a_clean_in_memory_montage() {
+    let mut editor = CompositionEditorState::default();
+    editor.project_id = "project".into();
+    editor.loading = true;
+    let (tx, rx) = mpsc::channel();
+    editor.load_rx = Some(rx);
+    tx.send(CompositionLoadMessage {
+        project_id: "project".into(),
+        result: Ok(Vec::new()),
+    })
+    .unwrap();
+
+    editor.poll_workers(&egui::Context::default());
+
+    let active = editor.active.as_ref().unwrap();
+    assert_eq!(active.name, "Montage 1");
+    assert_eq!(
+        active.aspect_ratio,
+        Some(CompositionAspectRatio::Landscape16x9)
+    );
+    assert_eq!(active.fps_num, 30);
+    assert_eq!(active.fps_den, 1);
+    assert!(!editor.dirty);
+    assert!(!editor.saving);
+    assert!(editor.auto_blank_ephemeral);
+}
+
+#[test]
+fn failed_initial_montage_save_keeps_it_active_before_creating_the_next_chronology() {
+    let mut editor = CompositionEditorState::default();
+    editor.project_id = "project".into();
+    let first = Composition::blank("project", "Montage 1");
+    let first_id = first.composition_id.clone();
+    editor.compositions = vec![first.clone()];
+    editor.active = Some(first);
+    editor.auto_blank_ephemeral = true;
+    editor.saving = true;
+    let (tx, rx) = mpsc::channel();
+    editor.save_rx = Some(rx);
+
+    assert_eq!(editor.create_new_chronology(), None);
+    assert_eq!(editor.compositions.len(), 1);
+    assert_eq!(editor.active.as_ref().unwrap().composition_id, first_id);
+    assert!(editor.pending_new_chronology_after_save);
+
+    tx.send(CompositionSaveMessage {
+        project_id: "project".into(),
+        composition_id: first_id.clone(),
+        edit_revision: editor.edit_revision,
+        result: Err("temporary database error".into()),
+    })
+    .unwrap();
+    editor.poll_workers(&egui::Context::default());
+
+    assert_eq!(editor.compositions.len(), 1);
+    assert_eq!(editor.active.as_ref().unwrap().composition_id, first_id);
+    assert_eq!(editor.active.as_ref().unwrap().name, "Chronologie 01");
+    assert!(editor.dirty);
+    assert!(editor.pending_new_chronology_after_save);
+    assert!(editor.auto_blank_ephemeral);
+    assert!(editor.error.as_deref().is_some_and(|error| error.contains("temporary database error")));
+}
+
+#[test]
 fn clicking_new_chronology_creates_chronologie_02_shares_project_assets_and_switches_tabs() {
     let mut editor = CompositionEditorState::default();
     editor.project_id = "project".into();

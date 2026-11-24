@@ -17,13 +17,13 @@ fn refresh_design_button(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
 fn design_error_controls(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
     if workspace.design.draft_save_error.is_none() {
         if let Some(error) = &workspace.design.error {
-            ui.colored_label(ERROR, error);
+            ui.colored_label(ERROR(), error);
         }
     }
     if let Some(error) = workspace.design.draft_save_error.clone() {
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(
-                ERROR,
+                ERROR(),
                 format!("Échec de sauvegarde du brouillon : {error}. Le texte est conservé."),
             );
             if ui.small_button("Réessayer l’enregistrement").clicked() {
@@ -80,6 +80,7 @@ pub(super) fn frame_panel_ui(
         );
     }
     workspace.refresh_design(false);
+    workspace.design.image_rect = None;
     let selected = preview_revision_id
         .filter(|revision_id| !revision_id.is_empty())
         .unwrap_or(&workspace.design.selected_revision_id)
@@ -110,19 +111,20 @@ pub(super) fn frame_panel_ui(
     let Some(revision) = revision else {
         let (text, detail) = empty_state(workspace.design.board.as_ref(), workspace.design.loading);
         egui::Frame::new()
-            .fill(APP_BG)
-            .stroke(egui::Stroke::new(1.0, SEPARATOR))
+            .fill(APP_BG())
+            .stroke(egui::Stroke::new(1.0, SEPARATOR()))
             .corner_radius(egui::CornerRadius::same(7))
             .inner_margin(egui::Margin::same(24))
             .show(ui, |ui| {
-                ui.set_min_height((height * 0.53).max(120.0));
+                let fill = if height > 250.0 { 0.68 } else { 0.53 };
+                ui.set_min_height((height * fill).max(80.0));
                 ui.vertical_centered(|ui| {
                     ui.add_space(20.0);
                     if workspace.design.loading {
                         ui.spinner();
                     }
-                    ui.heading(egui::RichText::new(text).color(TEXT));
-                    ui.label(egui::RichText::new(detail).color(TEXT_MUTED));
+                    ui.heading(egui::RichText::new(text).color(TEXT()));
+                    ui.label(egui::RichText::new(detail).color(TEXT_MUTED()));
                 });
             });
         return None;
@@ -130,14 +132,15 @@ pub(super) fn frame_panel_ui(
 
     if !revision.image_available {
         egui::Frame::new()
-            .fill(APP_BG)
+            .fill(APP_BG())
             .corner_radius(egui::CornerRadius::same(7))
             .inner_margin(egui::Margin::same(24))
             .show(ui, |ui| {
-                ui.set_min_height((height * 0.53).max(120.0));
+                let fill = if height > 250.0 { 0.68 } else { 0.53 };
+                ui.set_min_height((height * fill).max(80.0));
                 ui.vertical_centered(|ui| {
-                    ui.heading(egui::RichText::new("Image indisponible").color(TEXT));
-                    ui.label(egui::RichText::new("La source enregistrée ne correspond plus à son empreinte. Demande une nouvelle proposition à l’agent.").color(TEXT_MUTED));
+                    ui.heading(egui::RichText::new("Image indisponible").color(TEXT()));
+                    ui.label(egui::RichText::new("La source enregistrée ne correspond plus à son empreinte. Demande une nouvelle proposition à l’agent.").color(TEXT_MUTED()));
                 });
             });
         return None;
@@ -149,7 +152,7 @@ pub(super) fn frame_panel_ui(
             egui::RichText::new("APERÇU")
                 .small()
                 .strong()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
         ui.separator();
         ui.label(format!(
@@ -183,17 +186,17 @@ pub(super) fn frame_panel_ui(
     });
     ui.add_space(3.0);
 
-    let view_height = (ui.available_height() - 205.0).clamp(230.0, 680.0);
+    let view_height = (ui.available_height() - 90.0).clamp(120.0, 680.0);
     let (viewport, response) = ui.allocate_exact_size(
         egui::vec2(ui.available_width().max(1.0), view_height),
         egui::Sense::click_and_drag(),
     );
     ui.painter()
-        .rect_filled(viewport, egui::CornerRadius::same(6), APP_BG);
+        .rect_filled(viewport, egui::CornerRadius::same(6), APP_BG());
     ui.painter().rect_stroke(
         viewport,
         egui::CornerRadius::same(6),
-        egui::Stroke::new(1.0, SEPARATOR),
+        egui::Stroke::new(1.0, SEPARATOR()),
         egui::StrokeKind::Inside,
     );
     let mut image_rect = None;
@@ -224,34 +227,34 @@ pub(super) fn frame_panel_ui(
         paint_image(ui, &viewport, left_rect, previous_texture.as_ref());
         paint_image(ui, &viewport, right_rect, current_texture.as_ref());
         ui.painter()
-            .vline(split, viewport.y_range(), egui::Stroke::new(1.0, SEPARATOR));
+            .vline(split, viewport.y_range(), egui::Stroke::new(1.0, SEPARATOR()));
         ui.painter().text(
             egui::pos2(left_rect.left(), viewport.top() + 8.0),
             egui::Align2::LEFT_TOP,
             "AVANT",
             egui::FontId::proportional(10.0),
-            TEXT_MUTED,
+            TEXT_MUTED(),
         );
         ui.painter().text(
             egui::pos2(right_rect.left(), viewport.top() + 8.0),
             egui::Align2::LEFT_TOP,
             "APRÈS",
             egui::FontId::proportional(10.0),
-            ACCENT,
+            ACCENT(),
         );
         ui.painter().text(
             egui::pos2(left_rect.left(), viewport.bottom() - 17.0),
             egui::Align2::LEFT_CENTER,
             format!("v{}", revision.revision_number.saturating_sub(1)),
             egui::FontId::proportional(10.0),
-            TEXT_MUTED,
+            TEXT_MUTED(),
         );
         ui.painter().text(
             egui::pos2(right_rect.left(), viewport.bottom() - 17.0),
             egui::Align2::LEFT_CENTER,
             format!("v{}", revision.revision_number),
             egui::FontId::proportional(10.0),
-            ACCENT,
+            ACCENT(),
         );
         image_rect = Some(right_rect);
     } else {
@@ -271,7 +274,7 @@ pub(super) fn frame_panel_ui(
                 texture.id(),
                 rect,
                 egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                TEXTURE_TINT,
+                TEXTURE_TINT(),
             );
             image_rect = Some(rect);
             paint_anchors(ui, workspace, rect);
@@ -281,7 +284,7 @@ pub(super) fn frame_panel_ui(
                 egui::Align2::CENTER_CENTER,
                 "Chargement de la frame…",
                 egui::FontId::proportional(14.0),
-                TEXT_MUTED,
+                TEXT_MUTED(),
             );
         }
     }
@@ -348,9 +351,10 @@ pub(super) fn frame_panel_ui(
     }
 
     ui.add_space(5.0);
+    let rationale_max_height = ui.available_height().max(0.0);
     egui::ScrollArea::vertical()
         .id_salt("design-frame-rationale")
-        .max_height((height - view_height - 52.0).max(84.0))
+        .max_height(rationale_max_height)
         .show(ui, |ui| {
             rationale_block(
                 ui,
@@ -375,7 +379,7 @@ pub(super) fn frame_panel_ui(
                     egui::RichText::new("MODIFICATIONS DE CETTE VERSION")
                         .small()
                         .strong()
-                        .color(ACCENT),
+                        .color(ACCENT()),
                 );
                 ui.label(explanation);
             }
@@ -389,7 +393,7 @@ fn paint_anchors(ui: &egui::Ui, workspace: &StudioWorkspace, image_rect: egui::R
         .with_clip_rect(image_rect.intersect(ui.clip_rect()));
     for comment in &workspace.design.comments {
         let selected = workspace.design.selected_comment_id.as_deref() == Some(&comment.comment_id);
-        let color = if selected { COMMENT_OPEN } else { TEXTURE_TINT };
+        let color = if selected { COMMENT_OPEN() } else { TEXTURE_TINT() };
         match comment.anchor {
             DesignAnchor::General => {}
             DesignAnchor::Point { x, y } => {
@@ -397,7 +401,7 @@ fn paint_anchors(ui: &egui::Ui, workspace: &StudioWorkspace, image_rect: egui::R
                     image_rect.left() + image_rect.width() * x as f32,
                     image_rect.top() + image_rect.height() * y as f32,
                 );
-                painter.circle_filled(point, 8.0, alpha(INPUT_BG, 170));
+                painter.circle_filled(point, 8.0, alpha(INPUT_BG(), 170));
                 painter.circle_stroke(point, 8.0, egui::Stroke::new(2.0, color));
                 painter.text(
                     point,
@@ -437,7 +441,11 @@ fn paint_anchors(ui: &egui::Ui, workspace: &StudioWorkspace, image_rect: egui::R
     }
 }
 
-pub(super) fn comments_panel_ui(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
+pub(super) fn comments_panel_ui(
+    ui: &mut egui::Ui,
+    workspace: &mut StudioWorkspace,
+    compact_stack: bool,
+) {
     workspace.refresh_design(false);
     let selected = workspace.design.selected_revision_id.clone();
     let revision = find_revision(workspace.design.board.as_ref(), &selected).cloned();
@@ -446,22 +454,97 @@ pub(super) fn comments_panel_ui(ui: &mut egui::Ui, workspace: &mut StudioWorkspa
         .board
         .as_ref()
         .is_some_and(|board| board.approval_current);
+    let show_stack_hint = compact_stack && ui.available_width() >= 640.0;
     ui.horizontal_wrapped(|ui| {
         ui.heading("Commentaires");
+        ui.add_space(4.0);
         ui.label(
             egui::RichText::new("FACULTATIF")
                 .small()
                 .strong()
-                .color(ACCENT),
+                .color(ACCENT()),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(
-                egui::RichText::new(workspace.design.comments.len().to_string()).color(ACCENT),
+                egui::RichText::new(workspace.design.comments.len().to_string()).color(ACCENT()),
             );
+            if show_stack_hint {
+                ui.small(egui::RichText::new("↓ Planche en dessous").color(TEXT_MUTED()));
+            }
         });
     });
     ui.add_space(6.0);
     design_error_controls(ui, workspace);
+    let use_columns = ui.available_width() >= 540.0;
+    if use_columns {
+        let body_size = ui.available_size();
+        let left_width = (body_size.x * 0.42)
+            .clamp(230.0, 290.0)
+            .min((body_size.x - 280.0).max(180.0));
+        let right_width = (body_size.x - left_width - 20.0).max(180.0);
+        let editor_rows = if body_size.y < 155.0 { 2 } else { 3 };
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.allocate_ui_with_layout(
+                egui::vec2(left_width, body_size.y),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    comment_kind_controls(ui, workspace);
+                    ui.add_space(7.0);
+                    comments_list_and_status_ui(
+                        ui,
+                        workspace,
+                        revision.as_ref(),
+                        approval_current,
+                        true,
+                    );
+                },
+            );
+            ui.separator();
+            ui.allocate_ui_with_layout(
+                egui::vec2(right_width, body_size.y),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    if body_size.y < 155.0 {
+                        egui::ScrollArea::vertical()
+                            .id_salt("design-new-comment-compact-form")
+                            .auto_shrink([false, false])
+                            .max_height(body_size.y)
+                            .show(ui, |ui| {
+                                ui.set_width(right_width);
+                                new_comment_form_ui(ui, workspace, revision.as_ref(), editor_rows);
+                            });
+                    } else {
+                        new_comment_form_ui(ui, workspace, revision.as_ref(), editor_rows);
+                    }
+                },
+            );
+        });
+    } else {
+        let body_width = ui.available_width();
+        let body_height = ui.available_height();
+        egui::ScrollArea::vertical()
+            .id_salt("design-comments-compact-body")
+            .auto_shrink([false, false])
+            .max_height(body_height)
+            .show(ui, |ui| {
+                ui.set_width(body_width);
+                comment_kind_controls(ui, workspace);
+                ui.add_space(7.0);
+                comments_list_and_status_ui(
+                    ui,
+                    workspace,
+                    revision.as_ref(),
+                    approval_current,
+                    false,
+                );
+                ui.separator();
+                new_comment_form_ui(ui, workspace, revision.as_ref(), 4);
+            });
+    }
+}
+
+fn comment_kind_controls(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
     ui.horizontal_wrapped(|ui| {
         for (kind, label) in [
             (Some(DesignCommentKind::Correct), "Corriger"),
@@ -475,27 +558,28 @@ pub(super) fn comments_panel_ui(ui: &mut egui::Ui, workspace: &mut StudioWorkspa
             }
         }
     });
-    ui.add_space(7.0);
-    let list_height = (ui.available_height() - 320.0).max(100.0);
-    egui::ScrollArea::vertical()
-        .id_salt("design-comments")
-        .max_height(list_height)
-        .show(ui, |ui| {
-            if workspace.design.comments.is_empty() {
-                ui.label(if revision.is_some() {
-                    "Aucune remarque sur cette version."
-                } else {
-                    "Ouvre une frame pour voir ses remarques."
-                });
-            }
-            let comments = workspace.design.comments.clone();
-            for comment in comments {
-                comment_card(ui, workspace, &comment);
-            }
-        });
+}
+
+fn comments_list_and_status_ui(
+    ui: &mut egui::Ui,
+    workspace: &mut StudioWorkspace,
+    revision: Option<&DesignRevision>,
+    approval_current: bool,
+    scroll_list: bool,
+) {
+    if scroll_list {
+        let list_height = (ui.available_height() - 64.0).max(32.0);
+        egui::ScrollArea::vertical()
+            .id_salt("design-comments")
+            .max_height(list_height)
+            .show(ui, |ui| comments_list_ui(ui, workspace, revision));
+    } else {
+        comments_list_ui(ui, workspace, revision);
+    }
+
     egui::Frame::new()
-        .fill(alpha(ACCENT, 32))
-        .stroke(egui::Stroke::new(1.0, alpha(ACCENT, 96)))
+        .fill(alpha(ACCENT(), 32))
+        .stroke(egui::Stroke::new(1.0, alpha(ACCENT(), 96)))
         .corner_radius(egui::CornerRadius::same(6))
         .inner_margin(egui::Margin::symmetric(10, 7))
         .show(ui, |ui| {
@@ -510,14 +594,39 @@ pub(super) fn comments_panel_ui(ui: &mut egui::Ui, workspace: &mut StudioWorkspa
                 "Valide d’abord la planche; le retour reste facultatif."
             });
         });
-    ui.separator();
+}
+
+fn comments_list_ui(
+    ui: &mut egui::Ui,
+    workspace: &mut StudioWorkspace,
+    revision: Option<&DesignRevision>,
+) {
+    if workspace.design.comments.is_empty() {
+        ui.label(if revision.is_some() {
+            "Aucune remarque sur cette version."
+        } else {
+            "Ouvre une frame pour voir ses remarques."
+        });
+    }
+    let comments = workspace.design.comments.clone();
+    for comment in comments {
+        comment_card(ui, workspace, &comment);
+    }
+}
+
+fn new_comment_form_ui(
+    ui: &mut egui::Ui,
+    workspace: &mut StudioWorkspace,
+    revision: Option<&DesignRevision>,
+    editor_rows: usize,
+) {
     ui.label(
         egui::RichText::new("NOUVELLE REMARQUE · VERSION CIBLÉE")
             .small()
             .strong()
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
     );
-    if let Some(revision) = &revision {
+    if let Some(revision) = revision {
         ui.small(format!(
             "v{} · {}",
             revision.revision_number,
@@ -578,7 +687,7 @@ pub(super) fn comments_panel_ui(ui: &mut egui::Ui, workspace: &mut StudioWorkspa
         !workspace.design_mutation_locked(),
         egui::TextEdit::multiline(&mut workspace.design.draft_text)
             .desired_width(ui.available_width())
-            .desired_rows(4)
+            .desired_rows(editor_rows)
             .hint_text("Décris précisément ce qui fonctionne ou ce qui doit changer…"),
     );
     if edit.changed() {
@@ -628,10 +737,10 @@ pub(super) fn comments_panel_ui(ui: &mut egui::Ui, workspace: &mut StudioWorkspa
 fn comment_card(ui: &mut egui::Ui, workspace: &mut StudioWorkspace, comment: &DesignComment) {
     let selected = workspace.design.selected_comment_id.as_deref() == Some(&comment.comment_id);
     egui::Frame::new()
-        .fill(if selected { PANEL_RAISED } else { PANEL })
+        .fill(if selected { PANEL_RAISED() } else { PANEL() })
         .stroke(egui::Stroke::new(
             1.0,
-            if selected { ACCENT } else { SEPARATOR },
+            if selected { ACCENT() } else { SEPARATOR() },
         ))
         .corner_radius(egui::CornerRadius::same(5))
         .inner_margin(egui::Margin::same(8))
@@ -754,12 +863,12 @@ pub(super) fn board_strip_ui(
                 ui.label(
                     egui::RichText::new(&board.project_title)
                         .strong()
-                        .color(TEXT),
+                        .color(TEXT()),
                 );
                 ui.label(
                     egui::RichText::new(format!("PLANCHE · RÉVISION {}", board.revision))
                         .small()
-                        .color(TEXT_MUTED),
+                        .color(TEXT_MUTED()),
                 );
             });
         } else if workspace.design.loading {
@@ -775,7 +884,7 @@ pub(super) fn board_strip_ui(
                 ui.label(
                     egui::RichText::new(format!("Planche validée · révision {}", board.revision))
                         .strong()
-                        .color(ACCENT),
+                        .color(ACCENT()),
                 );
             } else {
                 let button = ui.add_enabled(
@@ -800,7 +909,7 @@ pub(super) fn board_strip_ui(
                     "{REQUIRED_DESIGN_FRAMES_PER_SCENE} frames distinctes par scène"
                 ))
                 .strong()
-                .color(ACCENT),
+                .color(ACCENT()),
             )
             .on_hover_text(
                 "Les versions d’une même frame ne comptent pas séparément. Chaque scène doit utiliser une fois les rangs 1 à 12.",
@@ -826,23 +935,23 @@ pub(super) fn board_strip_ui(
                     ui.selectable_value(columns, option, label)
                         .on_hover_text(tooltip);
                 }
-                ui.label(egui::RichText::new("Cartes par ligne").color(TEXT_MUTED));
+                ui.label(egui::RichText::new("Cartes par ligne").color(TEXT_MUTED()));
             });
         });
     }
     if let Some(board) = &board_snapshot {
         ui.horizontal(|ui| {
             if board.approval_current {
-                ui.colored_label(ACCENT, "✓ Validée pour cette révision");
+                ui.colored_label(ACCENT(), "✓ Validée pour cette révision");
             } else if let Some(reason) = &board.block_reason {
-                ui.colored_label(WARNING, reason);
+                ui.colored_label(WARNING(), reason);
             } else {
                 ui.label(
                     egui::RichText::new(format!(
                         "{} scènes · proposition à vérifier",
                         board.scenes.len()
                     ))
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
                 );
             }
             if workspace.design.loading {
@@ -858,7 +967,7 @@ pub(super) fn board_strip_ui(
             "Aucune frame de conception pour ce projet"
         };
         ui.add_space(8.0);
-        ui.vertical_centered(|ui| ui.label(egui::RichText::new(label).color(TEXT_MUTED)));
+        ui.vertical_centered(|ui| ui.label(egui::RichText::new(label).color(TEXT_MUTED())));
         return;
     };
     if board.scenes.is_empty() {
@@ -867,7 +976,7 @@ pub(super) fn board_strip_ui(
             egui::RichText::new(
                 "Préparation en cours · l’agent doit d’abord proposer les scènes de la planche.",
             )
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
         );
         return;
     }
@@ -935,7 +1044,7 @@ pub(super) fn board_inline_ui(
         } else {
             "Frames de conception"
         };
-        ui.label(egui::RichText::new(title).strong().size(15.0).color(TEXT));
+        ui.label(egui::RichText::new(title).strong().size(15.0).color(TEXT()));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let expand = ui.small_button("⛶ Agrandir");
             if expand.clicked() {
@@ -949,21 +1058,22 @@ pub(super) fn board_inline_ui(
             egui::RichText::new(&board.project_title)
                 .small()
                 .strong()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
         ui.horizontal_wrapped(|ui| {
             if board.approval_current {
-                ui.colored_label(ACCENT, format!("✓ Validée · r{}", board.revision));
+                ui.colored_label(ACCENT(), format!("✓ Validée · r{}", board.revision));
             } else if let Some(reason) = &board.block_reason {
-                ui.colored_label(WARNING, reason);
+                ui.colored_label(WARNING(), reason);
             } else {
-                ui.colored_label(WARNING, format!("À vérifier · r{}", board.revision));
+                ui.colored_label(WARNING(), format!("À vérifier · r{}", board.revision));
             }
+            ui.add_space(6.0);
             let frame_count: usize = board.scenes.iter().map(|scene| scene.frames.len()).sum();
             ui.label(
                 egui::RichText::new(format!("{frame_count} frames"))
                     .small()
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             );
             if workspace.design.loading {
                 ui.spinner();
@@ -972,7 +1082,7 @@ pub(super) fn board_inline_ui(
     } else if workspace.design.loading {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label(egui::RichText::new("Chargement de la planche…").color(TEXT_MUTED));
+            ui.label(egui::RichText::new("Chargement de la planche…").color(TEXT_MUTED()));
         });
     }
     ui.separator();
@@ -985,14 +1095,14 @@ pub(super) fn board_inline_ui(
         };
         ui.vertical_centered(|ui| {
             ui.add_space(12.0);
-            ui.label(egui::RichText::new(label).color(TEXT_MUTED));
+            ui.label(egui::RichText::new(label).color(TEXT_MUTED()));
         });
         return;
     };
     if board.scenes.is_empty() {
         ui.add_space(8.0);
         ui.label(
-            egui::RichText::new("Les scènes de la planche sont en préparation.").color(TEXT_MUTED),
+            egui::RichText::new("Les scènes de la planche sont en préparation.").color(TEXT_MUTED()),
         );
         return;
     }
@@ -1044,8 +1154,8 @@ fn scene_lane(
     reveal_revision_id: Option<&str>,
 ) {
     egui::Frame::new()
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .corner_radius(egui::CornerRadius::same(9))
         .inner_margin(egui::Margin::same(12))
         .show(ui, |ui| {
@@ -1054,10 +1164,10 @@ fn scene_lane(
                     egui::RichText::new(format!("SCÈNE {:02}", scene.sequence))
                         .small()
                         .strong()
-                        .color(ACCENT),
+                        .color(ACCENT()),
                 );
                 ui.separator();
-                ui.heading(egui::RichText::new(&scene.title).color(TEXT));
+                ui.heading(egui::RichText::new(&scene.title).color(TEXT()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let count_label = if scene.state == "preparing" && scene.frames.is_empty() {
                         format!(
@@ -1070,9 +1180,9 @@ fn scene_lane(
                         )
                     };
                     let count_color = if scene.has_required_frame_set() {
-                        ACCENT
+                        ACCENT()
                     } else {
-                        WARNING
+                        WARNING()
                     };
                     ui.colored_label(count_color, egui::RichText::new(count_label).small())
                         .on_hover_text(
@@ -1083,15 +1193,15 @@ fn scene_lane(
             ui.add_space(8.0);
             if scene.frames.is_empty() {
                 egui::Frame::new()
-                    .fill(PANEL)
-                    .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                    .fill(PANEL())
+                    .stroke(egui::Stroke::new(1.0, SEPARATOR()))
                     .corner_radius(egui::CornerRadius::same(7))
                     .inner_margin(egui::Margin::same(12))
                     .show(ui, |ui| {
                         ui.set_min_width((ui.available_width() - 24.0).max(260.0));
                         ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new("Image en préparation").strong().color(TEXT));
-                            ui.label(egui::RichText::new("L’animation reste bloquée tant que la planche n’est pas validée.").small().color(TEXT_MUTED));
+                            ui.label(egui::RichText::new("Image en préparation").strong().color(TEXT()));
+                            ui.label(egui::RichText::new("L’animation reste bloquée tant que la planche n’est pas validée.").small().color(TEXT_MUTED()));
                         });
                     });
             } else {
@@ -1185,10 +1295,10 @@ fn frame_card(
         egui::Layout::top_down(egui::Align::Min),
         |ui| {
             egui::Frame::new()
-                .fill(if selected { alpha(ACCENT, 41) } else { PANEL })
+                .fill(if selected { alpha(ACCENT(), 41) } else { PANEL() })
                 .stroke(egui::Stroke::new(
                     if selected { 2.0 } else { 1.0 },
-                    if selected { ACCENT } else { SEPARATOR },
+                    if selected { ACCENT() } else { SEPARATOR() },
                 ))
                 .corner_radius(egui::CornerRadius::same(8))
                 .inner_margin(egui::Margin::same(7))
@@ -1212,14 +1322,14 @@ fn frame_card(
                     let draw_thumbnail = |ui: &mut egui::Ui, size: egui::Vec2| {
                         let (thumb, response) = ui.allocate_exact_size(size, egui::Sense::click());
                         ui.painter()
-                            .rect_filled(thumb, egui::CornerRadius::same(4), APP_BG);
+                            .rect_filled(thumb, egui::CornerRadius::same(4), APP_BG());
                         if let Some(texture) = &texture {
                             let image = fit_rect(thumb.shrink(2.0), texture.size_vec2());
                             ui.painter().image(
                                 texture.id(),
                                 image,
                                 egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                                TEXTURE_TINT,
+                                TEXTURE_TINT(),
                             );
                         } else if !current.image_available {
                             ui.painter().text(
@@ -1227,7 +1337,7 @@ fn frame_card(
                                 egui::Align2::CENTER_CENTER,
                                 "Image indisponible",
                                 egui::FontId::proportional(10.0),
-                                TEXT_MUTED,
+                                TEXT_MUTED(),
                             );
                         } else {
                             ui.painter().text(
@@ -1235,7 +1345,7 @@ fn frame_card(
                                 egui::Align2::CENTER_CENTER,
                                 "Frame en chargement…",
                                 egui::FontId::proportional(10.0),
-                                TEXT_MUTED,
+                                TEXT_MUTED(),
                             );
                         }
                         response
@@ -1261,19 +1371,19 @@ fn frame_card(
                                             frame.sequence, current.revision_number
                                         ))
                                         .strong()
-                                        .color(TEXT),
+                                        .color(TEXT()),
                                     );
                                     ui.label(
                                         egui::RichText::new(status_label(&frame_status(frame)))
                                             .small()
-                                            .color(ACCENT),
+                                            .color(ACCENT()),
                                     );
                                 });
-                                ui.label(egui::RichText::new(scene_title).strong().color(TEXT));
+                                ui.label(egui::RichText::new(scene_title).strong().color(TEXT()));
                                 ui.label(
                                     egui::RichText::new(short_rationale(&current.visual_rationale))
                                         .small()
-                                        .color(TEXT_MUTED),
+                                        .color(TEXT_MUTED()),
                                 );
                                 draw_frame_versions(
                                     ui,
@@ -1304,7 +1414,7 @@ fn frame_card(
                                     frame.sequence, current.revision_number
                                 ))
                                 .strong()
-                                .color(TEXT),
+                                .color(TEXT()),
                             );
                             if card_width >= 190.0 {
                                 ui.with_layout(
@@ -1313,7 +1423,7 @@ fn frame_card(
                                         ui.label(
                                             egui::RichText::new(status_label(&frame_status(frame)))
                                                 .small()
-                                                .color(ACCENT),
+                                                .color(ACCENT()),
                                         );
                                     },
                                 );
@@ -1323,7 +1433,7 @@ fn frame_card(
                             ui.label(
                                 egui::RichText::new(status_label(&frame_status(frame)))
                                     .small()
-                                    .color(ACCENT),
+                                    .color(ACCENT()),
                             );
                         }
                         ui.label(
@@ -1333,7 +1443,7 @@ fn frame_card(
                                 short_rationale(&current.visual_rationale)
                             ))
                             .small()
-                            .color(TEXT_MUTED),
+                            .color(TEXT_MUTED()),
                         );
                         draw_frame_versions(
                             ui,
@@ -1452,7 +1562,7 @@ fn empty_state(board: Option<&DesignBoard>, loading: bool) -> (&'static str, &'s
 }
 
 fn rationale_block(ui: &mut egui::Ui, heading: &str, text: &str, fallback: &str) {
-    ui.label(egui::RichText::new(heading).small().strong().color(ACCENT));
+    ui.label(egui::RichText::new(heading).small().strong().color(ACCENT()));
     ui.label(if text.trim().is_empty() {
         fallback
     } else {
@@ -1503,7 +1613,7 @@ fn paint_image(
             texture.id(),
             image_rect,
             egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-            TEXTURE_TINT,
+            TEXTURE_TINT(),
         );
     } else {
         ui.painter().text(
@@ -1511,7 +1621,7 @@ fn paint_image(
             egui::Align2::CENTER_CENTER,
             "Chargement…",
             egui::FontId::proportional(12.0),
-            TEXT_MUTED,
+            TEXT_MUTED(),
         );
     }
 }

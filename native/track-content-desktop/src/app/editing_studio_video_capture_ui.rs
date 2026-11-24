@@ -94,7 +94,7 @@ pub(super) fn video_capture_board_ui(
             egui::RichText::new("VIDÉO :")
                 .small()
                 .strong()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
         let selected_name = workspace
             .video_capture
@@ -136,7 +136,7 @@ pub(super) fn video_capture_board_ui(
             egui::RichText::new("ALGO :")
                 .small()
                 .strong()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
         for (m, lbl) in [
             (VideoCaptureMode::Intelligent, "Intelligent (anti-flou)"),
@@ -203,7 +203,7 @@ pub(super) fn video_capture_board_ui(
                 mb
             ))
             .small()
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
         );
 
         let can_purge = workspace.video_capture.total_cache_bytes > 0
@@ -244,9 +244,9 @@ pub(super) fn video_capture_board_ui(
     });
 
     if let Some(err) = &workspace.video_capture.error {
-        ui.colored_label(ERROR, err);
+        ui.colored_label(ERROR(), err);
     } else if let Some(stat) = &workspace.video_capture.status {
-        ui.colored_label(ACCENT, stat);
+        ui.colored_label(ACCENT(), stat);
     }
 
     ui.separator();
@@ -258,7 +258,7 @@ pub(super) fn video_capture_board_ui(
             ui.label(
                 egui::RichText::new("Aucune capture pour cette vidéo.")
                     .strong()
-                    .color(TEXT),
+                    .color(TEXT()),
             );
             ui.add_space(6.0);
             ui.label(
@@ -266,7 +266,7 @@ pub(super) fn video_capture_board_ui(
                     "Cliquez sur 'Extraire les frames' pour analyser chaque seconde de la vidéo.",
                 )
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
         });
         return;
@@ -291,13 +291,13 @@ pub(super) fn video_capture_board_ui(
 
                     egui::Frame::new()
                         .fill(if is_selected {
-                            alpha(ACCENT, 45)
+                            alpha(ACCENT(), 45)
                         } else {
-                            PANEL
+                            PANEL()
                         })
                         .stroke(egui::Stroke::new(
                             if is_selected { 2.0 } else { 1.0 },
-                            if is_selected { ACCENT } else { SEPARATOR },
+                            if is_selected { ACCENT() } else { SEPARATOR() },
                         ))
                         .corner_radius(egui::CornerRadius::same(6))
                         .inner_margin(egui::Margin::same(6))
@@ -328,13 +328,13 @@ pub(super) fn video_capture_board_ui(
                                 );
                             } else {
                                 ui.painter()
-                                    .rect_filled(rect, egui::CornerRadius::same(3), APP_BG);
+                                    .rect_filled(rect, egui::CornerRadius::same(3), APP_BG());
                                 ui.painter().text(
                                     rect.center(),
                                     egui::Align2::CENTER_CENTER,
                                     "Chargement…",
                                     egui::FontId::proportional(10.0),
-                                    TEXT_MUTED,
+                                    TEXT_MUTED(),
                                 );
                             }
 
@@ -353,7 +353,7 @@ pub(super) fn video_capture_board_ui(
                                 }
                             });
                             if frame.has_comment {
-                                ui.colored_label(ACCENT, "● 1 remarque");
+                                ui.colored_label(ACCENT(), "● 1 remarque");
                             }
                         });
                 }
@@ -377,8 +377,8 @@ pub(super) fn video_capture_preview_ui(
 
     let Some(idx) = selected_idx.filter(|&i| i < frames_len) else {
         egui::Frame::new()
-            .fill(APP_BG)
-            .stroke(egui::Stroke::new(1.0, SEPARATOR))
+            .fill(APP_BG())
+            .stroke(egui::Stroke::new(1.0, SEPARATOR()))
             .corner_radius(egui::CornerRadius::same(7))
             .inner_margin(egui::Margin::same(24))
             .show(ui, |ui| {
@@ -386,13 +386,13 @@ pub(super) fn video_capture_preview_ui(
                 ui.vertical_centered(|ui| {
                     ui.add_space(20.0);
                     ui.heading(
-                        egui::RichText::new("Sélectionnez une frame de capture").color(TEXT),
+                        egui::RichText::new("Sélectionnez une frame de capture").color(TEXT()),
                     );
                     ui.label(
                         egui::RichText::new(
                             "Choisissez une capture vidéo dans la liste au centre.",
                         )
-                        .color(TEXT_MUTED),
+                        .color(TEXT_MUTED()),
                     );
                 });
             });
@@ -414,7 +414,7 @@ pub(super) fn video_capture_preview_ui(
                 frame.timecode_str, frame.frame_number
             ))
             .small()
-            .color(ACCENT),
+            .color(ACCENT()),
         );
     });
 
@@ -467,11 +467,11 @@ pub(super) fn video_capture_preview_ui(
     );
 
     ui.painter()
-        .rect_filled(viewport, egui::CornerRadius::same(6), APP_BG);
+        .rect_filled(viewport, egui::CornerRadius::same(6), APP_BG());
     ui.painter().rect_stroke(
         viewport,
         egui::CornerRadius::same(6),
-        egui::Stroke::new(1.0, SEPARATOR),
+        egui::Stroke::new(1.0, SEPARATOR()),
         egui::StrokeKind::Inside,
     );
 
@@ -489,7 +489,7 @@ pub(super) fn video_capture_preview_ui(
             texture.id(),
             rect,
             egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-            TEXTURE_TINT,
+            TEXTURE_TINT(),
         );
         image_rect = Some(rect);
 
@@ -501,14 +501,14 @@ pub(super) fn video_capture_preview_ui(
                     rect.left() + rect.width() * *x as f32,
                     rect.top() + rect.height() * *y as f32,
                 );
-                painter.circle_filled(point, 8.0, alpha(INPUT_BG, 170));
-                painter.circle_stroke(point, 8.0, egui::Stroke::new(2.0, ACCENT));
+                painter.circle_filled(point, 8.0, alpha(INPUT_BG(), 170));
+                painter.circle_stroke(point, 8.0, egui::Stroke::new(2.0, ACCENT()));
                 painter.text(
                     point,
                     egui::Align2::CENTER_CENTER,
                     "•",
                     egui::FontId::proportional(17.0),
-                    ACCENT,
+                    ACCENT(),
                 );
             }
             DesignAnchor::Region {
@@ -527,7 +527,7 @@ pub(super) fn video_capture_preview_ui(
                 painter.rect_stroke(
                     r,
                     egui::CornerRadius::same(2),
-                    egui::Stroke::new(2.0, ACCENT),
+                    egui::Stroke::new(2.0, ACCENT()),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -539,7 +539,7 @@ pub(super) fn video_capture_preview_ui(
             egui::Align2::CENTER_CENTER,
             "Chargement de la frame…",
             egui::FontId::proportional(14.0),
-            TEXT_MUTED,
+            TEXT_MUTED(),
         );
     }
 

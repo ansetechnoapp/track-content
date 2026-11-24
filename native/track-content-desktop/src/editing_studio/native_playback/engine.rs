@@ -19,7 +19,8 @@ use eframe::egui;
 use super::{
     AUDIO_SEGMENT_DURATION_US, AsyncClipDecoder, AudioClipMix, AudioDuckingMix, AudioMeterReadout,
     AudioMixPlan, AudioOutput, AudioPlanMemoryBudget, AudioSampleSegment, AudioSegmentCache,
-    AudioWindow, MotionCacheEntry, MotionCacheEvent, VideoDecodeRequest, preview_dimensions,
+    AudioWindow, MotionCacheEntry, MotionCacheEvent, VideoDecodeRequest, MAX_PREVIEW_LONG_EDGE,
+    preview_dimensions, preview_dimensions_capped,
 };
 use crate::editing_studio::{
     AnimationProperty, AudioClipKind, CanvasBackgroundMode, Composition, CompositionAsset,
@@ -232,6 +233,9 @@ impl NativePlaybackEngine {
     }
 
     pub(crate) fn is_loading(&self) -> bool {
+        if self.audio_error.is_some() || self.error.is_some() {
+            return false;
+        }
         (self.audio_plan_loading
             && !self
                 .audio_plan_window
@@ -376,12 +380,6 @@ impl NativePlaybackEngine {
         solo_track_id: Option<&str>,
         seek_generation: u64,
     ) -> (i64, bool) {
-        if let Err(error) = composition.validate_render_support() {
-            self.clear_active_media();
-            self.set_position(playhead_us, false);
-            self.error = Some(error);
-            return (playhead_us.max(0), false);
-        }
         self.update_ffmpeg(ffmpeg);
         if self
             .asset_signature_checked_at
@@ -626,6 +624,10 @@ impl NativePlaybackEngine {
             self.last_frame_ready = true;
         } else if self.preview_layers.iter().any(|layer| !layer.ready) {
             self.last_frame_ready = false;
+        } else if self.image_loads.is_empty() && self.video_decoders.is_empty() {
+            // Nothing is pending or loading, mark frame as ready (or show error if one was set)
+            // so we don't stay stuck on "Préparation…" forever
+            self.last_frame_ready = true;
         }
         (self.current_time_us(), self.is_loading())
     }
@@ -673,8 +675,82 @@ impl NativePlaybackEngine {
         playing: bool,
         seek_generation: u64,
     ) -> (i64, bool) {
-        self.update_ffmpeg(ffmpeg);
         let signature = format!("review:{}:{}", version.version_id, version.sha256);
+        let audio_signature = review_audio_plan_signature(&version.version_id, &version.sha256);
+        self.sync_single_video_file(
+            ctx,
+            ffmpeg,
+            signature,
+            audio_signature,
+            "review",
+            Path::new(&version.storage_path),
+            version.duration_us,
+            version.width,
+            version.height,
+            version.fps_num,
+            version.fps_den,
+            playhead_us,
+            playing,
+            seek_generation,
+            MAX_PREVIEW_LONG_EDGE,
+        )
+    }
+
+    pub(crate) fn sync_reference_file(
+        &mut self,
+        ctx: &egui::Context,
+        ffmpeg: Option<&Path>,
+        slot_id: &str,
+        storage_path: &Path,
+        sha256: &str,
+        duration_us: i64,
+        width: u32,
+        height: u32,
+        fps_num: u32,
+        fps_den: u32,
+        playhead_us: i64,
+        playing: bool,
+        seek_generation: u64,
+        max_preview_long_edge: u32,
+    ) -> (i64, bool) {
+        self.sync_single_video_file(
+            ctx,
+            ffmpeg,
+            format!("ref:{slot_id}:{sha256}"),
+            review_audio_plan_signature(slot_id, sha256),
+            "reference",
+            storage_path,
+            duration_us,
+            width,
+            height,
+            fps_num,
+            fps_den,
+            playhead_us,
+            playing,
+            seek_generation,
+            max_preview_long_edge,
+        )
+    }
+
+    fn sync_single_video_file(
+        &mut self,
+        ctx: &egui::Context,
+        ffmpeg: Option<&Path>,
+        signature: String,
+        audio_signature: (String, u64, u64, Option<String>),
+        decoder_id: &str,
+        storage_path: &Path,
+        duration_us: i64,
+        width: u32,
+        height: u32,
+        fps_num: u32,
+        fps_den: u32,
+        playhead_us: i64,
+        playing: bool,
+        seek_generation: u64,
+        max_preview_long_edge: u32,
+    ) -> (i64, bool) {
+        self.update_ffmpeg(ffmpeg);
         let changed = self.current_media_signature.as_deref() != Some(signature.as_str());
         if changed {
             self.video_decoders.clear();
@@ -688,51 +764,56 @@ impl NativePlaybackEngine {
             self.cancel_motion_cache();
             self.active_cached_composition = false;
         }
-        if self.audio_output.is_none() && !self.audio_init_attempted {
-            self.audio_init_attempted = true;
-            match AudioOutput::new() {
-                Ok(output) => {
-                    output.set_master_gain(if self.master_muted {
-                        0.0
-                    } else {
-                        self.master_volume.unwrap_or(1.0)
-                    });
-                    self.audio_output = Some(output);
-                    self.apply_monitor_settings();
-                    self.audio_error = None;
+        let audio_enabled = !self.master_muted || self.audio_output.is_some();
+        if audio_enabled {
+            if self.audio_output.is_none() && !self.audio_init_attempted {
+                self.audio_init_attempted = true;
+                match AudioOutput::new() {
+                    Ok(output) => {
+                        output.set_master_gain(if self.master_muted {
+                            0.0
+                        } else {
+                            self.master_volume.unwrap_or(1.0)
+                        });
+                        self.audio_output = Some(output);
+                        self.apply_monitor_settings();
+                        self.audio_error = None;
+                    }
+                    Err(error) => self.audio_error = Some(error),
                 }
-                Err(error) => self.audio_error = Some(error),
             }
-        }
-        let audio_signature = review_audio_plan_signature(&version.version_id, &version.sha256);
-        self.set_audio_plan_target(Some(audio_signature.clone()));
-        self.cancel_audio_plan_if_window_missed(playhead_us);
-        let current_window_needs_prefetch = self
-            .audio_plan_window
-            .is_none_or(|window| window.needs_prefetch(playhead_us));
-        let attempted_window_allows_retry = self.audio_plan_attempted_window.is_none_or(|window| {
-            !window.contains(playhead_us) || window.needs_prefetch(playhead_us)
-        });
-        if (self.audio_plan_signature.as_ref() != Some(&audio_signature)
-            || (current_window_needs_prefetch && attempted_window_allows_retry))
-            && !self.audio_plan_loading
-            && let Some(ffmpeg) = self.ffmpeg.clone()
-        {
-            self.start_review_audio_plan(
-                ffmpeg,
-                PathBuf::from(&version.storage_path),
-                version.duration_us,
-                playhead_us,
-                audio_signature,
-                self.audio_segment_cache.clone(),
-            );
+            self.set_audio_plan_target(Some(audio_signature.clone()));
+            self.cancel_audio_plan_if_window_missed(playhead_us);
+            let current_window_needs_prefetch = self
+                .audio_plan_window
+                .is_none_or(|window| window.needs_prefetch(playhead_us));
+            let attempted_window_allows_retry = self.audio_plan_attempted_window.is_none_or(|window| {
+                !window.contains(playhead_us) || window.needs_prefetch(playhead_us)
+            });
+            if (self.audio_plan_signature.as_ref() != Some(&audio_signature)
+                || (current_window_needs_prefetch && attempted_window_allows_retry))
+                && !self.audio_plan_loading
+                && let Some(ffmpeg) = self.ffmpeg.clone()
+            {
+                self.start_review_audio_plan(
+                    ffmpeg,
+                    storage_path.to_path_buf(),
+                    duration_us,
+                    playhead_us,
+                    audio_signature,
+                    self.audio_segment_cache.clone(),
+                );
+            }
+        } else {
+            self.set_audio_plan_target(None);
         }
         self.poll_audio_plan();
         self.poll_audio_output_error();
         let audio_window_covers_target = self
             .audio_plan_window
             .is_some_and(|window| window.contains(playhead_us));
-        let clock_playing = playing && (!self.audio_plan_loading || audio_window_covers_target);
+        let clock_playing = playing
+            && (!audio_enabled || !self.audio_plan_loading || audio_window_covers_target);
         if changed
             || self.current_playing != clock_playing
             || seek_generation != self.seek_generation
@@ -758,32 +839,33 @@ impl NativePlaybackEngine {
         let render_time_us = self.current_time_us();
 
         if let Some(ffmpeg_path) = self.ffmpeg.clone() {
-            let (width, height) = preview_dimensions(version.width, version.height);
+            let (preview_width, preview_height) =
+                preview_dimensions_capped(width, height, max_preview_long_edge);
             let request = VideoDecodeRequest {
                 ffmpeg: ffmpeg_path,
-                asset_path: PathBuf::from(&version.storage_path),
+                asset_path: storage_path.to_path_buf(),
                 source_in_us: render_time_us,
                 start_timeline_us: render_time_us,
-                duration_us: version.duration_us.saturating_sub(render_time_us).max(1),
+                duration_us: duration_us.saturating_sub(render_time_us).max(1),
                 playback_rate: 1.0,
-                fps_num: version.fps_num.max(1),
-                fps_den: version.fps_den.max(1),
-                width,
-                height,
+                fps_num: fps_num.max(1),
+                fps_den: fps_den.max(1),
+                width: preview_width,
+                height: preview_height,
                 realtime: playing,
                 single_frame: !playing,
                 subtle_look: false,
             };
             self.ensure_decoder(
-                "review".to_owned(),
-                version.sha256.clone(),
+                decoder_id.to_owned(),
+                signature.clone(),
                 request,
                 !playing,
                 seek_generation,
                 changed,
             );
             self.poll_video_frames(ctx, render_time_us);
-            if let Some(texture) = self.video_textures.get("review") {
+            if let Some(texture) = self.video_textures.get(decoder_id) {
                 self.preview_layers = vec![PreviewLayer {
                     texture: Some(texture.clone()),
                     fit_mode: MediaFitMode::Contain,
@@ -995,6 +1077,15 @@ impl NativePlaybackEngine {
                             "Aucune image vidéo ou fixe n’est présente à cet instant.".to_owned()
                         );
                     };
+                    let resolved_path = crate::project_media_paths::resolve_existing_media_path(
+                        &path.to_string_lossy(),
+                    );
+                    if !resolved_path.is_file() {
+                        return Err(format!(
+                            "Le média du montage est introuvable : {}",
+                            path.display()
+                        ));
+                    }
                     if let Some(source_time_us) = source_time_us {
                         let output = crate::system_command::background_command(&ffmpeg)
                             .arg("-hide_banner")
@@ -1003,7 +1094,7 @@ impl NativePlaybackEngine {
                             .arg("-ss")
                             .arg(seconds_arg(source_time_us))
                             .arg("-i")
-                            .arg(path)
+                            .arg(&resolved_path)
                             .arg("-frames:v")
                             .arg("1")
                             .arg("-f")
@@ -1019,9 +1110,15 @@ impl NativePlaybackEngine {
                             let stderr = String::from_utf8_lossy(&output.stderr);
                             return Err(format!("Échec de capture FFmpeg : {}", stderr.trim()));
                         }
+                        if output.stdout.is_empty() {
+                            return Err(format!(
+                                "Aucune image décodable à cet instant dans {}.",
+                                resolved_path.display()
+                            ));
+                        }
                         return Ok(output.stdout);
                     }
-                    image::open(path)
+                    image::open(&resolved_path)
                         .map_err(|error| format!("Impossible d’ouvrir l’image : {error}"))
                         .and_then(|image| {
                             let mut output = Cursor::new(Vec::new());
@@ -1418,11 +1515,12 @@ impl NativePlaybackEngine {
                 let Some(asset) = composition.asset(&clip.asset_id) else {
                     continue;
                 };
+                let resolved_path = crate::project_media_paths::resolve_existing_media_path(&asset.path);
                 self.request_image_load(
                     ctx,
                     &asset.asset_id,
                     &asset.sha256,
-                    Path::new(&asset.path),
+                    &resolved_path,
                 );
             }
         }
@@ -1465,7 +1563,9 @@ impl NativePlaybackEngine {
                 let Some(asset) = composition.asset(asset_id) else {
                     continue;
                 };
-                self.request_image_load(ctx, &asset.asset_id, &asset.sha256, Path::new(&asset.path));
+                let resolved_path =
+                    crate::project_media_paths::resolve_existing_media_path(&asset.path);
+                self.request_image_load(ctx, &asset.asset_id, &asset.sha256, &resolved_path);
             }
         }
         for clip in &composition.quiz_clips {
@@ -1484,11 +1584,13 @@ impl NativePlaybackEngine {
                 let Some(asset) = composition.asset(asset_id) else {
                     continue;
                 };
+                let resolved_path =
+                    crate::project_media_paths::resolve_existing_media_path(&asset.path);
                 self.request_image_load(
                     ctx,
                     &asset.asset_id,
                     &asset.sha256,
-                    Path::new(&asset.path),
+                    &resolved_path,
                 );
             }
         }
@@ -1703,9 +1805,10 @@ impl NativePlaybackEngine {
                 clip.duration_us
             };
             let (width, height) = preview_dimensions(asset.width, asset.height);
+            let resolved_path = crate::project_media_paths::resolve_existing_media_path(&asset.path);
             let request = VideoDecodeRequest {
                 ffmpeg: ffmpeg.clone(),
-                asset_path: PathBuf::from(&asset.path),
+                asset_path: resolved_path,
                 source_in_us: source_at_us,
                 start_timeline_us,
                 duration_us: remaining_us,
@@ -3051,6 +3154,47 @@ mod image_preview_tests {
 
         assert_eq!(engine.preview_layers.len(), 1);
         assert_eq!(engine.preview_layers[0].fit_mode, MediaFitMode::Cover);
+    }
+
+    #[test]
+    fn native_playback_does_not_abort_when_sequencer_has_unrendered_styles() {
+        use crate::editing_studio::image_sequencer::{ImageSequencerInstance, SequencerSlot};
+
+        let mut composition = Composition::blank("project", "Legacy sequencer playback");
+        let mut instance = ImageSequencerInstance::new(
+            "sequencer-legacy",
+            composition.tracks[0].track_id.clone(),
+            0,
+            1_000_000,
+            vec![SequencerSlot::new("slot-1", 0, None, 1_000_000)],
+        );
+        instance.motion_style = "cinematic_push".into();
+        instance.transition_style = "soft_dissolve".into();
+        instance.effect_style = "story_contrast".into();
+        composition.add_image_sequencer(instance).unwrap();
+
+        let mut engine = NativePlaybackEngine::default();
+        let context = egui::Context::default();
+        let (time_us, _) = engine.sync_composition(
+            &context,
+            None,
+            &composition,
+            0,
+            250_000,
+            true,
+            None,
+            0,
+        );
+
+        assert_eq!(time_us, 250_000);
+        assert!(
+            engine
+                .error
+                .as_deref()
+                .is_none_or(|error| !error.contains("séquenceur"))
+        );
+        assert_eq!(engine.preview_layers.len(), 1);
+        assert!(engine.preview_layers[0].sequencer.is_some());
     }
 }
 

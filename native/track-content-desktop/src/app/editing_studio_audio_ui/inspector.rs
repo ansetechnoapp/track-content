@@ -158,9 +158,9 @@ where
 
 fn kind_badge_color(kind: AudioClipKind) -> egui::Color32 {
     match kind {
-        AudioClipKind::Voiceover => egui::Color32::from_rgb(80, 200, 180),
-        AudioClipKind::Music => egui::Color32::from_rgb(140, 120, 220),
-        AudioClipKind::Effect => egui::Color32::from_rgb(220, 160, 60),
+        AudioClipKind::Voiceover => AUDIO_TRACK_VOICE_ACCENT(),
+        AudioClipKind::Music => AUDIO_TRACK_MUSIC_ACCENT(),
+        AudioClipKind::Effect => AUDIO_TRACK_EFFECT_ACCENT(),
     }
 }
 
@@ -193,9 +193,9 @@ pub(in crate::app) fn voiceover_candidate_actions(
             draft.edge_rate = original_edge_rate;
         }
     }
-    let amber = egui::Color32::from_rgb(236, 181, 91);
+    let amber = WARNING();
     egui::Frame::new()
-        .fill(egui::Color32::from_rgb(49, 39, 25))
+        .fill(STATUS_WARNING_BG())
         .stroke(egui::Stroke::new(1.0, amber))
         .corner_radius(egui::CornerRadius::same(6))
         .inner_margin(egui::Margin::symmetric(7, 6))
@@ -206,7 +206,7 @@ pub(in crate::app) fn voiceover_candidate_actions(
                 ui.label(
                     egui::RichText::new(format!("Prise {}", metadata.take))
                         .small()
-                        .color(TEXT_MUTED),
+                        .color(TEXT_MUTED()),
                 );
             });
             let mut validate = false;
@@ -219,7 +219,7 @@ pub(in crate::app) fn voiceover_candidate_actions(
                     .clicked();
                 regenerate = ui.button("Régénérer…").clicked();
                 reject = ui
-                    .button(egui::RichText::new("Rejeter").color(ERROR))
+                    .button(egui::RichText::new("Rejeter").color(ERROR()))
                     .clicked();
                 solo = ui
                     .button(
@@ -244,7 +244,7 @@ pub(in crate::app) fn voiceover_candidate_actions(
                     metadata.voice
                 ))
                 .small()
-                .color(TEXT),
+                .color(TEXT()),
             );
 
             ui.small("La prise actuelle garde ses réglages d’origine. Ces retouches s’appliqueront à la prochaine génération.");
@@ -319,7 +319,7 @@ pub(in crate::app) fn voiceover_candidate_actions(
 
 fn reset_button(ui: &mut egui::Ui) -> bool {
     ui.add(
-        egui::Button::new(egui::RichText::new("\u{21ba}").small().color(TEXT_MUTED))
+        egui::Button::new(egui::RichText::new("\u{21ba}").small().color(TEXT_MUTED()))
             .frame(false)
             .min_size(egui::vec2(24.0, 18.0)),
     )
@@ -348,7 +348,7 @@ fn collapsible_section_header(ui: &mut egui::Ui, id: &str, title: &str, default:
         painter.rect_filled(
             rect,
             egui::CornerRadius::same(3),
-            egui::Color32::from_rgba_unmultiplied(HOVER.r(), HOVER.g(), HOVER.b(), 120),
+            egui::Color32::from_rgba_unmultiplied(HOVER().r(), HOVER().g(), HOVER().b(), 120),
         );
     }
     let tip = egui::pos2(rect.left() + 6.0, rect.center().y);
@@ -367,7 +367,7 @@ fn collapsible_section_header(ui: &mut egui::Ui, id: &str, title: &str, default:
     };
     painter.add(egui::Shape::convex_polygon(
         points,
-        TEXT,
+        TEXT(),
         egui::Stroke::NONE,
     ));
     painter.text(
@@ -375,7 +375,7 @@ fn collapsible_section_header(ui: &mut egui::Ui, id: &str, title: &str, default:
         egui::Align2::LEFT_CENTER,
         title,
         bold_font(ui.ctx(), TEXT_SMALL),
-        TEXT,
+        TEXT(),
     );
     if response.clicked() {
         set_section_open(ui, id, !is_open);
@@ -410,8 +410,8 @@ fn clip_summary_card(
         .unwrap_or_else(|| "?".to_owned());
 
     egui::Frame::new()
-        .fill(PANEL_HEADER)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL_HEADER())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
         .inner_margin(egui::Margin::symmetric(8, 6))
         .show(ui, |ui| {
@@ -421,7 +421,7 @@ fn clip_summary_card(
                     // Clickable start time → jump playhead
                     let start_label = egui::RichText::new(format!("{start_s:.2} s"))
                         .small()
-                        .color(TEXT_MUTED);
+                        .color(TEXT_MUTED());
                     let start_resp = ui
                         .add(egui::Label::new(start_label).sense(egui::Sense::click()))
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -429,12 +429,12 @@ fn clip_summary_card(
                         set_playhead(workspace, effective_start);
                     }
 
-                    ui.label(egui::RichText::new(" \u{00b7} ").small().color(TEXT_MUTED));
+                    ui.label(egui::RichText::new(" \u{00b7} ").small().color(TEXT_MUTED()));
 
                     ui.label(
                         egui::RichText::new(format!("{duration_s:.1} s"))
                             .small()
-                            .color(TEXT_MUTED),
+                            .color(TEXT_MUTED()),
                     );
 
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -459,7 +459,7 @@ fn clip_summary_card(
 
                         ui.add_space(6.0);
                         ui.add(
-                            egui::Label::new(egui::RichText::new(asset_name).small().color(TEXT))
+                            egui::Label::new(egui::RichText::new(asset_name).small().color(TEXT()))
                                 .truncate(),
                         );
                     });
@@ -478,8 +478,8 @@ pub(super) fn audio_inspector_panel(
 ) {
     ui.allocate_ui(egui::vec2(width, ui.available_height()), |ui| {
         egui::Frame::group(ui.style())
-            .fill(PANEL)
-            .stroke(egui::Stroke::new(1.0, SEPARATOR))
+            .fill(PANEL())
+            .stroke(egui::Stroke::new(1.0, SEPARATOR()))
             .inner_margin(egui::Margin::same(8))
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
@@ -536,7 +536,7 @@ fn audio_mixing_section(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
                     "S\u{00e9}lectionne un clip audio pour r\u{00e9}gler le mixage.",
                 )
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
             return;
         }
@@ -675,7 +675,7 @@ fn audio_mixing_section(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
     ui.label(
         egui::RichText::new(format!("Enveloppe : {} point(s)", treatment.envelope.len()))
             .small()
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
     );
     if ui.button("+ Point au curseur").clicked() {
         let mut updated = treatment.clone();
@@ -726,7 +726,7 @@ fn audio_anchor_section(
                     "S\u{00e9}lectionne un clip audio pour configurer l\u{2019}ancrage.",
                 )
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
             return;
         }
@@ -829,12 +829,12 @@ fn audio_anchor_section(
                 anchor.time_us.unwrap_or(0) as f64 / 1_000_000.0
             ),
         };
-        ui.label(egui::RichText::new(anchor_label).small().color(TEXT_MUTED));
+        ui.label(egui::RichText::new(anchor_label).small().color(TEXT_MUTED()));
     } else {
         ui.label(
             egui::RichText::new("Aucun ancrage configur\u{00e9}.")
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
     }
 }

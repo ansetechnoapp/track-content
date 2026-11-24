@@ -175,6 +175,13 @@ fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(windows)]
     attach_console_for_interactive_cli(&args);
+    if args.first().is_some_and(|argument| argument == "--project-artifacts-cli") {
+        if let Err(error) = editing_studio::run_code_artifacts_cli(&args[1..]) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        std::process::exit(0);
+    }
     #[cfg(all(windows, feature = "gui-diagnostics"))]
     if args
         .first()
@@ -191,7 +198,6 @@ fn main() -> eframe::Result {
                         | "terminal"
                         | "journal"
                         | "ports"
-                        | "output"
                         | "browser"
                         | "browser-geometry"
                         | "artifact-preview"
@@ -199,7 +205,7 @@ fn main() -> eframe::Result {
                 ))
         {
             eprintln!(
-                "Usage : --gui-dock-resize-check <rapport.json absolu sous work/> [bottom|right] [home|terminal|journal|ports|output|browser|browser-geometry|artifact-preview|media-viewer]."
+                "Usage : --gui-dock-resize-check <rapport.json absolu sous work/> [bottom|right] [home|terminal|journal|ports|browser|browser-geometry|artifact-preview|media-viewer]."
             );
             std::process::exit(2);
         }
@@ -213,7 +219,6 @@ fn main() -> eframe::Result {
             "terminal" => crate::work_panel::Tab::Terminal,
             "journal" => crate::work_panel::Tab::Journal,
             "ports" => crate::work_panel::Tab::Ports,
-            "output" => crate::work_panel::Tab::Output,
             "browser" | "browser-geometry" => crate::work_panel::Tab::Browser,
             "artifact-preview" => crate::work_panel::Tab::ArtifactPreview,
             "media-viewer" => crate::work_panel::Tab::MediaViewer,

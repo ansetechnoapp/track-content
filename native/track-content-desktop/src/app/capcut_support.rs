@@ -41,6 +41,13 @@ pub(super) enum CapCutDialogIntent {
     ExportAuditReport {
         raw: String,
     },
+    MotionImportMedia {
+        kind: &'static str,
+        slot_index: Option<usize>,
+    },
+    MotionExportMedia {
+        media_id: String,
+    },
 }
 
 impl CapCutDialogIntent {
@@ -49,6 +56,8 @@ impl CapCutDialogIntent {
             Self::ImportTemplates => "import de templates",
             Self::ExportTemplates { .. } => "export de templates",
             Self::ExportAuditReport { .. } => "export du rapport",
+            Self::MotionImportMedia { .. } => "import de médias Motion",
+            Self::MotionExportMedia { .. } => "export de média Motion",
         }
     }
 }
@@ -441,6 +450,10 @@ impl TrackContentApp {
                     self.export_capcut_report_copy(path, raw);
                 }
             }
+            intent @ (CapCutDialogIntent::MotionImportMedia { .. }
+            | CapCutDialogIntent::MotionExportMedia { .. }) => {
+                self.complete_motion_template_dialog(intent, paths);
+            }
         }
     }
 
@@ -509,7 +522,11 @@ impl TrackContentApp {
                         self.capcut.io.pending.take().expect("pending vérifié");
                         self.start_next_capcut_io_attempt();
                         if current {
-                            self.complete_capcut_ui_io(&reply.operation, payload, ctx);
+                            if reply.operation.starts_with("motion.") {
+                                self.complete_motion_template_io(&reply.operation, payload, ctx);
+                            } else {
+                                self.complete_capcut_ui_io(&reply.operation, payload, ctx);
+                            }
                         }
                     }
                 }
@@ -1675,6 +1692,104 @@ impl TrackContentApp {
                 }
             });
         });
+    }
+
+    pub(super) fn capcut_transition_workspace_window(&mut self, ctx: &egui::Context) {
+        let mut open = self
+            .workspaces
+            .editing_studio_ui
+            .capcut_caption
+            .transition_workspace_open;
+        egui::Window::new("CapCut · transitions et raccords")
+            .open(&mut open)
+            .default_width(760.0)
+            .resizable(true)
+            .show(ctx, |ui| {
+                self.ensure_capcut_workspace_loaded();
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(
+                            !self.capcut.audit_loading,
+                            egui::Button::new("Auditer le brouillon lié"),
+                        )
+                        .clicked()
+                    {
+                        self.request_capcut_audit();
+                    }
+                    let cut_count = self
+                        .capcut
+                        .audit_report
+                        .as_ref()
+                        .and_then(|report| report.pointer("/audit/cuts"))
+                        .and_then(Value::as_array)
+                        .map_or(0, Vec::len) as u64;
+                    if cut_count > 0 {
+                        self.capcut.cut_selected = self.capcut.cut_selected.clamp(1, cut_count);
+                        ui.add(
+                            egui::DragValue::new(&mut self.capcut.cut_selected)
+                                .range(1..=cut_count),
+                        );
+                    }
+                    if ui
+                        .add_enabled(
+                            cut_count > 0 && !self.capcut.preview_loading,
+                            egui::Button::new("Créer les aperçus avant/après"),
+                        )
+                        .clicked()
+                    {
+                        self.request_capcut_cut_previews(self.capcut.cut_selected);
+                    }
+                    if let Some(report) = self.capcut.audit_report.as_ref()
+                        && ui.button("Exporter le rapport JSON…").clicked()
+                    {
+                        match serde_json::to_string_pretty(report) {
+                            Ok(raw) => {
+                                let picker = rfd::AsyncFileDialog::new()
+                                    .set_title("Exporter le rapport d’audit CapCut")
+                                    .set_file_name("capcut-audit-report.json")
+                                    .save_file();
+                                let future = async move {
+                                    picker.await.map(|file| vec![file.path().to_path_buf()])
+                                };
+                                self.open_capcut_file_dialog(
+                                    CapCutDialogIntent::ExportAuditReport { raw },
+                                    future,
+                                    ui.ctx().clone(),
+                                );
+                            }
+                            Err(error) => self.capcut.audit_error = Some(error.to_string()),
+                        }
+                    }
+                });
+                if self.capcut.audit_loading || self.capcut.preview_loading {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.small("Lecture du brouillon CapCut en cours…");
+                    });
+                }
+                if let Some(notice) = self.capcut.audit_notice.as_deref() {
+                    ui.colored_label(crate::ui_theme::success(ui), notice);
+                }
+                if let Some(error) = self.capcut.audit_error.as_deref() {
+                    ui.colored_label(crate::ui_theme::error(ui), error);
+                }
+                if self.capcut.preview_paths.is_some() {
+                    self.load_capcut_preview_textures(ctx);
+                }
+                if let Some((cut, before, after)) = self.capcut.preview_textures.as_ref() {
+                    ui.label(format!("Raccord {cut} · contexte avant/après"));
+                    ui.columns(2, |columns| {
+                        columns[0].image((before.id(), before.size_vec2()));
+                        columns[1].image((after.id(), after.size_vec2()));
+                    });
+                }
+                self.capcut_templates_workspace(ui);
+                self.capcut_io_status_ui(ui);
+            });
+        self.workspaces
+            .editing_studio_ui
+            .capcut_caption
+            .transition_workspace_open = open;
     }
 
     fn ensure_capcut_workspace_loaded(&mut self) {

@@ -160,7 +160,7 @@ pub(super) struct AudacityUiIoState {
     tasks: Vec<AudacityUiIoTask>,
     pub(super) path_validation: Option<AudacityPathValidation>,
     pub(super) error: Option<String>,
-    registration_errors: std::collections::HashMap<(String, String), String>,
+    pub(super) registration_errors: std::collections::HashMap<(String, String), String>,
     retry_registrations: std::collections::HashMap<(String, String), Value>,
     completed_registrations: BTreeSet<(String, String)>,
     repaint_context: Option<egui::Context>,
@@ -688,7 +688,7 @@ impl TrackContentApp {
         });
     }
 
-    fn retry_audacity_result_registration(&mut self, project_id: &str, run_id: &str) {
+    pub(super) fn retry_audacity_result_registration(&mut self, project_id: &str, run_id: &str) {
         let result_key = (project_id.to_owned(), run_id.to_owned());
         let Some(run) = self
             .audacity
@@ -781,6 +781,14 @@ impl TrackContentApp {
         self.sync_audacity_workflow_from_script_run();
         self.poll_audacity_ui_io(ctx);
         self.ensure_audacity_path_validation(ctx);
+        self.audacity.review = super::app_state::AudacityReviewState {
+            variant_ready: self.audacity_selected_variant_ready(),
+            awaits_validation: self.audacity_selected_run_awaits_validation(),
+            run_approved: self.audacity_selected_run_approved(),
+            audio_approval_matches: self.audacity_audio_approval_matches_current(),
+            transcription_complete: self.audacity_selected_transcription_complete(),
+            capcut_preflight_matches: self.audacity_capcut_preflight_matches_current(),
+        };
         if self.shell.module_action_id.starts_with("audacity.") {
             self.sync_audacity_script_inputs();
         }
@@ -796,6 +804,29 @@ impl TrackContentApp {
                 super::editing_studio_audio_ui::AudacitySourcesRequest::Run(script_id) => {
                     self.run_audacity_sources_action(&script_id);
                 }
+                super::editing_studio_audio_ui::AudacitySourcesRequest::RetryRegistration {
+                    project_id,
+                    run_id,
+                } => self.retry_audacity_result_registration(&project_id, &run_id),
+                super::editing_studio_audio_ui::AudacitySourcesRequest::RetryArtifactIo => {
+                    self.retry_script_artifact_io(ctx);
+                }
+                super::editing_studio_audio_ui::AudacitySourcesRequest::Artifact {
+                    run_id,
+                    artifact_id,
+                    storage_ref,
+                    name,
+                    sha256,
+                    action,
+                } => self.start_script_artifact_action(
+                    &run_id,
+                    &artifact_id,
+                    &storage_ref,
+                    &name,
+                    &sha256,
+                    action,
+                    ctx,
+                ),
             }
         }
 
@@ -977,6 +1008,33 @@ impl TrackContentApp {
                 }
                 Ok(())
             }
+            "audacity.run-approve" => {
+                if !self.audacity_selected_run_awaits_validation() {
+                    return Err("La prise sélectionnée n’attend pas d’approbation Desktop.".to_owned());
+                }
+                if !self.audacity_audio_approval_matches_current() {
+                    return Err("Choisis une variante prête et confirme son approbation audio exacte.".to_owned());
+                }
+                if self.audacity.transcription_approved
+                    && !self.audacity_selected_transcription_complete()
+                {
+                    return Err("La transcription ne peut pas être approuvée avant la vérification complète des timecodes.".to_owned());
+                }
+                Ok(())
+            }
+            "audacity.capcut-preflight" | "audacity.capcut-apply" => {
+                if !self.audacity_selected_run_approved()
+                    || !self.audacity_audio_approval_matches_current()
+                {
+                    return Err("Une approbation Desktop de la variante audio exacte est requise avant le raccord CapCut.".to_owned());
+                }
+                if script_id == "audacity.capcut-apply"
+                    && !self.audacity_capcut_preflight_matches_current()
+                {
+                    return Err("Relance le précontrôle CapCut : la prise, le projet, le brouillon ou la variante ont changé.".to_owned());
+                }
+                Ok(())
+            }
             _ => Err("Cette action Audacity n’est pas disponible dans Sources.".to_owned()),
         }
     }
@@ -1000,6 +1058,9 @@ impl TrackContentApp {
                 | "audacity.link-preflight"
                 | "audacity.link-save"
                 | "audacity.run-files"
+                | "audacity.run-approve"
+                | "audacity.capcut-preflight"
+                | "audacity.capcut-apply"
         )
     }
 

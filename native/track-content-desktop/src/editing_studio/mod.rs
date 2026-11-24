@@ -4,6 +4,10 @@ mod animation;
 mod audio_results;
 mod audio_skills;
 mod broll_assembler;
+mod code_artifacts;
+mod code_artifacts_cli;
+mod code_artifacts_purge;
+mod code_artifacts_scanner;
 mod composition;
 mod composition_bake;
 mod composition_store;
@@ -14,6 +18,7 @@ mod media;
 mod native_playback;
 mod peak_profile;
 mod player;
+mod reference_players;
 mod scene_detection;
 mod script_visuals;
 mod script_visuals_store;
@@ -68,6 +73,17 @@ pub use broll_assembler::{
     BrollUnderSupply, PreparedBrollAssembly, VideoScalingMode, build_broll_plan,
     discover_broll_sources, prepare_broll_assembly,
 };
+pub use code_artifacts::{
+    ArtifactCreativeRole, ArtifactLifecycleAction, ArtifactLifecycleEvent,
+    ArtifactLifecycleIndex, ArtifactLifecycleStatus, ArtifactPurgeOutcome,
+    CodeArtifactCategoryFilter, ProjectCodeArtifactsSnapshot, ProjectStorageMetrics,
+    ScannedProjectArtifact, TimelineArtifactUsage,
+};
+pub use code_artifacts_purge::{classify_project_artifact, delete_artifact_direct};
+pub use code_artifacts_scanner::scan_project_code_artifacts;
+pub(crate) use code_artifacts_scanner::project_title_from_info;
+pub(crate) use code_artifacts_scanner::ProjectArtifactRoots;
+pub(crate) use code_artifacts_cli::run as run_code_artifacts_cli;
 #[cfg(any(test, feature = "gui-diagnostics"))]
 pub use composition::CompositionSequence;
 #[allow(unused_imports)]
@@ -99,13 +115,17 @@ pub use design::{
     DesignEventsPage, DesignFrame, DesignPlanRequest, DesignPresentRequest, DesignRevision,
     DesignScene, DesignStore, REQUIRED_DESIGN_FRAMES_PER_SCENE,
 };
-pub(crate) use media::extract_frame_png;
+pub(crate) use media::{extract_frame_png, extract_frame_png_at_us};
 pub use media::{
     FrameIndex, FramePoint, MediaInfo, hash_file, hash_file_cancellable, inspect_media,
     inspect_media_cancellable, present_media,
 };
 pub(crate) use native_playback::{AudioMeterReadout, AudioMeterSnapshot};
 pub use player::{Player, PlayerEvent, PlayerMedia};
+pub use reference_players::{
+    MAX_REFERENCE_SLOTS, ReferenceMediaCandidate, ReferenceMediaOrigin, ReferencePlayersState,
+};
+pub(crate) use reference_players::last_frame_timestamp_us;
 pub(crate) use scene_detection::detect_scene_change_times_in_range;
 pub(crate) use script_visuals::script_sha256;
 pub use script_visuals::{

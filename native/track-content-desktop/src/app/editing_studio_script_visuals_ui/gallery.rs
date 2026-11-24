@@ -9,7 +9,11 @@ use std::{
 };
 
 use super::egui;
-use super::{ScriptVisualPreviewKey, ScriptVisualPreviewPixels, ScriptVisualsUiState, TEXT_MUTED};
+use super::{
+    ACCENT, ACCENT_HOVER, PANEL_RAISED, ROW_SELECTED, SEPARATOR, STATUS_ACCENT_BG,
+    STATUS_SUCCESS, ScriptVisualPreviewKey, ScriptVisualPreviewPixels, ScriptVisualsUiState, TEXT,
+    TEXT_MUTED,
+};
 use crate::editing_studio::{
     ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualOrigin,
     ScriptVisualRecommendationRole, VisualCandidateKind, Workspace as StudioWorkspace,
@@ -578,7 +582,7 @@ pub(super) fn render(
             ui.label(
                 egui::RichText::new(format!("{} propositions", document.candidates.len()))
                     .small()
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             );
         });
         ui.horizontal_wrapped(|ui| render_gallery_filters(ui, state, document));
@@ -588,7 +592,7 @@ pub(super) fn render(
             ui.label(
                 egui::RichText::new(format!("{} propositions", document.candidates.len()))
                     .small()
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             );
             render_gallery_filters(ui, state, document);
         });
@@ -622,6 +626,38 @@ pub(super) fn render(
         .id_salt("script-visuals-gallery-scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            if visible_candidates.is_empty() {
+                ui.horizontal(|ui| {
+                    render_import_tile(ui, state, document, project_id, ctx, card_width);
+                    ui.add_space(10.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2((width - card_width - 10.0).max(180.0), 182.0),
+                        egui::Layout::top_down(egui::Align::Center),
+                        |ui| {
+                            ui.vertical_centered(|ui| {
+                                ui.label(
+                                    egui::RichText::new(if document.candidates.is_empty() {
+                                        "Aucune proposition pour le moment"
+                                    } else {
+                                        "Aucun visuel avec ces filtres"
+                                    })
+                                    .strong()
+                                    .color(TEXT_MUTED()),
+                                );
+                                ui.label(
+                                    egui::RichText::new(
+                                        "Ajoute un passage de script ou un média à explorer.",
+                                    )
+                                    .small()
+                                    .color(TEXT_MUTED()),
+                                );
+                            });
+                        },
+                    );
+                });
+                return;
+            }
+
             egui::Grid::new("script-visuals-gallery-grid")
                 .num_columns(columns)
                 .spacing(egui::vec2(10.0, 10.0))
@@ -806,11 +842,11 @@ fn render_import_tile(
     let height = 182.0;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     ui.painter()
-        .rect_filled(rect, 6.0, Color32::from_rgb(25, 36, 45));
+        .rect_filled(rect, 6.0, PANEL_RAISED());
     ui.painter().rect_stroke(
         rect,
         6.0,
-        egui::Stroke::new(1.0, Color32::from_rgb(46, 180, 197)),
+        egui::Stroke::new(1.0, ACCENT()),
         egui::StrokeKind::Inside,
     );
     let mut content_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(10.0)));
@@ -818,13 +854,13 @@ fn render_import_tile(
         ui.label(
             egui::RichText::new("＋")
                 .size(24.0)
-                .color(Color32::from_rgb(46, 210, 220)),
+                .color(ACCENT()),
         );
         ui.label("Glisser un fichier");
         ui.label(
             egui::RichText::new("ou coller une URL")
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
         let url_response = ui.add(
             egui::TextEdit::singleline(&mut state.gallery.import_url)
@@ -853,7 +889,7 @@ fn render_import_tile(
             egui::Label::new(
                 egui::RichText::new("JPG · PNG · WebP · MP4 · SVG en référence")
                     .small()
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             )
             .wrap(),
         );
@@ -861,7 +897,7 @@ fn render_import_tile(
             egui::Label::new(
                 egui::RichText::new("Wikimedia, Pexels, Pixabay : aperçu local uniquement.")
                     .small()
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             )
             .wrap(),
         );
@@ -961,9 +997,9 @@ fn render_card(
         rect,
         6.0,
         if selected {
-            Color32::from_rgb(40, 65, 77)
+            ROW_SELECTED()
         } else {
-            Color32::from_rgb(35, 39, 47)
+            PANEL_RAISED()
         },
     );
     painter.rect_stroke(
@@ -972,9 +1008,9 @@ fn render_card(
         egui::Stroke::new(
             if selected { 2.0 } else { 1.0 },
             if selected {
-                Color32::from_rgb(46, 210, 220)
+                ACCENT()
             } else {
-                Color32::from_rgb(68, 76, 90)
+                SEPARATOR()
             },
         ),
         egui::StrokeKind::Inside,
@@ -1046,9 +1082,9 @@ fn render_card(
         image_rect,
         4.0,
         if empty_reference || external_reference {
-            Color32::from_rgb(28, 43, 49)
+            STATUS_ACCENT_BG()
         } else {
-            Color32::from_rgb(26, 31, 39)
+            super::INPUT_BG()
         },
     );
     if let Some(texture) = preview.as_ref() {
@@ -1095,12 +1131,12 @@ fn render_card(
             painter.rect_filled(
                 image_rect,
                 egui::CornerRadius::same(6),
-                Color32::from_rgba_unmultiplied(46, 180, 197, 24),
+                STATUS_ACCENT_BG(),
             );
             painter.rect_stroke(
                 image_rect,
                 egui::CornerRadius::same(6),
-                egui::Stroke::new(1.0, Color32::from_rgb(46, 180, 197)),
+                egui::Stroke::new(1.0, ACCENT()),
                 egui::StrokeKind::Inside,
             );
             painter.text(
@@ -1108,14 +1144,14 @@ fn render_card(
                 egui::Align2::CENTER_CENTER,
                 "💡",
                 egui::FontId::proportional(22.0),
-                Color32::WHITE,
+                ACCENT(),
             );
             painter.text(
                 marker + egui::vec2(0.0, 24.0),
                 egui::Align2::CENTER_CENTER,
                 "Idée visuelle / Schéma",
                 egui::FontId::proportional(11.0),
-                Color32::from_rgb(46, 180, 197),
+                ACCENT(),
             );
         } else if remote_preview_pending {
             let spinner_rect = egui::Rect::from_center_size(
@@ -1128,28 +1164,28 @@ fn render_card(
                 egui::Align2::CENTER_CENTER,
                 status,
                 egui::FontId::proportional(11.0),
-                TEXT_MUTED,
+                TEXT_MUTED(),
             );
         } else if external_reference && !remote_reference {
             let marker = image_rect.center() - egui::vec2(0.0, 12.0);
             painter.circle_stroke(
                 marker,
                 17.0,
-                egui::Stroke::new(1.5, Color32::from_rgb(46, 180, 197)),
+                egui::Stroke::new(1.5, ACCENT()),
             );
             painter.text(
                 marker,
                 egui::Align2::CENTER_CENTER,
                 "↗",
                 egui::FontId::proportional(18.0),
-                Color32::from_rgb(46, 180, 197),
+                ACCENT(),
             );
             painter.text(
                 marker + egui::vec2(0.0, 30.0),
                 egui::Align2::CENTER_CENTER,
                 status,
                 egui::FontId::proportional(10.0),
-                TEXT_MUTED,
+                TEXT_MUTED(),
             );
         } else {
             painter.text(
@@ -1157,7 +1193,7 @@ fn render_card(
                 egui::Align2::CENTER_CENTER,
                 status,
                 egui::FontId::proportional(12.0),
-                TEXT_MUTED,
+                TEXT_MUTED(),
             );
         }
     }
@@ -1166,7 +1202,7 @@ fn render_card(
         egui::Align2::LEFT_CENTER,
         truncate_for_card(&candidate.title, width - 16.0, 13.0),
         egui::FontId::proportional(13.0),
-        Color32::WHITE,
+        TEXT(),
     );
     painter.text(
         egui::pos2(rect.left() + 8.0, rect.top() + image_bottom + 34.0),
@@ -1205,7 +1241,7 @@ fn render_card(
             9.0,
         ),
         egui::FontId::proportional(9.0),
-        TEXT_MUTED,
+        TEXT_MUTED(),
     );
     let status = if !candidate.media_path.is_empty() {
         if state.gallery.error_for(&key, generation).is_some() {
@@ -1238,9 +1274,9 @@ fn render_card(
         truncate_for_card(status, width - 16.0, 9.0),
         egui::FontId::proportional(9.0),
         if status.starts_with("Média local") {
-            Color32::from_rgb(66, 190, 132)
+            STATUS_SUCCESS()
         } else {
-            TEXT_MUTED
+            TEXT_MUTED()
         },
     );
     if let Some(error) = download_error
@@ -1491,9 +1527,9 @@ fn role_label(role: ScriptVisualRecommendationRole) -> &'static str {
 
 fn origin_color(origin: ScriptVisualOrigin) -> Color32 {
     match origin {
-        ScriptVisualOrigin::Agent => Color32::from_rgb(59, 211, 220),
-        ScriptVisualOrigin::UserSubmitted => Color32::from_rgb(66, 190, 132),
-        ScriptVisualOrigin::Unknown => TEXT_MUTED,
+        ScriptVisualOrigin::Agent => ACCENT_HOVER(),
+        ScriptVisualOrigin::UserSubmitted => STATUS_SUCCESS(),
+        ScriptVisualOrigin::Unknown => TEXT_MUTED(),
     }
 }
 

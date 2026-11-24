@@ -6,7 +6,7 @@ use crate::editing_studio::{
 };
 
 use super::super::app_state::{ScriptVisualTimelineDragMode, ScriptVisualTimelineDragState};
-use super::ScriptVisualsUiState;
+use super::{ACCENT, PANEL_RAISED, SEPARATOR, ScriptVisualsUiState, TEXT_DISABLED};
 
 #[cfg(test)]
 const LABEL_WIDTH: f32 = 104.0;
@@ -29,6 +29,9 @@ pub(super) fn render(
         egui::vec2(timeline_width, 8.0),
         egui::Sense::click_and_drag(),
     );
+    splitter_resp
+        .clone()
+        .on_hover_and_drag_cursor(egui::CursorIcon::ResizeVertical);
     if splitter_resp.dragged() {
         let delta = splitter_resp.drag_delta().y;
         state.timeline_height = (state.timeline_height - delta).clamp(190.0, 480.0);
@@ -40,12 +43,12 @@ pub(super) fn render(
             egui::pos2(splitter_rect.left(), y),
             egui::pos2(splitter_rect.right(), y),
         ],
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(52, 62, 80)),
+        egui::Stroke::new(1.0, SEPARATOR()),
     );
     let grip = if splitter_resp.dragged() || splitter_resp.hovered() {
-        egui::Color32::from_rgb(37, 203, 213)
+        ACCENT()
     } else {
-        egui::Color32::from_rgb(140, 150, 170)
+        TEXT_DISABLED()
     };
     ui.painter().rect_filled(
         egui::Rect::from_center_size(splitter_rect.center(), egui::vec2(48.0, 3.0)),
@@ -402,7 +405,7 @@ pub(super) fn seek_playhead(workspace: &mut StudioWorkspace, playhead_us: i64) {
 }
 
 pub(super) fn hatch_rect(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
-    painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(30, 36, 45));
+    painter.rect_filled(rect, 4.0, PANEL_RAISED());
     painter.rect_stroke(
         rect,
         4.0,

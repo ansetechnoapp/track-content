@@ -4,6 +4,7 @@ use super::{
     app_state::{DesignTimelineTrimDrag, DesignTimelineUiState},
     egui,
     editing_studio_theme::*,
+    editing_studio_timeline_cursor::paint_ruler_scrub_indicator,
     editing_studio_text_audio_ui::set_playhead,
 };
 use crate::editing_studio::{
@@ -98,7 +99,7 @@ fn timeline_items(composition: &Composition, board: Option<&DesignBoard>) -> Tim
                     .unwrap_or_else(|| "Image".into()),
                 start_us: clip.start_us,
                 duration_us: clip.duration_us,
-                color: CLIP_IMAGE_BODY,
+                color: CLIP_IMAGE_BODY(),
             });
         }
     }
@@ -111,7 +112,7 @@ fn timeline_items(composition: &Composition, board: Option<&DesignBoard>) -> Tim
                 .unwrap_or_else(|| "Vidéo".into()),
             start_us: clip.start_us,
             duration_us: clip.duration_us,
-            color: CLIP_VIDEO_BODY,
+            color: CLIP_VIDEO_BODY(),
         });
     }
 
@@ -189,8 +190,8 @@ pub(super) fn design_timeline_panel_ui(
     }
 
     egui::Frame::new()
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
         .inner_margin(egui::Margin::same(4))
         .show(ui, |ui| {
@@ -315,7 +316,7 @@ fn draw_timeline_canvas(
     has_overlays: bool,
 ) {
     let painter = ui.painter_at(canvas_rect);
-    painter.rect_filled(canvas_rect, egui::CornerRadius::same(3), CANVAS);
+    painter.rect_filled(canvas_rect, egui::CornerRadius::same(3), CANVAS());
     let labels = [
         ("TIMELINE", RULER_HEIGHT),
         ("V1  Frames", FRAME_LANE_HEIGHT),
@@ -332,10 +333,10 @@ fn draw_timeline_canvas(
             row.min,
             egui::vec2(LABEL_WIDTH, row_height),
         );
-        painter.rect_filled(left, egui::CornerRadius::ZERO, STRIP);
+        painter.rect_filled(left, egui::CornerRadius::ZERO, STRIP());
         painter.line_segment(
             [row.left_bottom(), row.right_bottom()],
-            egui::Stroke::new(1.0, SEPARATOR),
+            egui::Stroke::new(1.0, SEPARATOR()),
         );
         if index == 0 {
             draw_header_controls(ui, &painter, left, timeline_state, duration_us);
@@ -352,7 +353,7 @@ fn draw_timeline_canvas(
                 egui::Align2::LEFT_CENTER,
                 label,
                 egui::FontId::proportional(TEXT_TINY),
-                if index == 1 { ACCENT } else { TEXT_MUTED },
+                if index == 1 { ACCENT() } else { TEXT_MUTED() },
             );
         }
         y += row_height;
@@ -378,23 +379,23 @@ fn draw_timeline_canvas(
     painter.rect_filled(
         timeline_time_rect(frame_row, LABEL_WIDTH),
         egui::CornerRadius::ZERO,
-        GUTTER,
+        GUTTER(),
     );
     painter.rect_filled(
         timeline_time_rect(text_row, LABEL_WIDTH),
         egui::CornerRadius::ZERO,
-        PANEL,
+        PANEL(),
     );
     painter.rect_filled(
         timeline_time_rect(audio_row, LABEL_WIDTH),
         egui::CornerRadius::ZERO,
-        GUTTER,
+        GUTTER(),
     );
     if has_overlays {
         painter.rect_filled(
             timeline_time_rect(overlays_row, LABEL_WIDTH),
             egui::CornerRadius::ZERO,
-            PANEL,
+            PANEL(),
         );
         painter.rect_filled(
             egui::Rect::from_min_size(
@@ -402,18 +403,18 @@ fn draw_timeline_canvas(
                 egui::vec2(LABEL_WIDTH, OVERLAY_LANE_HEIGHT),
             ),
             egui::CornerRadius::ZERO,
-            STRIP,
+            STRIP(),
         );
         painter.text(
             egui::pos2(overlays_row.left() + 6.0, overlays_row.center().y),
             egui::Align2::LEFT_CENTER,
             "V2  Incrustations",
             egui::FontId::proportional(TEXT_TINY),
-            TEXT_MUTED,
+            TEXT_MUTED(),
         );
         painter.line_segment(
             [overlays_row.left_bottom(), overlays_row.right_bottom()],
-            egui::Stroke::new(1.0, SEPARATOR),
+            egui::Stroke::new(1.0, SEPARATOR()),
         );
     }
 
@@ -462,7 +463,7 @@ fn draw_timeline_canvas(
                 egui::Align2::CENTER_CENTER,
                 "Aucun clip dans cette composition",
                 egui::FontId::proportional(TEXT_SMALL),
-                TEXT_MUTED,
+                TEXT_MUTED(),
             );
         }
     } else {
@@ -474,7 +475,7 @@ fn draw_timeline_canvas(
             egui::Align2::CENTER_CENTER,
             "Chargement de la composition…",
             egui::FontId::proportional(TEXT_SMALL),
-            TEXT_MUTED,
+            TEXT_MUTED(),
         );
     }
 
@@ -502,7 +503,7 @@ fn draw_header_controls(
         egui::Align2::LEFT_TOP,
         "TIMELINE",
         egui::FontId::proportional(TEXT_TINY),
-        TEXT_MUTED,
+        TEXT_MUTED(),
     );
     let y = header.top() + 14.0;
     let buttons = [
@@ -512,17 +513,20 @@ fn draw_header_controls(
     ];
     for (index, (rect, label)) in buttons.into_iter().enumerate() {
         let response = ui.interact(rect, ui.id().with(("timeline-zoom", index)), egui::Sense::click());
+        response
+            .clone()
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
         painter.rect_filled(
             rect,
             egui::CornerRadius::same(3),
-            if response.hovered() { HOVER } else { PANEL },
+            if response.hovered() { HOVER() } else { PANEL() },
         );
         painter.text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
             label,
             egui::FontId::proportional(if index == 1 { TEXT_TINY } else { TEXT_SMALL }),
-            TEXT,
+            TEXT(),
         );
         if response.clicked() {
             match index {
@@ -574,7 +578,7 @@ fn draw_ruler(
         egui::pos2(ruler.left() + LABEL_WIDTH, ruler.top()),
         ruler.right_bottom(),
     );
-    painter.rect_filled(time_rect, egui::CornerRadius::ZERO, PANEL);
+    painter.rect_filled(time_rect, egui::CornerRadius::ZERO, PANEL());
     let seconds = duration_us.max(1) as f32 / 1_000_000.0;
     let step = ruler_step(pixels_per_second);
     let visible_left = visible_rect.left().max(time_rect.left());
@@ -600,7 +604,7 @@ fn draw_ruler(
         }
         painter.line_segment(
             [egui::pos2(x, ruler.bottom() - 7.0), egui::pos2(x, ruler.bottom())],
-            egui::Stroke::new(1.0, TEXT_MUTED),
+            egui::Stroke::new(1.0, TEXT_MUTED()),
         );
         if index == 0 || (x + 45.0 <= time_rect.right()) {
             painter.text(
@@ -608,12 +612,12 @@ fn draw_ruler(
                 egui::Align2::LEFT_TOP,
                 format_short_time(time),
                 egui::FontId::proportional(TEXT_TINY),
-                TEXT_MUTED,
+                TEXT_MUTED(),
             );
         }
         painter.line_segment(
             [egui::pos2(x, ruler.bottom()), egui::pos2(x, ruler.bottom() + 2.0)],
-            egui::Stroke::new(1.0, GRID),
+            egui::Stroke::new(1.0, GRID()),
         );
     }
 }
@@ -679,7 +683,7 @@ fn draw_frame_clips(
                         workspace.design.selected_revision_id == frame.current.revision_id
                     })
             });
-        painter.rect_filled(clip_rect, egui::CornerRadius::same(3), CLIP_IMAGE_BODY);
+        painter.rect_filled(clip_rect, egui::CornerRadius::same(3), CLIP_IMAGE_BODY());
 
         if let Some(revision_id) = &item.revision_id {
             let texture_key = (revision_id.clone(), 320);
@@ -748,11 +752,14 @@ fn draw_frame_clips(
             ui.id().with(("composition-frame-clip", &item.clip_id)),
             egui::Sense::click(),
         );
+        response
+            .clone()
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
         if selected {
             painter.rect_stroke(
                 clip_rect,
                 egui::CornerRadius::same(3),
-                egui::Stroke::new(1.5, ACCENT),
+                egui::Stroke::new(1.5, ACCENT()),
                 egui::StrokeKind::Inside,
             );
         }
@@ -773,15 +780,25 @@ fn draw_frame_clips(
                     egui::pos2(handle_x, clip_rect.top() + 3.0),
                     egui::vec2(6.0, clip_rect.height() - 6.0),
                 );
-                let handle = ui.interact(
+                let cursor = if right_edge {
+                    egui::CursorIcon::ResizeWest
+                } else {
+                    egui::CursorIcon::ResizeEast
+                };
+                let handle = ui
+                    .interact(
                     handle_rect,
                     ui.id().with(("composition-frame-trim", &item.clip_id, right_edge)),
                     egui::Sense::drag(),
-                );
+                    )
+                    .on_hover_cursor(cursor);
+                if handle.dragged() {
+                    ctx.set_cursor_icon(cursor);
+                }
                 painter.rect_filled(
                     handle_rect,
                     egui::CornerRadius::same(2),
-                    if handle.hovered() || handle.dragged() { ACCENT } else { egui::Color32::from_white_alpha(180) },
+                    if handle.hovered() || handle.dragged() { ACCENT() } else { egui::Color32::from_white_alpha(180) },
                 );
                 if handle.drag_started()
                     && let Some(pointer) = handle.interact_pointer_pos()
@@ -853,18 +870,18 @@ fn draw_text_clips(
         if rect.width() <= 0.0 {
             continue;
         }
-        painter.rect_filled(rect, egui::CornerRadius::same(3), CLIP_TEXT_BODY);
+        painter.rect_filled(rect, egui::CornerRadius::same(3), CLIP_TEXT_BODY());
         painter.text(
             egui::pos2(rect.left() + 4.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
             &item.text,
             egui::FontId::proportional(TEXT_TINY),
-            TEXT,
+            TEXT(),
         );
         painter.rect_stroke(
             rect,
             egui::CornerRadius::same(3),
-            egui::Stroke::new(0.5, CLIP_TEXT_HEAD),
+            egui::Stroke::new(0.5, CLIP_TEXT_HEAD()),
             egui::StrokeKind::Inside,
         );
     }
@@ -886,9 +903,9 @@ fn draw_audio_clips(
             continue;
         }
         let fill = match item.kind {
-            AudioClipKind::Voiceover => PARTITION_VOICE_BODY,
-            AudioClipKind::Music => CLIP_AUDIO_BODY,
-            AudioClipKind::Effect => CLIP_AUDIO_BODY,
+            AudioClipKind::Voiceover => PARTITION_VOICE_BODY(),
+            AudioClipKind::Music => CLIP_AUDIO_BODY(),
+            AudioClipKind::Effect => CLIP_AUDIO_BODY(),
         };
         painter.rect_filled(rect, egui::CornerRadius::same(3), fill);
         if rect.intersects(ui.clip_rect())
@@ -919,12 +936,12 @@ fn draw_audio_clips(
             egui::Align2::LEFT_TOP,
             &item.asset_name,
             egui::FontId::proportional(TEXT_TINY),
-            TEXT,
+            TEXT(),
         );
         painter.rect_stroke(
             rect,
             egui::CornerRadius::same(3),
-            egui::Stroke::new(0.5, CLIP_AUDIO_HEAD),
+            egui::Stroke::new(0.5, CLIP_AUDIO_HEAD()),
             egui::StrokeKind::Inside,
         );
     }
@@ -950,7 +967,7 @@ fn draw_overlay_clips(
             egui::Align2::LEFT_CENTER,
             &item.label,
             egui::FontId::proportional(TEXT_TINY),
-            TEXT,
+            TEXT(),
         );
         let response = ui.interact(
             rect,
@@ -992,6 +1009,23 @@ fn draw_shared_playhead(
         ui.id().with("unified-composition-playhead-scrub"),
         egui::Sense::click_and_drag(),
     );
+    if let Some(pointer_pos) = scrub.hover_pos() {
+        let playhead_x = canvas_rect.left()
+            + LABEL_WIDTH
+            + (workspace.composition.playhead_us.max(0) as f64 / 1_000_000.0
+                * pixels_per_second as f64) as f32;
+        let over_playhead = (pointer_pos.x - playhead_x).abs() <= 6.0;
+        scrub.clone().on_hover_cursor(if scrub.dragged() {
+            egui::CursorIcon::Grabbing
+        } else if over_playhead {
+            egui::CursorIcon::ResizeHorizontal
+        } else {
+            egui::CursorIcon::PointingHand
+        });
+    }
+    if scrub.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    }
     if (scrub.clicked() || scrub.dragged())
         && let Some(pointer) = scrub.interact_pointer_pos()
     {
@@ -1026,21 +1060,37 @@ fn draw_shared_playhead(
     if x >= canvas_rect.left() + LABEL_WIDTH && x <= canvas_rect.right() {
         painter.line_segment(
             [egui::pos2(x, canvas_rect.top()), egui::pos2(x, rows_bottom)],
-            egui::Stroke::new(1.5, ACCENT),
+            egui::Stroke::new(1.5, ACCENT()),
         );
         let badge_width = 64.0;
         let badge = egui::Rect::from_min_size(
             egui::pos2((x - badge_width * 0.5).clamp(canvas_rect.left() + LABEL_WIDTH, canvas_rect.right() - badge_width), canvas_rect.top()),
             egui::vec2(badge_width, 15.0),
         );
-        painter.rect_filled(badge, egui::CornerRadius::same(3), ACCENT);
+        painter.rect_filled(badge, egui::CornerRadius::same(3), ACCENT());
         painter.text(
             badge.center(),
             egui::Align2::CENTER_CENTER,
             format_timecode(playhead_us),
             egui::FontId::monospace(TEXT_TINY),
-            ON_ACCENT,
+            ON_ACCENT(),
         );
+    }
+    if let Some(pointer_pos) = scrub.hover_pos() {
+        let over_playhead = (pointer_pos.x - x).abs() <= 6.0;
+        if !over_playhead {
+            let time_seconds = (pointer_pos.x - canvas_rect.left() - LABEL_WIDTH).max(0.0)
+                as f64
+                / pixels_per_second.max(0.001) as f64;
+            paint_ruler_scrub_indicator(
+                ui,
+                painter,
+                ruler,
+                canvas_rect,
+                pointer_pos,
+                time_seconds,
+            );
+        }
     }
 }
 

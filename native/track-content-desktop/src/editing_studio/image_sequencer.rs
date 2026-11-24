@@ -285,6 +285,27 @@ impl Composition {
         Ok(())
     }
 
+    /// Resets unrendered legacy sequencer style presets back to static `"none"`
+    /// so saved compositions remain playable and exportable across all engines.
+    pub(crate) fn normalize_legacy_sequencer_styles(&mut self) -> bool {
+        let mut changed = false;
+        for instance in &mut self.image_sequencers {
+            if instance.motion_style != "none" {
+                instance.motion_style = "none".to_owned();
+                changed = true;
+            }
+            if instance.transition_style != "none" {
+                instance.transition_style = "none".to_owned();
+                changed = true;
+            }
+            if instance.effect_style != "none" {
+                instance.effect_style = "none".to_owned();
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Accepts the static layouts currently projected by both the native reader and Pixi.
     pub fn validate_render_support(&self) -> Result<(), String> {
         for instance in &self.image_sequencers {
@@ -996,5 +1017,24 @@ mod tests {
             super::super::composition::COMPOSITION_SCHEMA_VERSION
         );
         assert!(restored.validate().is_ok());
+    }
+
+    #[test]
+    fn schema_13_migration_normalizes_legacy_unrendered_sequencer_styles() {
+        let mut composition = composition();
+        let mut instance = sequencer(1_500_000, 3);
+        instance.motion_style = "cinematic_push".into();
+        instance.transition_style = "soft_dissolve".into();
+        instance.effect_style = "story_contrast".into();
+        composition.add_image_sequencer(instance).unwrap();
+        assert!(composition.validate_render_support().is_err());
+
+        composition.migrate_legacy_schema().unwrap();
+
+        let migrated = &composition.image_sequencers[0];
+        assert_eq!(migrated.motion_style, "none");
+        assert_eq!(migrated.transition_style, "none");
+        assert_eq!(migrated.effect_style, "none");
+        assert!(composition.validate_render_support().is_ok());
     }
 }

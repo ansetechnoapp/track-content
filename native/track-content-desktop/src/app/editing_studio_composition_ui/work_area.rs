@@ -10,7 +10,6 @@ use crate::editing_studio::{
 
 use super::*;
 
-const WORK_AREA_VIOLET: egui::Color32 = egui::Color32::from_rgb(184, 133, 255);
 const WORK_AREA_DRAG_ID: &str = "studio-work-area-translate";
 const WORK_AREA_NOTE_OPEN_ID: &str = "studio-work-area-note-open";
 const WORK_AREA_NOTE_TEXT_ID: &str = "studio-work-area-note-text";
@@ -76,15 +75,15 @@ pub(super) fn draw_hud(
         )
     };
     let mut action = None;
-    let violet_dim = WORK_AREA_VIOLET.gamma_multiply(0.72);
+    let violet_dim = WORK_AREA_ACCENT().gamma_multiply(0.72);
     egui::Frame::new()
-        .fill(egui::Color32::from_rgb(38, 30, 51))
+        .fill(WORK_AREA_BG())
         .stroke(egui::Stroke::new(1.0, violet_dim))
         .corner_radius(egui::CornerRadius::same(5))
         .inner_margin(egui::Margin::symmetric(7, 4))
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new("ZONE").strong().color(WORK_AREA_VIOLET));
+                ui.label(egui::RichText::new("ZONE").strong().color(WORK_AREA_ACCENT()));
                 ui.label(format!(
                     "IN {}",
                     in_us.map_or_else(|| "—".to_owned(), |value| super::format_timestamp(value as f64 / 1_000_000.0))
@@ -98,7 +97,7 @@ pub(super) fn draw_hud(
                         "{} · {frames} frames",
                         super::format_timestamp(duration as f64 / 1_000_000.0)
                     )),
-                    _ => ui.label(egui::RichText::new("Complète In et Out").color(TEXT_MUTED)),
+                    _ => ui.label(egui::RichText::new("Complète In et Out").color(TEXT_MUTED())),
                 };
                 scope_selector(ui, workspace, tracks);
                 ui.menu_button("⚡ Actions rapides", |menu| {
@@ -674,7 +673,7 @@ pub(super) fn paint_ruler(
             egui::pos2(left, rect.top() + 9.0),
             egui::pos2(right.max(left + 1.0), rect.bottom() - 1.0),
         );
-        painter.rect_filled(fill_rect, egui::CornerRadius::same(2), WORK_AREA_VIOLET.gamma_multiply(0.19));
+        painter.rect_filled(fill_rect, egui::CornerRadius::same(2), WORK_AREA_ACCENT().gamma_multiply(0.19));
         for (x, glyph, side) in [(left, "{", "in"), (right, "}", "out")] {
             let handle = egui::Rect::from_center_size(
                 egui::pos2(x, rect.center().y + 1.0),
@@ -715,14 +714,14 @@ pub(super) fn paint_ruler(
             }
             painter.line_segment(
                 [egui::pos2(x, rect.top() + 8.0), egui::pos2(x, rect.bottom())],
-                egui::Stroke::new(2.0, WORK_AREA_VIOLET),
+                egui::Stroke::new(2.0, WORK_AREA_ACCENT()),
             );
             painter.text(
                 egui::pos2(x, rect.top() + 7.0),
                 egui::Align2::CENTER_TOP,
                 glyph,
                 mono_font(ctx, TEXT_MONO),
-                WORK_AREA_VIOLET,
+                WORK_AREA_ACCENT(),
             );
         }
 
@@ -808,9 +807,9 @@ pub(super) fn paint_ruler(
             }
             painter.line_segment(
                 [egui::pos2(x, rect.top() + 8.0), egui::pos2(x, rect.bottom())],
-                egui::Stroke::new(2.0, WORK_AREA_VIOLET),
+                egui::Stroke::new(2.0, WORK_AREA_ACCENT()),
             );
-            painter.text(egui::pos2(x, rect.top() + 7.0), egui::Align2::CENTER_TOP, glyph, mono_font(ctx, TEXT_MONO), WORK_AREA_VIOLET);
+            painter.text(egui::pos2(x, rect.top() + 7.0), egui::Align2::CENTER_TOP, glyph, mono_font(ctx, TEXT_MONO), WORK_AREA_ACCENT());
         }
     }
     handled
@@ -838,12 +837,12 @@ pub(super) fn paint_track_guides(
     painter.rect_filled(
         egui::Rect::from_min_max(egui::pos2(x0, rect.top()), egui::pos2(x1.max(x0 + 1.0), rect.bottom())),
         egui::CornerRadius::ZERO,
-        WORK_AREA_VIOLET.gamma_multiply(0.045),
+        WORK_AREA_ACCENT().gamma_multiply(0.045),
     );
     for x in [x0, x1] {
         painter.line_segment(
             [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-            egui::Stroke::new(1.0, WORK_AREA_VIOLET.gamma_multiply(0.5)),
+            egui::Stroke::new(1.0, WORK_AREA_ACCENT().gamma_multiply(0.5)),
         );
     }
 }

@@ -58,7 +58,7 @@ impl TrackContentApp {
                     });
                 });
                 if ui.button("Changer de projet actif…").clicked() {
-                    self.shell.screen = super::Screen::Projects;
+                    self.open_project_sidebar();
                 }
             });
         });
@@ -851,9 +851,5 @@ impl TrackContentApp {
                 });
             }
         });
-    }
-
-    pub(super) fn history_screen(&mut self, ui: &mut egui::Ui) {
-        self.history_screen_redesigned(ui);
     }
 }

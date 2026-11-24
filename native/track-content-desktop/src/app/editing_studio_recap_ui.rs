@@ -290,7 +290,7 @@ pub(super) fn recap_recipe_inspector(
             recipe.config.duration_us / 1_000_000,
             recipe.shot_count
         ))
-        .color(theme::TEXT),
+        .color(theme::TEXT()),
     );
     ui.label(
         egui::RichText::new(if recipe.config.include_sfx {
@@ -299,7 +299,7 @@ pub(super) fn recap_recipe_inspector(
             "Sans bruitages"
         })
         .small()
-        .color(theme::TEXT_MUTED),
+        .color(theme::TEXT_MUTED()),
     );
     let busy = state.running();
     ui.horizontal(|ui| {
@@ -336,14 +336,14 @@ pub(super) fn recap_panel_ui(
     if editor.active.is_none() {
         ui.label(
             egui::RichText::new("Charge une composition pour préparer le teaser.")
-                .color(theme::TEXT_MUTED),
+                .color(theme::TEXT_MUTED()),
         );
         return;
     }
     ui.label(
         egui::RichText::new("Configure et insère un teaser ou récapitulatif animé.")
             .small()
-            .color(theme::TEXT_MUTED),
+            .color(theme::TEXT_MUTED()),
     );
     ui.add_space(8.0);
     let ready = !state.running() && !editor.read_only();
@@ -355,7 +355,7 @@ pub(super) fn recap_panel_ui(
     }
     if let Some(error) = state.error.as_deref() {
         ui.add_space(4.0);
-        ui.colored_label(theme::ERROR, error);
+        ui.colored_label(theme::ERROR(), error);
     }
 }
 
@@ -391,11 +391,11 @@ pub(super) fn show_recap_modal(
     let modal_height = (viewport.y - 48.0).clamp(520.0, 720.0);
 
     egui::Modal::new(egui::Id::new("studio-recap-generator-modal"))
-        .backdrop_color(theme::BACKDROP)
+        .backdrop_color(theme::BACKDROP())
         .frame(
             egui::Frame::new()
-                .fill(theme::PANEL)
-                .stroke(egui::Stroke::new(1.0, theme::SEPARATOR))
+                .fill(theme::PANEL())
+                .stroke(egui::Stroke::new(1.0, theme::SEPARATOR()))
                 .corner_radius(egui::CornerRadius::same(10))
                 .inner_margin(egui::Margin::same(18)),
         )
@@ -413,7 +413,7 @@ pub(super) fn show_recap_modal(
                             })
                             .size(18.0)
                             .strong()
-                            .color(theme::TEXT),
+                            .color(theme::TEXT()),
                         );
                         ui.label(
                             egui::RichText::new(format!(
@@ -421,7 +421,7 @@ pub(super) fn show_recap_modal(
                                 composition.name
                             ))
                             .small()
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::TEXT_MUTED()),
                         );
                     });
                     ui.with_layout(
@@ -452,20 +452,20 @@ pub(super) fn show_recap_modal(
                     });
                 ui.add_space(7.0);
                 if let Some(error) = state.error.as_deref() {
-                    ui.colored_label(theme::ERROR, error);
+                    ui.colored_label(theme::ERROR(), error);
                 }
                 if let Some(notice) = state.notice.as_deref() {
-                    ui.colored_label(theme::ACCENT, notice);
+                    ui.colored_label(theme::ACCENT(), notice);
                 }
                 if let Some(status) = state.status.as_deref() {
-                    ui.colored_label(theme::TEXT_MUTED, status);
+                    ui.colored_label(theme::TEXT_MUTED(), status);
                 }
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new("Insertion en une opération · Annuler avec Ctrl+Z")
                             .small()
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::TEXT_MUTED()),
                     );
                     ui.with_layout(
                         egui::Layout::right_to_left(egui::Align::Center),
@@ -499,9 +499,9 @@ pub(super) fn show_recap_modal(
                                 egui::Button::new(
                                     egui::RichText::new(label)
                                         .strong()
-                                        .color(theme::ON_ACCENT),
+                                        .color(theme::ON_ACCENT()),
                                 )
-                                .fill(theme::ACCENT)
+                                .fill(theme::ACCENT())
                                 .stroke(egui::Stroke::NONE),
                             );
                             let button = if let Ok(count) = sources.as_ref() {
@@ -786,14 +786,14 @@ fn source_section(
     match sources {
         Ok(count) => {
             let color = if *count < RECAP_MIN_SOURCES {
-                theme::ERROR
+                theme::ERROR()
             } else {
-                theme::TEXT_MUTED
+                theme::TEXT_MUTED()
             };
             ui.colored_label(color, format!("Sources disponibles : {count}"));
         }
         Err(error) => {
-            ui.colored_label(theme::ERROR, error);
+            ui.colored_label(theme::ERROR(), error);
         }
     }
     ui.label(
@@ -801,7 +801,7 @@ fn source_section(
             "Les pistes masquées ne fournissent jamais d’image ; les pistes verrouillées peuvent en fournir mais n’en reçoivent jamais.",
         )
         .small()
-        .color(theme::TEXT_MUTED),
+        .color(theme::TEXT_MUTED()),
     );
 }
 
@@ -814,16 +814,16 @@ fn style_section(ui: &mut egui::Ui, state: &mut RecapUiState) {
             let selected = state.style == style;
             let card = egui::Frame::new()
                 .fill(if selected {
-                    theme::PANEL_RAISED
+                    theme::PANEL_RAISED()
                 } else {
-                    theme::INPUT_BG
+                    theme::INPUT_BG()
                 })
                 .stroke(egui::Stroke::new(
                     if selected { 1.5 } else { 1.0 },
                     if selected {
-                        theme::ACCENT
+                        theme::ACCENT()
                     } else {
-                        theme::SEPARATOR
+                        theme::SEPARATOR()
                     },
                 ))
                 .corner_radius(egui::CornerRadius::same(8))
@@ -835,15 +835,15 @@ fn style_section(ui: &mut egui::Ui, state: &mut RecapUiState) {
                             egui::RichText::new(style.label())
                                 .strong()
                                 .color(if selected {
-                                    theme::ACCENT
+                                    theme::ACCENT()
                                 } else {
-                                    theme::TEXT
+                                    theme::TEXT()
                                 }),
                         );
                         ui.label(
                             egui::RichText::new(style_intent(style))
                                 .small()
-                                .color(theme::TEXT_MUTED),
+                                .color(theme::TEXT_MUTED()),
                         );
                     });
                 })
@@ -875,7 +875,7 @@ fn rhythm_section(ui: &mut egui::Ui, state: &mut RecapUiState) {
             RecapStyle::InvestigationCards => "Impact feutré par tirage, nappe du flash final.",
         })
         .small()
-        .color(theme::TEXT_MUTED),
+        .color(theme::TEXT_MUTED()),
     );
 }
 
@@ -898,7 +898,7 @@ fn destination_section(ui: &mut egui::Ui, state: &mut RecapUiState, composition:
             egui::RichText::new(format!(
                 "Le nouveau rendu remplacera « {name} » à sa position actuelle."
             ))
-            .color(theme::TEXT),
+            .color(theme::TEXT()),
         );
         return;
     }
@@ -919,7 +919,7 @@ fn destination_section(ui: &mut egui::Ui, state: &mut RecapUiState, composition:
             "Le clip se pose sur la piste {RECAP_TRACK_NAME}, créée si nécessaire, et garde la recette qui l’a produit."
         ))
         .small()
-        .color(theme::TEXT_MUTED),
+        .color(theme::TEXT_MUTED()),
     );
 }
 
@@ -928,7 +928,7 @@ fn section_label(ui: &mut egui::Ui, text: &str) {
         egui::RichText::new(text)
             .small()
             .strong()
-            .color(theme::TEXT_MUTED),
+            .color(theme::TEXT_MUTED()),
     );
 }
 

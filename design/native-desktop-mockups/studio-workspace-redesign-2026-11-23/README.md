@@ -29,6 +29,31 @@ Chaque image est une composition déterministe Pillow avec le cadre Windows, les
 
 Le fichier [render-mockups.py](render-mockups.py) régénère les huit images. Le concept ImageGen est conservé à part dans [visual-direction-concept.png](visual-direction-concept.png) : il donne seulement une piste de densité et de contraste. Ses pixels ne servent pas aux maquettes exactes, car il ne peut garantir ni les libellés ni les contrôles du produit.
 
+## Cockpit permanent et suppression des sas — 23 novembre 2026
+
+Cette extension applique le plan d’implémentation Cockpit CapCut aux deux états vides concernés. Les références pré-implémentation sont des captures du build `gui-diagnostics` SHA-256 `3745e2b10005647cd516a30efac3a53518b19c02f706e3893ff1e5652a51d69f`, à **1280 × 820**, avec la fixture synthétique `empty-workspace`. Celle-ci ouvre un projet de diagnostic sans injection de composition ni de document Visuels. Le Desktop vivant était arrêté; ces captures représentent donc le code local, pas une session utilisateur.
+
+| État | Capture actuelle | Maquette proposée |
+|---|---|---|
+| Montage vidéo sans composition sauvegardée | [PNG](pre-implementation-cockpit/baseline-montage-video/editing-studio-montage-video.png) | ![Cockpit Montage vidéo](proposal/cockpit-montage-video-empty.png) |
+| Visuels sans document enregistré | [PNG](pre-implementation-cockpit/baseline-visuels/editing-studio-script-visuals.png) | ![Cockpit Visuels](proposal/cockpit-visuels-empty.png) |
+| Zone de texte du document libre | — | ![Script et passages](proposal/cockpit-visuels-script.png) |
+
+La comparaison du code et des captures montre que le premier état est actuellement arrêté avant les quatre panneaux, au centre « Crée ton montage vidéo ». Dans la maquette, le même espace s’ouvre sur Médias, Lecteur, Inspecteur et Timeline; l’import reste une action de bibliothèque, le choix 16:9/9:16 reste dans Détails et le message de dépôt est peint dans la zone des pistes pour garder ses interactions. Dans Visuels, les cartes Option A/B cèdent la place aux onglets existants, à la galerie et à la timeline déjà codées. La seconde vue de proposition couvre l’onglet Script & Passages, accessible dans le même document libre. L’action d’import depuis un montage est intégrée à la barre supérieure.
+
+Les images sont déterministes et dessinées par [render-cockpit-mockups.py](render-cockpit-mockups.py). Le contrôle visuel confirme la correspondance des libellés demandés, du shell et des panneaux avec les références locales; les images constituent la cible de la revue de fidélité post-build.
+
+### Vérification après implémentation
+
+Le build `gui-diagnostics` final porte le SHA-256 exécutable `762153faefd0bc99b329fa87a4a77f0c13a0a9a14753af3388b5dbe9adc6d39c` (bundle `db2b724d5df2e7b551d2091fcc61e264341be751163c2c8e478c4c674ebc6429`). Les captures sont des fixtures synthétiques isolées à **1280 × 820**; leurs manifestes indiquent `fixtureRevisionUnchanged: true`. Le contrôle visuel confirme les quatre panneaux, `Montage 1`, `Piste 1`, le ratio dans **Détails**, l’import de médias et l’invite de timeline. Dans Visuels, la galerie vide reste lisible à côté de la tuile d’import, l’action d’import depuis un montage apparaît dans la barre supérieure, et les commandes de transfert sont différées jusqu’à l’existence d’un candidat, d’un placement, d’un reçu ou d’une opération à réconcilier.
+
+| Surface | Capture après implémentation |
+|---|---|
+| Montage vidéo | [PNG](post-build-cockpit-final-state/montage-video/editing-studio-montage-video.png) |
+| Visuels | [PNG](post-build-cockpit-final-state/visuels/editing-studio-script-visuals.png) |
+
+Le Desktop vivant était arrêté; aucune interaction native n’a été exécutée, le glisser-déposer et les clics n’ont donc pas été validés par geste. La capture Montage vidéo laisse environ 160 px de fond inutilisé sous la piste dans ce viewport; la disposition diffère donc encore de la maquette sur la hauteur visible. Le build Release n’a pas été produit. Le manifeste et l’image diagnostique vérifient le rendu au repos uniquement.
+
 ## Direction proposée
 
 - Navigation verticale toujours visible pour les huit vues, sous le titre exact **VUES DU STUDIO**.
@@ -58,3 +83,7 @@ Les 16 captures ci-dessous proviennent du même build `gui-diagnostics` (SHA-256
 La revue confirme que le rail et les titres restent visibles, que les vues Montage et Timeline gardent leurs pistes à l’écran et que Visuels conserve son panneau PiP compact. Dans Texte, la règle et la piste sont maintenant visibles aux deux tailles; les captures synthétiques gardent le message d’erreur de montage et l’aperçu typographique rogné. Frame montre l’état sans image de conception et Lecteur vidéo une mire de diagnostic. Ces états sont ceux des fixtures et ne représentent pas des projets utilisateur.
 
 Le même binaire garde aussi les projets lisibles dans le sélecteur si un dossier canonique est incomplet; il conserve l’avertissement et bloque toujours la synchronisation stricte. Le dossier `project/9142374733978` cité dans la capture n’est pas présent dans le workspace vérifié, donc son identité source reste à corriger sur le registre qui l’héberge.
+
+### Audit correctif — 23 novembre 2026
+
+Un audit après implémentation a corrigé cinq défauts de persistance, de feedback d’import, de reprise Windows, de conservation du ratio ancien et de seuil compact Frame Review. La suite native compte **1 353 tests réussis, 0 échec et 4 ignorés**. Les nouvelles captures et leurs SHA-256 sont consignés dans [l’audit correctif](audit-correction-2026-11-23.md); elles proviennent du bundle diagnostique `81388d6c465077af72e8ef195d4d61f07efb5e100c9f72f419d017db27774953`, après revue visuelle. La bande vide d’environ 160 px sous la timeline Montage persiste. Les interactions natives et le build Release ne sont toujours pas validés.

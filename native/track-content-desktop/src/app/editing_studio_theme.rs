@@ -1,34 +1,112 @@
 use super::egui;
 
-// Surfaces mesurées dans la capture de référence CapCut — voir
-// design/native-desktop-mockups/studio-capcut-visual-2026-10-28/TOKENS.md.
-pub(super) const APP_BG: egui::Color32 = egui::Color32::from_rgb(17, 19, 21);
-pub(super) const STRIP: egui::Color32 = egui::Color32::from_rgb(25, 28, 32);
-pub(super) const PANEL: egui::Color32 = egui::Color32::from_rgb(27, 30, 34);
-pub(super) const PANEL_HEADER: egui::Color32 = STRIP;
-pub(super) const PANEL_RAISED: egui::Color32 = egui::Color32::from_rgb(35, 39, 44);
-pub(super) const CANVAS: egui::Color32 = egui::Color32::from_rgb(32, 36, 40);
-pub(super) const PLAYER_BG: egui::Color32 = egui::Color32::BLACK;
-pub(super) const GUTTER: egui::Color32 = egui::Color32::from_rgb(32, 36, 40);
-pub(super) const ROW_SELECTED: egui::Color32 = egui::Color32::from_rgb(20, 57, 61);
-pub(super) const SEPARATOR: egui::Color32 = egui::Color32::from_rgb(54, 60, 67);
-pub(super) const HOVER: egui::Color32 = egui::Color32::from_rgb(42, 47, 53);
-pub(super) const ACTIVE: egui::Color32 = egui::Color32::from_rgb(51, 59, 65);
-pub(super) const MENU_PRESSED_BG: egui::Color32 = egui::Color32::from_rgb(35, 39, 44);
-pub(super) const INPUT_BG: egui::Color32 = egui::Color32::from_rgb(17, 19, 21);
-pub(super) const ACCENT: egui::Color32 = egui::Color32::from_rgb(8, 194, 205);
-pub(super) const ACCENT_HOVER: egui::Color32 = egui::Color32::from_rgb(34, 207, 218);
-pub(super) const TEXT: egui::Color32 = egui::Color32::from_rgb(229, 233, 237);
-pub(super) const TEXT_MUTED: egui::Color32 = egui::Color32::from_rgb(160, 169, 178);
-pub(super) const TEXT_DISABLED: egui::Color32 = egui::Color32::from_rgb(115, 125, 134);
-pub(super) const TEXT_ICON: egui::Color32 = egui::Color32::from_rgb(201, 201, 201);
+macro_rules! theme_color {
+    ($name:ident, $dark:expr, $light:expr) => {
+        #[allow(non_snake_case)]
+        pub(super) fn $name() -> egui::Color32 {
+            if crate::ui_theme::is_dark_mode() { $dark } else { $light }
+        }
+    };
+}
+
+// Rôles de surface et de texte. Ils sont lus au moment du dessin pour que le
+// Studio suive le même choix Clair/Sombre que la coque de l'application.
+theme_color!(APP_BG, egui::Color32::from_rgb(17, 19, 21), egui::Color32::from_rgb(246, 247, 249));
+theme_color!(STRIP, egui::Color32::from_rgb(25, 28, 32), egui::Color32::from_rgb(239, 242, 245));
+theme_color!(PANEL, egui::Color32::from_rgb(27, 30, 34), egui::Color32::WHITE);
+theme_color!(PANEL_HEADER, STRIP(), egui::Color32::from_rgb(245, 247, 249));
+theme_color!(PANEL_RAISED, egui::Color32::from_rgb(35, 39, 44), egui::Color32::from_rgb(241, 244, 247));
+theme_color!(CANVAS, egui::Color32::from_rgb(32, 36, 40), egui::Color32::from_rgb(248, 249, 251));
+theme_color!(PLAYER_BG, egui::Color32::BLACK, egui::Color32::BLACK);
+theme_color!(GUTTER, egui::Color32::from_rgb(32, 36, 40), egui::Color32::from_rgb(239, 242, 245));
+theme_color!(ROW_SELECTED, egui::Color32::from_rgb(20, 57, 61), egui::Color32::from_rgb(216, 239, 243));
+theme_color!(SEPARATOR, egui::Color32::from_rgb(54, 60, 67), egui::Color32::from_rgb(216, 220, 225));
+theme_color!(HOVER, egui::Color32::from_rgb(42, 47, 53), egui::Color32::from_rgb(234, 238, 241));
+theme_color!(ACTIVE, egui::Color32::from_rgb(51, 59, 65), egui::Color32::from_rgb(220, 234, 238));
+theme_color!(MENU_PRESSED_BG, egui::Color32::from_rgb(35, 39, 44), egui::Color32::from_rgb(228, 235, 239));
+theme_color!(INPUT_BG, egui::Color32::from_rgb(17, 19, 21), egui::Color32::WHITE);
+theme_color!(ACCENT, egui::Color32::from_rgb(8, 194, 205), egui::Color32::from_rgb(14, 116, 144));
+theme_color!(ACCENT_HOVER, egui::Color32::from_rgb(34, 207, 218), egui::Color32::from_rgb(12, 98, 120));
+theme_color!(TEXT, egui::Color32::from_rgb(229, 233, 237), egui::Color32::from_rgb(31, 35, 40));
+theme_color!(TEXT_MUTED, egui::Color32::from_rgb(160, 169, 178), egui::Color32::from_rgb(85, 93, 102));
+theme_color!(TEXT_DISABLED, egui::Color32::from_rgb(115, 125, 134), egui::Color32::from_rgb(133, 142, 150));
+theme_color!(TEXT_ICON, egui::Color32::from_rgb(201, 201, 201), egui::Color32::from_rgb(87, 96, 103));
+theme_color!(TRACK_HIDDEN_CLIP_BORDER, egui::Color32::from_rgb(105, 110, 118), egui::Color32::from_rgb(120, 128, 136));
+theme_color!(ON_ACCENT, egui::Color32::from_rgb(6, 40, 43), egui::Color32::WHITE);
+theme_color!(ERROR, egui::Color32::from_rgb(211, 112, 103), egui::Color32::from_rgb(157, 28, 28));
+theme_color!(WARNING, egui::Color32::from_rgb(212, 165, 80), egui::Color32::from_rgb(120, 75, 0));
+theme_color!(STATUS_SUCCESS, egui::Color32::from_rgb(133, 220, 170), egui::Color32::from_rgb(23, 102, 45));
+theme_color!(STATUS_SUCCESS_BG, egui::Color32::from_rgb(20, 50, 30), egui::Color32::from_rgb(225, 242, 230));
+theme_color!(STATUS_WARNING_BG, egui::Color32::from_rgb(50, 40, 20), egui::Color32::from_rgb(250, 237, 206));
+theme_color!(STATUS_NEUTRAL_BG, egui::Color32::from_rgb(40, 40, 45), egui::Color32::from_rgb(241, 244, 247));
+theme_color!(STATUS_ERROR_BG, egui::Color32::from_rgb(73, 45, 43), egui::Color32::from_rgb(252, 233, 231));
+theme_color!(STATUS_ACCENT_BG, egui::Color32::from_rgb(23, 53, 58), egui::Color32::from_rgb(216, 239, 243));
+theme_color!(STATUS_VARIATION_BG, egui::Color32::from_rgb(49, 39, 75), egui::Color32::from_rgb(231, 225, 244));
+theme_color!(STATUS_VARIATION, egui::Color32::from_rgb(223, 208, 255), egui::Color32::from_rgb(104, 70, 166));
+theme_color!(AB_B_ACCENT, egui::Color32::from_rgb(160, 138, 255), egui::Color32::from_rgb(104, 70, 166));
+theme_color!(WORK_AREA_ACCENT, egui::Color32::from_rgb(184, 133, 255), egui::Color32::from_rgb(123, 72, 190));
+theme_color!(WORK_AREA_BG, egui::Color32::from_rgb(38, 30, 51), egui::Color32::from_rgb(239, 232, 247));
+theme_color!(TIMELINE_HIGHLIGHT_BG, egui::Color32::from_rgb(173, 125, 35), egui::Color32::from_rgb(250, 237, 206));
+theme_color!(TIMELINE_HIGHLIGHT_TEXT, egui::Color32::WHITE, egui::Color32::from_rgb(66, 48, 13));
+theme_color!(PLAYHEAD, egui::Color32::from_rgb(147, 147, 147), egui::Color32::from_rgb(103, 113, 121));
+theme_color!(PLAYHEAD_HANDLE, egui::Color32::WHITE, egui::Color32::from_rgb(31, 35, 40));
+theme_color!(TEXTURE_TINT, egui::Color32::WHITE, egui::Color32::WHITE);
+theme_color!(GRID, egui::Color32::from_rgb(42, 47, 53), egui::Color32::from_rgb(222, 226, 230));
+theme_color!(BACKDROP, egui::Color32::from_black_alpha(132), egui::Color32::from_black_alpha(96));
+theme_color!(COMMENT_TO_VERIFY, egui::Color32::from_rgb(115, 180, 236), egui::Color32::from_rgb(43, 100, 152));
+theme_color!(COMMENT_RESOLVED, egui::Color32::from_rgb(91, 164, 126), egui::Color32::from_rgb(37, 112, 76));
+theme_color!(COMMENT_OPEN, egui::Color32::from_rgb(238, 185, 77), egui::Color32::from_rgb(133, 83, 9));
+
+// Les familles de clips restent reconnaissables sur un canevas clair.
+theme_color!(CLIP_VIDEO_BODY, egui::Color32::from_rgb(38, 58, 62), egui::Color32::from_rgb(212, 236, 239));
+theme_color!(CLIP_VIDEO_HEAD, ACCENT(), egui::Color32::from_rgb(14, 116, 144));
+theme_color!(CLIP_IMAGE_BODY, egui::Color32::from_rgb(58, 47, 77), egui::Color32::from_rgb(234, 226, 247));
+theme_color!(CLIP_IMAGE_HEAD, egui::Color32::from_rgb(155, 132, 214), egui::Color32::from_rgb(115, 89, 166));
+theme_color!(CLIP_TEXT_BODY, egui::Color32::from_rgb(33, 59, 49), egui::Color32::from_rgb(218, 239, 226));
+theme_color!(CLIP_TEXT_HEAD, egui::Color32::from_rgb(79, 191, 143), egui::Color32::from_rgb(34, 128, 86));
+theme_color!(CLIP_AUDIO_BODY, egui::Color32::from_rgb(38, 58, 72), egui::Color32::from_rgb(215, 229, 240));
+theme_color!(CLIP_AUDIO_HEAD, egui::Color32::from_rgb(91, 135, 168), egui::Color32::from_rgb(60, 103, 138));
+theme_color!(CLIP_SEQUENCER_BODY, egui::Color32::from_rgb(46, 32, 64), egui::Color32::from_rgb(232, 219, 245));
+theme_color!(CLIP_SEQUENCER_HEAD, egui::Color32::from_rgb(175, 82, 222), egui::Color32::from_rgb(115, 40, 159));
+theme_color!(PARTITION_VOICE_BODY, egui::Color32::from_rgb(58, 64, 50), egui::Color32::from_rgb(231, 238, 221));
+theme_color!(PARTITION_MUSIC_BODY, egui::Color32::from_rgb(51, 47, 66), egui::Color32::from_rgb(229, 222, 243));
+theme_color!(PARTITION_EFFECT_BODY, egui::Color32::from_rgb(62, 51, 44), egui::Color32::from_rgb(244, 231, 219));
+theme_color!(AUDIO_TRACK_VOICE_ACCENT, egui::Color32::from_rgb(80, 200, 180), egui::Color32::from_rgb(20, 117, 104));
+theme_color!(AUDIO_TRACK_MUSIC_ACCENT, egui::Color32::from_rgb(140, 120, 220), egui::Color32::from_rgb(104, 70, 166));
+theme_color!(AUDIO_TRACK_EFFECT_ACCENT, egui::Color32::from_rgb(220, 160, 60), egui::Color32::from_rgb(164, 92, 0));
+theme_color!(AUDIO_SOLO_GOLD, egui::Color32::from_rgb(238, 185, 77), egui::Color32::from_rgb(139, 95, 0));
+theme_color!(AUDIO_CLIP_VOICE_BODY, egui::Color32::from_rgb(31, 46, 43), egui::Color32::from_rgb(222, 240, 236));
+theme_color!(AUDIO_CLIP_VOICE_BAND, egui::Color32::from_rgb(38, 71, 66), egui::Color32::from_rgb(199, 230, 224));
+theme_color!(AUDIO_CLIP_VOICE_WAVE, egui::Color32::from_rgb(110, 231, 210), egui::Color32::from_rgb(20, 117, 104));
+theme_color!(AUDIO_CLIP_MUSIC_BODY, egui::Color32::from_rgb(34, 30, 51), egui::Color32::from_rgb(236, 229, 248));
+theme_color!(AUDIO_CLIP_MUSIC_BAND, egui::Color32::from_rgb(49, 43, 75), egui::Color32::from_rgb(218, 207, 241));
+theme_color!(AUDIO_CLIP_MUSIC_WAVE, egui::Color32::from_rgb(180, 162, 248), egui::Color32::from_rgb(104, 70, 166));
+theme_color!(AUDIO_CLIP_EFFECT_BODY, egui::Color32::from_rgb(48, 36, 26), egui::Color32::from_rgb(249, 237, 220));
+theme_color!(AUDIO_CLIP_EFFECT_BAND, egui::Color32::from_rgb(70, 52, 36), egui::Color32::from_rgb(241, 220, 189));
+theme_color!(AUDIO_CLIP_EFFECT_WAVE, egui::Color32::from_rgb(246, 193, 104), egui::Color32::from_rgb(164, 92, 0));
+theme_color!(AUDIO_CLIP_CANDIDATE_BODY, egui::Color32::from_rgb(59, 43, 25), egui::Color32::from_rgb(250, 240, 220));
+theme_color!(AUDIO_CLIP_CANDIDATE_BAND, egui::Color32::from_rgb(82, 60, 33), egui::Color32::from_rgb(244, 225, 190));
+theme_color!(AUDIO_CLIP_CANDIDATE_WAVE, egui::Color32::from_rgb(245, 205, 145), egui::Color32::from_rgb(145, 91, 13));
+theme_color!(AUDIO_CLIP_CANDIDATE_EDGE, egui::Color32::from_rgb(236, 181, 91), egui::Color32::from_rgb(145, 91, 13));
+theme_color!(KEYFRAME_POSITION, egui::Color32::from_rgb(76, 205, 197), egui::Color32::from_rgb(20, 117, 104));
+theme_color!(KEYFRAME_SCALE, egui::Color32::from_rgb(126, 181, 255), egui::Color32::from_rgb(41, 108, 192));
+theme_color!(KEYFRAME_ROTATION, egui::Color32::from_rgb(196, 144, 255), egui::Color32::from_rgb(123, 72, 190));
+theme_color!(KEYFRAME_OPACITY, egui::Color32::from_rgb(241, 192, 101), egui::Color32::from_rgb(161, 102, 0));
+
 pub(super) fn track_hidden_row_tint() -> egui::Color32 {
-    egui::Color32::from_rgba_unmultiplied(98, 105, 112, 38)
+    if crate::ui_theme::is_dark_mode() {
+        egui::Color32::from_rgba_unmultiplied(98, 105, 112, 38)
+    } else {
+        egui::Color32::from_rgba_unmultiplied(98, 105, 112, 24)
+    }
 }
 pub(super) fn track_hidden_clip_tint() -> egui::Color32 {
-    egui::Color32::from_rgba_unmultiplied(87, 94, 101, 138)
+    if crate::ui_theme::is_dark_mode() {
+        egui::Color32::from_rgba_unmultiplied(87, 94, 101, 138)
+    } else {
+        egui::Color32::from_rgba_unmultiplied(87, 94, 101, 88)
+    }
 }
-pub(super) const TRACK_HIDDEN_CLIP_BORDER: egui::Color32 = egui::Color32::from_rgb(105, 110, 118);
 /// Assombrit une couleur de `factor` : une piste coupée se lit plus sombre que
 /// la piste active, sans changer de teinte.
 pub(super) fn darken_color(color: egui::Color32, factor: f32) -> egui::Color32 {
@@ -38,60 +116,6 @@ pub(super) fn darken_color(color: egui::Color32, factor: f32) -> egui::Color32 {
         (color.b() as f32 * factor) as u8,
     )
 }
-pub(super) const ON_ACCENT: egui::Color32 = egui::Color32::from_rgb(6, 40, 43);
-pub(super) const ERROR: egui::Color32 = egui::Color32::from_rgb(211, 112, 103);
-pub(super) const WARNING: egui::Color32 = egui::Color32::from_rgb(212, 165, 80);
-pub(super) const PLAYHEAD: egui::Color32 = egui::Color32::from_rgb(147, 147, 147);
-pub(super) const PLAYHEAD_HANDLE: egui::Color32 = egui::Color32::WHITE;
-pub(super) const TEXTURE_TINT: egui::Color32 = egui::Color32::WHITE;
-pub(super) const GRID: egui::Color32 = egui::Color32::from_rgb(42, 47, 53);
-pub(super) const BACKDROP: egui::Color32 = egui::Color32::from_black_alpha(132);
-#[allow(dead_code)] // Référencés par la timeline de revue read-only, non branchée.
-pub(super) const COMMENT_TO_VERIFY: egui::Color32 = egui::Color32::from_rgb(115, 180, 236);
-#[allow(dead_code)]
-pub(super) const COMMENT_RESOLVED: egui::Color32 = egui::Color32::from_rgb(91, 164, 126);
-pub(super) const COMMENT_OPEN: egui::Color32 = egui::Color32::from_rgb(238, 185, 77);
-
-pub(super) const CLIP_VIDEO_BODY: egui::Color32 = egui::Color32::from_rgb(38, 58, 62);
-pub(super) const CLIP_VIDEO_HEAD: egui::Color32 = ACCENT;
-pub(super) const CLIP_IMAGE_BODY: egui::Color32 = egui::Color32::from_rgb(58, 47, 77);
-pub(super) const CLIP_IMAGE_HEAD: egui::Color32 = egui::Color32::from_rgb(155, 132, 214);
-pub(super) const CLIP_TEXT_BODY: egui::Color32 = egui::Color32::from_rgb(33, 59, 49);
-pub(super) const CLIP_TEXT_HEAD: egui::Color32 = egui::Color32::from_rgb(79, 191, 143);
-pub(super) const CLIP_AUDIO_BODY: egui::Color32 = egui::Color32::from_rgb(38, 58, 72);
-pub(super) const CLIP_AUDIO_HEAD: egui::Color32 = egui::Color32::from_rgb(91, 135, 168);
-pub(super) const CLIP_SEQUENCER_BODY: egui::Color32 = egui::Color32::from_rgb(46, 32, 64);
-pub(super) const CLIP_SEQUENCER_HEAD: egui::Color32 = egui::Color32::from_rgb(175, 82, 222);
-pub(super) const PARTITION_VOICE_BODY: egui::Color32 = egui::Color32::from_rgb(58, 64, 50);
-pub(super) const PARTITION_MUSIC_BODY: egui::Color32 = egui::Color32::from_rgb(51, 47, 66);
-pub(super) const PARTITION_EFFECT_BODY: egui::Color32 = egui::Color32::from_rgb(62, 51, 44);
-/// Accents sémantiques des trois pistes audio : la barre de 4 px de l'en-tête
-/// et le bandeau du clip doivent se ressembler pour que l'œil fasse le lien.
-pub(super) const AUDIO_TRACK_VOICE_ACCENT: egui::Color32 = egui::Color32::from_rgb(80, 200, 180);
-pub(super) const AUDIO_TRACK_MUSIC_ACCENT: egui::Color32 = egui::Color32::from_rgb(140, 120, 220);
-pub(super) const AUDIO_TRACK_EFFECT_ACCENT: egui::Color32 = egui::Color32::from_rgb(220, 160, 60);
-/// Or de la capsule Solo, plus chaud que l'avertissement des listes.
-pub(super) const AUDIO_SOLO_GOLD: egui::Color32 = egui::Color32::from_rgb(238, 185, 77);
-/// Corps, bandeau et onde des trois pistes audio : le bandeau est toujours
-/// plus clair que le corps, l'onde toujours plus lumineuse que les deux.
-pub(super) const AUDIO_CLIP_VOICE_BODY: egui::Color32 = egui::Color32::from_rgb(31, 46, 43);
-pub(super) const AUDIO_CLIP_VOICE_BAND: egui::Color32 = egui::Color32::from_rgb(38, 71, 66);
-pub(super) const AUDIO_CLIP_VOICE_WAVE: egui::Color32 = egui::Color32::from_rgb(110, 231, 210);
-pub(super) const AUDIO_CLIP_MUSIC_BODY: egui::Color32 = egui::Color32::from_rgb(34, 30, 51);
-pub(super) const AUDIO_CLIP_MUSIC_BAND: egui::Color32 = egui::Color32::from_rgb(49, 43, 75);
-pub(super) const AUDIO_CLIP_MUSIC_WAVE: egui::Color32 = egui::Color32::from_rgb(180, 162, 248);
-pub(super) const AUDIO_CLIP_EFFECT_BODY: egui::Color32 = egui::Color32::from_rgb(48, 36, 26);
-pub(super) const AUDIO_CLIP_EFFECT_BAND: egui::Color32 = egui::Color32::from_rgb(70, 52, 36);
-pub(super) const AUDIO_CLIP_EFFECT_WAVE: egui::Color32 = egui::Color32::from_rgb(246, 193, 104);
-/// Prise candidate : ambre, contour pointillé, en attendant la validation.
-pub(super) const AUDIO_CLIP_CANDIDATE_BODY: egui::Color32 = egui::Color32::from_rgb(59, 43, 25);
-pub(super) const AUDIO_CLIP_CANDIDATE_BAND: egui::Color32 = egui::Color32::from_rgb(82, 60, 33);
-pub(super) const AUDIO_CLIP_CANDIDATE_WAVE: egui::Color32 = egui::Color32::from_rgb(245, 205, 145);
-pub(super) const AUDIO_CLIP_CANDIDATE_EDGE: egui::Color32 = egui::Color32::from_rgb(236, 181, 91);
-pub(super) const KEYFRAME_POSITION: egui::Color32 = egui::Color32::from_rgb(76, 205, 197);
-pub(super) const KEYFRAME_SCALE: egui::Color32 = egui::Color32::from_rgb(126, 181, 255);
-pub(super) const KEYFRAME_ROTATION: egui::Color32 = egui::Color32::from_rgb(196, 144, 255);
-pub(super) const KEYFRAME_OPACITY: egui::Color32 = egui::Color32::from_rgb(241, 192, 101);
 
 pub(super) const RADIUS_PANEL: u8 = 6;
 pub(super) const RADIUS_CONTROL: u8 = 7;
@@ -274,34 +298,40 @@ pub(super) fn apply_visuals(style: &mut egui::Style, fonts_bound: bool) {
             egui::FontFamily::Monospace,
         )
     };
-    let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = APP_BG;
-    visuals.window_fill = PANEL;
-    visuals.extreme_bg_color = INPUT_BG;
-    visuals.faint_bg_color = PANEL_RAISED;
-    visuals.selection.bg_fill = alpha(ACCENT, 41);
-    visuals.selection.stroke = egui::Stroke::new(1.0, ACCENT);
-    visuals.widgets.noninteractive.bg_fill = PANEL;
-    visuals.widgets.noninteractive.weak_bg_fill = PANEL;
-    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, SEPARATOR);
-    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, TEXT);
-    visuals.widgets.inactive.bg_fill = PANEL_RAISED;
-    visuals.widgets.inactive.weak_bg_fill = PANEL_RAISED;
-    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, SEPARATOR);
-    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, TEXT);
-    visuals.widgets.hovered.bg_fill = HOVER;
-    visuals.widgets.hovered.weak_bg_fill = HOVER;
-    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, ACCENT_HOVER);
-    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, TEXT);
-    visuals.widgets.active.bg_fill = ACTIVE;
-    visuals.widgets.active.weak_bg_fill = ACTIVE;
-    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, ACCENT);
-    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, TEXT);
-    visuals.widgets.open.bg_fill = PANEL_RAISED;
-    visuals.widgets.open.weak_bg_fill = PANEL_RAISED;
-    visuals.widgets.open.bg_stroke = egui::Stroke::new(1.0, SEPARATOR);
-    visuals.widgets.open.fg_stroke = egui::Stroke::new(1.0, TEXT);
-    visuals.window_stroke = egui::Stroke::new(1.0, SEPARATOR);
+    let dark = style.visuals.dark_mode;
+    let mut visuals = if dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+    visuals.panel_fill = APP_BG();
+    visuals.window_fill = PANEL();
+    visuals.extreme_bg_color = INPUT_BG();
+    visuals.faint_bg_color = PANEL_RAISED();
+    visuals.hyperlink_color = ACCENT();
+    visuals.selection.bg_fill = alpha(ACCENT(), 41);
+    visuals.selection.stroke = egui::Stroke::new(1.0, ACCENT());
+    visuals.widgets.noninteractive.bg_fill = PANEL();
+    visuals.widgets.noninteractive.weak_bg_fill = PANEL();
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, SEPARATOR());
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, TEXT());
+    visuals.widgets.inactive.bg_fill = PANEL_RAISED();
+    visuals.widgets.inactive.weak_bg_fill = PANEL_RAISED();
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, SEPARATOR());
+    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, TEXT());
+    visuals.widgets.hovered.bg_fill = HOVER();
+    visuals.widgets.hovered.weak_bg_fill = HOVER();
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, ACCENT_HOVER());
+    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, TEXT());
+    visuals.widgets.active.bg_fill = ACTIVE();
+    visuals.widgets.active.weak_bg_fill = ACTIVE();
+    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, ACCENT());
+    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, TEXT());
+    visuals.widgets.open.bg_fill = PANEL_RAISED();
+    visuals.widgets.open.weak_bg_fill = PANEL_RAISED();
+    visuals.widgets.open.bg_stroke = egui::Stroke::new(1.0, SEPARATOR());
+    visuals.widgets.open.fg_stroke = egui::Stroke::new(1.0, TEXT());
+    visuals.window_stroke = egui::Stroke::new(1.0, SEPARATOR());
     visuals.window_corner_radius = egui::CornerRadius::same(RADIUS_PANEL);
     visuals.menu_corner_radius = egui::CornerRadius::same(RADIUS_PANEL);
     for widget in [
@@ -338,11 +368,13 @@ pub(super) fn apply_visuals(style: &mut egui::Style, fonts_bound: bool) {
     );
 }
 
-// Anciens noms conservés pour le dock partagé (`work_panel_ui.rs`), hors
-// périmètre de cette vague : leur valeur suit désormais la palette cible.
-pub(super) const STUDIO_CANVAS: egui::Color32 = APP_BG;
-pub(super) const STUDIO_BORDER: egui::Color32 = SEPARATOR;
-pub(super) const STUDIO_ACCENT: egui::Color32 = ACCENT;
+// Alias de palette pour les surfaces partagées autour du Studio.
+#[allow(non_snake_case)]
+pub(super) fn STUDIO_CANVAS() -> egui::Color32 { APP_BG() }
+#[allow(non_snake_case)]
+pub(super) fn STUDIO_BORDER() -> egui::Color32 { SEPARATOR() }
+#[allow(non_snake_case)]
+pub(super) fn STUDIO_ACCENT() -> egui::Color32 { ACCENT() }
 
 #[cfg(test)]
 mod tests {
@@ -372,15 +404,15 @@ mod tests {
     #[test]
     fn studio_text_contrast_meets_aa() {
         for (foreground, background) in [
-            (TEXT, PANEL),
-            (TEXT, STRIP),
-            (TEXT_MUTED, PANEL),
-            (TEXT_MUTED, STRIP),
-            (TEXT_MUTED, CANVAS),
-            (ACCENT, PANEL),
-            (ON_ACCENT, ACCENT),
-            (ERROR, PANEL),
-            (PLAYHEAD, CANVAS),
+            (TEXT(), PANEL()),
+            (TEXT(), STRIP()),
+            (TEXT_MUTED(), PANEL()),
+            (TEXT_MUTED(), STRIP()),
+            (TEXT_MUTED(), CANVAS()),
+            (ACCENT(), PANEL()),
+            (ON_ACCENT(), ACCENT()),
+            (ERROR(), PANEL()),
+            (PLAYHEAD(), CANVAS()),
         ] {
             assert!(
                 contrast(foreground, background) >= 4.5,

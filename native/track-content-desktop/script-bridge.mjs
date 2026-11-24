@@ -2,17 +2,22 @@
 
 import readline from "node:readline";
 import { createHash, randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import {
   buildAgentScriptCommandPlan,
   getAgentScript,
   listAgentScripts,
+  resolveAgentCommand,
   serializeAgentScript,
   validateAgentScriptInputs,
 } from "../../tools/agent-script-registry.mjs";
+import { getResourceSchedulerStatus } from "../../tools/resource-scheduler.mjs";
 import {
   agentScriptNeedsHumanApproval,
   cancelAgentScript,
   getAgentScriptRun,
+  listAllAgentScriptRuns,
   listAgentScriptRuns,
   startAgentScript,
 } from "../../tools/agent-script-runner.mjs";
@@ -22,6 +27,7 @@ import { inspectNativeCapcutControlAudit, planNativeCapcutTransitions, renderNat
 
 const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 const approvals = new Map();
+const execFileAsync = promisify(execFile);
 const EXECUTION_DISABLED_SCRIPTS = new Set(
   listAgentScripts().filter((script) => script.executionDisabledReason).map((script) => script.id),
 );
@@ -42,6 +48,35 @@ function inputFingerprint(inputs) {
   return createHash("sha256").update(JSON.stringify(inputs)).digest("hex");
 }
 
+async function inspectRuntime(scriptId, label) {
+  const script = getAgentScript(scriptId);
+  if (!script) return { id: scriptId, label, available: false, error: "Diagnostic absent du registre." };
+  const command = resolveAgentCommand(script, {});
+  if (!command) return { id: scriptId, label, available: false, error: "Commande de diagnostic indisponible." };
+  try {
+    const result = await execFileAsync(command.executable, command.args, {
+      cwd: command.cwd,
+      windowsHide: true,
+      timeout: 15_000,
+      maxBuffer: 64 * 1024,
+    });
+    const output = `${result.stdout || ""}\n${result.stderr || ""}`.trim();
+    return { id: scriptId, label, available: true, version: output.split(/\r?\n/u)[0] || "Disponible" };
+  } catch (error) {
+    return { id: scriptId, label, available: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+async function inspectRuntimes() {
+  const runtimes = await Promise.all([
+    inspectRuntime("runtime.node-version", "Node.js"),
+    inspectRuntime("runtime.python-version", "Python"),
+    inspectRuntime("video.ffmpeg-version", "FFmpeg"),
+    inspectRuntime("video.tools-check", "Outils vidéo"),
+  ]);
+  return { schema_version: 1, runtimes };
+}
+
 function write(id, result, error) {
   const response = error
     ? { id, error: error instanceof Error ? error.message : String(error) }
@@ -57,7 +92,12 @@ async function dispatch(request) {
     case "catalog":
       return {
         schema_version: 1,
-        scripts: listAgentScripts().filter((script) => !EXECUTION_DISABLED_SCRIPTS.has(script.id)),
+        scripts: listAgentScripts()
+          .filter((script) => !EXECUTION_DISABLED_SCRIPTS.has(script.id))
+          .map((script) => ({
+            ...script,
+            requires_human_approval: agentScriptNeedsHumanApproval(script.id),
+          })),
       };
     case "plan": {
       const script = getEnabledNativeScript(request.script_id);
@@ -89,8 +129,9 @@ async function dispatch(request) {
     case "run": {
       const script = getEnabledNativeScript(request.script_id);
       const inputs = validateAgentScriptInputs(script, request.inputs || {});
+      const dryRun = request.dry_run === true;
       let humanApproval = null;
-      if (agentScriptNeedsHumanApproval(script.id)) {
+      if (agentScriptNeedsHumanApproval(script.id) && !dryRun) {
         const approval = approvals.get(request.approval_id);
         if (!approval || approval.expiresAt < Date.now()) {
           approvals.delete(request.approval_id);
@@ -114,12 +155,26 @@ async function dispatch(request) {
         projectId: request.project_id || "desktop-global",
         scriptId: script.id,
         inputs,
-        dryRun: false,
+        dryRun,
         humanApproval,
       });
     }
     case "runs":
       return await listAgentScriptRuns({ owner: "desktop", projectId: request.project_id || "desktop-global", limit: 0 });
+    case "runs_all": {
+      if (!request.id.startsWith("hub.")) throw new Error("La commande runs_all est réservée au cockpit Scripts agents.");
+      const limit = request.limit === undefined ? 120 : request.limit;
+      return {
+        schema_version: 1,
+        runs: await listAllAgentScriptRuns({ owner: "desktop", limit }),
+      };
+    }
+    case "scheduler.status":
+      if (!request.id.startsWith("hub.")) throw new Error("L’état du scheduler est réservé au cockpit Scripts agents.");
+      return await getResourceSchedulerStatus();
+    case "diagnostics":
+      if (!request.id.startsWith("hub.")) throw new Error("Les diagnostics de runtimes sont réservés au cockpit Scripts agents.");
+      return await inspectRuntimes();
     case "status": {
       const run = await getAgentScriptRun({
         owner: "desktop",

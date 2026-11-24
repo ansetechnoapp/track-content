@@ -372,6 +372,44 @@ pub fn extract_frame_png(path: &Path, frame_index: u64) -> Result<Vec<u8>, Strin
     Ok(output.stdout)
 }
 
+/// Extrait une frame au timestamp demandé sans indexer toute la vidéo.
+pub fn extract_frame_png_at_us(path: &Path, timestamp_us: i64) -> Result<Vec<u8>, String> {
+    let seconds = timestamp_us.max(0) as f64 / 1_000_000.0;
+    let args = [
+        "-hide_banner".to_owned(),
+        "-loglevel".to_owned(),
+        "error".to_owned(),
+        "-ss".to_owned(),
+        format!("{seconds:.6}"),
+        "-i".to_owned(),
+        path.to_string_lossy().into_owned(),
+        "-map".to_owned(),
+        "0:v:0".to_owned(),
+        "-frames:v".to_owned(),
+        "1".to_owned(),
+        "-f".to_owned(),
+        "image2pipe".to_owned(),
+        "-vcodec".to_owned(),
+        "png".to_owned(),
+        "pipe:1".to_owned(),
+    ];
+    let output = crate::worker::run_scheduled_media_command(
+        "ffmpeg",
+        &args,
+        MAX_PROOF_BYTES + 1024 * 1024,
+    )?;
+    if output.stdout.len() > MAX_PROOF_BYTES {
+        return Err("L’image figée dépasse la limite de 48 Mio.".into());
+    }
+    if output.status != 0 || output.stdout.is_empty() {
+        return Err(format!(
+            "FFmpeg n’a pas extrait l’image à {seconds:.3}s : {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(output.stdout)
+}
+
 /// Extracts one representative frame from a short source window instead of a single
 /// counted frame. `thumbnail` keeps the sharpest candidate of the window, which a
 /// fixed frame index cannot guarantee on a moving shot.

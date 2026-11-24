@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\comparison-gui-diagnostics\\debug\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1920,
+    "height": 1028
+  },
+  "projectState": "active",
+  "projectTitle": "Diagnostic natif — fixture synthétique",
+  "scriptSourceScenario": null,
+  "scriptSourceWidthOverridePoints": null,
+  "selectedClipKind": null,
+  "selectedClipKindOverride": null,
+  "scriptSourceSelectedClipId": null,
+  "studioQuizFixture": false,
+  "comparisonVisibleSlots": 1,
+  "themeOverride": "dark",
+  "executableSha256": "586582375e8ea61ea86bf9ff621df6032f117eaff2f13c57a74f8f54e0536690",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-Nx1Dhq",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic B-roll timeline with generated video, image, voice, and waveform; no user files",
+  "studioFixture": "broll-assembly",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "editing-studio-comparison",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-reference-comparison-2026-11-24\\implementation-captures-audit-corrected-retry-2026-11-24\\one-wide\\editing-studio-comparison.png",
+      "sha256": "ccedf8aa50a5388274fdecfd008c332395d94f01c5b8aec86372e664f1ca2001",
+      "width": 1920,
+      "height": 1028
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

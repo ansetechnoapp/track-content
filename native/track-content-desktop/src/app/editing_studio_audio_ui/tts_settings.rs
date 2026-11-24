@@ -25,7 +25,7 @@ pub(super) fn render_voice_settings(
     egui::CollapsingHeader::new(
         egui::RichText::new("Réglages vocaux")
             .small()
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
     )
     .id_salt("audio-tts-vocal-settings")
     .default_open(false)
@@ -39,7 +39,7 @@ pub(super) fn render_voice_settings(
                     .or_default();
                 let setting_label = format!("{label} · {value} {unit}");
                 columns[index % 2].horizontal(|ui| {
-                    ui.label(egui::RichText::new(setting_label).small().color(TEXT_MUTED));
+                    ui.label(egui::RichText::new(setting_label).small().color(TEXT_MUTED()));
                     changed |= ui
                         .add_enabled(!busy, egui::DragValue::new(value).range(min..=max).speed(1))
                         .changed();

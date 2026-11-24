@@ -1,5 +1,6 @@
 use super::super::{
     app_state::EditingStudioUiState, editing_studio_text_audio_ui::set_playhead,
+    editing_studio_timeline_cursor::paint_ruler_scrub_indicator,
     editing_studio_theme::*, egui,
 };
 use super::timeline_clips::draw_audio_clips;
@@ -103,6 +104,42 @@ pub(super) fn audio_timeline_panel(
     height: f32,
 ) {
     let Some(composition) = workspace.composition.active.as_ref() else {
+        let panel_height = height.max(
+            RULER_HEIGHT + FRAME_REFERENCE_HEIGHT + PASSAGE_ROW_HEIGHT + AUDIO_MIN_ROW_HEIGHT * 3.0,
+        );
+        let (timeline_rect, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), panel_height),
+            egui::Sense::hover(),
+        );
+        super::super::editing_studio_empty_timeline_ui::paint_empty_timeline(
+            ui,
+            timeline_rect,
+            HEADER_WIDTH,
+            Some("V1 · Frames"),
+            &[
+                super::super::editing_studio_empty_timeline_ui::EmptyTimelineTrack {
+                    label: "Passages (repère)",
+                    accent: CLIP_TEXT_HEAD(),
+                    height_weight: PASSAGE_ROW_HEIGHT,
+                },
+                super::super::editing_studio_empty_timeline_ui::EmptyTimelineTrack {
+                    label: "Voix",
+                    accent: AUDIO_TRACK_VOICE_ACCENT(),
+                    height_weight: VOICE_ROW_HEIGHT,
+                },
+                super::super::editing_studio_empty_timeline_ui::EmptyTimelineTrack {
+                    label: "Musique",
+                    accent: AUDIO_TRACK_MUSIC_ACCENT(),
+                    height_weight: MUSIC_ROW_HEIGHT,
+                },
+                super::super::editing_studio_empty_timeline_ui::EmptyTimelineTrack {
+                    label: "Effets sonores",
+                    accent: AUDIO_TRACK_EFFECT_ACCENT(),
+                    height_weight: EFFECTS_ROW_HEIGHT,
+                },
+            ],
+            80.0,
+        );
         return;
     };
 
@@ -128,7 +165,7 @@ pub(super) fn audio_timeline_panel(
 
     // Fond complet de la timeline pour garantir l'absence de vide noir non rendu
     ui.painter_at(timeline_rect)
-        .rect_filled(timeline_rect, egui::CornerRadius::ZERO, PANEL);
+        .rect_filled(timeline_rect, egui::CornerRadius::ZERO, PANEL());
 
     let canvas_left = timeline_rect.left() + HEADER_WIDTH;
     let canvas_width = (timeline_rect.width() - HEADER_WIDTH).max(0.0);
@@ -236,7 +273,7 @@ pub(super) fn audio_timeline_panel(
     let corner_rect =
         egui::Rect::from_min_size(timeline_rect.min, egui::vec2(HEADER_WIDTH, RULER_HEIGHT));
     ui.painter_at(corner_rect)
-        .rect_filled(corner_rect, egui::CornerRadius::ZERO, PANEL_HEADER);
+        .rect_filled(corner_rect, egui::CornerRadius::ZERO, PANEL_HEADER());
 
     // ── Piste de référence visuelle, sous la règle ──────────────────────
     let frame_reference_rect = egui::Rect::from_min_size(
@@ -246,7 +283,7 @@ pub(super) fn audio_timeline_panel(
     ui.painter_at(frame_reference_rect).rect_filled(
         frame_reference_rect,
         egui::CornerRadius::ZERO,
-        PANEL_HEADER,
+        PANEL_HEADER(),
     );
     ui.painter_at(frame_reference_rect).text(
         egui::pos2(
@@ -256,7 +293,7 @@ pub(super) fn audio_timeline_panel(
         egui::Align2::LEFT_CENTER,
         "V1 \u{00b7} Frames",
         ui_font(ctx, TEXT_SMALL),
-        ACCENT,
+        ACCENT(),
     );
 
     // ── En-têtes de ligne (colonne gauche) ──────────────────────────────
@@ -370,11 +407,11 @@ pub(super) fn audio_timeline_panel(
             let is_locked = row_states[index].locked;
 
             let fill = if is_muted {
-                darken_color(if index % 2 == 0 { PANEL } else { GUTTER }, 0.5)
+                darken_color(if index % 2 == 0 { PANEL() } else { GUTTER() }, 0.5)
             } else if index % 2 == 0 {
-                PANEL
+                PANEL()
             } else {
-                GUTTER
+                GUTTER()
             };
 
             ui.painter_at(row_rect)
@@ -383,7 +420,7 @@ pub(super) fn audio_timeline_panel(
             // Ligne séparatrice en bas de chaque rangée
             ui.painter_at(row_rect).line_segment(
                 [row_rect.left_bottom(), row_rect.right_bottom()],
-                egui::Stroke::new(0.5, SEPARATOR),
+                egui::Stroke::new(0.5, SEPARATOR()),
             );
 
             let items = audio_timeline_items(workspace, index);
@@ -414,8 +451,29 @@ pub(super) fn audio_timeline_panel(
             ui.painter_at(full_line_rect).rect_filled(
                 full_line_rect,
                 egui::CornerRadius::ZERO,
-                egui::Color32::from_rgba_unmultiplied(ACCENT.r(), ACCENT.g(), ACCENT.b(), 180),
+                egui::Color32::from_rgba_unmultiplied(ACCENT().r(), ACCENT().g(), ACCENT().b(), 180),
             );
+        }
+        if let Some(pointer_pos) = ctx
+            .input(|input| input.pointer.hover_pos())
+            .filter(|pointer_pos| ruler_rect.contains(*pointer_pos))
+        {
+            let current_playhead_x = ruler_rect.left()
+                + (workspace.composition.playhead_us.max(0) as f64 / 1_000_000.0
+                    * pixels_per_second as f64) as f32;
+            if (pointer_pos.x - current_playhead_x).abs() > 6.0 {
+                let time_seconds =
+                    (pointer_pos.x - ruler_rect.left()).max(0.0) as f64
+                        / pixels_per_second.max(0.1) as f64;
+                paint_ruler_scrub_indicator(
+                    ui,
+                    &ui.painter(),
+                    ruler_rect,
+                    timeline_rect,
+                    pointer_pos,
+                    time_seconds,
+                );
+            }
         }
     });
 }
@@ -429,10 +487,10 @@ fn draw_composition_frame_reference(
     pixels_per_second: f32,
 ) {
     let painter = ui.painter_at(row);
-    painter.rect_filled(row, egui::CornerRadius::ZERO, GUTTER);
+    painter.rect_filled(row, egui::CornerRadius::ZERO, GUTTER());
     painter.line_segment(
         [row.left_bottom(), row.right_bottom()],
-        egui::Stroke::new(0.5, SEPARATOR),
+        egui::Stroke::new(0.5, SEPARATOR()),
     );
     let frame_items = {
         let board = workspace
@@ -476,7 +534,7 @@ fn draw_composition_frame_reference(
             egui::Align2::CENTER_CENTER,
             "Aucune frame V1 liée",
             ui_font(ui.ctx(), TEXT_TINY),
-            TEXT_MUTED,
+            TEXT_MUTED(),
         );
         return;
     }
@@ -495,7 +553,7 @@ fn draw_composition_frame_reference(
         if !clip_rect.intersects(ui.clip_rect()) {
             continue;
         }
-        painter.rect_filled(clip_rect, egui::CornerRadius::same(3), CLIP_IMAGE_BODY);
+        painter.rect_filled(clip_rect, egui::CornerRadius::same(3), CLIP_IMAGE_BODY());
         if let Some(revision_id) = &revision_id {
             let key = (revision_id.clone(), 320);
             if !workspace.design.texture_cache.contains_key(&key) {
@@ -530,14 +588,14 @@ fn draw_composition_frame_reference(
             egui::Align2::LEFT_CENTER,
             label,
             ui_font(ui.ctx(), TEXT_TINY),
-            TEXT,
+            TEXT(),
         );
         let selected = workspace.composition.is_clip_selected(&clip_id);
         if selected {
             painter.rect_stroke(
                 clip_rect,
                 egui::CornerRadius::same(3),
-                egui::Stroke::new(1.2, ACCENT),
+                egui::Stroke::new(1.2, ACCENT()),
                 egui::StrokeKind::Inside,
             );
         }
@@ -583,7 +641,7 @@ fn audio_timeline_items(workspace: &StudioWorkspace, row: usize) -> Vec<AudioTim
                     label: passage.text.chars().take(26).collect(),
                     start_us: passage.start_us,
                     end_us: passage.end_us,
-                    color: CLIP_TEXT_BODY,
+                    color: CLIP_TEXT_BODY(),
                     show_anchor_icon: false,
                     asset_id: String::new(),
                     clip_kind: AudioClipKind::Voiceover,
@@ -608,9 +666,9 @@ fn audio_timeline_items(workspace: &StudioWorkspace, row: usize) -> Vec<AudioTim
                     .find(|t| t.clip_id == clip.clip_id);
                 let has_anchor = treatment.and_then(|t| t.anchor.as_ref()).is_some();
                 let color = match clip.kind {
-                    AudioClipKind::Voiceover => PARTITION_VOICE_BODY,
-                    AudioClipKind::Music => PARTITION_MUSIC_BODY,
-                    AudioClipKind::Effect => PARTITION_EFFECT_BODY,
+                    AudioClipKind::Voiceover => PARTITION_VOICE_BODY(),
+                    AudioClipKind::Music => PARTITION_MUSIC_BODY(),
+                    AudioClipKind::Effect => PARTITION_EFFECT_BODY(),
                 };
                 let start = composition.effective_audio_clip_start_us(&clip.clip_id, clip.start_us);
                 items.push(AudioTimelineItem {
@@ -656,7 +714,7 @@ fn draw_ruler(
         ruler_rect.min,
         egui::pos2(ruler_rect.left() + wide, ruler_rect.bottom()),
     );
-    painter.rect_filled(full_ruler, egui::CornerRadius::ZERO, PANEL_HEADER);
+    painter.rect_filled(full_ruler, egui::CornerRadius::ZERO, PANEL_HEADER());
 
     // Le palier retenu garantit un espacement d'au moins MIN_LABEL_SPACING_PX :
     // à 80 px/s la règle passe d'une graduation par seconde à une par deux
@@ -693,7 +751,7 @@ fn draw_ruler(
                 egui::pos2(x, ruler_rect.bottom() - 9.0),
                 egui::pos2(x, ruler_rect.bottom()),
             ],
-            egui::Stroke::new(1.0, GRID),
+            egui::Stroke::new(1.0, GRID()),
         );
         grid_painter.line_segment(
             [
@@ -702,7 +760,7 @@ fn draw_ruler(
             ],
             egui::Stroke::new(
                 0.5,
-                egui::Color32::from_rgba_unmultiplied(GRID.r(), GRID.g(), GRID.b(), 60),
+                egui::Color32::from_rgba_unmultiplied(GRID().r(), GRID().g(), GRID().b(), 60),
             ),
         );
         painter.text(
@@ -710,7 +768,7 @@ fn draw_ruler(
             egui::Align2::LEFT_TOP,
             format_mm_ss(second, major_step_seconds < 1.0),
             ui_font(ctx, 10.0),
-            TEXT_MUTED,
+            TEXT_MUTED(),
         );
 
         // Sous-graduations, sans texte : elles donnent le rythme sans parler.
@@ -725,7 +783,7 @@ fn draw_ruler(
                     egui::pos2(minor_x, ruler_rect.bottom() - 4.0),
                     egui::pos2(minor_x, ruler_rect.bottom()),
                 ],
-                egui::Stroke::new(0.5, GRID),
+                egui::Stroke::new(0.5, GRID()),
             );
         }
 
@@ -738,7 +796,7 @@ fn draw_ruler(
             egui::pos2(ruler_rect.left(), ruler_rect.bottom()),
             egui::pos2(ruler_rect.left() + wide, ruler_rect.bottom()),
         ],
-        egui::Stroke::new(0.5, SEPARATOR),
+        egui::Stroke::new(0.5, SEPARATOR()),
     );
 }
 
@@ -757,6 +815,19 @@ fn draw_playhead_handle(
     // playhead est hors de la zone visible.
     let ruler_id = egui::Id::new("audio-timeline-ruler-drag");
     let ruler_resp = ui.interact(ruler_rect, ruler_id, egui::Sense::click_and_drag());
+    if let Some(pointer_pos) = ruler_resp.hover_pos() {
+        let over_playhead = (pointer_pos.x - playhead_x).abs() <= 6.0;
+        ruler_resp.clone().on_hover_cursor(if ruler_resp.dragged() {
+            egui::CursorIcon::Grabbing
+        } else if over_playhead {
+            egui::CursorIcon::ResizeHorizontal
+        } else {
+            egui::CursorIcon::PointingHand
+        });
+    }
+    if ruler_resp.dragged() {
+        ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+    }
     if ruler_resp.clicked() || ruler_resp.dragged() {
         if let Some(pos) = ruler_resp.interact_pointer_pos() {
             let time_at_x = ((pos.x - ruler_rect.left()) as f64 / pixels_per_second as f64
@@ -788,7 +859,7 @@ fn draw_playhead_handle(
     ];
     painter.add(egui::Shape::convex_polygon(
         points,
-        ACCENT,
+        ACCENT(),
         egui::Stroke::NONE,
     ));
 }

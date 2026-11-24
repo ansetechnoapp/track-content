@@ -406,14 +406,6 @@ impl ManagedProcessHandle {
             .map_err(|_| "Le canal du processus intégré est fermé.".to_owned())
     }
 
-    pub fn send_line(&self, line: &str) -> Result<(), String> {
-        let mut bytes = line.as_bytes().to_vec();
-        bytes.push(b'\r');
-        self.command_tx
-            .send(Input::Write(bytes))
-            .map_err(|_| "Le canal du processus intégré est fermé.".to_owned())
-    }
-
     pub fn exit_code(&self) -> Option<u32> {
         match self.exit_code.load(Ordering::Acquire) {
             u32::MAX => None,

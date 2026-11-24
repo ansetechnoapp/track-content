@@ -33,7 +33,6 @@ pub(super) struct CapcutCaptionUiState {
         Option<Receiver<super::editing_studio_capcut_conversion::CaptionConversionWorkerMessage>>,
     pub(super) loaded_run_id: String,
     pub(super) generation: u64,
-    pub(super) context_project_id: String,
     pub(super) context_run_id: String,
     pub(super) context_run_project_id: String,
     pub(super) context_script_id: String,
@@ -43,6 +42,7 @@ pub(super) struct CapcutCaptionUiState {
     pub(super) flow: CapcutCaptionFlow,
     pub(super) pending_action: Option<CapcutCaptionAction>,
     pub(super) notice: Option<String>,
+    pub(super) transition_workspace_open: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -623,19 +623,24 @@ pub(super) fn panel_contents(
 ) {
     use eframe::egui;
 
-    ui.heading(egui::RichText::new("Texte").color(TEXT));
+    ui.heading(egui::RichText::new("Texte").color(TEXT()));
     ui.label("Titres, textes standards et import de sous-titres.");
+    if ui.button("Templates et transitions CapCut…").clicked() {
+        state.transition_workspace_open = true;
+    }
     ui.add_space(8.0);
 
     egui::Frame::group(ui.style())
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
-            ui.label(egui::RichText::new("Textes & Titres").strong().color(TEXT));
+            ui.label(egui::RichText::new("Textes & Titres").strong().color(TEXT()));
             let has_active_composition = composition.active.is_some();
             let read_only = composition.read_only();
-            let can_add_text = has_active_composition && !read_only;
+            let can_add_text = has_active_composition
+                && !read_only
+                && composition.can_add_text_clip();
             let text_disabled_tooltip = if !has_active_composition {
                 "Aucun montage actif."
             } else {
@@ -647,7 +652,12 @@ pub(super) fn panel_contents(
                 .on_disabled_hover_text(text_disabled_tooltip)
                 .clicked()
             {
-                let _ = composition.add_text_clip();
+                if let Some(track_id) = composition.active_track_id() {
+                    let _ = composition
+                        .drop_default_text_on_track(&track_id, composition.playhead_us);
+                } else {
+                    let _ = composition.add_text_clip();
+                }
             }
             if let Some(active) = composition.active.as_ref() {
                 ui.small(format!(
@@ -668,7 +678,7 @@ pub(super) fn panel_contents(
     ui.label(
         egui::RichText::new("Sous-titres & Légendes (CapCut)")
             .strong()
-            .color(TEXT),
+            .color(TEXT()),
     );
     ui.label("Précontrôle, conversion sécurisée et import direct comme clips de texte éditables.");
     ui.add_space(6.0);
@@ -680,11 +690,11 @@ pub(super) fn panel_contents(
             && composition.project_id == state.active_project_id
     });
     egui::Frame::group(ui.style())
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
-            ui.label(egui::RichText::new("Projet CapCut lié").strong().color(TEXT));
+            ui.label(egui::RichText::new("Projet CapCut lié").strong().color(TEXT()));
             ui.small(format!("projectId : {}", empty_as_dash(&state.active_project_id)));
             ui.small(format!("draftId : {}", empty_as_dash(state.linked_draft_id.as_deref().unwrap_or_default())));
             ui.small(format!("Titre Studio : {}", empty_as_dash(&state.active_project_title)));
@@ -734,7 +744,7 @@ pub(super) fn panel_contents(
         }
     }
     if let Some(notice) = &state.notice {
-        ui.colored_label(ACCENT, notice);
+        ui.colored_label(ACCENT(), notice);
     }
     if active {
         ui.horizontal(|ui| { ui.spinner(); ui.label("Action CapCut en cours…"); });

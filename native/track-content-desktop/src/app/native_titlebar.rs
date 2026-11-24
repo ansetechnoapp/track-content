@@ -46,7 +46,7 @@ pub(super) fn workspace_action_buttons_ui(
 ) -> ActionButtonResponses {
     ui.spacing_mut().item_spacing.x = 2.0;
     let button_size = egui::vec2(28.0, 26.0);
-    let active_color = crate::app::studio_shell_theme::ACCENT;
+    let active_color = crate::app::studio_shell_theme::ACCENT();
     let browser_response = crate::shell_icons::icon_button(
         ui,
         crate::shell_icons::Icon::Browser,
@@ -165,15 +165,15 @@ pub(super) fn project_capsule_ui(ui: &mut egui::Ui, width: f32, title: &str) -> 
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, HEIGHT), egui::Sense::click());
     let frame = rect.shrink(4.0);
     let fill = if response.hovered() {
-        egui::Color32::from_rgb(48, 48, 54)
+        tokens::ROW_HOVER_BG()
     } else {
-        tokens::TITLEBAR_CAPSULE_BG
+        tokens::TITLEBAR_CAPSULE_BG()
     };
     ui.painter().rect_filled(frame, tokens::CAPSULE_RADIUS, fill);
     ui.painter().rect_stroke(
         frame,
         tokens::CAPSULE_RADIUS,
-        egui::Stroke::new(1.0, tokens::TITLEBAR_CAPSULE_STROKE),
+        egui::Stroke::new(1.0, tokens::TITLEBAR_CAPSULE_STROKE()),
         egui::StrokeKind::Inside,
     );
 
@@ -186,7 +186,7 @@ pub(super) fn project_capsule_ui(ui: &mut egui::Ui, width: f32, title: &str) -> 
         ui.painter(),
         icon_rect,
         crate::shell_icons::Icon::Projects,
-        tokens::TEXT_SECONDARY,
+        tokens::TEXT_SECONDARY(),
     );
 
     let chevron_size = 11.0;
@@ -201,7 +201,7 @@ pub(super) fn project_capsule_ui(ui: &mut egui::Ui, width: f32, title: &str) -> 
         ui.painter(),
         chevron_rect,
         crate::shell_icons::Icon::ChevronDown,
-        tokens::TEXT_SECONDARY,
+        tokens::TEXT_SECONDARY(),
     );
 
     let text_x = icon_rect.right() + 7.0;
@@ -210,13 +210,13 @@ pub(super) fn project_capsule_ui(ui: &mut egui::Ui, width: f32, title: &str) -> 
         ui.painter(),
         title,
         super::editing_studio_theme::bold_font(ui.ctx(), 12.0),
-        tokens::TEXT_PRIMARY,
+        tokens::TEXT_PRIMARY(),
         max_text_width,
     );
     ui.painter().galley(
         egui::pos2(text_x, frame.center().y - galley.size().y / 2.0),
         galley,
-        tokens::TEXT_PRIMARY,
+        tokens::TEXT_PRIMARY(),
     );
 
     response.on_hover_text(title)
@@ -254,7 +254,7 @@ pub(super) fn titlebar_vertical_divider(ui: &mut egui::Ui) {
     ui.painter().rect_filled(
         divider_rect,
         egui::CornerRadius::ZERO,
-        egui::Color32::from_rgb(48, 48, 56),
+        super::editing_studio_theme::SEPARATOR(),
     );
 }
 
@@ -274,15 +274,15 @@ pub(super) fn studio_status_chip_ui(
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, HEIGHT), egui::Sense::click());
     let chip_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(width, chip_height));
     let bg_fill = if response.hovered() {
-        egui::Color32::from_rgb(36, 36, 44)
+        super::editing_studio_theme::HOVER()
     } else {
-        egui::Color32::from_rgb(26, 26, 32)
+        super::editing_studio_theme::PANEL_RAISED()
     };
     ui.painter().rect_filled(chip_rect, egui::CornerRadius::same(12), bg_fill);
     ui.painter().rect_stroke(
         chip_rect,
         egui::CornerRadius::same(12),
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(46, 46, 56)),
+        egui::Stroke::new(1.0, super::editing_studio_theme::SEPARATOR()),
         egui::StrokeKind::Inside,
     );
     let dot = egui::pos2(chip_rect.left() + 9.0, chip_rect.center().y);
@@ -290,9 +290,9 @@ pub(super) fn studio_status_chip_ui(
     ui.painter().circle_stroke(dot, 4.5, egui::Stroke::new(1.0, color.gamma_multiply(0.25)));
     let text_pos = egui::pos2(dot.x + 7.0, chip_rect.center().y - galley.size().y / 2.0);
     let text_color = if response.hovered() {
-        egui::Color32::from_rgb(235, 235, 240)
+        super::editing_studio_theme::TEXT()
     } else {
-        egui::Color32::from_rgb(175, 175, 185)
+        super::editing_studio_theme::TEXT_MUTED()
     };
     let galley = ui.painter().layout_no_wrap(
         label.to_owned(),
@@ -308,6 +308,7 @@ pub(super) fn window_control_button(
     control: WindowControl,
     maximized: bool,
 ) -> egui::Response {
+    use crate::app::studio_shell_theme as tokens;
     let (accessible_name, hover_fill) = match control {
         WindowControl::Minimize => ("Réduire la fenêtre", None),
         WindowControl::Maximize if maximized => ("Restaurer la fenêtre", None),
@@ -334,7 +335,7 @@ pub(super) fn window_control_button(
     let fill = if close_hovered {
         hover_fill.unwrap_or(egui::Color32::TRANSPARENT)
     } else if response.hovered() {
-        egui::Color32::from_rgb(55, 56, 59)
+        ui.visuals().widgets.hovered.bg_fill
     } else {
         egui::Color32::TRANSPARENT
     };
@@ -352,7 +353,7 @@ pub(super) fn window_control_button(
     let color = if close_hovered {
         egui::Color32::WHITE
     } else {
-        egui::Color32::from_rgb(196, 199, 202)
+        tokens::TEXT_SECONDARY()
     };
     let center = rect.center();
     let stroke = egui::Stroke::new(1.2, color);

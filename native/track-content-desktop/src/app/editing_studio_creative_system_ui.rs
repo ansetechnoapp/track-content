@@ -101,7 +101,7 @@ pub(super) fn creative_system_section(
             selected_profile.preview_short_side_px(),
             selected_profile.max_active_motion_elements()
         ))
-        .color(TEXT_MUTED),
+        .color(TEXT_MUTED()),
     );
     if profile_changed {
         workspace.composition.snapshot_undo();
@@ -116,7 +116,7 @@ pub(super) fn creative_system_section(
         .default_open(direction_open)
         .show(ui, |ui| {
             if creative.intention.trim().is_empty() {
-                ui.label(egui::RichText::new("Aucune intention renseignée.").color(TEXT_MUTED));
+                ui.label(egui::RichText::new("Aucune intention renseignée.").color(TEXT_MUTED()));
             } else {
                 ui.label(&creative.intention);
             }
@@ -124,23 +124,23 @@ pub(super) fn creative_system_section(
                 match creative_pack(pack_id) {
                     Ok((pack, direction)) => {
                         ui.small(format!("Pack : {} · {}", pack.title, direction.title));
-                        ui.small(egui::RichText::new(&pack.summary).color(TEXT_MUTED));
+                        ui.small(egui::RichText::new(&pack.summary).color(TEXT_MUTED()));
                     }
                     Err(error) => {
                         ui.small(
                             egui::RichText::new(format!("Pack indisponible : {error}"))
-                                .color(WARNING),
+                                .color(WARNING()),
                         );
                     }
                 }
             } else {
-                ui.small(egui::RichText::new("Aucun pack créatif associé.").color(TEXT_MUTED));
+                ui.small(egui::RichText::new("Aucun pack créatif associé.").color(TEXT_MUTED()));
             }
             if creative.constraints.is_empty() {
-                ui.small(egui::RichText::new("Aucune contrainte éditoriale.").color(TEXT_MUTED));
+                ui.small(egui::RichText::new("Aucune contrainte éditoriale.").color(TEXT_MUTED()));
             } else {
                 for item in creative.constraints.iter().take(5) {
-                    ui.label(egui::RichText::new(format!("• {item}")).color(TEXT_MUTED));
+                    ui.label(egui::RichText::new(format!("• {item}")).color(TEXT_MUTED()));
                 }
                 if creative.constraints.len() > 5 {
                     ui.small(format!("et {} autre(s)", creative.constraints.len() - 5));
@@ -162,14 +162,14 @@ pub(super) fn creative_system_section(
                     }
                 }
                 Err(error) => {
-                    ui.small(egui::RichText::new(error).color(ERROR));
+                    ui.small(egui::RichText::new(error).color(ERROR()));
                 }
             });
         });
 
     ui.collapsing("Typographie et hiérarchie", |ui| {
         if text_clips.is_empty() {
-            ui.label(egui::RichText::new("Aucun clip texte.").color(TEXT_MUTED));
+            ui.label(egui::RichText::new("Aucun clip texte.").color(TEXT_MUTED()));
         } else {
             for clip in text_clips.iter().take(5) {
                 let treatment = text_audio
@@ -192,7 +192,7 @@ pub(super) fn creative_system_section(
                         if clip.bold { "gras" } else { "normal" },
                         alignment_label(clip.alignment),
                     ))
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
                 );
             }
             if text_clips.len() > 5 {
@@ -201,7 +201,7 @@ pub(super) fn creative_system_section(
         }
         ui.small(
             egui::RichText::new("Les réglages complets restent dans Texte & mouvement.")
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
     });
 
@@ -209,7 +209,7 @@ pub(super) fn creative_system_section(
         if text_audio.animations.is_empty() && text_audio.decorations.is_empty() {
             ui.label(
                 egui::RichText::new("Aucune animation ni décoration typographique.")
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             );
         }
         for animation in text_audio.animations.iter().take(6) {
@@ -233,7 +233,7 @@ pub(super) fn creative_system_section(
         }
         ui.small(
             egui::RichText::new("Les commandes d’animation restent dans Texte & mouvement.")
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
     });
 
@@ -268,7 +268,7 @@ pub(super) fn creative_system_section(
                 egui::RichText::new(
                     "Aucun texte en profondeur. Les clips typographiques restent en 2D.",
                 )
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
         } else {
             show_motion_elements(
@@ -311,18 +311,18 @@ pub(super) fn creative_system_section(
         if read_only {
             ui.small(
                 egui::RichText::new("Verrouillé pendant la prévisualisation d’une proposition.")
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             );
         }
         let capabilities = engine_capabilities(selected_engine);
         if !capabilities.preview_available {
-            ui.small(egui::RichText::new("Aucun aperçu disponible pour ce moteur.").color(WARNING));
+            ui.small(egui::RichText::new("Aucun aperçu disponible pour ce moteur.").color(WARNING()));
         } else if !capabilities.motion_export_available
             && !text_audio.motion_elements.is_empty()
         {
-            ui.small(egui::RichText::new("Le parcours d’export motion de ce moteur n’est pas qualifié de bout en bout.").color(WARNING));
+            ui.small(egui::RichText::new("Le parcours d’export motion de ce moteur n’est pas qualifié de bout en bout.").color(WARNING()));
         } else {
-            ui.small(egui::RichText::new("Les aperçus utilisent le moteur sélectionné; les capacités absentes renvoient une erreur explicite.").color(TEXT_MUTED));
+            ui.small(egui::RichText::new("Les aperçus utilisent le moteur sélectionné; les capacités absentes renvoient une erreur explicite.").color(TEXT_MUTED()));
         }
     });
     if engine_changed {
@@ -335,7 +335,7 @@ pub(super) fn creative_system_section(
 
     ui.collapsing("Synchronisation voix, musique et effets", |ui| {
         if audio_clips.is_empty() {
-            ui.label(egui::RichText::new("Aucun clip audio.").color(TEXT_MUTED));
+            ui.label(egui::RichText::new("Aucun clip audio.").color(TEXT_MUTED()));
         } else {
             for clip in audio_clips.iter().take(6) {
                 let treatment = text_audio
@@ -360,33 +360,33 @@ pub(super) fn creative_system_section(
                 ui.small(format!("et {} autre(s) clip(s)", audio_clips.len() - 6));
             }
         }
-        ui.small(egui::RichText::new("Les réglages audio restent dans Son.").color(TEXT_MUTED));
+        ui.small(egui::RichText::new("Les réglages audio restent dans Son.").color(TEXT_MUTED()));
     });
 
     ui.add_space(10.0);
     ui.separator();
     ui.label(egui::RichText::new("Partitions créées par l’agent").strong());
     if state.creative_proposal_loading {
-        ui.small(egui::RichText::new("Chargement des partitions…").color(TEXT_MUTED));
+        ui.small(egui::RichText::new("Chargement des partitions…").color(TEXT_MUTED()));
     } else if state.creative_proposal_set.is_none()
         && let Some(error) = state.creative_proposal_error.as_deref()
     {
-        ui.small(egui::RichText::new(error).color(ERROR));
+        ui.small(egui::RichText::new(error).color(ERROR()));
     } else if state.creative_proposal_set.is_none() && state.creative_proposal_loaded {
         ui.label(
             egui::RichText::new("Aucune partition active pour cette composition.")
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
     } else if state.creative_proposal_set.is_none() {
-        ui.small(egui::RichText::new("Les partitions seront chargées.").color(TEXT_MUTED));
+        ui.small(egui::RichText::new("Les partitions seront chargées.").color(TEXT_MUTED()));
     }
     if let Some(error) = state.creative_proposal_error.as_deref()
         && state.creative_proposal_set.is_some()
     {
-        ui.small(egui::RichText::new(error).color(ERROR));
+        ui.small(egui::RichText::new(error).color(ERROR()));
     }
     if let Some(notice) = state.creative_proposal_notice.as_deref() {
-        ui.small(egui::RichText::new(notice).color(ACCENT));
+        ui.small(egui::RichText::new(notice).color(ACCENT()));
     }
     if let Some(set) = state
         .creative_proposal_set
@@ -407,7 +407,7 @@ fn show_motion_elements(
         .filter(|element| kinds.contains(&element.kind()))
         .collect::<Vec<_>>();
     if matching.is_empty() {
-        ui.label(egui::RichText::new("Aucun élément configuré.").color(TEXT_MUTED));
+        ui.label(egui::RichText::new("Aucun élément configuré.").color(TEXT_MUTED()));
         return;
     }
     for element in matching.iter().take(6) {
@@ -419,7 +419,7 @@ fn show_motion_elements(
                 element.keys.len(),
                 motion_style_summary(&element.style),
             ))
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
         );
     }
     if matching.len() > 6 {
@@ -713,11 +713,11 @@ pub(super) fn proposal_timeline_row(
     row.horizontal(|ui| {
         ui.label(egui::RichText::new("PARTITIONS").strong());
         if state.creative_proposal_loading {
-            ui.small(egui::RichText::new("Chargement…").color(TEXT_MUTED));
+            ui.small(egui::RichText::new("Chargement…").color(TEXT_MUTED()));
         } else if let Some(set) = set.as_ref() {
             ui.small(
                 egui::RichText::new(format!("{} disponibles", set.proposals.len()))
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             );
             if let Some((start_us, end_us)) = comparison_window {
                 ui.small(
@@ -726,13 +726,13 @@ pub(super) fn proposal_timeline_row(
                         start_us as f64 / 1_000_000.0,
                         end_us as f64 / 1_000_000.0
                     ))
-                    .color(ACCENT),
+                    .color(ACCENT()),
                 );
             }
         } else if let Some(error) = state.creative_proposal_error.as_deref() {
-            ui.small(egui::RichText::new(error).color(ERROR));
+            ui.small(egui::RichText::new(error).color(ERROR()));
         } else {
-            ui.small(egui::RichText::new("Aucune partition active").color(TEXT_MUTED));
+            ui.small(egui::RichText::new("Aucune partition active").color(TEXT_MUTED()));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             compare_clicked = ui
@@ -778,15 +778,15 @@ pub(super) fn proposal_timeline_row(
             })
             .small()
             .color(if state.creative_proposal_error.is_some() {
-                ERROR
+                ERROR()
             } else {
-                TEXT_MUTED
+                TEXT_MUTED()
             }),
         );
         return;
     };
     if set.proposals.is_empty() {
-        row.label(egui::RichText::new("Aucune partition dans cette demande.").color(WARNING));
+        row.label(egui::RichText::new("Aucune partition dans cette demande.").color(WARNING()));
         return;
     }
     state.creative_proposal_selected = state
@@ -827,7 +827,7 @@ pub(super) fn proposal_timeline_row(
                 if let Some(proposal) = set.proposals.get(index) {
                     proposal_card(ui, ctx, index + 1, &set, proposal, index, workspace, state);
                 } else {
-                    ui.small(egui::RichText::new("Proposition absente du lot.").color(WARNING));
+                    ui.small(egui::RichText::new("Proposition absente du lot.").color(WARNING()));
                 }
             },
         );
@@ -906,7 +906,7 @@ fn proposal_set_discard_controls(
                 egui::RichText::new(
                     "Les fichiers d’aperçu seront retirés après vérification de leur reçu.",
                 )
-                .color(WARNING),
+                .color(WARNING()),
             );
         }
     });
@@ -982,11 +982,11 @@ fn proposal_card(
         .map(|item| item.revision)
         .unwrap_or_default();
     let (freshness, color) = if workspace.composition.dirty {
-        ("À revalider · modifications locales", WARNING)
+        ("À revalider · modifications locales", WARNING())
     } else if proposal.base_revision == revision {
-        ("À jour", ACCENT)
+        ("À jour", ACCENT())
     } else {
-        ("Périmé · révision différente", WARNING)
+        ("Périmé · révision différente", WARNING())
     };
     let active_identity_matches = workspace.composition.active.as_ref().is_some_and(|active| {
         active.project_id == set.project_id
@@ -1047,10 +1047,10 @@ fn proposal_card(
     let display_title = format_partition_display_title(partition_number, index, &proposal.label);
 
     egui::Frame::new()
-        .fill(PANEL_RAISED)
+        .fill(PANEL_RAISED())
         .stroke(egui::Stroke::new(
             1.0,
-            if selected { ACCENT } else { SEPARATOR },
+            if selected { ACCENT() } else { SEPARATOR() },
         ))
         .corner_radius(egui::CornerRadius::same(6))
         .inner_margin(egui::Margin::symmetric(8, 4))
@@ -1164,7 +1164,7 @@ fn proposal_card(
                         ui.painter().rect_stroke(
                             retain_response.rect,
                             egui::CornerRadius::same(4),
-                            egui::Stroke::new(1.0, WARNING),
+                            egui::Stroke::new(1.0, WARNING()),
                             egui::StrokeKind::Inside,
                         );
                     }
@@ -1258,7 +1258,7 @@ fn proposal_card(
                     ui.painter().rect_stroke(
                         info_response.rect,
                         egui::CornerRadius::same(4),
-                        egui::Stroke::new(1.0, ACCENT),
+                        egui::Stroke::new(1.0, ACCENT()),
                         egui::StrokeKind::Inside,
                     );
                 }
@@ -1268,8 +1268,8 @@ fn proposal_card(
                     .width(360.0)
                     .frame(
                         egui::Frame::new()
-                            .fill(PANEL)
-                            .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                            .fill(PANEL())
+                            .stroke(egui::Stroke::new(1.0, SEPARATOR()))
                             .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                             .inner_margin(egui::Margin::same(10)),
                     )
@@ -1286,14 +1286,14 @@ fn proposal_card(
                                 ))
                                 .size(13.0)
                                 .strong()
-                                .color(TEXT),
+                                .color(TEXT()),
                             );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     ui.small(
                                         egui::RichText::new(proposal.engine.label())
-                                            .color(TEXT_MUTED),
+                                            .color(TEXT_MUTED()),
                                     );
                                 },
                             );
@@ -1305,16 +1305,16 @@ fn proposal_card(
                                 egui::RichText::new("Intention :")
                                     .small()
                                     .strong()
-                                    .color(TEXT),
+                                    .color(TEXT()),
                             );
-                            menu.label(egui::RichText::new(&proposal.intention).color(TEXT));
+                            menu.label(egui::RichText::new(&proposal.intention).color(TEXT()));
                         }
 
                         if !proposal.explanation.trim().is_empty() {
                             menu.label(
                                 egui::RichText::new(&proposal.explanation)
                                     .small()
-                                    .color(TEXT_MUTED),
+                                    .color(TEXT_MUTED()),
                             );
                         }
 
@@ -1322,8 +1322,8 @@ fn proposal_card(
                             proposal_scope_summary(proposal, workspace.composition.active.as_ref());
                         if !scope.trim().is_empty() {
                             menu.horizontal(|ui| {
-                                ui.small(egui::RichText::new("Portée :").strong().color(TEXT));
-                                ui.small(egui::RichText::new(scope).color(TEXT_MUTED));
+                                ui.small(egui::RichText::new("Portée :").strong().color(TEXT()));
+                                ui.small(egui::RichText::new(scope).color(TEXT_MUTED()));
                             });
                         }
 
@@ -1333,29 +1333,29 @@ fn proposal_card(
                                     "Base rév. {}",
                                     proposal.base_revision
                                 ))
-                                .color(TEXT_MUTED),
+                                .color(TEXT_MUTED()),
                             );
-                            ui.small(egui::RichText::new("·").color(TEXT_MUTED));
+                            ui.small(egui::RichText::new("·").color(TEXT_MUTED()));
                             ui.small(egui::RichText::new(freshness).color(color));
-                            ui.small(egui::RichText::new("·").color(TEXT_MUTED));
+                            ui.small(egui::RichText::new("·").color(TEXT_MUTED()));
                             ui.small(
                                 egui::RichText::new(format!("{} op.", proposal.operations.len()))
-                                    .color(TEXT_MUTED),
+                                    .color(TEXT_MUTED()),
                             );
                         });
 
                         if let Some(preview) = latest_preview {
                             let (status, status_color) = match preview.status {
-                                ProposalPreviewStatus::Pending => ("En attente", TEXT_MUTED),
-                                ProposalPreviewStatus::Rendering => ("Rendu en cours", ACCENT),
-                                ProposalPreviewStatus::Completed => ("MP4 vérifié", ACCENT),
-                                ProposalPreviewStatus::Failed => ("Échec", ERROR),
+                                ProposalPreviewStatus::Pending => ("En attente", TEXT_MUTED()),
+                                ProposalPreviewStatus::Rendering => ("Rendu en cours", ACCENT()),
+                                ProposalPreviewStatus::Completed => ("MP4 vérifié", ACCENT()),
+                                ProposalPreviewStatus::Failed => ("Échec", ERROR()),
                                 ProposalPreviewStatus::EngineUnavailable => {
-                                    ("Moteur indisponible", WARNING)
+                                    ("Moteur indisponible", WARNING())
                                 }
                             };
                             menu.horizontal(|ui| {
-                                ui.small(egui::RichText::new("Aperçu :").strong().color(TEXT));
+                                ui.small(egui::RichText::new("Aperçu :").strong().color(TEXT()));
                                 ui.small(
                                     egui::RichText::new(format!(
                                         "{status} · {:.1}–{:.1} s",
@@ -1370,11 +1370,11 @@ fn proposal_card(
                                 .as_deref()
                                 .filter(|value| !value.trim().is_empty())
                             {
-                                menu.label(egui::RichText::new(error).color(ERROR).small());
+                                menu.label(egui::RichText::new(error).color(ERROR()).small());
                             }
                         } else {
                             menu.small(
-                                egui::RichText::new("Aucun rendu MP4 associé.").color(TEXT_MUTED),
+                                egui::RichText::new("Aucun rendu MP4 associé.").color(TEXT_MUTED()),
                             );
                         }
                     });

@@ -500,6 +500,39 @@ export async function listAgentScriptRuns({ owner, projectId, limit = MAX_RUNS }
   return listRuns(owner, safeId(projectId), limit);
 }
 
+export async function listAllAgentScriptRuns({ owner, limit = MAX_RUNS } = {}) {
+  const requestedLimit = Number(limit);
+  if (!Number.isSafeInteger(requestedLimit) || requestedLimit < 1) {
+    throw httpError("La limite de l’historique multi-projets doit être un entier positif.", 400);
+  }
+  const boundedLimit = Math.min(requestedLimit, 500);
+  const ownerRoot = path.join(ROOT, ownerFolder(owner));
+  const projects = await readdir(ownerRoot, { withFileTypes: true })
+    .catch((error) => error?.code === "ENOENT" ? [] : Promise.reject(error));
+  const collected = [];
+
+  for (const entry of projects) {
+    if (!entry.isDirectory()) continue;
+    let projectId;
+    try {
+      projectId = safeId(entry.name);
+    } catch {
+      continue;
+    }
+    const projectRuns = await listRuns(owner, projectId, 0);
+    for (const run of projectRuns) {
+      if (run.projectId === projectId) collected.push(run);
+    }
+  }
+
+  collected.sort((left, right) => {
+    const leftTime = Date.parse(left.createdAt || "");
+    const rightTime = Date.parse(right.createdAt || "");
+    return (Number.isFinite(rightTime) ? rightTime : 0) - (Number.isFinite(leftTime) ? leftTime : 0);
+  });
+  return collected.slice(0, boundedLimit);
+}
+
 export async function startAgentScript({ owner, projectId, scriptId, inputs = {}, dryRun = false, humanApproval = null }) {
   const script = getAgentScript(scriptId);
   if (!script) throw httpError("Script agent inconnu.", 404);

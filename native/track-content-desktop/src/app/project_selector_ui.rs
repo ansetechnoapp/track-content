@@ -9,19 +9,6 @@ pub(super) const PROJECT_PANEL_HOVER_CLOSE_DELAY: Duration = Duration::from_mill
 const PROJECTS_OPEN_ID: &str = "project-sidebar-projects-open";
 
 #[cfg(windows)]
-pub(super) fn projects_list_expanded(ctx: &egui::Context) -> bool {
-    ctx.data(|data| data.get_temp::<bool>(egui::Id::new(PROJECTS_OPEN_ID)))
-        .unwrap_or(true)
-}
-
-#[cfg(windows)]
-pub(super) fn toggle_projects_list(ctx: &egui::Context) {
-    let expanded = !projects_list_expanded(ctx);
-    ctx.data_mut(|data| data.insert_temp(egui::Id::new(PROJECTS_OPEN_ID), expanded));
-    ctx.request_repaint();
-}
-
-#[cfg(windows)]
 pub(super) struct ProjectPanelInteraction {
     pinned_open: bool,
     hover_suppressed_until_trigger_exit: bool,
@@ -80,6 +67,14 @@ impl ProjectPanelInteraction {
         ctx.request_repaint();
     }
 
+    /// Force l'ouverture épinglée lors d'une navigation vers les projets.
+    pub(super) fn open_pinned(&mut self, panel_open: &mut bool) {
+        self.pinned_open = true;
+        self.hover_suppressed_until_trigger_exit = false;
+        self.hover_close_at = None;
+        *panel_open = true;
+    }
+
     pub(super) fn close_for_compact_layout(&mut self) {
         self.pinned_open = false;
         self.hover_suppressed_until_trigger_exit = true;
@@ -90,10 +85,7 @@ impl ProjectPanelInteraction {
     /// annulerait l'ouverture demandée par une capture diagnostique sans pointeur.
     #[cfg(feature = "gui-diagnostics")]
     pub(super) fn pin_open(&mut self, panel_open: &mut bool) {
-        self.pinned_open = true;
-        self.hover_suppressed_until_trigger_exit = false;
-        self.hover_close_at = None;
-        *panel_open = true;
+        self.open_pinned(panel_open);
     }
 
     pub(super) fn update_hover_visibility(
@@ -149,42 +141,39 @@ pub(super) enum ProjectSidebarRequest {
     NewBlankComposition,
     /// Ouvre le tiroir Bibliothèque existant dans le Studio.
     OpenLibrary,
-    /// Ouvre l'onglet Scripts agents existant.
-    OpenAgentScripts,
     /// Sélectionne une vue du Studio ; la coque y navigue si l'utilisateur en est sorti.
     StudioViewSelected(super::app_state::EditingStudioView),
+    /// Ouvre ou active une destination globale de la Sidebar.
+    NavigateTo(super::Screen),
+    /// Active le projet dans le Studio et ouvre cet espace de travail.
+    ActivateProject(crate::storage::ProjectRegistryProjection),
+    /// Ouvre le dossier canonique du projet dans l'Explorateur Windows.
+    OpenExplorer(String),
+    /// Ouvre la galerie globale du projet.
+    OpenMediaGallery(String),
+    /// Ouvre la modale canonique de création en deux temps.
+    OpenCreationModal,
+    /// Ouvre l'onglet Dossier sur le dossier ciblé.
+    OpenDossierTabFor(String),
 }
 
 #[cfg(windows)]
 pub(super) struct ProjectSidebarOutput {
-    pub(super) selected_project: Option<crate::storage::ProjectRegistryProjection>,
     pub(super) rect: Option<egui::Rect>,
     pub(super) request: Option<ProjectSidebarRequest>,
 }
 
 #[cfg(windows)]
-pub(super) fn project_panel_toggle_button(
-    ui: &mut egui::Ui,
-    panel_open: bool,
-    studio_sidebar: bool,
-) -> egui::Response {
+pub(super) fn project_panel_toggle_button(ui: &mut egui::Ui, panel_open: bool) -> egui::Response {
     let (icon, tooltip) = if panel_open {
         (
             crate::shell_icons::Icon::CollapseSidebar,
-            if studio_sidebar {
-                "Masquer la liste Projets"
-            } else {
-                "Masquer le panneau Projets"
-            },
+            "Masquer le panneau Projets",
         )
     } else {
         (
             crate::shell_icons::Icon::ExpandSidebar,
-            if studio_sidebar {
-                "Afficher la liste Projets"
-            } else {
-                "Afficher le panneau Projets"
-            },
+            "Afficher le panneau Projets",
         )
     };
     let response = crate::shell_icons::icon_button(
@@ -206,8 +195,10 @@ pub(super) fn active_project_sidebar(
     ctx: &egui::Context,
     panel_open: bool,
     sidebar_width: f32,
+    active_screen: super::Screen,
     studio_sidebar: bool,
     projects: &[crate::storage::ProjectRegistryProjection],
+    archived_projects: &[crate::storage::ProjectRegistryProjection],
     active_project_id: &str,
     search_query: &mut String,
     workspace: &crate::editing_studio::Workspace,
@@ -216,7 +207,6 @@ pub(super) fn active_project_sidebar(
 ) -> ProjectSidebarOutput {
     if !panel_open {
         return ProjectSidebarOutput {
-            selected_project: None,
             rect: None,
             request: None,
         };
@@ -235,6 +225,14 @@ pub(super) fn active_project_sidebar(
                     || project.title.to_lowercase().contains(&normalized_query))
         })
         .collect::<Vec<_>>();
+    let matching_archived_projects = archived_projects
+        .iter()
+        .filter(|project| {
+            normalized_query.is_empty()
+                || project.folder_id.to_lowercase().contains(&normalized_query)
+                || project.title.to_lowercase().contains(&normalized_query)
+        })
+        .collect::<Vec<_>>();
     let result_count = matching_projects.len();
     let count_label = if normalized_query.is_empty() {
         format!(
@@ -247,17 +245,20 @@ pub(super) fn active_project_sidebar(
             if result_count == 1 { "" } else { "s" }
         )
     };
-    let mut selected_project_id = active_project_id.to_owned();
     let mut request = None;
 
     let search_open_id = egui::Id::new("project-sidebar-search-open");
     let projects_open_id = egui::Id::new(PROJECTS_OPEN_ID);
+    let archived_open_id = egui::Id::new("project-sidebar-archived-open");
     let mut search_open = ctx
         .data(|data| data.get_temp::<bool>(search_open_id))
         .unwrap_or(false);
     let mut projects_expanded = ctx
         .data(|data| data.get_temp::<bool>(projects_open_id))
         .unwrap_or(true);
+    let mut archived_expanded = ctx
+        .data(|data| data.get_temp::<bool>(archived_open_id))
+        .unwrap_or(false);
     let mut search_needs_focus = false;
     let mut search_has_focus = false;
 
@@ -273,8 +274,8 @@ pub(super) fn active_project_sidebar(
         .resizable(false)
         .frame(
             egui::Frame::new()
-                .fill(tokens::SIDEBAR_BG)
-                .stroke(egui::Stroke::new(1.0, tokens::SEPARATOR))
+                .fill(tokens::SIDEBAR_BG())
+                .stroke(egui::Stroke::new(1.0, tokens::SEPARATOR()))
                 .inner_margin(egui::Margin::symmetric(10, 10)),
         )
         .show(ctx, |ui| {
@@ -283,49 +284,21 @@ pub(super) fn active_project_sidebar(
             // ── En-tête : sélecteur, messages du Studio et recherche ────────────
             let header_row_width = ui.available_width();
             ui.allocate_ui_with_layout(
-                egui::vec2(header_row_width, if studio_sidebar { 56.0 } else { 28.0 }),
-                egui::Layout::top_down(egui::Align::Min),
+                egui::vec2(header_row_width, 28.0),
+                egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-                    if studio_sidebar {
-                        draw_global_workspace_selector(ui);
-                        ui.add_space(2.0);
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(header_row_width, 28.0),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
-                                project_sidebar_header_actions_ui(
-                                    ui,
-                                    ctx,
-                                    &mut search_open,
-                                    &mut search_needs_focus,
-                                    search_query,
-                                    workspace,
-                                    render_status.is_some(),
-                                    render_status.is_some_and(|status| status.error.is_some()),
-                                    render_busy_elsewhere,
-                                );
-                            },
-                        );
-                    } else {
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(header_row_width, 28.0),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
-                                draw_global_workspace_selector(ui);
-                                project_sidebar_header_actions_ui(
-                                    ui,
-                                    ctx,
-                                    &mut search_open,
-                                    &mut search_needs_focus,
-                                    search_query,
-                                    workspace,
-                                    render_status.is_some(),
-                                    render_status.is_some_and(|status| status.error.is_some()),
-                                    render_busy_elsewhere,
-                                );
-                            },
-                        );
-                    }
+                    draw_global_workspace_selector(ui);
+                    project_sidebar_header_actions_ui(
+                        ui,
+                        ctx,
+                        &mut search_open,
+                        &mut search_needs_focus,
+                        search_query,
+                        workspace,
+                        render_status.is_some(),
+                        render_status.is_some_and(|status| status.error.is_some()),
+                        render_busy_elsewhere,
+                    );
                 },
             );
 
@@ -334,8 +307,8 @@ pub(super) fn active_project_sidebar(
                 ui.add_space(6.0);
                 let search_width = ui.available_width();
                 let search_frame = egui::Frame::new()
-                    .fill(tokens::ROW_HOVER_BG)
-                    .stroke(egui::Stroke::new(1.0, tokens::SEPARATOR))
+                    .fill(tokens::ROW_HOVER_BG())
+                    .stroke(egui::Stroke::new(1.0, tokens::SEPARATOR()))
                     .corner_radius(egui::CornerRadius::same(6))
                     .inner_margin(egui::Margin::symmetric(8, 0))
                     .show(ui, |ui| {
@@ -349,7 +322,7 @@ pub(super) fn active_project_sidebar(
                                 ui.painter(),
                                 icon_rect,
                                 Icon::Search,
-                                tokens::TEXT_MUTED,
+                                tokens::TEXT_MUTED(),
                             );
                             ui.add_sized(
                                 egui::vec2(ui.available_width(), 28.0),
@@ -371,24 +344,27 @@ pub(super) fn active_project_sidebar(
                     ui.painter().rect_stroke(
                         search_frame.response.rect,
                         egui::CornerRadius::same(6),
-                        egui::Stroke::new(1.0, tokens::ACCENT),
+                        egui::Stroke::new(1.0, tokens::ACCENT()),
                         egui::StrokeKind::Inside,
                     );
                 }
             }
 
-            // ── Vues du Studio ──────────────────────────────────────────────
-            if !studio_sidebar {
-                draw_project_creation_button(ui, workspace, &mut request);
-            }
-            ui.add_space(8.0);
+            // ── Action primaire et destinations globales ─────────────────────
+            ui.add_space(6.0);
+            draw_project_creation_button(ui, workspace, &mut request);
+            ui.add_space(4.0);
+            draw_global_destinations_bar_ui(ui, active_screen, &mut request);
+            ui.add_space(4.0);
+            ui.separator();
+
+            ui.add_space(4.0);
+
+            // ── Vues du Studio ───────────────────────────────────────────────
             if let Some(view) =
                 super::editing_studio_editor_ui::studio_views_sidebar_ui(ui, workspace, editor_ui)
             {
                 request = Some(ProjectSidebarRequest::StudioViewSelected(view));
-            }
-            if studio_sidebar {
-                draw_project_creation_button(ui, workspace, &mut request);
             }
 
             // ── Arborescence des projets ────────────────────────────────────
@@ -410,9 +386,9 @@ pub(super) fn active_project_sidebar(
                     Icon::ChevronRight
                 },
                 if projects_expanded {
-                    tokens::TEXT_PRIMARY
+                    tokens::TEXT_PRIMARY()
                 } else {
-                    tokens::TEXT_MUTED
+                    tokens::TEXT_MUTED()
                 },
             );
             ui.painter().text(
@@ -424,9 +400,9 @@ pub(super) fn active_project_sidebar(
                 "Projets",
                 super::editing_studio_theme::bold_font(ctx, 12.5),
                 if projects_expanded {
-                    tokens::TEXT_PRIMARY
+                    tokens::TEXT_PRIMARY()
                 } else {
-                    tokens::TEXT_SECONDARY
+                    tokens::TEXT_SECONDARY()
                 },
             );
             ui.painter().text(
@@ -437,7 +413,7 @@ pub(super) fn active_project_sidebar(
                 egui::Align2::RIGHT_CENTER,
                 count_label,
                 super::editing_studio_theme::ui_font(ctx, 10.0),
-                tokens::TEXT_MUTED,
+                tokens::TEXT_MUTED(),
             );
             if projects_header_response.clicked() {
                 projects_expanded = !projects_expanded;
@@ -451,8 +427,7 @@ pub(super) fn active_project_sidebar(
 
             if projects_expanded {
                 ui.add_space(2.0);
-                let reserved_height = if studio_sidebar { 72.0 } else { 0.0 };
-                let projects_max_height = (ui.available_height() - reserved_height).max(0.0);
+                let projects_max_height = ui.available_height().max(0.0);
                 egui::ScrollArea::vertical()
                     .id_salt("active-project-sidebar-results")
                     .max_height(projects_max_height)
@@ -460,29 +435,119 @@ pub(super) fn active_project_sidebar(
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         for project in &matching_projects {
-                            let is_active = selected_project_id == project.project_id;
-                            let row_label = format!("{} {}", project.folder_id, project.title);
-                            let response = tokens::sidebar_row_ui_with_fill(
-                                ui,
-                                Some(Icon::Projects),
-                                &row_label,
-                                is_active,
-                                tokens::PROJECT_ROW_HEIGHT,
-                                tokens::PROJECT_ROW_BG,
-                                tokens::PROJECT_ROW_STROKE,
-                            )
-                            .on_hover_text(format!("{}\n{}", project.title, project.project_id));
-                            if response.clicked() {
-                                selected_project_id = project.project_id.clone();
+                            let is_active = active_project_id == project.project_id;
+                            let (row_response, kebab_response) =
+                                tokens::sidebar_project_row_ui(ui, project, is_active);
+                            let row_response = row_response.on_hover_text(format!(
+                                "{}\n{}",
+                                project.title, project.project_id
+                            ));
+                            if row_response.clicked() {
+                                search_query.clear();
+                                request = Some(ProjectSidebarRequest::ActivateProject(
+                                    (*project).clone(),
+                                ));
                             }
+                            if row_response.secondary_clicked()
+                                || kebab_response.secondary_clicked()
+                            {
+                                egui::Popup::open_id(
+                                    ctx,
+                                    egui::Popup::default_response_id(&kebab_response),
+                                );
+                            }
+                            project_row_context_menu(
+                                project,
+                                is_active,
+                                &kebab_response,
+                                &mut request,
+                            );
                         }
 
                         if matching_projects.is_empty() {
                             ui.label(
                                 egui::RichText::new("Aucun projet trouvé")
                                     .size(11.5)
-                                    .color(tokens::TEXT_MUTED),
+                                    .color(tokens::TEXT_MUTED()),
                             );
+                        }
+                        if !matching_archived_projects.is_empty() {
+                            ui.add_space(8.0);
+                            let (archived_header_rect, archived_header_response) = ui
+                                .allocate_exact_size(
+                                    egui::vec2(ui.available_width(), 22.0),
+                                    egui::Sense::click(),
+                                );
+                            crate::shell_icons::paint(
+                                ui.painter(),
+                                egui::Rect::from_center_size(
+                                    egui::pos2(
+                                        archived_header_rect.left() + 6.0,
+                                        archived_header_rect.center().y,
+                                    ),
+                                    egui::vec2(12.0, 12.0),
+                                ),
+                                if archived_expanded {
+                                    Icon::ChevronDown
+                                } else {
+                                    Icon::ChevronRight
+                                },
+                                tokens::TEXT_MUTED(),
+                            );
+                            ui.painter().text(
+                                egui::pos2(
+                                    archived_header_rect.left() + 16.0,
+                                    archived_header_rect.center().y,
+                                ),
+                                egui::Align2::LEFT_CENTER,
+                                "Projets archivés",
+                                super::editing_studio_theme::bold_font(ctx, 12.0),
+                                tokens::TEXT_SECONDARY(),
+                            );
+                            ui.painter().text(
+                                egui::pos2(
+                                    archived_header_rect.right(),
+                                    archived_header_rect.center().y,
+                                ),
+                                egui::Align2::RIGHT_CENTER,
+                                matching_archived_projects.len().to_string(),
+                                super::editing_studio_theme::ui_font(ctx, 10.0),
+                                tokens::TEXT_MUTED(),
+                            );
+                            if archived_header_response.clicked() {
+                                archived_expanded = !archived_expanded;
+                                ctx.request_repaint();
+                            }
+                            archived_header_response.on_hover_text(if archived_expanded {
+                                "Masquer les projets archivés"
+                            } else {
+                                "Afficher les projets archivés"
+                            });
+                            if archived_expanded {
+                                ui.add_space(2.0);
+                                for project in &matching_archived_projects {
+                                    let (row_response, kebab_response) =
+                                        tokens::sidebar_project_row_ui(ui, project, false);
+                                    let row_response = row_response.on_hover_text(format!(
+                                        "{}\n{} · projet archivé",
+                                        project.title, project.project_id
+                                    ));
+                                    if row_response.secondary_clicked()
+                                        || kebab_response.secondary_clicked()
+                                    {
+                                        egui::Popup::open_id(
+                                            ctx,
+                                            egui::Popup::default_response_id(&kebab_response),
+                                        );
+                                    }
+                                    project_row_context_menu(
+                                        project,
+                                        false,
+                                        &kebab_response,
+                                        &mut request,
+                                    );
+                                }
+                            }
                         }
                     });
             }
@@ -500,17 +565,6 @@ pub(super) fn active_project_sidebar(
                 {
                     request = Some(ProjectSidebarRequest::OpenLibrary);
                 }
-                if crate::app::studio_shell_theme::sidebar_row_ui(
-                    ui,
-                    Some(Icon::TextLines),
-                    "Scripts agents",
-                    false,
-                    crate::app::studio_shell_theme::VIEW_ROW_HEIGHT,
-                )
-                .clicked()
-                {
-                    request = Some(ProjectSidebarRequest::OpenAgentScripts);
-                }
             }
 
             if search_has_focus
@@ -518,29 +572,17 @@ pub(super) fn active_project_sidebar(
                 && ui.input(|input| input.key_pressed(egui::Key::Enter))
             {
                 if let Some(project) = matching_projects.first() {
-                    selected_project_id = project.project_id.clone();
+                    request = Some(ProjectSidebarRequest::ActivateProject((*project).clone()));
                     search_query.clear();
                 }
             }
         });
     ctx.data_mut(|data| data.insert_temp(search_open_id, search_open));
     ctx.data_mut(|data| data.insert_temp(projects_open_id, projects_expanded));
+    ctx.data_mut(|data| data.insert_temp(archived_open_id, archived_expanded));
     let panel_rect = panel_response.response.rect;
 
-    if selected_project_id == active_project_id {
-        return ProjectSidebarOutput {
-            selected_project: None,
-            rect: Some(panel_rect),
-            request,
-        };
-    }
-    search_query.clear();
-    let selected_project = projects
-        .iter()
-        .find(|project| project.project_id == selected_project_id && !project.archived)
-        .cloned();
     ProjectSidebarOutput {
-        selected_project,
         rect: Some(panel_rect),
         request,
     }
@@ -555,7 +597,6 @@ fn draw_project_creation_button(
     use crate::app::studio_shell_theme as tokens;
     use crate::shell_icons::Icon;
 
-    ui.add_space(8.0);
     let create_button = tokens::sidebar_button_ui(
         ui,
         Icon::Plus,
@@ -570,6 +611,11 @@ fn draw_project_creation_button(
         .frame(sidebar_popup_frame())
         .show(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
+            if ui.button("Nouveau projet complet…").clicked() {
+                *request = Some(ProjectSidebarRequest::OpenCreationModal);
+                ui.close();
+            }
+            ui.separator();
             let blank_label = if has_active_project {
                 "Crée un montage vide dans le projet actif."
             } else {
@@ -596,6 +642,107 @@ fn draw_project_creation_button(
 }
 
 #[cfg(windows)]
+fn draw_global_destinations_bar_ui(
+    ui: &mut egui::Ui,
+    active_screen: super::Screen,
+    request: &mut Option<ProjectSidebarRequest>,
+) {
+    use crate::app::studio_shell_theme as tokens;
+    use crate::shell_icons::Icon;
+
+    let bar_width = ui.available_width();
+    let item_spacing = 4.0;
+    let button_width = ((bar_width - 3.0 * item_spacing) / 4.0)
+        .floor()
+        .clamp(26.0, 57.0);
+    let button_size = egui::vec2(button_width, 26.0);
+
+    let (bar_rect, _) =
+        ui.allocate_exact_size(egui::vec2(bar_width, button_size.y), egui::Sense::hover());
+    let row_width = button_width * 4.0 + item_spacing * 3.0;
+    let first_button_x = bar_rect.left() + ((bar_width - row_width) / 2.0).max(0.0);
+    let button_y = bar_rect.center().y - button_size.y / 2.0;
+
+    for (index, (screen, icon, label)) in [
+        (super::Screen::Home, Icon::Home, "Accueil agents"),
+        (super::Screen::AgentScripts, Icon::AgentScripts, "Scripts agents"),
+        (
+            super::Screen::Production,
+            Icon::Production,
+            "Nouvelle production",
+        ),
+        (super::Screen::Settings, Icon::Settings, "Paramètres"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let is_active = active_screen == screen;
+        let rect = egui::Rect::from_min_size(
+            egui::pos2(
+                first_button_x + index as f32 * (button_width + item_spacing),
+                button_y,
+            ),
+            button_size,
+        );
+        let response = ui.interact(
+            rect,
+            ui.make_persistent_id(("global-sidebar-destination", label)),
+            egui::Sense::click(),
+        );
+
+        let bg_fill = if is_active {
+            tokens::ACTIVE_CAPSULE_BG()
+        } else if response.is_pointer_button_down_on() {
+            tokens::ACTIVE_CAPSULE_BG()
+        } else if response.hovered() {
+            tokens::ROW_HOVER_BG()
+        } else {
+            tokens::PRIMARY_BUTTON_BG()
+        };
+        let stroke = if is_active {
+            egui::Stroke::new(1.0, tokens::ACCENT())
+        } else {
+            egui::Stroke::new(1.0, tokens::PRIMARY_BUTTON_STROKE())
+        };
+
+        ui.painter().rect_filled(rect, tokens::CAPSULE_RADIUS, bg_fill);
+        ui.painter().rect_stroke(
+            rect,
+            tokens::CAPSULE_RADIUS,
+            stroke,
+            egui::StrokeKind::Inside,
+        );
+
+        let icon_color = if is_active {
+            tokens::ACCENT()
+        } else if response.hovered() {
+            tokens::TEXT_PRIMARY()
+        } else {
+            tokens::TEXT_SECONDARY()
+        };
+        crate::shell_icons::paint(
+            ui.painter(),
+            egui::Rect::from_center_size(rect.center(), egui::vec2(14.0, 14.0)),
+            icon,
+            icon_color,
+        );
+
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::Button,
+                ui.is_enabled(),
+                is_active,
+                label,
+            )
+        });
+        let response = response.on_hover_text(label);
+        if response.clicked() {
+            *request = Some(ProjectSidebarRequest::NavigateTo(screen));
+        }
+    }
+}
+
+#[cfg(windows)]
 #[allow(clippy::too_many_arguments)]
 fn project_sidebar_header_actions_ui(
     ui: &mut egui::Ui,
@@ -619,9 +766,9 @@ fn project_sidebar_header_actions_ui(
         let bell = tokens::sidebar_button_ui(ui, Icon::Bell, None, egui::vec2(26.0, 26.0));
         if render_active || render_busy_elsewhere {
             let badge = if render_error {
-                super::editing_studio_theme::ERROR
+                super::editing_studio_theme::ERROR()
             } else {
-                tokens::ACCENT
+                tokens::ACCENT()
             };
             ui.painter().circle_filled(
                 egui::pos2(bell.rect.right() - 4.0, bell.rect.top() + 5.0),
@@ -641,7 +788,7 @@ fn project_sidebar_header_actions_ui(
             ui.painter().rect_stroke(
                 loupe_rect,
                 tokens::CAPSULE_RADIUS,
-                egui::Stroke::new(1.0, tokens::ACCENT),
+                egui::Stroke::new(1.0, tokens::ACCENT()),
                 egui::StrokeKind::Inside,
             );
         }
@@ -662,16 +809,21 @@ fn project_sidebar_header_actions_ui(
 #[cfg(windows)]
 fn sidebar_popup_style(style: &mut egui::Style) {
     use crate::app::studio_shell_theme as tokens;
-    style.visuals.widgets.noninteractive.fg_stroke =
-        egui::Stroke::new(1.0, super::editing_studio_theme::TEXT);
-    style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, tokens::TEXT_SECONDARY);
-    style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, tokens::SEPARATOR);
-    style.visuals.widgets.hovered.bg_fill = super::editing_studio_theme::HOVER;
-    style.visuals.widgets.hovered.fg_stroke =
-        egui::Stroke::new(1.0, super::editing_studio_theme::TEXT);
-    style.visuals.widgets.active.bg_fill = super::editing_studio_theme::ACTIVE;
-    style.visuals.widgets.active.fg_stroke =
-        egui::Stroke::new(1.0, super::editing_studio_theme::TEXT);
+    let widgets = &mut style.visuals.widgets;
+    widgets.noninteractive.bg_fill = tokens::SIDEBAR_BG();
+    widgets.noninteractive.weak_bg_fill = tokens::SIDEBAR_BG();
+    widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, tokens::TEXT_MUTED());
+    widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, tokens::SEPARATOR());
+    widgets.inactive.bg_fill = tokens::PRIMARY_BUTTON_BG();
+    widgets.inactive.weak_bg_fill = tokens::PRIMARY_BUTTON_BG();
+    widgets.inactive.fg_stroke = egui::Stroke::new(1.0, tokens::TEXT_PRIMARY());
+    widgets.inactive.bg_stroke = egui::Stroke::new(1.0, tokens::SEPARATOR());
+    widgets.hovered.bg_fill = tokens::ROW_HOVER_BG();
+    widgets.hovered.weak_bg_fill = tokens::ROW_HOVER_BG();
+    widgets.hovered.fg_stroke = egui::Stroke::new(1.0, tokens::TEXT_PRIMARY());
+    widgets.active.bg_fill = tokens::ACTIVE_CAPSULE_BG();
+    widgets.active.weak_bg_fill = tokens::ACTIVE_CAPSULE_BG();
+    widgets.active.fg_stroke = egui::Stroke::new(1.0, tokens::TEXT_PRIMARY());
     style.spacing.button_padding = egui::vec2(8.0, 4.0);
     style.spacing.interact_size.y = 26.0;
 }
@@ -680,10 +832,95 @@ fn sidebar_popup_style(style: &mut egui::Style) {
 fn sidebar_popup_frame() -> egui::Frame {
     use crate::app::studio_shell_theme as tokens;
     egui::Frame::new()
-        .fill(tokens::ACTIVE_CAPSULE_BG)
-        .stroke(egui::Stroke::new(1.0, tokens::ACTIVE_CAPSULE_STROKE))
+        .fill(tokens::SIDEBAR_BG())
+        .stroke(egui::Stroke::new(1.0, tokens::SEPARATOR()))
         .corner_radius(tokens::CAPSULE_RADIUS)
         .inner_margin(egui::Margin::same(6))
+}
+
+#[cfg(windows)]
+fn project_row_context_menu(
+    project: &crate::storage::ProjectRegistryProjection,
+    is_active: bool,
+    kebab_response: &egui::Response,
+    request: &mut Option<ProjectSidebarRequest>,
+) {
+    egui::Popup::menu(kebab_response)
+        .align(egui::RectAlign::TOP_END)
+        .width(260.0)
+        .style(sidebar_popup_style)
+        .frame(sidebar_popup_frame())
+        .show(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            if project.archived {
+                ui.add_enabled(false, egui::Button::new("Projet archivé"));
+            } else if is_active {
+                ui.add_enabled(false, egui::Button::new("Actif dans le Studio"));
+            } else if ui.button("Ouvrir dans le Studio").clicked() {
+                *request = Some(ProjectSidebarRequest::ActivateProject(project.clone()));
+                ui.close();
+            }
+
+            if ui
+                .button("Ouvrir le dossier local")
+                .on_hover_text("Ouvre project/<dossier> dans l’Explorateur Windows.")
+                .clicked()
+            {
+                *request = Some(ProjectSidebarRequest::OpenExplorer(
+                    project.folder_id.clone(),
+                ));
+                ui.close();
+            }
+            if ui
+                .button("Médias du projet")
+                .on_hover_text("Consulte les médias associés à ce projet.")
+                .clicked()
+            {
+                *request = Some(ProjectSidebarRequest::OpenMediaGallery(
+                    project.project_id.clone(),
+                ));
+                ui.close();
+            }
+            if ui
+                .button("Dossier & Prompts")
+                .on_hover_text("Ouvre Info.md, plan.md et Prompts.md dans le volet Dossier.")
+                .clicked()
+            {
+                *request = Some(ProjectSidebarRequest::OpenDossierTabFor(
+                    project.folder_id.clone(),
+                ));
+                ui.close();
+            }
+
+            ui.separator();
+            let link_label = if project.link_status == "verified" {
+                format!(
+                    "Liaison CapCut vérifiée · {}",
+                    project.draft_id.as_deref().unwrap_or("sans draftId")
+                )
+            } else {
+                format!(
+                    "Liaison CapCut · {}",
+                    project.link_issue.as_deref().unwrap_or("à vérifier")
+                )
+            };
+            ui.add_enabled(false, egui::Button::new(link_label))
+                .on_hover_text("État en lecture seule issu du registre projet.");
+            if ui.button("Copier le projectId").clicked() {
+                ui.ctx().copy_text(project.project_id.clone());
+                ui.close();
+            }
+
+            ui.separator();
+            let archive_label = if project.archived {
+                "Désarchiver le projet"
+            } else {
+                "Archiver le projet"
+            };
+            ui.add_enabled(false, egui::Button::new(archive_label)).on_hover_text(
+                "Indisponible : la source canonique de projets n’est pas accessible pour valider cette mutation.",
+            );
+        });
 }
 
 #[cfg(not(windows))]

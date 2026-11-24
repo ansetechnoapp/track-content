@@ -30,10 +30,10 @@ pub(super) fn draw_timeline_toolbar(
     fit_zoom: f32,
 ) {
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, egui::CornerRadius::ZERO, STRIP);
+    painter.rect_filled(rect, egui::CornerRadius::ZERO, STRIP());
     painter.line_segment(
         [rect.left_bottom(), rect.right_bottom()],
-        egui::Stroke::new(1.0, SEPARATOR),
+        egui::Stroke::new(1.0, SEPARATOR()),
     );
 
     let width = rect.width();
@@ -72,13 +72,13 @@ pub(super) fn draw_timeline_toolbar(
     left_ui.label(
         egui::RichText::new(format_timecode_us(playhead_us))
             .font(timecode_font.clone())
-            .color(ACCENT),
+            .color(ACCENT()),
     );
     if width >= TIGHT_WIDTH {
         left_ui.label(
             egui::RichText::new(format!("/ {}", format_timecode_us(duration_us)))
                 .font(timecode_font)
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
     }
     vertical_separator(&mut left_ui);
@@ -123,7 +123,7 @@ pub(super) fn draw_timeline_toolbar(
         TimelineIcon::Split,
         can_split,
         false,
-        ACCENT,
+        ACCENT(),
     ) {
         if let Some(target_id) = split_targets.first() {
             workspace.composition.select_clip(Some(target_id.clone()));
@@ -140,7 +140,7 @@ pub(super) fn draw_timeline_toolbar(
         TimelineIcon::AutoSnap,
         true,
         snap_enabled,
-        ACCENT,
+        ACCENT(),
     ) {
         editor_ui.audio_timeline_snap_enabled = Some(!snap_enabled);
         ctx.request_repaint();
@@ -236,7 +236,7 @@ pub(super) fn draw_timeline_toolbar(
     center_ui.label(
         egui::RichText::new(format!("{}%", (zoom * 100.0).round()))
             .size(TEXT_SMALL)
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
     );
     density_button(&mut center_ui, ctx);
 
@@ -296,7 +296,7 @@ fn vertical_separator(ui: &mut egui::Ui) {
             egui::pos2(rect.center().x, rect.top()),
             egui::pos2(rect.center().x, rect.bottom()),
         ],
-        egui::Stroke::new(1.0, SEPARATOR),
+        egui::Stroke::new(1.0, SEPARATOR()),
     );
 }
 
@@ -310,10 +310,10 @@ fn small_button(
         egui::Button::new(
             egui::RichText::new(label)
                 .size(TEXT_SMALL)
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         )
-        .fill(PANEL_RAISED)
-        .stroke(egui::Stroke::new(0.5, SEPARATOR))
+        .fill(PANEL_RAISED())
+        .stroke(egui::Stroke::new(0.5, SEPARATOR()))
         .corner_radius(4.0)
         .min_size(egui::vec2(width, 20.0)),
     );
@@ -329,15 +329,15 @@ fn capsule_button(ui: &mut egui::Ui, label: &str, active: bool, tooltip: &str) -
             egui::RichText::new(label)
                 .size(TEXT_SMALL)
                 .color(if active {
-                    egui::Color32::from_rgb(20, 20, 20)
+                    ON_ACCENT()
                 } else {
-                    TEXT
+                    TEXT()
                 }),
         )
-        .fill(if active { ACCENT } else { PANEL_RAISED })
+        .fill(if active { ACCENT() } else { PANEL_RAISED() })
         .stroke(egui::Stroke::new(
             0.5,
-            if active { ACCENT } else { SEPARATOR },
+            if active { ACCENT() } else { SEPARATOR() },
         ))
         .corner_radius(9.0)
         .min_size(egui::vec2(0.0, 20.0)),
@@ -359,14 +359,14 @@ fn zoom_slider(ui: &mut egui::Ui, ctx: &egui::Context, track_width: f32, zoom: f
         egui::vec2(rect.width() - 12.0, 3.0),
     );
     let knob_x = track.left() + zoom_to_ratio(zoom) * track.width();
-    painter.rect_filled(track, 1.5, INPUT_BG);
+    painter.rect_filled(track, 1.5, INPUT_BG());
     painter.circle_filled(
         egui::pos2(knob_x, rect.center().y),
         5.0,
         if response.hovered() || response.dragged() {
-            ACCENT_HOVER
+            ACCENT_HOVER()
         } else {
-            ACCENT
+            ACCENT()
         },
     );
     if !response.dragged() {
@@ -410,11 +410,11 @@ fn measurement_badge(ui: &mut egui::Ui, ctx: &egui::Context, readout: &AudioMete
         return;
     }
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, egui::CornerRadius::same(3), INPUT_BG);
+    painter.rect_filled(rect, egui::CornerRadius::same(3), INPUT_BG());
     painter.rect_stroke(
         rect,
         egui::CornerRadius::same(3),
-        egui::Stroke::new(0.5, SEPARATOR),
+        egui::Stroke::new(0.5, SEPARATOR()),
         egui::StrokeKind::Inside,
     );
 
@@ -422,24 +422,24 @@ fn measurement_badge(ui: &mut egui::Ui, ctx: &egui::Context, readout: &AudioMete
         painter.circle_filled(
             egui::pos2(rect.left() + 8.0, rect.center().y),
             3.0,
-            TEXT_DISABLED,
+            TEXT_DISABLED(),
         );
         painter.text(
             egui::pos2(rect.left() + 15.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
             "hors lecture",
             mono_font(ctx, 10.0),
-            TEXT_MUTED,
+            TEXT_MUTED(),
         );
         return;
     };
 
     let dot = if snapshot.true_peak_dbtp > -1.0 {
-        ERROR
+        ERROR()
     } else if snapshot.short_term_lufs > -12.0 || snapshot.short_term_lufs < -20.0 {
-        WARNING
+        WARNING()
     } else {
-        COMMENT_RESOLVED
+        COMMENT_RESOLVED()
     };
     painter.circle_filled(egui::pos2(rect.left() + 8.0, rect.center().y), 3.0, dot);
     let font = mono_font(ctx, 10.0);
@@ -468,15 +468,15 @@ fn line_with_value(
 ) {
     // La largeur du libellé se mesure avant de poser le nombre : les deux
     // textes doivent se suivre sans chevaucher.
-    let galley = painter.layout_no_wrap(label.to_owned(), font.clone(), TEXT_MUTED);
+    let galley = painter.layout_no_wrap(label.to_owned(), font.clone(), TEXT_MUTED());
     let label_width = galley.size().x;
-    painter.text(pos, egui::Align2::LEFT_TOP, label, font.clone(), TEXT_MUTED);
+    painter.text(pos, egui::Align2::LEFT_TOP, label, font.clone(), TEXT_MUTED());
     painter.text(
         pos + egui::vec2(label_width, 0.0),
         egui::Align2::LEFT_TOP,
         value,
         font,
-        TEXT,
+        TEXT(),
     );
 }
 

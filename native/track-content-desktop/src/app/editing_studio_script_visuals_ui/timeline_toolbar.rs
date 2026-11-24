@@ -1,10 +1,8 @@
 use super::egui;
 use super::{ScriptVisualsUiState, TEXT_MUTED, mark_dirty};
+use super::super::editing_studio_theme;
 use crate::editing_studio::{ScriptVisualDocument, Workspace as StudioWorkspace};
 
-const STRIP: egui::Color32 = egui::Color32::from_rgb(21, 25, 34);
-const SEPARATOR: egui::Color32 = egui::Color32::from_rgb(52, 62, 80);
-const ACCENT: egui::Color32 = egui::Color32::from_rgb(37, 203, 213);
 const MIN_SCALE: f32 = 0.01;
 const MAX_SCALE: f32 = 360.0;
 
@@ -18,10 +16,10 @@ pub(super) fn draw_timeline_toolbar(
     timeline_end_us: i64,
 ) {
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, egui::CornerRadius::ZERO, STRIP);
+    painter.rect_filled(rect, egui::CornerRadius::ZERO, editing_studio_theme::STRIP());
     painter.line_segment(
         [rect.left_bottom(), rect.right_bottom()],
-        egui::Stroke::new(1.0, SEPARATOR),
+        egui::Stroke::new(1.0, editing_studio_theme::SEPARATOR()),
     );
 
     let width = rect.width();
@@ -46,12 +44,12 @@ pub(super) fn draw_timeline_toolbar(
     left.label(
         egui::RichText::new(format_timecode_us(playhead_us))
             .font(mono.clone())
-            .color(ACCENT),
+            .color(editing_studio_theme::ACCENT()),
     );
     left.label(
         egui::RichText::new(format!("/ {}", format_timecode_us(timeline_end_us)))
             .font(mono)
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
     );
     vsep(&mut left);
 
@@ -161,7 +159,7 @@ pub(super) fn draw_timeline_toolbar(
     right.label(
         egui::RichText::new(format!("{:.0}%", state.timeline_pixels_per_second / 0.72 * 100.0))
             .size(10.0)
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
     );
 }
 
@@ -169,7 +167,7 @@ fn vsep(ui: &mut egui::Ui) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(9.0, 18.0), egui::Sense::hover());
     ui.painter().line_segment(
         [egui::pos2(rect.center().x, rect.top()), egui::pos2(rect.center().x, rect.bottom())],
-        egui::Stroke::new(1.0, SEPARATOR),
+        egui::Stroke::new(1.0, editing_studio_theme::SEPARATOR()),
     );
 }
 

@@ -243,3 +243,63 @@ test("the native bridge exposes the complete script history instead of the web m
     await rm(runRoot, { recursive: true, force: true });
   }
 });
+
+test("the cockpit bridge lists runs across projects and exposes scheduler status only to hub requests", async () => {
+  const runRoot = await mkdtemp(join(os.tmpdir(), "track-desktop-agent-runs-all-"));
+  const ownerHash = createHash("sha256").update("desktop").digest("hex");
+  const createdAt = new Date().toISOString();
+  try {
+    for (const projectId of ["cockpit-project-a", "cockpit-project-b"]) {
+      const scope = join(runRoot, ownerHash, projectId);
+      await mkdir(scope, { recursive: true });
+      await writeFile(join(scope, `agent-run-${projectId}.json`), JSON.stringify({
+        runId: `agent-run-${projectId}`,
+        projectId,
+        scriptId: "runtime.node-version",
+        status: "completed",
+        createdAt,
+        updatedAt: createdAt,
+        inputs: {},
+        logs: [],
+      }));
+    }
+    const responses = await callBridge([
+      { id: "hub.runs.project:1", command: "runs", project_id: "cockpit-project-a" },
+      { id: "hub.runs.all:2", command: "runs_all", limit: 500 },
+      { id: "hub.scheduler.status:3", command: "scheduler.status" },
+      { id: "legacy.runs.all", command: "runs_all", limit: 500 },
+    ], { TRACK_AGENT_SCRIPT_RUNS_DIR: runRoot });
+    const projectHistory = responses.find((response) => response.id === "hub.runs.project:1");
+    const history = responses.find((response) => response.id === "hub.runs.all:2");
+    const scheduler = responses.find((response) => response.id === "hub.scheduler.status:3");
+    const rejected = responses.find((response) => response.id === "legacy.runs.all");
+    assert.deepEqual(projectHistory.result.map((run) => run.projectId), ["cockpit-project-a"]);
+    assert.equal(history.result.schema_version, 1);
+    assert.deepEqual(new Set(history.result.runs.map((run) => run.projectId)), new Set(["cockpit-project-a", "cockpit-project-b"]));
+    assert.equal(scheduler.id, "hub.scheduler.status:3");
+    assert.ok(scheduler.result.limits);
+    assert.ok(Array.isArray(scheduler.result.active));
+    assert.match(rejected.error, /réservée au cockpit Scripts agents/u);
+  } finally {
+    await rm(runRoot, { recursive: true, force: true });
+  }
+});
+
+test("the native bridge records dry-run without starting a command", async () => {
+  const runRoot = await mkdtemp(join(os.tmpdir(), "track-desktop-agent-dry-run-"));
+  try {
+    const [started] = await callBridge([
+      { id: "hub.run:1", command: "run", script_id: "video.tools-check", project_id: "cockpit-dry-run", inputs: {}, dry_run: true },
+    ], { TRACK_AGENT_SCRIPT_RUNS_DIR: runRoot });
+    assert.ok(started.result.runId);
+    assert.equal(started.result.dryRun, true);
+    const [status] = await callBridge([
+      { id: "hub.status:2", command: "status", project_id: "cockpit-dry-run", run_id: started.result.runId },
+    ], { TRACK_AGENT_SCRIPT_RUNS_DIR: runRoot });
+    assert.equal(status.result.dryRun, true);
+    assert.equal(status.result.status, "completed");
+    assert.ok(status.result.logs.some((entry) => entry.message.includes("aucune commande n’est exécutée")));
+  } finally {
+    await rm(runRoot, { recursive: true, force: true });
+  }
+});

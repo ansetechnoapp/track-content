@@ -24,12 +24,12 @@ pub(super) fn templates_panel(ui: &mut egui::Ui, ctx: &egui::Context, workspace:
         egui::RichText::new("GABARITS QUIZ")
             .small()
             .strong()
-            .color(ACCENT),
+            .color(ACCENT()),
     );
     ui.label(
         egui::RichText::new("Quiz Scanner Dynamique · 9:16 natif · adaptation automatique au 16:9.")
             .small()
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
     );
     ui.add_space(8.0);
 
@@ -50,7 +50,7 @@ pub(super) fn templates_panel(ui: &mut egui::Ui, ctx: &egui::Context, workspace:
                 "Choisis le format 9:16 vertical ou 16:9 paysage pour déposer un gabarit Quiz.",
             )
             .small()
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
         );
     }
     let templates = match bundled_manifests() {
@@ -61,12 +61,12 @@ pub(super) fn templates_panel(ui: &mut egui::Ui, ctx: &egui::Context, workspace:
             })
             .collect::<Vec<_>>(),
         Err(error) => {
-            ui.colored_label(egui::Color32::LIGHT_RED, format!("Manifestes Quiz indisponibles : {error}"));
+            ui.colored_label(ERROR(), format!("Manifestes Quiz indisponibles : {error}"));
             return;
         }
     };
     if templates.is_empty() {
-        ui.label(egui::RichText::new("Aucun gabarit Quiz n’est intégré.").small().color(TEXT_MUTED));
+        ui.label(egui::RichText::new("Aucun gabarit Quiz n’est intégré.").small().color(TEXT_MUTED()));
         return;
     }
 
@@ -93,7 +93,7 @@ pub(super) fn templates_panel(ui: &mut egui::Ui, ctx: &egui::Context, workspace:
             ui.label(
                 egui::RichText::new("Un seul clip natif · question, choix et cadrage restent modifiables dans l’Inspecteur.")
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
         });
 }
@@ -126,7 +126,7 @@ fn template_card(
     let thumbnail_rect = egui::Rect::from_min_size(rect.min, egui::vec2(card_w, card_w));
     let painter = ui.painter();
 
-    painter.rect_filled(thumbnail_rect, egui::CornerRadius::same(6), PANEL_RAISED);
+    painter.rect_filled(thumbnail_rect, egui::CornerRadius::same(6), PANEL_RAISED());
     paint_template_thumbnail(painter, thumbnail_rect, template);
 
     painter.rect_stroke(
@@ -134,7 +134,7 @@ fn template_card(
         egui::CornerRadius::same(6),
         egui::Stroke::new(
             if is_hovered || is_dragged { 1.5 } else { 1.0 },
-            if is_hovered || is_dragged { ACCENT } else { SEPARATOR },
+            if is_hovered || is_dragged { ACCENT() } else { SEPARATOR() },
         ),
         egui::StrokeKind::Inside,
     );
@@ -153,7 +153,7 @@ fn template_card(
         egui::Align2::CENTER_CENTER,
         "9:16",
         egui::FontId::proportional(8.5),
-        ACCENT,
+        ACCENT(),
     );
 
     let icon_center = egui::pos2(thumbnail_rect.right() - 12.0, thumbnail_rect.bottom() - 12.0);
@@ -167,7 +167,7 @@ fn template_card(
         9.0,
         egui::Stroke::new(1.0, egui::Color32::from_white_alpha(50)),
     );
-    let icon_color = if is_hovered || is_dragged { ACCENT } else { TEXT };
+    let icon_color = if is_hovered || is_dragged { ACCENT() } else { TEXT() };
     painter.line_segment(
         [icon_center - egui::vec2(4.0, 0.0), icon_center + egui::vec2(4.0, 0.0)],
         egui::Stroke::new(1.5, icon_color),
@@ -184,7 +184,7 @@ fn template_card(
     let galley = painter.layout_no_wrap(
         template.name.clone(),
         egui::FontId::proportional(11.0),
-        if is_hovered || is_dragged { ACCENT } else { TEXT },
+        if is_hovered || is_dragged { ACCENT() } else { TEXT() },
     );
     let label_pos = egui::pos2(
         (label_rect.center().x - galley.size().x * 0.5).max(label_rect.left()),
@@ -193,7 +193,7 @@ fn template_card(
     painter.galley(
         label_pos,
         galley,
-        if is_hovered || is_dragged { ACCENT } else { TEXT },
+        if is_hovered || is_dragged { ACCENT() } else { TEXT() },
     );
 
     response
@@ -203,11 +203,11 @@ fn template_card(
             egui::CursorIcon::NotAllowed
         })
         .on_hover_ui(|ui| {
-            ui.label(egui::RichText::new(template.name.clone()).strong().color(TEXT));
+            ui.label(egui::RichText::new(template.name.clone()).strong().color(TEXT()));
             ui.label(
                 egui::RichText::new(template.description.clone())
                     .size(TEXT_SMALL)
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             );
             ui.label(
                 egui::RichText::new(format!(
@@ -215,21 +215,21 @@ fn template_card(
                     template.duration_seconds_default
                 ))
                 .size(TEXT_TINY)
-                .color(ACCENT),
+                .color(ACCENT()),
             );
         });
 }
 
 fn paint_template_thumbnail(painter: &egui::Painter, rect: egui::Rect, template: &TemplateManifest) {
-    let background = manifest_color(template, "backgroundColor", PANEL);
-    let accent = manifest_color(template, "accentColor", ACCENT);
+    let background = manifest_color(template, "backgroundColor", PANEL());
+    let accent = manifest_color(template, "accentColor", ACCENT());
     let secondary = manifest_color(template, "secondaryColor", egui::Color32::from_rgb(60, 170, 109));
     painter.rect_filled(rect, egui::CornerRadius::same(6), background);
 
     match template.id.as_str() {
         "quiz-scanner-dynamic" => {
             let card = rect.shrink(rect.width() * 0.16);
-            painter.rect_filled(card, egui::CornerRadius::same(5), PANEL_HEADER);
+            painter.rect_filled(card, egui::CornerRadius::same(5), PANEL_HEADER());
             painter.rect_stroke(card, egui::CornerRadius::same(5), egui::Stroke::new(1.1, accent), egui::StrokeKind::Inside);
             for row in 0..3 {
                 let y = card.top() + card.height() * (0.38 + row as f32 * 0.15);
@@ -249,7 +249,7 @@ fn paint_template_thumbnail(painter: &egui::Painter, rect: egui::Rect, template:
         }
         _ => {
             let inner = rect.shrink(rect.width() * 0.18);
-            painter.rect_filled(inner, egui::CornerRadius::same(6), PANEL_HEADER);
+            painter.rect_filled(inner, egui::CornerRadius::same(6), PANEL_HEADER());
             painter.rect_stroke(inner, egui::CornerRadius::same(6), egui::Stroke::new(1.2, accent), egui::StrokeKind::Inside);
             painter.text(rect.center(), egui::Align2::CENTER_CENTER, "QUIZ", egui::FontId::proportional(13.0), accent);
         }
@@ -293,12 +293,12 @@ pub(super) fn quiz_template_inspector(ui: &mut egui::Ui, workspace: &mut StudioW
     let manifest = match bundled_manifests() {
         Ok(manifests) => manifests.iter().find(|manifest| manifest.id == instance.template_id),
         Err(error) => {
-            ui.colored_label(egui::Color32::LIGHT_RED, format!("Manifestes Quiz indisponibles : {error}"));
+            ui.colored_label(ERROR(), format!("Manifestes Quiz indisponibles : {error}"));
             return;
         }
     };
     let Some(manifest) = manifest else {
-        ui.colored_label(egui::Color32::LIGHT_RED, format!("Le manifeste « {} » n’est plus intégré.", instance.template_id));
+        ui.colored_label(ERROR(), format!("Le manifeste « {} » n’est plus intégré.", instance.template_id));
         return;
     };
 
@@ -310,11 +310,11 @@ pub(super) fn quiz_template_inspector(ui: &mut egui::Ui, workspace: &mut StudioW
     let mut detach = false;
     let mut restore_single_clip = false;
 
-    ui.label(egui::RichText::new(format!("GABARIT QUIZ · {}", manifest.name.to_uppercase())).small().strong().color(ACCENT));
-    ui.label(egui::RichText::new(format!("{} s · {} calques natifs", instance.duration_us / 1_000_000, instance.member_clip_ids.len())).small().color(TEXT_MUTED));
+    ui.label(egui::RichText::new(format!("GABARIT QUIZ · {}", manifest.name.to_uppercase())).small().strong().color(ACCENT()));
+    ui.label(egui::RichText::new(format!("{} s · {} calques natifs", instance.duration_us / 1_000_000, instance.member_clip_ids.len())).small().color(TEXT_MUTED()));
     ui.add_space(8.0);
     if !tracks_editable || workspace.composition.read_only() {
-        ui.label(egui::RichText::new("Une piste est verrouillée ou le montage est en lecture seule.").small().color(TEXT_MUTED));
+        ui.label(egui::RichText::new("Une piste est verrouillée ou le montage est en lecture seule.").small().color(TEXT_MUTED()));
         ui.add_space(6.0);
     }
 
@@ -332,7 +332,7 @@ pub(super) fn quiz_template_inspector(ui: &mut egui::Ui, workspace: &mut StudioW
                 .map(|values| values.iter().map(|value| value.as_str().unwrap_or_default().to_owned()).collect::<Vec<_>>())
                 .unwrap_or_default();
             if options.len() < 2 || options.len() > 4 {
-                ui.colored_label(egui::Color32::LIGHT_RED, "Le manifeste doit fournir de 2 à 4 options.");
+                ui.colored_label(ERROR(), "Le manifeste doit fournir de 2 à 4 options.");
             } else {
                 let mut correct_index = parameters.get("correctIndex").and_then(Value::as_u64).unwrap_or(0) as usize;
                 correct_index = correct_index.min(options.len() - 1);
@@ -346,7 +346,7 @@ pub(super) fn quiz_template_inspector(ui: &mut egui::Ui, workspace: &mut StudioW
                             parameters.insert("correctIndex".into(), json!(correct_index));
                             changed = true;
                         }
-                        ui.label(egui::RichText::new(letter.to_string()).small().color(TEXT_MUTED));
+                        ui.label(egui::RichText::new(letter.to_string()).small().color(TEXT_MUTED()));
                         let limit = manifest.parameters.iter().find(|parameter| parameter.key == "options")
                             .and_then(|parameter| parameter.max_chars).unwrap_or(100);
                         options_changed |= ui.add(egui::TextEdit::singleline(option)
@@ -469,11 +469,11 @@ pub(super) fn quiz_template_inspector(ui: &mut egui::Ui, workspace: &mut StudioW
     if instance.template_id == "quiz-scanner-dynamic" {
         ui.add_space(8.0);
         ui.separator();
-        ui.label(egui::RichText::new("NETTOYER L’ANCIEN GABARIT MULTIPISTE").small().strong().color(ACCENT));
+        ui.label(egui::RichText::new("NETTOYER L’ANCIEN GABARIT MULTIPISTE").small().strong().color(ACCENT()));
         ui.label(egui::RichText::new(format!(
             "Remplace {} calques par un clip Quiz éditable et retire les pistes template devenues vides. L’action est annulable.",
             instance.member_clip_ids.len()
-        )).small().color(TEXT_MUTED));
+        )).small().color(TEXT_MUTED()));
         restore_single_clip = ui
             .add_enabled(
                 !workspace.composition.read_only(),
@@ -579,7 +579,7 @@ pub(super) fn quiz_clip_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
         egui::RichText::new("GABARIT QUIZ · SCANNER DYNAMIQUE")
             .small()
             .strong()
-            .color(ACCENT),
+            .color(ACCENT()),
     );
     egui::CollapsingHeader::new("Disposition")
         .default_open(false)
@@ -587,7 +587,7 @@ pub(super) fn quiz_clip_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
             ui.label(
                 egui::RichText::new("Format source 9:16 · adaptation au cadre de la composition")
                     .small()
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             );
             super::editing_studio_composition_ui::inspector_visual_framing_selector(ui, workspace);
         });
@@ -596,13 +596,13 @@ pub(super) fn quiz_clip_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
         egui::RichText::new("CONTENU")
             .small()
             .strong()
-            .color(ACCENT),
+            .color(ACCENT()),
     );
     if !editable {
         ui.label(
             egui::RichText::new("La piste est verrouillée ou le montage est en lecture seule.")
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
         ui.add_space(6.0);
     }
@@ -669,7 +669,7 @@ pub(super) fn quiz_clip_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
                 let correct_changed = ui.radio_value(&mut clip.draft.correct_index, index, "").changed();
                 changed |= correct_changed;
                 clip.customized |= correct_changed;
-                ui.label(egui::RichText::new(letter.to_string()).small().color(TEXT_MUTED));
+                ui.label(egui::RichText::new(letter.to_string()).small().color(TEXT_MUTED()));
                 let option_width = ui.available_width();
                 let option_changed = ui
                     .add(
@@ -722,7 +722,7 @@ pub(super) fn quiz_clip_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
         if clip.clue_asset_id.is_some() {
             ui.label(egui::RichText::new("L’image remplace le drapeau CSS; le motif du pays n’est plus synchronisé automatiquement.").small().color(egui::Color32::from_rgb(207, 174, 105)));
         } else {
-            ui.label(egui::RichText::new("Le drapeau généré suit le pays sélectionné.").small().color(TEXT_MUTED));
+            ui.label(egui::RichText::new("Le drapeau généré suit le pays sélectionné.").small().color(TEXT_MUTED()));
         }
 
         ui.add_space(5.0);
@@ -754,7 +754,7 @@ pub(super) fn quiz_clip_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
                         "Cette action remplace le clip atomique par plusieurs calques natifs.",
                     )
                     .small()
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
                 );
                 unpack = ui
                     .button("Convertir ce Quiz en calques")

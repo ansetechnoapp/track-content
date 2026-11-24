@@ -54,8 +54,8 @@ pub(super) fn pause_review_panel(ui: &mut egui::Ui, workspace: &mut Workspace) {
 
     ui.add_space(10.0);
     egui::Frame::new()
-        .fill(PANEL_RAISED)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL_RAISED())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .corner_radius(egui::CornerRadius::same(RADIUS_CONTROL))
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
@@ -63,13 +63,13 @@ pub(super) fn pause_review_panel(ui: &mut egui::Ui, workspace: &mut Workspace) {
                 egui::RichText::new("PAUSES DU CLIP")
                     .small()
                     .strong()
-                    .color(ACCENT),
+                    .color(ACCENT()),
             );
             ui.add_space(3.0);
             ui.label(
                 egui::RichText::new(format!("{media_label} · {asset_name}"))
                     .size(TEXT_SMALL)
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             );
             ui.add_space(6.0);
             let state = &mut workspace.composition_silence;
@@ -77,7 +77,7 @@ pub(super) fn pause_review_panel(ui: &mut egui::Ui, workspace: &mut Workspace) {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
                     ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("Seuil").size(TEXT_SMALL).color(TEXT_MUTED));
+                        ui.label(egui::RichText::new("Seuil").size(TEXT_SMALL).color(TEXT_MUTED()));
                         ui.add(
                             egui::DragValue::new(&mut state.threshold_db)
                                 .speed(0.5)
@@ -91,7 +91,7 @@ pub(super) fn pause_review_panel(ui: &mut egui::Ui, workspace: &mut Workspace) {
                         ui.label(
                             egui::RichText::new("Durée min.")
                                 .size(TEXT_SMALL)
-                                .color(TEXT_MUTED),
+                                .color(TEXT_MUTED()),
                         );
                         ui.add(
                             egui::DragValue::new(&mut state.minimum_silence_seconds)
@@ -106,7 +106,7 @@ pub(super) fn pause_review_panel(ui: &mut egui::Ui, workspace: &mut Workspace) {
                         ui.label(
                             egui::RichText::new("Garder au bord")
                                 .size(TEXT_SMALL)
-                                .color(TEXT_MUTED),
+                                .color(TEXT_MUTED()),
                         );
                         ui.add(
                             egui::DragValue::new(&mut state.edge_padding_seconds)
@@ -125,14 +125,14 @@ pub(super) fn pause_review_panel(ui: &mut egui::Ui, workspace: &mut Workspace) {
                     "Détecte le niveau du fichier source avant le gain et la sourdine. Seule la première piste audio de la source est analysée.",
                 )
                 .size(TEXT_BODY)
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
             ui.label(
                 egui::RichText::new(
                     "C’est une détection de niveau sonore : les mots parlés comme « euh » ne sont pas des silences.",
                 )
                 .size(TEXT_BODY)
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
             if source_muted || track_muted {
                 ui.colored_label(
@@ -149,8 +149,8 @@ pub(super) fn pause_review_panel(ui: &mut egui::Ui, workspace: &mut Workspace) {
                     && !workspace.composition.media_import_pending(),
                 egui::Button::new("Analyser les pauses")
                     .min_size(egui::vec2(ui.available_width(), 28.0))
-                    .fill(PANEL_HEADER)
-                    .stroke(egui::Stroke::new(1.0, SEPARATOR)),
+                    .fill(PANEL_HEADER())
+                    .stroke(egui::Stroke::new(1.0, SEPARATOR())),
             );
             if analyze.clicked() {
                 if let Err(error) = state.start_analysis(
@@ -167,7 +167,7 @@ pub(super) fn pause_review_panel(ui: &mut egui::Ui, workspace: &mut Workspace) {
                     ui.label(
                         egui::RichText::new(&state.progress)
                             .size(TEXT_SMALL)
-                            .color(TEXT_MUTED),
+                            .color(TEXT_MUTED()),
                     );
                     if !state.is_cancelling()
                         && ui.small_button("Annuler").on_hover_text(
@@ -220,7 +220,7 @@ pub(super) fn pause_review_panel(ui: &mut egui::Ui, workspace: &mut Workspace) {
                     review.ranges.len(),
                 ))
                 .strong()
-                .color(TEXT),
+                .color(TEXT()),
             );
             ui.add_enabled_ui(!running, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -318,7 +318,7 @@ pub(super) fn pause_review_panel(ui: &mut egui::Ui, workspace: &mut Workspace) {
                         "Le ripple coupe aussi les éléments qui traversent ces plages et décale les suivants sur les pistes concernées.",
                     )
                     .size(TEXT_SMALL)
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
                 );
             }
             let can_apply = current
@@ -337,8 +337,8 @@ pub(super) fn pause_review_panel(ui: &mut egui::Ui, workspace: &mut Workspace) {
                 can_apply,
                 egui::Button::new(format!("Appliquer {selected_count} coupes"))
                     .min_size(egui::vec2(ui.available_width(), 30.0))
-                    .fill(if can_apply { ACCENT } else { PANEL_HEADER })
-                    .stroke(egui::Stroke::new(1.0, SEPARATOR)),
+                    .fill(if can_apply { ACCENT() } else { PANEL_HEADER() })
+                    .stroke(egui::Stroke::new(1.0, SEPARATOR())),
             );
             if apply.clicked() {
                 if let Err(error) = state.request_apply(

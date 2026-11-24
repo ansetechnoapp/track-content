@@ -1,6 +1,6 @@
 use std::{
-    collections::{HashMap, HashSet},
-    path::PathBuf,
+    collections::{HashMap, HashSet, VecDeque},
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicUsize, Ordering},
         mpsc::{self, Receiver, TryRecvError},
@@ -30,7 +30,7 @@ use crate::editing_studio::{
     AudioClip, AudioClipKind, BrollAssemblyReceipt, CanvasBackgroundMode, Composition,
     CompositionAspectRatio, CompositionAsset, CompositionAssetKind, ImageClip, MediaFitMode,
     PreparedBrollAssembly, QuizClip, ReviewedSpeechInterval, SpeechClassificationTracks,
-    StudioStore, TextAlignment, TextClip, TextClipBoxStyle, TimelineEdit, Version, VideoClip,
+    StudioStore, TextAlignment, TextClip, TextClipBoxStyle, TimelineEdit, VideoClip,
     VideoScalingMode, import_composition_asset,
 };
 
@@ -82,6 +82,13 @@ pub struct CompositionEditorState {
     pub cached_state_stale: bool,
     /// Verrou temporaire pendant le rendu d'une variante proposée.
     pub proposal_preview_read_only: bool,
+    /// Temporary cross-view guard while Code & Artefacts deletes project files.
+    pub artifact_purge_in_progress: bool,
+    /// Montage vierge créé en mémoire après un chargement réussi sans montage sauvegardé.
+    auto_blank_ephemeral: bool,
+    /// Retarde la création d’une deuxième chronologie jusqu’à l’enregistrement du premier montage vierge.
+    pending_new_chronology_after_save: bool,
+    pending_library_media_imports: VecDeque<PendingLibraryMediaImport>,
     pub error: Option<String>,
     pub notice: Option<String>,
     edit_revision: u64,
@@ -90,11 +97,10 @@ pub struct CompositionEditorState {
     save_rx: Option<Receiver<CompositionSaveMessage>>,
     chronology_save_rx: Vec<(String, Receiver<Result<Composition, String>>)>,
     chronology_delete_rx: Vec<(usize, Composition, Receiver<Result<(), String>>)>,
-    file_dialog_rx: Option<Receiver<Option<PathBuf>>>,
+    file_dialog_rx: Option<Receiver<Vec<PathBuf>>>,
     file_dialog_intent: Option<ImportIntent>,
     file_dialog_track_id: Option<String>,
     file_dialog_context: Option<FileDialogContext>,
-    pending_new_composition_aspect_ratio: Option<CompositionAspectRatio>,
     import_rx: Option<Receiver<AssetImportMessage>>,
     gemini_import_expected_sha256: Option<String>,
     pending_voiceover_generation: Option<VoiceoverGenerationMetadata>,
@@ -109,6 +115,7 @@ pub struct CompositionEditorState {
     undo_edit_deadline: Option<Instant>,
     undo_edit_key: Option<String>,
     timeline_drag: Option<TimelineDrag>,
+    timeline_drag_rejected: bool,
     timeline_tools: TimelineToolsState,
     timeline_drag_history: Option<TimelineDragHistory>,
     inactive_project_cache: Option<CompositionProjectCache>,
@@ -261,10 +268,35 @@ struct CompositionSaveMessage {
 
 #[derive(Clone, Copy)]
 enum ImportIntent {
+    AnyMedia,
     Image,
     Video,
     OpenToonzAnimation,
     Audio(AudioClipKind),
+}
+
+struct PendingLibraryMediaImport {
+    project_id: String,
+    composition_id: String,
+    path: PathBuf,
+    intent: ImportIntent,
+}
+
+fn media_import_intent_for_path(path: &Path) -> Option<ImportIntent> {
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    if super::super::media::supported_image_extensions()
+        .iter()
+        .any(|supported| extension.eq_ignore_ascii_case(supported))
+    {
+        return Some(ImportIntent::Image);
+    }
+    match extension.as_str() {
+        "mp4" => Some(ImportIntent::Video),
+        "aac" | "flac" | "m4a" | "mp3" | "ogg" | "opus" | "wav" => {
+            Some(ImportIntent::Audio(AudioClipKind::Music))
+        }
+        _ => None,
+    }
 }
 
 impl ImportIntent {
@@ -315,6 +347,10 @@ impl Default for CompositionEditorState {
             load_failed: false,
             cached_state_stale: false,
             proposal_preview_read_only: false,
+            artifact_purge_in_progress: false,
+            auto_blank_ephemeral: false,
+            pending_new_chronology_after_save: false,
+            pending_library_media_imports: VecDeque::new(),
             error: None,
             notice: None,
             edit_revision: 0,
@@ -327,7 +363,6 @@ impl Default for CompositionEditorState {
             file_dialog_intent: None,
             file_dialog_track_id: None,
             file_dialog_context: None,
-            pending_new_composition_aspect_ratio: None,
             import_rx: None,
             gemini_import_expected_sha256: None,
             pending_voiceover_generation: None,
@@ -342,6 +377,7 @@ impl Default for CompositionEditorState {
             undo_edit_deadline: None,
             undo_edit_key: None,
             timeline_drag: None,
+            timeline_drag_rejected: false,
             timeline_tools: TimelineToolsState::default(),
             timeline_drag_history: None,
             inactive_project_cache: None,
@@ -376,7 +412,7 @@ impl CompositionEditorState {
     }
 
     pub fn read_only(&self) -> bool {
-        self.proposal_preview_read_only || self.cached_state_stale
+        self.proposal_preview_read_only || self.cached_state_stale || self.artifact_purge_in_progress
     }
 
     pub fn cached_state_stale(&self) -> bool {
@@ -384,7 +420,9 @@ impl CompositionEditorState {
     }
 
     fn reject_read_only_edit(&mut self) {
-        if self.proposal_preview_read_only {
+        if self.artifact_purge_in_progress {
+            self.error = Some("La timeline est temporairement verrouillée pendant la purge d’artefacts.".to_owned());
+        } else if self.proposal_preview_read_only {
             self.reject_proposal_preview_edit();
         } else if self.cached_state_stale {
             self.error = Some(
@@ -398,6 +436,7 @@ impl CompositionEditorState {
         self.file_dialog_rx.is_some()
             || self.import_rx.is_some()
             || self.missing_asset_removal_rx.is_some()
+            || !self.pending_library_media_imports.is_empty()
             || self.timeline_tools.recording_active()
     }
 
@@ -865,6 +904,9 @@ impl CompositionEditorState {
         self.inactive_project_cache = outgoing_cache.or(previous_cache);
 
         self.project_id = project_id.to_owned();
+        self.auto_blank_ephemeral = false;
+        self.pending_new_chronology_after_save = false;
+        self.pending_library_media_imports.clear();
         self.compositions.clear();
         self.active = None;
         self.selected_clip_id = None;
@@ -1048,7 +1090,8 @@ impl CompositionEditorState {
                         self.loading = false;
                         match message.result {
                             Ok(compositions) => {
-                                self.loaded_project_id = message.project_id;
+                                let project_id = message.project_id.clone();
+                                self.loaded_project_id = project_id.clone();
                                 self.load_failed = false;
                                 let active_id = self
                                     .active
@@ -1062,8 +1105,28 @@ impl CompositionEditorState {
                                     })
                                     .cloned()
                                     .or_else(|| compositions.first().cloned());
+                                let blank = compositions.is_empty().then(|| {
+                                    self.active
+                                        .as_ref()
+                                        .filter(|active| {
+                                            self.auto_blank_ephemeral
+                                                && active.project_id == project_id
+                                        })
+                                        .cloned()
+                                        .unwrap_or_else(|| {
+                                            Composition::blank_with_aspect_ratio(
+                                                &project_id,
+                                                "Montage 1",
+                                                CompositionAspectRatio::Landscape16x9,
+                                            )
+                                        })
+                                });
                                 self.compositions = compositions;
-                                self.set_active_after_load(next);
+                                self.set_active_after_load(blank.clone().or(next));
+                                if let Some(blank) = blank {
+                                    self.compositions.push(blank);
+                                    self.auto_blank_ephemeral = true;
+                                }
                                 self.cached_state_stale = false;
                             }
                             Err(error) => {
@@ -1086,6 +1149,7 @@ impl CompositionEditorState {
             }
         }
 
+        let mut finish_pending_new_chronology = false;
         if let Some(rx) = &self.save_rx {
             match rx.try_recv() {
                 Ok(message) => {
@@ -1132,6 +1196,11 @@ impl CompositionEditorState {
                                     self.dirty = false;
                                     self.error = None;
                                     self.notice = Some("Montage enregistré".into());
+                                    self.auto_blank_ephemeral = false;
+                                    if self.pending_new_chronology_after_save {
+                                        self.pending_new_chronology_after_save = false;
+                                        finish_pending_new_chronology = true;
+                                    }
                                 } else if active_matches {
                                     self.dirty = true;
                                 } else if let Some(latest) = latest_off_active {
@@ -1150,6 +1219,9 @@ impl CompositionEditorState {
                     }
                     self.save_rx = None;
                     ctx.request_repaint();
+                    if finish_pending_new_chronology {
+                        self.create_new_chronology();
+                    }
                     if self.dirty && !self.saving && self.error.is_none() {
                         self.start_save();
                     }
@@ -1254,6 +1326,7 @@ impl CompositionEditorState {
             }
         }
         self.chronology_delete_rx = pending_chronology_deletes;
+        self.start_next_queued_media_import(ctx);
     }
 
     fn sync_result_is_current(&self, project_id: &str, revision: u64) -> bool {
@@ -1320,14 +1393,18 @@ impl CompositionEditorState {
                             })
                             .cloned()
                             .or_else(|| {
-                                if self.active.is_none() {
+                                if self.auto_blank_ephemeral {
+                                    compositions.first().cloned().or_else(|| self.active.clone())
+                                } else if self.active.is_none() {
                                     compositions.first().cloned()
                                 } else {
                                     None
                                 }
                             });
                         let changed = match (&self.active, &next) {
-                            (Some(a), Some(b)) => a.revision != b.revision,
+                            (Some(a), Some(b)) => {
+                                a.composition_id != b.composition_id || a.revision != b.revision
+                            }
                             (Some(_), None) | (None, Some(_)) => true,
                             _ => false,
                         };
@@ -1338,6 +1415,11 @@ impl CompositionEditorState {
                                 },
                             );
                         self.compositions = compositions;
+                        if self.auto_blank_ephemeral && self.compositions.is_empty() {
+                            if let Some(active) = self.active.as_ref() {
+                                self.compositions.push(active.clone());
+                            }
+                        }
                         self.clear_external_sync_error();
                         if changed {
                             let playhead = self.playhead_us;
@@ -1459,30 +1541,6 @@ impl CompositionEditorState {
         self.request_file_import(ImportIntent::Video, ctx);
     }
 
-    pub fn request_video_import_with_aspect_ratio(
-        &mut self,
-        ctx: &egui::Context,
-        aspect_ratio: CompositionAspectRatio,
-    ) {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return;
-        }
-        if self.media_import_pending() {
-            self.error = Some("Attends la fin de l’enregistrement ou de l’import en cours.".into());
-            return;
-        }
-        if self.project_id.trim().is_empty() {
-            self.error = Some("Sélectionne un projet avant d’importer une vidéo.".into());
-            return;
-        }
-        self.pending_new_composition_aspect_ratio = Some(aspect_ratio);
-        self.request_file_import(ImportIntent::Video, ctx);
-        if self.file_dialog_rx.is_none() {
-            self.pending_new_composition_aspect_ratio = None;
-        }
-    }
-
     pub fn request_opentoonz_animation_import(&mut self, ctx: &egui::Context) {
         if self.read_only() {
             self.reject_read_only_edit();
@@ -1506,6 +1564,117 @@ impl CompositionEditorState {
             return;
         }
         self.request_file_import(ImportIntent::Image, ctx);
+    }
+
+    pub fn request_media_import(&mut self, ctx: &egui::Context) {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return;
+        }
+        if self.loading || self.load_failed || self.active.is_none() {
+            self.error = Some("Attends la fin du chargement du montage avant d’importer un média.".into());
+            return;
+        }
+        self.request_file_import(ImportIntent::AnyMedia, ctx);
+    }
+
+    pub fn request_media_import_from_paths(
+        &mut self,
+        paths: Vec<PathBuf>,
+        ctx: &egui::Context,
+    ) -> usize {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return 0;
+        }
+        if self.loading || self.load_failed {
+            self.error = Some("Attends la fin du chargement du montage avant d’importer des médias.".into());
+            return 0;
+        }
+        if self.project_id.trim().is_empty() {
+            self.error = Some("Sélectionne un projet avant d’importer un média.".into());
+            return 0;
+        }
+        let Some(composition) = self.active.as_ref() else {
+            self.error = Some("Ouvre un montage actif avant d’ajouter des médias.".into());
+            return 0;
+        };
+        let project_id = self.project_id.clone();
+        let composition_id = composition.composition_id.clone();
+        let mut supported = 0;
+        let mut unsupported = 0;
+        for path in paths {
+            if let Some(intent) = media_import_intent_for_path(&path) {
+                self.pending_library_media_imports
+                    .push_back(PendingLibraryMediaImport {
+                        project_id: project_id.clone(),
+                        composition_id: composition_id.clone(),
+                        path,
+                        intent,
+                    });
+                supported += 1;
+            } else {
+                unsupported += 1;
+            }
+        }
+        if supported == 0 {
+            if unsupported > 0 {
+                self.error = Some(
+                    "Formats acceptés : vidéo MP4, audio AAC/FLAC/M4A/MP3/OGG/OPUS/WAV et images prises en charge.".into(),
+                );
+            }
+            return 0;
+        }
+        if unsupported > 0 {
+            self.notice = Some(format!(
+                "{} média(s) pris en charge ajouté(s) à la file; {} fichier(s) ignoré(s) car leur format n’est pas pris en charge.",
+                supported, unsupported
+            ));
+        }
+        self.start_next_queued_media_import(ctx);
+        supported
+    }
+
+    fn start_next_queued_media_import(&mut self, ctx: &egui::Context) {
+        if self.dirty && !self.saving && self.error.is_none() {
+            self.start_save();
+        }
+        if self.read_only()
+            || self.loading
+            || self.load_failed
+            || self.dirty
+            || self.saving
+            || self.file_dialog_rx.is_some()
+            || self.import_rx.is_some()
+            || self.missing_asset_removal_rx.is_some()
+            || self.timeline_tools.recording_active()
+        {
+            return;
+        }
+        while let Some(pending) = self.pending_library_media_imports.pop_front() {
+            let composition_matches = self.active.as_ref().is_some_and(|composition| {
+                composition.composition_id == pending.composition_id
+            });
+            if pending.project_id != self.project_id || !composition_matches {
+                self.notice = Some(
+                    "Un import en attente a été ignoré car le projet ou le montage actif a changé.".into(),
+                );
+                continue;
+            }
+            self.start_asset_import_at(
+                pending.path,
+                pending.intent,
+                None,
+                None,
+                false,
+                None,
+                false,
+                None,
+                ctx,
+            );
+            ctx.request_repaint_after(Duration::from_millis(150));
+            return;
+        }
     }
 
     pub fn request_image_import_from_path(
@@ -2015,22 +2184,6 @@ impl CompositionEditorState {
     }
 
     pub fn create_blank(&mut self, project_id: &str) {
-        self.create_blank_with_aspect_ratio_option(project_id, None);
-    }
-
-    pub fn create_blank_with_aspect_ratio(
-        &mut self,
-        project_id: &str,
-        aspect_ratio: CompositionAspectRatio,
-    ) {
-        self.create_blank_with_aspect_ratio_option(project_id, Some(aspect_ratio));
-    }
-
-    fn create_blank_with_aspect_ratio_option(
-        &mut self,
-        project_id: &str,
-        aspect_ratio: Option<CompositionAspectRatio>,
-    ) {
         if self.read_only() {
             self.reject_read_only_edit();
             return;
@@ -2053,63 +2206,7 @@ impl CompositionEditorState {
             self.error = Some("Sélectionne un projet avant de créer un montage.".into());
             return;
         }
-        let composition = aspect_ratio.map_or_else(
-            || Composition::blank(project_id, "Montage sans titre"),
-            |aspect_ratio| {
-                Composition::blank_with_aspect_ratio(project_id, "Montage sans titre", aspect_ratio)
-            },
-        );
-        self.set_active(composition, true);
-    }
-
-    pub fn create_from_version_with_aspect_ratio(
-        &mut self,
-        project_id: &str,
-        version: &Version,
-        aspect_ratio: CompositionAspectRatio,
-    ) {
-        self.create_from_version_with_aspect_ratio_option(project_id, version, Some(aspect_ratio));
-    }
-
-    fn create_from_version_with_aspect_ratio_option(
-        &mut self,
-        project_id: &str,
-        version: &Version,
-        aspect_ratio: Option<CompositionAspectRatio>,
-    ) {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return;
-        }
-        if self.dirty || self.saving {
-            self.error = Some(
-                "Enregistre les modifications du montage actif avant d’en créer un autre.".into(),
-            );
-            return;
-        }
-        if self.file_dialog_rx.is_some()
-            || self.import_rx.is_some()
-            || self.missing_asset_removal_rx.is_some()
-        {
-            self.error =
-                Some("Attends la fin de l’import du média avant de créer un autre montage.".into());
-            return;
-        }
-        if project_id.trim().is_empty() {
-            self.error = Some("Sélectionne un projet avant de créer un montage.".into());
-            return;
-        }
-        let composition = aspect_ratio.map_or_else(
-            || Composition::from_version(project_id, version),
-            |aspect_ratio| {
-                Composition::from_version_with_aspect_ratio(
-                    project_id,
-                    version,
-                    aspect_ratio,
-                    crate::editing_studio::MediaFitMode::Contain,
-                )
-            },
-        );
+        let composition = Composition::blank(project_id, "Montage sans titre");
         self.set_active(composition, true);
     }
 
@@ -2174,6 +2271,7 @@ impl CompositionEditorState {
         !self.read_only()
             && !self.loading
             && !self.media_import_pending()
+            && !self.pending_new_chronology_after_save
             && !self.project_id.trim().is_empty()
     }
 
@@ -2184,6 +2282,10 @@ impl CompositionEditorState {
         }
         if self.loading || self.media_import_pending() {
             self.error = Some("Attends la fin de l’opération média en cours.".into());
+            return None;
+        }
+        if self.pending_new_chronology_after_save {
+            self.error = Some("Attends l’enregistrement de Chronologie 01 avant d’en créer une autre.".into());
             return None;
         }
         if self.project_id.trim().is_empty() {
@@ -2202,8 +2304,11 @@ impl CompositionEditorState {
                 self.compositions.push(active);
             }
         }
+        let initial_ephemeral = self.auto_blank_ephemeral;
         let normalized = if let Some(first) = self.compositions.first_mut()
-            && (first.name == "Montage sans titre" || first.name == "Montage principal")
+            && (first.name == "Montage sans titre"
+                || first.name == "Montage principal"
+                || (self.auto_blank_ephemeral && first.name == "Montage 1"))
         {
             first.name = "Chronologie 01".into();
             Some(first.composition_id.clone())
@@ -2220,6 +2325,20 @@ impl CompositionEditorState {
             }
             self.dirty = true;
             self.edit_revision = self.edit_revision.wrapping_add(1);
+        }
+        if initial_ephemeral {
+            if !self.dirty {
+                self.dirty = true;
+                self.edit_revision = self.edit_revision.wrapping_add(1);
+            }
+            self.pending_new_chronology_after_save = true;
+            self.notice = Some(
+                "Enregistrement de Chronologie 01 avant la création de la suivante.".into(),
+            );
+            if !self.saving {
+                self.start_save();
+            }
+            return None;
         }
         let name = if self.compositions.is_empty() {
             "Chronologie 01".to_owned()
@@ -2553,6 +2672,7 @@ impl CompositionEditorState {
             self.reject_read_only_edit();
             return;
         }
+        self.auto_blank_ephemeral = false;
         let share_notice = {
             let selection = self.timeline_tools.share_selection_mut();
             selection.invalidate_for_context_change();
@@ -2963,6 +3083,7 @@ impl CompositionEditorState {
         self.add_text_clip_at(Some(target_track_id), requested_start_us)
     }
 
+    #[cfg(test)]
     pub fn insert_asset_at_playhead(
         &mut self,
         asset_id: &str,
@@ -4177,6 +4298,11 @@ impl CompositionEditorState {
             self.select_clip(Some(clip_id.to_owned()));
             return;
         };
+        if self.read_only() {
+            self.timeline_tools.cancel_link();
+            self.reject_read_only_edit();
+            return;
+        }
         self.timeline_tools.cancel_link();
         if !self.selected_clip_ids.contains(clip_id) {
             self.selected_clip_ids.clear();
@@ -4194,6 +4320,22 @@ impl CompositionEditorState {
         {
             self.error = Some("Un des clips à lier n’existe plus dans ce montage.".into());
             return;
+        }
+        if let Some(active) = self.active.as_ref() {
+            let source_locked = active
+                .clip_timing_on_track(&source_id)
+                .is_some_and(|(_, _, track_id)| active.track_is_locked(track_id));
+            let target_locked = active
+                .clip_timing_on_track(clip_id)
+                .is_some_and(|(_, _, track_id)| active.track_is_locked(track_id));
+            if source_locked || target_locked {
+                self.error = Some("Une piste du groupe est verrouillée.".into());
+                return;
+            }
+            if let Err(error) = active.can_link_clips(&source_id, clip_id) {
+                self.error = Some(error);
+                return;
+            }
         }
         let Some(mut updated) = self.active.clone() else {
             self.error = Some("Aucun montage n’est actif.".into());
@@ -4259,11 +4401,16 @@ impl CompositionEditorState {
         self.timeline_tools.pending_link_source().is_some()
     }
 
+    pub fn pending_link_source(&self) -> Option<&str> {
+        self.timeline_tools.pending_link_source()
+    }
+
     pub fn can_toggle_link_selected(&self) -> bool {
         if self.link_pending() {
             return true;
         }
         !self.read_only()
+            && !self.selected_clip_track_is_locked()
             && self
                 .selected_clip_id
                 .as_deref()
@@ -4288,6 +4435,10 @@ impl CompositionEditorState {
         }
         if self.read_only() {
             self.reject_read_only_edit();
+            return;
+        }
+        if self.selected_clip_track_is_locked() {
+            self.error = Some("La piste du clip sélectionné est verrouillée.".into());
             return;
         }
         let Some(clip_id) = self.selected_clip_id.clone() else {
@@ -4493,6 +4644,10 @@ impl CompositionEditorState {
 
     pub fn timeline_drag_active(&self) -> bool {
         self.timeline_drag.is_some()
+    }
+
+    pub fn timeline_drag_rejected(&self) -> bool {
+        self.timeline_drag_rejected
     }
 
     pub fn timeline_drag_can_create_track(&self) -> bool {
@@ -4869,6 +5024,7 @@ impl CompositionEditorState {
     }
 
     pub fn begin_timeline_drag(&mut self, clip_id: &str, mode: TimelineDragMode) {
+        self.timeline_drag_rejected = false;
         if self.read_only() {
             self.reject_read_only_edit();
             return;
@@ -4965,6 +5121,7 @@ impl CompositionEditorState {
     ) {
         if let Some(drag) = self.timeline_drag.as_mut() {
             drag.last_requested_delta_us = delta_us;
+            self.timeline_drag_rejected = false;
         }
         let delta_us = self.active.as_ref().map_or(delta_us, |c| {
             let frames = (delta_us as f64 * c.fps_num as f64
@@ -5011,6 +5168,7 @@ impl CompositionEditorState {
             target_track_id,
             minimum_duration_us,
         ) {
+            self.timeline_drag_rejected = true;
             self.notice = Some(
                 "Ce déplacement chevaucherait une séquence narrative; place l’overlay dans un autre intervalle ou sur un autre calque.".into(),
             );
@@ -5176,6 +5334,7 @@ impl CompositionEditorState {
                 }
             }
         }
+        self.timeline_drag_rejected = !move_applied;
         if matches!(drag.mode, TimelineDragMode::Move)
             && move_applied
             && let Some(target_track_id) = target_track_id
@@ -5245,6 +5404,7 @@ impl CompositionEditorState {
     }
 
     pub fn finish_timeline_drag(&mut self) {
+        self.timeline_drag_rejected = false;
         if self.timeline_drag.take().is_none() {
             return;
         }
@@ -5320,6 +5480,7 @@ impl CompositionEditorState {
     }
 
     pub fn cancel_timeline_drag(&mut self) {
+        self.timeline_drag_rejected = false;
         if self.timeline_drag.take().is_none() {
             return;
         }
@@ -5815,6 +5976,10 @@ impl CompositionEditorState {
     }
 
     fn request_file_import(&mut self, intent: ImportIntent, ctx: &egui::Context) {
+        if self.loading || self.load_failed || self.active.is_none() {
+            self.error = Some("Attends la fin du chargement du montage avant d’importer un média.".into());
+            return;
+        }
         if self.media_import_pending() {
             self.error = Some("Attends la fin de l’enregistrement ou de l’import en cours.".into());
             return;
@@ -5868,6 +6033,7 @@ impl CompositionEditorState {
             .spawn(move || {
                 let replacing = replacement_asset_id.is_some();
                 let dialog = rfd::FileDialog::new().set_title(match (replacing, intent) {
+                    (false, ImportIntent::AnyMedia) => "Importer des médias dans le montage",
                     (false, ImportIntent::Image) => "Ajouter une image fixe au montage",
                     (false, ImportIntent::Video) => "Ajouter une vidéo au montage",
                     (false, ImportIntent::OpenToonzAnimation) => "Importer une animation OpenToonz",
@@ -5878,26 +6044,46 @@ impl CompositionEditorState {
                         "Choisir le rendu OpenToonz de remplacement"
                     }
                     (true, ImportIntent::Audio(_)) => "Choisir le média audio de remplacement",
+                    (true, ImportIntent::AnyMedia) => "Choisir le média de remplacement",
                 });
-                let picked = match intent {
+                let picked: Vec<PathBuf> = match intent {
+                    ImportIntent::AnyMedia => {
+                        let mut extensions = super::super::media::supported_image_extensions();
+                        extensions
+                            .extend(["mp4", "aac", "flac", "m4a", "mp3", "ogg", "opus", "wav"]);
+                        let filtered = dialog.add_filter("Vidéos, audios et photos", &extensions);
+                        if replacing {
+                            filtered.pick_file().into_iter().collect()
+                        } else {
+                            filtered.pick_files().unwrap_or_default()
+                        }
+                    }
                     ImportIntent::Image => dialog
                         .add_filter(
                             "Images fixes",
                             &super::super::media::supported_image_extensions(),
                         )
-                        .pick_file(),
-                    ImportIntent::Video => {
-                        dialog.add_filter("Vidéo MP4 H.264", &["mp4"]).pick_file()
-                    }
+                        .pick_file()
+                        .into_iter()
+                        .collect(),
+                    ImportIntent::Video => dialog
+                        .add_filter("Vidéo MP4 H.264", &["mp4"])
+                        .pick_file()
+                        .into_iter()
+                        .collect(),
                     ImportIntent::OpenToonzAnimation => dialog
                         .add_filter("Animation OpenToonz WebM VP9 avec alpha", &["webm"])
-                        .pick_file(),
+                        .pick_file()
+                        .into_iter()
+                        .collect(),
                     ImportIntent::Audio(_) => dialog
                         .add_filter(
                             "Audio",
                             &["aac", "flac", "m4a", "mp3", "ogg", "opus", "wav"],
                         )
-                        .pick_file(),
+                        .pick_file()
+                        .into_iter()
+                        .collect(),
                 };
                 let _ = tx.send(picked);
                 ctx.request_repaint();
@@ -5918,58 +6104,78 @@ impl CompositionEditorState {
             return;
         };
         match rx.try_recv() {
-            Ok(path) => {
+            Ok(mut paths) => {
                 let intent = self.file_dialog_intent.take();
                 let target_track_id = self.file_dialog_track_id.take();
                 let dialog_context = self.file_dialog_context.take();
-                let new_composition_aspect_ratio = self.pending_new_composition_aspect_ratio.take();
                 let clip_replace_id = self.pending_clip_replace_id.take();
                 self.file_dialog_rx = None;
-                if let (Some(path), Some(intent)) = (path, intent) {
-                    let mut replacement_source = None;
-                    if let Some(context) = dialog_context {
-                        let context_matches = context.project_id == self.project_id
-                            && self.active.as_ref().is_some_and(|active| {
-                                active.composition_id == context.composition_id
-                                    && active.asset(&context.source.asset_id).is_some_and(|asset| {
-                                        asset_matches_identity(asset, &context.source)
-                                    })
-                            });
-                        if !context_matches {
-                            self.error = Some(
-                                "Le projet ou le montage actif a changé; le remplacement est annulé.".into(),
-                            );
+                if paths.is_empty() {
+                    ctx.request_repaint();
+                    return;
+                }
+                let Some(intent) = intent else {
+                    ctx.request_repaint();
+                    return;
+                };
+                if paths.len() > 1 && dialog_context.is_none() && clip_replace_id.is_none() {
+                    if self.active.is_none() {
+                        let composition = Composition::blank(&self.project_id, "Montage sans titre");
+                        self.set_active(composition, false);
+                    }
+                    let _ = self.request_media_import_from_paths(paths, ctx);
+                    ctx.request_repaint();
+                    return;
+                }
+                let path = paths.remove(0);
+                let intent = if matches!(intent, ImportIntent::AnyMedia) {
+                    match media_import_intent_for_path(&path) {
+                        Some(intent) => intent,
+                        None => {
+                            self.error =
+                                Some("Le format du média choisi n’est pas pris en charge.".into());
                             ctx.request_repaint();
                             return;
                         }
-                        replacement_source = Some(context.source);
                     }
-                    if self.active.is_none() {
-                        let composition = new_composition_aspect_ratio.map_or_else(
-                            || Composition::blank(&self.project_id, "Montage sans titre"),
-                            |aspect_ratio| {
-                                Composition::blank_with_aspect_ratio(
-                                    &self.project_id,
-                                    "Montage sans titre",
-                                    aspect_ratio,
-                                )
-                            },
+                } else {
+                    intent
+                };
+                let mut replacement_source = None;
+                if let Some(context) = dialog_context {
+                    let context_matches = context.project_id == self.project_id
+                        && self.active.as_ref().is_some_and(|active| {
+                            active.composition_id == context.composition_id
+                                && active.asset(&context.source.asset_id).is_some_and(|asset| {
+                                    asset_matches_identity(asset, &context.source)
+                                })
+                        });
+                    if !context_matches {
+                        self.error = Some(
+                            "Le projet ou le montage actif a changé; le remplacement est annulé."
+                                .into(),
                         );
-                        self.set_active(composition, false);
+                        ctx.request_repaint();
+                        return;
                     }
-                    self.pending_clip_replace_id = clip_replace_id;
-                    self.start_asset_import_at(
-                        path,
-                        intent,
-                        None,
-                        target_track_id,
-                        false,
-                        replacement_source,
-                        true,
-                        None,
-                        ctx,
-                    );
+                    replacement_source = Some(context.source);
                 }
+                if self.active.is_none() {
+                    let composition = Composition::blank(&self.project_id, "Montage sans titre");
+                    self.set_active(composition, false);
+                }
+                self.pending_clip_replace_id = clip_replace_id;
+                self.start_asset_import_at(
+                    path,
+                    intent,
+                    None,
+                    target_track_id,
+                    false,
+                    replacement_source,
+                    true,
+                    None,
+                    ctx,
+                );
                 ctx.request_repaint();
             }
             Err(TryRecvError::Disconnected) => {
@@ -5977,7 +6183,6 @@ impl CompositionEditorState {
                 self.file_dialog_intent = None;
                 self.file_dialog_track_id = None;
                 self.file_dialog_context = None;
-                self.pending_new_composition_aspect_ratio = None;
                 self.pending_clip_replace_id = None;
                 self.error = Some("Le sélecteur de médias s’est interrompu.".into());
                 ctx.request_repaint();
@@ -6010,6 +6215,7 @@ impl CompositionEditorState {
         let voiceover_track_to_create = self.pending_voiceover_track_to_create.take();
         let replace_clip_id = self.pending_clip_replace_id.take();
         let kind = match intent {
+            ImportIntent::AnyMedia => unreachable!("AnyMedia must be resolved before import"),
             ImportIntent::Image => CompositionAssetKind::Image,
             ImportIntent::Video | ImportIntent::OpenToonzAnimation => CompositionAssetKind::Video,
             ImportIntent::Audio(_) => CompositionAssetKind::Audio,
@@ -6242,7 +6448,7 @@ impl CompositionEditorState {
                                     }
                                     self.mark_changed();
                                     self.notice = Some(
-                                        "Le SVG Vectorize a été ajouté aux médias du montage; place-le ensuite sur la timeline.".into(),
+                                        "Le média a été ajouté à la bibliothèque du montage; glisse-le ensuite sur la timeline.".into(),
                                     );
                                 }
                                 Some(Err(error)) => {
@@ -6435,6 +6641,7 @@ impl CompositionEditorState {
         self.chronology_save_rx.clear();
         self.chronology_delete_rx.clear();
         self.active = composition;
+        self.auto_blank_ephemeral = false;
         self.selected_clip_id = None;
         self.selected_track_id = self
             .active
@@ -7674,7 +7881,7 @@ fn read_media_metadata(path: &str, timeout: Duration) -> MediaMetadataResult {
     let Some(permit) = acquire_media_metadata_worker() else {
         return MediaMetadataResult::Saturated;
     };
-    let path = PathBuf::from(path);
+    let path = crate::project_media_paths::resolve_existing_media_path(path);
     let (tx, rx) = mpsc::channel();
     if let Err(error) = thread::Builder::new()
         .name("studio-media-metadata-check".into())
@@ -7878,6 +8085,7 @@ fn build_imported_asset_composition(
     let is_opentoonz = matches!(intent, ImportIntent::OpenToonzAnimation);
     use crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US;
     let duration_us = match intent {
+        ImportIntent::AnyMedia => unreachable!("AnyMedia must be resolved before import"),
         ImportIntent::Image => {
             let fps_num = i64::from(composition.fps_num.max(1));
             let fps_den = i64::from(composition.fps_den.max(1));
@@ -7928,6 +8136,7 @@ fn build_imported_asset_composition(
         (track_id, normalized_request)
     } else {
         let role = match intent {
+            ImportIntent::AnyMedia => unreachable!("AnyMedia must be resolved before import"),
             ImportIntent::Image | ImportIntent::Video => TrackContentRole::Visual,
             ImportIntent::Audio(_) => TrackContentRole::Audio,
             ImportIntent::OpenToonzAnimation => unreachable!(),
@@ -7976,6 +8185,7 @@ fn build_imported_asset_composition(
         candidate.assets.push(asset.clone());
     }
     match intent {
+        ImportIntent::AnyMedia => unreachable!("AnyMedia must be resolved before import"),
         ImportIntent::Image => {
             if candidate.should_adopt_first_visual_media_canvas() {
                 (candidate.width, candidate.height) =
@@ -8193,22 +8403,19 @@ fn remove_imported_asset(asset: CompositionAsset) {
 
 fn read_waveform_preview(path: &std::path::Path) -> Result<egui::ColorImage, String> {
     const MAX_WAVEFORM_BYTES: u64 = 8 * 1024 * 1024;
-    let studio_root = crate::desktop_data::root()?
-        .join("editing-studio")
-        .canonicalize()
-        .map_err(|error| format!("Le dossier des médias du Studio est inaccessible : {error}"))?;
-    let path = path
-        .canonicalize()
-        .map_err(|error| format!("La forme d’onde est inaccessible : {error}"))?;
-    if !path.is_file() || !path.starts_with(&studio_root) {
-        return Err("La forme d’onde se trouve hors du dossier Desktop du Studio.".into());
+    let resolved = crate::project_media_paths::resolve_existing_media_path(path.to_string_lossy().as_ref());
+    if !resolved.is_file() {
+        return Err("La forme d’onde est introuvable.".into());
     }
-    let metadata = std::fs::metadata(&path)
+    if !crate::project_media_paths::is_allowed_media_path(&resolved) {
+        return Err("La forme d’onde se trouve hors d'un emplacement autorisé.".into());
+    }
+    let metadata = std::fs::metadata(&resolved)
         .map_err(|error| format!("Impossible de vérifier la forme d’onde : {error}"))?;
     if metadata.len() > MAX_WAVEFORM_BYTES {
         return Err("La forme d’onde dépasse la limite de 8 Mio.".into());
     }
-    let bytes = std::fs::read(&path)
+    let bytes = std::fs::read(&resolved)
         .map_err(|error| format!("Impossible de lire la forme d’onde : {error}"))?;
     let image = image::load_from_memory(&bytes)
         .map_err(|error| format!("La forme d’onde est illisible : {error}"))?
@@ -8224,17 +8431,14 @@ fn read_video_preview(
     path: &std::path::Path,
     frame_index: u64,
 ) -> Result<egui::ColorImage, String> {
-    let studio_root = crate::desktop_data::root()?
-        .join("editing-studio")
-        .canonicalize()
-        .map_err(|error| format!("Le dossier des médias du Studio est inaccessible : {error}"))?;
-    let path = path
-        .canonicalize()
-        .map_err(|error| format!("Le média vidéo est inaccessible : {error}"))?;
-    if !path.is_file() || !path.starts_with(&studio_root) {
-        return Err("Le média vidéo se trouve hors du dossier Desktop du Studio.".into());
+    let resolved = crate::project_media_paths::resolve_existing_media_path(path.to_string_lossy().as_ref());
+    if !resolved.is_file() {
+        return Err("Le média vidéo est introuvable.".into());
     }
-    let bytes = crate::editing_studio::extract_frame_png(&path, frame_index)?;
+    if !crate::project_media_paths::is_allowed_media_path(&resolved) {
+        return Err("Le média vidéo se trouve hors d'un emplacement autorisé.".into());
+    }
+    let bytes = crate::editing_studio::extract_frame_png(&resolved, frame_index)?;
     let image = image::load_from_memory(&bytes)
         .map_err(|error| format!("La vignette vidéo est illisible : {error}"))?
         .thumbnail(320, 180)
@@ -8246,32 +8450,29 @@ fn read_video_preview(
 }
 
 fn read_image_preview(path: &std::path::Path) -> Result<egui::ColorImage, String> {
-    let studio_root = crate::desktop_data::root()?
-        .join("editing-studio")
-        .canonicalize()
-        .map_err(|error| format!("Le dossier des médias du Studio est inaccessible : {error}"))?;
-    let path = path
-        .canonicalize()
-        .map_err(|error| format!("Le média image est inaccessible : {error}"))?;
-    if !path.is_file() || !path.starts_with(&studio_root) {
-        return Err("Le média image se trouve hors du dossier Desktop du Studio.".into());
+    let resolved = crate::project_media_paths::resolve_existing_media_path(path.to_string_lossy().as_ref());
+    if !resolved.is_file() {
+        return Err("Le média image est introuvable.".into());
     }
-    let is_svg = path
+    if !crate::project_media_paths::is_allowed_media_path(&resolved) {
+        return Err("Le média image se trouve hors d'un emplacement autorisé.".into());
+    }
+    let is_svg = resolved
         .extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"));
     if is_svg {
         const MAX_SVG_PREVIEW_BYTES: u64 = 20 * 1024 * 1024;
-        let metadata = std::fs::metadata(&path)
+        let metadata = std::fs::metadata(&resolved)
             .map_err(|error| format!("Impossible de lire la taille du SVG : {error}"))?;
         if metadata.len() > MAX_SVG_PREVIEW_BYTES {
             return Err("Le SVG dépasse la limite d’aperçu de 20 Mio.".into());
         }
-        let bytes = std::fs::read(&path)
+        let bytes = std::fs::read(&resolved)
             .map_err(|error| format!("La vignette SVG est illisible : {error}"))?;
         return crate::artifact_access::decode_svg_bytes(&bytes);
     }
-    let image = image::open(&path)
+    let image = image::open(&resolved)
         .map_err(|error| format!("La vignette image est illisible : {error}"))?
         .thumbnail(320, 180)
         .to_rgba8();
@@ -10702,6 +10903,63 @@ mod tests {
     }
 
     #[test]
+    fn timeline_drag_rejection_tracks_narrative_sequence_collisions() {
+        let mut composition = Composition::blank("project", "Timeline");
+        composition.text_clips.push(TextClip {
+            clip_id: "sequence-title".into(),
+            track_id: "track-1".into(),
+            start_us: 10_000_000,
+            duration_us: 10_000_000,
+            text: "Séquence".into(),
+            font_size_px: 48.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+            box_style: None,
+        });
+        composition
+            .sequences
+            .push(crate::editing_studio::CompositionSequence {
+                sequence_id: "narrative".into(),
+                name: "Narration".into(),
+                clip_ids: vec!["sequence-title".into()],
+            });
+        composition.video_clips.push(VideoClip {
+            clip_id: "moving".into(),
+            asset_id: "unused-fixture-asset".into(),
+            track_id: "track-1".into(),
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 5_000_000,
+        });
+
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+        editor.begin_timeline_drag("moving", TimelineDragMode::Move);
+
+        editor.update_timeline_drag(10_000_000, None);
+
+        assert!(editor.timeline_drag_rejected());
+        assert_eq!(
+            editor
+                .active
+                .as_ref()
+                .unwrap()
+                .video_clips
+                .iter()
+                .find(|clip| clip.clip_id == "moving")
+                .unwrap()
+                .start_us,
+            0
+        );
+
+        editor.update_timeline_drag(0, None);
+        assert!(!editor.timeline_drag_rejected());
+    }
+
+    #[test]
     fn media_and_text_insertions_can_reuse_gaps_beside_a_narrative_sequence() {
         let fixture_asset =
             |asset_id: &str, duration_us: i64, kind: CompositionAssetKind| -> CompositionAsset {
@@ -11515,5 +11773,98 @@ mod tests {
             .effective_audio_clip_start_us(&regenerated_clip.clip_id, regenerated_clip.start_us);
         assert_eq!(effective_start_us, start_us);
         assert!(effective_start_us + regenerated_clip.duration_us <= 8_000_000);
+    }
+
+    #[test]
+    fn locked_selected_track_does_not_block_imported_asset_placement() {
+        let mut composition = Composition::blank("project", "Locked track test");
+        let locked_track_id = composition.tracks[0].track_id.clone();
+        composition.tracks[0].locked = true;
+
+        let image_asset = CompositionAsset {
+            asset_id: "img-1".into(),
+            kind: CompositionAssetKind::Image,
+            name: "img.png".into(),
+            path: "C:/fixture/img.png".into(),
+            sha256: "a".repeat(64),
+            duration_us: 1_000_000,
+            width: 1280,
+            height: 720,
+            fps_num: 0,
+            fps_den: 1,
+            waveform_path: None,
+        };
+        let (after_image, image_clip_id, _, _) = build_imported_asset_composition(
+            &composition,
+            &image_asset,
+            ImportIntent::Image,
+            &locked_track_id,
+            0,
+        )
+        .expect("une piste verrouillée ne doit pas bloquer l’ajout d’une image");
+        let image_clip = after_image
+            .image_clips
+            .iter()
+            .find(|clip| clip.clip_id == image_clip_id)
+            .unwrap();
+        assert_ne!(image_clip.track_id, locked_track_id);
+        assert!(!after_image.track_is_locked(&image_clip.track_id));
+
+        let audio_asset = CompositionAsset {
+            asset_id: "aud-1".into(),
+            kind: CompositionAssetKind::Audio,
+            name: "aud.mp3".into(),
+            path: "C:/fixture/aud.mp3".into(),
+            sha256: "b".repeat(64),
+            duration_us: 3_000_000,
+            width: 0,
+            height: 0,
+            fps_num: 0,
+            fps_den: 1,
+            waveform_path: None,
+        };
+        let (after_audio, audio_clip_id, _, _) = build_imported_asset_composition(
+            &composition,
+            &audio_asset,
+            ImportIntent::Audio(AudioClipKind::Music),
+            &locked_track_id,
+            0,
+        )
+        .expect("une piste verrouillée ne doit pas bloquer l’ajout d’un audio");
+        let audio_clip = after_audio
+            .audio_clips
+            .iter()
+            .find(|clip| clip.clip_id == audio_clip_id)
+            .unwrap();
+        assert_ne!(audio_clip.track_id, locked_track_id);
+        assert!(!after_audio.track_is_locked(&audio_clip.track_id));
+    }
+
+    #[test]
+    fn poll_file_dialog_queues_multiple_selected_media_paths() {
+        let ctx = egui::Context::default();
+        let composition = Composition::blank("project-multi", "Multi import");
+        let mut editor = CompositionEditorState::default();
+        editor.project_id = "project-multi".into();
+        editor.active = Some(composition);
+
+        let (tx, rx) = mpsc::channel();
+        tx.send(vec![
+            PathBuf::from("C:/fixture/photo.png"),
+            PathBuf::from("C:/fixture/music.mp3"),
+        ])
+        .unwrap();
+        editor.file_dialog_rx = Some(rx);
+        editor.file_dialog_intent = Some(ImportIntent::AnyMedia);
+
+        editor.poll_file_dialog(&ctx);
+
+        assert!(editor.file_dialog_rx.is_none());
+        assert!(editor.import_rx.is_some());
+        assert_eq!(editor.pending_library_media_imports.len(), 1);
+        assert_eq!(
+            editor.pending_library_media_imports[0].path,
+            PathBuf::from("C:/fixture/music.mp3")
+        );
     }
 }

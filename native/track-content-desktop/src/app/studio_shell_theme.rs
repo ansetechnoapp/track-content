@@ -4,28 +4,34 @@
 
 use super::egui;
 
-pub(super) const TITLEBAR_CAPSULE_BG: egui::Color32 = egui::Color32::from_rgb(40, 40, 46);
-pub(super) const TITLEBAR_CAPSULE_STROKE: egui::Color32 = egui::Color32::from_rgb(54, 54, 62);
+macro_rules! shell_color {
+    ($name:ident, $dark:expr, $light:expr) => {
+        #[allow(non_snake_case)]
+        pub(super) fn $name() -> egui::Color32 {
+            if crate::ui_theme::is_dark_mode() { $dark } else { $light }
+        }
+    };
+}
 
-pub(super) const SIDEBAR_BG: egui::Color32 = egui::Color32::from_rgb(23, 25, 28);
-pub(super) const ROW_HOVER_BG: egui::Color32 = egui::Color32::from_rgb(42, 47, 53);
-pub(super) const ACTIVE_CAPSULE_BG: egui::Color32 = egui::Color32::from_rgb(20, 57, 61);
-pub(super) const ACTIVE_CAPSULE_STROKE: egui::Color32 = egui::Color32::from_rgb(8, 110, 119);
-pub(super) const PROJECT_ROW_BG: egui::Color32 = egui::Color32::from_rgb(35, 39, 44);
-pub(super) const PROJECT_ROW_STROKE: egui::Color32 = egui::Color32::from_rgb(54, 60, 67);
-pub(super) const PRIMARY_BUTTON_BG: egui::Color32 = egui::Color32::from_rgb(35, 39, 44);
-pub(super) const PRIMARY_BUTTON_STROKE: egui::Color32 = egui::Color32::from_rgb(54, 60, 67);
-
-pub(super) const ACCENT: egui::Color32 = egui::Color32::from_rgb(0, 193, 205);
-pub(super) const TEXT_PRIMARY: egui::Color32 = egui::Color32::from_rgb(240, 240, 245);
-pub(super) const TEXT_SECONDARY: egui::Color32 = egui::Color32::from_rgb(160, 169, 178);
-pub(super) const TEXT_MUTED: egui::Color32 = egui::Color32::from_rgb(145, 153, 161);
-pub(super) const SEPARATOR: egui::Color32 = egui::Color32::from_rgb(54, 60, 67);
+shell_color!(TITLEBAR_CAPSULE_BG, egui::Color32::from_rgb(40, 40, 46), egui::Color32::WHITE);
+shell_color!(TITLEBAR_CAPSULE_STROKE, egui::Color32::from_rgb(54, 54, 62), egui::Color32::from_rgb(216, 220, 225));
+#[allow(non_snake_case)]
+pub(super) fn SIDEBAR_BG() -> egui::Color32 { crate::ui_theme::sidebar_bg() }
+shell_color!(ROW_HOVER_BG, super::editing_studio_theme::HOVER(), egui::Color32::from_rgb(234, 238, 241));
+shell_color!(ACTIVE_CAPSULE_BG, super::editing_studio_theme::ROW_SELECTED(), egui::Color32::from_rgb(216, 239, 243));
+shell_color!(ACTIVE_CAPSULE_STROKE, super::editing_studio_theme::ACCENT(), egui::Color32::from_rgb(14, 116, 144));
+shell_color!(PRIMARY_BUTTON_BG, super::editing_studio_theme::PANEL_RAISED(), egui::Color32::WHITE);
+shell_color!(PRIMARY_BUTTON_STROKE, super::editing_studio_theme::SEPARATOR(), egui::Color32::from_rgb(216, 220, 225));
+shell_color!(ACCENT, super::editing_studio_theme::ACCENT(), egui::Color32::from_rgb(14, 116, 144));
+shell_color!(TEXT_PRIMARY, super::editing_studio_theme::TEXT(), egui::Color32::from_rgb(31, 35, 40));
+shell_color!(TEXT_SECONDARY, super::editing_studio_theme::TEXT_MUTED(), egui::Color32::from_rgb(85, 93, 102));
+shell_color!(TEXT_MUTED, super::editing_studio_theme::TEXT_MUTED(), egui::Color32::from_rgb(85, 93, 102));
+shell_color!(SEPARATOR, super::editing_studio_theme::SEPARATOR(), egui::Color32::from_rgb(216, 220, 225));
 
 pub(super) const CAPSULE_RADIUS: egui::CornerRadius = egui::CornerRadius::same(6);
-pub(super) const VIEW_ROW_HEIGHT: f32 = 31.0;
 pub(super) const PROJECT_ROW_HEIGHT: f32 = 28.0;
-pub(super) const PRIMARY_BUTTON_HEIGHT: f32 = 32.0;
+pub(super) const VIEW_ROW_HEIGHT: f32 = 31.0;
+pub(super) const PRIMARY_BUTTON_HEIGHT: f32 = 30.0;
 /// Largeur réservée à droite de la barre de titre pour le bloc d'actions du Studio
 /// (état d'enregistrement, compteur Copilote, menu des vues, export). Estimation
 /// bornée par les libellés réels : « Copilote · 999 » est le plus long des quatre.
@@ -40,7 +46,7 @@ pub(super) fn sidebar_section_label(ui: &mut egui::Ui, text: &str) {
         egui::Align2::LEFT_TOP,
         text,
         super::editing_studio_theme::ui_font(ui.ctx(), 10.0),
-        TEXT_MUTED,
+        TEXT_MUTED(),
     );
 }
 
@@ -60,8 +66,8 @@ pub(super) fn sidebar_row_ui(
         text,
         active,
         height,
-        ACTIVE_CAPSULE_BG,
-        ACTIVE_CAPSULE_STROKE,
+        ACTIVE_CAPSULE_BG(),
+        ACTIVE_CAPSULE_STROKE(),
     )
 }
 
@@ -95,18 +101,18 @@ pub(super) fn sidebar_row_ui_with_fill(
                 sw: 6,
                 ..Default::default()
             },
-            ACCENT,
+            ACCENT(),
         );
         ui.painter().circle_filled(
             egui::pos2(rect.right() - 10.0, rect.center().y),
             3.0,
-            ACCENT,
+            ACCENT(),
         );
     } else if response.hovered() {
-        ui.painter().rect_filled(rect, CAPSULE_RADIUS, ROW_HOVER_BG);
+        ui.painter().rect_filled(rect, CAPSULE_RADIUS, ROW_HOVER_BG());
     }
 
-    let text_color = if active { TEXT_PRIMARY } else { TEXT_SECONDARY };
+    let text_color = if active { TEXT_PRIMARY() } else { TEXT_SECONDARY() };
     let icon_left = rect.left() + (if active { 9.0 } else { 12.0 });
     let icon_size = 15.0;
     if let Some(icon) = icon {
@@ -117,7 +123,7 @@ pub(super) fn sidebar_row_ui_with_fill(
                 egui::vec2(icon_size, icon_size),
             ),
             icon,
-            if active { ACCENT } else { TEXT_SECONDARY },
+            if active { ACCENT() } else { TEXT_SECONDARY() },
         );
     }
     let text_x = icon.map_or(rect.left() + 12.0, |_| icon_left + icon_size + 8.0);
@@ -140,9 +146,132 @@ pub(super) fn sidebar_row_ui_with_fill(
     );
 
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, active, text.to_owned())
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Button,
+            ui.is_enabled(),
+            active,
+            text.to_owned(),
+        )
     });
     response
+}
+
+/// Ligne de projet compacte avec statut CapCut et action contextuelle séparée.
+pub(super) fn sidebar_project_row_ui(
+    ui: &mut egui::Ui,
+    project: &crate::storage::ProjectRegistryProjection,
+    active: bool,
+) -> (egui::Response, egui::Response) {
+    let (rect, row_response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width().max(1.0), PROJECT_ROW_HEIGHT),
+        egui::Sense::click(),
+    );
+    if active {
+        ui.painter()
+            .rect_filled(rect, CAPSULE_RADIUS, ACTIVE_CAPSULE_BG());
+        ui.painter().rect_stroke(
+            rect,
+            CAPSULE_RADIUS,
+            egui::Stroke::new(1.0, ACTIVE_CAPSULE_STROKE()),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().rect_filled(
+            egui::Rect::from_min_max(
+                rect.left_top(),
+                egui::pos2(rect.left() + 3.0, rect.bottom()),
+            ),
+            egui::CornerRadius {
+                nw: 6,
+                sw: 6,
+                ..Default::default()
+            },
+            ACCENT(),
+        );
+    } else if row_response.hovered() {
+        ui.painter().rect_filled(rect, CAPSULE_RADIUS, ROW_HOVER_BG());
+    }
+
+    let status_color = if project.archived || project.draft_id.is_none() {
+        TEXT_MUTED()
+    } else if project.link_status == "verified" {
+        ACCENT()
+    } else {
+        egui::Color32::from_rgb(229, 169, 60)
+    };
+    ui.painter().circle_filled(
+        egui::pos2(rect.left() + 11.0, rect.center().y),
+        2.5,
+        status_color,
+    );
+
+    let folder_color = TEXT_MUTED();
+    ui.painter().text(
+        egui::pos2(rect.left() + 18.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        &project.folder_id,
+        egui::FontId::monospace(11.0),
+        folder_color,
+    );
+
+    let title_left = rect.left() + 75.0;
+    let kebab_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.right() - 13.0, rect.center().y),
+        egui::vec2(22.0, 22.0),
+    );
+    let kebab_id = ui.make_persistent_id(("project-row-kebab", project.project_id.as_str()));
+    let kebab_response = ui.interact(kebab_rect, kebab_id, egui::Sense::click());
+    let popup_open =
+        egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&kebab_response));
+    let show_kebab = active || row_response.hovered() || kebab_response.hovered() || popup_open;
+
+    let title_right = rect.right() - 30.0;
+    let title_galley = super::native_titlebar::truncate_single_line(
+        ui.painter(),
+        &project.title,
+        if active {
+            super::editing_studio_theme::bold_font(ui.ctx(), 12.0)
+        } else {
+            super::editing_studio_theme::ui_font(ui.ctx(), 12.0)
+        },
+        if active { TEXT_PRIMARY() } else { TEXT_SECONDARY() },
+        (title_right - title_left).max(1.0),
+    );
+    ui.painter().galley(
+        egui::pos2(title_left, rect.center().y - title_galley.size().y / 2.0),
+        title_galley,
+        if active { TEXT_PRIMARY() } else { TEXT_SECONDARY() },
+    );
+
+    if show_kebab {
+        let color = if kebab_response.hovered() || popup_open {
+            TEXT_PRIMARY()
+        } else {
+            TEXT_SECONDARY()
+        };
+        for offset_y in [-4.0, 0.0, 4.0] {
+            ui.painter().circle_filled(
+                egui::pos2(kebab_rect.center().x, kebab_rect.center().y + offset_y),
+                1.25,
+                color,
+            );
+        }
+    }
+
+    row_response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            active,
+            format!("{} {}", project.folder_id, project.title),
+        )
+    });
+    kebab_response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            popup_open,
+            format!("Actions du projet {}", project.title),
+        )
+    });
+    (row_response, kebab_response)
 }
 
 /// Bouton peint de la sidebar : `text` nul donne un bouton carré réservé aux icônes.
@@ -154,15 +283,15 @@ pub(super) fn sidebar_button_ui(
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     let fill = if response.is_pointer_button_down_on() {
-        ACTIVE_CAPSULE_BG
+        ACTIVE_CAPSULE_BG()
     } else {
-        PRIMARY_BUTTON_BG
+        PRIMARY_BUTTON_BG()
     };
     ui.painter().rect_filled(rect, CAPSULE_RADIUS, fill);
     ui.painter().rect_stroke(
         rect,
         CAPSULE_RADIUS,
-        egui::Stroke::new(1.0, PRIMARY_BUTTON_STROKE),
+        egui::Stroke::new(1.0, PRIMARY_BUTTON_STROKE()),
         egui::StrokeKind::Inside,
     );
 
@@ -176,13 +305,13 @@ pub(super) fn sidebar_button_ui(
                     egui::vec2(icon_size, icon_size),
                 ),
                 icon,
-                ACCENT,
+                ACCENT(),
             );
             let galley = super::native_titlebar::truncate_single_line(
                 ui.painter(),
                 label,
                 super::editing_studio_theme::bold_font(ui.ctx(), 11.0),
-                TEXT_PRIMARY,
+                TEXT_PRIMARY(),
                 (rect.right() - rect.left() - icon_size - 26.0).max(1.0),
             );
             ui.painter().galley(
@@ -191,14 +320,14 @@ pub(super) fn sidebar_button_ui(
                     rect.center().y - galley.size().y / 2.0,
                 ),
                 galley,
-                TEXT_PRIMARY,
+                TEXT_PRIMARY(),
             );
         }
         None => {
             let color = if response.hovered() {
-                TEXT_PRIMARY
+                TEXT_PRIMARY()
             } else {
-                TEXT_SECONDARY
+                TEXT_SECONDARY()
             };
             crate::shell_icons::paint(
                 ui.painter(),

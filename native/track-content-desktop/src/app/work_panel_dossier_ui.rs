@@ -570,7 +570,7 @@ impl TrackContentApp {
         }
     }
 
-    fn work_panel_open_dossier(&mut self, folder_id: &str, discard_target_draft: bool) {
+    pub(super) fn work_panel_open_dossier(&mut self, folder_id: &str, discard_target_draft: bool) {
         self.dossier.error = None;
         let current_folder_id = self.dossier.selected_id.clone();
         let current_draft = self.dossier.users_draft.clone();

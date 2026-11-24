@@ -56,7 +56,7 @@ pub(super) fn draw_audio_track_header(
     );
     painter.line_segment(
         [rect.left_bottom(), rect.right_bottom()],
-        egui::Stroke::new(0.5, SEPARATOR),
+        egui::Stroke::new(0.5, SEPARATOR()),
     );
 
     // ── Ligne supérieure : icône, nom tronqué, compteur, drapeaux ───────
@@ -79,10 +79,10 @@ pub(super) fn draw_audio_track_header(
         egui::Align2::LEFT_TOP,
         &label,
         bold_font(ctx, TEXT_SMALL + 0.5),
-        if row.muted { TEXT_DISABLED } else { TEXT },
+        if row.muted { TEXT_DISABLED() } else { TEXT() },
     );
     let label_width = painter
-        .layout_no_wrap(label.clone(), bold_font(ctx, TEXT_SMALL + 0.5), TEXT)
+        .layout_no_wrap(label.clone(), bold_font(ctx, TEXT_SMALL + 0.5), TEXT())
         .size()
         .x;
     painter.text(
@@ -90,16 +90,16 @@ pub(super) fn draw_audio_track_header(
         egui::Align2::LEFT_TOP,
         format!("· {}", row.clip_count),
         ui_font(ctx, TEXT_TINY),
-        TEXT_DISABLED,
+        TEXT_DISABLED(),
     );
 
     let mut edited = false;
     if row.index > 0 {
-        if letter_capsule(ui, ctx, rect, row.index, "M", row.muted, ERROR) {
+        if letter_capsule(ui, ctx, rect, row.index, "M", row.muted, ERROR()) {
             set_track_flag(workspace, row.index, TrackFlag::Muted, !row.muted);
             edited = true;
         }
-        if letter_capsule(ui, ctx, rect, row.index, "S", row.solo, AUDIO_SOLO_GOLD) {
+        if letter_capsule(ui, ctx, rect, row.index, "S", row.solo, AUDIO_SOLO_GOLD()) {
             set_track_flag(workspace, row.index, TrackFlag::Solo, !row.solo);
             edited = true;
         }
@@ -168,21 +168,21 @@ pub(super) fn draw_audio_track_header(
 
 fn header_fill(row: &HeaderRow<'_>) -> egui::Color32 {
     if row.muted {
-        darken_color(PANEL, 0.5)
+        darken_color(PANEL(), 0.5)
     } else if row.index % 2 == 0 {
-        PANEL
+        PANEL()
     } else {
-        GUTTER
+        GUTTER()
     }
 }
 
 /// Couleur sémantique de la rangée : la voix se reconnaît sans lire le libellé.
 pub(super) fn track_accent(index: usize) -> egui::Color32 {
     match index {
-        0 => CLIP_TEXT_HEAD,
-        1 => AUDIO_TRACK_VOICE_ACCENT,
-        2 => AUDIO_TRACK_MUSIC_ACCENT,
-        _ => AUDIO_TRACK_EFFECT_ACCENT,
+        0 => CLIP_TEXT_HEAD(),
+        1 => AUDIO_TRACK_VOICE_ACCENT(),
+        2 => AUDIO_TRACK_MUSIC_ACCENT(),
+        _ => AUDIO_TRACK_EFFECT_ACCENT(),
     }
 }
 
@@ -312,7 +312,7 @@ fn lock_capsule(ui: &mut egui::Ui, header: egui::Rect, index: usize, locked: boo
         egui::Sense::click(),
     );
     let painter = ui.painter_at(rect);
-    paint_capsule_background(&painter, &response, rect, locked, ACCENT);
+    paint_capsule_background(&painter, &response, rect, locked, ACCENT());
     let stroke = egui::Stroke::new(1.1, glyph_color(&response, locked));
     let center = rect.center();
     painter.rect_stroke(
@@ -362,22 +362,22 @@ fn paint_capsule_background(
         if active {
             active_color
         } else if response.hovered() {
-            HOVER
+            HOVER()
         } else {
-            INPUT_BG
+            INPUT_BG()
         },
     );
     painter.rect_stroke(
         rect,
         egui::CornerRadius::same(3),
-        egui::Stroke::new(0.5, SEPARATOR),
+        egui::Stroke::new(0.5, SEPARATOR()),
         egui::StrokeKind::Inside,
     );
     if response.has_focus() {
         painter.rect_stroke(
             rect,
             egui::CornerRadius::same(3),
-            egui::Stroke::new(1.5, ACCENT),
+            egui::Stroke::new(1.5, ACCENT()),
             egui::StrokeKind::Inside,
         );
     }
@@ -385,11 +385,11 @@ fn paint_capsule_background(
 
 fn glyph_color(response: &egui::Response, active: bool) -> egui::Color32 {
     if active {
-        ON_ACCENT
+        ON_ACCENT()
     } else if response.hovered() {
-        TEXT
+        TEXT()
     } else {
-        TEXT_MUTED
+        TEXT_MUTED()
     }
 }
 
@@ -405,7 +405,7 @@ fn pill_button(
 ) -> bool {
     let glyph_width = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), ui_font(ctx, TEXT_TINY), TEXT)
+        .layout_no_wrap(label.to_owned(), ui_font(ctx, TEXT_TINY), TEXT())
         .size()
         .x;
     let rect = egui::Rect::from_min_size(
@@ -422,17 +422,17 @@ fn pill_button(
         rect,
         egui::CornerRadius::same(9),
         if active {
-            AUDIO_TRACK_VOICE_ACCENT
+            AUDIO_TRACK_VOICE_ACCENT()
         } else if response.hovered() {
-            HOVER
+            HOVER()
         } else {
-            INPUT_BG
+            INPUT_BG()
         },
     );
     painter.rect_stroke(
         rect,
         egui::CornerRadius::same(9),
-        egui::Stroke::new(0.5, SEPARATOR),
+        egui::Stroke::new(0.5, SEPARATOR()),
         egui::StrokeKind::Inside,
     );
     painter.text(
@@ -458,11 +458,11 @@ fn paint_level_badge(
         egui::vec2(68.0, CAPSULE_SIZE.y),
     );
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, egui::CornerRadius::same(3), INPUT_BG);
+    painter.rect_filled(rect, egui::CornerRadius::same(3), INPUT_BG());
     painter.rect_stroke(
         rect,
         egui::CornerRadius::same(3),
-        egui::Stroke::new(0.5, SEPARATOR),
+        egui::Stroke::new(0.5, SEPARATOR()),
         egui::StrokeKind::Inside,
     );
     painter.text(
@@ -470,7 +470,7 @@ fn paint_level_badge(
         egui::Align2::CENTER_CENTER,
         format!("{} dB", amplitude_to_db(rms)),
         mono_font(ctx, TEXT_TINY),
-        TEXT_MUTED,
+        TEXT_MUTED(),
     );
 }
 
@@ -488,11 +488,11 @@ fn amplitude_to_db(amplitude: f32) -> f32 {
 /// rouge au-delà. La timeline et la console de mixage partagent ces seuils.
 pub(super) fn vu_color_at(level: f32) -> egui::Color32 {
     if level > VUMETER_RED_LINEAR {
-        ERROR
+        ERROR()
     } else if level > VUMETER_AMBER_LINEAR {
-        WARNING
+        WARNING()
     } else {
-        COMMENT_RESOLVED
+        COMMENT_RESOLVED()
     }
 }
 
@@ -506,7 +506,7 @@ fn paint_track_vumeter(painter: &egui::Painter, header: egui::Rect, level: Optio
         ),
         egui::pos2(header.right() - VUMETER_INSET, header.bottom() - 2.0),
     );
-    painter.rect_filled(area, 1.0, INPUT_BG);
+    painter.rect_filled(area, 1.0, INPUT_BG());
     let Some(level) = level.filter(|level| level.is_finite() && *level > 0.0) else {
         return;
     };

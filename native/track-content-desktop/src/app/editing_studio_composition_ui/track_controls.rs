@@ -106,7 +106,7 @@ pub(super) fn interact(
         track.muted,
         show_eye,
         show_speaker,
-        if share_mode { TEXT_DISABLED } else { TEXT_ICON },
+        if share_mode { TEXT_DISABLED() } else { TEXT_ICON() },
         popup_open || menu_response.hovered(),
     );
 
@@ -147,8 +147,8 @@ pub(super) fn interact(
         .width(236.0)
         .frame(
             egui::Frame::new()
-                .fill(PANEL)
-                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .fill(PANEL())
+                .stroke(egui::Stroke::new(1.0, SEPARATOR()))
                 .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                 .inner_margin(egui::Margin::same(8)),
         )
@@ -161,19 +161,19 @@ pub(super) fn interact(
                 egui::RichText::new(format!("Actions {genitive} {noun} · {displayed_name}"))
                     .size(TEXT_PANEL_TITLE)
                     .strong()
-                    .color(TEXT),
+                    .color(TEXT()),
             );
             menu.separator();
             if menu
                 .add(egui::Button::new(
-                    egui::RichText::new("Renommer…").color(TEXT),
+                    egui::RichText::new("Renommer…").color(TEXT()),
                 ))
                 .clicked()
             {
                 action = Some(TrackMenuAction::Rename);
                 menu.close();
             }
-            let up_color = if track_index > 0 { TEXT } else { TEXT_DISABLED };
+            let up_color = if track_index > 0 { TEXT() } else { TEXT_DISABLED() };
             if menu
                 .add_enabled(
                     track_index > 0,
@@ -185,7 +185,7 @@ pub(super) fn interact(
                 action = Some(TrackMenuAction::Move(track_index - 1));
                 menu.close();
             }
-            let down_color = if track_index + 1 < track_count { TEXT } else { TEXT_DISABLED };
+            let down_color = if track_index + 1 < track_count { TEXT() } else { TEXT_DISABLED() };
             if menu
                 .add_enabled(
                     track_index + 1 < track_count,
@@ -198,7 +198,7 @@ pub(super) fn interact(
                 menu.close();
             }
             menu.separator();
-            let delete_color = if can_delete { ERROR } else { TEXT_DISABLED };
+            let delete_color = if can_delete { ERROR() } else { TEXT_DISABLED() };
             let delete_response = menu
                 .add_enabled(
                     can_delete,
@@ -262,7 +262,7 @@ pub(super) fn interact(
 
 pub(super) fn paint_placeholder(painter: &egui::Painter, left: f32, top: f32, row_height: f32) {
     paint_icons(
-        painter, left, top, row_height, false, true, false, true, true, TEXT_ICON, false,
+        painter, left, top, row_height, false, true, false, true, true, TEXT_ICON(), false,
     );
 }
 
@@ -303,7 +303,7 @@ pub(super) fn rename_dialog(
             let invalid_name = composition.track_rename_draft.trim().is_empty()
                 || composition.track_rename_draft.trim().chars().count() > 80;
             if invalid_name {
-                ui.colored_label(ERROR, "Saisis un nom de 1 à 80 caractères.");
+                ui.colored_label(ERROR(), "Saisis un nom de 1 à 80 caractères.");
             }
             let enter =
                 response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
@@ -413,7 +413,7 @@ fn paint_icons(
     }
 
     let lock_x = left + 34.0;
-    let lock_color = if locked { ACCENT } else { base_color };
+    let lock_color = if locked { ACCENT() } else { base_color };
     let lock_stroke = egui::Stroke::new(1.1, lock_color);
     painter.rect_stroke(
         egui::Rect::from_min_max(
@@ -447,7 +447,7 @@ fn paint_icons(
 
     if show_eye {
         let eye_x = left + 53.0;
-        let eye_color = if visible { base_color } else { ACCENT };
+        let eye_color = if visible { base_color } else { ACCENT() };
         let eye_stroke = egui::Stroke::new(1.1, eye_color);
         painter.add(egui::Shape::line(
             vec![
@@ -477,7 +477,7 @@ fn paint_icons(
 
     if show_speaker {
         let speaker_x = left + 73.0;
-        let speaker_color = if muted { ACCENT } else { base_color };
+        let speaker_color = if muted { ACCENT() } else { base_color };
         let speaker_stroke = egui::Stroke::new(1.1, speaker_color);
         painter.add(egui::Shape::convex_polygon(
             vec![
@@ -523,7 +523,7 @@ fn paint_icons(
         painter.rect_filled(
             egui::Rect::from_center_size(menu_center, egui::vec2(18.0, 24.0)),
             egui::CornerRadius::same(3),
-            HOVER,
+            HOVER(),
         );
     }
     for offset in [-3.0, 0.0, 3.0] {

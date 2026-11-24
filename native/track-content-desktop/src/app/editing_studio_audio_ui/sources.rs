@@ -26,6 +26,19 @@ pub enum AudacitySourcesRequest {
     ChooseProjectFile,
     Plan(String),
     Run(String),
+    RetryRegistration {
+        project_id: String,
+        run_id: String,
+    },
+    Artifact {
+        run_id: String,
+        artifact_id: String,
+        storage_ref: String,
+        name: String,
+        sha256: String,
+        action: super::super::script_ui::ScriptArtifactIoAction,
+    },
+    RetryArtifactIo,
 }
 
 pub fn take_audacity_sources_request(
@@ -72,8 +85,8 @@ pub(super) fn audio_sources_panel(
     };
 
     egui::Frame::group(ui.style())
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .inner_margin(egui::Margin::same(8))
         .show(ui, |ui| {
             ui.set_width(width.max(100.0));
@@ -100,13 +113,13 @@ pub(super) fn audio_sources_panel(
                             egui::RichText::new(label)
                                 .small()
                                 .strong()
-                                .color(if selected { ACCENT } else { TEXT_MUTED }),
+                                .color(if selected { ACCENT() } else { TEXT_MUTED() }),
                         )
                         .frame(false),
                     );
                     let y = resp.rect.bottom() + 1.0;
                     let color = if selected {
-                        ACCENT
+                        ACCENT()
                     } else {
                         egui::Color32::TRANSPARENT
                     };
@@ -213,7 +226,7 @@ fn audio_sources_list(
         ui.label(
             egui::RichText::new("Aucun clip audio dans la composition.")
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
         return;
     }
@@ -437,7 +450,7 @@ fn audacity_sources_tab(
 
     ui.label(egui::RichText::new("Projet Audacity lié").strong());
     if !project_is_active {
-        ui.colored_label(WARNING, "Choisis un projet Desktop avant de lier Audacity.");
+        ui.colored_label(WARNING(), "Choisis un projet Desktop avant de lier Audacity.");
     } else if !state_matches_project {
         ui.small("Chargement des informations Audacity du projet actif…");
     } else if let Some(link) = linked_project.as_ref() {
@@ -536,7 +549,7 @@ fn audacity_sources_tab(
     }
     if path_is_valid && !title_matches {
         ui.colored_label(
-            WARNING,
+            WARNING(),
             format!("Le nom « {audacity_title} » doit correspondre exactement à « {project_title} »."),
         );
     }
@@ -702,6 +715,155 @@ fn audacity_sources_tab(
     } else {
         ui.small("Actualise les prises après avoir lié le projet Audacity.");
     }
+    let selected_run = audacity
+        .watch_status
+        .as_ref()
+        .and_then(|status| status.get("runs"))
+        .and_then(serde_json::Value::as_array)
+        .and_then(|runs| {
+            runs.iter().find(|run| {
+                run.get("runId").and_then(serde_json::Value::as_str)
+                    == Some(audacity.selected_run_id.as_str())
+            })
+        })
+        .cloned();
+    if let Some(run) = selected_run.as_ref() {
+        let variants = run
+            .get("variants")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if !variants.is_empty() {
+            egui::ComboBox::from_id_salt("audio-sources-audacity-variant")
+                .selected_text(if audacity.variant_profile.is_empty() {
+                    "Choisir une variante prête…"
+                } else {
+                    audacity.variant_profile.as_str()
+                })
+                .show_ui(ui, |ui| {
+                    for variant in &variants {
+                        let profile = variant
+                            .get("profile")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or_default();
+                        if !profile.is_empty()
+                            && ui
+                                .selectable_value(
+                                    &mut audacity.variant_profile,
+                                    profile.to_owned(),
+                                    format!(
+                                        "{} · {}",
+                                        profile,
+                                        variant
+                                            .get("state")
+                                            .and_then(serde_json::Value::as_str)
+                                            .unwrap_or("état inconnu")
+                                    ),
+                                )
+                                .changed()
+                        {
+                            audacity.approved_variant_profile.clear();
+                            audacity.audio_approved = false;
+                            audacity.transcription_approved = false;
+                            audacity.capcut_preflight = None;
+                            audacity.review = Default::default();
+                            invalidate_audacity_source_inputs(audacity, scripts);
+                        }
+                    }
+                });
+        }
+        ui.horizontal_wrapped(|ui| {
+            if audacity.review.awaits_validation {
+                ui.colored_label(WARNING(), "Cette prise attend l’approbation Desktop.");
+            } else if audacity.review.run_approved {
+                ui.colored_label(crate::ui_theme::success(ui), "Prise approuvée dans Audacity.");
+            }
+            if audacity.review.variant_ready {
+                ui.small("Variante prête.");
+            } else if !audacity.variant_profile.is_empty() {
+                ui.colored_label(WARNING(), "La variante choisie n’est pas prête.");
+            }
+        });
+        let audio_approval_changed = ui
+            .add_enabled(
+                audacity.review.variant_ready,
+                egui::Checkbox::new(&mut audacity.audio_approved, "J’approuve cette sortie audio"),
+            )
+            .changed();
+        if audio_approval_changed {
+            audacity.approved_variant_profile = if audacity.audio_approved {
+                audacity.variant_profile.clone()
+            } else {
+                String::new()
+            };
+            audacity.capcut_preflight = None;
+            invalidate_audacity_source_inputs(audacity, scripts);
+        }
+        ui.add_enabled_ui(audacity.review.transcription_complete, |ui| {
+            if ui
+                .checkbox(
+                    &mut audacity.transcription_approved,
+                    "J’approuve la transcription et ses timecodes",
+                )
+                .changed()
+            {
+                invalidate_audacity_source_inputs(audacity, scripts);
+            }
+        });
+        if !audacity.review.transcription_complete {
+            ui.small("La transcription ne peut être approuvée qu’une fois ses timecodes complets.");
+        }
+        let can_approve = audacity.review.awaits_validation
+            && audacity.review.variant_ready
+            && audacity.audio_approved
+            && scripts.catalog.iter().any(|script| {
+                script.get("id").and_then(serde_json::Value::as_str)
+                    == Some("audacity.run-approve")
+            });
+        if ui
+            .add_enabled(can_approve, egui::Button::new("Précontrôler les approbations séparées"))
+            .clicked()
+        {
+            queue_audacity_sources_request(
+                ctx,
+                AudacitySourcesRequest::Plan("audacity.run-approve".to_owned()),
+            );
+        }
+        let can_preflight_capcut = audacity.review.run_approved
+            && audacity.review.audio_approval_matches
+            && scripts.catalog.iter().any(|script| {
+                script.get("id").and_then(serde_json::Value::as_str)
+                    == Some("audacity.capcut-preflight")
+            });
+        if ui
+            .add_enabled(
+                can_preflight_capcut,
+                egui::Button::new("Précontrôler le raccord CapCut"),
+            )
+            .clicked()
+        {
+            queue_audacity_sources_request(
+                ctx,
+                AudacitySourcesRequest::Plan("audacity.capcut-preflight".to_owned()),
+            );
+        }
+        let can_apply_capcut = audacity.review.run_approved
+            && audacity.review.audio_approval_matches
+            && audacity.review.capcut_preflight_matches
+            && scripts.catalog.iter().any(|script| {
+                script.get("id").and_then(serde_json::Value::as_str)
+                    == Some("audacity.capcut-apply")
+            });
+        if ui
+            .add_enabled(can_apply_capcut, egui::Button::new("Précontrôler l’écriture CapCut"))
+            .clicked()
+        {
+            queue_audacity_sources_request(
+                ctx,
+                AudacitySourcesRequest::Plan("audacity.capcut-apply".to_owned()),
+            );
+        }
+    }
     if ui
         .add_enabled(
             linked_project.is_some() && !audacity.selected_run_id.is_empty() && can_load_run_files,
@@ -722,6 +884,22 @@ fn audacity_sources_tab(
             && result.get("runId").and_then(serde_json::Value::as_str)
                 == Some(audacity.selected_run_id.as_str());
         if result_matches_run {
+            let registration_key = (
+                workspace.project_id.clone(),
+                audacity.selected_run_id.clone(),
+            );
+            if let Some(error) = audacity.io.registration_errors.get(&registration_key) {
+                ui.colored_label(crate::ui_theme::error(ui), error);
+                if ui.button("Réessayer l’inscription du résultat Audacity").clicked() {
+                    queue_audacity_sources_request(
+                        ctx,
+                        AudacitySourcesRequest::RetryRegistration {
+                            project_id: registration_key.0.clone(),
+                            run_id: registration_key.1.clone(),
+                        },
+                    );
+                }
+            }
             let files = result
                 .get("files")
                 .and_then(serde_json::Value::as_array)
@@ -753,7 +931,7 @@ fn audacity_sources_tab(
                     ));
                     if !available {
                         ui.colored_label(
-                            WARNING,
+                            WARNING(),
                             file.get("error")
                                 .and_then(serde_json::Value::as_str)
                                 .unwrap_or("Fichier indisponible"),
@@ -765,17 +943,71 @@ fn audacity_sources_tab(
                         {
                             ui.monospace(path);
                         }
-                        let can_import = workspace.composition.active.is_some()
+                        let can_import = audacity.review.run_approved
+                            && audacity.review.audio_approval_matches
+                            && workspace.composition.active.is_some()
                             && !workspace.composition.read_only()
                             && !workspace.composition.media_import_pending();
                         if ui
                             .add_enabled(can_import, egui::Button::new("Importer une sortie audio…"))
-                            .on_hover_text("Ouvre le sélecteur natif; choisis ce fichier dans le dossier de sorties Audacity.")
+                            .on_hover_text("Importe seulement une variante audio prête et approuvée pour cette prise; le sélecteur natif vérifie ensuite le fichier.")
                             .clicked()
                         {
                             workspace
                                 .composition
                                 .request_audio_import(AudioClipKind::Music, ctx);
+                        }
+                    }
+                    if available {
+                        let storage_ref = file
+                            .get("storageRef")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or_default();
+                        let sha256 = file
+                            .get("sha256")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or_default();
+                        let artifact_id = file
+                            .get("artifactId")
+                            .and_then(serde_json::Value::as_str)
+                            .filter(|value| !value.is_empty())
+                            .unwrap_or(storage_ref);
+                        if !storage_ref.is_empty() && !artifact_id.is_empty() && !sha256.is_empty() {
+                            ui.horizontal_wrapped(|ui| {
+                                let run_id = audacity.selected_run_id.clone();
+                                let name = name.to_owned();
+                                let make_request = |action| AudacitySourcesRequest::Artifact {
+                                    run_id: run_id.clone(),
+                                    artifact_id: artifact_id.to_owned(),
+                                    storage_ref: storage_ref.to_owned(),
+                                    name: name.clone(),
+                                    sha256: sha256.to_owned(),
+                                    action,
+                                };
+                                if ui.small_button("Ouvrir").clicked() {
+                                    queue_audacity_sources_request(
+                                        ctx,
+                                        make_request(super::super::script_ui::ScriptArtifactIoAction::Open),
+                                    );
+                                }
+                                if file
+                                    .get("mimeType")
+                                    .and_then(serde_json::Value::as_str)
+                                    .is_some_and(|mime| mime.starts_with("text/") || mime.contains("json"))
+                                    && ui.small_button("Copier le texte").clicked()
+                                {
+                                    queue_audacity_sources_request(
+                                        ctx,
+                                        make_request(super::super::script_ui::ScriptArtifactIoAction::CopyText),
+                                    );
+                                }
+                                if ui.small_button("Enregistrer une copie…").clicked() {
+                                    queue_audacity_sources_request(
+                                        ctx,
+                                        make_request(super::super::script_ui::ScriptArtifactIoAction::Export(None)),
+                                    );
+                                }
+                            });
                         }
                     }
                 });
@@ -794,6 +1026,14 @@ fn audacity_sources_tab(
     }
 
     render_audacity_action_controls(ui, ctx, &workspace.project_id, scripts);
+    if super::super::script_ui::script_artifact_io_status_ui(
+        ui,
+        &mut scripts.artifact_io,
+        &workspace.project_id,
+        &audacity.selected_run_id,
+    ) {
+        queue_audacity_sources_request(ctx, AudacitySourcesRequest::RetryArtifactIo);
+    }
     if let Some(error) = audacity.io.error.as_ref() {
         ui.colored_label(crate::ui_theme::error(ui), error);
     }
@@ -911,11 +1151,11 @@ fn clip_card(
     let duration_s = clip.duration_us as f64 / 1_000_000.0;
     let has_ducking = ducking_clip_ids.contains(&clip.clip_id);
     let card_color = if is_selected {
-        PANEL_HEADER
+        PANEL_HEADER()
     } else {
-        PANEL_RAISED
+        PANEL_RAISED()
     };
-    let border = if is_selected { ACCENT } else { SEPARATOR };
+    let border = if is_selected { ACCENT() } else { SEPARATOR() };
     let card_id = egui::Id::new(("audio-clip-card", clip.clip_id.as_str()));
     // Zone de clic réservée avant les boutons : egui donne le click au dernier widget enregistré sur la même zone.
     ui.interact(
@@ -963,13 +1203,13 @@ fn clip_card(
                         ui.label(
                             egui::RichText::new("DUCK")
                                 .small()
-                                .color(egui::Color32::from_rgb(255, 180, 60)),
+                                .color(WARNING()),
                         );
                     }
                     ui.label(
                         egui::RichText::new(format!("{duration_s:.1}s \u{00b7} {gain_db}"))
                             .small()
-                            .color(TEXT_MUTED),
+                            .color(TEXT_MUTED()),
                     );
 
                     // Now left-aligned items consume only remaining space without colliding
@@ -977,9 +1217,9 @@ fn clip_card(
                         draw_waveform_or_fallback(ui, workspace, clip);
 
                         let badge_color = match clip.kind {
-                            AudioClipKind::Voiceover => egui::Color32::from_rgb(80, 200, 180),
-                            AudioClipKind::Music => egui::Color32::from_rgb(140, 120, 220),
-                            AudioClipKind::Effect => egui::Color32::from_rgb(220, 160, 60),
+                            AudioClipKind::Voiceover => AUDIO_TRACK_VOICE_ACCENT(),
+                            AudioClipKind::Music => AUDIO_TRACK_MUSIC_ACCENT(),
+                            AudioClipKind::Effect => AUDIO_TRACK_EFFECT_ACCENT(),
                         };
                         ui.label(
                             egui::RichText::new(kind_label)
@@ -993,7 +1233,7 @@ fn clip_card(
                             .map(|s| s.as_str())
                             .unwrap_or("?");
                         ui.add(
-                            egui::Label::new(egui::RichText::new(asset_name).small().color(TEXT))
+                            egui::Label::new(egui::RichText::new(asset_name).small().color(TEXT()))
                                 .truncate(),
                         );
                     });
@@ -1030,9 +1270,9 @@ fn draw_waveform_or_fallback(
         );
     } else {
         let fallback_color = match clip.kind {
-            AudioClipKind::Voiceover => PARTITION_VOICE_BODY,
-            AudioClipKind::Music => PARTITION_MUSIC_BODY,
-            AudioClipKind::Effect => PARTITION_EFFECT_BODY,
+            AudioClipKind::Voiceover => PARTITION_VOICE_BODY(),
+            AudioClipKind::Music => PARTITION_MUSIC_BODY(),
+            AudioClipKind::Effect => PARTITION_EFFECT_BODY(),
         };
         let (rect, _) = ui.allocate_exact_size(wave_size, egui::Sense::hover());
         ui.painter()
@@ -1146,17 +1386,17 @@ fn audio_script_cues(
     ui.label(
         egui::RichText::new(format!("{} passages", passages.len()))
             .small()
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
     );
     ui.add_space(4.0);
     for passage in &passages {
         let is_selected =
             editor_ui.text_audio_selected_passage.as_deref() == Some(&passage.passage_id);
-        let border = if is_selected { ACCENT } else { SEPARATOR };
+        let border = if is_selected { ACCENT() } else { SEPARATOR() };
         let fill = if is_selected {
-            PANEL_HEADER
+            PANEL_HEADER()
         } else {
-            PANEL_RAISED
+            PANEL_RAISED()
         };
         let card_id = egui::Id::new(("audio-cue-card", passage.passage_id.as_str()));
         // Zone de clic réservée avant le bouton « Ancrer un SFX » : egui donne le click au dernier widget enregistré.
@@ -1182,12 +1422,12 @@ fn audio_script_cues(
                         egui::RichText::new(time_str)
                             .small()
                             .strong()
-                            .color(TEXT_MUTED),
+                            .color(TEXT_MUTED()),
                     );
                     ui.label(
                         egui::RichText::new(passage.text.chars().take(40).collect::<String>())
                             .small()
-                            .color(TEXT),
+                            .color(TEXT()),
                     );
                 });
                 if is_selected {
@@ -1215,7 +1455,7 @@ fn library_tab(ui: &mut egui::Ui) {
             ui.label(
                 egui::RichText::new("Biblioth\u{00e8}que m\u{00e9}dia du projet (audio)")
                     .small()
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             );
             ui.add_space(6.0);
             if ui

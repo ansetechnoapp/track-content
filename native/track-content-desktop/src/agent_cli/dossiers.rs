@@ -151,6 +151,7 @@ pub(super) fn apply_import(source_path: &str, fingerprint: &str) -> Result<(), S
         "unlinked_history_count": report.unlinked_history_count,
         "divergent_projects_preserved": report.divergent_projects_preserved,
         "already_imported": report.already_imported,
+        "index_cleanup_warning": report.index_cleanup_warning,
         "confirmed_in_cli": true,
         "source_read_only": true,
     }))
@@ -189,10 +190,22 @@ where
         .map_err(|error| format!("Impossible de démarrer le travail d’import : {error}"))?;
 
     let mut last_progress = crate::dossiers::DossierImportProgress::default();
+    let cancellation_marker = std::env::var_os("TRACK_AGENT_CANCEL_FILE")
+        .map(std::path::PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty());
+    let mut cancellation_requested = false;
     loop {
         match receiver.recv_timeout(Duration::from_secs(2)) {
             Ok(result) => return result,
             Err(mpsc::RecvTimeoutError::Timeout) => {
+                if !cancellation_requested
+                    && cancellation_marker
+                        .as_ref()
+                        .is_some_and(|marker| marker.is_file())
+                {
+                    control.request_cancel();
+                    cancellation_requested = true;
+                }
                 let progress = control.progress();
                 if progress != last_progress {
                     eprintln!(

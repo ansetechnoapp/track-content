@@ -74,19 +74,19 @@ pub(in crate::app) fn share_mode_icon_button(
         ui.painter().rect_stroke(
             button_response.rect,
             egui::CornerRadius::same(4),
-            egui::Stroke::new(1.0, ACCENT),
+            egui::Stroke::new(1.0, ACCENT()),
             egui::StrokeKind::Inside,
         );
     }
 
     let mut popup_style = ui.style().as_ref().clone();
-    popup_style.visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, TEXT);
-    popup_style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.5, ACCENT);
-    popup_style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, SEPARATOR);
-    popup_style.visuals.widgets.hovered.bg_fill = HOVER;
-    popup_style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.5, TEXT);
-    popup_style.visuals.widgets.active.bg_fill = ACTIVE;
-    popup_style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.5, TEXT);
+    popup_style.visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, TEXT());
+    popup_style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.5, ACCENT());
+    popup_style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, SEPARATOR());
+    popup_style.visuals.widgets.hovered.bg_fill = HOVER();
+    popup_style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.5, TEXT());
+    popup_style.visuals.widgets.active.bg_fill = ACTIVE();
+    popup_style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.5, TEXT());
 
     let mut choice = None;
     egui::Popup::menu(&button_response)
@@ -95,8 +95,8 @@ pub(in crate::app) fn share_mode_icon_button(
         .style(move |style: &mut egui::Style| *style = popup_style.clone())
         .frame(
             egui::Frame::new()
-                .fill(PANEL)
-                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .fill(PANEL())
+                .stroke(egui::Stroke::new(1.0, SEPARATOR()))
                 .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                 .inner_margin(egui::Margin::same(8)),
         )
@@ -109,18 +109,18 @@ pub(in crate::app) fn share_mode_icon_button(
                 egui::RichText::new("Partager le contexte")
                     .size(14.0)
                     .strong()
-                    .color(TEXT),
+                    .color(TEXT()),
             );
             menu.separator();
 
             let standard = menu.add_enabled(
                 enabled && !busy,
-                egui::Button::new(egui::RichText::new("Standard").color(TEXT)).frame(false),
+                egui::Button::new(egui::RichText::new("Standard").color(TEXT())).frame(false),
             );
             menu.label(
                 egui::RichText::new("Partage l’image de l’aperçu au curseur, comme avant.")
                     .small()
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             );
             if standard.clicked() {
                 choice = Some(ShareChoice::Standard);
@@ -132,9 +132,9 @@ pub(in crate::app) fn share_mode_icon_button(
                 enabled && continue_enabled && !busy,
                 egui::Button::new(
                     egui::RichText::new("Continuer les découpes").color(if continue_enabled {
-                        ACCENT
+                        ACCENT()
                     } else {
-                        TEXT_MUTED
+                        TEXT_MUTED()
                     }),
                 )
                 .frame(false),
@@ -144,7 +144,7 @@ pub(in crate::app) fn share_mode_icon_button(
                     "Les segments sélectionnés servent d’exemples; l’agent traite la suite.",
                 )
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
             let status = if continue_enabled {
                 let target_label = if target_count == 1 {
@@ -159,7 +159,7 @@ pub(in crate::app) fn share_mode_icon_button(
             menu.label(
                 egui::RichText::new(status)
                     .small()
-                    .color(if continue_enabled { ACCENT } else { TEXT_MUTED }),
+                    .color(if continue_enabled { ACCENT() } else { TEXT_MUTED() }),
             );
             if continuation.clicked() {
                 choice = Some(ShareChoice::ContinueCuts);

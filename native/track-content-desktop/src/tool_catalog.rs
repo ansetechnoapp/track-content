@@ -4,6 +4,7 @@
 //! the native module already executes those workflows. `native_status` stays
 //! explicit until a native adapter and its validations are complete.
 
+#[cfg(test)]
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug)]
@@ -583,9 +584,12 @@ pub struct ReferencePage {
 pub const REFERENCE_PAGES: &[ReferencePage] = &[];
 
 
+#[cfg(test)]
 static MODULE_SEARCH_INDEX: OnceLock<Vec<(&'static ToolModule, String)>> = OnceLock::new();
+#[cfg(test)]
 static REFERENCE_SEARCH_INDEX: OnceLock<Vec<(&'static ReferencePage, String)>> = OnceLock::new();
 
+#[cfg(test)]
 fn module_search_text(module: &ToolModule) -> String {
     [
         module.id,
@@ -616,6 +620,7 @@ fn module_search_text(module: &ToolModule) -> String {
     .to_lowercase()
 }
 
+#[cfg(test)]
 fn reference_search_text(page: &ReferencePage) -> String {
     [
         page.id,
@@ -644,10 +649,12 @@ fn reference_search_text(page: &ReferencePage) -> String {
     .to_lowercase()
 }
 
+#[cfg(test)]
 fn query_terms(query: &str) -> Vec<String> {
     query.split_whitespace().map(str::to_lowercase).collect()
 }
 
+#[cfg(test)]
 fn contains_all_terms(haystack: &str, terms: &[String]) -> bool {
     terms.iter().all(|term| haystack.contains(term))
 }
@@ -655,6 +662,7 @@ fn contains_all_terms(haystack: &str, terms: &[String]) -> bool {
 /// Search the parity catalog by module identity, settings, actions, outputs,
 /// prerequisites, source, engine, and current native validation status.
 /// Metadata is indexed lazily so each UI frame only folds the user's query.
+#[cfg(test)]
 pub fn search_modules(query: &str) -> Vec<&'static ToolModule> {
     let terms = query_terms(query);
     let index = MODULE_SEARCH_INDEX.get_or_init(|| {
@@ -672,6 +680,7 @@ pub fn search_modules(query: &str) -> Vec<&'static ToolModule> {
 
 /// Search reference pages using the same case-insensitive
 /// substring behavior as module search.
+#[cfg(test)]
 pub fn search_reference_pages(query: &str) -> Vec<&'static ReferencePage> {
     let terms = query_terms(query);
     let index = REFERENCE_SEARCH_INDEX.get_or_init(|| {

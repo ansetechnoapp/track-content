@@ -182,7 +182,7 @@ pub(super) fn render_voice_generator_tab_content(
                         ui.label(
                             egui::RichText::new("Chaque rendu sera déposé comme prise candidate sur la piste Voix.")
                                 .small()
-                                .color(TEXT_MUTED),
+                                .color(TEXT_MUTED()),
                         );
                         ui.add_space(6.0);
                     }
@@ -205,7 +205,7 @@ pub(super) fn render_voice_generator_tab_content(
                     render_status_section(ui, ctx, &workspace.project_id, editor_ui);
                     if other_provider_busy {
                         ui.colored_label(
-                            WARNING,
+                            WARNING(),
                             "Google Gemini est en cours. Termine cette opération avant de lancer Edge TTS.",
                         );
                     }
@@ -352,11 +352,11 @@ pub(super) fn render_voice_generator_tab_content(
                         };
                         let generate_text = egui::RichText::new(button_label)
                             .strong()
-                            .color(if can_generate { ACCENT } else { TEXT_DISABLED });
+                            .color(if can_generate { ACCENT() } else { TEXT_DISABLED() });
                         let generate_button = if can_generate {
                             egui::Button::new(generate_text)
-                                .fill(PANEL_RAISED)
-                                .stroke(egui::Stroke::new(1.0, ACCENT))
+                                .fill(PANEL_RAISED())
+                                .stroke(egui::Stroke::new(1.0, ACCENT()))
                         } else {
                             egui::Button::new(generate_text)
                         };
@@ -368,10 +368,10 @@ pub(super) fn render_voice_generator_tab_content(
 
                         if !candidate_mode {
                             let insert_text = egui::RichText::new("Insérer dans la timeline").strong().color(
-                                if can_insert { ON_ACCENT } else { TEXT_DISABLED },
+                                if can_insert { ON_ACCENT() } else { TEXT_DISABLED() },
                             );
                             let insert_button = if can_insert {
-                                egui::Button::new(insert_text).fill(ACCENT)
+                                egui::Button::new(insert_text).fill(ACCENT())
                             } else {
                                 egui::Button::new(insert_text)
                             };
@@ -382,17 +382,17 @@ pub(super) fn render_voice_generator_tab_content(
                     });
 
                     if !project_ready {
-                        ui.colored_label(WARNING, "Sélectionne un projet Desktop avant de générer une voix.");
+                        ui.colored_label(WARNING(), "Sélectionne un projet Desktop avant de générer une voix.");
                     }
                     if !candidate_mode && !voice_approved && audition_count > 1_500 {
                         ui.colored_label(
-                            WARNING,
+                            WARNING(),
                             "Réduis l’extrait d’essai sous 1 500 caractères.",
                         );
                     }
                     if voice_approved && narration_count > 20_000 {
                         ui.colored_label(
-                            WARNING,
+                            WARNING(),
                             "La narration complète doit rester sous 20 000 caractères.",
                         );
                     }
@@ -403,11 +403,11 @@ pub(super) fn render_voice_generator_tab_content(
                     {
                         if editor_ui.audio_tts_result_purpose == "audition" {
                             ui.colored_label(
-                                TEXT_MUTED,
+                                TEXT_MUTED(),
                                 "Le test de voix ne peut pas être inséré. Génère puis valide la narration complète.",
                             );
                         } else if let Some(reason) = track_reason {
-                            ui.colored_label(WARNING, format!("Insertion désactivée : {reason}"));
+                            ui.colored_label(WARNING(), format!("Insertion désactivée : {reason}"));
                         }
                     }
                 }
@@ -524,7 +524,7 @@ pub(super) fn render_tts_generation_modal(
     }
     let backdrop_id = egui::Id::new("audio-voice-generator-backdrop");
     ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, backdrop_id))
-        .rect_filled(overlay_bounds, egui::CornerRadius::ZERO, BACKDROP);
+        .rect_filled(overlay_bounds, egui::CornerRadius::ZERO, BACKDROP());
     let pointer_in_backdrop = ctx.input(|input| {
         input
             .pointer
@@ -559,8 +559,8 @@ pub(super) fn render_tts_generation_modal(
             area_ui.set_max_width(panel_width);
             area_ui.set_max_height(max_panel_height);
             egui::Frame::new()
-                .fill(PANEL)
-                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .fill(PANEL())
+                .stroke(egui::Stroke::new(1.0, SEPARATOR()))
                 .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                 .shadow(egui::Shadow {
                     offset: [0, 8],
@@ -577,14 +577,14 @@ pub(super) fn render_tts_generation_modal(
                             egui::RichText::new("Générer une voix")
                                 .strong()
                                 .size(TEXT_TITLE)
-                                .color(TEXT),
+                                .color(TEXT()),
                         );
 
                         if reviewing_project_result {
                             ui.label(
                                 egui::RichText::new("Écoute et validation du rendu")
                                     .small()
-                                    .color(TEXT_MUTED),
+                                    .color(TEXT_MUTED()),
                             );
                         } else {
                         let edge_label = if super::voice_generator_modal::provider_is_busy(
@@ -636,7 +636,7 @@ pub(super) fn render_tts_generation_modal(
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
-                                .button(egui::RichText::new("×").color(TEXT_MUTED))
+                                .button(egui::RichText::new("×").color(TEXT_MUTED()))
                                 .on_hover_text("Fermer")
                                 .clicked()
                             {
@@ -709,7 +709,7 @@ pub(super) fn render_tts_generation_modal(
                                 ui.label(
                                     egui::RichText::new("Chaque rendu sera déposé comme prise candidate sur la piste Voix.")
                                         .small()
-                                        .color(TEXT_MUTED),
+                                        .color(TEXT_MUTED()),
                                 );
                                 ui.add_space(6.0);
                             }
@@ -731,7 +731,7 @@ pub(super) fn render_tts_generation_modal(
                             render_status_section(ui, ctx, &workspace.project_id, editor_ui);
                             if other_provider_busy {
                                 ui.colored_label(
-                                    WARNING,
+                                    WARNING(),
                                     "Google Gemini est en cours. Termine cette opération avant de lancer Edge TTS.",
                                 );
                             }
@@ -841,10 +841,10 @@ pub(super) fn render_tts_generation_modal(
                             if !candidate_mode {
                             let insert_text =
                                 egui::RichText::new("Insérer dans la timeline").strong().color(
-                                    if can_insert { ON_ACCENT } else { TEXT_DISABLED },
+                                    if can_insert { ON_ACCENT() } else { TEXT_DISABLED() },
                                 );
                             let insert_button = if can_insert {
-                                egui::Button::new(insert_text).fill(ACCENT)
+                                egui::Button::new(insert_text).fill(ACCENT())
                             } else {
                                 egui::Button::new(insert_text)
                             };
@@ -901,11 +901,11 @@ pub(super) fn render_tts_generation_modal(
                             };
                             let generate_text = egui::RichText::new(button_label)
                                 .strong()
-                                .color(if can_generate { ACCENT } else { TEXT_DISABLED });
+                                .color(if can_generate { ACCENT() } else { TEXT_DISABLED() });
                             let generate_button = if can_generate {
                                 egui::Button::new(generate_text)
-                                    .fill(PANEL_RAISED)
-                                    .stroke(egui::Stroke::new(1.0, ACCENT))
+                                    .fill(PANEL_RAISED())
+                                    .stroke(egui::Stroke::new(1.0, ACCENT()))
                             } else {
                                 egui::Button::new(generate_text)
                             };
@@ -918,17 +918,17 @@ pub(super) fn render_tts_generation_modal(
                     });
 
                     if !project_ready {
-                        ui.colored_label(WARNING, "Sélectionne un projet Desktop avant de générer une voix.");
+                        ui.colored_label(WARNING(), "Sélectionne un projet Desktop avant de générer une voix.");
                     }
                     if !candidate_mode && !voice_approved && audition_count > 1_500 {
                         ui.colored_label(
-                            WARNING,
+                            WARNING(),
                             "Réduis l’extrait d’essai sous 1 500 caractères.",
                         );
                     }
                     if voice_approved && narration_count > 20_000 {
                         ui.colored_label(
-                            WARNING,
+                            WARNING(),
                             "La narration complète doit rester sous 20 000 caractères.",
                         );
                     }
@@ -939,11 +939,11 @@ pub(super) fn render_tts_generation_modal(
                     {
                         if editor_ui.audio_tts_result_purpose == "audition" {
                             ui.colored_label(
-                                TEXT_MUTED,
+                                TEXT_MUTED(),
                                 "Le test de voix ne peut pas être inséré. Génère puis valide la narration complète.",
                             );
                         } else if let Some(reason) = track_reason {
-                            ui.colored_label(WARNING, format!("Insertion désactivée : {reason}"));
+                            ui.colored_label(WARNING(), format!("Insertion désactivée : {reason}"));
                         }
                     }
                     }
@@ -1035,7 +1035,7 @@ fn render_workflow_section(
     ui.horizontal_wrapped(|ui| {
         render_workflow_step(ui, "1", "Tester la voix", !voice_approved, voice_approved);
         ui.add_space(8.0);
-        ui.label(egui::RichText::new("›").color(TEXT_MUTED));
+        ui.label(egui::RichText::new("›").color(TEXT_MUTED()));
         ui.add_space(8.0);
         render_workflow_step(
             ui,
@@ -1045,7 +1045,7 @@ fn render_workflow_section(
             narration_approved,
         );
         ui.add_space(8.0);
-        ui.label(egui::RichText::new("›").color(TEXT_MUTED));
+        ui.label(egui::RichText::new("›").color(TEXT_MUTED()));
         ui.add_space(8.0);
         render_workflow_step(
             ui,
@@ -1062,7 +1062,7 @@ fn render_tts_mode_selector(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiSt
         || editor_ui.audio_tts_duo.active
         || editor_ui.audio_tts_duo.pending_result_request_id.is_some();
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new("Mode").small().color(TEXT_MUTED));
+        ui.label(egui::RichText::new("Mode").small().color(TEXT_MUTED()));
         let single = ui.add_enabled(
             !locked,
             egui::Button::selectable(!editor_ui.audio_tts_duo.enabled, "Voix unique"),
@@ -1109,17 +1109,17 @@ fn render_duo_generation_panel(
                 egui::RichText::new("Narration à deux voix")
                     .strong()
                     .size(TEXT_PANEL_TITLE)
-                    .color(TEXT),
+                    .color(TEXT()),
             );
             ui.label(
                 egui::RichText::new(
                     "Les rôles et leurs voix viennent du manifeste du projet. Le script source reste inchangé.",
                 )
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
             ui.add_space(10.0);
-            ui.label(egui::RichText::new("Manifeste du duo").strong().color(TEXT));
+            ui.label(egui::RichText::new("Manifeste du duo").strong().color(TEXT()));
             ui.horizontal(|ui| {
                 let path = if editor_ui.audio_tts_duo.manifest_path.is_empty() {
                     "Choisis un JSON sous production/ du projet actif".to_owned()
@@ -1128,7 +1128,7 @@ fn render_duo_generation_panel(
                 };
                 ui.add_sized(
                     [ui.available_width() - 118.0, 30.0],
-                    egui::Label::new(egui::RichText::new(path).small().color(TEXT_MUTED))
+                    egui::Label::new(egui::RichText::new(path).small().color(TEXT_MUTED()))
                         .truncate(),
                 );
                 let picking = editor_ui.audio_tts_duo.manifest_picker_rx.is_some();
@@ -1147,12 +1147,12 @@ fn render_duo_generation_panel(
                 ui.label(
                     egui::RichText::new("Le manifeste doit déclarer deux rôles dans le projet actif.")
                         .small()
-                        .color(TEXT_MUTED),
+                        .color(TEXT_MUTED()),
                 );
             } else {
                 egui::Frame::new()
-                    .fill(PANEL_RAISED)
-                    .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                    .fill(PANEL_RAISED())
+                    .stroke(egui::Stroke::new(1.0, SEPARATOR()))
                     .corner_radius(RADIUS_CONTROL)
                     .inner_margin(egui::Margin::same(10))
                     .show(ui, |ui| {
@@ -1160,30 +1160,30 @@ fn render_duo_generation_panel(
                             egui::RichText::new("Rôles déclarés")
                                 .small()
                                 .strong()
-                                .color(TEXT_MUTED),
+                                .color(TEXT_MUTED()),
                         );
                         for role in &editor_ui.audio_tts_duo.role_summary {
-                            ui.label(egui::RichText::new(role).small().color(TEXT));
+                            ui.label(egui::RichText::new(role).small().color(TEXT()));
                         }
                     });
             }
             if editor_ui.audio_tts_duo.active {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.colored_label(ACCENT, "Génération du duo Edge TTS… Le rendu sera repris dans Sources.");
+                    ui.colored_label(ACCENT(), "Génération du duo Edge TTS… Le rendu sera repris dans Sources.");
                 });
             }
             if editor_ui.audio_tts_duo.pending_result_request_id.is_some() {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(egui::RichText::new("Vérification du reçu local avant ouverture de l’écoute…").small().color(TEXT_MUTED));
+                    ui.label(egui::RichText::new("Vérification du reçu local avant ouverture de l’écoute…").small().color(TEXT_MUTED()));
                 });
             }
             if let Some(error) = &editor_ui.audio_tts_error {
-                ui.colored_label(ERROR, error);
+                ui.colored_label(ERROR(), error);
             }
             if let Some(notice) = &editor_ui.audio_tts_notice {
-                ui.colored_label(COMMENT_RESOLVED, notice);
+                ui.colored_label(COMMENT_RESOLVED(), notice);
             }
         });
 
@@ -1205,12 +1205,12 @@ fn render_duo_generation_panel(
             let label = egui::RichText::new("Générer le duo")
                 .strong()
                 .color(if can_generate {
-                    ON_ACCENT
+                    ON_ACCENT()
                 } else {
-                    TEXT_DISABLED
+                    TEXT_DISABLED()
                 });
             let button = if can_generate {
-                egui::Button::new(label).fill(ACCENT)
+                egui::Button::new(label).fill(ACCENT())
             } else {
                 egui::Button::new(label)
             };
@@ -1221,7 +1221,7 @@ fn render_duo_generation_panel(
     });
     if !project_ready {
         ui.colored_label(
-            WARNING,
+            WARNING(),
             "Sélectionne un projet Studio avant de lancer le duo.",
         );
     }
@@ -1435,7 +1435,7 @@ fn render_project_audio_result_review(
                 egui::RichText::new(&result.title)
                     .strong()
                     .size(TEXT_PANEL_TITLE)
-                    .color(TEXT),
+                    .color(TEXT()),
             );
             ui.label(
                 egui::RichText::new(format!(
@@ -1445,7 +1445,7 @@ fn render_project_audio_result_review(
                     result.text_audit.word_count,
                 ))
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
             let voice_summary = result
                 .voices
@@ -1453,7 +1453,7 @@ fn render_project_audio_result_review(
                 .map(|voice| format!("{} · {}", voice.speaker_label, voice.voice_label))
                 .collect::<Vec<_>>()
                 .join("  +  ");
-            ui.label(egui::RichText::new(voice_summary).small().color(TEXT_MUTED));
+            ui.label(egui::RichText::new(voice_summary).small().color(TEXT_MUTED()));
             ui.add_space(8.0);
             let current_composition_id = workspace
                 .composition
@@ -1465,13 +1465,13 @@ fn render_project_audio_result_review(
                 && current_composition_id == Some(editor_ui.audio_tts_composition_id.as_str());
             if !same_composition {
                 ui.colored_label(
-                    WARNING,
+                    WARNING(),
                     "Le projet ou le montage actif a changé. Ferme cette fenêtre et rouvre le rendu depuis Sources.",
                 );
             }
             if result.word_timing_status != "complete" {
                 ui.colored_label(
-                    WARNING,
+                    WARNING(),
                     result.word_timing_warning.as_deref().unwrap_or(
                         "Le minutage mot à mot est incomplet; le SRT synchronisé par réplique reste disponible.",
                     ),
@@ -1480,18 +1480,18 @@ fn render_project_audio_result_review(
                 ui.label(
                     egui::RichText::new("Le SRT mot à mot est disponible.")
                         .small()
-                        .color(TEXT_MUTED),
+                        .color(TEXT_MUTED()),
                 );
             }
             ui.label(
                 egui::RichText::new("SRT par réplique conservé avec le rendu.")
                     .small()
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             );
 
             egui::Frame::new()
-                .fill(INPUT_BG)
-                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .fill(INPUT_BG())
+                .stroke(egui::Stroke::new(1.0, SEPARATOR()))
                 .corner_radius(RADIUS_CONTROL)
                 .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
@@ -1540,7 +1540,7 @@ fn render_project_audio_result_review(
                         ui.label(
                             egui::RichText::new("La validation s’active après l’écoute complète du MP3.")
                                 .small()
-                                .color(TEXT_MUTED),
+                                .color(TEXT_MUTED()),
                         );
                     }
                     if already_inserted {
@@ -1549,13 +1549,13 @@ fn render_project_audio_result_review(
                 });
 
             if let Some(notice) = &editor_ui.audio_tts_notice {
-                ui.colored_label(COMMENT_RESOLVED, notice);
+                ui.colored_label(COMMENT_RESOLVED(), notice);
             }
             if let Some(error) = &editor_ui.audio_tts_error {
-                ui.colored_label(ERROR, error);
+                ui.colored_label(ERROR(), error);
             }
             if let Some(error) = &editor_ui.audio_tts_preview_error {
-                ui.colored_label(ERROR, error);
+                ui.colored_label(ERROR(), error);
             }
 
             let track_available = workspace.composition.active.as_ref().is_some_and(|composition| {
@@ -1585,9 +1585,9 @@ fn render_project_audio_result_review(
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let label = egui::RichText::new("Insérer dans la timeline")
                         .strong()
-                        .color(if can_insert { ON_ACCENT } else { TEXT_DISABLED });
+                        .color(if can_insert { ON_ACCENT() } else { TEXT_DISABLED() });
                     let button = if can_insert {
-                        egui::Button::new(label).fill(ACCENT)
+                        egui::Button::new(label).fill(ACCENT())
                     } else {
                         egui::Button::new(label)
                     };
@@ -1597,7 +1597,7 @@ fn render_project_audio_result_review(
                 });
             });
             if approved_for_this_composition && !track_available && !already_inserted {
-                ui.colored_label(WARNING, "Déverrouille ou ajoute une piste Voix pour insérer ce rendu.");
+                ui.colored_label(WARNING(), "Déverrouille ou ajoute une piste Voix pour insérer ce rendu.");
             }
         });
 }
@@ -1633,11 +1633,11 @@ fn render_workflow_step(
     complete: bool,
 ) {
     let color = if complete {
-        COMMENT_RESOLVED
+        COMMENT_RESOLVED()
     } else if active {
-        ACCENT
+        ACCENT()
     } else {
-        TEXT_MUTED
+        TEXT_MUTED()
     };
     ui.horizontal(|ui| {
         let (marker_rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
@@ -1665,12 +1665,12 @@ fn render_text_section(
         egui::RichText::new("Texte de narration")
             .strong()
             .size(TEXT_PANEL_TITLE)
-            .color(TEXT),
+            .color(TEXT()),
     );
     ui.label(
         egui::RichText::new("Saisis le texte complet à lire (max 20 000 caractères). L’extrait d’essai se règle séparément juste en dessous.")
         .small()
-        .color(TEXT_MUTED),
+        .color(TEXT_MUTED()),
     );
     ui.add_space(4.0);
     let response = ui.add_enabled(
@@ -1688,7 +1688,7 @@ fn render_text_section(
             format_with_thousands(20_000)
         ))
         .small()
-        .color(if count > 20_000 { ERROR } else { TEXT_MUTED }),
+        .color(if count > 20_000 { ERROR() } else { TEXT_MUTED() }),
     );
     response.changed()
 }
@@ -1709,7 +1709,7 @@ fn render_audition_section(
                     "Par défaut, le test reprend le début de la narration. Tu peux choisir un autre extrait.",
                 )
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
             ui.add_space(4.0);
             let response = ui.add_enabled(
@@ -1728,7 +1728,7 @@ fn render_audition_section(
                 ui.label(
                     egui::RichText::new(format!("{count} / 1 500 caractères"))
                         .small()
-                        .color(if count > 1_500 { ERROR } else { TEXT_MUTED }),
+                        .color(if count > 1_500 { ERROR() } else { TEXT_MUTED() }),
                 );
                 if editor_ui.audio_tts_test_excerpt.is_some()
                     && ui.small_button("Reprendre le début de la narration").clicked()
@@ -1764,7 +1764,7 @@ fn render_voice_section(
         egui::RichText::new("Langue et voix")
             .strong()
             .size(TEXT_PANEL_TITLE)
-            .color(TEXT),
+            .color(TEXT()),
     );
     ui.add_space(4.0);
 
@@ -1783,7 +1783,7 @@ fn render_voice_section(
         .map(|(_, label, _)| *label)
         .unwrap_or("Français (France)");
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new("Langue :").color(TEXT_MUTED));
+        ui.label(egui::RichText::new("Langue :").color(TEXT_MUTED()));
         ui.add_enabled_ui(!busy, |ui| {
             egui::ComboBox::from_id_salt("audio-tts-language")
                 .width(150.0)
@@ -1801,7 +1801,7 @@ fn render_voice_section(
                 });
         });
         ui.add_space(10.0);
-        ui.label(egui::RichText::new("Rechercher :").color(TEXT_MUTED));
+        ui.label(egui::RichText::new("Rechercher :").color(TEXT_MUTED()));
         ui.add_enabled(
             !busy,
             egui::TextEdit::singleline(&mut editor_ui.audio_tts_voice_query)
@@ -1855,13 +1855,13 @@ fn render_voice_section(
             entries.len()
         ))
         .small()
-        .color(TEXT_MUTED),
+        .color(TEXT_MUTED()),
     );
     ui.add_space(4.0);
 
     egui::Frame::new()
-        .fill(INPUT_BG)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(INPUT_BG())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .corner_radius(RADIUS_CONTROL)
         .inner_margin(egui::Margin::same(2))
         .show(ui, |ui| {
@@ -1875,7 +1875,7 @@ fn render_voice_section(
                         ui.label(
                             egui::RichText::new("Aucune voix trouvée.")
                                 .small()
-                                .color(TEXT_MUTED),
+                                .color(TEXT_MUTED()),
                         );
                     }
                     for entry in entries {
@@ -1890,7 +1890,7 @@ fn render_voice_section(
                             ui.painter().rect_filled(
                                 row_rect,
                                 egui::CornerRadius::ZERO,
-                                ROW_SELECTED,
+                                ROW_SELECTED(),
                             );
                         }
 
@@ -1898,13 +1898,13 @@ fn render_voice_section(
                         ui.painter().circle_stroke(
                             egui::pos2(row_rect.min.x + 13.0, mid_y),
                             5.0,
-                            egui::Stroke::new(1.0, if selected { ACCENT } else { TEXT_MUTED }),
+                            egui::Stroke::new(1.0, if selected { ACCENT() } else { TEXT_MUTED() }),
                         );
                         if selected {
                             ui.painter().circle_filled(
                                 egui::pos2(row_rect.min.x + 13.0, mid_y),
                                 2.5,
-                                ACCENT,
+                                ACCENT(),
                             );
                         }
                         let name = if entry.is_default {
@@ -1914,9 +1914,9 @@ fn render_voice_section(
                         };
                         let name_text = egui::RichText::new(name).size(TEXT_SMALL);
                         let name_text = if selected {
-                            name_text.strong().color(ACCENT)
+                            name_text.strong().color(ACCENT())
                         } else {
-                            name_text.color(TEXT)
+                            name_text.color(TEXT())
                         };
                         ui.put(
                             egui::Rect::from_min_max(
@@ -1938,7 +1938,7 @@ fn render_voice_section(
                                     entry.region, entry.gender, entry.locale
                                 ))
                                 .size(TEXT_TINY)
-                                .color(TEXT_MUTED),
+                                .color(TEXT_MUTED()),
                             )
                             .truncate()
                             .halign(egui::Align::LEFT),
@@ -1967,7 +1967,7 @@ fn render_voice_section(
         )
     {
         ui.colored_label(
-            WARNING,
+            WARNING(),
             "Cette voix demande un texte détecté en français. Choisis Français pour verrouiller la langue.",
         );
     }
@@ -1981,7 +1981,7 @@ fn render_voice_section(
         )
     {
         ui.colored_label(
-            WARNING,
+            WARNING(),
             "La voix, la langue, le profil ou les réglages actuels diffèrent de l’audition validée. Génère et valide une nouvelle audition avant la narration complète.",
         );
     }
@@ -1995,14 +1995,14 @@ fn render_audition_variants(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiSt
     ui.label(
         egui::RichText::new("Comparer les quatre auditions")
             .strong()
-            .color(TEXT),
+            .color(TEXT()),
     );
     ui.label(
         egui::RichText::new(
             "Écoute les quatre variantes en entier, puis valide celle que tu préfères.",
         )
         .small()
-        .color(TEXT_MUTED),
+        .color(TEXT_MUTED()),
     );
     let mut selected: Option<(super::super::app_state::AudioTtsVariant, bool)> = None;
     for variant in &editor_ui.audio_tts_variants {
@@ -2041,7 +2041,7 @@ fn render_audition_variants(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiSt
                 } else {
                     "À écouter"
                 };
-                ui.label(egui::RichText::new(status).small().color(TEXT_MUTED));
+                ui.label(egui::RichText::new(status).small().color(TEXT_MUTED()));
             });
         });
     }
@@ -2074,18 +2074,18 @@ fn render_status_section(
         AudioTtsStatus::Idle => {}
         AudioTtsStatus::Preflight => {
             ui.colored_label(
-                TEXT_MUTED,
+                TEXT_MUTED(),
                 "Préparation en cours… vérification du projet, d’Edge TTS, de FFmpeg et de l’espace disque.",
             );
         }
         AudioTtsStatus::Generating => {
-            ui.colored_label(ACCENT, "Génération et vérification de l’audio en cours…");
+            ui.colored_label(ACCENT(), "Génération et vérification de l’audio en cours…");
         }
         AudioTtsStatus::Ready => {
             render_audition_variants(ui, editor_ui);
             egui::Frame::new()
-                .fill(INPUT_BG)
-                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .fill(INPUT_BG())
+                .stroke(egui::Stroke::new(1.0, SEPARATOR()))
                 .corner_radius(RADIUS_CONTROL)
                 .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
@@ -2108,7 +2108,7 @@ fn render_status_section(
                     verified_line(ui, &status_line);
                     if editor_ui.audio_tts_project_id != project_id {
                         ui.colored_label(
-                            WARNING,
+                            WARNING(),
                             format!("Ce résultat appartient au projet {}. Reviens à ce projet pour l’insérer.", editor_ui.audio_tts_project_id),
                         );
                     }
@@ -2147,7 +2147,7 @@ fn render_status_section(
                             "Le bouton de validation s’active à la fin de la lecture."
                         };
                         ui.label(
-                            egui::RichText::new(instruction).small().color(TEXT_MUTED),
+                            egui::RichText::new(instruction).small().color(TEXT_MUTED()),
                         );
                     }
                     if editor_ui.audio_tts_inserted_clip_id.is_some() {
@@ -2157,15 +2157,15 @@ fn render_status_section(
         }
         AudioTtsStatus::Error => {
             if let Some(error) = &editor_ui.audio_tts_error {
-                ui.colored_label(ERROR, error);
+                ui.colored_label(ERROR(), error);
             }
         }
     }
     if let Some(notice) = &editor_ui.audio_tts_notice {
-        ui.colored_label(COMMENT_RESOLVED, notice);
+        ui.colored_label(COMMENT_RESOLVED(), notice);
     }
     if let Some(error) = &editor_ui.audio_tts_preview_error {
-        ui.colored_label(ERROR, error);
+        ui.colored_label(ERROR(), error);
         if !editor_ui.audio_tts_preview_loading
             && ui.button("Réessayer la préparation audio").clicked()
         {
@@ -2236,7 +2236,7 @@ fn render_preview_controls(
                     duration_ms as f64 / 1000.0,
                 ))
                 .size(TEXT_SMALL)
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
             let mut position = position_ms;
             let seek = ui.add_enabled(
@@ -2268,12 +2268,12 @@ fn render_volume_control(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiState
         ui.label(
             egui::RichText::new(format!("{volume}"))
                 .size(TEXT_SMALL)
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
         ui.label(
             egui::RichText::new("Volume")
                 .size(TEXT_SMALL)
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
         if slider.changed()
             && let Err(error) = editor_ui
@@ -2550,12 +2550,12 @@ fn verified_line(ui: &mut egui::Ui, text: &str) {
     ui.horizontal(|ui| {
         let side = TEXT_SMALL;
         let (rect, _) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
-        paint_check(ui, rect, COMMENT_RESOLVED);
+        paint_check(ui, rect, COMMENT_RESOLVED());
         ui.label(
             egui::RichText::new(text)
                 .size(TEXT_SMALL)
                 .strong()
-                .color(COMMENT_RESOLVED),
+                .color(COMMENT_RESOLVED()),
         );
     });
 }
@@ -2575,13 +2575,13 @@ fn validate_listened_button(
             egui::Sense::hover()
         },
     );
-    let color = if armed { COMMENT_RESOLVED } else { TEXT };
+    let color = if armed { COMMENT_RESOLVED() } else { TEXT() };
     if armed {
-        ui.painter().rect_filled(rect, 3, PANEL_RAISED);
+        ui.painter().rect_filled(rect, 3, PANEL_RAISED());
         ui.painter().rect_stroke(
             rect,
             3,
-            egui::Stroke::new(1.0, COMMENT_RESOLVED),
+            egui::Stroke::new(1.0, COMMENT_RESOLVED()),
             egui::StrokeKind::Inside,
         );
     }

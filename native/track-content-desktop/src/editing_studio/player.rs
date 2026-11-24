@@ -2,6 +2,7 @@ use std::{collections::VecDeque, path::Path, sync::mpsc::Receiver};
 
 use eframe::egui;
 
+use super::last_frame_timestamp_us;
 use super::{
     Composition, CompositionPreviewAsset, Version,
     native_playback::{AudioMeterReadout, NativePlaybackEngine},
@@ -13,6 +14,19 @@ pub enum PlayerMedia<'a> {
         version: &'a Version,
         playhead_us: i64,
         playing: bool,
+    },
+    ReferenceFile {
+        slot_id: &'a str,
+        path: &'a Path,
+        sha256: &'a str,
+        duration_us: i64,
+        width: u32,
+        height: u32,
+        fps_num: u32,
+        fps_den: u32,
+        playhead_us: i64,
+        playing: bool,
+        max_preview_long_edge: u32,
     },
     CompositionPreview {
         asset: &'a CompositionPreviewAsset,
@@ -94,6 +108,10 @@ pub struct Player {
 }
 
 impl Player {
+    pub fn is_playing(&self) -> bool {
+        self.current_playing.unwrap_or(false)
+    }
+
     pub fn take_events(&mut self) -> Vec<PlayerEvent> {
         self.events.drain(..).collect()
     }
@@ -274,6 +292,7 @@ impl Player {
                 playhead_us,
                 playing,
             } => {
+                let requested_playing = playing;
                 let playing = self.effective_playing(playing);
                 let key = format!("review:{}:{}", version.version_id, version.sha256);
                 let media_changed = self.current_media_key.as_deref() != Some(key.as_str());
@@ -295,7 +314,7 @@ impl Player {
                     version.width,
                     version.height,
                 );
-                self.publish_play_state(playing);
+                self.reconcile_play_state(requested_playing, playing);
                 if time_us >= version.duration_us && playing {
                     self.engine.set_position(version.duration_us, false);
                     self.events.push_back(PlayerEvent::Ended {
@@ -304,6 +323,60 @@ impl Player {
                     });
                     self.publish_play_state(false);
                     self.push_presented(version.duration_us);
+                } else {
+                    self.push_presented(time_us);
+                }
+            }
+            PlayerMedia::ReferenceFile {
+                slot_id,
+                path,
+                sha256,
+                duration_us,
+                width,
+                height,
+                fps_num,
+                fps_den,
+                playhead_us,
+                playing,
+                max_preview_long_edge,
+            } => {
+                let requested_playing = playing;
+                let playing = self.effective_playing(playing);
+                let key = format!("ref:{slot_id}:{sha256}");
+                if self.current_media_key.as_deref() != Some(key.as_str()) {
+                    self.begin_new_media(key.clone());
+                }
+                let seek_us = self
+                    .pending_seek_us
+                    .take()
+                    .unwrap_or(playhead_us)
+                    .clamp(0, last_frame_timestamp_us(duration_us, fps_num, fps_den));
+                let (time_us, _) = self.engine.sync_reference_file(
+                    ctx,
+                    ffmpeg,
+                    slot_id,
+                    path,
+                    sha256,
+                    duration_us,
+                    width,
+                    height,
+                    fps_num,
+                    fps_den,
+                    seek_us,
+                    playing,
+                    self.seek_generation,
+                    max_preview_long_edge,
+                );
+                self.publish_metadata(&key, duration_us.max(0) as f64 / 1_000_000.0, width, height);
+                self.reconcile_play_state(requested_playing, playing);
+                if time_us >= duration_us && playing {
+                    self.engine.set_position(duration_us.max(0), false);
+                    self.events.push_back(PlayerEvent::Ended {
+                        media_time: duration_us.max(0) as f64 / 1_000_000.0,
+                        generation: self.generation,
+                    });
+                    self.publish_play_state(false);
+                    self.push_presented(duration_us.max(0));
                 } else {
                     self.push_presented(time_us);
                 }
@@ -337,6 +410,7 @@ impl Player {
                     correction_batch_id: None,
                     created_at_ms: 0,
                 };
+                let requested_playing = playing;
                 let playing = self.effective_playing(playing);
                 let key = format!("composition-preview:{}", asset.run_id);
                 let media_changed = self.current_media_key.as_deref() != Some(key.as_str());
@@ -358,7 +432,7 @@ impl Player {
                     version.width,
                     version.height,
                 );
-                self.publish_play_state(playing);
+                self.reconcile_play_state(requested_playing, playing);
                 if time_us >= version.duration_us && playing {
                     self.engine.set_position(version.duration_us, false);
                     self.events.push_back(PlayerEvent::Ended {
@@ -378,8 +452,8 @@ impl Player {
                 playing,
                 solo_track_id,
             } => {
-                let playing = self.effective_playing(playing)
-                    && composition.validate_render_support().is_ok();
+                let requested_playing = playing;
+                let playing = self.effective_playing(playing);
                 let key = format!(
                     "composition:{}:{}:{}",
                     composition.composition_id, composition.revision, edit_revision
@@ -405,7 +479,7 @@ impl Player {
                     composition.width,
                     composition.height,
                 );
-                self.publish_play_state(playing);
+                self.reconcile_play_state(requested_playing, playing);
                 if time_us >= composition.duration_us() && playing {
                     self.engine.set_position(composition.duration_us(), false);
                     self.events.push_back(PlayerEvent::Ended {
@@ -434,6 +508,7 @@ impl Player {
         self.current_media_key = Some(key);
         self.current_playing = None;
         self.pending_playing = None;
+        self.pending_seek_us = None;
         self.last_presented_us = None;
         self.last_metadata_key = None;
     }
@@ -457,6 +532,23 @@ impl Player {
             video_height: height,
             generation: self.generation,
         });
+    }
+
+    fn reconcile_play_state(&mut self, requested_playing: bool, effective_playing: bool) {
+        if requested_playing != effective_playing {
+            self.current_playing = Some(effective_playing);
+            self.events.push_back(if effective_playing {
+                PlayerEvent::Playing {
+                    generation: self.generation,
+                }
+            } else {
+                PlayerEvent::Paused {
+                    generation: self.generation,
+                }
+            });
+            return;
+        }
+        self.publish_play_state(effective_playing);
     }
 
     fn publish_play_state(&mut self, playing: bool) {
@@ -490,7 +582,7 @@ impl Player {
 
 #[cfg(test)]
 mod tests {
-    use super::PlayerEvent;
+    use super::{Player, PlayerEvent};
 
     #[test]
     fn native_player_events_keep_the_existing_workspace_event_contract() {
@@ -522,7 +614,7 @@ mod tests {
 
     #[test]
     fn native_player_routes_transport_and_view_controls() {
-        let mut player = super::Player::default();
+        let mut player = Player::default();
 
         player.command("play", None).unwrap();
         assert_eq!(player.pending_playing, Some(true));
@@ -540,5 +632,31 @@ mod tests {
             player.command(name, value).unwrap();
         }
         assert!(player.command("unknown", None).is_err());
+    }
+
+    #[test]
+    fn changing_media_discards_the_previous_media_seek() {
+        let mut player = Player::default();
+        player.pending_seek_us = Some(8_500_000);
+        player.pending_playing = Some(false);
+
+        player.begin_new_media("ref:new-source".into());
+
+        assert_eq!(player.pending_seek_us, None);
+        assert_eq!(player.pending_playing, None);
+        assert_eq!(player.current_media_key.as_deref(), Some("ref:new-source"));
+    }
+
+    #[test]
+    fn reconcile_play_state_emits_paused_when_override_blocks_requested_play() {
+        let mut player = super::Player::default();
+        player.generation = 2;
+        player.current_playing = Some(false);
+
+        player.reconcile_play_state(true, false);
+
+        let events = player.take_events();
+        assert_eq!(events.len(), 1);
+        assert!(matches!(events[0], PlayerEvent::Paused { generation: 2 }));
     }
 }

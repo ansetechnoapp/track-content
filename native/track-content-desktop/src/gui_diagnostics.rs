@@ -26,6 +26,13 @@ fn is_known_surface(surface: &str) -> bool {
     matches!(
         surface,
         "home"
+            | "agent-scripts"
+            | "agent-scripts-light"
+            | "agent-scripts-compact"
+            | "agent-scripts-console-dry-run"
+            | "agent-scripts-history"
+            | "agent-scripts-opentoonz"
+            | "agent-scripts-vectorize"
             | "primary-section-open"
             | "work-panel-bottom"
             | "work-panel-right"
@@ -61,7 +68,11 @@ fn is_known_surface(surface: &str) -> bool {
             | "browser-workspace-hyperframes-studio-primary-section-open"
             | "project-media-gallery"
             | "settings"
+            | "settings-theme-light"
+            | "settings-theme-dark"
             | "editing-studio"
+            | "editing-studio-theme-light"
+            | "editing-studio-theme-dark"
             | "editing-studio-compact"
             | "editing-studio-terminal"
             | "editing-studio-home-panel"
@@ -78,6 +89,8 @@ fn is_known_surface(surface: &str) -> bool {
             | "editing-studio-video"
             | "editing-studio-timeline"
             | "editing-studio-montage-video"
+            | "editing-studio-comparison"
+            | "editing-studio-comparison-four"
             | "editing-studio-rhythm"
             | "editing-studio-library"
             | "editing-studio-empty"
@@ -319,6 +332,13 @@ mod tests {
     #[test]
     fn diagnostic_rejects_unknown_surface_and_additional_arguments() {
         assert!(is_known_surface("settings"));
+        assert!(is_known_surface("agent-scripts"));
+        assert!(is_known_surface("agent-scripts-light"));
+        assert!(is_known_surface("agent-scripts-compact"));
+        assert!(is_known_surface("agent-scripts-console-dry-run"));
+        assert!(is_known_surface("agent-scripts-history"));
+        assert!(is_known_surface("agent-scripts-opentoonz"));
+        assert!(is_known_surface("agent-scripts-vectorize"));
         assert!(is_known_surface("work-panel-bottom"));
         assert!(is_known_surface("work-panel-right"));
         assert!(is_known_surface("work-panel-home-bottom"));
@@ -331,6 +351,12 @@ mod tests {
         assert!(is_known_surface("sites-browser-tabs-wide-dock"));
         assert!(is_known_surface("sites-bookmarks-dock"));
         assert!(is_known_surface("editing-studio-design"));
+        assert!(is_known_surface("editing-studio-comparison"));
+        assert!(is_known_surface("editing-studio-comparison-four"));
+        assert!(is_known_surface("editing-studio-theme-light"));
+        assert!(is_known_surface("editing-studio-theme-dark"));
+        assert!(is_known_surface("settings-theme-light"));
+        assert!(is_known_surface("settings-theme-dark"));
         assert!(is_known_surface("editing-studio-text-audio"));
         assert!(is_known_surface("editing-studio-text-audio-compact"));
         assert!(is_known_surface("editing-studio-audio"));

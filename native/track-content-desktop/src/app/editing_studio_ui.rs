@@ -1,7 +1,10 @@
 use std::time::{Duration, Instant};
 
 use super::editing_studio_render_ui::{StudioAction, apply_studio_action};
-use super::editing_studio_theme::{ACCENT, APP_BG, ERROR, PANEL, SEPARATOR, TEXT, install_fonts};
+use super::editing_studio_theme::{
+    ACCENT, ACCENT_HOVER, APP_BG, ERROR, ON_ACCENT, PANEL, PANEL_RAISED, SEPARATOR,
+    STATUS_ERROR_BG, TEXT, TEXT_DISABLED, install_fonts,
+};
 use super::{Screen, TrackContentApp, egui};
 use crate::editing_studio::Workspace as StudioWorkspace;
 
@@ -246,7 +249,7 @@ pub(super) fn studio_project_heading_inline(ui: &mut egui::Ui, project_title: &s
     };
     let text_width = ui
         .painter()
-        .layout_no_wrap(title.to_owned(), egui::FontId::proportional(14.0), TEXT)
+        .layout_no_wrap(title.to_owned(), egui::FontId::proportional(14.0), TEXT())
         .size()
         .x;
     let width = (text_width + 8.0)
@@ -283,6 +286,10 @@ impl TrackContentApp {
         ui: &mut egui::Ui,
         ctx: &egui::Context,
     ) -> (Option<egui::Rect>, bool) {
+        super::editing_studio_code_artefacts_ui::poll_operations(
+            &mut self.workspaces.editing_studio_ui.code_artefacts,
+            &mut self.workspaces.editing_studio,
+        );
         if let Some(requested_script_id) =
             std::mem::take(&mut self.workspaces.editing_studio_ui.opentoonz_action_requested)
         {
@@ -309,7 +316,7 @@ impl TrackContentApp {
                     );
                     return (None, false);
                 }
-                self.open_studio_script_output();
+                self.open_agent_scripts();
                 return (None, false);
             }
         }
@@ -331,7 +338,7 @@ impl TrackContentApp {
         let central_panel_rect =
             egui::Frame::central_panel(&ui.style()).outer_rect(studio_content_rect);
         ui.painter()
-            .rect_filled(ui.max_rect(), egui::CornerRadius::ZERO, APP_BG);
+            .rect_filled(ui.max_rect(), egui::CornerRadius::ZERO, APP_BG());
         super::editing_studio_editor_ui::apply_studio_theme(ui);
         #[cfg(windows)]
         {
@@ -362,12 +369,14 @@ impl TrackContentApp {
             && matches!(
                 editor_ui.view,
                 super::app_state::EditingStudioView::MontageVideo
+                    | super::app_state::EditingStudioView::ReferenceComparison
                     | super::app_state::EditingStudioView::Timeline
                     | super::app_state::EditingStudioView::TextAudioWorkshop
                     | super::app_state::EditingStudioView::AudioWorkshop
                     | super::app_state::EditingStudioView::FrameReview
                     | super::app_state::EditingStudioView::ScriptVisuals
                     | super::app_state::EditingStudioView::Rhythm
+                    | super::app_state::EditingStudioView::CodeArtefacts
             );
         if workspace.composition_preview_active != composition_preview_active {
             workspace.player_error = None;
@@ -425,15 +434,20 @@ impl TrackContentApp {
         let editing_view_active = matches!(
             editor_ui.view,
             super::app_state::EditingStudioView::MontageVideo
+                | super::app_state::EditingStudioView::ReferenceComparison
                 | super::app_state::EditingStudioView::Timeline
                 | super::app_state::EditingStudioView::TextAudioWorkshop
                 | super::app_state::EditingStudioView::AudioWorkshop
                 | super::app_state::EditingStudioView::Rhythm
+                | super::app_state::EditingStudioView::CodeArtefacts
         );
         #[cfg(not(windows))]
         let subtitle = match editor_ui.view {
             super::app_state::EditingStudioView::MontageVideo => {
                 "Montage vidéo · séquences et raccords"
+            }
+            super::app_state::EditingStudioView::ReferenceComparison => {
+                "Comparaison · montage et vidéos exemples"
             }
             super::app_state::EditingStudioView::Timeline => "Montage vidéo · timeline",
             super::app_state::EditingStudioView::TextAudioWorkshop => {
@@ -444,6 +458,9 @@ impl TrackContentApp {
             }
             super::app_state::EditingStudioView::Rhythm => {
                 "Rythme · habillage B-roll · teaser · séquenceur d’images"
+            }
+            super::app_state::EditingStudioView::CodeArtefacts => {
+                "Code & Artefacts · fabrication et hygiène disque"
             }
             _ if workspace.current_version().is_some() => "Espace de travail · rendu sélectionné",
             _ => "Espace de travail · aucun rendu sélectionné",
@@ -631,14 +648,14 @@ impl TrackContentApp {
         if workspace.project_id.is_empty() {
             editor_ui.library_drawer_open = false;
             egui::Frame::group(ui.style())
-                .fill(PANEL)
-                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .fill(PANEL())
+                .stroke(egui::Stroke::new(1.0, SEPARATOR()))
                 .corner_radius(egui::CornerRadius::same(
                     super::editing_studio_theme::RADIUS_PANEL,
                 ))
                 .inner_margin(egui::Margin::same(24))
                 .show(ui, |ui| {
-                    ui.heading(egui::RichText::new("Choisissez un projet existant").color(TEXT));
+                    ui.heading(egui::RichText::new("Choisissez un projet existant").color(TEXT()));
                     ui.label("Le Studio reprend les projets du registre canonique.");
                     if ui.button("Ouvrir les projets").clicked() {
                         self.navigate_to_primary(Screen::Projects);
@@ -659,6 +676,7 @@ impl TrackContentApp {
             script_state,
         );
         let capcut_action = editor_ui.capcut_caption.pending_action.take();
+        let transition_workspace_open = editor_ui.capcut_caption.transition_workspace_open;
         if choose_file {
             workspace.request_import_file(ctx);
         }
@@ -712,10 +730,13 @@ impl TrackContentApp {
             );
             if right_margin.is_positive() {
                 ui.painter()
-                    .rect_filled(right_margin, egui::CornerRadius::ZERO, APP_BG);
+                    .rect_filled(right_margin, egui::CornerRadius::ZERO, APP_BG());
             }
         }
         self.flush_studio_draft();
+        if transition_workspace_open {
+            self.capcut_transition_workspace_window(ctx);
+        }
         if let Some(action) = capcut_action {
             self.handle_capcut_caption_action(ctx, action);
             ctx.request_repaint();
@@ -2732,7 +2753,7 @@ fn studio_editor_label(ui: &mut egui::Ui) {
         egui::RichText::new("ÉDITEUR DE MONTAGE")
             .small()
             .strong()
-            .color(ACCENT),
+            .color(ACCENT()),
     );
 }
 
@@ -2770,12 +2791,12 @@ pub(super) fn composition_export_button(
         let cancel_btn = egui::Button::new(
             egui::RichText::new("Annuler le rendu")
                 .size(11.5)
-                .color(egui::Color32::from_rgb(255, 110, 110)),
+                .color(ERROR()),
         )
         .min_size(egui::vec2(120.0, 26.0))
         .corner_radius(egui::CornerRadius::same(5))
-        .fill(egui::Color32::from_rgb(44, 26, 28))
-        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(96, 38, 42)));
+        .fill(STATUS_ERROR_BG())
+        .stroke(egui::Stroke::new(1.0, ERROR()));
         if ui.add(cancel_btn).clicked() {
             workspace.cancel_composition_render();
         }
@@ -2807,22 +2828,22 @@ pub(super) fn composition_export_button(
             egui::RichText::new("⤓ Exporter la timeline")
                 .size(11.5)
                 .strong()
-                .color(egui::Color32::from_rgb(10, 16, 22)),
+                .color(ON_ACCENT()),
         )
         .min_size(egui::vec2(136.0, 26.0))
         .corner_radius(egui::CornerRadius::same(5))
-        .fill(egui::Color32::from_rgb(0, 184, 200))
-        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(0, 215, 230)))
+        .fill(ACCENT())
+        .stroke(egui::Stroke::new(1.0, ACCENT_HOVER()))
     } else {
         egui::Button::new(
             egui::RichText::new("⤓ Exporter la timeline")
                 .size(11.5)
-                .color(egui::Color32::from_rgb(90, 105, 118)),
+                .color(TEXT_DISABLED()),
         )
         .min_size(egui::vec2(136.0, 26.0))
         .corner_radius(egui::CornerRadius::same(5))
-        .fill(egui::Color32::from_rgb(28, 34, 40))
-        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(42, 50, 58)))
+        .fill(PANEL_RAISED())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
     };
     let button = ui.add_enabled(enabled, export_button);
     if button.clicked() {
@@ -2850,8 +2871,8 @@ pub(super) fn composition_render_status_ui(ui: &mut egui::Ui, workspace: &Studio
         return;
     };
     egui::Frame::new()
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .corner_radius(egui::CornerRadius::same(7))
         .inner_margin(egui::Margin::symmetric(10, 7))
         .show(ui, |ui| {
@@ -2859,12 +2880,12 @@ pub(super) fn composition_render_status_ui(ui: &mut egui::Ui, workspace: &Studio
                 if render.running {
                     ui.spinner();
                 }
-                ui.label(egui::RichText::new(&render.message).color(TEXT));
+                ui.label(egui::RichText::new(&render.message).color(TEXT()));
                 if let Some(version) = &render.completed_version {
                     ui.label(
                         egui::RichText::new(format!("Version {}", version.version_number))
                             .small()
-                            .color(ACCENT),
+                            .color(ACCENT()),
                     );
                 }
             });
@@ -2872,7 +2893,7 @@ pub(super) fn composition_render_status_ui(ui: &mut egui::Ui, workspace: &Studio
                 ui.add(egui::ProgressBar::new(render.progress.clamp(0.0, 1.0)).show_percentage());
             }
             if let Some(error) = &render.error {
-                ui.colored_label(ERROR, error);
+                ui.colored_label(ERROR(), error);
             }
             if render.completed_version.is_some() {
                 ui.small("Le fichier vidéo et son reçu restent enregistrés dans le dossier du montage. La version est aussi disponible dans Bibliothèque → Rendus.");

@@ -3,7 +3,6 @@ use serde::{Deserialize, Deserializer, Serialize};
 pub const LAYOUT_SETTING_KEY: &str = "desktop_layout_v1";
 pub const DEFAULT_NAVIGATION_WIDTH: f32 = 270.0;
 pub const DEFAULT_PANEL_WIDTH: f32 = 500.0;
-pub const DEFAULT_SITES_PANEL_WIDTH: f32 = 390.0;
 pub const DEFAULT_PANEL_HEIGHT: f32 = 300.0;
 pub const MIN_CENTER_WIDTH: f32 = 420.0;
 /// Keeps the Studio's editor navigation and review columns inside the main pane.
@@ -24,7 +23,7 @@ pub const STUDIO_COMPACT_NO_RIGHT_DOCK_THRESHOLD: f32 =
 pub const MAX_RIGHT_PANEL_WIDTH: f32 = 840.0;
 pub const MIN_PANEL_HEIGHT: f32 = 170.0;
 pub const MAX_PANEL_HEIGHT: f32 = 660.0;
-pub const PANEL_VIEW_USAGE_COUNT: usize = 8;
+pub const PANEL_VIEW_USAGE_COUNT: usize = 7;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -37,7 +36,6 @@ pub enum DockPosition {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayoutSurface {
     Workspace,
-    Sites,
     Browser,
     EditingStudio,
     HyperframesStudio,
@@ -56,10 +54,9 @@ pub struct LayoutPreferences {
     #[serde(default, skip_serializing)]
     pub navigation_width: f32,
     pub panel_width: f32,
-    pub sites_panel_width: f32,
     pub panel_height: f32,
-    /// Explicit selections, ordered Journal, Output, Ports, Terminal, Browser,
-    /// ArtifactPreview, MediaViewer, Dossier. Older or malformed values reset safely.
+    /// Explicit selections, ordered Journal, Ports, Terminal, Browser,
+    /// ArtifactPreview, MediaViewer, Dossier. Old eight-slot data drops the Output slot.
     #[serde(deserialize_with = "deserialize_panel_view_usage")]
     pub panel_view_usage: [u64; PANEL_VIEW_USAGE_COUNT],
     // Read the version 1/2 settings once during migration; never serialize them again.
@@ -89,7 +86,6 @@ impl Default for LayoutPreferences {
             panel_dock: DockPosition::Bottom,
             navigation_width: DEFAULT_NAVIGATION_WIDTH,
             panel_width: DEFAULT_PANEL_WIDTH,
-            sites_panel_width: DEFAULT_SITES_PANEL_WIDTH,
             panel_height: DEFAULT_PANEL_HEIGHT,
             panel_view_usage: [0; PANEL_VIEW_USAGE_COUNT],
             right_panel_visible: true,
@@ -112,7 +108,13 @@ where
     let value = serde_json::Value::deserialize(deserializer)?;
     let mut usage = [0; PANEL_VIEW_USAGE_COUNT];
     if let Some(values) = value.as_array() {
-        for (slot, value) in usage.iter_mut().zip(values) {
+        let legacy_output_slot = values.len() == 8;
+        let migrated = values
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !legacy_output_slot || *index != 1)
+            .map(|(_, value)| value);
+        for (slot, value) in usage.iter_mut().zip(migrated) {
             *slot = value.as_u64().unwrap_or(0);
         }
     }
@@ -152,12 +154,6 @@ impl LayoutPreferences {
             MIN_PANEL_WIDTH,
             MAX_RIGHT_PANEL_WIDTH,
         );
-        self.sites_panel_width = finite_clamp(
-            self.sites_panel_width,
-            DEFAULT_SITES_PANEL_WIDTH,
-            MIN_PANEL_WIDTH,
-            MAX_RIGHT_PANEL_WIDTH,
-        );
         self.panel_height = finite_clamp(
             self.panel_height,
             DEFAULT_PANEL_HEIGHT,
@@ -171,15 +167,6 @@ impl LayoutPreferences {
         self.panel_width = finite_clamp(
             width,
             DEFAULT_PANEL_WIDTH,
-            MIN_PANEL_WIDTH,
-            MAX_RIGHT_PANEL_WIDTH,
-        );
-    }
-
-    pub fn set_sites_panel_width(&mut self, width: f32) {
-        self.sites_panel_width = finite_clamp(
-            width,
-            DEFAULT_SITES_PANEL_WIDTH,
             MIN_PANEL_WIDTH,
             MAX_RIGHT_PANEL_WIDTH,
         );
@@ -235,12 +222,6 @@ impl LayoutPreferences {
         } else {
             panel_floor.min(content_width * 0.55)
         };
-        let preferred_panel_width = if surface == LayoutSurface::Sites {
-            self.sites_panel_width
-        } else {
-            self.panel_width
-        };
-
         EffectiveLayout {
             panel_visible,
             panel_dock,
@@ -257,7 +238,7 @@ impl LayoutPreferences {
                 if expanded {
                     content_width
                 } else {
-                    preferred_panel_width.min(max_right_width)
+                    self.panel_width.min(max_right_width)
                 }
             } else {
                 0.0
@@ -404,7 +385,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(preferences.panel_width, 640.0);
-        assert_eq!(preferences.panel_view_usage, [4, 0, 0, 8, 2, 0, 3, 5]);
+        assert_eq!(preferences.panel_view_usage, [4, 0, 8, 2, 0, 3, 5]);
 
         let malformed: LayoutPreferences = serde_json::from_value(serde_json::json!({
             "schema_version": 3,
@@ -413,7 +394,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(malformed.panel_width, 620.0);
-        assert_eq!(malformed.panel_view_usage, [0; 8]);
+        assert_eq!(malformed.panel_view_usage, [0; 7]);
 
         let round_trip: LayoutPreferences =
             serde_json::from_value(serde_json::to_value(&preferences).unwrap()).unwrap();

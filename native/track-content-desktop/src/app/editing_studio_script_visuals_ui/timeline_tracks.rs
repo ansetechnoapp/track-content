@@ -1,6 +1,14 @@
 use super::egui;
 use super::super::app_state::{ScriptVisualTimelineDragMode, ScriptVisualTimelineDragState};
-use super::{ScriptVisualsUiState, TEXT_MUTED, WARNING};
+use super::super::editing_studio_timeline_cursor::{
+    TimelineClipHitTest, TimelineCursorContext, paint_clip_trim_feedback,
+    TimelineHoverZone, paint_drag_delta_badge, paint_ruler_scrub_indicator, resolve_clip_cursor,
+};
+use super::{
+    ACCENT, CLIP_AUDIO_BODY, CLIP_TEXT_BODY, PANEL_RAISED, ROW_SELECTED, SEPARATOR,
+    ScriptVisualsUiState, STATUS_SUCCESS, STATUS_WARNING_BG, TEXT, TEXT_MUTED,
+    TIMELINE_HIGHLIGHT_BG, TIMELINE_HIGHLIGHT_TEXT, WARNING,
+};
 use super::timeline;
 use super::timeline_headers;
 use crate::editing_studio::{
@@ -57,6 +65,29 @@ pub(super) fn draw_timeline_tracks(
         draw_visuals_track(ui, canvas, scale, document, state, workspace, ctx);
         // Playhead
         draw_playhead(ui, canvas, scale, workspace.composition.playhead_us);
+        let ruler = egui::Rect::from_min_size(
+            canvas.min,
+            egui::vec2(canvas.width(), timeline_headers::ruler_height()),
+        );
+        if let Some(pointer_pos) = ctx
+            .input(|input| input.pointer.hover_pos())
+            .filter(|pointer_pos| ruler.contains(*pointer_pos))
+        {
+            let playhead_x = canvas.left()
+                + (workspace.composition.playhead_us.max(0) as f64 / 1_000_000.0
+                    * scale as f64) as f32;
+            if (pointer_pos.x - playhead_x).abs() > 6.0 {
+                let time_seconds = (pointer_pos.x - canvas.left()).max(0.0) as f64 / scale as f64;
+                paint_ruler_scrub_indicator(
+                    ui,
+                    &ui.painter(),
+                    ruler,
+                    canvas,
+                    pointer_pos,
+                    time_seconds,
+                );
+            }
+        }
 
         // persist scroll
         let scroll_state = egui::containers::scroll_area::State::load(ctx, scroll_area_id);
@@ -115,17 +146,33 @@ fn draw_ruler(
         let x = plot_left + second as f32 * scale;
         painter.line_segment(
             [egui::pos2(x, rect.top() + ruler_h - 5.0), egui::pos2(x, rect.bottom())],
-            egui::Stroke::new(1.0, egui::Color32::from_rgb(48, 58, 72)),
+            egui::Stroke::new(1.0, SEPARATOR()),
         );
         painter.text(
             egui::pos2(x + 3.0, rect.top() + 9.0),
             egui::Align2::LEFT_CENTER,
             super::format_time(second),
             egui::FontId::proportional(10.0),
-            TEXT_MUTED,
+            TEXT_MUTED(),
         );
     }
     let response = ui.interact(ruler, egui::Id::new("script-visuals-timeline-ruler-playhead"), egui::Sense::click_and_drag());
+    if let Some(pointer_pos) = response.hover_pos() {
+        let playhead_x = plot_left
+            + (workspace.composition.playhead_us.max(0) as f64 / 1_000_000.0
+                * scale as f64) as f32;
+        let over_playhead = (pointer_pos.x - playhead_x).abs() <= 6.0;
+        response.clone().on_hover_cursor(if response.dragged() {
+            egui::CursorIcon::Grabbing
+        } else if over_playhead {
+            egui::CursorIcon::ResizeHorizontal
+        } else {
+            egui::CursorIcon::PointingHand
+        });
+    }
+    if response.dragged() {
+        ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+    }
     if (response.clicked() || response.dragged())
         && let Some(pointer) = ctx.input(|input| input.pointer.interact_pos())
     {
@@ -148,28 +195,28 @@ fn draw_script_track(
     let top = rect.top() + timeline_headers::ruler_height();
     let h = timeline_headers::row_script_height();
     let row = egui::Rect::from_min_size(egui::pos2(rect.left(), top), egui::vec2(rect.width(), h - 3.0));
-    painter.rect_filled(row, 4.0, egui::Color32::from_rgb(30, 36, 46));
+    painter.rect_filled(row, 4.0, PANEL_RAISED());
     for (index, passage) in document.passages.iter().enumerate() {
         let (Some(start), Some(end)) = (passage.start_us, passage.end_us) else { continue; };
         let segment = time_rect(rect, scale, start, end, top + 3.0, h - 8.0);
         let playhead_us = workspace.composition.playhead_us;
         let is_active = playhead_us >= start && playhead_us < end;
         let color = if state.selected_passage_id.as_deref() == Some(passage.passage_id.as_str()) {
-            egui::Color32::from_rgb(57, 117, 135)
+            ROW_SELECTED()
         } else if is_active {
-            egui::Color32::from_rgb(119, 102, 47)
+            STATUS_WARNING_BG()
         } else if index % 2 == 0 {
-            egui::Color32::from_rgb(67, 98, 136)
+            CLIP_AUDIO_BODY()
         } else {
-            egui::Color32::from_rgb(58, 113, 111)
+            CLIP_TEXT_BODY()
         };
         painter.rect_filled(segment, 4.0, color);
         painter.text(
             segment.center(),
             egui::Align2::CENTER_CENTER,
-            super::fit_timeline_label(&painter, &passage.text, segment.width() - 10.0, egui::FontId::proportional(10.0), egui::Color32::WHITE),
+            super::fit_timeline_label(&painter, &passage.text, segment.width() - 10.0, egui::FontId::proportional(10.0), if is_active { TIMELINE_HIGHLIGHT_TEXT() } else { TEXT() }),
             egui::FontId::proportional(10.0),
-            egui::Color32::WHITE,
+            if is_active { TIMELINE_HIGHLIGHT_TEXT() } else { TEXT() },
         );
         if let Some(cue) = passage.word_cues.iter().find(|cue| {
             cue.start_us.zip(cue.end_us).is_some_and(|(cs, ce)| {
@@ -178,8 +225,8 @@ fn draw_script_track(
         }) {
             if let (Some(cs), Some(ce)) = (cue.start_us, cue.end_us) {
                 let cue_rect = time_rect(rect, scale, cs, ce, segment.top(), segment.height());
-                painter.rect_filled(cue_rect.shrink(1.0), 2.0, egui::Color32::from_rgba_unmultiplied(250, 202, 72, 100));
-                painter.rect_stroke(cue_rect, 2.0, egui::Stroke::new(1.0, egui::Color32::from_rgb(250, 202, 72)), egui::StrokeKind::Inside);
+                painter.rect_filled(cue_rect.shrink(1.0), 2.0, TIMELINE_HIGHLIGHT_BG());
+                painter.rect_stroke(cue_rect, 2.0, egui::Stroke::new(1.0, WARNING()), egui::StrokeKind::Inside);
             }
         }
         let response = ui.interact(segment, egui::Id::new(("script-visuals-passage-block", &passage.passage_id)), egui::Sense::click())
@@ -191,7 +238,7 @@ fn draw_script_track(
     }
     if let Some(voice) = &document.voice_reference {
         let stripe = time_rect(rect, scale, voice.start_us, voice.end_us, top + h - 12.0, 6.0);
-        painter.rect_filled(stripe, 2.0, egui::Color32::from_rgb(91, 180, 148));
+        painter.rect_filled(stripe, 2.0, STATUS_SUCCESS());
     }
 }
 
@@ -206,7 +253,7 @@ fn draw_waveform_track(
     let top = rect.top() + timeline_headers::ruler_height() + timeline_headers::row_script_height();
     let h = timeline_headers::row_waveform_height();
     let row = egui::Rect::from_min_size(egui::pos2(rect.left(), top), egui::vec2(rect.width(), h - 3.0));
-    painter.rect_filled(row, 4.0, egui::Color32::from_rgb(24, 30, 39));
+    painter.rect_filled(row, 4.0, PANEL_RAISED());
     // Synthetic waveform based on passages.
     let playhead = workspace.composition.playhead_us;
     for passage in &document.passages {
@@ -217,7 +264,7 @@ fn draw_waveform_track(
                 let amp = ((x * 0.37).sin().abs() * 0.6 + 0.2) * (h as f32 * 0.4);
                 painter.line_segment(
                     [egui::pos2(x, seg.center().y - amp), egui::pos2(x, seg.center().y + amp)],
-                    egui::Stroke::new(1.0, egui::Color32::from_rgb(91, 180, 148)),
+                    egui::Stroke::new(1.0, STATUS_SUCCESS()),
                 );
                 x += 3.0;
             }
@@ -227,7 +274,7 @@ fn draw_waveform_track(
     if document.passages.iter().all(|p| p.start_us.is_none()) {
         painter.line_segment(
             [egui::pos2(rect.left(), top + h / 2.0), egui::pos2(rect.right(), top + h / 2.0)],
-            egui::Stroke::new(1.0, egui::Color32::from_rgb(48, 58, 72)),
+            egui::Stroke::new(1.0, SEPARATOR()),
         );
     }
     let _ = playhead;
@@ -246,7 +293,7 @@ fn draw_visuals_track(
     let top = rect.top() + timeline_headers::ruler_height() + timeline_headers::row_script_height() + timeline_headers::row_waveform_height();
     let h = timeline_headers::row_visuals_height();
     let row = egui::Rect::from_min_size(egui::pos2(rect.left(), top), egui::vec2(rect.width(), h - 3.0));
-    painter.rect_filled(row, 4.0, egui::Color32::from_rgb(25, 31, 40));
+    painter.rect_filled(row, 4.0, PANEL_RAISED());
 
     // Drop slots for passages not covered.
     let active_placements: Vec<ScriptVisualPlacement> = document
@@ -263,8 +310,11 @@ fn draw_visuals_track(
         }
         let target = time_rect(rect, scale, start, end, top + 4.0, h - 12.0);
         timeline::hatch_rect(&painter, target, egui::Color32::from_rgb(122, 134, 151));
-        painter.text(target.center(), egui::Align2::CENTER_CENTER, "À illustrer · déposer", egui::FontId::proportional(9.0), TEXT_MUTED);
+        painter.text(target.center(), egui::Align2::CENTER_CENTER, "À illustrer · déposer", egui::FontId::proportional(9.0), TEXT_MUTED());
         let response = ui.interact(target, egui::Id::new(("drop", &passage.passage_id)), egui::Sense::click());
+        response
+            .clone()
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
         if response.clicked() {
             state.selected_passage_id = Some(passage.passage_id.clone());
             timeline::seek_playhead(workspace, start);
@@ -291,11 +341,11 @@ fn draw_visuals_track(
         let selected = state.selected_placement_id.as_deref() == Some(placement.placement_id.as_str());
         let active = workspace.composition.playhead_us >= placement.start_us && workspace.composition.playhead_us < placement.end_us;
         let color = if selected {
-            egui::Color32::from_rgb(22, 148, 158)
+            ACCENT()
         } else if active {
-            egui::Color32::from_rgb(151, 112, 42)
+            STATUS_WARNING_BG()
         } else {
-            egui::Color32::from_rgb(59, 105, 137)
+            CLIP_AUDIO_BODY()
         };
         painter.rect_filled(segment, 4.0, color);
         if let Some(candidate) = document.candidate(&placement.candidate_id) {
@@ -311,11 +361,11 @@ fn draw_visuals_track(
             if let Some(texture) = texture {
                 painter.image(texture.id(), segment.shrink(3.0), egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
             } else {
-                painter.text(segment.center(), egui::Align2::CENTER_CENTER, &candidate.title, egui::FontId::proportional(9.0), egui::Color32::WHITE);
+                painter.text(segment.center(), egui::Align2::CENTER_CENTER, &candidate.title, egui::FontId::proportional(9.0), if selected { super::ON_ACCENT() } else if active { TIMELINE_HIGHLIGHT_TEXT() } else { TEXT() });
             }
         }
         if placement.review_state == ScriptVisualPlacementReviewState::Proposed || placement.timing_needs_review {
-            painter.rect_stroke(segment, 4.0, egui::Stroke::new(1.0, WARNING), egui::StrokeKind::Inside);
+            painter.rect_stroke(segment, 4.0, egui::Stroke::new(1.0, WARNING()), egui::StrokeKind::Inside);
         }
         // trim handles
         for x in [segment.left() + 4.0, segment.right() - 4.0] {
@@ -324,22 +374,44 @@ fn draw_visuals_track(
         let candidate_title = document.candidate(&placement.candidate_id).map_or("Visuel", |c| c.title.as_str());
         let response = ui.interact(segment, egui::Id::new(("placement", &placement.placement_id)), egui::Sense::click_and_drag())
             .on_hover_text(format!("{}\n{}", candidate_title, format_time_range(placement.start_us, placement.end_us)));
-        let trim_edge = 10.0;
-        let hovering_trim = response.hover_pos().is_some_and(|p| p.x <= segment.left() + trim_edge || p.x >= segment.right() - trim_edge);
-        response.clone().on_hover_cursor(if hovering_trim { egui::CursorIcon::ResizeHorizontal } else { egui::CursorIcon::Grab });
+        let (cursor, hover_zone) = resolve_clip_cursor(TimelineClipHitTest {
+            clip_rect: segment,
+            pointer_pos: response.hover_pos(),
+            handle_max_width: 10.0,
+            can_trim_start: true,
+            can_trim_end: true,
+            is_locked: false,
+            is_read_only: false,
+            context: TimelineCursorContext::Normal,
+        });
+        response.clone().on_hover_cursor(cursor);
+        if response.hovered() {
+            paint_clip_trim_feedback(&painter, segment, hover_zone, ACCENT());
+        }
         if response.clicked() {
             state.selected_placement_id = Some(placement.placement_id.clone());
             if let Some(c) = document.candidate(&placement.candidate_id) { state.selected_candidate_id = Some(c.candidate_id.clone()); }
             timeline::seek_playhead(workspace, placement.start_us);
         }
         if response.drag_started() {
-            let pointer_x = ctx.input(|i| i.pointer.press_origin()).map(|p| p.x);
-            let edge = 10.0;
-            let mode = pointer_x.map(|x| {
-                if x <= segment.left() + edge { ScriptVisualTimelineDragMode::TrimStart }
-                else if x >= segment.right() - edge { ScriptVisualTimelineDragMode::TrimEnd }
-                else { ScriptVisualTimelineDragMode::Move }
-            }).unwrap_or(ScriptVisualTimelineDragMode::Move);
+            let press_origin = ctx
+                .input(|input| input.pointer.press_origin())
+                .or_else(|| response.interact_pointer_pos());
+            let (_, zone) = resolve_clip_cursor(TimelineClipHitTest {
+                clip_rect: segment,
+                pointer_pos: press_origin,
+                handle_max_width: 10.0,
+                can_trim_start: true,
+                can_trim_end: true,
+                is_locked: false,
+                is_read_only: false,
+                context: TimelineCursorContext::Normal,
+            });
+            let mode = match zone {
+                TimelineHoverZone::TrimStart => ScriptVisualTimelineDragMode::TrimStart,
+                TimelineHoverZone::TrimEnd => ScriptVisualTimelineDragMode::TrimEnd,
+                _ => ScriptVisualTimelineDragMode::Move,
+            };
             state.timeline_drag = Some(ScriptVisualTimelineDragState {
                 placement_id: placement.placement_id.clone(),
                 original_start_us: placement.start_us,
@@ -350,6 +422,18 @@ fn draw_visuals_track(
             state.selected_placement_id = Some(placement.placement_id.clone());
         }
         if response.dragged() {
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            if let (Some(pointer_pos), Some(delta)) = (
+                response.interact_pointer_pos(),
+                response.total_drag_delta(),
+            ) {
+                paint_drag_delta_badge(
+                    &ui.painter(),
+                    pointer_pos,
+                    delta.x as f64 / scale.max(0.01) as f64,
+                    false,
+                );
+            }
             if let Some(drag) = state.timeline_drag.as_ref().filter(|d| d.placement_id == placement.placement_id).cloned() {
                 if let Some(total) = response.total_drag_delta() {
                     let delta_us = (total.x as f64 / scale as f64 * 1_000_000.0).round() as i64;
@@ -372,9 +456,9 @@ fn draw_playhead(ui: &mut egui::Ui, rect: egui::Rect, scale: f32, playhead_us: i
     let x = rect.left() + (playhead_us.max(0) as f64 / 1_000_000.0 * scale as f64) as f32;
     ui.painter().line_segment(
         [egui::pos2(x, rect.top() + 2.0), egui::pos2(x, rect.bottom())],
-        egui::Stroke::new(2.0, egui::Color32::from_rgb(250, 202, 72)),
+            egui::Stroke::new(2.0, TIMELINE_HIGHLIGHT_BG()),
     );
-    ui.painter().circle_filled(egui::pos2(x, rect.top() + 3.0), 5.0, egui::Color32::from_rgb(250, 202, 72));
+    ui.painter().circle_filled(egui::pos2(x, rect.top() + 3.0), 5.0, TIMELINE_HIGHLIGHT_BG());
 }
 
 fn time_rect(rect: egui::Rect, scale: f32, start_us: i64, end_us: i64, top: f32, height: f32) -> egui::Rect {

@@ -85,7 +85,7 @@ pub(super) fn render_skill_soft_delete_error(
         && *error_section == section
     {
         ui.colored_label(
-            egui::Color32::LIGHT_RED,
+            ERROR(),
             format!("La modification de la corbeille n'a pas été enregistrée : {message}"),
         );
     }
@@ -117,7 +117,7 @@ pub(super) fn render_skill_manager_modal(
                 } else {
                     "Créer un skill"
                 });
-                ui.label(egui::RichText::new(section.label()).small().color(ACCENT));
+                ui.label(egui::RichText::new(section.label()).small().color(ACCENT()));
                 ui.small("Nom, catégorie, résumé, intention, usage et consigne sont obligatoires.");
                 ui.add_space(8.0);
 
@@ -142,7 +142,7 @@ pub(super) fn render_skill_manager_modal(
 
                 if let Some(message) = &error {
                     ui.add_space(4.0);
-                    ui.colored_label(egui::Color32::LIGHT_RED, message);
+                    ui.colored_label(ERROR(), message);
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
@@ -192,7 +192,7 @@ pub(super) fn render_skill_manager_modal(
             show_modal_frame(ui, ctx, "editing-studio-skill-delete-modal", true, |ui| {
                 ui.heading("Supprimer ce skill ?");
                 ui.add_space(8.0);
-                ui.label(egui::RichText::new(&skill_name).strong().color(TEXT));
+                ui.label(egui::RichText::new(&skill_name).strong().color(TEXT()));
                 ui.add_space(6.0);
                 ui.label("Tu peux le retirer de la liste et le restaurer plus tard, ou le supprimer définitivement de ce profil local.");
                 ui.add_space(12.0);
@@ -202,12 +202,12 @@ pub(super) fn render_skill_manager_modal(
                 });
                 if let Some(message) = &error {
                     ui.add_space(6.0);
-                    ui.colored_label(egui::Color32::LIGHT_RED, message);
+                    ui.colored_label(ERROR(), message);
                 }
                 if !can_hard_delete {
                     ui.add_space(4.0);
                     ui.colored_label(
-                        egui::Color32::LIGHT_RED,
+                        ERROR(),
                         "Le catalogue local n'a pas pu être chargé; annule puis réessaie.",
                     );
                 }
@@ -222,7 +222,7 @@ pub(super) fn render_skill_manager_modal(
                                 can_hard_delete,
                                 egui::Button::new(
                                     egui::RichText::new("Supprimer définitivement")
-                                        .color(egui::Color32::LIGHT_RED),
+                                        .color(ERROR()),
                                 ),
                             )
                             .clicked()
@@ -291,7 +291,7 @@ pub(super) fn render_skill_manager_modal(
 }
 
 fn edit_field(ui: &mut egui::Ui, label: &str, value: &mut String, rows: usize) {
-    ui.label(egui::RichText::new(label).strong().color(TEXT));
+    ui.label(egui::RichText::new(label).strong().color(TEXT()));
     let width = ui.available_width();
     if rows == 1 {
         ui.add(egui::TextEdit::singleline(value).desired_width(width));
@@ -528,8 +528,8 @@ fn show_modal_frame(
             ui.set_height(max_height);
             ui.set_max_height(max_height);
             egui::Frame::new()
-                .fill(PANEL)
-                .stroke(egui::Stroke::new(1.0, ACCENT))
+                .fill(PANEL())
+                .stroke(egui::Stroke::new(1.0, ACCENT()))
                 .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                 .shadow(egui::Shadow {
                     offset: [0, 8],

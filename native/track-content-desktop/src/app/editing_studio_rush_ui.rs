@@ -233,12 +233,12 @@ pub(super) fn video_inspector(
     let track_sub = format!("Clip sélectionné · {track_name}");
 
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("▶").size(11.0).color(ACCENT));
+                ui.label(egui::RichText::new("▶").size(11.0).color(ACCENT()));
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(&asset_name)
                             .strong()
-                            .color(TEXT)
+                            .color(TEXT())
                             .size(TEXT_BODY),
                     )
                     .truncate(),
@@ -249,7 +249,7 @@ pub(super) fn video_inspector(
             ui.label(
                 egui::RichText::new(track_sub)
                     .size(TEXT_SMALL)
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             );
 
 
@@ -268,7 +268,7 @@ pub(super) fn video_inspector(
                 egui::RichText::new("CADRAGE & TRANSFORMATION")
                     .small()
                     .strong()
-                    .color(ACCENT),
+                    .color(ACCENT()),
             );
             ui.add_space(6.0);
 
@@ -277,7 +277,7 @@ pub(super) fn video_inspector(
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new("Échelle")
-                            .color(TEXT_MUTED)
+                            .color(TEXT_MUTED())
                             .size(TEXT_BODY),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -318,7 +318,7 @@ pub(super) fn video_inspector(
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new("Position X / Y")
-                            .color(TEXT_MUTED)
+                            .color(TEXT_MUTED())
                             .size(TEXT_BODY),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -373,7 +373,7 @@ pub(super) fn video_inspector(
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new("Opacité")
-                            .color(TEXT_MUTED)
+                            .color(TEXT_MUTED())
                             .size(TEXT_BODY),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -421,21 +421,21 @@ pub(super) fn video_inspector(
                 egui::RichText::new("FLUX AUDIO ASSOCIÉ")
                     .small()
                     .strong()
-                    .color(ACCENT),
+                    .color(ACCENT()),
             );
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Piste").color(TEXT_MUTED).size(TEXT_BODY));
+                ui.label(egui::RichText::new("Piste").color(TEXT_MUTED()).size(TEXT_BODY));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new(&track_name).color(TEXT).size(TEXT_BODY));
+                    ui.label(egui::RichText::new(&track_name).color(TEXT()).size(TEXT_BODY));
                 });
             });
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("État de la piste").color(TEXT_MUTED).size(TEXT_BODY));
+                ui.label(egui::RichText::new("État de la piste").color(TEXT_MUTED()).size(TEXT_BODY));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let status = if track_locked { "Verrouillée" } else { "Active" };
-                    ui.label(egui::RichText::new(status).color(if track_locked { TEXT_MUTED } else { ACCENT }).size(TEXT_BODY));
+                    ui.label(egui::RichText::new(status).color(if track_locked { TEXT_MUTED() } else { ACCENT() }).size(TEXT_BODY));
                 });
             });
             ui.add_space(6.0);
@@ -487,7 +487,7 @@ pub(super) fn video_inspector(
                 egui::RichText::new("BORNES TEMPORELLES DU CLIP")
                     .small()
                     .strong()
-                    .color(ACCENT),
+                    .color(ACCENT()),
             );
             ui.add_space(6.0);
             ui.add_enabled_ui(!track_locked, |ui| {
@@ -505,12 +505,12 @@ pub(super) fn video_inspector(
                 egui::Button::new(
                     egui::RichText::new("Appliquer les bornes")
                         .size(TEXT_BODY)
-                        .color(if can_apply { ACCENT } else { TEXT_DISABLED }),
+                        .color(if can_apply { ACCENT() } else { TEXT_DISABLED() }),
                 )
                 .small()
                 .min_size(egui::vec2(button_width, 26.0))
-                .fill(PANEL_HEADER)
-                .stroke(egui::Stroke::new(1.0, SEPARATOR)),
+                .fill(PANEL_HEADER())
+                .stroke(egui::Stroke::new(1.0, SEPARATOR())),
             );
             if button
                 .on_hover_text(
@@ -530,7 +530,7 @@ pub(super) fn video_inspector(
                 egui::RichText::new("ANIMATION & TRAJECTOIRES")
                     .small()
                     .strong()
-                    .color(ACCENT),
+                    .color(ACCENT()),
             );
             ui.add_space(6.0);
             ui.small("Utilise la timeline d'animation et de trajectoires ci-dessous pour insérer des points clés sur l'échelle, la position et l'opacité.");
@@ -581,13 +581,13 @@ fn video_playback_rate_panel(
                 egui::RichText::new("LECTURE VIDÉO")
                     .small()
                     .strong()
-                    .color(ACCENT),
+                    .color(ACCENT()),
             );
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new("Vitesse")
-                        .color(TEXT_MUTED)
+                        .color(TEXT_MUTED())
                         .size(TEXT_BODY),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -621,14 +621,14 @@ fn video_playback_rate_panel(
                         egui::Button::new(
                             egui::RichText::new(label)
                                 .size(TEXT_SMALL)
-                                .color(if selected { ACCENT } else { TEXT_MUTED }),
+                                .color(if selected { ACCENT() } else { TEXT_MUTED() }),
                         )
                         .small()
                         .min_size(egui::vec2(48.0, 24.0))
-                        .fill(if selected { PANEL_HEADER } else { PANEL_RAISED })
+                        .fill(if selected { PANEL_HEADER() } else { PANEL_RAISED() })
                         .stroke(egui::Stroke::new(
                             1.0,
-                            if selected { ACCENT } else { SEPARATOR },
+                            if selected { ACCENT() } else { SEPARATOR() },
                         )),
                     );
                     if button.clicked() {
@@ -666,14 +666,14 @@ fn video_playback_rate_panel(
                 ui.label(
                     egui::RichText::new("Durée sur la timeline")
                         .size(TEXT_SMALL)
-                        .color(TEXT_MUTED),
+                        .color(TEXT_MUTED()),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let seconds = preview_duration_us as f64 / 1_000_000.0;
                     ui.label(
                         egui::RichText::new(format!("{seconds:.1} s").replace('.', ","))
                             .size(TEXT_SMALL)
-                            .color(TEXT),
+                            .color(TEXT()),
                     );
                 });
             });
@@ -694,7 +694,7 @@ fn video_playback_rate_panel(
                         "HyperFrames ne prend pas encore en charge cette vitesse. Rétablis 1× ou choisis le moteur PixiJS avant l’export.",
                     )
                     .small()
-                    .color(WARNING),
+                    .color(WARNING()),
                 );
             }
 
@@ -705,7 +705,7 @@ fn video_playback_rate_panel(
 fn seconds_field(ui: &mut egui::Ui, label: &str, time_us: &mut i64, positive: bool) {
     let mut seconds = *time_us as f64 / 1_000_000.0;
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(label).color(TEXT_MUTED).size(TEXT_BODY));
+        ui.label(egui::RichText::new(label).color(TEXT_MUTED()).size(TEXT_BODY));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
                 .add_sized(
@@ -778,18 +778,25 @@ pub(super) fn normalize_view(workspace: &mut Workspace, duration: f64) {
     zoom(workspace, 1.0, duration, start, 0.0);
 }
 
+pub(super) const TIMELINE_NAVIGATION_HEIGHT: f32 = 11.0;
+
+pub(super) fn navigation_visible(workspace: &Workspace, duration: f64) -> bool {
+    if duration <= 0.0 || workspace.timeline_zoom <= 1.001 {
+        return false;
+    }
+    let span = duration / workspace.timeline_zoom.max(MIN_TIMELINE_ZOOM) as f64;
+    span < duration - 0.001
+}
+
 pub(super) fn navigation(ui: &mut egui::Ui, workspace: &mut Workspace, duration: f64) {
-    if duration <= 0.0 {
+    if !navigation_visible(workspace, duration) {
         return;
     }
     let span = duration / workspace.timeline_zoom.max(MIN_TIMELINE_ZOOM) as f64;
-    if span >= duration - 0.001 {
-        return;
-    }
     let max_start = (duration - span).max(0.0);
     workspace.timeline_start_seconds = workspace.timeline_start_seconds.clamp(0.0, max_start);
     let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), 11.0),
+        egui::vec2(ui.available_width(), TIMELINE_NAVIGATION_HEIGHT),
         egui::Sense::click_and_drag(),
     );
     let rail = rect.shrink2(egui::vec2(0.0, 3.0));
@@ -797,7 +804,7 @@ pub(super) fn navigation(ui: &mut egui::Ui, workspace: &mut Workspace, duration:
     painter.rect_filled(
         rail,
         egui::CornerRadius::same(3),
-        egui::Color32::from_rgb(64, 64, 64),
+        SEPARATOR(),
     );
     let thumb_width = (rail.width() * (span / duration) as f32).clamp(18.0, rail.width());
     let max_thumb_x = (rail.right() - thumb_width).max(rail.left());
@@ -811,7 +818,7 @@ pub(super) fn navigation(ui: &mut egui::Ui, workspace: &mut Workspace, duration:
     painter.rect_filled(
         thumb_rect,
         egui::CornerRadius::same(3),
-        egui::Color32::from_rgb(103, 103, 103),
+        TEXT_DISABLED(),
     );
     response
         .clone()
@@ -834,9 +841,7 @@ pub(super) fn add_clip_menu(
 ) {
     let can_import =
         !workspace.composition.read_only() && !workspace.composition.media_import_pending();
-    let can_add_text = text_enabled
-        && !workspace.composition.read_only()
-        && workspace.composition.active.is_some();
+    let can_add_text = text_enabled && workspace.composition.can_add_text_clip();
     let track_locked = workspace
         .composition
         .active_track_id()
@@ -858,7 +863,7 @@ pub(super) fn add_clip_menu(
     } else {
         "La limite de pistes de ce montage est atteinte."
     };
-    let add_menu = ui.menu_button(egui::RichText::new("+").size(17.0).color(TEXT_ICON), |ui| {
+    let add_menu = ui.menu_button(egui::RichText::new("+").size(17.0).color(TEXT_ICON()), |ui| {
         let image_response = ui
             .add_enabled(
                 can_import && !track_locked,
@@ -876,7 +881,7 @@ pub(super) fn add_clip_menu(
             ui.close();
         }
         if ui
-            .add_enabled(can_add_text && !track_locked, egui::Button::new("Texte"))
+            .add_enabled(can_add_text, egui::Button::new("Texte"))
             .on_disabled_hover_text(text_disabled_tooltip)
             .clicked()
         {
@@ -1010,7 +1015,7 @@ pub(super) fn add_clip_menu(
     ui.painter().circle_filled(
         egui::pos2(response.rect.right() - 4.0, response.rect.top() + 4.0),
         1.8,
-        ACCENT,
+        ACCENT(),
     );
 }
 
@@ -1070,7 +1075,7 @@ pub(super) fn toolbar(
             TimelineIcon::Pointer,
             true,
             !link_pending && !broll_active,
-            ACCENT,
+            ACCENT(),
         ) {
             workspace.composition.cancel_pending_link();
             if broll_active {
@@ -1240,7 +1245,7 @@ pub(super) fn toolbar(
                     TimelineIcon::Link,
                     workspace.composition.can_toggle_link_selected(),
                     link_pending || linked_selection,
-                    ACCENT,
+                    ACCENT(),
                 ) {
                     workspace.composition.toggle_link_selected();
                 }
@@ -1256,7 +1261,7 @@ pub(super) fn toolbar(
                     TimelineIcon::AutoSnap,
                     true,
                     snap_enabled,
-                    ACCENT,
+                    ACCENT(),
                 ) {
                     let enabled = workspace.composition.toggle_snap();
                     workspace.composition.notice = Some(if enabled {
@@ -1276,7 +1281,7 @@ pub(super) fn toolbar(
                     TimelineIcon::MainTrackMagnet,
                     workspace.composition.active.is_some(),
                     workspace.composition.main_track_magnet_enabled(),
-                    ACCENT,
+                    ACCENT(),
                 ) {
                     let enabled = workspace.composition.toggle_main_track_magnet();
                     workspace.composition.notice = Some(if enabled {
@@ -1341,7 +1346,7 @@ pub(super) fn timeline_icon_button(
     icon: TimelineIcon,
     enabled: bool,
 ) -> bool {
-    timeline_toggle_icon_button(ui, id, tooltip, icon, enabled, false, ACCENT)
+    timeline_toggle_icon_button(ui, id, tooltip, icon, enabled, false, ACCENT())
 }
 
 pub(super) fn timeline_toggle_icon_button(
@@ -1369,24 +1374,24 @@ pub(super) fn timeline_toggle_icon_button(
         ui.painter().rect_filled(
             response.rect.shrink(1.0),
             egui::CornerRadius::same(3),
-            egui::Color32::from_rgb(27, 27, 28),
+            ROW_SELECTED(),
         );
     }
     let color = if !enabled {
-        TEXT_DISABLED
+        TEXT_DISABLED()
     } else if active {
         active_color
     } else if response.hovered() {
-        TEXT
+        TEXT()
     } else {
-        TEXT_ICON
+        TEXT_ICON()
     };
     paint_timeline_icon(ui.painter(), response.rect, icon, color);
     if response.has_focus() {
         ui.painter().rect_stroke(
             response.rect.shrink(1.0),
             egui::CornerRadius::same(2),
-            egui::Stroke::new(1.5, ACCENT),
+            egui::Stroke::new(1.5, ACCENT()),
             egui::StrokeKind::Inside,
         );
     }

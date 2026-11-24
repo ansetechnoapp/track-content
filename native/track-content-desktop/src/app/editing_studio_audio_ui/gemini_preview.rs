@@ -96,7 +96,7 @@ impl GeminiPreview {
             return;
         }
         if let Some(error) = &self.error {
-            ui.colored_label(egui::Color32::LIGHT_RED, error);
+            ui.colored_label(super::super::editing_studio_theme::ERROR(), error);
         }
         if self.player.is_open() {
             let playing = self.player.is_playing();

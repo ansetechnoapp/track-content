@@ -131,14 +131,14 @@ pub(super) fn rhythm_panel_ui(
     if editor.active.is_none() {
         ui.label(
             egui::RichText::new("Charge une composition pour préparer le B-roll.")
-                .color(theme::TEXT_MUTED),
+                .color(theme::TEXT_MUTED()),
         );
         return;
     }
     if !state.active {
         egui::Frame::new()
-            .fill(theme::PANEL_RAISED)
-            .stroke(egui::Stroke::new(1.0, theme::SEPARATOR))
+            .fill(theme::PANEL_RAISED())
+            .stroke(egui::Stroke::new(1.0, theme::SEPARATOR()))
             .corner_radius(egui::CornerRadius::same(8))
             .inner_margin(egui::Margin::same(14))
             .show(ui, |ui| {
@@ -146,7 +146,7 @@ pub(super) fn rhythm_panel_ui(
                     egui::RichText::new("HABILLAGE B-ROLL")
                         .small()
                         .strong()
-                        .color(theme::ACCENT),
+                        .color(theme::ACCENT()),
                 );
                 ui.add_space(6.0);
                 ui.label(
@@ -158,7 +158,7 @@ pub(super) fn rhythm_panel_ui(
                     .add_enabled(
                         can_begin,
                         egui::Button::new("Configurer l’habillage B-roll")
-                            .fill(theme::ACCENT)
+                            .fill(theme::ACCENT())
                             .stroke(egui::Stroke::NONE),
                     )
                     .on_disabled_hover_text(if editor.read_only() {
@@ -171,11 +171,11 @@ pub(super) fn rhythm_panel_ui(
                 }
                 if let Some(notice) = state.notice.as_deref() {
                     ui.add_space(8.0);
-                    ui.colored_label(theme::ACCENT, notice);
+                    ui.colored_label(theme::ACCENT(), notice);
                 }
                 if let Some(error) = state.error.as_deref() {
                     ui.add_space(6.0);
-                    ui.colored_label(theme::ERROR, error);
+                    ui.colored_label(theme::ERROR(), error);
                 }
             });
         return;
@@ -189,7 +189,7 @@ pub(super) fn rhythm_panel_ui(
                 egui::RichText::new("RÉPARTITION ET SOURCES")
                     .small()
                     .strong()
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::TEXT_MUTED()),
             );
             ui.add_space(6.0);
             draw_timeline_controls(ui, ctx, editor, state);
@@ -202,10 +202,10 @@ pub(super) fn rhythm_panel_ui(
             .into_iter()
             .flatten()
             {
-                ui.colored_label(theme::ERROR, message);
+                ui.colored_label(theme::ERROR(), message);
             }
             if let Some(notice) = state.notice.as_deref() {
-                ui.colored_label(theme::ACCENT, notice);
+                ui.colored_label(theme::ACCENT(), notice);
             }
         });
 }
@@ -391,8 +391,8 @@ pub(super) fn draw_timeline_controls(
     let mut apply = false;
     let mut close = false;
     egui::Frame::new()
-        .fill(theme::PANEL)
-        .stroke(egui::Stroke::new(1.0, theme::SEPARATOR))
+        .fill(theme::PANEL())
+        .stroke(egui::Stroke::new(1.0, theme::SEPARATOR()))
         .inner_margin(egui::Margin::symmetric(10, 4))
         .show(ui, |ui| {
             ui.set_min_height(39.0);
@@ -402,7 +402,7 @@ pub(super) fn draw_timeline_controls(
                     egui::RichText::new("HABILLAGE B-ROLL")
                         .small()
                         .strong()
-                        .color(theme::TEXT),
+                        .color(theme::TEXT()),
                 );
                 status_badge(ui, state);
                 ui.separator();
@@ -418,7 +418,7 @@ pub(super) fn draw_timeline_controls(
                     super::editing_studio_rush_ui::TimelineIcon::Microphone,
                     true,
                     voice_active,
-                    egui::Color32::from_rgb(0, 193, 205),
+                    theme::ACCENT(),
                 ) {
                     state.strategy = BrollPacingStrategy::VoiceSync;
                 }
@@ -429,7 +429,7 @@ pub(super) fn draw_timeline_controls(
                     super::editing_studio_rush_ui::TimelineIcon::Clock,
                     true,
                     cadence_active,
-                    egui::Color32::from_rgb(0, 193, 205),
+                    theme::ACCENT(),
                 ) {
                     state.strategy = BrollPacingStrategy::CadenceUs {
                         cadence_us: (state.cadence_seconds * 1_000_000.0).round() as i64,
@@ -447,7 +447,7 @@ pub(super) fn draw_timeline_controls(
                     super::editing_studio_rush_ui::TimelineIcon::InOut,
                     has_selection,
                     fill_active,
-                    egui::Color32::from_rgb(0, 193, 205),
+                    theme::ACCENT(),
                 ) {
                     state.strategy = BrollPacingStrategy::FillSelection;
                 }
@@ -457,7 +457,7 @@ pub(super) fn draw_timeline_controls(
                     ui.label(
                         egui::RichText::new("TEMPO")
                             .small()
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::TEXT_MUTED()),
                     );
                     let response = ui.add(
                         egui::Slider::new(&mut state.cadence_seconds, 0.6..=5.0)
@@ -469,7 +469,7 @@ pub(super) fn draw_timeline_controls(
                     ui.label(
                         egui::RichText::new(format!("{:.1} s", state.cadence_seconds))
                             .small()
-                            .color(theme::TEXT),
+                            .color(theme::TEXT()),
                     );
                     state.strategy = BrollPacingStrategy::CadenceUs {
                         cadence_us: (state.cadence_seconds * 1_000_000.0).round() as i64,
@@ -517,15 +517,15 @@ pub(super) fn draw_timeline_controls(
                     egui::RichText::new("✓  Habiller")
                         .small()
                         .strong()
-                        .color(egui::Color32::from_rgb(13, 28, 29)),
+                        .color(if can_apply { theme::ON_ACCENT() } else { theme::TEXT_DISABLED() }),
                 )
                 .min_size(egui::vec2(136.0, 31.0));
                 if can_apply {
-                    apply_button = apply_button.fill(egui::Color32::from_rgb(112, 213, 179));
+                    apply_button = apply_button.fill(theme::ACCENT());
                 } else {
                     apply_button = apply_button
-                        .fill(egui::Color32::from_rgb(59, 62, 63))
-                        .stroke(egui::Stroke::new(1.0, theme::SEPARATOR));
+                        .fill(theme::PANEL_RAISED())
+                        .stroke(egui::Stroke::new(1.0, theme::SEPARATOR()));
                 }
                 let mut response = ui.add_enabled(can_apply, apply_button);
                 response.widget_info(|| {
@@ -580,8 +580,8 @@ pub(super) fn draw_inspector_panel(
         return;
     };
     egui::Frame::new()
-        .fill(theme::PANEL)
-        .stroke(egui::Stroke::new(1.0, theme::SEPARATOR))
+        .fill(theme::PANEL())
+        .stroke(egui::Stroke::new(1.0, theme::SEPARATOR()))
         .corner_radius(egui::CornerRadius::same(5))
         .inner_margin(egui::Margin::symmetric(9, 8))
         .show(ui, |ui| {
@@ -660,13 +660,13 @@ pub(super) fn draw_inspector_panel(
                         covered_seconds, requested_seconds
                     ))
                     .small()
-                    .color(theme::TEXT),
+                    .color(theme::TEXT()),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
                         egui::RichText::new(format!("{clip_count}"))
                             .small()
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::TEXT_MUTED()),
                     );
                 });
             });
@@ -678,14 +678,14 @@ pub(super) fn draw_inspector_panel(
             ui.add(
                 egui::ProgressBar::new(fraction)
                     .desired_height(5.0)
-                    .fill(egui::Color32::from_rgb(0, 193, 205)),
+                    .fill(theme::ACCENT()),
             );
             if state.preview_error.is_some() || state.voice_error.is_some() || state.error.is_some()
             {
                 let color = if state.voice_error.is_some() || state.error.is_some() {
-                    theme::WARNING
+                    theme::WARNING()
                 } else {
-                    theme::TEXT_MUTED
+                    theme::TEXT_MUTED()
                 };
                 ui.horizontal(|ui| {
                     ui.colored_label(color, "●")
@@ -752,8 +752,8 @@ pub(super) fn paint_ghost_preview(
     let Some(plan) = state.preview_plan.as_ref() else {
         return;
     };
-    let ghost_color = egui::Color32::from_rgb(0, 193, 205);
-    let ghost_fill = egui::Color32::from_rgba_unmultiplied(0, 193, 205, 45);
+    let ghost_color = theme::ACCENT();
+    let ghost_fill = accent_with_alpha(40);
     let row = egui::Rect::from_min_max(
         egui::pos2(timeline_left, target_top),
         egui::pos2(timeline_right, target_top + row_height),
@@ -772,7 +772,7 @@ pub(super) fn paint_ghost_preview(
                         egui::pos2(x, target_top + row_height * 0.5),
                         egui::pos2(x, voice_y),
                     ],
-                    egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(0, 193, 205, 95)),
+                    egui::Stroke::new(1.0, accent_with_alpha(115)),
                 );
             }
         }
@@ -799,7 +799,7 @@ pub(super) fn paint_ghost_preview(
             let end = egui::pos2(ghost.left() + offset + ghost.height(), ghost.top());
             hatch_painter.line_segment(
                 [start, end],
-                egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(0, 193, 205, 145)),
+                egui::Stroke::new(1.0, accent_with_alpha(184)),
             );
             offset += spacing;
         }
@@ -814,7 +814,7 @@ pub(super) fn paint_ghost_preview(
                     clip.duration_us as f64 / 1_000_000.0
                 ),
                 egui::FontId::proportional(9.0),
-                egui::Color32::from_rgb(224, 245, 246),
+                theme::TEXT(),
             );
         }
     }
@@ -881,7 +881,7 @@ fn source_thumbnail_button(
         ui.painter().rect_filled(
             rect,
             egui::CornerRadius::same(3),
-            egui::Color32::from_rgb(52, 58, 60),
+            theme::PANEL_RAISED(),
         );
         let initial = asset
             .name
@@ -894,25 +894,30 @@ fn source_thumbnail_button(
             egui::Align2::CENTER_CENTER,
             initial,
             egui::FontId::proportional(12.0),
-            theme::TEXT,
+            theme::TEXT(),
         );
     }
     if selected {
         ui.painter().rect_stroke(
             rect,
             egui::CornerRadius::same(3),
-            egui::Stroke::new(1.5, egui::Color32::from_rgb(0, 193, 205)),
+            egui::Stroke::new(1.5, theme::ACCENT()),
             egui::StrokeKind::Inside,
         );
     } else {
         ui.painter().rect_stroke(
             rect,
             egui::CornerRadius::same(3),
-            egui::Stroke::new(1.0, theme::SEPARATOR),
+            egui::Stroke::new(1.0, theme::SEPARATOR()),
             egui::StrokeKind::Inside,
         );
     }
     response.clicked()
+}
+
+fn accent_with_alpha(alpha: u8) -> egui::Color32 {
+    let accent = theme::ACCENT();
+    egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), alpha)
 }
 
 fn status_badge(ui: &mut egui::Ui, state: &BrollAssemblyUiState) {
@@ -931,11 +936,11 @@ fn status_badge(ui: &mut egui::Ui, state: &BrollAssemblyUiState) {
         })
         .count();
     let (label, color) = if analyzing {
-        ("ANALYSE…", egui::Color32::from_rgb(0, 193, 205))
+        ("ANALYSE…", theme::ACCENT())
     } else if state.preview_plan.is_some() {
-        ("PRÊT", egui::Color32::from_rgb(133, 220, 170))
+        ("PRÊT", theme::STATUS_SUCCESS())
     } else {
-        ("ATTENTE RUSH", egui::Color32::from_rgb(230, 180, 80))
+        ("ATTENTE RUSH", theme::WARNING())
     };
     ui.horizontal(|ui| {
         let (dot_rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 12.0), egui::Sense::hover());
@@ -946,7 +951,7 @@ fn status_badge(ui: &mut egui::Ui, state: &BrollAssemblyUiState) {
             ui.label(
                 egui::RichText::new(format!("{selected}/{}", state.sources.len()))
                     .small()
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::TEXT_MUTED()),
             );
         }
     });
@@ -1098,7 +1103,7 @@ fn section_label(ui: &mut egui::Ui, text: &str) {
         egui::RichText::new(text)
             .small()
             .strong()
-            .color(theme::TEXT),
+            .color(theme::TEXT()),
     );
 }
 

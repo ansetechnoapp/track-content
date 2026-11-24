@@ -294,34 +294,6 @@ pub(super) fn script_visuals_ui(
         advance_batch_transfer(&project_id, state, ctx);
         gallery::poll_downloads(&project_id, state, ctx);
 
-        // Auto-hydrate from composition if document is none or empty but composition has script or passages
-        if state.loaded {
-            let doc_is_empty = state
-                .document
-                .as_ref()
-                .map(|d| d.script_text().trim().is_empty() && d.passages.is_empty())
-                .unwrap_or(true);
-            if doc_is_empty && !state.external_revision_pending {
-                if let Some(composition) = workspace.composition.active.as_ref() {
-                    if !composition.text_audio.script.trim().is_empty()
-                        || !composition.text_audio.passages.is_empty()
-                    {
-                        if state.document.is_none() {
-                            state.document = Some(ScriptVisualDocument::new(&project_id));
-                        }
-                        if let Some(doc) = state.document.as_mut() {
-                            crate::editing_studio::sync_script_visual_document_with_composition(
-                                doc,
-                                composition,
-                            );
-                            state.dirty = true;
-                            start_save(&project_id, state, ctx);
-                        }
-                    }
-                }
-            }
-        }
-
         if let Some(script) = state
             .document
             .as_ref()
@@ -408,10 +380,10 @@ fn render_script_visuals_body(
     if !state.dirty
         && let Some(error) = state.error.as_deref()
     {
-        ui.colored_label(ERROR, error);
+        ui.colored_label(ERROR(), error);
     }
     if let Some(notice) = state.notice.as_deref() {
-        ui.label(egui::RichText::new(notice).color(ACCENT));
+        ui.label(egui::RichText::new(notice).color(ACCENT()));
     }
     if state.loading {
         ui.add_space(22.0);
@@ -435,9 +407,9 @@ fn render_script_visuals_body(
         return None;
     }
     if state.document.is_none() {
-        render_first_document_ui(ui, state, &project_id, ctx);
-        render_empty_independent_timeline(ui);
-        return None;
+        let mut document = ScriptVisualDocument::new(&project_id);
+        document.draft_text = Some(String::new());
+        state.document = Some(document);
     }
 
     render_pending_transfer_recovery(ui, state, view, pending_open_composition_id, ctx);
@@ -452,6 +424,16 @@ fn render_script_visuals_body(
     let transfer_pins_document = has_prepared_transfer_operation(state)
         || has_reconcile_transfer_operation(state)
         || state.transfer_journal_refresh_required;
+    render_pending_source_import_confirmation(ctx, state, &project_id);
+    let import_sources = state
+        .compositions
+        .iter()
+        .filter(|composition| {
+            !composition.text_audio.script.trim().is_empty()
+                || !composition.text_audio.passages.is_empty()
+        })
+        .cloned()
+        .collect::<Vec<_>>();
     ui.horizontal_wrapped(|ui| {
         for (section, label) in [
             (ScriptVisualsSection::Visuals, "Visuels"),
@@ -490,7 +472,37 @@ fn render_script_visuals_body(
                 })
             ))
             .small()
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
+        );
+        ui.add_enabled_ui(
+            !busy && !transfer_pins_document && !state.dirty && state.save_rx.is_none(),
+            |ui| {
+                ui.menu_button("Importer depuis un montage…", |ui| {
+                    if import_sources.is_empty() {
+                        ui.label(
+                            egui::RichText::new(
+                                "Aucun montage avec un script ou des passages à importer.",
+                            )
+                                .small()
+                                .color(TEXT_MUTED()),
+                        );
+                    } else {
+                        for source in &import_sources {
+                            if ui
+                                .button(format!("{} · rév. {}", source.name, source.revision))
+                                .clicked()
+                            {
+                                if script_visual_document_has_content(state.document.as_ref()) {
+                                    state.pending_source_import = Some(source.clone());
+                                } else {
+                                    import_script_visual_copy(state, source, &project_id, ctx);
+                                }
+                                ui.close();
+                            }
+                        }
+                    }
+                });
+            },
         );
     });
     let mut reader_rect = None;
@@ -592,11 +604,11 @@ fn render_script_visuals_body(
 
 fn empty_project_ui(ui: &mut egui::Ui) {
     egui::Frame::group(ui.style())
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .inner_margin(egui::Margin::same(24))
         .show(ui, |ui| {
-            ui.heading("Visuels");
+            ui.heading("Aucun projet actif");
             ui.label("Sélectionne un projet pour créer son document de recherche visuelle.");
         });
 }
@@ -612,8 +624,8 @@ fn render_gallery_panel(
         return;
     };
     egui::Frame::group(ui.style())
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
             gallery::render(ui, state, &mut document, workspace, project_id, ctx)
@@ -764,8 +776,8 @@ fn render_narrative_inspector(
         return;
     };
     egui::Frame::group(ui.style())
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
             egui::ScrollArea::vertical()
@@ -779,7 +791,7 @@ fn render_narrative_inspector(
                                 ui.label(
                                     egui::RichText::new(candidate.kind.label())
                                         .small()
-                                        .color(ACCENT),
+                                        .color(ACCENT()),
                                 );
                             });
                             ui.label(egui::RichText::new(&candidate.title).strong());
@@ -787,13 +799,13 @@ fn render_narrative_inspector(
                                 ui.label(&candidate.description);
                             }
                             if let Some(rationale) = candidate.rationale.as_deref().filter(|r| !r.trim().is_empty()) {
-                                ui.label(egui::RichText::new(format!("Rôle · {rationale}")).small().color(TEXT_MUTED));
+                                ui.label(egui::RichText::new(format!("Rôle · {rationale}")).small().color(TEXT_MUTED()));
                             }
                             if !candidate.source_url.trim().is_empty() {
-                                ui.label(egui::RichText::new(format!("Source · {}", candidate.source_url)).small().color(TEXT_MUTED));
+                                ui.label(egui::RichText::new(format!("Source · {}", candidate.source_url)).small().color(TEXT_MUTED()));
                             }
                             ui.add_space(6.0);
-                            if ui.button(egui::RichText::new("✦ Placer sur la timeline (Visuels · Recherche)").strong().color(ACCENT)).clicked() {
+                            if ui.button(egui::RichText::new("✦ Placer sur la timeline (Visuels · Recherche)").strong().color(ACCENT())).clicked() {
                                 place_candidate_on_timeline(workspace, &candidate, &document);
                                 state.notice = Some(format!("Visuel '{}' placé sur la piste 'Visuels · Recherche'.", candidate.title));
                             }
@@ -818,7 +830,7 @@ fn render_narrative_inspector(
                                 ScriptVisualPlacementReviewState::Approved => "Plan validé",
                                 ScriptVisualPlacementReviewState::Reserved => "En réserve",
                             };
-                            ui.label(egui::RichText::new(state_label).small().color(ACCENT));
+                            ui.label(egui::RichText::new(state_label).small().color(ACCENT()));
                         });
                         if let Some(candidate_id) = state.selected_candidate_id.as_deref()
                             && candidate_id != placement.candidate_id
@@ -834,7 +846,7 @@ fn render_narrative_inspector(
                                     "Cible du remplacement · {target_title} → {replacement_title}"
                                 ))
                                 .small()
-                                .color(ACCENT),
+                                .color(ACCENT()),
                             );
                         }
                         ui.label(format!(
@@ -844,7 +856,7 @@ fn render_narrative_inspector(
                             placement.timing_basis.label(),
                         ));
                         if placement.timing_needs_review {
-                            ui.colored_label(WARNING, "Minutage à vérifier avant validation ou transfert.");
+                            ui.colored_label(WARNING(), "Minutage à vérifier avant validation ou transfert.");
                         }
                         ui.horizontal_wrapped(|ui| {
                             if placement.review_state != ScriptVisualPlacementReviewState::Approved
@@ -993,9 +1005,9 @@ fn render_inspector_passage(ui: &mut egui::Ui, passage: &ScriptVisualPassage, pl
             if passage.timing_needs_review
                 || passage.timing_basis == Some(VisualTimingBasis::Estimated)
             {
-                WARNING
+                WARNING()
             } else {
-                TEXT_MUTED
+                TEXT_MUTED()
             },
         ),
     );
@@ -1040,14 +1052,14 @@ fn render_inspector_passage(ui: &mut egui::Ui, passage: &ScriptVisualPassage, pl
                 egui::RichText::new(chars[start..end].iter().collect::<String>())
                     .strong()
                     .background_color(if active {
-                        egui::Color32::from_rgb(173, 125, 35)
+                        TIMELINE_HIGHLIGHT_BG()
                     } else {
                         egui::Color32::TRANSPARENT
                     })
                     .color(if active {
-                        egui::Color32::WHITE
+                        TIMELINE_HIGHLIGHT_TEXT()
                     } else if cue.key {
-                        ACCENT
+                        ACCENT()
                     } else {
                         ui.visuals().text_color()
                     }),
@@ -1078,7 +1090,7 @@ pub(super) fn render_global_transfer_controls(
                 state.batch_transfer_failures.len()
             ))
             .small()
-            .color(ACCENT),
+            .color(ACCENT()),
         );
         return;
     }
@@ -1091,7 +1103,7 @@ pub(super) fn render_global_transfer_controls(
             |ui| {
                 for (placement_id, error) in &state.batch_transfer_failures {
                     ui.colored_label(
-                        WARNING,
+                        WARNING(),
                         format!("{} · {error}", &placement_id[..8.min(placement_id.len())]),
                     );
                 }
@@ -1103,7 +1115,7 @@ pub(super) fn render_global_transfer_controls(
         ui.label(
             egui::RichText::new("0 plan validé éligible")
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
         return;
     }
@@ -1357,72 +1369,72 @@ fn batch_transfer_request(
     })
 }
 
-fn render_empty_independent_timeline(ui: &mut egui::Ui) {
-    ui.add_space(8.0);
-    egui::Frame::group(ui.style())
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
-        .inner_margin(egui::Margin::symmetric(18, 14))
-        .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("TIMELINE DÉDIÉE (BAC À SABLE)")
-                        .strong()
-                        .color(TEXT),
-                );
-                ui.label(
-                    egui::RichText::new(
-                        "· Indépendante : aucun impact sur le montage officiel avant validation",
-                    )
-                    .small()
-                    .color(TEXT_MUTED),
-                );
-            });
+fn script_visual_document_has_content(document: Option<&ScriptVisualDocument>) -> bool {
+    document.is_some_and(|document| {
+        !document.script_text().trim().is_empty()
+            || document.source.is_some()
+            || document.voice_reference.is_some()
+            || !document.passages.is_empty()
+            || !document.candidates.is_empty()
+            || !document.placements.is_empty()
+    })
+}
+
+fn import_script_visual_copy(
+    state: &mut ScriptVisualsUiState,
+    source: &Composition,
+    project_id: &str,
+    ctx: &egui::Context,
+) {
+    let mut document = ScriptVisualDocument::new(project_id);
+    crate::editing_studio::sync_script_visual_document_with_composition(&mut document, source);
+    state.document = Some(document);
+    state.pending_source_import = None;
+    mark_dirty(state);
+    state.notice = Some(format!("Copie du montage « {} » importée dans Visuels.", source.name));
+    start_save(project_id, state, ctx);
+}
+
+fn render_pending_source_import_confirmation(
+    ctx: &egui::Context,
+    state: &mut ScriptVisualsUiState,
+    project_id: &str,
+) {
+    let Some(source) = state.pending_source_import.clone() else {
+        return;
+    };
+    let mut open = true;
+    let mut confirm = false;
+    let mut cancel = false;
+    egui::Window::new("Remplacer le document Visuels ?")
+        .id(egui::Id::new("script-visuals-source-import-confirmation"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .open(&mut open)
+        .show(ctx, |ui| {
+            ui.label(format!(
+                "Le document contient déjà du texte, des passages ou des visuels. Remplacer son contenu par la copie figée « {} » ?",
+                source.name
+            ));
             ui.add_space(8.0);
-
-            let tracks = [
-                (
-                    "1 · Passages",
-                    "Sera actif dès la création de votre premier passage de texte",
-                ),
-                (
-                    "2 · Voix repère",
-                    "Calé sur la piste voix importée ou temps personnalisés",
-                ),
-                (
-                    "3 · Visuels",
-                    "Affiche vos médias associés et leur plage temporelle",
-                ),
-                (
-                    "4 · À explorer",
-                    "Conserve vos idées conceptuelles et références en attente",
-                ),
-            ];
-
-            for (index, (label, desc)) in tracks.iter().enumerate() {
-                egui::Frame::NONE
-                    .fill(if index % 2 == 0 {
-                        egui::Color32::from_rgb(28, 34, 44)
-                    } else {
-                        egui::Color32::from_rgb(24, 30, 39)
-                    })
-                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(38, 46, 58)))
-                    .inner_margin(egui::Margin::symmetric(12, 6))
-                    .corner_radius(egui::CornerRadius::same(4))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(*label).color(TEXT).strong().small());
-                            ui.label(
-                                egui::RichText::new(format!("— {desc}"))
-                                    .small()
-                                    .color(TEXT_MUTED),
-                            );
-                        });
-                    });
-                ui.add_space(3.0);
-            }
+            ui.horizontal(|ui| {
+                if ui
+                    .add(egui::Button::new("Remplacer le document").fill(ACCENT()))
+                    .clicked()
+                {
+                    confirm = true;
+                }
+                if ui.button("Annuler").clicked() {
+                    cancel = true;
+                }
+            });
         });
+    if confirm {
+        import_script_visual_copy(state, &source, project_id, ctx);
+    } else if cancel || !open {
+        state.pending_source_import = None;
+    }
 }
 
 fn render_project_switch_guard(
@@ -1432,8 +1444,8 @@ fn render_project_switch_guard(
     ctx: &egui::Context,
 ) {
     egui::Frame::group(ui.style())
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .inner_margin(egui::Margin::same(24))
         .show(ui, |ui| {
             ui.heading("Changement de projet en attente");
@@ -1445,7 +1457,7 @@ fn render_project_switch_guard(
                 });
             } else if state.dirty {
                 if state.external_revision_pending {
-                    ui.colored_label(WARNING, EXTERNAL_REVISION_CONFLICT_ERROR);
+                    ui.colored_label(WARNING(), EXTERNAL_REVISION_CONFLICT_ERROR);
                 }
                 ui.horizontal_wrapped(|ui| {
                     if ui
@@ -1482,7 +1494,7 @@ fn render_project_switch_guard(
                     }
                 });
                 if let Some(error) = state.error.as_deref() {
-                    ui.colored_label(ERROR, error);
+                    ui.colored_label(ERROR(), error);
                 }
             }
         });
@@ -1503,8 +1515,12 @@ fn render_dirty_save_error(
     };
 
     egui::Frame::group(ui.style())
-        .fill(egui::Color32::from_rgb(63, 49, 31))
-        .stroke(egui::Stroke::new(1.0, WARNING))
+        .fill(if state.external_revision_pending {
+            STATUS_WARNING_BG()
+        } else {
+            STATUS_ERROR_BG()
+        })
+        .stroke(egui::Stroke::new(1.0, WARNING()))
         .inner_margin(egui::Margin::same(8))
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -1516,7 +1532,7 @@ fn render_dirty_save_error(
                     })
                     .strong(),
                 );
-                ui.label(egui::RichText::new(error).color(ERROR));
+                ui.label(egui::RichText::new(error).color(ERROR()));
                 if state.save_rx.is_some() {
                     ui.spinner();
                     ui.label("Vérification de la sauvegarde en cours…");
@@ -1560,220 +1576,6 @@ fn render_dirty_save_error(
         });
 }
 
-fn render_first_document_ui(
-    ui: &mut egui::Ui,
-    state: &mut ScriptVisualsUiState,
-    project_id: &str,
-    ctx: &egui::Context,
-) {
-    ui.add_space(8.0);
-    egui::Frame::group(ui.style())
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
-        .inner_margin(egui::Margin::symmetric(24, 20))
-        .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
-        .show(ui, |ui| {
-            ui.heading(
-                    egui::RichText::new("Visuels — Recherche et arbitrage éditorial")
-                    .color(TEXT)
-                    .strong(),
-            );
-            ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new(
-                    "Préparez vos idées, recherchez des médias (Sites B-roll / Pexels / Pixabay) et synchronisez vos visuels avec le script avant de les transférer dans votre montage officiel.",
-                )
-                .color(TEXT_MUTED),
-            );
-
-            ui.add_space(14.0);
-
-            // 3-step pill flow
-            ui.horizontal_wrapped(|ui| {
-                for (step_num, title, subtitle) in [
-                    ("1", "Script & Passages", "Découpez des phrases en repères visuels"),
-                    ("2", "Recherche & Aperçu", "Associez des fichiers locaux ou des idées B-roll"),
-                    ("3", "Validation & Transfert", "Vérifiez les collisions et injectez dans le montage"),
-                ] {
-                    egui::Frame::NONE
-                        .fill(STRIP)
-                        .stroke(egui::Stroke::new(1.0, SEPARATOR))
-                        .inner_margin(egui::Margin::symmetric(12, 8))
-                        .corner_radius(egui::CornerRadius::same(6))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(step_num).color(ACCENT).strong());
-                                ui.vertical(|ui| {
-                                    ui.label(egui::RichText::new(title).color(TEXT).strong().small());
-                                    ui.label(egui::RichText::new(subtitle).color(TEXT_MUTED).small());
-                                });
-                            });
-                        });
-                    ui.add_space(6.0);
-                }
-            });
-
-            ui.add_space(18.0);
-
-            // 2 main cards side by side
-            let available_w = ui.available_width();
-            let card_w = ((available_w - 20.0) / 2.0).max(280.0);
-
-            ui.horizontal_top(|ui| {
-                // Card 1: Script de travail libre
-                egui::Frame::NONE
-                    .fill(STRIP)
-                    .stroke(egui::Stroke::new(1.0, SEPARATOR))
-                    .inner_margin(egui::Margin::same(16))
-                    .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
-                    .show(ui, |ui| {
-                        // `show` inherits the surrounding `horizontal_top`
-                        // layout. Reset each card so its copy and action stay
-                        // stacked inside the visible card bounds.
-                        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                        ui.set_width(card_w);
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new("Option A").color(ACCENT).small().strong());
-                            ui.label(egui::RichText::new("· Brouillon indépendant").color(TEXT_MUTED).small());
-                        });
-                        ui.add_space(4.0);
-                        ui.label(egui::RichText::new("Script de travail libre").color(TEXT).strong());
-                        ui.add_space(6.0);
-                        ui.label(
-                            egui::RichText::new(
-                                "Rédigez ou collez librement votre texte dans cet espace sans affecter vos montages existants. Idéal pour explorer des concepts ou débuter un script.",
-                            )
-                            .small()
-                            .color(TEXT_MUTED),
-                        );
-                        ui.add_space(14.0);
-                        if ui.button("+ Créer un script de travail libre").clicked() {
-                            let mut document = ScriptVisualDocument::new(project_id);
-                            document.draft_text = Some(String::new());
-                            state.document = Some(document);
-                            mark_dirty(state);
-                            start_save(project_id, state, ctx);
-                        }
-                    });
-                    });
-
-                ui.add_space(12.0);
-
-                // Card 2: Importer la copie figée d'un montage existant
-                egui::Frame::NONE
-                    .fill(STRIP)
-                    .stroke(egui::Stroke::new(1.0, SEPARATOR))
-                    .inner_margin(egui::Margin::same(16))
-                    .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
-                    .show(ui, |ui| {
-                        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                        ui.set_width(card_w);
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new("Option B").color(ACCENT).small().strong());
-                            ui.label(egui::RichText::new("· Synchronisé avec le projet").color(TEXT_MUTED).small());
-                        });
-                        ui.add_space(4.0);
-                        ui.label(egui::RichText::new("Importer la copie figée d'un montage").color(TEXT).strong());
-                        ui.add_space(6.0);
-                        ui.label(
-                            egui::RichText::new(
-                                "Importe le texte et la piste voix d'un montage déjà existant. Les modifications faites ici restent isolées jusqu'au transfert final.",
-                            )
-                            .small()
-                            .color(TEXT_MUTED),
-                        );
-                        ui.add_space(12.0);
-
-                        if state.compositions.is_empty() {
-                            ui.label(
-                                egui::RichText::new(
-                                    "ℹ Aucun montage n'est disponible dans ce projet. Commencez avec un script libre (Option A) ou créez d'abord un montage dans l'onglet Montage vidéo.",
-                                )
-                                .small()
-                                .color(TEXT_MUTED),
-                            );
-                        } else {
-                            let choices = state
-                                .compositions
-                                .iter()
-                                .filter(|composition| !composition.text_audio.script.trim().is_empty())
-                                .cloned()
-                                .collect::<Vec<_>>();
-                            if choices.is_empty() {
-                                ui.label(
-                                    egui::RichText::new(
-                                        "ℹ Des montages existent dans ce projet, mais aucun ne contient de texte de script pour le moment.",
-                                    )
-                                    .small()
-                                    .color(TEXT_MUTED),
-                                );
-                            } else {
-                                if !choices.iter().any(|composition| {
-                                    composition.composition_id == state.selected_source_composition_id
-                                }) {
-                                    state.selected_source_composition_id = choices[0].composition_id.clone();
-                                }
-                                ui.horizontal(|ui| {
-                                    ui.label("Montage source :");
-                                    egui::ComboBox::from_id_salt("script-visuals-source-composition")
-                                        .selected_text(
-                                            choices
-                                                .iter()
-                                                .find(|composition| {
-                                                    composition.composition_id
-                                                        == state.selected_source_composition_id
-                                                })
-                                                .map(|composition| composition.name.as_str())
-                                                .unwrap_or("Choisir un montage"),
-                                        )
-                                        .show_ui(ui, |ui| {
-                                            for composition in &choices {
-                                                ui.selectable_value(
-                                                    &mut state.selected_source_composition_id,
-                                                    composition.composition_id.clone(),
-                                                    format!("{} · rév. {}", composition.name, composition.revision),
-                                                );
-                                            }
-                                        });
-                                });
-                                render_voice_source_selector(ui, state);
-                                ui.add_space(6.0);
-                                let can_import = choices.iter().any(|composition| {
-                                    composition.composition_id == state.selected_source_composition_id
-                                });
-                                if ui
-                                    .add_enabled(can_import, egui::Button::new("📥 Importer cette copie de script"))
-                                    .clicked()
-                                {
-                                    if let Some(source) = choices
-                                        .iter()
-                                        .find(|composition| composition.composition_id == state.selected_source_composition_id)
-                                    {
-                                        let mut document = ScriptVisualDocument::new(project_id);
-                                        crate::editing_studio::sync_script_visual_document_with_composition(
-                                            &mut document,
-                                            source,
-                                        );
-                                        state.document = Some(document);
-                                        mark_dirty(state);
-                                        start_save(project_id, state, ctx);
-                                    }
-                                }
-                            }
-                        }
-                    });
-                    });
-            });
-
-            ui.add_space(14.0);
-            ui.label(
-                egui::RichText::new("🔒 Garantie d'isolation totale : Tant que vous ne cliquez pas sur « Transférer », rien n'est écrit dans vos pistes de montage.")
-                    .small()
-                    .color(TEXT_MUTED),
-            );
-        });
-}
-
 fn render_voice_source_selector(ui: &mut egui::Ui, state: &mut ScriptVisualsUiState) {
     let Some(source) = state
         .compositions
@@ -1791,7 +1593,7 @@ fn render_voice_source_selector(ui: &mut egui::Ui, state: &mut ScriptVisualsUiSt
         ui.label(
             egui::RichText::new("Voix repère facultative · aucune piste voix off dans ce montage.")
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
         state.selected_voice_clip_id.clear();
         return;
@@ -1968,8 +1770,8 @@ fn render_script_panel(
         return;
     };
     egui::Frame::group(ui.style())
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .inner_margin(egui::Margin::same(12))
         .show(ui, |ui| {
             ui.heading("Script et passages");
@@ -1978,7 +1780,7 @@ fn render_script_panel(
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         egui::RichText::new("✓ Synchronisé avec l'atelier Texte")
-                            .color(ACCENT)
+                            .color(ACCENT())
                             .small()
                             .strong(),
                     );
@@ -2006,7 +1808,7 @@ fn render_script_panel(
                         format!("Voix repère à jour · {}", voice.label)
                     } else {
                         format!("Voix repère à actualiser · {}", voice.label)
-                    }).color(if current { ACCENT } else { WARNING }));
+                    }).color(if current { ACCENT() } else { WARNING() }));
                     if !current {
                         render_voice_source_selector(ui, state);
                         let replacement = state.compositions.iter()
@@ -2042,11 +1844,11 @@ fn render_script_panel(
                     }
                 });
                 if !current {
-                    ui.label(egui::RichText::new("Les anciens temps restent visibles dans la timeline dédiée jusqu’à actualisation ou détachement.").small().color(TEXT_MUTED));
+                    ui.label(egui::RichText::new("Les anciens temps restent visibles dans la timeline dédiée jusqu’à actualisation ou détachement.").small().color(TEXT_MUTED()));
                 }
             }
             if document.is_source_read_only() {
-                ui.label(egui::RichText::new("Copie source figée · les modifications du montage ne s’appliquent pas automatiquement.").small().color(TEXT_MUTED));
+                ui.label(egui::RichText::new("Copie source figée · les modifications du montage ne s’appliquent pas automatiquement.").small().color(TEXT_MUTED()));
                 if ui.button("Créer une copie modifiable").clicked() {
                     document.draft_text = Some(document.script_text().to_owned());
                     mark_dirty(state);
@@ -2136,7 +1938,7 @@ fn render_script_panel(
                             + WORDS_PER_PAGE)
                             .min(last_start + 1) as u32;
                     }
-                    ui.label(egui::RichText::new("sélection et regroupement manuels").small().color(TEXT_MUTED));
+                    ui.label(egui::RichText::new("sélection et regroupement manuels").small().color(TEXT_MUTED()));
                 }
             });
             ui.horizontal_wrapped(|ui| {
@@ -2206,17 +2008,17 @@ fn render_script_panel(
                     }
                 }
                 if script_empty {
-                    ui.label(egui::RichText::new("Ajoute un script pour créer des passages.").small().color(TEXT_MUTED));
+                    ui.label(egui::RichText::new("Ajoute un script pour créer des passages.").small().color(TEXT_MUTED()));
                 }
             });
 
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 ui.heading("Passages");
-                ui.label(egui::RichText::new("groupes de mots · sens · intention visuelle").small().color(TEXT_MUTED));
+                ui.label(egui::RichText::new("groupes de mots · sens · intention visuelle").small().color(TEXT_MUTED()));
             });
             if document.passages.is_empty() {
-                ui.label(egui::RichText::new("Aucun passage. Choisis un mot ou une plage de mots, puis crée un groupe.").color(TEXT_MUTED));
+                ui.label(egui::RichText::new("Aucun passage. Choisis un mot ou une plage de mots, puis crée un groupe.").color(TEXT_MUTED()));
             } else {
                 egui::ScrollArea::vertical()
                     .id_salt("script-visuals-passages")
@@ -2340,13 +2142,13 @@ fn render_passage_inspector(
             ui.heading("Inspecteur du passage");
             if passage.needs_review {
                 ui.colored_label(
-                    ERROR,
+                    ERROR(),
                     "Le script a changé · recale ce passage avant transfert.",
                 );
             }
             if passage.timing_needs_review {
                 ui.colored_label(
-                    WARNING,
+                    WARNING(),
                     "La voix source a changé · revois cette plage temporelle.",
                 );
             }
@@ -2360,8 +2162,8 @@ fn render_passage_inspector(
             *view = EditingStudioView::TextAudioWorkshop;
         }
 
-        ui.label(egui::RichText::new(&passage.text).strong().color(TEXT));
-        ui.label(egui::RichText::new("Mots clés").small().color(TEXT_MUTED));
+        ui.label(egui::RichText::new(&passage.text).strong().color(TEXT()));
+        ui.label(egui::RichText::new("Mots clés").small().color(TEXT_MUTED()));
         ui.horizontal_wrapped(|ui| {
             for cue in &mut passage.word_cues {
                 let response = ui.selectable_label(cue.key, &cue.text);
@@ -2464,7 +2266,7 @@ fn render_passage_inspector(
                     exact_occurrences.len()
                 ))
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
             egui::ScrollArea::horizontal()
                 .id_salt(("script-visual-passage-occurrences", &passage.passage_id))
@@ -2515,7 +2317,7 @@ fn render_passage_inspector(
                     "Aucune occurrence exacte : sélectionne manuellement les mots dans le script, puis recale ce passage.",
                 )
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
         }
         ui.horizontal_wrapped(|ui| {
@@ -2528,7 +2330,7 @@ fn render_passage_inspector(
                     passage.start_char, passage.end_char
                 ))
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
         });
     }
@@ -2605,13 +2407,13 @@ fn render_candidate_inspector(
         ui.label(
             egui::RichText::new(document.candidates[index].kind.label())
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
         if locked {
             ui.label(
                 egui::RichText::new("transfert reçu · fiche figée")
                     .small()
-                    .color(ACCENT),
+                    .color(ACCENT()),
             );
         }
     });
@@ -2630,7 +2432,7 @@ fn render_candidate_inspector(
         ui.label(
             egui::RichText::new(format!("{origin} · {role}"))
                 .small()
-                .color(ACCENT),
+                .color(ACCENT()),
         );
         if let Some(duration) = candidate.display_duration_us {
             ui.label(
@@ -2639,7 +2441,7 @@ fn render_candidate_inspector(
                     duration as f64 / 1_000_000.0
                 ))
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
         }
         if let Some(rationale) = candidate
@@ -2654,7 +2456,7 @@ fn render_candidate_inspector(
             ui.label(
                 egui::RichText::new(format!("Source · {}", candidate.source_url))
                     .small()
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             );
         }
     }
@@ -2750,7 +2552,7 @@ fn render_candidate_inspector(
                     candidate.media_sha256.chars().take(12).collect::<String>()
                 ))
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
         }
     }
@@ -2784,7 +2586,7 @@ fn render_candidate_inspector(
         !locked,
         "script-visual-candidate-passage-links",
     );
-    ui.label(egui::RichText::new("La déclaration est enregistrée comme décision utilisateur; elle ne certifie pas juridiquement la licence.").small().color(TEXT_MUTED));
+    ui.label(egui::RichText::new("La déclaration est enregistrée comme décision utilisateur; elle ne certifie pas juridiquement la licence.").small().color(TEXT_MUTED()));
     let can_remove = !locked
         && !document
             .placements
@@ -2815,7 +2617,7 @@ fn render_passage_link_editor(
         ui.label(
             egui::RichText::new("Crée d’abord un passage dans l’onglet Script.")
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
         return false;
     }
@@ -2826,7 +2628,7 @@ fn render_passage_link_editor(
         ui.label(
             egui::RichText::new("Aucun passage associé.")
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
     } else {
         egui::ScrollArea::vertical()
@@ -2869,7 +2671,7 @@ fn render_passage_link_editor(
                 ui.label(
                     egui::RichText::new("Le passage sélectionné est déjà associé.")
                         .small()
-                        .color(TEXT_MUTED),
+                        .color(TEXT_MUTED()),
                 );
             }
             Some((_, text, label)) => {
@@ -2893,7 +2695,7 @@ fn render_passage_link_editor(
                 ui.label(
                     egui::RichText::new("Le passage sélectionné n’existe plus dans le script.")
                         .small()
-                        .color(WARNING),
+                        .color(WARNING()),
                 );
             }
         },
@@ -2901,7 +2703,7 @@ fn render_passage_link_editor(
             ui.label(
                 egui::RichText::new("Sélectionne un passage dans Script pour l’associer.")
                     .small()
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             );
         }
     }
@@ -2921,7 +2723,7 @@ fn render_candidate_media_preview(
         ui.label(
             egui::RichText::new("Aucun fichier local · candidat conservé comme idée ou référence.")
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
         return;
     }
@@ -2938,15 +2740,15 @@ fn render_candidate_media_preview(
     {
         Some((_, Err(error))) => {
             ui.colored_label(
-                ERROR,
+                ERROR(),
                 format!("Média local indisponible ou modifié : {error}"),
             );
-            ui.label(egui::RichText::new("Retrouver le fichier permet de revérifier son contenu. Les droits sont redemandés si son empreinte change.").small().color(TEXT_MUTED));
+            ui.label(egui::RichText::new("Retrouver le fichier permet de revérifier son contenu. Les droits sont redemandés si son empreinte change.").small().color(TEXT_MUTED()));
             ui.label(
                 egui::RichText::new(&candidate.media_path)
                     .small()
                     .monospace()
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             );
             if allow_relink && ui.button("Retrouver ou remplacer ce fichier…").clicked() {
                 start_file_picker_for_candidate(candidate.candidate_id.clone(), state, ctx);
@@ -2963,18 +2765,18 @@ fn render_candidate_media_preview(
                 egui::RichText::new(&candidate.media_path)
                     .small()
                     .monospace()
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             );
             return;
         }
     }
     if !candidate.kind.can_transfer() {
-        ui.label(egui::RichText::new("SVG présent · conservé comme référence; aucun rendu vectoriel ou transfert n’est activé.").small().color(TEXT_MUTED));
+        ui.label(egui::RichText::new("SVG présent · conservé comme référence; aucun rendu vectoriel ou transfert n’est activé.").small().color(TEXT_MUTED()));
         ui.label(
             egui::RichText::new(&candidate.media_path)
                 .small()
                 .monospace()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
         return;
     }
@@ -2999,13 +2801,13 @@ fn render_candidate_media_preview(
                     "Vignette de la première image · lecture vidéo non disponible dans cette vue.",
                 )
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
         }
     } else if let Some((error_key, error)) = &state.preview_error
         && error_key == &key
     {
-        ui.colored_label(ERROR, error);
+        ui.colored_label(ERROR(), error);
         ui.horizontal_wrapped(|ui| {
             if ui.small_button("Réessayer l’aperçu").clicked() {
                 state.preview_key = None;
@@ -3025,7 +2827,7 @@ fn render_candidate_media_preview(
         egui::RichText::new(&candidate.media_path)
             .small()
             .monospace()
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
     );
 }
 
@@ -3443,7 +3245,7 @@ fn transfer_receipt_state(
         return ScriptVisualReceiptUiState {
             label: "Montage cible introuvable".into(),
             detail: Some("Le reçu est conservé; vérifie le projet et son stockage local.".into()),
-            color: WARNING,
+            color: WARNING(),
             exact: false,
             evidence: receipt_evidence(receipt, None),
         };
@@ -3485,7 +3287,7 @@ fn transfer_receipt_state(
                 "Le reçu {} est conservé. Aucun clip portant son identifiant n’est présent.",
                 &receipt.clip_id[..8.min(receipt.clip_id.len())]
             )),
-            color: WARNING,
+            color: WARNING(),
             exact: false,
             evidence: receipt_evidence(receipt, Some(composition)),
         };
@@ -3509,7 +3311,7 @@ fn transfer_receipt_state(
                 receipt.track_id,
                 &receipt.clip_id[..8.min(receipt.clip_id.len())]
             )),
-            color: ACCENT,
+            color: ACCENT(),
             exact: true,
             evidence: receipt_evidence(receipt, Some(composition)),
         }
@@ -3519,7 +3321,7 @@ fn transfer_receipt_state(
             detail: Some(
                 "Le reçu reste historique; son contenu ne sera pas rejoué ni écrasé.".into(),
             ),
-            color: WARNING,
+            color: WARNING(),
             exact: false,
             evidence: receipt_evidence(receipt, Some(composition)),
         }
@@ -3534,18 +3336,33 @@ fn render_placement_and_transfer(
     pending_open_composition_id: &mut Option<String>,
     ctx: &egui::Context,
 ) {
+    let has_unresolved_transfer_operation = state.transfer_operations.values().any(|operation| {
+        matches!(
+            operation.status,
+            crate::editing_studio::ScriptVisualTransferOperationStatus::Prepared
+                | crate::editing_studio::ScriptVisualTransferOperationStatus::Reconcile
+        )
+    });
+    let has_transfer_context = !document.candidates.is_empty()
+        || !document.placements.is_empty()
+        || !state.transfer_receipts.is_empty()
+        || has_unresolved_transfer_operation;
+    if !has_transfer_context {
+        return;
+    }
+
     let busy = state.save_rx.is_some()
         || state.candidate_import_rx.is_some()
         || state.transfer_rx.is_some()
         || state.file_picker_rx.is_some();
     egui::Frame::group(ui.style())
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .inner_margin(egui::Margin::same(12))
         .show(ui, |ui| {
             ui.heading("Synchroniser et transférer");
-            ui.label(egui::RichText::new("Le placement est d’abord enregistré dans cette timeline. Le transfert crée ensuite un clip dans un montage du même projet.").small().color(TEXT_MUTED));
-            ui.label(egui::RichText::new("À la création, le placement reprend les passages du candidat; ses associations restent ensuite modifiables séparément.").small().color(TEXT_MUTED));
+            ui.label(egui::RichText::new("Le placement est d’abord enregistré dans cette timeline. Le transfert crée ensuite un clip dans un montage du même projet.").small().color(TEXT_MUTED()));
+            ui.label(egui::RichText::new("À la création, le placement reprend les passages du candidat; ses associations restent ensuite modifiables séparément.").small().color(TEXT_MUTED()));
             ui.horizontal_wrapped(|ui| {
                 ui.label("Candidat");
                 if document.candidates.is_empty() {
@@ -3622,7 +3439,7 @@ fn render_placement_and_transfer(
             if let Some(index) = selected_index {
                 render_selected_placement(ui, state, document, index, view, pending_open_composition_id, ctx);
             } else {
-                ui.label(egui::RichText::new("Sélectionne un segment de la ligne Visuels pour voir son état et sa destination.").color(TEXT_MUTED));
+                ui.label(egui::RichText::new("Sélectionne un segment de la ligne Visuels pour voir son état et sa destination.").color(TEXT_MUTED()));
             }
         });
 }
@@ -3712,8 +3529,8 @@ fn render_pending_transfer_recovery(
     }
 
     egui::Frame::group(ui.style())
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, WARNING))
+        .fill(PANEL())
+        .stroke(egui::Stroke::new(1.0, WARNING()))
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
             ui.heading("Transferts à reprendre ou à vérifier");
@@ -3722,7 +3539,7 @@ fn render_pending_transfer_recovery(
                     "Chaque envoi conserve sa destination et son intention. Une reprise ne crée pas un second clip; une opération ambiguë reste bloquée jusqu’à vérification.",
                 )
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
             for operation in unresolved {
                 ui.separator();
@@ -3755,12 +3572,12 @@ fn render_pending_transfer_recovery(
                             egui::RichText::new(
                                 "Le transfert tourne dans une autre fenêtre; attends son reçu ou recharge son état.",
                             )
-                            .color(WARNING)
+                            .color(WARNING())
                         } else {
                             egui::RichText::new(
                                 "Aucun commit confirmé. La reprise revérifie les révisions et l’empreinte avant d’insérer le clip réservé.",
                             )
-                            .color(WARNING)
+                            .color(WARNING())
                         });
                         ui.horizontal_wrapped(|ui| {
                             if !state.loading && ui.button("Recharger l’état").clicked()
@@ -3819,7 +3636,7 @@ fn render_pending_transfer_recovery(
                     }
                     crate::editing_studio::ScriptVisualTransferOperationStatus::Reconcile => {
                         ui.colored_label(
-                            ERROR,
+                            ERROR(),
                             "Le reçu, le clip ou l’asset réservé ne concorde pas. Ne relance pas cet envoi avant vérification.",
                         );
                         ui.horizontal_wrapped(|ui| {
@@ -3866,7 +3683,7 @@ fn render_pending_transfer_recovery(
                         "Le document est figé jusqu’à la reprise, l’annulation ou la vérification du transfert, car l’opération conserve sa révision source.",
                     )
                     .small()
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
                 );
             }
         });
@@ -3881,12 +3698,12 @@ fn render_transfer_journal_refresh_guard(
         return;
     }
     egui::Frame::group(ui.style())
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, WARNING))
+        .fill(PANEL())
+        .stroke(egui::Stroke::new(1.0, WARNING()))
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
             ui.colored_label(
-                WARNING,
+                WARNING(),
                 "L’état du dernier transfert n’est pas encore confirmé. Le document et les nouveaux envois restent bloqués jusqu’au rechargement du journal.",
             );
             ui.horizontal(|ui| {
@@ -3933,7 +3750,7 @@ fn render_selected_placement(
     let operation = operation_for_placement(state, &placement.placement_id);
     if placement_receipts.len() > 1 {
         ui.colored_label(
-            WARNING,
+            WARNING(),
             format!(
                 "{} reçus distincts existent pour ce placement. Aucun autre transfert ne sera autorisé; vérifie chaque destination ci-dessous.",
                 placement_receipts.len()
@@ -3954,7 +3771,7 @@ fn render_selected_placement(
                 ),
                 |ui| {
                     for line in &reconciliation.evidence {
-                        ui.label(egui::RichText::new(line).small().color(TEXT_MUTED));
+                        ui.label(egui::RichText::new(line).small().color(TEXT_MUTED()));
                     }
                     ui.horizontal_wrapped(|ui| {
                         if state.compositions.iter().any(|composition| {
@@ -3995,7 +3812,7 @@ fn render_selected_placement(
                     "Transféré · rév. {} → {}",
                     receipt.composition_revision_before, receipt.composition_revision_after
                 ))
-                .color(ACCENT),
+                .color(ACCENT()),
             );
         } else if let Some(operation) = &operation {
             let label = if operation.status
@@ -4010,13 +3827,13 @@ fn render_selected_placement(
                 if operation.status
                     == crate::editing_studio::ScriptVisualTransferOperationStatus::Prepared
                 {
-                    WARNING
+                    WARNING()
                 } else {
-                    TEXT_MUTED
+                    TEXT_MUTED()
                 },
             ));
         } else {
-            ui.label(egui::RichText::new("Pas encore transféré").color(TEXT_MUTED));
+            ui.label(egui::RichText::new("Pas encore transféré").color(TEXT_MUTED()));
         }
     });
     let passage_options = document
@@ -4062,7 +3879,7 @@ fn render_selected_placement(
                 "Cette opération est affichée dans le panneau de reprise ci-dessus.",
             )
             .small()
-            .color(WARNING),
+            .color(WARNING()),
         );
         return;
     }
@@ -4082,7 +3899,7 @@ fn render_selected_placement(
             state.selected_placement_id = Some(replacement.placement_id);
             mark_dirty(state);
         }
-        ui.label(egui::RichText::new("L’intention annulée reste conservée dans l’historique. Le nouveau placement aura son propre identifiant.").small().color(TEXT_MUTED));
+        ui.label(egui::RichText::new("L’intention annulée reste conservée dans l’historique. Le nouveau placement aura son propre identifiant.").small().color(TEXT_MUTED()));
         return;
     }
     if receipt.is_none()
@@ -4092,7 +3909,7 @@ fn render_selected_placement(
         })
     {
         ui.colored_label(
-            ERROR,
+            ERROR(),
             "L’envoi contient un état ambigu. Il est bloqué jusqu’à vérification du montage cible.",
         );
         return;
@@ -4107,7 +3924,7 @@ fn render_selected_placement(
         })
     {
         ui.colored_label(
-            ERROR,
+            ERROR(),
             "Le journal indique un transfert terminal mais son reçu est absent. Recharge le document et vérifie le montage cible avant toute nouvelle insertion.",
         );
         return;
@@ -4194,22 +4011,22 @@ fn render_selected_placement(
     });
     if placement.timing_needs_review {
         ui.colored_label(
-            WARNING,
+            WARNING(),
             "La voix repère a changé. Vérifie cette plage puis modifie ses temps ou confirme-les explicitement.",
         );
     }
     if stale_voice_timing && !placement.timing_needs_review {
         ui.colored_label(
-            WARNING,
+            WARNING(),
             "Le repère voix a changé depuis ces temps estimés/importés. Actualise la référence et vérifie les temps, ou passe ce placement à un timing manuel explicite.",
         );
     }
     if linked_passage_needs_review {
-        ui.colored_label(ERROR, "Un passage lié a changé ou porte une décision explicite. Mets-le à jour avant le transfert.");
+        ui.colored_label(ERROR(), "Un passage lié a changé ou porte une décision explicite. Mets-le à jour avant le transfert.");
     }
     if placement.review_state != ScriptVisualPlacementReviewState::Approved {
         ui.colored_label(
-            WARNING,
+            WARNING(),
             "Valide ce plan dans l’inspecteur narratif avant de le transférer.",
         );
     }
@@ -4222,18 +4039,18 @@ fn render_selected_placement(
                     .color(reconciliation.color),
             );
             if let Some(detail) = reconciliation.detail.as_deref() {
-                ui.label(egui::RichText::new(detail).small().color(TEXT_MUTED));
+                ui.label(egui::RichText::new(detail).small().color(TEXT_MUTED()));
             }
         });
         ui.collapsing("Détails vérifiables du reçu", |ui| {
             for line in &reconciliation.evidence {
-                ui.label(egui::RichText::new(line).small().color(TEXT_MUTED));
+                ui.label(egui::RichText::new(line).small().color(TEXT_MUTED()));
             }
             if let Some(provenance) = receipt.provenance.as_ref() {
                 ui.label(
                     egui::RichText::new(format_transfer_provenance(provenance))
                         .small()
-                        .color(TEXT_MUTED),
+                        .color(TEXT_MUTED()),
                 );
             }
         });
@@ -4257,7 +4074,7 @@ fn render_selected_placement(
                     &receipt.clip_id[..8.min(receipt.clip_id.len())]
                 ))
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
             let target_is_unchanged = state.compositions.iter().any(|composition| {
                 composition.composition_id == receipt.composition_id
@@ -4301,17 +4118,17 @@ fn render_selected_placement(
                 "Choisis un candidat transférable avant de sélectionner une composition cible.",
             )
             .small()
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
         );
         return;
     };
     if !candidate.kind.can_transfer() {
-        ui.label(egui::RichText::new("Les idées, liens et SVG restent ici comme références; aucun transfert de fichier n’est disponible pour ce type.").small().color(TEXT_MUTED));
+        ui.label(egui::RichText::new("Les idées, liens et SVG restent ici comme références; aucun transfert de fichier n’est disponible pour ce type.").small().color(TEXT_MUTED()));
         return;
     }
     render_destination_selector(ui, state);
     if !candidate.rights_declared() {
-        ui.colored_label(ERROR, "Déclare des droits ou une autorisation vérifiée avant le transfert. « À vérifier » bloque cette action.");
+        ui.colored_label(ERROR(), "Déclare des droits ou une autorisation vérifiée avant le transfert. « À vérifier » bloque cette action.");
     }
     let candidate_preview_key = ScriptVisualPreviewKey {
         candidate_id: candidate.candidate_id.clone(),
@@ -4332,16 +4149,16 @@ fn render_selected_placement(
     if !candidate_file_available {
         match candidate_file_status {
             Some((_, Err(error))) => {
-                ui.colored_label(ERROR, format!("Fichier local indisponible : {error}"));
+                ui.colored_label(ERROR(), format!("Fichier local indisponible : {error}"));
             }
             Some((_, Ok(()))) if preview_file_unavailable => {
                 ui.colored_label(
-                    ERROR,
+                    ERROR(),
                     "Le fichier local n’est plus accessible. Retrouve-le avant transfert.",
                 );
             }
             _ if candidate.media_path.trim().is_empty() => {
-                ui.colored_label(ERROR, "Aucun fichier local n’est associé à ce candidat.");
+                ui.colored_label(ERROR(), "Aucun fichier local n’est associé à ce candidat.");
             }
             _ => {
                 ui.horizontal(|ui| {
@@ -4358,7 +4175,7 @@ fn render_selected_placement(
                     || error.contains("changé pendant la préparation"))
         });
     if candidate_fingerprint_mismatch {
-        ui.colored_label(ERROR, "L’empreinte du fichier diffère de celle du candidat. Remplace ou réimporte le média avant transfert.");
+        ui.colored_label(ERROR(), "L’empreinte du fichier diffère de celle du candidat. Remplace ou réimporte le média avant transfert.");
     }
     let target = state
         .compositions
@@ -4440,7 +4257,7 @@ fn render_selected_placement(
                     placement.end_us as f64 / 1_000_000.0
                 ))
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
             ui.horizontal_wrapped(|ui| {
                 ui.label("Montage · début");
@@ -4488,7 +4305,7 @@ fn render_selected_placement(
                 }
             ))
             .small()
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
         );
         if candidate.kind == VisualCandidateKind::Video {
             ui.label(
@@ -4496,26 +4313,26 @@ fn render_selected_placement(
                     "Le son incorporé à cette vidéo sera coupé dans le montage; la voix garde sa piste dédiée.",
                 )
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
         }
     }
     if !target_inputs_valid {
         ui.colored_label(
-            ERROR,
+            ERROR(),
             "Les temps cibles doivent être finis et rester entre 0 et 6 heures.",
         );
     }
     if target.is_some() && !state.transfer_target_mapping_confirmed {
         ui.colored_label(
-            WARNING,
+            WARNING(),
             "Confirme explicitement les temps proposés avant d’insérer dans la timeline du montage.",
         );
     }
     let snapped_interval_valid = target_inputs_valid && target_end_us > target_start_us;
     if !snapped_interval_valid {
         ui.colored_label(
-            ERROR,
+            ERROR(),
             "La plage cible est invalide ou devient nulle après calage sur la grille du montage. Ajuste ses bornes.",
         );
     }
@@ -4529,7 +4346,7 @@ fn render_selected_placement(
         });
     if !target_source_range_valid {
         ui.colored_label(
-            ERROR,
+            ERROR(),
             "L’entrée et la durée prévues dépassent la durée du fichier vidéo.",
         );
     }
@@ -4547,7 +4364,7 @@ fn render_selected_placement(
     let video_track_overlap = conflicting_video_clip.is_some();
     if let Some(clip) = conflicting_video_clip {
         ui.group(|ui| {
-            ui.colored_label(ERROR, "Collision sur la piste vidéo choisie");
+            ui.colored_label(ERROR(), "Collision sur la piste vidéo choisie");
             ui.label(format!(
                 "Clip existant {} · {:.3}–{:.3} s sur la cible",
                 &clip.clip_id[..8.min(clip.clip_id.len())],
@@ -4610,7 +4427,7 @@ fn render_selected_placement(
                 "Enregistre les changements de Visuels du script avant le transfert.",
             )
             .small()
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
         );
     }
     if ui
@@ -4719,7 +4536,7 @@ fn render_destination_selector(ui: &mut egui::Ui, state: &mut ScriptVisualsUiSta
             }
             if eligible_tracks.is_empty() {
                 ui.colored_label(
-                    WARNING,
+                    WARNING(),
                     "Aucune piste visible et déverrouillée dans ce montage. Rends une piste disponible dans Montage vidéo, puis recharge Visuels du script.",
                 );
             } else {

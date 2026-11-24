@@ -2,6 +2,11 @@ use std::time::Duration;
 
 use super::{
     app_state::{EditingStudioUiState, TextAudioCompactPanel},
+    editing_studio_timeline_cursor::{
+        TimelineClipHitTest, TimelineCursorContext, paint_clip_trim_feedback,
+        TimelineHoverZone, paint_drag_delta_badge, paint_ruler_scrub_indicator,
+        resolve_clip_cursor,
+    },
     egui, panel_resize,
 };
 use crate::editing_studio::{
@@ -987,7 +992,7 @@ pub(super) fn text_audio_workbench_ui(
                     );
                 }
                 if !inline_navigation && !navigation_header_in_previous_row {
-                    ui.heading(egui::RichText::new("Texte & audio").color(TEXT));
+                    ui.heading(egui::RichText::new("Texte & audio").color(TEXT()));
                 }
                 let selector_in_this_row = inline_navigation || navigation_header_in_previous_row;
                 if selector_in_this_row
@@ -1002,7 +1007,7 @@ pub(super) fn text_audio_workbench_ui(
                         ui.label(
                             egui::RichText::new(&composition.name)
                                 .small()
-                                .color(TEXT_MUTED),
+                                .color(TEXT_MUTED()),
                         );
                     }
                 }
@@ -1024,7 +1029,7 @@ pub(super) fn text_audio_workbench_ui(
                     } else {
                         "Aucune composition"
                     };
-                    ui.label(egui::RichText::new(status).small().color(TEXT_MUTED));
+                    ui.label(egui::RichText::new(status).small().color(TEXT_MUTED()));
                 }
                 #[cfg(windows)]
                 if !editor_ui.design_board_open
@@ -1057,11 +1062,11 @@ pub(super) fn text_audio_workbench_ui(
         );
         ui.painter().set(
             band_shape,
-            egui::Shape::rect_filled(band_rect, egui::CornerRadius::same(RADIUS_PANEL), STRIP),
+            egui::Shape::rect_filled(band_rect, egui::CornerRadius::same(RADIUS_PANEL), STRIP()),
         );
         ui.painter().line_segment(
             [band_rect.left_bottom(), band_rect.right_bottom()],
-            egui::Stroke::new(1.0, SEPARATOR),
+            egui::Stroke::new(1.0, SEPARATOR()),
         );
     }
 
@@ -1104,7 +1109,7 @@ pub(super) fn text_audio_workbench_ui(
             ui.label(
                 egui::RichText::new("Choisir un panneau · comparaison sous le lecteur")
                     .small()
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             );
         });
     }
@@ -1381,7 +1386,7 @@ pub(super) fn text_audio_workbench_ui(
     ui.painter().rect_filled(
         egui::Rect::from_center_size(splitter_rect.center(), egui::vec2(42.0, 3.0)),
         egui::CornerRadius::same(RADIUS_PANEL),
-        SEPARATOR,
+        SEPARATOR(),
     );
     if splitter.dragged() {
         let current = editor_ui
@@ -1401,7 +1406,7 @@ pub(super) fn text_audio_workbench_ui(
     );
     timeline_panel(ui, ctx, workspace, editor_ui, timeline_height);
     if let Some(error) = &workspace.composition.error {
-        ui.colored_label(ERROR, error);
+        ui.colored_label(ERROR(), error);
     }
     if editor_ui.text_motion_skill_guide_open.is_some() {
         super::editing_studio_skills_ui::text_audio_skill_guide_modal(
@@ -1420,8 +1425,8 @@ pub(super) fn text_audio_workbench_ui(
 
 fn empty_workbench(ui: &mut egui::Ui, ctx: &egui::Context, workspace: &mut StudioWorkspace) {
     egui::Frame::new()
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .corner_radius(egui::CornerRadius::same(10))
         .inner_margin(egui::Margin::same(28))
         .show(ui, |ui| {
@@ -1459,14 +1464,14 @@ fn empty_workbench(ui: &mut egui::Ui, ctx: &egui::Context, workspace: &mut Studi
 
 fn panel(ui: &mut egui::Ui, id: &'static str, title: &str, contents: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new()
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .corner_radius(egui::CornerRadius::same(8))
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.set_height(ui.available_height());
-            ui.label(egui::RichText::new(title).small().strong().color(ACCENT));
+            ui.label(egui::RichText::new(title).small().strong().color(ACCENT()));
             ui.add_space(6.0);
             egui::ScrollArea::vertical()
                 .id_salt(id)
@@ -1488,8 +1493,8 @@ fn script_panel(
         && workspace.composition.active.is_some()
         && !workspace.composition.loading;
     egui::Frame::new()
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .corner_radius(egui::CornerRadius::same(8))
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
@@ -1498,7 +1503,7 @@ fn script_panel(
             let header_height = if library_tab_available {
                 script_panel_header(ui, workspace, editor_ui)
             } else {
-                ui.label(egui::RichText::new("SCRIPT").small().strong().color(ACCENT))
+                ui.label(egui::RichText::new("SCRIPT").small().strong().color(ACCENT()))
                     .rect
                     .height()
             };
@@ -1553,7 +1558,7 @@ fn script_panel_header(
                     egui::RichText::new("SCRIPT")
                         .small()
                         .strong()
-                        .color(if source_selected { ACCENT } else { TEXT }),
+                        .color(if source_selected { ACCENT() } else { TEXT() }),
                 )
                 .frame(false),
             )
@@ -1566,7 +1571,7 @@ fn script_panel_header(
                     egui::RichText::new("Skills")
                         .small()
                         .strong()
-                        .color(if skills_selected { ACCENT } else { TEXT }),
+                        .color(if skills_selected { ACCENT() } else { TEXT() }),
                 )
                 .frame(false),
             )
@@ -1578,7 +1583,7 @@ fn script_panel_header(
                 egui::Button::new(
                     egui::RichText::new("Bibliothèque")
                         .small()
-                        .color(if selected { ACCENT } else { TEXT }),
+                        .color(if selected { ACCENT() } else { TEXT() }),
                 )
                 .frame(false),
             )
@@ -1622,7 +1627,7 @@ fn script_panel_header(
                     egui::pos2(rect.left(), underline_y),
                     egui::pos2(rect.right(), underline_y),
                 ],
-                egui::Stroke::new(2.0, ACCENT),
+                egui::Stroke::new(2.0, ACCENT()),
             );
         }
     }
@@ -1632,7 +1637,7 @@ fn script_panel_header(
             egui::pos2(tab_bar.response.rect.left(), divider_y),
             egui::pos2(ui.max_rect().right(), divider_y),
         ],
-        egui::Stroke::new(1.0, SEPARATOR),
+        egui::Stroke::new(1.0, SEPARATOR()),
     );
     if source_clicked {
         editor_ui.text_motion_skills_open = false;
@@ -1722,13 +1727,13 @@ fn script_panel_contents(
             if audio_narration_count > 1 { "s" } else { "" },
             if text_track_count > 1 { "s" } else { "" }
         );
-        ui.add(egui::Label::new(egui::RichText::new(source_hint).small().color(TEXT_MUTED)).wrap());
+        ui.add(egui::Label::new(egui::RichText::new(source_hint).small().color(TEXT_MUTED())).wrap());
     } else if should_sync_script {
         ui.add(
             egui::Label::new(
                 egui::RichText::new("Un clip texte ou vocal vide est disponible. Le premier texte le remplira sans le déplacer; une nouvelle ligne ou une phrase après une ponctuation finale crée ensuite un clip Texte chronologique.")
                     .small()
-                    .color(ACCENT),
+                    .color(ACCENT()),
             )
             .wrap(),
         );
@@ -1737,7 +1742,7 @@ fn script_panel_contents(
             egui::Label::new(
                 egui::RichText::new("Aucune source texte ou narration n’est encore présente. Le Script saisi crée automatiquement des clips Texte chronologiques à l’ouverture de l’onglet; chaque nouvelle ligne ou phrase après une ponctuation finale ajoute un clip à la suite, avec une durée estimée.")
                     .small()
-                    .color(ACCENT),
+                    .color(ACCENT()),
             )
             .wrap(),
         );
@@ -1778,7 +1783,7 @@ fn script_panel_contents(
                 } else {
                     "⚡ Synchro active · modifiable"
                 })
-                .color(ACCENT)
+                .color(ACCENT())
                 .strong(),
             );
         });
@@ -1865,7 +1870,7 @@ fn script_panel_contents(
                 script_source_count,
                 if script_source_count > 1 { "s" } else { "" }
             ))
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
         );
     });
     ui.add_space(2.0);
@@ -1889,7 +1894,7 @@ fn script_panel_contents(
                     "{passage_count} repère{}",
                     if passage_count > 1 { "s" } else { "" }
                 ))
-                .color(ACCENT),
+                .color(ACCENT()),
             );
         });
     });
@@ -1901,19 +1906,19 @@ fn script_panel_contents(
                 "💡 Clique un repère pour rejoindre son timecode et le sélectionner.",
             )
             .size(11.0)
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
         )
         .wrap(),
     );
 
-    egui::CollapsingHeader::new(egui::RichText::new("Raccourcis timeline").size(11.0).color(TEXT_MUTED))
+    egui::CollapsingHeader::new(egui::RichText::new("Raccourcis timeline").size(11.0).color(TEXT_MUTED()))
             .id_salt("timeline-shortcuts-collapsing")
             .show(ui, |ui| {
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new("• Déplacer : cliquer et glisser un bloc horizontalement\n• Ajuster la durée : étirer ou rogner les extrémités\n• Scinder : curseur sur un clip → touche S\n• Supprimer : touche Suppr\n• Clic droit : menu contextuel rapide")
                             .size(10.5)
-                            .color(TEXT_MUTED),
+                            .color(TEXT_MUTED()),
                     )
                     .wrap(),
                 );
@@ -1933,8 +1938,8 @@ fn script_panel_contents(
 
     if passages.is_empty() {
         egui::Frame::new()
-                .fill(PANEL_RAISED)
-                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .fill(PANEL_RAISED())
+                .stroke(egui::Stroke::new(1.0, SEPARATOR()))
                 .corner_radius(egui::CornerRadius::same(6))
                 .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
@@ -1947,7 +1952,7 @@ fn script_panel_contents(
                                 "Aucun passage enregistré. Les clips texte restent sur leurs pistes; la synchronisation du Script ne crée pas de passages."
                             })
                                 .small()
-                                .color(TEXT_MUTED),
+                                .color(TEXT_MUTED()),
                         )
                         .wrap(),
                     );
@@ -1965,11 +1970,11 @@ fn script_panel_contents(
             let is_active_playback = passage.start_us <= playhead && playhead < passage.end_us;
 
             let (border_color, stroke_width, fill_color) = if is_selected {
-                (ACCENT, 1.5, PANEL_HEADER)
+                (ACCENT(), 1.5, PANEL_HEADER())
             } else if is_active_playback {
-                (egui::Color32::from_rgb(255, 190, 60), 1.5, PANEL_RAISED)
+                (egui::Color32::from_rgb(255, 190, 60), 1.5, PANEL_RAISED())
             } else {
-                (SEPARATOR, 1.0, PANEL_RAISED)
+                (SEPARATOR(), 1.0, PANEL_RAISED())
             };
 
             let card_frame = egui::Frame::new()
@@ -1999,7 +2004,7 @@ fn script_panel_contents(
                             egui::RichText::new(time_str)
                                 .size(11.0)
                                 .strong()
-                                .color(if is_selected { ACCENT } else { TEXT_MUTED }),
+                                .color(if is_selected { ACCENT() } else { TEXT_MUTED() }),
                         );
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2038,11 +2043,11 @@ fn script_panel_contents(
                         passage.text.as_str()
                     };
                     let text_color = if is_selected {
-                        TEXT
+                        TEXT()
                     } else if is_active_playback {
                         egui::Color32::WHITE
                     } else {
-                        TEXT
+                        TEXT()
                     };
                     if is_selected {
                         let mut text_buf = passage.text.clone();
@@ -2208,7 +2213,7 @@ fn script_panel_contents(
                     if diagnostics.len() > 1 { "s" } else { "" }
                 ))
                 .small()
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             )
             .wrap(),
         );
@@ -2218,10 +2223,10 @@ fn script_panel_contents(
 
 fn passage_status_color(state: PassageReviewState) -> egui::Color32 {
     match state {
-        PassageReviewState::ToPrepare => TEXT_MUTED,
-        PassageReviewState::InProgress => ACCENT,
-        PassageReviewState::NeedsReview => WARNING,
-        PassageReviewState::Reviewed => TEXT,
+        PassageReviewState::ToPrepare => TEXT_MUTED(),
+        PassageReviewState::InProgress => ACCENT(),
+        PassageReviewState::NeedsReview => WARNING(),
+        PassageReviewState::Reviewed => TEXT(),
     }
 }
 
@@ -2432,7 +2437,7 @@ fn understanding_section(
     if source_timing_locked {
         ui.small(
             egui::RichText::new("Le minutage suit le clip source. Modifie le texte ou le timecode directement sur sa piste.")
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
         );
     } else {
         let mut passage_start = seconds(passage.start_us);
@@ -3616,8 +3621,8 @@ fn timeline_panel(
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
     egui::Frame::new()
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .corner_radius(egui::CornerRadius::same(8))
         .inner_margin(egui::Margin::symmetric(10, 8))
         .show(&mut child, |ui| {
@@ -3645,7 +3650,7 @@ fn timeline_panel(
                     egui::RichText::new("TIMELINE")
                         .small()
                         .strong()
-                        .color(ACCENT),
+                        .color(ACCENT()),
                 );
                 let can_undo = workspace.composition.can_undo();
                 if super::editing_studio_rush_ui::timeline_icon_button(
@@ -3760,7 +3765,7 @@ fn timeline_panel(
                     None
                 };
                 if let Some(context) = selected_context {
-                    ui.label(egui::RichText::new(context).small().color(ACCENT));
+                    ui.label(egui::RichText::new(context).small().color(ACCENT()));
                     if ui.small_button("✕").on_hover_text("Désélectionner").clicked() {
                         editor_ui.text_audio_selected_passage = None;
                         workspace.composition.select_clip(None);
@@ -3862,13 +3867,13 @@ fn timeline_panel(
                 egui::Sense::hover(),
             );
             let header_painter = header_ui.painter_at(header_ruler_rect);
-            header_painter.rect_filled(header_ruler_rect, egui::CornerRadius::ZERO, PANEL_HEADER);
+            header_painter.rect_filled(header_ruler_rect, egui::CornerRadius::ZERO, PANEL_HEADER());
             header_painter.text(
                 egui::pos2(header_ruler_rect.left() + 8.0, header_ruler_rect.center().y),
                 egui::Align2::LEFT_CENTER,
                 "Pistes",
                 egui::FontId::proportional(11.0),
-                TEXT_MUTED,
+                TEXT_MUTED(),
             );
             let mut row_scroll_offset = editor_ui.text_audio_timeline_vertical_scroll;
             let header_scroll = egui::ScrollArea::vertical()
@@ -3886,14 +3891,14 @@ fn timeline_panel(
                             egui::Sense::hover(),
                         );
                         let row_painter = ui.painter_at(header_row_rect);
-                        let row_fill = if index % 2 == 0 { CANVAS } else { GUTTER };
+                        let row_fill = if index % 2 == 0 { CANVAS() } else { GUTTER() };
                         row_painter.rect_filled(header_row_rect, egui::CornerRadius::ZERO, row_fill);
                         row_painter.text(
                             egui::pos2(header_row_rect.left() + 8.0, header_row_rect.center().y),
                             egui::Align2::LEFT_CENTER,
                             &row.label,
                             ui_font(ctx, TEXT_SMALL),
-                            TEXT_MUTED,
+                            TEXT_MUTED(),
                         );
                         response.on_hover_text(&row.label);
                     }
@@ -3915,6 +3920,21 @@ fn timeline_panel(
                         egui::vec2(canvas_width, 22.0),
                         egui::Sense::click_and_drag(),
                     );
+                    if let Some(pointer_pos) = ruler_response.hover_pos() {
+                        let playhead_x = ruler_rect.left()
+                            + (workspace.composition.playhead_us.max(0) as f64 / 1_000_000.0
+                                * scale.pixels_per_second) as f32;
+                        let over_playhead = (pointer_pos.x - playhead_x).abs() <= 6.0;
+                        ruler_response
+                            .clone()
+                            .on_hover_and_drag_cursor(if ruler_response.dragged() {
+                                egui::CursorIcon::Grabbing
+                            } else if over_playhead {
+                                egui::CursorIcon::ResizeHorizontal
+                            } else {
+                                egui::CursorIcon::PointingHand
+                            });
+                    }
                     if ruler_response.clicked() || ruler_response.dragged() {
                         if let Some(pointer) = ctx.input(|input| input.pointer.interact_pos()) {
                             let seconds = ((pointer.x - ruler_rect.left()).max(0.0) as f64
@@ -3924,7 +3944,7 @@ fn timeline_panel(
                         }
                     }
                     let painter = ui.painter_at(ruler_rect);
-                    painter.rect_filled(ruler_rect, egui::CornerRadius::ZERO, CANVAS);
+                    painter.rect_filled(ruler_rect, egui::CornerRadius::ZERO, CANVAS());
                     let step = text_audio_timeline_tick_step(scale.pixels_per_second);
                     for second in (0..=(scale.ruler_end_seconds.ceil() as usize)).step_by(step) {
                         let x =
@@ -3934,14 +3954,14 @@ fn timeline_panel(
                                 egui::pos2(x, ruler_rect.top()),
                                 egui::pos2(x, ruler_rect.bottom()),
                             ],
-                            egui::Stroke::new(1.0, GRID),
+                            egui::Stroke::new(1.0, GRID()),
                         );
                         painter.text(
                             egui::pos2(x + 4.0, ruler_rect.center().y),
                             egui::Align2::LEFT_CENTER,
                             format!("{second}s"),
                             ui_font(ctx, TEXT_SMALL),
-                            TEXT_MUTED,
+                            TEXT_MUTED(),
                         );
                     }
                     let row_scroll = egui::ScrollArea::vertical()
@@ -3963,7 +3983,7 @@ fn timeline_panel(
                         row_painter.rect_filled(
                             row,
                             egui::CornerRadius::ZERO,
-                            if index % 2 == 0 { CANVAS } else { GUTTER },
+                            if index % 2 == 0 { CANVAS() } else { GUTTER() },
                         );
                         let mut all_row_hit_rects = Vec::new();
                         let item_data = timeline_items(workspace, row_model);
@@ -4009,18 +4029,25 @@ fn timeline_panel(
                                 egui::Sense::click_and_drag(),
                             );
 
-                            if item_response.hovered() {
-                                if let Some(pos) = item_response.hover_pos() {
-                                    let handle_width = 8.0_f32.min(hit_rect.width() * 0.25);
-                                    if pos.x - hit_rect.left() <= handle_width
-                                        || hit_rect.right() - pos.x <= handle_width
-                                    {
-                                        ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-                                    } else {
-                                        ctx.set_cursor_icon(egui::CursorIcon::Grab);
-                                    }
-                                }
-                            }
+                            let row_locked = match &row_model.source {
+                                TimelineRowSource::Track(track_id) => workspace
+                                    .composition
+                                    .active
+                                    .as_ref()
+                                    .is_some_and(|composition| composition.track_is_locked(track_id)),
+                                TimelineRowSource::UnassignedClip(_) => false,
+                            };
+                            let (cursor, hover_zone) = resolve_clip_cursor(TimelineClipHitTest {
+                                clip_rect: hit_rect,
+                                pointer_pos: item_response.hover_pos(),
+                                handle_max_width: 8.0,
+                                can_trim_start: true,
+                                can_trim_end: true,
+                                is_locked: row_locked,
+                                is_read_only: workspace.composition.read_only(),
+                                context: TimelineCursorContext::Normal,
+                            });
+                            item_response.clone().on_hover_cursor(cursor);
 
                             if item_response.clicked() || item_response.secondary_clicked() {
                                 if let Some(clip_id) = item.clip_id.clone() {
@@ -4115,18 +4142,32 @@ fn timeline_panel(
                                 });
                             }
 
-                            if item_response.drag_started() {
+                            if item_response.drag_started()
+                                && !row_locked
+                                && !workspace.composition.read_only()
+                            {
                                 let press_origin = ctx
                                     .input(|i| i.pointer.press_origin())
                                     .or_else(|| item_response.interact_pointer_pos())
                                     .unwrap_or(hit_rect.left_top());
-                                let handle_width = 8.0_f32.min(hit_rect.width() * 0.25);
-                                let mode = if press_origin.x - hit_rect.left() <= handle_width {
-                                    super::app_state::TextAudioTimelineDragMode::TrimStart
-                                } else if hit_rect.right() - press_origin.x <= handle_width {
-                                    super::app_state::TextAudioTimelineDragMode::TrimEnd
-                                } else {
-                                    super::app_state::TextAudioTimelineDragMode::Move
+                                let (_, zone) = resolve_clip_cursor(TimelineClipHitTest {
+                                    clip_rect: hit_rect,
+                                    pointer_pos: Some(press_origin),
+                                    handle_max_width: 8.0,
+                                    can_trim_start: true,
+                                    can_trim_end: true,
+                                    is_locked: row_locked,
+                                    is_read_only: workspace.composition.read_only(),
+                                    context: TimelineCursorContext::Normal,
+                                });
+                                let mode = match zone {
+                                    TimelineHoverZone::TrimStart => {
+                                        super::app_state::TextAudioTimelineDragMode::TrimStart
+                                    }
+                                    TimelineHoverZone::TrimEnd => {
+                                        super::app_state::TextAudioTimelineDragMode::TrimEnd
+                                    }
+                                    _ => super::app_state::TextAudioTimelineDragMode::Move,
                                 };
                                 if let Some(clip_id) = item.clip_id.clone() {
                                     editor_ui.text_audio_selected_passage = None;
@@ -4167,9 +4208,9 @@ fn timeline_panel(
                             }
 
                             let fill = if is_selected {
-                                item.color.lerp_to_gamma(ACCENT, 0.25)
+                                item.color.lerp_to_gamma(ACCENT(), 0.25)
                             } else if item_response.hovered() {
-                                item.color.lerp_to_gamma(TEXT, 0.12)
+                                item.color.lerp_to_gamma(TEXT(), 0.12)
                             } else {
                                 item.color
                             };
@@ -4183,7 +4224,7 @@ fn timeline_panel(
                                 row_painter.rect_stroke(
                                     item_rect,
                                     egui::CornerRadius::same(RADIUS_CLIP),
-                                    egui::Stroke::new(2.0, ACCENT),
+                                    egui::Stroke::new(2.0, ACCENT()),
                                     egui::StrokeKind::Inside,
                                 );
                                 let accent_bar = egui::Rect::from_min_max(
@@ -4201,25 +4242,25 @@ fn timeline_panel(
                                         sw: 0,
                                         se: 0,
                                     },
-                                    ACCENT,
+                                    ACCENT(),
                                 );
                             } else if item_response.hovered() {
                                 row_painter.rect_stroke(
                                     item_rect,
                                     egui::CornerRadius::same(RADIUS_CLIP),
-                                    egui::Stroke::new(1.0, ACCENT.gamma_multiply(0.7)),
+                                    egui::Stroke::new(1.0, ACCENT().gamma_multiply(0.7)),
                                     egui::StrokeKind::Inside,
                                 );
                             } else {
                                 row_painter.rect_stroke(
                                     item_rect,
                                     egui::CornerRadius::same(RADIUS_CLIP),
-                                    egui::Stroke::new(1.0, SEPARATOR),
+                                    egui::Stroke::new(1.0, SEPARATOR()),
                                     egui::StrokeKind::Inside,
                                 );
                             }
 
-                            let label_color = if is_selected { ACCENT } else { TEXT };
+                            let label_color = if is_selected { ACCENT() } else { TEXT() };
                             let label_font = if is_selected {
                                 bold_font(ctx, TEXT_SMALL)
                             } else {
@@ -4232,6 +4273,14 @@ fn timeline_panel(
                                 label_font,
                                 label_color,
                             );
+                            if item_response.hovered() || item_response.dragged() {
+                                paint_clip_trim_feedback(
+                                    &row_painter,
+                                    item_rect,
+                                    hover_zone,
+                                    ACCENT(),
+                                );
+                            }
                         }
 
                         // Background interaction on empty track space (outside of clips)
@@ -4265,7 +4314,7 @@ fn timeline_panel(
                         );
                         row_painter.line_segment(
                             [egui::pos2(x, row.top()), egui::pos2(x, row.bottom())],
-                            egui::Stroke::new(1.0, PLAYHEAD),
+                            egui::Stroke::new(1.0, PLAYHEAD()),
                         );
                     }
 
@@ -4324,6 +4373,18 @@ fn timeline_panel(
                             &row_items,
                             &drag.item_id,
                         );
+                        let drag_row_locked = rows.get(drag.row).is_some_and(|row| {
+                            match &row.source {
+                                TimelineRowSource::Track(track_id) => workspace
+                                    .composition
+                                    .active
+                                    .as_ref()
+                                    .is_some_and(|composition| composition.track_is_locked(track_id)),
+                                TimelineRowSource::UnassignedClip(_) => false,
+                            }
+                        });
+                        let drag_edit_blocked =
+                            drag_row_locked || workspace.composition.read_only();
 
                         if pointer_down {
                             let ghost_top = row_rects
@@ -4351,7 +4412,7 @@ fn timeline_panel(
                             } else {
                                 (
                                     egui::Color32::from_rgba_unmultiplied(0, 206, 209, 65),
-                                    ACCENT,
+                                    ACCENT(),
                                 )
                             };
                             ghost_painter.rect_filled(
@@ -4366,20 +4427,43 @@ fn timeline_panel(
                                 egui::StrokeKind::Inside,
                             );
 
-                            if has_collision {
+                            let drag_blocked = has_collision || drag_edit_blocked;
+                            if drag_blocked {
                                 ctx.set_cursor_icon(egui::CursorIcon::NotAllowed);
                             } else {
                                 match drag.mode {
                                     super::app_state::TextAudioTimelineDragMode::Move => {
                                         ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
                                     }
-                                    super::app_state::TextAudioTimelineDragMode::TrimStart
-                                    | super::app_state::TextAudioTimelineDragMode::TrimEnd => {
-                                        ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                                    super::app_state::TextAudioTimelineDragMode::TrimStart => {
+                                        ctx.set_cursor_icon(egui::CursorIcon::ResizeEast);
+                                    }
+                                    super::app_state::TextAudioTimelineDragMode::TrimEnd => {
+                                        ctx.set_cursor_icon(egui::CursorIcon::ResizeWest);
                                     }
                                 }
                             }
+                            if let Some(pointer_pos) = ctx.input(|input| input.pointer.interact_pos()) {
+                                let delta_us = match drag.mode {
+                                    super::app_state::TextAudioTimelineDragMode::Move
+                                    | super::app_state::TextAudioTimelineDragMode::TrimStart => {
+                                        ghost_start_us - drag.initial_start_us
+                                    }
+                                    super::app_state::TextAudioTimelineDragMode::TrimEnd => {
+                                        ghost_end_us - drag.initial_end_us
+                                    }
+                                };
+                                paint_drag_delta_badge(
+                                    &ui.painter(),
+                                    pointer_pos,
+                                    delta_us as f64 / 1_000_000.0,
+                                    drag_blocked,
+                                );
+                            }
                             set_playhead(workspace, ghost_start_us);
+                            ctx.request_repaint();
+                        } else if drag_edit_blocked {
+                            editor_ui.text_audio_timeline_drag = None;
                             ctx.request_repaint();
                         } else {
                             let (final_start_us, final_end_us) = if has_collision {
@@ -4459,6 +4543,28 @@ fn timeline_panel(
                         }
                     }
                     });
+                    if let Some(pointer_pos) = ruler_response.hover_pos() {
+                        let playhead_x = ruler_rect.left()
+                            + (workspace.composition.playhead_us.max(0) as f64
+                                / 1_000_000.0
+                                * scale.pixels_per_second as f64) as f32;
+                        let over_playhead =
+                            (pointer_pos.x - playhead_x).abs() <= 6.0;
+                        if !over_playhead {
+                            let time_seconds = ((pointer_pos.x - ruler_rect.left()).max(0.0)
+                                as f64
+                                / scale.pixels_per_second)
+                                .clamp(0.0, duration_seconds);
+                            paint_ruler_scrub_indicator(
+                                ui,
+                                &ui.painter(),
+                                ruler_rect,
+                                ui.clip_rect(),
+                                pointer_pos,
+                                time_seconds,
+                            );
+                        }
+                    }
                     row_scroll.state.offset.y
                 });
             editor_ui.text_audio_timeline_vertical_scroll = canvas_scroll.inner;
@@ -4579,7 +4685,7 @@ fn timeline_items(workspace: &StudioWorkspace, row: &TimelineRow) -> Vec<Timelin
                     label: clip.text.chars().take(28).collect(),
                     start: clip.start_us,
                     end: clip.start_us + clip.duration_us,
-                    color: CLIP_VIDEO_BODY,
+                    color: CLIP_VIDEO_BODY(),
                     passage_id: composition
                         .text_audio
                         .passages
@@ -4611,7 +4717,7 @@ fn timeline_items(workspace: &StudioWorkspace, row: &TimelineRow) -> Vec<Timelin
                         .unwrap_or_else(|| clip.kind.label().into()),
                     start,
                     end: start + clip.duration_us,
-                    color: PARTITION_VOICE_BODY,
+                    color: PARTITION_VOICE_BODY(),
                     passage_id: treatment
                         .and_then(|treatment| treatment.anchor.as_ref())
                         .and_then(|anchor| anchor.passage_id.clone()),

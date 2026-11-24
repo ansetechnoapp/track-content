@@ -1,3 +1,4 @@
+#[cfg(test)]
 use crate::storage::ArtifactRecord;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -79,6 +80,7 @@ pub fn export(id: &str, root: &Path) -> Result<Value, String> {
     )
 }
 
+#[cfg(test)]
 pub fn preview(project_id: &str, desktop: &Path) -> Result<ArtifactRecord, String> {
     let exported = export("mp4", &desktop.join("reference-resources/hyperframes"))?;
     Ok(ArtifactRecord {

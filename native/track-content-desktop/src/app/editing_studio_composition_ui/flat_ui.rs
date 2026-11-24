@@ -4,7 +4,9 @@
 use eframe::egui;
 
 use super::super::editing_studio_theme::*;
-use crate::editing_studio::Composition;
+use crate::editing_studio::{
+    Composition, CompositionAspectRatio, CompositionEditorState,
+};
 
 pub(super) const ROW_HEIGHT: f32 = 26.0;
 pub(super) const LABEL_COLUMN: f32 = 118.0;
@@ -18,10 +20,10 @@ pub(super) fn flush_tab_bar(ui: &mut egui::Ui, tabs: &[&str], active: usize) -> 
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 34.0), egui::Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, egui::CornerRadius::ZERO, PANEL_HEADER);
+    painter.rect_filled(rect, egui::CornerRadius::ZERO, PANEL_HEADER());
     painter.line_segment(
         [rect.left_bottom(), rect.right_bottom()],
-        egui::Stroke::new(1.0, SEPARATOR),
+        egui::Stroke::new(1.0, SEPARATOR()),
     );
     let mut clicked = None;
     let mut x = rect.left() + SIDE_PADDING;
@@ -30,7 +32,7 @@ pub(super) fn flush_tab_bar(ui: &mut egui::Ui, tabs: &[&str], active: usize) -> 
         let galley = painter.layout_no_wrap(
             (*tab).to_owned(),
             ui_font(ui.ctx(), TEXT_SMALL + 1.0),
-            if is_active { TEXT } else { TEXT_MUTED },
+            if is_active { TEXT() } else { TEXT_MUTED() },
         );
         let tab_rect = egui::Rect::from_min_size(
             egui::pos2(x, rect.top()),
@@ -42,11 +44,11 @@ pub(super) fn flush_tab_bar(ui: &mut egui::Ui, tabs: &[&str], active: usize) -> 
             egui::Sense::click(),
         );
         let color = if is_active {
-            TEXT
+            TEXT()
         } else if response.hovered() {
-            TEXT_ICON
+            TEXT_ICON()
         } else {
-            TEXT_MUTED
+            TEXT_MUTED()
         };
         painter.galley(
             egui::pos2(x, rect.center().y - galley.size().y * 0.5),
@@ -59,7 +61,7 @@ pub(super) fn flush_tab_bar(ui: &mut egui::Ui, tabs: &[&str], active: usize) -> 
                     egui::pos2(tab_rect.left(), rect.bottom() - 1.0),
                     egui::pos2(tab_rect.right(), rect.bottom() - 1.0),
                 ],
-                egui::Stroke::new(2.0, ACCENT),
+                egui::Stroke::new(2.0, ACCENT()),
             );
         }
         if response.clicked() {
@@ -81,7 +83,7 @@ pub(super) fn section_header(ui: &mut egui::Ui, title: &str, first: bool) {
         ui.painter().rect_filled(
             rect,
             egui::CornerRadius::ZERO,
-            alpha(SEPARATOR, 150),
+            alpha(SEPARATOR(), 150),
         );
     }
     ui.add_space(if first { 10.0 } else { 8.0 });
@@ -89,7 +91,7 @@ pub(super) fn section_header(ui: &mut egui::Ui, title: &str, first: bool) {
         egui::RichText::new(title.to_uppercase())
             .size(TEXT_TINY)
             .strong()
-            .color(TEXT_MUTED),
+            .color(TEXT_MUTED()),
     );
     ui.add_space(4.0);
 }
@@ -105,7 +107,7 @@ pub(super) fn text_row(ui: &mut egui::Ui, label: &str, value: &str, value_color:
         egui::Align2::LEFT_CENTER,
         label,
         ui_font(ui.ctx(), TEXT_SMALL),
-        TEXT_MUTED,
+        TEXT_MUTED(),
     );
     let value_left = rect.left() + LABEL_COLUMN;
     let galley = painter.layout(
@@ -125,23 +127,24 @@ pub(super) fn text_row(ui: &mut egui::Ui, label: &str, value: &str, value_color:
 }
 
 /// Vue « Détails » affichée quand aucun clip n'est sélectionné.
-pub(super) fn project_details(ui: &mut egui::Ui, composition: Option<&Composition>, title: &str) {
-    let Some(composition) = composition else {
+pub(super) fn project_details(
+    ui: &mut egui::Ui,
+    editor: &mut CompositionEditorState,
+    title: &str,
+) {
+    let Some(composition) = editor.active.as_ref() else {
         ui.add_space(24.0);
         ui.vertical_centered(|ui| {
             ui.label(
                 egui::RichText::new("Aucun montage actif")
                     .size(TEXT_SMALL)
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             );
         });
         return;
     };
-    let ratio = {
-        let (w, h) = (composition.width.max(1), composition.height.max(1));
-        let gcd = gcd(w, h);
-        format!("{}:{}", w / gcd, h / gcd)
-    };
+    let (current_aspect, display_width, display_height) = project_format_display(composition);
+    let mut selected_aspect = current_aspect;
     let fps = composition.fps_num as f32 / composition.fps_den.max(1) as f32;
     let total_clips = composition.video_clips.len()
         + composition.image_clips.len()
@@ -158,31 +161,85 @@ pub(super) fn project_details(ui: &mut egui::Ui, composition: Option<&Compositio
         .len();
 
     section_header(ui, "Spécifications", true);
-    text_row(ui, "Nom", title, TEXT);
-    text_row(ui, "Format & Ratio", &format!("{ratio} (Paysage)"), TEXT);
+    text_row(ui, "Nom", title, TEXT());
+    ui.horizontal_wrapped(|ui| {
+        ui.allocate_ui_with_layout(
+            egui::vec2(LABEL_COLUMN, ROW_HEIGHT),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.label(egui::RichText::new("Format & Ratio").size(TEXT_SMALL).color(TEXT_MUTED()));
+            },
+        );
+        ui.add_enabled_ui(!editor.read_only() && !editor.media_import_pending(), |ui| {
+            ui.selectable_value(
+                &mut selected_aspect,
+                Some(CompositionAspectRatio::Landscape16x9),
+                "16:9 Paysage",
+            );
+            ui.selectable_value(
+                &mut selected_aspect,
+                Some(CompositionAspectRatio::Portrait9x16),
+                "9:16 Vertical",
+            );
+            if current_aspect.is_none() {
+                ui.small("Format personnalisé conservé").on_hover_text(
+                    "Le ratio et la résolution existants sont conservés jusqu’au choix d’un format pris en charge.",
+                );
+            }
+        });
+    });
     text_row(
         ui,
         "Résolution",
-        &format!("{} × {} px", composition.width, composition.height),
-        TEXT,
+        &format!("{display_width} × {display_height} px"),
+        TEXT(),
     );
-    text_row(ui, "Cadence", &format!("{fps:.2} i/s"), TEXT);
-    text_row(ui, "Espace couleur", "Rec. 709 SDR", TEXT);
+    text_row(ui, "Cadence", &format!("{fps:.2} i/s"), TEXT());
+    text_row(ui, "Espace couleur", "Rec. 709 SDR", TEXT());
 
     section_header(ui, "Ressources & Structure", false);
-    text_row(ui, "Pistes configurées", &format!("{} pistes", composition.tracks.len()), TEXT);
-    text_row(ui, "Éléments timeline", &format!("{total_clips} éléments"), TEXT);
-    text_row(ui, "Rushs & Médias", &format!("{media_count} utilisés"), TEXT);
+    text_row(ui, "Pistes configurées", &format!("{} pistes", composition.tracks.len()), TEXT());
+    text_row(ui, "Éléments timeline", &format!("{total_clips} éléments"), TEXT());
+    text_row(ui, "Rushs & Médias", &format!("{media_count} utilisés"), TEXT());
     let duration_sec = composition.duration_us() as f64 / 1_000_000.0;
     let mins = (duration_sec / 60.0).floor() as u32;
     let secs = duration_sec % 60.0;
-    text_row(ui, "Durée totale", &format!("{mins:02}:{secs:06.3}"), TEXT);
-    text_row(ui, "Moteur de rendu", "HyperFrames (WebGL 2)", TEXT);
+    text_row(ui, "Durée totale", &format!("{mins:02}:{secs:06.3}"), TEXT());
+    text_row(ui, "Moteur de rendu", "HyperFrames (WebGL 2)", TEXT());
+    if selected_aspect != current_aspect {
+        if let (Some(composition), Some(selected_aspect)) =
+            (editor.active.as_mut(), selected_aspect)
+        {
+            composition.set_aspect_ratio(selected_aspect);
+            editor.mark_changed();
+        }
+    }
 }
 
-fn gcd(mut a: u32, mut b: u32) -> u32 {
-    while b != 0 {
-        (a, b) = (b, a % b);
+fn project_format_display(
+    composition: &Composition,
+) -> (Option<CompositionAspectRatio>, u32, u32) {
+    let aspect = composition
+        .aspect_ratio
+        .or_else(|| CompositionAspectRatio::from_dimensions(composition.width, composition.height));
+    let (width, height) = aspect.map_or(
+        (composition.width, composition.height),
+        |aspect| aspect.dimensions_for(composition.width, composition.height),
+    );
+    (aspect, width, height)
+}
+
+#[cfg(test)]
+mod project_format_display_tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_existing_ratio_keeps_its_resolution_and_has_no_supported_selection() {
+        let mut composition = Composition::blank("project", "Ratio personnalisé");
+        composition.width = 1440;
+        composition.height = 1080;
+        composition.aspect_ratio = None;
+
+        assert_eq!(project_format_display(&composition), (None, 1440, 1080));
     }
-    a.max(1)
 }

@@ -52,6 +52,21 @@ Consignes permanentes extraites de la racine et classées par thème. Voir [l’
 - Pour expliquer une durée, utiliser les horodatages `startedAt` et `completedAt` du gestionnaire de scripts, calculer l’écart et indiquer la plage utilisée. Si le début réel n’est pas enregistré, dire que la durée totale est inconnue; ne pas reprendre un chiffre proposé dans la conversation comme mesure vérifiée.
 - Garder par défaut au moins 8192 Mio disponibles pour le système et plafonner le budget CPU à la moitié des processeurs logiques. Les valeurs peuvent être ajustées localement par `TRACK_RESOURCE_MIN_FREE_MIB` et `TRACK_RESOURCE_CPU_THREADS`. Ce sont des gardes d’admission à partir d’estimations, pas des limites matérielles imposées au processus; ne pas annoncer de pics mémoire sans mesure.
 
+### Gestion du cycle de vie du code et des artefacts de fabrication
+
+- L’espace « Code & Artefacts » (`EditingStudioView::CodeArtefacts`) dans le Studio Desktop et son interface CLI `pnpm run project:artifacts -- <list|classify|purge> --project-id <projectId|folderId>` constituent l’autorité de gestion du cycle de vie des recettes de code et du nettoyage disque physique par projet.
+- **Sanctuarisation stricte** :
+  - Le tiroir **Médias** (`medias/<folderId>/`) reste l'autorité exclusive des sources brutes et rushes actifs insérables sur la timeline. Les sources de `01_sources/` et générations validées de `02_generations/` sont protégées contre toute purge automatique.
+  - Le panneau **Scripts** (`script_ui.rs` / `agent-script-registry.mjs`) reste l'autorité d'exécution des runners enregistrés du catalogue système.
+  - L’espace **Code & Artefacts** gère le code de scène sur-mesure (`project/<folderId>/production/code/`, `.mjs`, `.py`, `.html`, `.svg`), les artefacts temporaires (`medias/<folderId>/.staging/`, `.cache/motion/`, aperçus `renders/` 144p–360p) et les dossiers résiduels `work/*<slug>*`.
+- **Rapprochement temps réel et protection fail-closed** :
+  - Tout fichier présent ou référencé sur une piste d'une chronologie (`Composition`) active est classé `ActiveInTimeline` : sa suppression physique est strictement refusée et bloquée.
+  - Si la timeline du projet ne peut pas être vérifiée ou si un verrou/bail de calcul actif (`.lock`) est détecté, toute purge est bloquée en mode fail-closed.
+  - Le code source léger (< 100 Ko) est préservé par défaut sous le statut `SourceRecipe`.
+- **Purge directe et audit atomique** :
+  - La purge s'effectue directement sur disque physique (unlinks / suppressions récursives sans corbeille intermédiaire).
+  - Chaque intention de suppression et chaque succès est journalisé de manière atomique dans `project/<folderId>/production/lifecycle-index.json` avec l'horodatage, l'opérateur (`desktop_ui` ou `agent_cli`), le rôle créatif, l'empreinte SHA-256 et le volume d'octets libéré.
+
 ### Gestion des dépendances
 
 - Pour l’application web React/Node actuelle, `pnpm@10.25.0` est le gestionnaire et le point d’entrée canoniques (`package.json` et `pnpm-lock.yaml`). Ne jamais utiliser `npm`; `bun` reste réservé aux commandes existantes qui le déclarent.

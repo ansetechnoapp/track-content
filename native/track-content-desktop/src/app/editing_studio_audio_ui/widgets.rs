@@ -26,7 +26,7 @@ pub(super) fn truncate_to_width(
 
 pub(super) fn glyph_width(painter: &egui::Painter, text: &str, font: &egui::FontId) -> f32 {
     painter
-        .layout_no_wrap(text.to_owned(), font.clone(), TEXT)
+        .layout_no_wrap(text.to_owned(), font.clone(), TEXT())
         .size()
         .x
 }
@@ -47,13 +47,13 @@ pub(super) fn segmented<T: Copy + PartialEq>(
         ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
         for &(value, label) in options {
             let selected = *current == value;
-            let text_color = if selected { ACCENT } else { TEXT_MUTED };
+            let text_color = if selected { ACCENT() } else { TEXT_MUTED() };
             let fill = if selected {
-                egui::Color32::from_rgba_unmultiplied(ACCENT.r(), ACCENT.g(), ACCENT.b(), 41)
+                egui::Color32::from_rgba_unmultiplied(ACCENT().r(), ACCENT().g(), ACCENT().b(), 41)
             } else {
-                PANEL_RAISED
+                PANEL_RAISED()
             };
-            let stroke_color = if selected { ACCENT } else { SEPARATOR };
+            let stroke_color = if selected { ACCENT() } else { SEPARATOR() };
             let btn = egui::Button::new(egui::RichText::new(label).small().color(text_color))
                 .fill(fill)
                 .stroke(egui::Stroke::new(1.0, stroke_color))
@@ -76,7 +76,7 @@ pub(super) fn labeled_slider(
 ) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(label).small().color(TEXT_MUTED));
+        ui.label(egui::RichText::new(label).small().color(TEXT_MUTED()));
         let available = ui.available_width();
         let slider_w = (available - 110.0).max(60.0);
         ui.spacing_mut().slider_width = slider_w;
@@ -104,7 +104,7 @@ pub(super) fn db_slider(ui: &mut egui::Ui, label: &str, linear_gain: &mut f32) -
     };
     let mut changed = false;
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(label).small().color(TEXT_MUTED));
+        ui.label(egui::RichText::new(label).small().color(TEXT_MUTED()));
         let available = ui.available_width();
         let slider_w = (available - 110.0).max(60.0);
         ui.spacing_mut().slider_width = slider_w;

@@ -34,7 +34,7 @@ pub(super) fn inspector_controls(
         egui::RichText::new("ANIMATION")
             .small()
             .strong()
-            .color(ACCENT),
+            .color(ACCENT()),
     );
     let property_id = egui::Id::new(("studio-animation-property", clip_id.as_str()));
     let default_property = AnimationProperty::Opacity;
@@ -262,13 +262,18 @@ pub(super) fn paint_keyframe_markers(
                 egui::pos2(center.x - 4.5, center.y),
             ],
             color,
-            egui::Stroke::new(0.8, TEXTURE_TINT),
+            egui::Stroke::new(0.8, TEXTURE_TINT()),
         ));
         let marker_response = ui.interact(
             egui::Rect::from_center_size(center, egui::vec2(12.0, 12.0)),
             egui::Id::new(("studio-keyframe", keyframe_id.as_str())),
             egui::Sense::click(),
         );
+        marker_response.clone().on_hover_cursor(if marker_response.dragged() {
+            egui::CursorIcon::Grabbing
+        } else {
+            egui::CursorIcon::PointingHand
+        });
         if marker_response.clicked() {
             workspace.composition.select_timeline_clip(&clip.id);
             workspace.composition.set_playhead_us(key_time_us);
@@ -408,17 +413,17 @@ fn paint_curve(ui: &mut egui::Ui, interpolation: &KeyframeInterpolation) {
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 70.0), egui::Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, egui::CornerRadius::same(RADIUS_PANEL), INPUT_BG);
+    painter.rect_filled(rect, egui::CornerRadius::same(RADIUS_PANEL), INPUT_BG());
     painter.rect_stroke(
         rect,
         egui::CornerRadius::same(RADIUS_PANEL),
-        egui::Stroke::new(1.0, SEPARATOR),
+        egui::Stroke::new(1.0, SEPARATOR()),
         egui::StrokeKind::Inside,
     );
     let graph = rect.shrink2(egui::vec2(8.0, 7.0));
     painter.line_segment(
         [graph.left_bottom(), graph.right_top()],
-        egui::Stroke::new(1.0, GRID),
+        egui::Stroke::new(1.0, GRID()),
     );
     let mut points = (0..=32)
         .map(|index| {
@@ -434,7 +439,7 @@ fn paint_curve(ui: &mut egui::Ui, interpolation: &KeyframeInterpolation) {
         points.push(graph.right_bottom());
         points.push(graph.right_top());
     }
-    painter.add(egui::Shape::line(points, egui::Stroke::new(2.0, ACCENT)));
+    painter.add(egui::Shape::line(points, egui::Stroke::new(2.0, ACCENT())));
     if let KeyframeInterpolation::CubicBezier { x1, y1, x2, y2 } = interpolation {
         let p0 = graph.left_bottom();
         let p3 = graph.right_top();
@@ -446,10 +451,10 @@ fn paint_curve(ui: &mut egui::Ui, interpolation: &KeyframeInterpolation) {
             graph.left() + graph.width() * *x2 as f32,
             graph.bottom() - graph.height() * *y2 as f32,
         );
-        painter.line_segment([p0, p1], egui::Stroke::new(1.0, TEXT_MUTED));
-        painter.line_segment([p3, p2], egui::Stroke::new(1.0, TEXT_MUTED));
-        painter.circle_filled(p1, 3.0, TEXTURE_TINT);
-        painter.circle_filled(p2, 3.0, TEXTURE_TINT);
+        painter.line_segment([p0, p1], egui::Stroke::new(1.0, TEXT_MUTED()));
+        painter.line_segment([p3, p2], egui::Stroke::new(1.0, TEXT_MUTED()));
+        painter.circle_filled(p1, 3.0, TEXTURE_TINT());
+        painter.circle_filled(p2, 3.0, TEXTURE_TINT());
     }
 }
 
@@ -466,9 +471,9 @@ fn property_lane(property: AnimationProperty) -> usize {
 
 fn property_color(property: AnimationProperty) -> egui::Color32 {
     match property {
-        AnimationProperty::PositionX | AnimationProperty::PositionY => KEYFRAME_POSITION,
-        AnimationProperty::ScaleX | AnimationProperty::ScaleY => KEYFRAME_SCALE,
-        AnimationProperty::RotationDegrees => KEYFRAME_ROTATION,
-        AnimationProperty::Opacity => KEYFRAME_OPACITY,
+        AnimationProperty::PositionX | AnimationProperty::PositionY => KEYFRAME_POSITION(),
+        AnimationProperty::ScaleX | AnimationProperty::ScaleY => KEYFRAME_SCALE(),
+        AnimationProperty::RotationDegrees => KEYFRAME_ROTATION(),
+        AnimationProperty::Opacity => KEYFRAME_OPACITY(),
     }
 }

@@ -53,7 +53,7 @@ pub(super) fn timeline_panel_menu_button(
         ui.painter().rect_stroke(
             button_response.rect,
             egui::CornerRadius::same(4),
-            egui::Stroke::new(1.0, super::super::editing_studio_theme::ACCENT),
+            egui::Stroke::new(1.0, super::super::editing_studio_theme::ACCENT()),
             egui::StrokeKind::Inside,
         );
     }
@@ -64,8 +64,8 @@ pub(super) fn timeline_panel_menu_button(
         .width(196.0)
         .frame(
             egui::Frame::new()
-                .fill(PANEL)
-                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .fill(PANEL())
+                .stroke(egui::Stroke::new(1.0, SEPARATOR()))
                 .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                 .inner_margin(egui::Margin::same(8)),
         )
@@ -78,11 +78,11 @@ pub(super) fn timeline_panel_menu_button(
                 egui::RichText::new("Panneaux")
                     .size(13.0)
                     .strong()
-                    .color(TEXT),
+                    .color(TEXT()),
             );
             menu.separator();
             if menu
-                .selectable_label(media_selected, egui::RichText::new("Médias").color(TEXT))
+                .selectable_label(media_selected, egui::RichText::new("Médias").color(TEXT()))
                 .on_hover_text("Afficher ou masquer les médias de la composition")
                 .clicked()
             {
@@ -90,7 +90,7 @@ pub(super) fn timeline_panel_menu_button(
                 menu.close();
             }
             if menu
-                .selectable_label(text_selected, egui::RichText::new("Texte").color(TEXT))
+                .selectable_label(text_selected, egui::RichText::new("Texte").color(TEXT()))
                 .on_hover_text("Afficher ou masquer les textes, titres et sous-titres")
                 .clicked()
             {
@@ -100,7 +100,7 @@ pub(super) fn timeline_panel_menu_button(
             if menu
                 .selectable_label(
                     sequences_selected,
-                    egui::RichText::new("Calques").color(TEXT),
+                    egui::RichText::new("Calques").color(TEXT()),
                 )
                 .on_hover_text("Afficher ou masquer les calques et leur ordre narratif")
                 .clicked()
@@ -109,7 +109,7 @@ pub(super) fn timeline_panel_menu_button(
                 menu.close();
             }
             if menu
-                .selectable_label(skills_selected, egui::RichText::new("Skills").color(TEXT))
+                .selectable_label(skills_selected, egui::RichText::new("Skills").color(TEXT()))
                 .on_hover_text("Afficher ou masquer le catalogue des skills motion design")
                 .clicked()
             {
@@ -117,7 +117,7 @@ pub(super) fn timeline_panel_menu_button(
                 menu.close();
             }
             if menu
-                .selectable_label(template_selected, egui::RichText::new("Templates").color(TEXT))
+                .selectable_label(template_selected, egui::RichText::new("Templates").color(TEXT()))
                 .on_hover_text("Afficher ou masquer les gabarits motion design et leurs briques")
                 .clicked()
             {
@@ -127,7 +127,7 @@ pub(super) fn timeline_panel_menu_button(
             if menu
                 .selectable_label(
                     inspector_selected,
-                    egui::RichText::new("Inspecteur").color(TEXT),
+                    egui::RichText::new("Inspecteur").color(TEXT()),
                 )
                 .on_hover_text("Afficher ou masquer les propriétés de l’élément sélectionné")
                 .clicked()
@@ -138,7 +138,7 @@ pub(super) fn timeline_panel_menu_button(
             if menu
                 .selectable_label(
                     library_selected,
-                    egui::RichText::new("Bibliothèque").color(TEXT),
+                    egui::RichText::new("Bibliothèque").color(TEXT()),
                 )
                 .on_hover_text(if library_selected {
                     "Fermer la bibliothèque du projet"

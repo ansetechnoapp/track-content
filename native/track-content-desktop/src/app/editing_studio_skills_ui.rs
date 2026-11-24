@@ -791,7 +791,7 @@ pub(super) fn text_audio_skills_panel_contents(
             egui::RichText::new(format!("SKILLS TEXTE & MOTION DESIGN · {}", skills.len()))
                 .small()
                 .strong()
-                .color(ACCENT),
+                .color(ACCENT()),
         );
         if ui
             .add_enabled(
@@ -809,7 +809,7 @@ pub(super) fn text_audio_skills_panel_contents(
                     "{num_columns} colonne{}",
                     if num_columns > 1 { "s" } else { "" }
                 ))
-                .color(TEXT_MUTED),
+                .color(TEXT_MUTED()),
             );
             if !editor_ui.text_motion_skills_deleted.is_empty() {
                 let deleted_count = editor_ui.text_motion_skills_deleted.len();
@@ -817,7 +817,7 @@ pub(super) fn text_audio_skills_panel_contents(
                     .button(
                         egui::RichText::new(format!("↺ Restaurer ({deleted_count})"))
                             .small()
-                            .color(ACCENT),
+                            .color(ACCENT()),
                     )
                     .on_hover_text("Restaurer toutes les cartes supprimées (clic droit pour restaurer à l’unité)");
                 if restore_btn.clicked() {
@@ -872,7 +872,7 @@ pub(super) fn text_audio_skills_panel_contents(
     if let Some(error) = editor_ui.skill_catalogs_load_error.clone() {
         ui.horizontal(|ui| {
             ui.colored_label(
-                egui::Color32::LIGHT_RED,
+                ERROR(),
                 format!("Gestion des skills indisponible : {error}"),
             );
             if ui.small_button("Réessayer").clicked() {
@@ -885,13 +885,13 @@ pub(super) fn text_audio_skills_panel_contents(
 
     // Active context target banner
     egui::Frame::new()
-        .fill(PANEL_RAISED)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .fill(PANEL_RAISED())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
         .corner_radius(egui::CornerRadius::same(RADIUS_CONTROL))
         .inner_margin(egui::Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.small(egui::RichText::new("Cible :").strong().color(TEXT));
+                ui.small(egui::RichText::new("Cible :").strong().color(TEXT()));
                 match &target {
                     SkillTargetContext::Passage(passage) => {
                         ui.small(
@@ -901,7 +901,7 @@ pub(super) fn text_audio_skills_panel_contents(
                                 passage.start_us as f64 / 1_000_000.0,
                                 passage.end_us as f64 / 1_000_000.0
                             ))
-                            .color(ACCENT),
+                            .color(ACCENT()),
                         );
                     }
                     _ => {
@@ -909,7 +909,7 @@ pub(super) fn text_audio_skills_panel_contents(
                             egui::RichText::new(
                                 "Aucun passage sélectionné (sélectionne un passage dans la timeline)",
                             )
-                            .color(TEXT_MUTED),
+                            .color(TEXT_MUTED()),
                         );
                     }
                 }
@@ -920,8 +920,8 @@ pub(super) fn text_audio_skills_panel_contents(
     let mut undo_delete_id = None;
     if let Some(notice) = &editor_ui.text_motion_skill_copied_notice {
         egui::Frame::new()
-            .fill(ROW_SELECTED)
-            .stroke(egui::Stroke::new(1.0, ACCENT))
+            .fill(ROW_SELECTED())
+            .stroke(egui::Stroke::new(1.0, ACCENT()))
             .corner_radius(egui::CornerRadius::same(RADIUS_CONTROL))
             .inner_margin(egui::Margin::symmetric(10, 6))
             .show(ui, |ui| {
@@ -929,7 +929,7 @@ pub(super) fn text_audio_skills_panel_contents(
                     ui.label(
                         egui::RichText::new(format!("✓ {notice}"))
                             .small()
-                            .color(ACCENT),
+                            .color(ACCENT()),
                     );
                     if let Some(last_del) = &editor_ui.text_motion_skill_last_deleted {
                         if editor_ui.text_motion_skills_deleted.contains(last_del) {
@@ -938,7 +938,7 @@ pub(super) fn text_audio_skills_panel_contents(
                                 |ui| {
                                     if ui
                                         .button(
-                                            egui::RichText::new("Annuler").small().color(ACCENT),
+                                            egui::RichText::new("Annuler").small().color(ACCENT()),
                                         )
                                         .on_hover_text("Annuler la suppression de cette carte")
                                         .clicked()
@@ -1039,7 +1039,7 @@ pub(super) fn video_montage_skills_panel_contents(
                     egui::RichText::new(format!("SKILLS MONTAGE VIDÉO · {}", skills.len()))
                         .small()
                         .strong()
-                        .color(ACCENT),
+                        .color(ACCENT()),
                 );
                 if ui
                     .add_enabled(
@@ -1057,7 +1057,7 @@ pub(super) fn video_montage_skills_panel_contents(
                             "{num_columns} colonne{}",
                             if num_columns > 1 { "s" } else { "" }
                         ))
-                        .color(TEXT_MUTED),
+                        .color(TEXT_MUTED()),
                     );
                     if !editor_ui.video_montage_skills_deleted.is_empty() {
                         let deleted_count = editor_ui.video_montage_skills_deleted.len();
@@ -1065,7 +1065,7 @@ pub(super) fn video_montage_skills_panel_contents(
                             .button(
                                 egui::RichText::new(format!("↺ Restaurer ({deleted_count})"))
                                     .small()
-                                    .color(ACCENT),
+                                    .color(ACCENT()),
                             )
                             .on_hover_text("Restaurer toutes les cartes supprimées (clic droit pour restaurer à l’unité)");
                         if restore_btn.clicked() {
@@ -1120,7 +1120,7 @@ pub(super) fn video_montage_skills_panel_contents(
             if let Some(error) = editor_ui.skill_catalogs_load_error.clone() {
                 ui.horizontal(|ui| {
                     ui.colored_label(
-                        egui::Color32::LIGHT_RED,
+                        ERROR(),
                         format!("Gestion des skills indisponible : {error}"),
                     );
                     if ui.small_button("Réessayer").clicked() {
@@ -1133,13 +1133,13 @@ pub(super) fn video_montage_skills_panel_contents(
 
             // Active context target banner for video montage
             egui::Frame::new()
-                .fill(PANEL_RAISED)
-                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .fill(PANEL_RAISED())
+                .stroke(egui::Stroke::new(1.0, SEPARATOR()))
                 .corner_radius(egui::CornerRadius::same(RADIUS_CONTROL))
                 .inner_margin(egui::Margin::symmetric(10, 8))
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.small(egui::RichText::new("Cible :").strong().color(TEXT));
+                        ui.small(egui::RichText::new("Cible :").strong().color(TEXT()));
                         match &target {
                             SkillTargetContext::Clip {
                                 name,
@@ -1159,7 +1159,7 @@ pub(super) fn video_montage_skills_panel_contents(
                                     egui::RichText::new(format!(
                                         "Clip {kind} \"{display_name}\" ({start_s:.2}s–{end_s:.2}s)"
                                     ))
-                                    .color(ACCENT),
+                                    .color(ACCENT()),
                                 );
                             }
                             SkillTargetContext::MultipleClips {
@@ -1173,7 +1173,7 @@ pub(super) fn video_montage_skills_panel_contents(
                                     egui::RichText::new(format!(
                                         "{count} clips sélectionnés ({start_s:.2}s–{end_s:.2}s)"
                                     ))
-                                    .color(ACCENT),
+                                    .color(ACCENT()),
                                 );
                             }
                             _ => {
@@ -1183,7 +1183,7 @@ pub(super) fn video_montage_skills_panel_contents(
                                     egui::RichText::new(format!(
                                         "Curseur : {playhead_s:.2}s (sélectionne un clip dans la timeline pour cibler un plan)"
                                     ))
-                                    .color(TEXT_MUTED),
+                                    .color(TEXT_MUTED()),
                                 );
                             }
                         }
@@ -1220,7 +1220,7 @@ pub(super) fn video_montage_skills_panel_contents(
                 .selected_text(
                     egui::RichText::new(selected_category_label)
                         .small()
-                        .color(TEXT_MUTED),
+                        .color(TEXT_MUTED()),
                 )
                 .show_ui(ui, |menu_ui| {
                     menu_ui.set_min_width(230.0);
@@ -1264,13 +1264,13 @@ pub(super) fn video_montage_skills_panel_contents(
             let mut undo_delete_id = None;
             if let Some(notice) = &editor_ui.video_montage_skill_copied_notice {
                 egui::Frame::new()
-                    .fill(ROW_SELECTED)
-                    .stroke(egui::Stroke::new(1.0, ACCENT))
+                    .fill(ROW_SELECTED())
+                    .stroke(egui::Stroke::new(1.0, ACCENT()))
                     .corner_radius(egui::CornerRadius::same(RADIUS_CONTROL))
                     .inner_margin(egui::Margin::symmetric(10, 6))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(format!("✓ {notice}")).small().color(ACCENT));
+                            ui.label(egui::RichText::new(format!("✓ {notice}")).small().color(ACCENT()));
                             if let Some(last_del) = &editor_ui.video_montage_skill_last_deleted {
                                 if editor_ui.video_montage_skills_deleted.contains(last_del) {
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1278,7 +1278,7 @@ pub(super) fn video_montage_skills_panel_contents(
                                             .button(
                                                 egui::RichText::new("Annuler")
                                                     .small()
-                                                    .color(ACCENT),
+                                                    .color(ACCENT()),
                                             )
                                             .on_hover_text("Annuler la suppression de cette carte")
                                             .clicked()
@@ -1324,7 +1324,7 @@ pub(super) fn video_montage_skills_panel_contents(
                 ui.label(
                     egui::RichText::new("Aucun skill disponible dans cette catégorie.")
                         .small()
-                        .color(TEXT_MUTED),
+                        .color(TEXT_MUTED()),
                 );
             } else {
                 for chunk in displayed_skills.chunks(num_columns) {
@@ -1406,7 +1406,7 @@ pub(super) fn audio_skills_panel_contents(
                     egui::RichText::new(format!("SKILLS AUDIO & VOIX · {}", skills.len()))
                         .small()
                         .strong()
-                        .color(ACCENT),
+                        .color(ACCENT()),
                 );
                 if ui
                     .add_enabled(
@@ -1424,7 +1424,7 @@ pub(super) fn audio_skills_panel_contents(
                             "{num_columns} colonne{}",
                             if num_columns > 1 { "s" } else { "" }
                         ))
-                        .color(TEXT_MUTED),
+                        .color(TEXT_MUTED()),
                     );
                     if !restorable_deleted_ids.is_empty() {
                         let deleted_count = restorable_deleted_ids.len();
@@ -1432,7 +1432,7 @@ pub(super) fn audio_skills_panel_contents(
                             .button(
                                 egui::RichText::new(format!("↺ Restaurer ({deleted_count})"))
                                     .small()
-                                    .color(ACCENT),
+                                    .color(ACCENT()),
                             )
                             .on_hover_text("Restaurer toutes les cartes supprimées (clic droit pour restaurer à l’unité)");
                         if restore_btn.clicked() {
@@ -1487,7 +1487,7 @@ pub(super) fn audio_skills_panel_contents(
             if let Some(error) = editor_ui.skill_catalogs_load_error.clone() {
                 ui.horizontal(|ui| {
                     ui.colored_label(
-                        egui::Color32::LIGHT_RED,
+                        ERROR(),
                         format!("Gestion des skills indisponible : {error}"),
                     );
                     if ui.small_button("Réessayer").clicked() {
@@ -1552,13 +1552,13 @@ pub(super) fn audio_skills_panel_contents(
             if let Some(notice) = editor_ui.audio_skill_copied_notice.clone() {
                 let last_del = editor_ui.audio_skill_last_deleted.clone();
                 egui::Frame::new()
-                    .fill(PANEL_RAISED)
-                    .stroke(egui::Stroke::new(1.0, ACCENT))
+                    .fill(PANEL_RAISED())
+                    .stroke(egui::Stroke::new(1.0, ACCENT()))
                     .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                     .inner_margin(egui::Margin::symmetric(8, 4))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(&notice).small().color(ACCENT));
+                            ui.label(egui::RichText::new(&notice).small().color(ACCENT()));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if ui.small_button("✕").clicked() {
                                     dismiss_notice = true;
@@ -1569,7 +1569,7 @@ pub(super) fn audio_skills_panel_contents(
                                         .button(
                                             egui::RichText::new("↺ Annuler la suppression")
                                                 .small()
-                                                .color(ACCENT),
+                                                .color(ACCENT()),
                                         )
                                         .on_hover_text("Annuler la suppression de cette carte")
                                         .clicked()
@@ -1617,7 +1617,7 @@ pub(super) fn audio_skills_panel_contents(
                 ui.label(
                     egui::RichText::new("Aucun skill disponible dans cette catégorie.")
                         .small()
-                        .color(TEXT_MUTED),
+                        .color(TEXT_MUTED()),
                 );
             } else {
                 for chunk in displayed_skills.chunks(num_columns) {
@@ -1683,7 +1683,7 @@ fn render_skill_category_label(
             egui::Label::new(
                 egui::RichText::new(&skill.category_fr)
                     .small()
-                    .color(TEXT_MUTED),
+                    .color(TEXT_MUTED()),
             )
             .truncate(),
         );
@@ -1691,7 +1691,7 @@ fn render_skill_category_label(
     }
 
     egui::Frame::new()
-        .fill(PANEL_RAISED)
+        .fill(PANEL_RAISED())
         .corner_radius(egui::CornerRadius::same(3))
         .inner_margin(egui::Margin::symmetric(6, 2))
         .show(ui, |ui| {
@@ -1701,7 +1701,7 @@ fn render_skill_category_label(
                     egui::RichText::new(&skill.category_fr)
                         .strong()
                         .small()
-                        .color(ACCENT),
+                        .color(ACCENT()),
                 )
                 .truncate(),
             );
@@ -1711,7 +1711,7 @@ fn render_skill_category_label(
 fn render_skill_title(ui: &mut egui::Ui, skill: &MotionSkillItem) {
     let title = truncate_skill_title(&skill.name_fr, SKILL_TITLE_MAX_CHARS);
     let title_resp =
-        ui.add(egui::Label::new(egui::RichText::new(&title).strong().color(TEXT)).truncate());
+        ui.add(egui::Label::new(egui::RichText::new(&title).strong().color(TEXT())).truncate());
     if title != skill.name_fr {
         title_resp.on_hover_text(&skill.name_fr);
     }
@@ -1734,8 +1734,8 @@ fn render_skill_card_actions_menu(
         .ui(ui, |menu_ui| {
                 menu_ui.set_min_width(248.0);
                 menu_ui.set_max_width(340.0);
-                menu_ui.label(egui::RichText::new(&skill.name_fr).strong().color(TEXT));
-                menu_ui.small(egui::RichText::new(&skill.category_fr).color(ACCENT));
+                menu_ui.label(egui::RichText::new(&skill.name_fr).strong().color(TEXT()));
+                menu_ui.small(egui::RichText::new(&skill.category_fr).color(ACCENT()));
                 menu_ui.separator();
 
                 let guide_tip = if is_guide_open {
@@ -1743,7 +1743,7 @@ fn render_skill_card_actions_menu(
                 } else {
                     labels.guide_tip
                 };
-                let guide_color = if is_guide_open { ACCENT } else { TEXT };
+                let guide_color = if is_guide_open { ACCENT() } else { TEXT() };
                 if menu_ui
                     .button(egui::RichText::new(format!("📄  {guide_tip}")).color(guide_color))
                     .clicked()
@@ -1754,13 +1754,13 @@ fn render_skill_card_actions_menu(
 
                 menu_ui.push_id(("skill-card-info", &skill.id), |menu_ui| {
                     menu_ui.collapsing(
-                        egui::RichText::new("ℹ  Informations").color(TEXT),
+                        egui::RichText::new("ℹ  Informations").color(TEXT()),
                         |details_ui| {
                             details_ui.set_max_width(320.0);
                             details_ui.label(
                                 egui::RichText::new(&skill.summary_fr)
                                     .small()
-                                    .color(TEXT),
+                                    .color(TEXT()),
                             );
                             details_ui.add_space(4.0);
                             details_ui.label(
@@ -1769,7 +1769,7 @@ fn render_skill_card_actions_menu(
                                     skill.use_when_fr
                                 ))
                                 .small()
-                                .color(TEXT_MUTED),
+                                .color(TEXT_MUTED()),
                             );
                             details_ui.add_space(3.0);
                             if skill.is_user_managed {
@@ -1777,7 +1777,7 @@ fn render_skill_card_actions_menu(
                                     egui::RichText::new(
                                         "Définition enregistrée dans les préférences locales",
                                     )
-                                    .color(TEXT_MUTED),
+                                    .color(TEXT_MUTED()),
                                 );
                             } else {
                                 details_ui.small(
@@ -1785,14 +1785,14 @@ fn render_skill_card_actions_menu(
                                         "Fichiers : {} · {}",
                                         skill.json_filename, skill.md_filename
                                     ))
-                                    .color(TEXT_DISABLED),
+                                    .color(TEXT_DISABLED()),
                                 );
                                 details_ui.small(
                                     egui::RichText::new(format!(
                                         "JSON : native/track-content-desktop/resources/editing-studio/{}/{}",
                                         labels.json_dir, skill.json_filename
                                     ))
-                                    .color(TEXT_MUTED),
+                                    .color(TEXT_MUTED()),
                                 );
                             }
                         },
@@ -1824,7 +1824,7 @@ fn render_skill_card_actions_menu(
         let dot_color = if response.hovered() {
             ui.visuals().widgets.hovered.fg_stroke.color
         } else {
-            TEXT_MUTED
+            TEXT_MUTED()
         };
         let dots_center = response.rect.center();
         for y_offset in [-4.0_f32, 0.0, 4.0] {
@@ -1868,7 +1868,7 @@ fn render_skill_card_content(
             render_skill_card_actions_menu(ui, skill, is_guide_open, labels, &mut actions);
 
             let copy_response =
-                ui.button(egui::RichText::new("📋").size(12.0).strong().color(TEXT));
+                ui.button(egui::RichText::new("📋").size(12.0).strong().color(TEXT()));
             copy_response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::WidgetType::Button, true, labels.copy_tip)
             });
@@ -1903,10 +1903,10 @@ pub(super) fn render_text_audio_skill_card(
         edit: trigger_edit,
         delete: trigger_delete,
     } = egui::Frame::new()
-        .fill(PANEL)
+        .fill(PANEL())
         .stroke(egui::Stroke::new(
             1.0,
-            if is_guide_open { ACCENT } else { SEPARATOR },
+            if is_guide_open { ACCENT() } else { SEPARATOR() },
         ))
         .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
         .inner_margin(egui::Margin::same(inner_margin))
@@ -1981,10 +1981,10 @@ pub(super) fn render_video_montage_skill_card(
         edit: trigger_edit,
         delete: trigger_delete,
     } = egui::Frame::new()
-        .fill(PANEL)
+        .fill(PANEL())
         .stroke(egui::Stroke::new(
             1.0,
-            if is_guide_open { ACCENT } else { SEPARATOR },
+            if is_guide_open { ACCENT() } else { SEPARATOR() },
         ))
         .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
         .inner_margin(egui::Margin::same(inner_margin))
@@ -2059,10 +2059,10 @@ pub(super) fn render_audio_skill_card(
         edit: trigger_edit,
         delete: trigger_delete,
     } = egui::Frame::new()
-        .fill(PANEL)
+        .fill(PANEL())
         .stroke(egui::Stroke::new(
             1.0,
-            if is_guide_open { ACCENT } else { SEPARATOR },
+            if is_guide_open { ACCENT() } else { SEPARATOR() },
         ))
         .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
         .inner_margin(egui::Margin::same(inner_margin))
@@ -2137,7 +2137,7 @@ pub(super) fn render_motion_skill_markdown(ui: &mut egui::Ui, markdown: &str) {
                 egui::RichText::new(heading.trim())
                     .strong()
                     .size(15.0)
-                    .color(TEXT),
+                    .color(TEXT()),
             );
         } else if let Some(heading2) = trimmed.strip_prefix("## ") {
             ui.add_space(8.0);
@@ -2145,17 +2145,17 @@ pub(super) fn render_motion_skill_markdown(ui: &mut egui::Ui, markdown: &str) {
                 egui::RichText::new(heading2.trim())
                     .strong()
                     .size(13.0)
-                    .color(ACCENT),
+                    .color(ACCENT()),
             );
         } else if let Some(heading3) = trimmed.strip_prefix("### ") {
             ui.add_space(4.0);
-            ui.label(egui::RichText::new(heading3.trim()).strong().color(TEXT));
+            ui.label(egui::RichText::new(heading3.trim()).strong().color(TEXT()));
         } else if let Some(bullet) = trimmed
             .strip_prefix("- ")
             .or_else(|| trimmed.strip_prefix("* "))
         {
             ui.horizontal_top(|ui| {
-                ui.label(egui::RichText::new("•").strong().color(ACCENT));
+                ui.label(egui::RichText::new("•").strong().color(ACCENT()));
                 ui.small(bullet.trim());
             });
         } else if let Some((num_str, rest)) = parse_numbered_markdown_line(trimmed) {
@@ -2163,7 +2163,7 @@ pub(super) fn render_motion_skill_markdown(ui: &mut egui::Ui, markdown: &str) {
                 ui.label(
                     egui::RichText::new(format!("{num_str}."))
                         .strong()
-                        .color(ACCENT),
+                        .color(ACCENT()),
                 );
                 ui.small(rest);
             });
@@ -2333,8 +2333,8 @@ fn render_skill_guide_modal_window(
             ui.set_max_height(modal_max_height);
 
             egui::Frame::new()
-                .fill(PANEL)
-                .stroke(egui::Stroke::new(1.0, ACCENT))
+                .fill(PANEL())
+                .stroke(egui::Stroke::new(1.0, ACCENT()))
                 .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                 .shadow(egui::Shadow {
                     offset: [0, 8],
@@ -2346,14 +2346,14 @@ fn render_skill_guide_modal_window(
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         egui::Frame::new()
-                            .fill(PANEL_RAISED)
+                            .fill(PANEL_RAISED())
                             .corner_radius(egui::CornerRadius::same(3))
                             .inner_margin(egui::Margin::symmetric(6, 2))
                             .show(ui, |ui| {
                                 ui.small(
                                     egui::RichText::new(&skill.category_fr)
                                         .strong()
-                                        .color(ACCENT),
+                                        .color(ACCENT()),
                                 );
                             });
 
@@ -2362,12 +2362,12 @@ fn render_skill_guide_modal_window(
                             egui::RichText::new(&skill.name_fr)
                                 .size(16.0)
                                 .strong()
-                                .color(TEXT),
+                                .color(TEXT()),
                         );
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
-                                .button(egui::RichText::new("✕ Fermer").small().color(TEXT_MUTED))
+                                .button(egui::RichText::new("✕ Fermer").small().color(TEXT_MUTED()))
                                 .clicked()
                             {
                                 close_requested = true;
@@ -2378,7 +2378,7 @@ fn render_skill_guide_modal_window(
                                     egui::RichText::new("📋 Copier la consigne")
                                         .small()
                                         .strong()
-                                        .color(ACCENT),
+                                        .color(ACCENT()),
                                 )
                                 .on_hover_text("Copier la consigne détaillée pour l'agent")
                                 .clicked()
@@ -2391,13 +2391,13 @@ fn render_skill_guide_modal_window(
                     ui.add_space(4.0);
 
                     egui::Frame::new()
-                        .fill(PANEL_RAISED)
+                        .fill(PANEL_RAISED())
                         .corner_radius(egui::CornerRadius::same(RADIUS_CONTROL))
                         .inner_margin(egui::Margin::symmetric(10, 6))
                         .show(ui, |ui| {
                             ui.horizontal_wrapped(|ui| {
-                                ui.small(egui::RichText::new("Usage :").strong().color(TEXT));
-                                ui.small(egui::RichText::new(&skill.use_when_fr).color(TEXT_MUTED));
+                                ui.small(egui::RichText::new("Usage :").strong().color(TEXT()));
+                                ui.small(egui::RichText::new(&skill.use_when_fr).color(TEXT_MUTED()));
                             });
                         });
                     ui.add_space(6.0);
