@@ -173,11 +173,12 @@ test("unbound CapCut and web audio contracts are hidden from Web and rejected by
 });
 
 test("authorization classes distinguish Web user starts, CLI guards, Desktop receipts and exact exceptions", async () => {
-  const [webRoute, desktopBridge, nativeUi, cli] = await Promise.all([
+  const [webRoute, desktopBridge, nativeUi, cli, nativeInspectorUi] = await Promise.all([
     source("app/api/agent-scripts/route.ts"),
     source("native/track-content-desktop/script-bridge.mjs"),
     source("native/track-content-desktop/src/app/script_ui.rs"),
     source("tools/agent-script-manager.mjs"),
+    source("native/track-content-desktop/src/app/agent_scripts/inspector_ui.rs"),
   ]);
   const registrySync = await source("tools/project-registry-sync.mjs");
   const readOnly = getAgentScript("video.preflight");
@@ -204,7 +205,7 @@ test("authorization classes distinguish Web user starts, CLI guards, Desktop rec
   assert.match(cli, /agentScriptNeedsHumanApproval\(script\.id\)/);
   assert.match(desktopBridge, /approvalId/);
   assert.match(desktopBridge, /expiresAt: Date\.now\(\) \+ 10 \* 60 \* 1000/);
-  assert.match(nativeUi, /J’autorise cette écriture ou ce rendu dans Track Content Desktop/);
+  assert.match(nativeInspectorUi, /J’autorise cette écriture ou ce rendu dans Track Content Desktop/);
   assert.match(nativeUi, /plan\.get\("resolved_inputs"\)\s*==\s*Some\(&current_inputs\)/);
   assert.match(registrySync, /new Error\(`une source requise est indisponible ou incomplète\./);
   assert.doesNotMatch(registrySync, /new Error\(`Synchronisation suspendue : une source requise/);
