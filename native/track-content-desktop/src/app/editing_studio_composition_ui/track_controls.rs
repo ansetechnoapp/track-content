@@ -1,4 +1,5 @@
 use super::*;
+use crate::editing_studio::{TrackPasteTiming, TrackTransferMode, TrackTransferTarget};
 
 pub(super) fn interact(
     ui: &mut egui::Ui,
@@ -143,6 +144,11 @@ pub(super) fn interact(
         return;
     };
     let menu_add_track = workspace.composition.can_add_track();
+    let editable = !workspace.composition.read_only();
+    let has_track_clipboard = workspace.composition.has_track_clipboard();
+    let clipboard_name = workspace.composition.track_clipboard_name();
+    let destinations = workspace.composition.transfer_destinations();
+    let can_move_away = editable && !track.locked && track_count > 1;
     let mut action = None;
     egui::Popup::menu(&menu_response)
         .align(egui::RectAlign::BOTTOM_START)
@@ -163,6 +169,12 @@ pub(super) fn interact(
                 can_delete,
                 menu_add_track,
                 composition_layers,
+                editable,
+                track.locked,
+                has_track_clipboard,
+                clipboard_name.as_deref(),
+                &destinations,
+                can_move_away,
             );
         });
     if let Some(track_label_response) = track_label_response {
@@ -178,6 +190,12 @@ pub(super) fn interact(
                 can_delete,
                 menu_add_track,
                 composition_layers,
+                editable,
+                track.locked,
+                has_track_clipboard,
+                clipboard_name.as_deref(),
+                &destinations,
+                can_move_away,
             ) {
                 action = Some(context_action);
             }
@@ -205,6 +223,35 @@ pub(super) fn interact(
                     .composition
                     .insert_track_relative(&track.track_id, false);
             }
+            TrackMenuAction::Copy => {
+                workspace.composition.copy_track(&track.track_id);
+            }
+            TrackMenuAction::Duplicate => {
+                workspace.composition.duplicate_track(&track.track_id);
+            }
+            TrackMenuAction::PasteNew => {
+                workspace.composition.select_track(&track.track_id);
+                workspace
+                    .composition
+                    .paste_track_as_new(TrackPasteTiming::PreserveOriginalTimecodes);
+            }
+            TrackMenuAction::PasteNewAtPlayhead => {
+                workspace.composition.select_track(&track.track_id);
+                workspace
+                    .composition
+                    .paste_track_as_new(TrackPasteTiming::AtPlayhead);
+            }
+            TrackMenuAction::PasteInto => {
+                workspace.composition.select_track(&track.track_id);
+                workspace
+                    .composition
+                    .paste_track_into_selected(TrackPasteTiming::PreserveOriginalTimecodes);
+            }
+            TrackMenuAction::Transfer(target, mode) => {
+                workspace
+                    .composition
+                    .transfer_track(&track.track_id, target, mode);
+            }
             TrackMenuAction::Delete(index) => {
                 let next_track_id = workspace
                     .composition
@@ -230,6 +277,7 @@ pub(super) fn interact(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn track_action_menu(
     menu: &mut egui::Ui,
     displayed_name: &str,
@@ -238,6 +286,12 @@ fn track_action_menu(
     can_delete: bool,
     can_add_track: bool,
     composition_layers: bool,
+    editable: bool,
+    track_locked: bool,
+    has_track_clipboard: bool,
+    clipboard_name: Option<&str>,
+    destinations: &[(String, String)],
+    can_move_away: bool,
 ) -> Option<TrackMenuAction> {
     let (noun, definite, genitive) = if composition_layers {
         ("calque", "le", "du")
@@ -331,6 +385,108 @@ fn track_action_menu(
         action = Some(TrackMenuAction::Move(track_index + 1));
         menu.close();
     }
+    menu.separator();
+    if menu
+        .add(egui::Button::new(egui::RichText::new("Copier la piste").color(TEXT())))
+        .on_hover_text("Copie tous les clips de cette piste, avec leurs réglages.")
+        .clicked()
+    {
+        action = Some(TrackMenuAction::Copy);
+        menu.close();
+    }
+    if menu
+        .add_enabled(
+            editable,
+            egui::Button::new(egui::RichText::new("Dupliquer la piste").color(TEXT())),
+        )
+        .on_hover_text("Recopie cette piste juste en dessous, aux mêmes timecodes.")
+        .clicked()
+    {
+        action = Some(TrackMenuAction::Duplicate);
+        menu.close();
+    }
+    let paste_hint = clipboard_name
+        .map(|name| format!("Piste copiée : « {name} »"))
+        .unwrap_or_else(|| "Copie d'abord une piste.".to_owned());
+    for (label, entry, needs_unlocked) in [
+        ("Coller la piste copiée (nouvelle piste)", TrackMenuAction::PasteNew, false),
+        (
+            "Coller à la tête de lecture (nouvelle piste)",
+            TrackMenuAction::PasteNewAtPlayhead,
+            false,
+        ),
+        ("Coller dans cette piste (fusionner)", TrackMenuAction::PasteInto, true),
+    ] {
+        let enabled = editable && has_track_clipboard && !(needs_unlocked && track_locked);
+        let color = if enabled { TEXT() } else { TEXT_DISABLED() };
+        if menu
+            .add_enabled(enabled, egui::Button::new(egui::RichText::new(label).color(color)))
+            .on_hover_text(paste_hint.clone())
+            .on_disabled_hover_text(if needs_unlocked && track_locked {
+                "Déverrouille la piste pour y coller des clips.".to_owned()
+            } else {
+                paste_hint.clone()
+            })
+            .clicked()
+        {
+            action = Some(entry);
+            menu.close();
+        }
+    }
+    menu.menu_button("Transférer vers une chronologie…", |sub| {
+        sub.set_min_width(260.0);
+        for (composition_id, name) in destinations {
+            sub.label(egui::RichText::new(name).strong().color(TEXT()));
+            if sub
+                .add_enabled(editable, egui::Button::new("Copier la piste ici"))
+                .clicked()
+            {
+                action = Some(TrackMenuAction::Transfer(
+                    TrackTransferTarget::ExistingComposition(composition_id.clone()),
+                    TrackTransferMode::Copy,
+                ));
+                sub.close();
+            }
+            if sub
+                .add_enabled(can_move_away, egui::Button::new("Déplacer la piste ici"))
+                .on_disabled_hover_text(
+                    "Impossible : piste verrouillée ou dernière piste de la chronologie.",
+                )
+                .clicked()
+            {
+                action = Some(TrackMenuAction::Transfer(
+                    TrackTransferTarget::ExistingComposition(composition_id.clone()),
+                    TrackTransferMode::Move,
+                ));
+                sub.close();
+            }
+            sub.separator();
+        }
+        sub.label(egui::RichText::new("Nouvelle chronologie").strong().color(TEXT()));
+        if sub
+            .add_enabled(editable, egui::Button::new("Copier vers une nouvelle chronologie"))
+            .clicked()
+        {
+            action = Some(TrackMenuAction::Transfer(
+                TrackTransferTarget::NewChronology,
+                TrackTransferMode::Copy,
+            ));
+            sub.close();
+        }
+        if sub
+            .add_enabled(
+                can_move_away,
+                egui::Button::new("Déplacer vers une nouvelle chronologie"),
+            )
+            .clicked()
+        {
+            action = Some(TrackMenuAction::Transfer(
+                TrackTransferTarget::NewChronology,
+                TrackTransferMode::Move,
+            ));
+            sub.close();
+        }
+    });
     menu.separator();
     let delete_color = if can_delete { ERROR() } else { TEXT_DISABLED() };
     let delete_response = menu
@@ -636,6 +792,12 @@ enum TrackMenuAction {
     InsertAbove,
     InsertBelow,
     Delete(usize),
+    Copy,
+    Duplicate,
+    PasteNew,
+    PasteNewAtPlayhead,
+    PasteInto,
+    Transfer(TrackTransferTarget, TrackTransferMode),
 }
 
 #[cfg(test)]

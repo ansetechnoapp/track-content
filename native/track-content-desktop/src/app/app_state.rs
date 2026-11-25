@@ -815,6 +815,37 @@ pub(super) enum DesignBoardColumns {
     Twelve,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum FrameReviewRightTab {
+    #[default]
+    TimelineImages,
+    DesignBoard,
+    VideoCaptures,
+}
+
+#[derive(Default)]
+pub(super) struct TimelineImagesUiState {
+    pub(super) project_id: String,
+    pub(super) composition_id: String,
+    pub(super) selected_track_id: Option<String>,
+    pub(super) visible_tracks_only: bool,
+    pub(super) search_query: String,
+    pub(super) sort: crate::editing_studio::TimelineImageSort,
+    pub(super) selected_item_key: Option<String>,
+    pub(super) marker_draft: String,
+    pub(super) show_send_to_board_confirm: bool,
+    pub(super) send_to_board_rx: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    pub(super) send_to_board_notice: Option<String>,
+    pub(super) send_to_board_error: Option<String>,
+    pub(super) preview_key: Option<(String, String)>,
+    pub(super) preview_texture: Option<egui::TextureHandle>,
+    pub(super) preview_loading_key: Option<(String, String)>,
+    pub(super) preview_error: Option<String>,
+    pub(super) preview_rx: Option<
+        std::sync::mpsc::Receiver<((String, String), Result<egui::ColorImage, String>)>,
+    >,
+}
+
 impl DesignBoardColumns {
     pub(super) fn count(self) -> usize {
         match self {
@@ -896,6 +927,9 @@ pub(super) struct EditingStudioUiState {
         BTreeMap<String, BTreeMap<EditingStudioView, bool>>,
     pub(super) design_board_open: bool,
     pub(super) design_board_columns: DesignBoardColumns,
+    pub(super) frame_review_right_tab: FrameReviewRightTab,
+    pub(super) frame_review_tab_project_id: String,
+    pub(super) timeline_images: TimelineImagesUiState,
     pub(super) library_search: String,
     pub(super) library_drawer_open: bool,
     pub(super) text_audio_compact_panel: Option<TextAudioCompactPanel>,

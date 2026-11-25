@@ -14,8 +14,10 @@ mod clip_clipboard;
 mod motion_template_clip;
 mod quiz_clip;
 mod recap_clip;
+mod track_clipboard;
 use clip_clipboard::{ClipClipboardPayload, CopiedClipAttributes, SceneSplitWorkerMessage};
 pub use recap_clip::{PreparedRecapClip, RECAP_TRACK_NAME, RecapClipReceipt, import_recap_media};
+pub use track_clipboard::{TrackPasteTiming, TrackTransferMode, TrackTransferTarget};
 
 use super::timeline_tools::{RecordingEvent, TimelineToolsState};
 use super::work_area::WorkAreaRange;
@@ -142,6 +144,8 @@ pub struct CompositionEditorState {
     sync_at: Instant,
     /// Sélection `Ctrl+C`/`Ctrl+X`, indépendante du presse-papiers système.
     pub(crate) clip_clipboard: Option<ClipClipboardPayload>,
+    /// Piste entière copiée ; survit au changement de chronologie pour permettre le transfert.
+    pub(crate) track_clipboard: Option<track_clipboard::TrackClipboardPayload>,
     /// Présentation `Ctrl+Maj+C`, appliquée aux clips compatibles par `Ctrl+Maj+V`.
     pub(crate) attribute_clipboard: Option<CopiedClipAttributes>,
     scene_split_rx: Option<Receiver<SceneSplitWorkerMessage>>,
@@ -405,6 +409,7 @@ impl Default for CompositionEditorState {
             sync_rx: None,
             sync_at: Instant::now(),
             clip_clipboard: None,
+            track_clipboard: None,
             attribute_clipboard: None,
             scene_split_rx: None,
             pending_clip_replace_id: None,
@@ -8635,8 +8640,12 @@ fn read_video_preview(
     ))
 }
 
-fn read_image_preview(path: &std::path::Path) -> Result<egui::ColorImage, String> {
-    let resolved = crate::project_media_paths::resolve_existing_media_path(path.to_string_lossy().as_ref());
+pub(crate) fn read_image_preview_scaled(
+    path: &std::path::Path,
+    max_dimension: u32,
+) -> Result<egui::ColorImage, String> {
+    let resolved =
+        crate::project_media_paths::resolve_existing_media_path(path.to_string_lossy().as_ref());
     if !resolved.is_file() {
         return Err("Le média image est introuvable.".into());
     }
@@ -8660,12 +8669,16 @@ fn read_image_preview(path: &std::path::Path) -> Result<egui::ColorImage, String
     }
     let image = image::open(&resolved)
         .map_err(|error| format!("La vignette image est illisible : {error}"))?
-        .thumbnail(320, 180)
+        .thumbnail(max_dimension, max_dimension)
         .to_rgba8();
     Ok(egui::ColorImage::from_rgba_unmultiplied(
         [image.width() as usize, image.height() as usize],
         image.as_raw(),
     ))
+}
+
+fn read_image_preview(path: &std::path::Path) -> Result<egui::ColorImage, String> {
+    read_image_preview_scaled(path, 320)
 }
 
 fn now_ms() -> i64 {

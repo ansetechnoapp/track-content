@@ -25,8 +25,10 @@ mod work_area;
 mod workers;
 pub use composition_editor::{
     CompositionEditorState, PreparedRecapClip, RECAP_TRACK_NAME, RecapClipReceipt,
-    TimelineDragMode, TrackContentRole, import_recap_media, track_content_role,
+    TimelineDragMode, TrackContentRole, TrackPasteTiming, TrackTransferMode, TrackTransferTarget,
+    import_recap_media, track_content_role,
 };
+pub(crate) use composition_editor::read_image_preview_scaled;
 pub use composition_render::CompositionRenderState;
 pub use composition_render::CompositionPreviewAsset;
 pub use composition_silence::CompositionSilenceState;

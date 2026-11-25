@@ -58,7 +58,7 @@ pub(crate) enum ClipboardClipItem {
 }
 
 impl ClipboardClipItem {
-    fn clip_id(&self) -> &str {
+    pub(super) fn clip_id(&self) -> &str {
         match self {
             Self::Video { clip, .. } => &clip.clip_id,
             Self::Image { clip, .. } => &clip.clip_id,
@@ -68,7 +68,7 @@ impl ClipboardClipItem {
         }
     }
 
-    fn start_us(&self) -> i64 {
+    pub(super) fn start_us(&self) -> i64 {
         match self {
             Self::Video { clip, .. } => clip.start_us,
             Self::Image { clip, .. } => clip.start_us,
@@ -78,7 +78,7 @@ impl ClipboardClipItem {
         }
     }
 
-    fn duration_us(&self) -> i64 {
+    pub(super) fn duration_us(&self) -> i64 {
         match self {
             Self::Video { clip, .. } => clip.duration_us,
             Self::Image { clip, .. } => clip.duration_us,
@@ -88,7 +88,7 @@ impl ClipboardClipItem {
         }
     }
 
-    fn track_id(&self) -> &str {
+    pub(super) fn track_id(&self) -> &str {
         match self {
             Self::Video { clip, .. } => &clip.track_id,
             Self::Image { clip, .. } => &clip.track_id,
@@ -98,7 +98,7 @@ impl ClipboardClipItem {
         }
     }
 
-    fn asset(&self) -> Option<&CompositionAsset> {
+    pub(super) fn asset(&self) -> Option<&CompositionAsset> {
         match self {
             Self::Video { asset, .. }
             | Self::Image { asset, .. }
@@ -984,7 +984,7 @@ impl CompositionEditorState {
     }
 
     /// Enregistre une mutation directe déjà validée, en un seul pas d'annulation.
-    fn commit_candidate(&mut self, candidate: Composition, select: &[String], notice: &str) {
+    pub(super) fn commit_candidate(&mut self, candidate: Composition, select: &[String], notice: &str) {
         self.snapshot_undo();
         self.active = Some(candidate);
         self.clear_stale_selection();
@@ -1036,7 +1036,7 @@ fn timing_sort_key(composition: &Composition, clip_id: &str, untracked: usize) -
         .unwrap_or((i64::MAX, untracked, clip_id.to_owned()))
 }
 
-fn new_clip_id() -> String {
+pub(super) fn new_clip_id() -> String {
     format!("clip-{}", uuid::Uuid::new_v4())
 }
 
@@ -1148,7 +1148,7 @@ fn track_blockers(composition: &Composition, track_id: &str) -> Vec<(i64, i64)> 
     ranges
 }
 
-fn unblocked_track_start(
+pub(super) fn unblocked_track_start(
     composition: &Composition,
     track_id: &str,
     requested_start_us: i64,
@@ -1496,7 +1496,7 @@ fn set_text_clip_bounds(
     Ok(())
 }
 
-fn clipboard_item(composition: &Composition, clip_id: &str) -> Option<ClipboardClipItem> {
+pub(super) fn clipboard_item(composition: &Composition, clip_id: &str) -> Option<ClipboardClipItem> {
     let disabled = composition.clip_is_disabled(clip_id);
     let effects = composition
         .clip_effects
@@ -1590,7 +1590,7 @@ fn solid_background_color(composition: &Composition, clip_id: &str) -> Option<St
         .then(|| composition.canvas_background_color(clip_id).to_owned())
 }
 
-fn payload_linked_groups(
+pub(super) fn payload_linked_groups(
     composition: &Composition,
     ids: &[String],
     items: &[ClipboardClipItem],
@@ -1613,7 +1613,7 @@ fn payload_linked_groups(
         .collect()
 }
 
-fn insert_pasted_clip(
+pub(super) fn insert_pasted_clip(
     composition: &mut Composition,
     item: &ClipboardClipItem,
     new_clip_id: &str,

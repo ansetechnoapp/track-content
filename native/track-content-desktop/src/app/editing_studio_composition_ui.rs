@@ -766,7 +766,7 @@ pub(super) fn embedded_timeline_panel_ui(
         height,
         false,
         compact,
-        false,
+        true,
         project_title,
     );
 

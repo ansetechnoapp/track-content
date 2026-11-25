@@ -1,12 +1,45 @@
-use super::app_state::{DesignBoardColumns, EditingStudioView};
+#[path = "editing_studio_design_ui/timeline_images_ui.rs"]
+mod timeline_images_ui;
+
+use super::app_state::{
+    DesignBoardColumns, EditingStudioUiState, EditingStudioView, FrameReviewRightTab,
+};
 use crate::editing_studio::Workspace as StudioWorkspace;
 use crate::editing_studio::{
     DesignAnchor, DesignAnchorTool, DesignBoard, DesignComment, DesignCommentKind, DesignFrame,
-    DesignRevision, DesignScene, REQUIRED_DESIGN_FRAMES_PER_SCENE,
+    DesignRevision, DesignScene, REQUIRED_DESIGN_FRAMES_PER_SCENE, timeline_image_entries,
 };
 use eframe::egui;
 
 use super::editing_studio_theme::*;
+
+fn active_right_tab(
+    workspace: &StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+) -> FrameReviewRightTab {
+    if workspace.video_capture.active {
+        editor_ui.frame_review_right_tab = FrameReviewRightTab::VideoCaptures;
+        editor_ui.frame_review_tab_project_id = workspace.project_id.clone();
+        return FrameReviewRightTab::VideoCaptures;
+    }
+    if editor_ui.frame_review_tab_project_id != workspace.project_id
+        && !workspace.project_id.trim().is_empty()
+    {
+        let has_board_scenes = workspace
+            .design
+            .board
+            .as_ref()
+            .is_some_and(|board| !board.scenes.is_empty());
+        if has_board_scenes {
+            editor_ui.frame_review_right_tab = FrameReviewRightTab::DesignBoard;
+            editor_ui.frame_review_tab_project_id = workspace.project_id.clone();
+        } else if workspace.design.board.is_some() || !workspace.design.loading {
+            editor_ui.frame_review_right_tab = FrameReviewRightTab::TimelineImages;
+            editor_ui.frame_review_tab_project_id = workspace.project_id.clone();
+        }
+    }
+    editor_ui.frame_review_right_tab
+}
 
 fn refresh_design_button(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
     if ui.small_button("⟳ Actualiser").clicked() {
@@ -71,13 +104,22 @@ pub(super) fn frame_panel_ui(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
     height: f32,
     preview_revision_id: Option<&str>,
 ) -> Option<egui::Rect> {
-    if workspace.video_capture.active {
-        return super::editing_studio_video_capture_ui::video_capture_preview_ui(
-            ui, ctx, workspace, height,
-        );
+    match active_right_tab(workspace, editor_ui) {
+        FrameReviewRightTab::VideoCaptures => {
+            return super::editing_studio_video_capture_ui::video_capture_preview_ui(
+                ui, ctx, workspace, height,
+            );
+        }
+        FrameReviewRightTab::TimelineImages => {
+            return timeline_images_ui::timeline_image_preview_ui(
+                ui, ctx, workspace, editor_ui, height,
+            );
+        }
+        FrameReviewRightTab::DesignBoard => {}
     }
     workspace.refresh_design(false);
     workspace.design.image_rect = None;
@@ -444,8 +486,13 @@ fn paint_anchors(ui: &egui::Ui, workspace: &StudioWorkspace, image_rect: egui::R
 pub(super) fn comments_panel_ui(
     ui: &mut egui::Ui,
     workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
     compact_stack: bool,
 ) {
+    if active_right_tab(workspace, editor_ui) == FrameReviewRightTab::TimelineImages {
+        timeline_images_ui::timeline_image_details_ui(ui, workspace, editor_ui);
+        return;
+    }
     workspace.refresh_design(false);
     let selected = workspace.design.selected_revision_id.clone();
     let revision = find_revision(workspace.design.board.as_ref(), &selected).cloned();
@@ -1006,35 +1053,70 @@ pub(super) fn board_strip_ui(
 pub(super) fn board_inline_ui(
     ui: &mut egui::Ui,
     workspace: &mut StudioWorkspace,
-    view: &mut EditingStudioView,
-    board_open: &mut bool,
-    columns: &mut DesignBoardColumns,
-    reveal_revision_id: &mut Option<String>,
-    board_selection_revision_id: &mut Option<String>,
+    editor_ui: &mut EditingStudioUiState,
 ) {
-    ui.horizontal(|ui| {
-        let is_board = !workspace.video_capture.active;
+    let tab = active_right_tab(workspace, editor_ui);
+    let timeline_count = workspace
+        .composition
+        .active
+        .as_ref()
+        .map(|comp| timeline_image_entries(comp).len())
+        .unwrap_or(0);
+    ui.horizontal_wrapped(|ui| {
         if ui
-            .selectable_label(is_board, "Planche de conception (12 frames)")
+            .selectable_label(
+                tab == FrameReviewRightTab::TimelineImages,
+                format!("Images de la timeline ({timeline_count})"),
+            )
             .clicked()
         {
             workspace.video_capture.active = false;
+            editor_ui.frame_review_right_tab = FrameReviewRightTab::TimelineImages;
+            editor_ui.frame_review_tab_project_id = workspace.project_id.clone();
         }
-        let is_video = workspace.video_capture.active;
         if ui
-            .selectable_label(is_video, "Captures vidéo du projet")
+            .selectable_label(
+                tab == FrameReviewRightTab::DesignBoard,
+                "Planche de conception (12 frames)",
+            )
+            .clicked()
+        {
+            workspace.video_capture.active = false;
+            editor_ui.frame_review_right_tab = FrameReviewRightTab::DesignBoard;
+            editor_ui.frame_review_tab_project_id = workspace.project_id.clone();
+        }
+        if ui
+            .selectable_label(
+                tab == FrameReviewRightTab::VideoCaptures,
+                "Captures vidéo du projet",
+            )
             .clicked()
         {
             workspace.video_capture.active = true;
+            editor_ui.frame_review_right_tab = FrameReviewRightTab::VideoCaptures;
+            editor_ui.frame_review_tab_project_id = workspace.project_id.clone();
         }
     });
     ui.add_space(4.0);
 
-    if workspace.video_capture.active {
-        let ctx = ui.ctx().clone();
-        super::editing_studio_video_capture_ui::video_capture_board_ui(ui, &ctx, workspace);
-        return;
+    match active_right_tab(workspace, editor_ui) {
+        FrameReviewRightTab::TimelineImages => {
+            let ctx = ui.ctx().clone();
+            timeline_images_ui::timeline_images_board_ui(ui, &ctx, workspace, editor_ui);
+            return;
+        }
+        FrameReviewRightTab::VideoCaptures => {
+            let ctx = ui.ctx().clone();
+            super::editing_studio_video_capture_ui::video_capture_board_ui(ui, &ctx, workspace);
+            return;
+        }
+        FrameReviewRightTab::DesignBoard => {}
     }
+    let view = &mut editor_ui.view;
+    let board_open = &mut editor_ui.design_board_open;
+    let columns = &mut editor_ui.design_board_columns;
+    let reveal_revision_id = &mut editor_ui.design_timeline.reveal_revision_id;
+    let board_selection_revision_id = &mut editor_ui.design_timeline.board_selection_revision_id;
 
     let board_snapshot = workspace.design.board.clone();
     ui.set_min_width(ui.available_width());
