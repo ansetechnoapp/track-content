@@ -32,6 +32,7 @@ mod text_audio;
 mod text_audio_proposals;
 mod text_motion_templates;
 mod timeline_edit;
+mod timeline_images;
 mod timeline_recap;
 mod timeline_recap_render;
 mod tts_catalog;
@@ -113,7 +114,11 @@ pub use creative_system::{
 pub use design::{
     DesignAnchor, DesignBoard, DesignComment, DesignCommentDraft, DesignCommentKind,
     DesignEventsPage, DesignFrame, DesignPlanRequest, DesignPresentRequest, DesignRevision,
-    DesignScene, DesignStore, REQUIRED_DESIGN_FRAMES_PER_SCENE,
+    DesignScene, DesignStore, REQUIRED_DESIGN_FRAMES_PER_SCENE, TimelineBoardImportItem,
+};
+pub use timeline_images::{
+    TimelineImageEntry, TimelineImageFilter, TimelineImageSort, TimelineImageSource,
+    filter_timeline_images, timeline_image_entries, track_image_summaries,
 };
 pub(crate) use media::{extract_frame_png, extract_frame_png_at_us};
 pub use media::{
@@ -226,11 +231,13 @@ pub use video_capture::{VideoCaptureFrame, VideoCaptureMode, VideoCaptureState};
 pub(crate) use video_montage_skills::video_montage_skills_catalog;
 pub use workspace::TimelineDragMode;
 pub(crate) use workspace::detect_voice_pause_ends;
+pub(crate) use workspace::read_image_preview_scaled;
 pub use workspace::{
     AppliedProposal, CompositionEditorState, CompositionPreviewAsset, CompositionSpeechJobState,
     CorrectionReview, DesignAnchorTool, PreparedRecapClip, RECAP_TRACK_NAME, RecapClipReceipt,
     ReviewFilter, TimelineShareContext, TimelineShareSnapshot, TimelineShareTarget, WorkAreaRange,
     Workspace, import_recap_media, snap_time_to_timeline, timeline_share_target_label,
+    TrackPasteTiming, TrackTransferMode, TrackTransferTarget,
 };
 
 pub fn import_request(

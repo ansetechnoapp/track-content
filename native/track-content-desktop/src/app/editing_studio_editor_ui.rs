@@ -37,8 +37,8 @@ const FRAME_REVIEW_PREVIEW_MIN_HEIGHT: f32 = 190.0;
 const FRAME_REVIEW_COMPACT_PREVIEW_MAX_HEIGHT: f32 = 410.0;
 const FRAME_REVIEW_COMPACT_COMMENTS_MIN_HEIGHT: f32 = 180.0;
 const VIDEO_REVIEW_STAGE_MIN_WIDTH: f32 = 250.0;
-const FRAME_REVIEW_TIMELINE_DEFAULT_HEIGHT: f32 = 240.0;
-const FRAME_REVIEW_TIMELINE_MIN_HEIGHT: f32 = 180.0;
+const FRAME_REVIEW_TIMELINE_DEFAULT_HEIGHT: f32 = 270.0;
+const FRAME_REVIEW_TIMELINE_MIN_HEIGHT: f32 = 210.0;
 const FRAME_REVIEW_TIMELINE_MAX_HEIGHT: f32 = 500.0;
 const FRAME_REVIEW_STAGE_MIN_HEIGHT: f32 = 320.0;
 const FRAME_REVIEW_STAGE_SCROLL_MIN_HEIGHT: f32 = 160.0;
@@ -1259,6 +1259,7 @@ fn frame_review_panels_layout(
                     frame_review_comments_panel(
                         ui,
                         workspace,
+                        editor_ui,
                         left_width,
                         comments_height,
                         false,
@@ -1321,6 +1322,7 @@ fn frame_review_panels_layout(
                 frame_review_comments_panel(
                     ui,
                     workspace,
+                    editor_ui,
                     stack_width,
                     comments_height,
                     true,
@@ -1363,6 +1365,7 @@ fn frame_review_preview_panel(
                         ui,
                         ctx,
                         workspace,
+                        editor_ui,
                         inner_height,
                         preview_revision_id.as_deref(),
                     );
@@ -1374,6 +1377,7 @@ fn frame_review_preview_panel(
 fn frame_review_comments_panel(
     ui: &mut egui::Ui,
     workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
     width: f32,
     height: f32,
     compact_stack: bool,
@@ -1397,7 +1401,7 @@ fn frame_review_comments_panel(
                             "Relâche le curseur pour synchroniser les remarques avec cette frame.",
                         );
                     } else {
-                        comments_panel_ui(ui, workspace, compact_stack);
+                        comments_panel_ui(ui, workspace, editor_ui, compact_stack);
                     }
                 });
         },
@@ -1425,15 +1429,7 @@ fn board_inline_panel_ui(
                         (width - 22.0).max(120.0),
                         (height - 22.0).max(120.0),
                     ));
-                    board_inline_ui(
-                        ui,
-                        workspace,
-                        &mut editor_ui.view,
-                        &mut editor_ui.design_board_open,
-                        &mut editor_ui.design_board_columns,
-                        &mut editor_ui.design_timeline.reveal_revision_id,
-                        &mut editor_ui.design_timeline.board_selection_revision_id,
-                    );
+                    board_inline_ui(ui, workspace, editor_ui);
                 });
         },
     );
