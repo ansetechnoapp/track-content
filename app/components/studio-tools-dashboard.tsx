@@ -32,7 +32,7 @@ export default function StudioToolsDashboard({ activeProjectId, activeProject, p
       { label: "Préparer l’audio", detail: "Nettoyer la narration, gérer les prises Audacity et préparer des sous-titres exploitables.", keys: ["voice", "audio"] },
       { label: "Construire", detail: "Préparer une structure sans remplacer CapCut.", keys: ["motion", "frame-animation"] },
       { label: "Vectoriser", detail: "Préparer une illustration en animation pour CapCut.", keys: ["vectorize"] },
-      { label: "Dossiers et automatisation", detail: "Suivre les projets, copier les prompts et lancer des tâches locales déclarées.", keys: ["dossiers", "scripts"] },
+      { label: "Dossiers et prompts", detail: "Suivre les projets et copier les prompts.", keys: ["dossiers"] },
       { label: "Contrôler CapCut", detail: "Auditer, sécuriser et documenter un brouillon.", keys: ["capcut"] },
     ];
     return (
@@ -61,7 +61,6 @@ export default function StudioToolsDashboard({ activeProjectId, activeProject, p
         {hasProject ? <>
           <div className="tools-dashboard-actions" aria-label="Actions rapides">
             <button type="button" className="tools-dashboard-primary-action" onClick={() => onNavigate({ environment: "tools", tool: hasCapCut ? "captures" : "media" })}><span aria-hidden="true">▣</span><span><strong>{hasCapCut ? "Analyser un nouveau rush" : "Ouvrir les médias du projet"}</strong><small>{hasCapCut ? "Captures visuelles et brief éditorial" : "Sources et classification"}</small></span><b aria-hidden="true">→</b></button>
-            <button type="button" className="tools-dashboard-secondary-action" onClick={() => onNavigate({ environment: "tools", tool: "scripts" })}><span aria-hidden="true">⌘</span><span><strong>Orchestrer avec des scripts</strong><small>Tâches, workflows et templates agent</small></span><b aria-hidden="true">→</b></button>
           </div>
           <div className="tools-dashboard-panels">
             <ToolsReviewCenter projectId={activeProjectId} />

@@ -2,7 +2,16 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildAgentScriptCommandPlan, getAgentScript, listAgentScripts, resolveAgentCommand, resolveWorkflowStepInputs, validateAgentScriptInputs } from "./agent-script-registry.mjs";
+import {
+  agentScriptAllowsConversationApproval,
+  agentScriptNeedsHumanApproval,
+  buildAgentScriptCommandPlan,
+  getAgentScript,
+  listAgentScripts,
+  resolveAgentCommand,
+  resolveWorkflowStepInputs,
+  validateAgentScriptInputs,
+} from "./agent-script-registry.mjs";
 import {
   appendAgentRunLog,
   MAX_AGENT_RUN_LOG_LINES,
@@ -139,10 +148,7 @@ export function createConversationApproval(scriptId, projectId, inputs, approval
   };
 }
 
-export function agentScriptAllowsConversationApproval(scriptId) {
-  const script = getAgentScript(scriptId);
-  return script?.desktopApprovalOnly === true && script.conversationApprovalAllowed === true;
-}
+export { agentScriptAllowsConversationApproval };
 
 class RunPersistenceError extends Error {
   constructor(runId, cause) {
@@ -210,33 +216,13 @@ function allCommandPreviews(script, inputs) {
   });
 }
 
-function allScriptsAreReadOnly(script) {
-  if (script.type === "template") return true;
-  if (script.risk !== "read") return false;
-  return (script.steps || []).every((step) => {
-    const child = getAgentScript(step.scriptId);
-    return child ? allScriptsAreReadOnly(child) : false;
-  });
-}
-
 export function agentScriptExecutionTimeoutMs(script) {
   const renderMayRunLonger = script?.risk === "render" && script?.resources?.locks?.includes("heavy-render");
   const maximumMs = renderMayRunLonger ? 90 * 60 * 1000 : 30 * 60 * 1000;
   return Math.min(maximumMs, Math.max(10 * 60 * 1000, Number(script?.timeoutSeconds || 600) * 1000));
 }
 
-export function agentScriptNeedsHumanApproval(scriptId) {
-  const script = getAgentScript(scriptId);
-  if (!script) throw new Error("Script agent inconnu.");
-  // This one operation updates only the derived project identity projection.
-  // It is explicitly authorized by the repository owner and remains closed,
-  // reversible, preflighted against exact identities, and scheduler-locked.
-  if (script.id === "project.registry-sync"
-    && script.automaticMaintenance === true
-    && script.risk === "write"
-    && script.resources?.locks?.includes("project-registry-write")) return false;
-  return !allScriptsAreReadOnly(script);
-}
+export { agentScriptNeedsHumanApproval };
 
 export async function executeDefinition(script, run, owner, controller, parentStep = null, inputs = run.inputs, persist = persistRun) {
   if (controller.signal.aborted) throw Object.assign(new Error("Exécution annulée."), { code: "ABORT_ERR" });
@@ -375,7 +361,7 @@ export async function executeRun(run, owner, script, { persist = persistRun } = 
     }, 200);
     cancellationTimer.unref?.();
     const maintenanceSync = script.id === "project.registry-sync" && script.automaticMaintenance === true;
-    log(run, "system", allScriptsAreReadOnly(script)
+    log(run, "system", !agentScriptNeedsHumanApproval(script.id) && !maintenanceSync
       ? "Mode lecture seule confirmé."
       : maintenanceSync
         ? "Projection d’identités dérivée autorisée automatiquement; sources précontrôlées et verrouillées par le scheduler."

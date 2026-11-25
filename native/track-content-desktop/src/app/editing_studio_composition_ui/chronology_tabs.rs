@@ -44,7 +44,7 @@ pub(super) fn chronology_tabs_bar(
     let item_spacing = ui.spacing().item_spacing.x;
     let content_width = tab_layouts.iter().map(|tab| tab.4).sum::<f32>()
         + item_spacing * tab_layouts.len().saturating_sub(1) as f32;
-    let tabs_width = (width - 38.0).max(0.0);
+    let tabs_width = (width - 6.0).max(0.0);
     let has_overflow = content_width > (tabs_width - 6.0).max(0.0);
     let bar_height = if has_overflow { 36.0 } else { 28.0 };
     let (bar_rect, _) = ui.allocate_exact_size(egui::vec2(width, bar_height), egui::Sense::hover());
@@ -59,28 +59,11 @@ pub(super) fn chronology_tabs_bar(
             .id_salt("studio-chronology-tabs")
             .max_rect(egui::Rect::from_min_max(
                 bar_rect.min + egui::vec2(3.0, 1.0),
-                egui::pos2((bar_rect.right() - 35.0).max(bar_rect.left()), bar_rect.bottom() - 1.0),
+                egui::pos2((bar_rect.right() - 3.0).max(bar_rect.left()), bar_rect.bottom() - 1.0),
             ))
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
     tabs_container.set_clip_rect(bar_rect);
-    let create_rect = egui::Rect::from_min_max(
-        egui::pos2((bar_rect.right() - 32.0).max(bar_rect.left()), bar_rect.top() + 1.0),
-        egui::pos2(bar_rect.right() - 2.0, bar_rect.bottom() - 1.0),
-    );
-    let mut create_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .id_salt("studio-chronology-create")
-            .max_rect(create_rect)
-            .layout(egui::Layout::top_down(egui::Align::Center)),
-    );
-    let create_enabled = workspace.composition.can_create_chronology();
-    let create_response = create_ui
-        .add_enabled(create_enabled, egui::Button::new("+"))
-        .on_hover_text("Créer une chronologie");
-    if create_response.clicked() {
-        workspace.composition.create_new_chronology();
-    }
     let active_id = workspace
         .composition
         .active

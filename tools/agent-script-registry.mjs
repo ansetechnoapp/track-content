@@ -2462,6 +2462,33 @@ export function getAgentScript(scriptId) {
   return AGENT_SCRIPTS.find((script) => script.id === String(scriptId || "")) || null;
 }
 
+function allScriptsAreReadOnly(script) {
+  if (script.type === "template") return true;
+  if (script.risk !== "read") return false;
+  return (script.steps || []).every((step) => {
+    const child = getAgentScript(step.scriptId);
+    return child ? allScriptsAreReadOnly(child) : false;
+  });
+}
+
+export function agentScriptNeedsHumanApproval(scriptId) {
+  const script = getAgentScript(scriptId);
+  if (!script) throw new Error("Script agent inconnu.");
+  // This one operation updates only the derived project identity projection.
+  // It is explicitly authorized by the repository owner and remains closed,
+  // reversible, preflighted against exact identities, and scheduler-locked.
+  if (script.id === "project.registry-sync"
+    && script.automaticMaintenance === true
+    && script.risk === "write"
+    && script.resources?.locks?.includes("project-registry-write")) return false;
+  return !allScriptsAreReadOnly(script);
+}
+
+export function agentScriptAllowsConversationApproval(scriptId) {
+  const script = getAgentScript(scriptId);
+  return script?.desktopApprovalOnly === true && script.conversationApprovalAllowed === true;
+}
+
 export function listAgentScripts() {
   return AGENT_SCRIPTS.map((script) => serializeAgentScript(script));
 }

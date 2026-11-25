@@ -286,21 +286,6 @@ export const appApi = createApi({
       transformResponse: parseAgentScriptCatalogResponse,
       providesTags: (_result, _error, arg) => [{ type: "AgentScripts", id: "LIST:" + arg.projectId }],
     }),
-    startAgentScript: builder.mutation<AgentScriptRun, {
-      projectId: string;
-      scriptId: string;
-      inputs?: Record<string, string>;
-      dryRun?: boolean;
-    }>({
-      query: ({ projectId, ...body }) => ({
-        url: "api/agent-scripts?projectId=" + encodeURIComponent(projectId),
-        method: "POST",
-        body,
-        headers: { "Content-Type": "application/json" },
-      }),
-      transformResponse: parseAgentScriptRunResponse,
-      invalidatesTags: (_result, _error, arg) => [{ type: "AgentScripts", id: "LIST:" + arg.projectId }],
-    }),
     cancelAgentScript: builder.mutation<AgentScriptRun, { projectId: string; runId: string }>({
       query: ({ projectId, runId }) => ({
         url: "api/agent-scripts/runs/" + encodeURIComponent(runId) + "?projectId=" + encodeURIComponent(projectId),
@@ -601,7 +586,6 @@ export const {
   useToolsArtifactsQuery,
   useCreateToolsArtifactMutation,
   useAgentScriptsQuery,
-  useStartAgentScriptMutation,
   useCancelAgentScriptMutation,
   useRenderDynamicTextMutation,
   useToolsHealthQuery,

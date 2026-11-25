@@ -2,9 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-const [manager, scriptManager, api, thunks] = await Promise.all([
+const [manager, api, thunks] = await Promise.all([
   readFile(new URL("../app/components/studio-project-manager.tsx", import.meta.url), "utf8"),
-  readFile(new URL("../app/components/agent-script-manager.tsx", import.meta.url), "utf8"),
   readFile(new URL("../app/store/api.ts", import.meta.url), "utf8"),
   readFile(new URL("../app/store/workspace-thunks.ts", import.meta.url), "utf8"),
 ]);
@@ -69,14 +68,11 @@ test("le projet créé sauvegarde intention et champs de sortie existants via le
   assert.match(thunks, /export const upsertProject = createAsyncThunk/);
 });
 
-test("le plan et les scripts restent liés au projectId actif dans la surface /tools", async () => {
+test("l’ancien écran web des scripts agents est retiré et le workspace /tools reste lié au projectId actif", async () => {
   const workspace = await readFile(new URL("../app/components/studio-tool-workspace.tsx", import.meta.url), "utf8");
-  assert.match(workspace, /productionIntent=\{activeProject\?\.productionIntent\}/);
   assert.match(workspace, /projectId=\{activeProjectId\}/);
-  assert.match(workspace, /format=\{activeProject\?\.format/);
-  assert.match(scriptManager, /createProductionPlan\(/);
-  assert.match(scriptManager, /useAgentScriptsQuery\(\{ projectId \}/);
-  assert.match(scriptManager, /startScript\(\{ projectId, scriptId: selected\.id/);
+  assert.doesNotMatch(workspace, /AgentScriptManager/);
+  await assert.rejects(readFile(new URL("../app/components/agent-script-manager.tsx", import.meta.url)));
 });
 
 test("les mutations de scripts invalident le cache propre au même projet", () => {

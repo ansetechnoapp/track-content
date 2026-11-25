@@ -122,25 +122,20 @@ mod text_audio_timeline_scale_tests {
     }
 
     #[test]
-    fn capcut_caption_shortcut_opens_video_montage_panel() {
-        use super::super::app_state::{
-            EditingStudioCompositionPanel, EditingStudioTimelineSidebar, EditingStudioView,
-        };
+    fn capcut_caption_shortcut_opens_text_workshop_panel() {
+        use super::super::app_state::{EditingStudioView, TextAudioCompactPanel};
 
         let mut state = EditingStudioUiState::default();
         super::open_capcut_caption_panel(&mut state);
 
-        assert_eq!(state.view, EditingStudioView::MontageVideo);
-        assert_eq!(state.composition_panel, EditingStudioCompositionPanel::Text);
+        assert_eq!(state.view, EditingStudioView::TextAudioWorkshop);
         assert_eq!(
-            state.timeline_composition_panel,
-            EditingStudioCompositionPanel::Text
+            state.text_audio_compact_panel,
+            Some(TextAudioCompactPanel::Script)
         );
-        assert!(state.timeline_workspace_panel_open);
-        assert_eq!(
-            state.timeline_last_open_sidebar,
-            Some(EditingStudioTimelineSidebar::Workspace)
-        );
+        assert!(state.text_audio_captions_open);
+        assert!(!state.text_motion_skills_open);
+        assert!(!state.library_drawer_open);
     }
 
     #[test]
@@ -828,15 +823,13 @@ mod text_audio_timeline_scale_tests {
 }
 
 fn open_capcut_caption_panel(editor_ui: &mut EditingStudioUiState) {
-    use super::app_state::{
-        EditingStudioCompositionPanel, EditingStudioTimelineSidebar, EditingStudioView,
-    };
+    use super::app_state::{EditingStudioView, TextAudioCompactPanel};
 
-    editor_ui.view = EditingStudioView::MontageVideo;
-    editor_ui.composition_panel = EditingStudioCompositionPanel::Text;
-    editor_ui.timeline_composition_panel = EditingStudioCompositionPanel::Text;
-    editor_ui.timeline_workspace_panel_open = true;
-    editor_ui.timeline_last_open_sidebar = Some(EditingStudioTimelineSidebar::Workspace);
+    editor_ui.view = EditingStudioView::TextAudioWorkshop;
+    editor_ui.text_audio_compact_panel = Some(TextAudioCompactPanel::Script);
+    editor_ui.text_audio_captions_open = true;
+    editor_ui.text_motion_skills_open = false;
+    editor_ui.library_drawer_open = false;
 }
 
 pub(super) fn text_audio_workbench_ui(
@@ -856,6 +849,7 @@ pub(super) fn text_audio_workbench_ui(
         editor_ui.text_audio_timeline_zoom = None;
         editor_ui.text_audio_timeline_vertical_scroll = 0.0;
         editor_ui.text_audio_compact_panel = None;
+        editor_ui.text_audio_captions_open = false;
         editor_ui.text_audio_review_note.clear();
     }
     reconcile_selected_passage(workspace, editor_ui);
@@ -1073,13 +1067,12 @@ pub(super) fn text_audio_workbench_ui(
     let open_capcut_captions = ui.horizontal(|ui| {
         ui.button("Importer les légendes CapCut…")
             .on_hover_text(
-                "Ouvre le précontrôle CapCut dans le montage vidéo, sans importer immédiatement.",
+                "Ouvre le précontrôle et l’import direct des sous-titres et légendes CapCut.",
             )
             .clicked()
     });
     if open_capcut_captions.inner {
         open_capcut_caption_panel(editor_ui);
-        return None;
     }
 
     if !editor_ui.design_board_open {
@@ -1509,7 +1502,18 @@ fn script_panel(
             };
             ui.add_space(6.0);
             let script_viewport_height = (panel_viewport_height - header_height - 28.0).max(0.0);
-            if editor_ui.text_motion_skills_open {
+            if editor_ui.text_audio_captions_open {
+                egui::ScrollArea::vertical()
+                    .id_salt("text-audio-captions-panel-scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        super::editing_studio_capcut_ui::panel_contents(
+                            ui,
+                            &mut editor_ui.capcut_caption,
+                            &mut workspace.composition,
+                        );
+                    });
+            } else if editor_ui.text_motion_skills_open {
                 egui::ScrollArea::vertical()
                     .id_salt("text-audio-skills-scroll")
                     .auto_shrink([false, false])
@@ -1548,9 +1552,13 @@ fn script_panel_header(
     let tab_bar = ui.horizontal_wrapped(|ui| {
         let compact = ui.available_width() < 300.0;
         ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
-        let source_width = if compact { 100.0 } else { 88.0 };
+        let source_width = if compact { 72.0 } else { 68.0 };
+        let captions_width = if compact { 88.0 } else { 82.0 };
+        let skills_width = if compact { 56.0 } else { 52.0 };
         let library_width = if compact { 96.0 } else { 88.0 };
-        let source_selected = !editor_ui.text_motion_skills_open && !editor_ui.library_drawer_open;
+        let captions_selected = editor_ui.text_audio_captions_open;
+        let source_selected =
+            !captions_selected && !editor_ui.text_motion_skills_open && !editor_ui.library_drawer_open;
         let source = ui
             .add_sized(
                 egui::vec2(source_width, 24.0),
@@ -1563,10 +1571,22 @@ fn script_panel_header(
                 .frame(false),
             )
             .on_hover_text("Le Script regroupe les textes de la timeline par ordre chronologique.");
+        let captions = ui
+            .add_sized(
+                egui::vec2(captions_width, 24.0),
+                egui::Button::new(
+                    egui::RichText::new("Sous-titres")
+                        .small()
+                        .strong()
+                        .color(if captions_selected { ACCENT() } else { TEXT() }),
+                )
+                .frame(false),
+            )
+            .on_hover_text("Précontrôle, conversion sécurisée et import des sous-titres et légendes CapCut");
         let skills_selected = editor_ui.text_motion_skills_open;
         let skills = ui
             .add_sized(
-                egui::vec2(if compact { 56.0 } else { 52.0 }, 24.0),
+                egui::vec2(skills_width, 24.0),
                 egui::Button::new(
                     egui::RichText::new("Skills")
                         .small()
@@ -1594,29 +1614,36 @@ fn script_panel_header(
             });
         (
             source.rect,
+            captions.rect,
             skills.rect,
             response.rect,
             source_selected,
+            captions_selected,
             skills_selected,
             selected,
             source.clicked(),
+            captions.clicked(),
             skills.clicked(),
             response.clicked(),
         )
     });
     let (
         source_rect,
+        captions_rect,
         skills_rect,
         library_rect,
         source_selected,
+        captions_selected,
         skills_selected,
         library_selected,
         source_clicked,
+        captions_clicked,
         skills_clicked,
         library_clicked,
     ) = tab_bar.inner;
     for (rect, selected) in [
         (source_rect, source_selected),
+        (captions_rect, captions_selected),
         (skills_rect, skills_selected),
         (library_rect, library_selected),
     ] {
@@ -1639,11 +1666,19 @@ fn script_panel_header(
         ],
         egui::Stroke::new(1.0, SEPARATOR()),
     );
+    if captions_clicked {
+        editor_ui.text_audio_captions_open = true;
+        editor_ui.text_motion_skills_open = false;
+        editor_ui.text_motion_skill_guide_open = None;
+        editor_ui.library_drawer_open = false;
+    }
     if source_clicked {
+        editor_ui.text_audio_captions_open = false;
         editor_ui.text_motion_skills_open = false;
         editor_ui.text_motion_skill_guide_open = None;
     }
     if skills_clicked {
+        editor_ui.text_audio_captions_open = false;
         editor_ui.text_motion_skills_open = true;
         if !editor_ui.text_motion_skills_loaded {
             editor_ui.text_motion_skills_deleted =
@@ -1652,6 +1687,7 @@ fn script_panel_header(
         }
     }
     if library_clicked {
+        editor_ui.text_audio_captions_open = false;
         editor_ui.text_motion_skills_open = false;
         editor_ui.text_motion_skill_guide_open = None;
         editor_ui.library_drawer_open = !library_selected;

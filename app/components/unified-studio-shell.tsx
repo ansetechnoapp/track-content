@@ -458,7 +458,6 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
     const linkedDraftId = activeProject?.capcutDrafts?.[0]?.draftId || activeProject?.comparison?.capcutDraftId || "";
     const hyperFramesTool = route.tool === "hyperframes" || route.tool === "motion-hyperframes";
     const vectorizeTool = route.tool === "vectorize";
-    const scriptsTool = route.tool === "scripts";
     const mediaTool = route.tool === "media";
     const projectlessTool = toolRequirement === "none";
     if (!projectlessTool && (!activeProjectId || !activeProject || (toolRequirement === "capcut" && (!linkedDraftId || activeCapCutLinkRequirementError(activeProject))))) return <StudioProjectRequired projects={projects} onCreateProject={() => openNewProjectManager()} />;
@@ -473,7 +472,7 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
     return <div className="studio-tool-environments"><section key={route.tool} className="studio-tool-environment is-active">
       <div className="tools-scope-banner">
         <div><span>CONTEXTE EXPLICITE</span><strong>{contextLabel}</strong></div>
-        <div><span>{hyperFramesTool || vectorizeTool || scriptsTool || mediaTool ? "OUTIL LOCAL" : "DOSSIER VIDÉO · CAPCUT"}</span><small>{route.tool === "motion-hyperframes" ? "123 recettes Motion · aperçu et rendu HyperFrames locaux · liaison CapCut facultative" : hyperFramesTool ? "Rendu HyperFrames local · liaison CapCut facultative" : vectorizeTool ? "Vectorisation locale · liaison CapCut facultative" : scriptsTool ? "Registre déclaré · exécution terminal sans shell arbitraire" : mediaTool ? "Catalogue média · liaison CapCut facultative" : `${draftLabel} · liaison obligatoire`}</small></div>
+        <div><span>{hyperFramesTool || vectorizeTool || mediaTool ? "OUTIL LOCAL" : "DOSSIER VIDÉO · CAPCUT"}</span><small>{route.tool === "motion-hyperframes" ? "123 recettes Motion · aperçu et rendu HyperFrames locaux · liaison CapCut facultative" : hyperFramesTool ? "Rendu HyperFrames local · liaison CapCut facultative" : vectorizeTool ? "Vectorisation locale · liaison CapCut facultative" : mediaTool ? "Catalogue média · liaison CapCut facultative" : `${draftLabel} · liaison obligatoire`}</small></div>
       </div>
       <StudioToolHeader>
         <StudioToolWorkspace

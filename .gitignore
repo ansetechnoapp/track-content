@@ -47,8 +47,17 @@ yarn-error.log*
 /.wrangler/
 /_site-publish/
 /outputs/
+/output/
 # Résultats et captures de contrôles ponctuels créés à la racine du checkout
 /target/
+/target-*/
+/native/track-content-desktop/target/
+/native/track-content-desktop/target-*/
+/.openai/
+/generated_images/
+/hub-images/.staging/
+bun.lock
+bun.lockb
 /siso_result.json
 /work/
 /.tmp/
@@ -190,6 +199,9 @@ tools/.codex-temp-*
 # l'audit. Connu : les liens image des README pointent désormais des fichiers non commités.
 /design/native-desktop-mockups/**/*.png
 /design/native-desktop-mockups/**/*.svg
+# Snapshots de captures intermédiaires de tests de maquettes (current-build, post-build)
+/design/native-desktop-mockups/**/current-build-*/snapshots.json
+/design/native-desktop-mockups/**/post-build-*/snapshots.json
 
 # Exécutables copiés à côté d'une maquette après un build de diagnostic. Un binaire
 # de 80 Mo dépasse le délai d'upload du receive-pack et fait échouer le push en 408,

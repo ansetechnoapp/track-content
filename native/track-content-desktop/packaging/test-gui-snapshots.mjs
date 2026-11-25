@@ -206,6 +206,7 @@ const data = isPrimaryWorktree || !worktreeId
   : path.join(userProfile, ".track-content/worktrees", worktreeId, "TrackContent/Desktop");
 const candidateWaveformPath = path.join(data, "editing-studio", "audio-cache", "edge-tts-fr-FR-VivienneMultilingualNeural-01b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7.png");
 const brollFixture = ["broll-assembly", "broll-empty"].includes(studioFixture);
+const syntheticBrollAssets = brollFixture || studioFixture === "chronologies";
 const brollAssetsDir = path.join(data, "editing-studio", "gui-fixture", "broll-assets");
 const brollVideoPath = path.join(brollAssetsDir, "plan-synthetique.mp4");
 const brollImagePath = path.join(brollAssetsDir, "visuel-synthetique.png");
@@ -247,7 +248,7 @@ await mkdir(local, { recursive: true });
 await mkdir(userProfile, { recursive: true });
 await mkdir(data, { recursive: true });
 let brollMediaHashes = null;
-if (brollFixture) {
+if (syntheticBrollAssets) {
   await mkdir(brollAssetsDir, { recursive: true });
   const generatedVideo = await runLocalCommand("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y",
     "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=12", "-t", "4", "-an",
@@ -305,8 +306,8 @@ const additionalEnv = {
   ...(studioFixture === "audio-candidate" ? { TRACK_GUI_AUDIO_CANDIDATE_WAVEFORM_PATH: candidateWaveformPath } : {}),
   TRACK_GUI_MISSING_MEDIA_FIXTURE: studioFixture === "missing-media" ? "1" : "0",
   ...(studioFixture === "empty-workspace" ? { TRACK_GUI_STUDIO_EMPTY_WORKSPACE_FIXTURE: "1" } : {}),
-  ...(brollFixture ? {
-    TRACK_GUI_BROLL_TIMELINE_FIXTURE: "1",
+  ...(brollFixture ? { TRACK_GUI_BROLL_TIMELINE_FIXTURE: "1" } : {}),
+  ...(syntheticBrollAssets ? {
     TRACK_GUI_BROLL_VIDEO_PATH: brollVideoPath,
     TRACK_GUI_BROLL_VIDEO_SHA256: brollMediaHashes.video,
     TRACK_GUI_BROLL_IMAGE_PATH: brollImagePath,
@@ -467,7 +468,7 @@ if (studioFixture === "review") {
   db.prepare("INSERT INTO studio_comment_revisions(comment_id,revision,body,actor,created_at_ms) VALUES(?,1,?,'user',?)").run(commentId, "Le sujet est trop proche du bord à cet instant.", now);
   db.prepare("INSERT INTO studio_events(project_id,entity_type,entity_id,actor,event_type,payload_json,created_at_ms) VALUES('gui-fixture','version',?,'diagnostic','presented','{}',?)").run(versionId, now);
 }
-if (studioFixture === "composition" || studioFixture === "creative") {
+if (studioFixture === "composition" || studioFixture === "creative" || studioFixture === "chronologies") {
   const compositionId = "c0000000-0000-4000-8000-000000000001";
   const videoAssetId = "c0000000-0000-4000-8000-000000000002";
   const audioAssetId = "c0000000-0000-4000-8000-000000000003";
@@ -512,7 +513,7 @@ if (studioFixture === "composition" || studioFixture === "creative") {
     composition_id: compositionId,
     project_id: "gui-fixture",
     revision: 1,
-    name: "Composition de démonstration",
+    name: studioFixture === "chronologies" ? "Chronologie 01" : "Composition de démonstration",
     width: 1920,
     height: 1080,
     fps_num: 30,
@@ -527,12 +528,12 @@ if (studioFixture === "composition" || studioFixture === "creative") {
           sha256: audioHash, duration_us: 6_000_000, width: 0, height: 0, fps_num: 0, fps_den: 1, waveform_path: waveformPath },
       ] : []),
     ],
-    video_clips: [{ clip_id: "c0000000-0000-4000-8000-000000000004", asset_id: videoAssetId,
+    video_clips: studioFixture === "chronologies" ? [] : [{ clip_id: "c0000000-0000-4000-8000-000000000004", asset_id: videoAssetId,
       start_us: 0, source_in_us: 0, duration_us: 6_000_000 }],
-    text_clips: [{ clip_id: "c0000000-0000-4000-8000-000000000005", start_us: 250_000, duration_us: 4_000_000,
+    text_clips: studioFixture === "chronologies" ? [] : [{ clip_id: "c0000000-0000-4000-8000-000000000005", start_us: 250_000, duration_us: 4_000_000,
       text: "Un montage se construit dans le temps", font_size_px: 78, color_hex: "#F2E8D8",
       x_percent: 50, y_percent: 42, alignment: "center", bold: true }],
-    audio_clips: [{ clip_id: "c0000000-0000-4000-8000-000000000006", asset_id: audioAssetId, kind: "voiceover",
+    audio_clips: studioFixture === "chronologies" ? [] : [{ clip_id: "c0000000-0000-4000-8000-000000000006", asset_id: audioAssetId, kind: "voiceover",
       start_us: 0, source_in_us: 0, duration_us: 6_000_000, gain: 1, fade_in_us: 250_000, fade_out_us: 500_000,
       narration_text: "Voix de démonstration issue d’un signal audio synthétique." },
       ...(audioMixFixture ? [
@@ -587,6 +588,25 @@ if (studioFixture === "composition" || studioFixture === "creative") {
   };
   db.prepare("INSERT INTO studio_compositions(composition_id,project_id,revision,payload_json,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?)")
     .run(compositionId, "gui-fixture", 1, JSON.stringify(composition), now, now);
+
+  if (studioFixture === "chronologies") {
+    for (let index = 2; index <= 12; index += 1) {
+      const createdAt = now + index;
+      const chronologyId = `c0000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+      const chronology = {
+        ...composition,
+        composition_id: chronologyId,
+        revision: 1,
+        name: index === 12
+          ? "Version finale — chronologie de validation particulièrement longue"
+          : `Chronologie ${String(index).padStart(2, "0")}`,
+        created_at_ms: createdAt,
+        updated_at_ms: createdAt,
+      };
+      db.prepare("INSERT INTO studio_compositions(composition_id,project_id,revision,payload_json,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?)")
+        .run(chronologyId, "gui-fixture", 1, JSON.stringify(chronology), createdAt, createdAt);
+    }
+  }
 
   if (studioFixture === "creative") {
     const textClip = (clipId, text, yPercent) => ({

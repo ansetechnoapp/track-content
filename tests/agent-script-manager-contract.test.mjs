@@ -14,15 +14,16 @@ async function source(file) {
   return readFile(new URL(`../${file}`, import.meta.url), "utf8");
 }
 
-test("the agent script registry declares tasks, workflows, templates and utilities", async () => {
-  const [registry, runner, manager, domain, component, shellModules, shellConfiguration, packageJson] = await Promise.all([
+test("the agent script registry declares tasks, workflows, templates and utilities and retires the web screen", async () => {
+  const [registry, runner, manager, domain, operations, shellModules, shellConfiguration, workspace, packageJson] = await Promise.all([
     source("tools/agent-script-registry.mjs"),
     source("tools/agent-script-runner.mjs"),
     source("tools/agent-script-manager.mjs"),
     source("app/domain/agent-scripts.ts"),
-    source("app/components/agent-script-manager.tsx"),
+    source("app/components/tools-operations-panel.tsx"),
     source("app/components/studio-shell-modules.tsx"),
     source("app/components/studio-shell-configuration.tsx"),
+    source("app/components/studio-tool-workspace.tsx"),
     source("package.json"),
   ]);
   assert.match(registry, /export const AGENT_SCRIPTS/);
@@ -37,29 +38,24 @@ test("the agent script registry declares tasks, workflows, templates and utiliti
   assert.match(manager, /agent:scripts/);
   assert.match(manager, /startAgentScriptWorker\(/);
   assert.match(domain, /AgentScriptRun/);
-  assert.match(component, /useAgentScriptsQuery/);
-  assert.match(component, /Prévisualiser sans exécuter/);
-  assert.match(component, /Lancer le script/);
-  assert.match(shellModules, /AgentScriptManager/);
-  assert.match(shellConfiguration, /scripts:\s*\{\s*label:/);
+  assert.match(operations, /useAgentScriptsQuery/);
+  assert.doesNotMatch(shellModules, /AgentScriptManager|agent-script-manager/);
+  assert.doesNotMatch(shellConfiguration, /scripts:\s*\{\s*label:/);
+  assert.doesNotMatch(workspace, /AgentScriptManager|case "scripts"/);
+  await assert.rejects(source("app/components/agent-script-manager.tsx"));
   assert.match(packageJson, /"agent:scripts": "node tools\/agent-script-manager\.mjs"/);
 });
 
-test("the script catalog distinguishes loading, request failures and genuine empty results", async () => {
-  const [component, api] = await Promise.all([
-    source("app/components/agent-script-manager.tsx"),
+test("the shared operations panel keeps live CLI run visibility with explicit error and refresh controls", async () => {
+  const [operations, api] = await Promise.all([
+    source("app/components/tools-operations-panel.tsx"),
     source("app/store/api.ts"),
   ]);
-  assert.match(component, /currentData: data/);
-  assert.match(component, /Chargement du registre des scripts/);
-  assert.match(component, /Registre indisponible/);
-  assert.match(component, /Actualisation impossible/);
-  assert.match(component, /Le registre ne contient aucun script/);
-  assert.match(component, /Aucun script dans ce filtre/);
-  assert.match(component, /onClick=\{\(\) => void refetch\(\)\}/);
-  assert.match(component, /role=\{message\.kind === "error" \? "alert" : "status"\}/);
+  assert.match(operations, /useAgentScriptsQuery/);
+  assert.match(operations, /Suivi CLI indisponible/);
+  assert.match(operations, /onClick=\{\(\) => void refetch\(\)\}/);
+  assert.match(api, /providesTags: \(_result, _error, arg\) => \[\{ type: "AgentScripts", id: "LIST:" \+ arg\.projectId \}\]/);
   assert.match(api, /invalidatesTags: \(_result, _error, arg\) => \[\{ type: "AgentScripts", id: "LIST:" \+ arg\.projectId \}\]/);
-  assert.doesNotMatch(component, /await refetch\(\)/);
 });
 
 test("the terminal manager exposes a registry plan without executing a command", async () => {

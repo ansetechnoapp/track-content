@@ -398,7 +398,6 @@ pub(super) enum EditingStudioCompositionPanel {
     Sequences,
     #[default]
     Media,
-    Text,
     Skills,
     Effects,
     Quiz,
@@ -900,6 +899,7 @@ pub(super) struct EditingStudioUiState {
     pub(super) library_search: String,
     pub(super) library_drawer_open: bool,
     pub(super) text_audio_compact_panel: Option<TextAudioCompactPanel>,
+    pub(super) text_audio_captions_open: bool,
     pub(super) text_motion_skills_open: bool,
     pub(super) text_motion_skill_expanded: BTreeSet<String>,
     pub(super) text_motion_skills_deleted: BTreeSet<String>,
@@ -2650,40 +2650,42 @@ impl TrackContentApp {
                 let share_selection_fixture_inactive = share_selection_fixture_state == "inactive";
                 let broll_timeline_fixture =
                     std::env::var("TRACK_GUI_BROLL_TIMELINE_FIXTURE").as_deref() == Ok("1");
-                let broll_video_path = if broll_timeline_fixture {
+                let chronology_fixture =
+                    std::env::var("TRACK_GUI_STUDIO_CHRONOLOGY_FIXTURE").as_deref() == Ok("1");
+                let broll_video_path = if broll_timeline_fixture || chronology_fixture {
                     std::env::var("TRACK_GUI_BROLL_VIDEO_PATH")
                         .unwrap_or_else(|_| "C:/gui-fixture/Plan vidéo.mp4".into())
                 } else {
                     "C:/gui-fixture/Plan vidéo.mp4".into()
                 };
-                let broll_video_sha256 = if broll_timeline_fixture {
+                let broll_video_sha256 = if broll_timeline_fixture || chronology_fixture {
                     std::env::var("TRACK_GUI_BROLL_VIDEO_SHA256").unwrap_or_else(|_| "0".repeat(64))
                 } else {
                     "0".repeat(64)
                 };
-                let broll_image_path = if broll_timeline_fixture {
+                let broll_image_path = if broll_timeline_fixture || chronology_fixture {
                     std::env::var("TRACK_GUI_BROLL_IMAGE_PATH")
                         .unwrap_or_else(|_| "C:/gui-fixture/Visuel synthétique.png".into())
                 } else {
                     "C:/gui-fixture/Visuel photo.png".into()
                 };
-                let broll_image_sha256 = if broll_timeline_fixture {
+                let broll_image_sha256 = if broll_timeline_fixture || chronology_fixture {
                     std::env::var("TRACK_GUI_BROLL_IMAGE_SHA256").unwrap_or_else(|_| "1".repeat(64))
                 } else {
                     "1".repeat(64)
                 };
-                let broll_audio_path = if broll_timeline_fixture {
+                let broll_audio_path = if broll_timeline_fixture || chronology_fixture {
                     std::env::var("TRACK_GUI_BROLL_AUDIO_PATH")
                         .unwrap_or_else(|_| "C:/gui-fixture/Voix synthétique.wav".into())
                 } else {
                     "C:/gui-fixture/Ambiance.wav".into()
                 };
-                let broll_audio_sha256 = if broll_timeline_fixture {
+                let broll_audio_sha256 = if broll_timeline_fixture || chronology_fixture {
                     std::env::var("TRACK_GUI_BROLL_AUDIO_SHA256").unwrap_or_else(|_| "2".repeat(64))
                 } else {
                     "2".repeat(64)
                 };
-                let broll_waveform_path = broll_timeline_fixture
+                let broll_waveform_path = (broll_timeline_fixture || chronology_fixture)
                     .then(|| std::env::var("TRACK_GUI_BROLL_WAVEFORM_PATH").ok())
                     .flatten();
                 let mut composition = crate::editing_studio::Composition::blank(
@@ -2897,6 +2899,18 @@ impl TrackContentApp {
                 if !share_selection_fixture {
                     composition.link_clips("mixed-video-clip", "mixed-text")?;
                 }
+                if chronology_fixture {
+                    composition.composition_id =
+                        "c0000000-0000-4000-8000-000000000001".to_owned();
+                    composition.name = "Chronologie 01".to_owned();
+                    composition.video_clips.clear();
+                    composition.image_clips.clear();
+                    composition.text_clips.clear();
+                    composition.audio_clips.clear();
+                    composition.quiz_clips.clear();
+                    composition.image_sequencers.clear();
+                    composition.sequences.clear();
+                }
                 let diagnostic_reference_source = comparison_fixture.then(|| {
                     composition
                         .assets
@@ -2920,6 +2934,35 @@ impl TrackContentApp {
                 workspace
                     .composition
                     .set_diagnostic_composition(composition)?;
+                if chronology_fixture {
+                    let base = workspace
+                        .composition
+                        .active
+                        .as_ref()
+                        .expect("composition diagnostique active")
+                        .clone();
+                    let chronologies = (1..=12)
+                        .map(|index| {
+                            let mut chronology = base.clone();
+                            chronology.composition_id = format!(
+                                "c0000000-0000-4000-8000-{index:012}"
+                            );
+                            chronology.name = if index == 12 {
+                                "Version finale — chronologie de validation particulièrement longue"
+                                    .to_owned()
+                            } else {
+                                format!("Chronologie {index:02}")
+                            };
+                            chronology.created_at_ms =
+                                base.created_at_ms.saturating_add(index as i64);
+                            chronology.updated_at_ms = chronology.created_at_ms;
+                            chronology
+                        })
+                        .collect();
+                    workspace.composition.compositions = chronologies;
+                    workspace.composition.clear_clip_selection();
+                    workspace.composition.playhead_us = 0;
+                }
                 if let Some(source) = diagnostic_reference_source {
                     workspace.reference_players.set_visible_count(comparison_slot_count);
                     for slot_index in 0..comparison_slot_count {
@@ -3009,14 +3052,13 @@ impl TrackContentApp {
                     }
                 }
                 #[cfg(feature = "gui-diagnostics")]
-                if surface == "editing-studio-montage-video"
+                if surface == "editing-studio-text-audio"
                     && std::env::var("TRACK_GUI_STUDIO_TEXT_PANEL_FIXTURE").as_deref() == Ok("1")
                 {
-                    editor_ui.composition_panel = EditingStudioCompositionPanel::Text;
-                    editor_ui.timeline_composition_panel = EditingStudioCompositionPanel::Text;
-                    editor_ui.timeline_workspace_panel_open = true;
-                    editor_ui.timeline_last_open_sidebar =
-                        Some(EditingStudioTimelineSidebar::Workspace);
+                    editor_ui.view = EditingStudioView::TextAudioWorkshop;
+                    editor_ui.text_audio_captions_open = true;
+                    editor_ui.text_motion_skills_open = false;
+                    editor_ui.library_drawer_open = false;
                 }
                 #[cfg(feature = "gui-diagnostics")]
                 if surface == "editing-studio-montage-video"

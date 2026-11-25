@@ -2,8 +2,6 @@
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { desktopDataRoot } from "./desktop-data-root.mjs";
-import { initializeWorktreeRuntime } from "./worktree-runtime.mjs";
 import {
   buildAgentScriptCommandPlan,
   getAgentScript,
@@ -11,19 +9,25 @@ import {
   serializeAgentScript,
   validateAgentScriptInputs,
 } from "./agent-script-registry.mjs";
-import {
-  DEFAULT_AGENT_SCRIPT_WAIT_TIMEOUT_MS,
-  waitForAgentScriptRun,
-} from "./agent-script-run-wait.mjs";
-import { startAgentScriptWorker } from "./agent-script-worker-client.mjs";
-import { recoverAgentRunSnapshot } from "./agent-run-recovery.mjs";
 
-initializeWorktreeRuntime();
-const DESKTOP_SESSION_URL = `${process.env.TRACK_APP_URL || `http://127.0.0.1:${process.env.TRACK_APP_PORT || "3100"}`}/api/desktop/session`;
+const DEFAULT_WAIT_TIMEOUT_MS = 45 * 60 * 1_000;
+let runtimeInitialized = false;
+
+async function ensureWorktreeRuntime() {
+  if (runtimeInitialized) return;
+  const { initializeWorktreeRuntime } = await import("./worktree-runtime.mjs");
+  initializeWorktreeRuntime();
+  runtimeInitialized = true;
+}
+
+function desktopSessionUrl() {
+  return `${process.env.TRACK_APP_URL || `http://127.0.0.1:${process.env.TRACK_APP_PORT || "3100"}`}/api/desktop/session`;
+}
 
 async function resolveRunContext() {
+  await ensureWorktreeRuntime();
   try {
-    const response = await fetch(DESKTOP_SESSION_URL, { signal: AbortSignal.timeout(2500), cache: "no-store" });
+    const response = await fetch(desktopSessionUrl(), { signal: AbortSignal.timeout(2500), cache: "no-store" });
     const session = await response.json();
     if (response.ok
       && session?.service_id === "track-content-web-dev"
@@ -41,6 +45,7 @@ async function resolveRunContext() {
 
 async function loadRunner({ sharedDesktop }) {
   if (sharedDesktop) {
+    const { desktopDataRoot } = await import("./desktop-data-root.mjs");
     process.env.TRACK_AGENT_SCRIPT_RUNS_DIR = path.join(desktopDataRoot(), "agent-script-runs");
   }
   return import("./agent-script-runner.mjs");
@@ -50,15 +55,18 @@ function usage() {
   console.log(`Gestionnaire de scripts agent · Track Content
 
 Usage:
-  pnpm run agent:scripts -- list
-  pnpm run agent:scripts -- commands
-  pnpm run agent:scripts -- search <mot-clé>
-  pnpm run agent:scripts -- quick [alias] [--project-id <id>] [--dry-run]
-  pnpm run agent:scripts -- show <script-id>
-  pnpm run agent:scripts -- plan <script-id> [--input clé=valeur]
-  pnpm run agent:scripts -- run <script-id> --project-id <id> [--dry-run] [--input clé=valeur]
-  pnpm run agent:scripts -- approve-run <script-id> --project-id <id> --approval-text <autorisation> [--input clé=valeur]
-  pnpm run agent:scripts -- status <run-id> --project-id <id>
+  node tools/agent-script-manager.mjs <commande> [...]   (ou pnpm run agent:scripts -- <commande> [...])
+
+Commandes:
+  list [--json]
+  commands [--json]
+  search <mot-clé> [--json]
+  quick [alias] [--project-id <id>] [--dry-run] [--json]
+  show <script-id>
+  plan <script-id> [--inputs-file <fichier.json>] [--input clé=valeur]
+  run <script-id> --project-id <id> [--dry-run] [--inputs-file <fichier.json>] [--input clé=valeur]
+  approve-run <script-id> --project-id <id> --approval-text <autorisation> [--inputs-file <fichier.json>] [--input clé=valeur]
+  status <run-id> --project-id <id>
 
 Raccourcis package.json : pnpm run scripts:list | scripts:commands | scripts:find -- <mot-clé>
                             pnpm run scripts:preflight | scripts:project-audit
@@ -71,20 +79,28 @@ L’attente d’un run est bornée à 45 minutes par défaut; utilise --wait-tim
 
 function parseArgs(argv) {
   argv = argv.filter((value) => value !== "--");
-  const [command = "list", scriptId = ""] = argv;
+  const command = argv[0] || "list";
   const options = {
     command,
-    scriptId,
+    scriptId: "",
     inputs: {},
+    inputsFile: "",
+    json: false,
     dryRun: false,
     projectId: "cli-local",
     projectIdProvided: false,
     approvalText: "",
-    waitTimeoutMs: DEFAULT_AGENT_SCRIPT_WAIT_TIMEOUT_MS,
+    waitTimeoutMs: DEFAULT_WAIT_TIMEOUT_MS,
   };
-  for (let index = 2; index < argv.length; index += 1) {
+  for (let index = 1; index < argv.length; index += 1) {
     const value = argv[index];
     if (value === "--dry-run") options.dryRun = true;
+    else if (value === "--json") options.json = true;
+    else if (value === "--inputs-file") {
+      const inputsFile = argv[++index] || "";
+      if (!inputsFile || inputsFile.startsWith("--")) throw new Error("--inputs-file exige un chemin de fichier JSON.");
+      options.inputsFile = inputsFile;
+    }
     else if (value === "--project-id") {
       const projectId = argv[++index] || "";
       if (!projectId || projectId.startsWith("--")) throw new Error("--project-id exige un identifiant explicite.");
@@ -108,11 +124,36 @@ function parseArgs(argv) {
       const separator = pair.indexOf("=");
       if (separator < 1) throw new Error("Format d’entrée attendu : --input clé=valeur.");
       options.inputs[pair.slice(0, separator)] = pair.slice(separator + 1);
+    } else if (!value.startsWith("-") && !options.scriptId) {
+      options.scriptId = value;
     } else {
       throw new Error(`Option inconnue : ${value}. Utilise « pnpm run agent:scripts -- help ».`);
     }
   }
   return options;
+}
+
+async function resolveInputs(options) {
+  if (!options.inputsFile) return options.inputs;
+  const raw = JSON.parse(await readFile(path.resolve(options.inputsFile), "utf8"));
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("--inputs-file doit contenir un objet JSON { \"clé\": \"valeur\" }.");
+  }
+  const merged = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (value === null || value === undefined) continue;
+    if (Array.isArray(value)) {
+      if (!value.every((item) => ["string", "number", "boolean"].includes(typeof item))) {
+        throw new Error(`Le paramètre « ${key} » dans --inputs-file ne peut contenir que des valeurs scalaires.`);
+      }
+      merged[key] = value.map(String).join("\n");
+    } else if (["string", "number", "boolean"].includes(typeof value)) {
+      merged[key] = String(value);
+    } else {
+      throw new Error(`Le paramètre « ${key} » dans --inputs-file doit être une chaîne, un nombre, un booléen ou une liste de chaînes.`);
+    }
+  }
+  return { ...merged, ...options.inputs };
 }
 
 async function readQuickActions() {
@@ -126,7 +167,14 @@ async function readPackageScripts() {
   return Object.entries(pkg.scripts || {}).map(([name, command]) => ({ name, command }));
 }
 
-function printQuickActions(entries) {
+function printQuickActions(entries, asJson = false) {
+  if (asJson) {
+    console.log(JSON.stringify(entries.map((action) => ({
+      ...action,
+      risk: getAgentScript(action.scriptId)?.risk || "inconnu",
+    })), null, 2));
+    return;
+  }
   console.log("Raccourcis rapides :");
   for (const action of entries) {
     const script = getAgentScript(action.scriptId);
@@ -134,15 +182,24 @@ function printQuickActions(entries) {
   }
 }
 
-async function printCommands() {
-  for (const { name, command } of await readPackageScripts()) console.log(`pnpm run ${name} | ${command}`);
+async function printCommands(asJson = false) {
+  const scripts = await readPackageScripts();
+  if (asJson) {
+    console.log(JSON.stringify(scripts, null, 2));
+    return;
+  }
+  for (const { name, command } of scripts) console.log(`pnpm run ${name} | ${command}`);
 }
 
-async function search(term) {
+async function search(term, asJson = false) {
   const normalized = String(term || "").trim().toLocaleLowerCase("fr");
   if (!normalized) throw new Error("Indique un mot-clé, par exemple « capcut » ou « voice ».");
   const agents = listAgentScripts().filter((script) => [script.id, script.name, script.family, script.description].join(" ").toLocaleLowerCase("fr").includes(normalized));
   const commands = (await readPackageScripts()).filter(({ name, command }) => `${name} ${command}`.toLocaleLowerCase("fr").includes(normalized));
+  if (asJson) {
+    console.log(JSON.stringify({ query: term, scripts: agents, commands }, null, 2));
+    return;
+  }
   console.log("Scripts agents :");
   if (!agents.length) console.log("  Aucun résultat.");
   else for (const script of agents) console.log(`  ${script.id} | ${script.risk} | ${script.name}`);
@@ -157,24 +214,33 @@ async function main() {
   if (options.command === "status") {
     if (!options.scriptId) throw new Error("Indique le run à consulter : status <run-id>.");
     const runContext = await resolveRunContext();
-    // Offline lookup is a local snapshot inspection, never an adopted identity.
-    const run = !runContext.sharedDesktop
-      ? await recoverAgentRunSnapshot({ projectId: options.projectId, runId: options.scriptId })
-      : await (await loadRunner(runContext)).getAgentScriptRun({ owner: runContext.owner, projectId: options.projectId, runId: options.scriptId });
+    let run;
+    if (!runContext.sharedDesktop) {
+      const { recoverAgentRunSnapshot } = await import("./agent-run-recovery.mjs");
+      // Offline lookup is a local snapshot inspection, never an adopted identity.
+      run = await recoverAgentRunSnapshot({ projectId: options.projectId, runId: options.scriptId });
+    } else {
+      run = await (await loadRunner(runContext)).getAgentScriptRun({ owner: runContext.owner, projectId: options.projectId, runId: options.scriptId });
+    }
     if (!run) throw new Error(`Le journal d’exécution du run ${options.scriptId} n’est pas disponible dans les historiques consultés; cela ne prouve pas l’absence d’effet.`);
     if (run.recovery) console.error("Lecture locale d’un journal enregistré, propriétaire de session non confirmé. Le statut persisté ne vérifie ni le worker ni ses effets et n’autorise aucune reprise automatique.");
     console.log(JSON.stringify(run, null, 2));
     return;
   }
   if (options.command === "list") {
-    for (const script of listAgentScripts()) console.log(`${script.id} | ${script.type} | ${script.risk} | ${script.family} | ${script.name}`);
+    const scripts = listAgentScripts();
+    if (options.json) {
+      console.log(JSON.stringify(scripts, null, 2));
+      return;
+    }
+    for (const script of scripts) console.log(`${script.id} | ${script.type} | ${script.risk} | ${script.family} | ${script.name}`);
     return;
   }
-  if (options.command === "commands") return printCommands();
-  if (options.command === "search") return search(options.scriptId);
+  if (options.command === "commands") return printCommands(options.json);
+  if (options.command === "search") return search(options.scriptId, options.json);
   if (options.command === "quick") {
     const actions = await readQuickActions();
-    if (!options.scriptId || options.scriptId === "list") return printQuickActions(actions);
+    if (!options.scriptId || options.scriptId === "list") return printQuickActions(actions, options.json);
     const action = actions.find((entry) => entry.id === options.scriptId);
     if (!action) throw new Error(`Raccourci inconnu : ${options.scriptId}. Lance « pnpm run agent:scripts -- quick » pour les voir.`);
     options.scriptId = action.scriptId;
@@ -186,21 +252,24 @@ async function main() {
     console.log(JSON.stringify(serializeAgentScript(script), null, 2));
     return;
   }
+  const inputs = await resolveInputs(options);
   if (options.command === "plan") {
-    const inputs = validateAgentScriptInputs(script, options.inputs);
+    const validated = validateAgentScriptInputs(script, inputs);
     console.log(JSON.stringify({
       ...serializeAgentScript(script),
-      resolvedInputs: inputs,
-      resolvedCommands: buildAgentScriptCommandPlan(script, inputs),
+      resolvedInputs: validated,
+      resolvedCommands: buildAgentScriptCommandPlan(script, validated),
     }, null, 2));
     return;
   }
   if (options.command !== "run" && options.command !== "quick" && options.command !== "approve-run") throw new Error(`Commande inconnue : ${options.command}`);
-  const runContext = await resolveRunContext();
-  const runOwner = runContext.owner;
-  const { agentScriptAllowsConversationApproval, agentScriptNeedsHumanApproval, createConversationApproval, getAgentScriptRun } = await loadRunner(runContext);
+
+  const {
+    agentScriptAllowsConversationApproval: allowsConversationApproval,
+    agentScriptNeedsHumanApproval: needsHumanApproval,
+  } = await import("./agent-script-registry.mjs");
+
   const conversationApprovalRun = options.command === "approve-run";
-  let humanApproval = null;
   if (options.approvalText && !conversationApprovalRun) {
     throw new Error("--approval-text s’utilise uniquement avec approve-run.");
   }
@@ -208,25 +277,43 @@ async function main() {
     if (options.dryRun) throw new Error("approve-run démarre un vrai run; utilise « plan » pour un aperçu sans exécution.");
     if (!options.projectIdProvided) throw new Error("approve-run exige --project-id explicite pour lier l’autorisation au projet.");
     if (!options.approvalText.trim()) throw new Error("approve-run exige --approval-text avec l’autorisation explicite de l’utilisateur.");
-    humanApproval = createConversationApproval(script.id, options.projectId, options.inputs, options.approvalText);
-  } else if (!options.dryRun && agentScriptNeedsHumanApproval(script.id)) {
-    const approvalPath = agentScriptAllowsConversationApproval(script.id)
+  } else if (!options.dryRun && needsHumanApproval(script.id)) {
+    const approvalPath = allowsConversationApproval(script.id)
       ? ` Cette action autorise aussi « approve-run ${script.id} --project-id <id> --approval-text <autorisation explicite> ».`
       : " Elle exige une confirmation dans Track Content Desktop.";
     throw new Error(`Action protégée; utilise « plan » pour consulter les commandes.${approvalPath}`);
   }
 
+  const runContext = await resolveRunContext();
+  const runOwner = runContext.owner;
+  const {
+    agentScriptNeedsHumanApproval,
+    createConversationApproval,
+    getAgentScriptRun,
+  } = await loadRunner(runContext);
+  let humanApproval = null;
+  if (conversationApprovalRun) {
+    humanApproval = createConversationApproval(script.id, options.projectId, inputs, options.approvalText);
+  } else if (!options.dryRun && agentScriptNeedsHumanApproval(script.id)) {
+    throw new Error("Action protégée; utilise « plan » pour consulter les commandes.");
+  }
+
+  const [{ startAgentScriptWorker }, { DEFAULT_AGENT_SCRIPT_WAIT_TIMEOUT_MS, waitForAgentScriptRun }] = await Promise.all([
+    import("./agent-script-worker-client.mjs"),
+    import("./agent-script-run-wait.mjs"),
+  ]);
+  const waitTimeoutMs = options.waitTimeoutMs ?? DEFAULT_AGENT_SCRIPT_WAIT_TIMEOUT_MS;
   const run = await startAgentScriptWorker({
     owner: runOwner,
     projectId: options.projectId,
     scriptId: script.id,
-    inputs: options.inputs,
+    inputs,
     dryRun: options.dryRun,
     humanApproval,
   });
   console.log(`Run ${run.runId} · ${conversationApprovalRun ? "approbation conversationnelle et exécution" : options.dryRun ? "plan" : "exécution"} de ${script.id} démarré.`);
   const result = await waitForAgentScriptRun(runOwner, options.projectId, run.runId, getAgentScriptRun, {
-    timeoutMs: options.waitTimeoutMs,
+    timeoutMs: waitTimeoutMs,
   });
   console.log(JSON.stringify(result, null, 2));
   if (result.status !== "completed") process.exitCode = 1;

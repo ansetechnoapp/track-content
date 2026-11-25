@@ -30,8 +30,14 @@ function samePath(left, right) {
   return normalizePath(left) === normalizePath(right);
 }
 
-function readDotEnv(filePath) {
-  if (!existsSync(filePath)) return new Map();
+function readDotEnv(filePath, cache = null) {
+  const key = normalizePath(filePath);
+  if (cache?.has(key)) return cache.get(key);
+  if (!existsSync(filePath)) {
+    const empty = new Map();
+    cache?.set(key, empty);
+    return empty;
+  }
   const values = new Map();
   const contents = readFileSync(filePath, "utf8").replace(/^\uFEFF/u, "");
   for (const sourceLine of contents.split(/\r?\n/u)) {
@@ -47,13 +53,14 @@ function readDotEnv(filePath) {
     }
     values.set(match[1], value);
   }
+  cache?.set(key, values);
   return values;
 }
 
-function loadRootEnvironment(root, env) {
+function loadRootEnvironment(root, env, dotEnvCache = null) {
   const envPath = path.join(root, ".env");
   if (env === process.env && existsSync(envPath) && typeof process.loadEnvFile === "function") process.loadEnvFile(envPath);
-  const values = readDotEnv(envPath);
+  const values = readDotEnv(envPath, dotEnvCache);
   // The root .env is the per-worktree source of truth for ports and local paths.
   for (const key of WORKTREE_ENV_KEYS) {
     if (values.has(key) && env[key] === undefined) env[key] = values.get(key);
@@ -86,10 +93,12 @@ function parseWorktrees(output) {
 
 function checkoutContext(cwd) {
   let root;
-  let listedWorktrees;
+  let entries;
   try {
-    root = path.resolve(git(cwd, ["rev-parse", "--show-toplevel"]));
-    listedWorktrees = git(cwd, ["worktree", "list", "--porcelain"]);
+    const listedWorktrees = git(cwd, ["worktree", "list", "--porcelain"]);
+    entries = parseWorktrees(listedWorktrees);
+    const matchedRoot = entries.find((entry) => samePath(entry.path, cwd))?.path;
+    root = path.resolve(matchedRoot || git(cwd, ["rev-parse", "--show-toplevel"]));
   } catch (error) {
     // Packaged installs do not carry .git metadata and act as a single checkout.
     // A source tree with .git metadata must fail closed if Git cannot identify it.
@@ -98,7 +107,6 @@ function checkoutContext(cwd) {
     }
     return { root: MODULE_ROOT, primaryRoot: MODULE_ROOT, entries: [{ path: MODULE_ROOT, prunable: false }] };
   }
-  const entries = parseWorktrees(listedWorktrees);
   if (!entries.some((entry) => samePath(entry.path, root))) entries.push({ path: root, prunable: false });
   const primaryRoot = path.resolve(entries[0]?.path || root);
   return { root, primaryRoot, entries };
@@ -135,8 +143,8 @@ function portsFromEnv(env) {
   return ports;
 }
 
-function portsFromFile(root, { required = false, isPrimary = false } = {}) {
-  const values = readDotEnv(path.join(root, ".env"));
+function portsFromFile(root, { required = false, isPrimary = false } = {}, dotEnvCache = null) {
+  const values = readDotEnv(path.join(root, ".env"), dotEnvCache);
   const configured = PORT_KEYS.filter((key) => values.has(key));
   if (required) {
     const missing = REQUIRED_SECONDARY_KEYS.filter((key) => !values.has(key));
@@ -164,13 +172,13 @@ function portsFromFile(root, { required = false, isPrimary = false } = {}) {
   return { ports, offset, configured: isPrimary || required || configured.length === PORT_KEYS.length };
 }
 
-function checkPortAndOffsetConflicts(context, currentPorts, currentOffset) {
+function checkPortAndOffsetConflicts(context, currentPorts, currentOffset, dotEnvCache = null) {
   const profiles = [];
   for (const entry of context.entries) {
     const root = path.resolve(entry.path);
     const isPrimary = samePath(root, context.primaryRoot);
     const isCurrent = samePath(root, context.root);
-    const profile = portsFromFile(root, { required: isCurrent && !isPrimary, isPrimary });
+    const profile = portsFromFile(root, { required: isCurrent && !isPrimary, isPrimary }, dotEnvCache);
     profiles.push({
       root,
       isCurrent,
@@ -226,8 +234,8 @@ function desktopDataPath(id, isPrimary, env) {
   return desktopDataRoot({ ...env, TRACK_CONTENT_DESKTOP_DATA_DIR: path.join(home, ".track-content", "worktrees", id, "TrackContent", "Desktop") });
 }
 
-function canonicalSharedMediaRoot(checkout, env, isPrimary) {
-  const primaryConfigured = String(readDotEnv(path.join(checkout.primaryRoot, ".env")).get("TRACK_CONTENT_MEDIA_ROOT") || "").trim();
+function canonicalSharedMediaRoot(checkout, env, isPrimary, dotEnvCache = null) {
+  const primaryConfigured = String(readDotEnv(path.join(checkout.primaryRoot, ".env"), dotEnvCache).get("TRACK_CONTENT_MEDIA_ROOT") || "").trim();
   const currentConfigured = String(env.TRACK_CONTENT_MEDIA_ROOT || "").trim();
   const canonicalConfigured = primaryConfigured || (isPrimary ? currentConfigured : "");
   if (canonicalConfigured && !path.isAbsolute(canonicalConfigured)) {
@@ -246,9 +254,10 @@ function canonicalSharedMediaRoot(checkout, env, isPrimary) {
 }
 
 export function initializeWorktreeRuntime({ cwd = process.cwd(), env = process.env } = {}) {
+  const dotEnvCache = new Map();
   const checkout = checkoutContext(cwd);
   const inheritedSchedulerDir = env.TRACK_RESOURCE_SCHEDULER_DIR;
-  const rootEnv = loadRootEnvironment(checkout.root, env);
+  const rootEnv = loadRootEnvironment(checkout.root, env, dotEnvCache);
   const isPrimary = samePath(checkout.root, checkout.primaryRoot);
   if (!isPrimary) {
     const missing = REQUIRED_SECONDARY_KEYS.filter((key) => !rootEnv.has(key));
@@ -262,13 +271,13 @@ export function initializeWorktreeRuntime({ cwd = process.cwd(), env = process.e
     throw new Error("TRACK_HYPERFRAMES_PORT_OFFSET doit être 0, 10000, 20000, 30000 ou 40000.");
   }
   if (!isPrimary && offset === 0) throw new Error("Un worktree secondaire doit avoir son propre TRACK_HYPERFRAMES_PORT_OFFSET dans son .env.");
-  checkPortAndOffsetConflicts(checkout, ports, offset);
+  checkPortAndOffsetConflicts(checkout, ports, offset, dotEnvCache);
 
   const id = stableWorktreeId(checkout.root);
   const desktopDataDir = desktopDataPath(id, isPrimary, env);
   const projectRoot = path.join(checkout.primaryRoot, "project");
-  const mediaRoot = canonicalSharedMediaRoot(checkout, env, isPrimary);
-  const primarySchedulerDir = readDotEnv(path.join(checkout.primaryRoot, ".env")).get("TRACK_RESOURCE_SCHEDULER_DIR");
+  const mediaRoot = canonicalSharedMediaRoot(checkout, env, isPrimary, dotEnvCache);
+  const primarySchedulerDir = readDotEnv(path.join(checkout.primaryRoot, ".env"), dotEnvCache).get("TRACK_RESOURCE_SCHEDULER_DIR");
   const configuredSchedulerDir = primarySchedulerDir || (isPrimary ? inheritedSchedulerDir : undefined);
   const schedulerDir = configuredSchedulerDir
     ? path.resolve(checkout.primaryRoot, configuredSchedulerDir)

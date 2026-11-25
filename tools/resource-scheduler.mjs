@@ -27,14 +27,22 @@ function primaryWorktreeRoot() {
       }
     }
     if (entry) entries.push(entry);
-    const primary = entries.find((candidate) => !candidate.prunable && existsSync(candidate.root));
-    return primary ? primary.root : null;
+    const active = entries.filter((candidate) => !candidate.prunable && existsSync(candidate.root));
+    return { primaryRoot: active[0]?.root || null, entries: active };
   } catch {
-    return null;
+    return { primaryRoot: null, entries: [] };
   }
 }
 
-function currentWorktreeRoot() {
+function currentWorktreeRoot(entries) {
+  if (entries.length === 1) {
+    const onlyRoot = path.resolve(entries[0].root);
+    const repoResolved = path.resolve(REPOSITORY_ROOT);
+    const same = process.platform === "win32"
+      ? onlyRoot.toLowerCase() === repoResolved.toLowerCase()
+      : onlyRoot === repoResolved;
+    if (same) return onlyRoot;
+  }
   try {
     return execFileSync("git", ["-C", REPOSITORY_ROOT, "rev-parse", "--show-toplevel"], {
       encoding: "utf8",
@@ -66,29 +74,38 @@ function rootEnvValue(root, key) {
   return null;
 }
 
-const PRIMARY_WORKTREE_ROOT = primaryWorktreeRoot();
-const CURRENT_WORKTREE_ROOT = currentWorktreeRoot();
-const schedulerOwnerRoot = PRIMARY_WORKTREE_ROOT || CURRENT_WORKTREE_ROOT;
-const primaryWorktreeIsCurrent = !PRIMARY_WORKTREE_ROOT
-  || (process.platform === "win32"
-    ? path.resolve(CURRENT_WORKTREE_ROOT).toLowerCase() === path.resolve(PRIMARY_WORKTREE_ROOT).toLowerCase()
-    : path.resolve(CURRENT_WORKTREE_ROOT) === path.resolve(PRIMARY_WORKTREE_ROOT));
-const configuredSchedulerRoot = rootEnvValue(schedulerOwnerRoot, "TRACK_RESOURCE_SCHEDULER_DIR")
-  || (primaryWorktreeIsCurrent ? process.env.TRACK_RESOURCE_SCHEDULER_DIR : null);
-const DEFAULT_SCHEDULER_ROOT = PRIMARY_WORKTREE_ROOT
-  ? path.join(PRIMARY_WORKTREE_ROOT, "work", "resource-scheduler")
-  : process.env.TRACK_CONTENT_DESKTOP_DATA_DIR
-    ? path.join(process.env.TRACK_CONTENT_DESKTOP_DATA_DIR, "resource-scheduler")
-    : path.join(REPOSITORY_ROOT, "work/resource-scheduler");
-const ROOT = path.resolve(
-  configuredSchedulerRoot
-    ? path.isAbsolute(configuredSchedulerRoot)
-      ? configuredSchedulerRoot
-      : path.join(PRIMARY_WORKTREE_ROOT || REPOSITORY_ROOT, configuredSchedulerRoot)
-    : DEFAULT_SCHEDULER_ROOT,
-);
-const LEASES = path.join(ROOT, "leases");
-const MUTEX = path.join(ROOT, "scheduler.lock");
+let cachedSchedulerPaths = null;
+
+function schedulerPaths() {
+  if (cachedSchedulerPaths) return cachedSchedulerPaths;
+  const { primaryRoot: PRIMARY_WORKTREE_ROOT, entries } = primaryWorktreeRoot();
+  const CURRENT_WORKTREE_ROOT = currentWorktreeRoot(entries);
+  const schedulerOwnerRoot = PRIMARY_WORKTREE_ROOT || CURRENT_WORKTREE_ROOT;
+  const primaryWorktreeIsCurrent = !PRIMARY_WORKTREE_ROOT
+    || (process.platform === "win32"
+      ? path.resolve(CURRENT_WORKTREE_ROOT).toLowerCase() === path.resolve(PRIMARY_WORKTREE_ROOT).toLowerCase()
+      : path.resolve(CURRENT_WORKTREE_ROOT) === path.resolve(PRIMARY_WORKTREE_ROOT));
+  const configuredSchedulerRoot = rootEnvValue(schedulerOwnerRoot, "TRACK_RESOURCE_SCHEDULER_DIR")
+    || (primaryWorktreeIsCurrent ? process.env.TRACK_RESOURCE_SCHEDULER_DIR : null);
+  const DEFAULT_SCHEDULER_ROOT = PRIMARY_WORKTREE_ROOT
+    ? path.join(PRIMARY_WORKTREE_ROOT, "work", "resource-scheduler")
+    : process.env.TRACK_CONTENT_DESKTOP_DATA_DIR
+      ? path.join(process.env.TRACK_CONTENT_DESKTOP_DATA_DIR, "resource-scheduler")
+      : path.join(REPOSITORY_ROOT, "work/resource-scheduler");
+  const root = path.resolve(
+    configuredSchedulerRoot
+      ? path.isAbsolute(configuredSchedulerRoot)
+        ? configuredSchedulerRoot
+        : path.join(PRIMARY_WORKTREE_ROOT || REPOSITORY_ROOT, configuredSchedulerRoot)
+      : DEFAULT_SCHEDULER_ROOT,
+  );
+  cachedSchedulerPaths = {
+    root,
+    leases: path.join(root, "leases"),
+    mutex: path.join(root, "scheduler.lock"),
+  };
+  return cachedSchedulerPaths;
+}
 const MiB = 1024 * 1024;
 const context = new AsyncLocalStorage();
 const DEFAULT_WAIT_TIMEOUT_MS = 30 * 60 * 1000;
@@ -167,9 +184,9 @@ function processIsAlive(pid) {
   }
 }
 
-async function tryOpenMutexFile() {
+async function tryOpenMutexFile(mutexPath) {
   try {
-    return await open(MUTEX, "wx");
+    return await open(mutexPath, "wx");
   } catch (error) {
     if (error?.code === "EEXIST") return null;
     if (error?.code !== "EPERM") throw error;
@@ -178,19 +195,19 @@ async function tryOpenMutexFile() {
     // just created the exclusive lock file. Confirm the path before treating
     // that result as contention; retry once if the competing lock vanished.
     try {
-      await stat(MUTEX);
+      await stat(mutexPath);
       return null;
     } catch (statError) {
       if (statError?.code !== "ENOENT") throw statError;
     }
 
     try {
-      return await open(MUTEX, "wx");
+      return await open(mutexPath, "wx");
     } catch (retryError) {
       if (retryError?.code === "EEXIST") return null;
       if (retryError?.code === "EPERM") {
         try {
-          await stat(MUTEX);
+          await stat(mutexPath);
           return null;
         } catch (statError) {
           if (statError?.code !== "ENOENT") throw statError;
@@ -201,9 +218,9 @@ async function tryOpenMutexFile() {
   }
 }
 
-async function waitForExistingMutex(signal) {
+async function waitForExistingMutex(mutexPath, signal) {
   try {
-    const [text, info] = await Promise.all([readFile(MUTEX, "utf8"), stat(MUTEX)]);
+    const [text, info] = await Promise.all([readFile(mutexPath, "utf8"), stat(mutexPath)]);
     const owner = JSON.parse(text);
     const ageMs = Date.now() - info.mtimeMs;
     if ((!processIsAlive(owner.pid) && ageMs > 1000) || ageMs > STALE_MUTEX_RECOVERY_MS) {
@@ -211,34 +228,35 @@ async function waitForExistingMutex(signal) {
       // critical section has failed to clean it up. Scheduler callbacks only
       // inspect and atomically update small lease records, so a file this old
       // is stale even when its recorded PID remains alive elsewhere.
-      await rm(MUTEX, { force: true });
+      await rm(mutexPath, { force: true });
     }
   } catch (readError) {
     if (readError?.code === "ENOENT") return;
     try {
-      const info = await stat(MUTEX);
-      if (Date.now() - info.mtimeMs > STALE_MUTEX_RECOVERY_MS) await rm(MUTEX, { force: true });
+      const info = await stat(mutexPath);
+      if (Date.now() - info.mtimeMs > STALE_MUTEX_RECOVERY_MS) await rm(mutexPath, { force: true });
     } catch { /* Retry below. */ }
   }
   await sleep(60, signal);
 }
 
 async function acquireMutex(signal) {
-  await mkdir(ROOT, { recursive: true });
+  const { root, mutex } = schedulerPaths();
+  await mkdir(root, { recursive: true });
   for (;;) {
     if (signal?.aborted) throw abortError();
     const token = randomUUID();
-    const handle = await tryOpenMutexFile();
+    const handle = await tryOpenMutexFile(mutex);
     if (!handle) {
-      await waitForExistingMutex(signal);
+      await waitForExistingMutex(mutex, signal);
       continue;
     }
     await handle.writeFile(JSON.stringify({ pid: process.pid, token, createdAt: Date.now() }));
     return async () => {
       await handle.close().catch(() => undefined);
       try {
-        const current = JSON.parse(await readFile(MUTEX, "utf8"));
-        if (current.token === token) await rm(MUTEX, { force: true });
+        const current = JSON.parse(await readFile(mutex, "utf8"));
+        if (current.token === token) await rm(mutex, { force: true });
       } catch { /* Another process already recovered a stale mutex. */ }
     };
   }
@@ -250,12 +268,13 @@ async function withMutex(callback, signal) {
 }
 
 async function readLeases() {
-  await mkdir(LEASES, { recursive: true });
-  const entries = await readdir(LEASES, { withFileTypes: true });
+  const { leases: leasesDir } = schedulerPaths();
+  await mkdir(leasesDir, { recursive: true });
+  const entries = await readdir(leasesDir, { withFileTypes: true });
   const leases = [];
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
-    const file = path.join(LEASES, entry.name);
+    const file = path.join(leasesDir, entry.name);
     try {
       const lease = JSON.parse(await readFile(file, "utf8"));
       const pids = Array.isArray(lease.pids) ? lease.pids : [lease.pid];
@@ -275,7 +294,8 @@ async function readLeases() {
 }
 
 async function writeLease(lease) {
-  const target = path.join(LEASES, `${lease.id}.json`);
+  const { leases: leasesDir } = schedulerPaths();
+  const target = path.join(leasesDir, `${lease.id}.json`);
   const temporary = `${target}.${randomUUID()}.pending`;
   await writeFile(temporary, `${JSON.stringify(lease)}\n`, { flag: "wx" });
   await rename(temporary, target);
@@ -304,7 +324,7 @@ function inheritedLease() {
 
 async function addProcess(leaseId, pid, signal, request) {
   return withMutex(async () => {
-    const file = path.join(LEASES, `${leaseId}.json`);
+    const file = path.join(schedulerPaths().leases, `${leaseId}.json`);
     const lease = JSON.parse(await readFile(file, "utf8"));
     if (request && !fits(lease, request)) {
       throw new Error("Le budget demandé dépasse le bail réellement enregistré par le script parent.");
@@ -318,7 +338,7 @@ async function addProcess(leaseId, pid, signal, request) {
 async function removeProcess(leaseId, pid) {
   try {
     await withMutex(async () => {
-      const file = path.join(LEASES, `${leaseId}.json`);
+      const file = path.join(schedulerPaths().leases, `${leaseId}.json`);
       const lease = JSON.parse(await readFile(file, "utf8"));
       lease.pids = (lease.pids || [lease.pid]).filter((value) => value !== pid);
       await writeLease(lease);
@@ -333,7 +353,7 @@ export function resourceLeaseEnvironment(env = process.env) {
   return {
     ...env,
     TRACK_CONTENT_RESOURCE_LEASE: JSON.stringify({ id: active.id, resources: active.resources }),
-    TRACK_RESOURCE_SCHEDULER_DIR: ROOT,
+    TRACK_RESOURCE_SCHEDULER_DIR: schedulerPaths().root,
     TRACK_CONTENT_RESERVED_CPU_THREADS: threads,
     OMP_NUM_THREADS: threads,
     MKL_NUM_THREADS: threads,
@@ -356,7 +376,7 @@ export async function verifyResourceLease(rawRequest) {
   const active = context.getStore()?.lease || inheritedLease();
   if (!active) throw new Error("Aucun bail de ressources partagé n’est détenu.");
   return withMutex(async () => {
-    const lease = JSON.parse(await readFile(path.join(LEASES, `${active.id}.json`), "utf8"));
+    const lease = JSON.parse(await readFile(path.join(schedulerPaths().leases, `${active.id}.json`), "utf8"));
     if (lease.id !== active.id || !fits(lease, request) || !(lease.pids || [lease.pid]).some(processIsAlive)) {
       throw new Error("Le bail réellement enregistré est expiré ou insuffisant pour cette opération.");
     }
@@ -427,7 +447,7 @@ export async function withResourceLease(rawRequest, callback, { signal, waitTime
     await onAcquired?.(request);
     return await context.run(store, callback);
   } finally {
-    await withMutex(async () => rm(path.join(LEASES, `${lease.id}.json`), { force: true }));
+    await withMutex(async () => rm(path.join(schedulerPaths().leases, `${lease.id}.json`), { force: true }));
   }
 }
 

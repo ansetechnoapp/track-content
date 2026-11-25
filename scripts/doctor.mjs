@@ -19,6 +19,8 @@ function findProjectScriptFiles(value) {
     .map((match) => match[1].replace(/[),;]+$/g, ""));
 }
 
+const fileVerificationCache = new Map();
+
 async function verifyProjectScriptFile(reference, source) {
   const resolved = path.resolve(ROOT, reference.replaceAll("\\", path.sep).replaceAll("/", path.sep));
   const relative = path.relative(ROOT, resolved);
@@ -26,9 +28,12 @@ async function verifyProjectScriptFile(reference, source) {
     report(false, `${source} sort du dépôt : ${reference}.`);
     return;
   }
-  try {
-    await access(resolved);
-  } catch {
+  let exists = fileVerificationCache.get(resolved);
+  if (exists === undefined) {
+    exists = await access(resolved).then(() => true).catch(() => false);
+    fileVerificationCache.set(resolved, exists);
+  }
+  if (!exists) {
     report(false, `${source} référence un fichier absent : ${reference}.`);
   }
 }
@@ -167,7 +172,8 @@ try {
 }
 
 const hyperFramesServicePath = path.join(ROOT, "tools", "hyperframes-render-service.mjs");
-for (const sourcePath of await listToolSourceFiles(path.join(ROOT, "tools"))) {
+const toolSourceFiles = await listToolSourceFiles(path.join(ROOT, "tools"));
+await Promise.all(toolSourceFiles.map(async (sourcePath) => {
   const source = await readFile(sourcePath, "utf8");
   if (source.includes("createHyperFramesCompositionRender") && path.resolve(sourcePath) !== hyperFramesServicePath) {
     report(source.includes("hyperframes-render-service.mjs"), `${path.relative(ROOT, sourcePath).replaceAll("\\", "/")} lance HyperFrames sans passer par le service partagé.`);
@@ -175,7 +181,7 @@ for (const sourcePath of await listToolSourceFiles(path.join(ROOT, "tools"))) {
   if (/\bKokoro\s*\(/.test(source)) {
     report(source.includes("TRACK_CONTENT_RESOURCE_LEASE"), `${path.relative(ROOT, sourcePath).replaceAll("\\", "/")} charge Kokoro sans exiger le bail RAM/CPU partagé.`);
   }
-}
+}));
 
 if (await access(hyperFramesServicePath).then(() => true).catch(() => false)) {
   const hyperFramesService = await readFile(hyperFramesServicePath, "utf8");

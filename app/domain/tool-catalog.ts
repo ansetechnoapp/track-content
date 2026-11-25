@@ -9,7 +9,6 @@ export const TOOL_IDS = [
   "frame-animation",
   "hyperframes",
   "vectorize",
-  "scripts",
   "dossiers",
   "media",
 ] as const;
@@ -21,7 +20,6 @@ export function toolContextRequirement(tool: ToolId): "none" | "project" | "capc
   switch (tool) {
     case "dossiers": return "none";
     case "media":
-    case "scripts":
     case "vectorize":
     case "hyperframes":
     case "motion-hyperframes": return "project";

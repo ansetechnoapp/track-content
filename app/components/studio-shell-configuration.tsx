@@ -77,7 +77,6 @@ const TOOL_OPTION_DETAILS: Record<StudioTool, { label: string; detail: string }>
   "frame-animation": { label: "Animation des captures CapCut", detail: "Capturer les plans, créer un MP4 et l’insérer" },
   hyperframes: { label: "HyperFrames · historique", detail: "Reprendre une composition HTML vidéo existante" },
   vectorize: { label: "Vectoriser une illustration", detail: "Image plate → SVG groupé → animation 5 s → MP4" },
-  scripts: { label: "Scripts agents", detail: "Tâches, workflows et templates exécutés localement" },
   dossiers: { label: "Dossiers et prompts", detail: "Lire le plan, copier les prompts et noter tes retours" },
   media: { label: "Classification des médias", detail: "Origine par média, traitements et résumé calculé" },
 };

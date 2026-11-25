@@ -27,8 +27,8 @@ export type MediaAsset = {
 };
 
 export type ToolRunStatus = "queued" | "running" | "completed" | "failed" | "cancelled" | "interrupted";
-/** `reuse` is accepted only to keep archived result history readable; it is no longer navigable. */
-export type ToolOrigin = ToolId | "reuse";
+/** `reuse` and `scripts` are accepted only to keep archived result history readable; they are no longer navigable web tools. */
+export type ToolOrigin = ToolId | "reuse" | "scripts";
 
 export type ToolRun = {
   operationId: string;
@@ -120,7 +120,7 @@ function validateToolArtifact(value: unknown, path: string): ToolArtifact {
   const artifact = isRecord(value) ? value : invalidToolArtifact(path);
   requiredArtifactString(artifact.artifactId, `${path}.artifactId`);
   requiredArtifactString(artifact.projectId, `${path}.projectId`);
-  if (!(TOOL_IDS as readonly string[]).includes(String(artifact.toolId)) && artifact.toolId !== "reuse") invalidToolArtifact(`${path}.toolId`);
+  if (!(TOOL_IDS as readonly string[]).includes(String(artifact.toolId)) && artifact.toolId !== "reuse" && artifact.toolId !== "scripts") invalidToolArtifact(`${path}.toolId`);
   requiredArtifactString(artifact.name, `${path}.name`);
   if (!TOOL_ARTIFACT_KINDS.includes(artifact.kind as ToolArtifactKind)) invalidToolArtifact(`${path}.kind`);
   requiredArtifactString(artifact.mimeType, `${path}.mimeType`);

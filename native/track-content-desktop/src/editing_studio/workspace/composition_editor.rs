@@ -41,6 +41,8 @@ const CHRONOLOGY_DELETE_PENDING_MESSAGE: &str =
     "Attends la fin de la suppression en cours avant d’en supprimer une autre.";
 const CHRONOLOGY_REORDER_PENDING_MESSAGE: &str =
     "Attends la fin de la suppression avant de réordonner les chronologies.";
+const CHRONOLOGY_ORDER_SAVE_PENDING_MESSAGE: &str =
+    "Attends l’enregistrement de l’ordre des chronologies avant de le modifier à nouveau.";
 #[allow(dead_code)]
 const MIN_DESIGN_CLIP_DURATION_US: i64 = 10_000;
 const DEFAULT_IMAGE_DURATION_US: i64 = 5_000_000;
@@ -97,6 +99,8 @@ pub struct CompositionEditorState {
     save_rx: Option<Receiver<CompositionSaveMessage>>,
     chronology_save_rx: Vec<(String, Receiver<Result<Composition, String>>)>,
     chronology_delete_rx: Vec<(usize, Composition, Receiver<Result<(), String>>)>,
+    pending_chronology_order_save: Option<(String, Vec<String>, Vec<String>)>,
+    chronology_order_save_rx: Vec<(String, Vec<String>, Receiver<Result<(), String>>)>,
     file_dialog_rx: Option<Receiver<Vec<PathBuf>>>,
     file_dialog_intent: Option<ImportIntent>,
     file_dialog_track_id: Option<String>,
@@ -359,6 +363,8 @@ impl Default for CompositionEditorState {
             save_rx: None,
             chronology_save_rx: Vec::new(),
             chronology_delete_rx: Vec::new(),
+            pending_chronology_order_save: None,
+            chronology_order_save_rx: Vec::new(),
             file_dialog_rx: None,
             file_dialog_intent: None,
             file_dialog_track_id: None,
@@ -1073,6 +1079,7 @@ impl CompositionEditorState {
     }
 
     pub fn poll_workers(&mut self, ctx: &egui::Context) {
+        self.poll_chronology_order(ctx);
         self.poll_external_compositions(ctx);
         self.poll_asset_path_scan(ctx);
         self.poll_missing_asset_removal(ctx);
@@ -1329,6 +1336,110 @@ impl CompositionEditorState {
         self.start_next_queued_media_import(ctx);
     }
 
+    fn poll_chronology_order(&mut self, ctx: &egui::Context) {
+        if let Some((project_id, previous_order, order)) =
+            self.pending_chronology_order_save.take()
+        {
+            let (tx, rx) = mpsc::channel();
+            let worker_project_id = project_id.clone();
+            self.chronology_order_save_rx
+                .push((project_id.clone(), previous_order.clone(), rx));
+            if let Err(error) = thread::Builder::new()
+                .name("studio-chronology-order-save".into())
+                .spawn(move || {
+                    let result = StudioStore::open().and_then(|mut store| {
+                        store.save_composition_order(&worker_project_id, &order)
+                    });
+                    let _ = tx.send(result);
+                })
+            {
+                self.chronology_order_save_rx
+                    .retain(|(pending_project_id, _, _)| pending_project_id != &project_id);
+                self.restore_chronology_order(&project_id, &previous_order);
+                if project_id == self.project_id {
+                    self.error = Some(format!(
+                        "Impossible de lancer l’enregistrement de l’ordre : {error}"
+                    ));
+                }
+            }
+        }
+
+        let mut pending = Vec::new();
+        for (project_id, previous_order, rx) in
+            std::mem::take(&mut self.chronology_order_save_rx)
+        {
+            match rx.try_recv() {
+                Ok(Ok(())) => {
+                    if project_id == self.project_id
+                        && self.error.as_deref() == Some(CHRONOLOGY_ORDER_SAVE_PENDING_MESSAGE)
+                    {
+                        self.error = None;
+                    }
+                    ctx.request_repaint();
+                }
+                Ok(Err(error)) => {
+                    self.restore_chronology_order(&project_id, &previous_order);
+                    if project_id == self.project_id {
+                        self.error = Some(error);
+                    }
+                    ctx.request_repaint();
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.restore_chronology_order(&project_id, &previous_order);
+                    if project_id == self.project_id {
+                        self.error = Some(
+                            "L’enregistrement de l’ordre des chronologies s’est interrompu."
+                                .into(),
+                        );
+                    }
+                    ctx.request_repaint();
+                }
+                Err(TryRecvError::Empty) => {
+                    pending.push((project_id, previous_order, rx));
+                    ctx.request_repaint_after(Duration::from_millis(150));
+                }
+            }
+        }
+        self.chronology_order_save_rx = pending;
+    }
+
+    fn restore_chronology_order(&mut self, project_id: &str, order: &[String]) {
+        let order_by_id = order
+            .iter()
+            .enumerate()
+            .map(|(index, composition_id)| (composition_id.as_str(), index))
+            .collect::<HashMap<_, _>>();
+        let restore = |compositions: &mut Vec<Composition>| {
+            compositions.sort_by_key(|composition| {
+                order_by_id
+                    .get(composition.composition_id.as_str())
+                    .copied()
+                    .unwrap_or(usize::MAX)
+            });
+        };
+        if self.project_id == project_id {
+            restore(&mut self.compositions);
+        }
+        if let Some(cache) = self
+            .inactive_project_cache
+            .as_mut()
+            .filter(|cache| cache.project_id == project_id)
+        {
+            restore(&mut cache.compositions);
+            self.cached_state_stale = true;
+        }
+    }
+
+    fn chronology_order_save_pending_for(&self, project_id: &str) -> bool {
+        self.pending_chronology_order_save
+            .as_ref()
+            .is_some_and(|(pending_project_id, _, _)| pending_project_id == project_id)
+            || self
+                .chronology_order_save_rx
+                .iter()
+                .any(|(pending_project_id, _, _)| pending_project_id == project_id)
+    }
+
     fn sync_result_is_current(&self, project_id: &str, revision: u64) -> bool {
         project_id == self.project_id
             && revision == self.edit_revision
@@ -1341,6 +1452,8 @@ impl CompositionEditorState {
             && self.timeline_drag.is_none()
             // External snapshots must not replace a list while deletion is pending.
             && self.chronology_delete_rx.is_empty()
+            // Nor may a stale snapshot erase an order that is being persisted.
+            && !self.chronology_order_save_pending_for(project_id)
     }
 
     fn clear_external_sync_error(&mut self) {
@@ -1556,14 +1669,6 @@ impl CompositionEditorState {
             return;
         }
         self.open_media_file_dialog(ImportIntent::OpenToonzAnimation, None, None, ctx);
-    }
-
-    pub fn request_image_import(&mut self, ctx: &egui::Context) {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return;
-        }
-        self.request_file_import(ImportIntent::Image, ctx);
     }
 
     pub fn request_media_import(&mut self, ctx: &egui::Context) {
@@ -2272,6 +2377,7 @@ impl CompositionEditorState {
             && !self.loading
             && !self.media_import_pending()
             && !self.pending_new_chronology_after_save
+            && !self.chronology_order_save_pending_for(&self.project_id)
             && !self.project_id.trim().is_empty()
     }
 
@@ -2406,6 +2512,10 @@ impl CompositionEditorState {
             self.error = Some(CHRONOLOGY_REORDER_PENDING_MESSAGE.into());
             return false;
         }
+        if self.chronology_order_save_pending_for(&self.project_id) {
+            self.error = Some(CHRONOLOGY_ORDER_SAVE_PENDING_MESSAGE.into());
+            return false;
+        }
         let Some(index) = self
             .compositions
             .iter()
@@ -2416,8 +2526,27 @@ impl CompositionEditorState {
         if index == 0 {
             return true;
         }
+        let previous_order = self
+            .compositions
+            .iter()
+            .map(|composition| composition.composition_id.clone())
+            .collect::<Vec<_>>();
         let item = self.compositions.remove(index);
         self.compositions.insert(0, item);
+        if !self.project_id.trim().is_empty() {
+            let next_order = self
+                .compositions
+                .iter()
+                .map(|composition| composition.composition_id.clone())
+                .collect::<Vec<_>>();
+            self.pending_chronology_order_save = Some((
+                self.project_id.clone(),
+                previous_order,
+                next_order,
+            ));
+            self.sync_rx = None;
+            self.sync_at = Instant::now();
+        }
         true
     }
 
@@ -2428,6 +2557,10 @@ impl CompositionEditorState {
         }
         if !self.chronology_delete_rx.is_empty() {
             self.error = Some(CHRONOLOGY_DELETE_PENDING_MESSAGE.into());
+            return false;
+        }
+        if self.chronology_order_save_pending_for(&self.project_id) {
+            self.error = Some(CHRONOLOGY_ORDER_SAVE_PENDING_MESSAGE.into());
             return false;
         }
         if (self.saving
@@ -3046,6 +3179,17 @@ impl CompositionEditorState {
             );
             return None;
         };
+        self.commit_text_clip(candidate, track_id, start_us, duration_us, requested_start_us)
+    }
+
+    fn commit_text_clip(
+        &mut self,
+        mut candidate: Composition,
+        track_id: String,
+        start_us: i64,
+        duration_us: i64,
+        requested_start_us: i64,
+    ) -> Option<String> {
         let clip_id = uuid::Uuid::new_v4().to_string();
         candidate.text_clips.push(TextClip {
             clip_id: clip_id.clone(),
@@ -3083,7 +3227,49 @@ impl CompositionEditorState {
         self.add_text_clip_at(Some(target_track_id), requested_start_us)
     }
 
-    #[cfg(test)]
+    pub fn drop_default_text_on_new_track(&mut self, requested_start_us: i64) -> Option<String> {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return None;
+        }
+        if self.media_import_pending() {
+            self.error = Some("Attends la fin de l’opération média en cours.".into());
+            return None;
+        }
+        let Some(mut candidate) = self.active.clone() else {
+            return None;
+        };
+        if candidate.tracks.len() >= crate::editing_studio::composition::MAX_COMPOSITION_TRACKS {
+            self.error = Some("La composition a atteint sa limite de 32 pistes.".into());
+            return None;
+        }
+        let Some(track_id) = candidate.add_track() else {
+            self.error = Some("Impossible de créer une piste texte.".into());
+            return None;
+        };
+        let Some(index) = candidate.track_index(&track_id) else {
+            return None;
+        };
+        let new_track = candidate.tracks.remove(index);
+        candidate.tracks.insert(0, new_track);
+        let requested_start_us = requested_start_us.max(0);
+        let duration_us = DEFAULT_TEXT_DURATION_US.min(
+            crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US
+                .saturating_sub(requested_start_us),
+        );
+        if duration_us <= 0 {
+            self.error = Some("La tête de lecture a atteint la durée maximale du montage.".into());
+            return None;
+        }
+        self.commit_text_clip(
+            candidate,
+            track_id,
+            requested_start_us,
+            duration_us,
+            requested_start_us,
+        )
+    }
+
     pub fn insert_asset_at_playhead(
         &mut self,
         asset_id: &str,

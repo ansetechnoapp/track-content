@@ -64,10 +64,11 @@ test("orphan recovery lists owner-wide blockers and opens archived projects in t
 });
 
 test("the tools home separates historical tools while preserving the complete route catalog", async () => {
-  const [dashboard, configuration, catalog] = await Promise.all([
+  const [dashboard, configuration, catalog, workspace] = await Promise.all([
     source("app/components/studio-tools-dashboard.tsx"),
     source("app/components/studio-shell-configuration.tsx"),
     source("app/domain/tool-catalog.ts"),
+    source("app/components/studio-tool-workspace.tsx"),
   ]);
   const optionsBlock = configuration.match(/const TOOL_OPTION_DETAILS: Record<StudioTool,[\s\S]*?\n};/)?.[0] || "";
   const groupsBlock = dashboard.match(/const groups:[\s\S]*?\n {4}\];/)?.[0] || "";
@@ -77,7 +78,7 @@ test("the tools home separates historical tools while preserving the complete ro
   const grouped = [...groupsBlock.matchAll(/keys:\s*\[([^\]]*)\]/g)]
     .flatMap((group) => [...group[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]));
 
-  assert.equal(declared.length, 13);
+  assert.equal(declared.length, 12);
   assert.equal(new Set(declared).size, declared.length, "tool identifiers are unique");
   assert.deepEqual(declared, catalogIds, "every catalog ID has exactly one UI label in catalog order");
   assert.match(configuration, /TOOL_OPTIONS: Array[\s\S]*?TOOL_IDS\.map\(\(key\)/);
@@ -90,6 +91,9 @@ test("the tools home separates historical tools while preserving the complete ro
   assert.ok(dashboard.indexOf('<summary>Maintenance') > dashboard.indexOf('tools-dashboard-groups'));
   assert.ok(grouped.includes("audio"));
   assert.ok(grouped.includes("media"));
+  assert.doesNotMatch(workspace, /AgentScriptManager|case "scripts"/);
+  assert.doesNotMatch(configuration, /scripts:\s*\{\s*label:/);
+  assert.doesNotMatch(dashboard, /Orchestrer avec des scripts|tool:\s*"scripts"/);
 });
 
 test("voice auditions have a shared approval workspace and CLI-visible decisions", async () => {

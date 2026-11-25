@@ -64,7 +64,7 @@ test("artifact API accepts every active web origin while the native catalog rema
   const domainSource = await readFile(new URL("../app/domain/tools-workspace.ts", import.meta.url), "utf8");
   assert.match(domainSource, /\(TOOL_IDS as readonly string\[\]\)\.includes/);
   const webToolIds = [...TOOL_IDS];
-  assert.equal(new Set(webToolIds).size, 13, "the shared web catalog must contain 13 active tool origins");
+  assert.equal(new Set(webToolIds).size, 12, "the shared web catalog must contain 12 active tool origins");
   const artifactService = await readFile(new URL("../tools/tool-artifact-service.mjs", import.meta.url), "utf8");
   const serviceIdsBlock = artifactService.match(/const TOOL_IDS = new Set\(\[([^\]]+)\]\)/)?.[1] || "";
   const serviceIds = [...serviceIdsBlock.matchAll(/"([^"]+)"/g)].map((match) => match[1]);

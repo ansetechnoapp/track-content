@@ -11,6 +11,7 @@ pub(super) fn interact(
     share_mode: bool,
     composition_layers: bool,
     displayed_name: &str,
+    track_label_response: Option<&egui::Response>,
 ) {
     let center_y = top + row_height * 0.5;
     let lock_response =
@@ -141,10 +142,11 @@ pub(super) fn interact(
     else {
         return;
     };
+    let menu_add_track = workspace.composition.can_add_track();
     let mut action = None;
     egui::Popup::menu(&menu_response)
         .align(egui::RectAlign::BOTTOM_START)
-        .width(236.0)
+        .width(260.0)
         .frame(
             egui::Frame::new()
                 .fill(PANEL())
@@ -153,76 +155,34 @@ pub(super) fn interact(
                 .inner_margin(egui::Margin::same(8)),
         )
         .show(|menu| {
-            menu.set_min_width(236.0);
-            menu.set_max_width(236.0);
-            menu.spacing_mut().item_spacing.y = 4.0;
-            menu.spacing_mut().interact_size.y = 28.0;
-            menu.label(
-                egui::RichText::new(format!("Actions {genitive} {noun} · {displayed_name}"))
-                    .size(TEXT_PANEL_TITLE)
-                    .strong()
-                    .color(TEXT()),
+            action = track_action_menu(
+                menu,
+                displayed_name,
+                track_index,
+                track_count,
+                can_delete,
+                menu_add_track,
+                composition_layers,
             );
-            menu.separator();
-            if menu
-                .add(egui::Button::new(
-                    egui::RichText::new("Renommer…").color(TEXT()),
-                ))
-                .clicked()
-            {
-                action = Some(TrackMenuAction::Rename);
-                menu.close();
-            }
-            let up_color = if track_index > 0 { TEXT() } else { TEXT_DISABLED() };
-            if menu
-                .add_enabled(
-                    track_index > 0,
-                    egui::Button::new(egui::RichText::new("Déplacer vers le haut").color(up_color)),
-                )
-                .on_hover_text("Remonter cette piste dans l’ordre de composition.")
-                .clicked()
-            {
-                action = Some(TrackMenuAction::Move(track_index - 1));
-                menu.close();
-            }
-            let down_color = if track_index + 1 < track_count { TEXT() } else { TEXT_DISABLED() };
-            if menu
-                .add_enabled(
-                    track_index + 1 < track_count,
-                    egui::Button::new(egui::RichText::new("Déplacer vers le bas").color(down_color)),
-                )
-                .on_hover_text("Descendre cette piste dans l’ordre de composition.")
-                .clicked()
-            {
-                action = Some(TrackMenuAction::Move(track_index + 1));
-                menu.close();
-            }
-            menu.separator();
-            let delete_color = if can_delete { ERROR() } else { TEXT_DISABLED() };
-            let delete_response = menu
-                .add_enabled(
-                    can_delete,
-                    egui::Button::new(
-                        egui::RichText::new(format!("Supprimer {definite} {noun}"))
-                            .color(delete_color),
-                    ),
-                )
-                .on_hover_text(if can_delete {
-                    if composition_layers {
-                        "Supprimer ce calque et tous ses clips. Cette action peut être annulée (Ctrl+Z)."
-                    } else {
-                        "Supprimer cette piste et tous ses clips. Cette action peut être annulée (Ctrl+Z)."
-                    }
-                } else if track_count <= 1 {
-                    "La composition doit garder au moins une piste."
-                } else {
-                    "Déverrouille la piste avant de la supprimer."
-                });
-            if delete_response.clicked() {
-                action = Some(TrackMenuAction::Delete(track_index));
-                menu.close();
+        });
+    if let Some(track_label_response) = track_label_response {
+        if track_label_response.secondary_clicked() {
+            workspace.composition.select_track(&track.track_id);
+        }
+        let _ = track_label_response.clone().context_menu(|menu| {
+            if let Some(context_action) = track_action_menu(
+                menu,
+                displayed_name,
+                track_index,
+                track_count,
+                can_delete,
+                menu_add_track,
+                composition_layers,
+            ) {
+                action = Some(context_action);
             }
         });
+    }
 
     if let Some(action) = action {
         match action {
@@ -234,6 +194,16 @@ pub(super) fn interact(
                     track_id: track.track_id.clone(),
                     index,
                 });
+            }
+            TrackMenuAction::InsertAbove => {
+                workspace
+                    .composition
+                    .insert_track_relative(&track.track_id, true);
+            }
+            TrackMenuAction::InsertBelow => {
+                workspace
+                    .composition
+                    .insert_track_relative(&track.track_id, false);
             }
             TrackMenuAction::Delete(index) => {
                 let next_track_id = workspace
@@ -258,6 +228,135 @@ pub(super) fn interact(
             }
         }
     }
+}
+
+fn track_action_menu(
+    menu: &mut egui::Ui,
+    displayed_name: &str,
+    track_index: usize,
+    track_count: usize,
+    can_delete: bool,
+    can_add_track: bool,
+    composition_layers: bool,
+) -> Option<TrackMenuAction> {
+    let (noun, definite, genitive) = if composition_layers {
+        ("calque", "le", "du")
+    } else {
+        ("piste", "la", "de la")
+    };
+    let mut action = None;
+    menu.set_min_width(260.0);
+    menu.set_max_width(260.0);
+    menu.spacing_mut().item_spacing.y = 4.0;
+    menu.spacing_mut().interact_size.y = 28.0;
+    menu.label(
+        egui::RichText::new(format!("Actions {genitive} {noun} · {displayed_name}"))
+            .size(TEXT_PANEL_TITLE)
+            .strong()
+            .color(TEXT()),
+    );
+    menu.separator();
+    if menu
+        .add(egui::Button::new(egui::RichText::new("Renommer…").color(TEXT())))
+        .clicked()
+    {
+        action = Some(TrackMenuAction::Rename);
+        menu.close();
+    }
+    let above = if composition_layers {
+        "Ajouter un calque au-dessus"
+    } else {
+        "Ajouter une piste au-dessus"
+    };
+    if menu
+        .add_enabled(
+            can_add_track,
+            egui::Button::new(egui::RichText::new(above).color(if can_add_track {
+                TEXT()
+            } else {
+                TEXT_DISABLED()
+            })),
+        )
+        .on_disabled_hover_text("La limite de pistes de ce montage est atteinte.")
+        .clicked()
+    {
+        action = Some(TrackMenuAction::InsertAbove);
+        menu.close();
+    }
+    let below = if composition_layers {
+        "Ajouter un calque en dessous"
+    } else {
+        "Ajouter une piste en dessous"
+    };
+    if menu
+        .add_enabled(
+            can_add_track,
+            egui::Button::new(egui::RichText::new(below).color(if can_add_track {
+                TEXT()
+            } else {
+                TEXT_DISABLED()
+            })),
+        )
+        .on_disabled_hover_text("La limite de pistes de ce montage est atteinte.")
+        .clicked()
+    {
+        action = Some(TrackMenuAction::InsertBelow);
+        menu.close();
+    }
+    let up_color = if track_index > 0 { TEXT() } else { TEXT_DISABLED() };
+    if menu
+        .add_enabled(
+            track_index > 0,
+            egui::Button::new(egui::RichText::new("Déplacer vers le haut").color(up_color)),
+        )
+        .on_hover_text("Remonter cette piste dans l’ordre de composition.")
+        .clicked()
+    {
+        action = Some(TrackMenuAction::Move(track_index - 1));
+        menu.close();
+    }
+    let down_color = if track_index + 1 < track_count {
+        TEXT()
+    } else {
+        TEXT_DISABLED()
+    };
+    if menu
+        .add_enabled(
+            track_index + 1 < track_count,
+            egui::Button::new(egui::RichText::new("Déplacer vers le bas").color(down_color)),
+        )
+        .on_hover_text("Descendre cette piste dans l’ordre de composition.")
+        .clicked()
+    {
+        action = Some(TrackMenuAction::Move(track_index + 1));
+        menu.close();
+    }
+    menu.separator();
+    let delete_color = if can_delete { ERROR() } else { TEXT_DISABLED() };
+    let delete_response = menu
+        .add_enabled(
+            can_delete,
+            egui::Button::new(
+                egui::RichText::new(format!("Supprimer {definite} {noun}"))
+                    .color(delete_color),
+            ),
+        )
+        .on_hover_text(if can_delete {
+            if composition_layers {
+                "Supprimer ce calque et tous ses clips. Cette action peut être annulée (Ctrl+Z)."
+            } else {
+                "Supprimer cette piste et tous ses clips. Cette action peut être annulée (Ctrl+Z)."
+            }
+        } else if track_count <= 1 {
+            "La composition doit garder au moins une piste."
+        } else {
+            "Déverrouille la piste avant de la supprimer."
+        });
+    if delete_response.clicked() {
+        action = Some(TrackMenuAction::Delete(track_index));
+        menu.close();
+    }
+    action
 }
 
 pub(super) fn paint_placeholder(painter: &egui::Painter, left: f32, top: f32, row_height: f32) {
@@ -534,6 +633,8 @@ fn paint_icons(
 enum TrackMenuAction {
     Rename,
     Move(usize),
+    InsertAbove,
+    InsertBelow,
     Delete(usize),
 }
 
@@ -577,6 +678,7 @@ mod tests {
                         false,
                         false,
                         &track.name,
+                        None,
                     );
                 });
             },

@@ -98,15 +98,23 @@ pub(super) fn add_to_timeline_button(
         bold_font(ui.ctx(), 16.0),
         if enabled { TEXT() } else { TEXT_DISABLED() },
     );
-    response
-        .on_hover_cursor(if enabled {
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            enabled,
+            "Ajouter au montage à la tête de lecture",
+        )
+    });
+    let response = response.on_hover_cursor(if enabled {
             egui::CursorIcon::PointingHand
         } else {
             egui::CursorIcon::NotAllowed
-        })
-        .on_hover_text(if enabled {
-            "Ajouter au montage à la tête de lecture"
-        } else {
-            "Attends la fin de l’opération en cours ou déverrouille le montage."
-        })
+        });
+    if enabled {
+        response.on_hover_text("Ajouter au montage à la tête de lecture")
+    } else {
+        response.on_disabled_hover_text(
+            "Le montage est en lecture seule ou une opération média est en cours.",
+        )
+    }
 }

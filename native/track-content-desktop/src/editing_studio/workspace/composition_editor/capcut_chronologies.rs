@@ -188,6 +188,9 @@ fn chronology_rename_duplicate_pin_and_delete_preserve_invariants() {
 
     assert!(editor.set_primary_chronology(&duplicate_id));
     assert_eq!(editor.compositions[0].composition_id, duplicate_id);
+    // Store ordering is covered by the SQLite persistence test; keep this
+    // model test independent of the background settings worker.
+    editor.pending_chronology_order_save = None;
     editor.saving = false;
     assert!(editor.delete_chronology(&duplicate_id));
     assert!(
@@ -488,5 +491,37 @@ fn locked_selected_track_does_not_block_media_import_or_default_text_addition() 
         track_content_role(editor.active.as_ref().unwrap(), &video_track),
         TrackContentRole::Visual
     );
+
+    let dropped_text_id = editor.drop_default_text_on_new_track(8_000_000).unwrap();
+    let dropped_text = editor
+        .active
+        .as_ref()
+        .unwrap()
+        .text_clips
+        .iter()
+        .find(|clip| clip.clip_id == dropped_text_id)
+        .unwrap();
+    assert_eq!(dropped_text.start_us, 8_000_000);
+    assert_ne!(dropped_text.track_id, "track-1");
+    assert_eq!(editor.selected_clip_id.as_deref(), Some(dropped_text_id.as_str()));
+    assert_eq!(editor.selected_track_id.as_deref(), Some(dropped_text.track_id.as_str()));
     editor.active.as_ref().unwrap().validate().unwrap();
+}
+
+#[test]
+fn track_actions_insert_tracks_immediately_above_and_below_the_reference() {
+    let mut editor = CompositionEditorState::default();
+    editor.active = Some(Composition::blank("project", "Montage"));
+
+    let above = editor.insert_track_relative("track-1", true).unwrap();
+    let below = editor.insert_track_relative("track-1", false).unwrap();
+    let tracks = &editor.active.as_ref().unwrap().tracks;
+    let above_index = tracks.iter().position(|track| track.track_id == above).unwrap();
+    let reference_index = tracks
+        .iter()
+        .position(|track| track.track_id == "track-1")
+        .unwrap();
+    let below_index = tracks.iter().position(|track| track.track_id == below).unwrap();
+    assert_eq!(above_index + 1, reference_index);
+    assert_eq!(below_index, reference_index + 1);
 }

@@ -1070,10 +1070,14 @@ mod tests {
         )
         .unwrap();
         let canonical_project_root = project_root.canonicalize().unwrap();
-        let connection = Connection::open_in_memory().unwrap();
-        connection.execute_batch(
+        let database_path = root.join("studio-test.sqlite");
+        let initialize = !database_path.exists();
+        let connection = Connection::open(&database_path).unwrap();
+        if initialize {
+            connection.execute_batch(
             "CREATE TABLE project_registry(folder_id TEXT,project_id TEXT,title TEXT,draft_id TEXT,archived INTEGER,link_status TEXT,observed_capcut_title TEXT,link_issue TEXT);
              INSERT INTO project_registry VALUES('fixture','studio-fixture','Fixture',NULL,0,'missing',NULL,NULL);
+             CREATE TABLE app_settings(setting_key TEXT PRIMARY KEY,value_json TEXT NOT NULL,updated_at_ms INTEGER NOT NULL);
              CREATE TABLE studio_compositions(composition_id TEXT PRIMARY KEY,project_id TEXT,revision INTEGER,payload_json TEXT,created_at_ms INTEGER,updated_at_ms INTEGER);
              CREATE TABLE studio_renders(render_id TEXT PRIMARY KEY,project_id TEXT,name TEXT,created_at_ms INTEGER);
              CREATE TABLE studio_versions(version_id TEXT PRIMARY KEY,render_id TEXT,version_number INTEGER,previous_version_id TEXT,storage_path TEXT,sha256 TEXT,duration_us INTEGER,width INTEGER,height INTEGER,frame_count INTEGER,fps_num INTEGER,fps_den INTEGER,time_base_num INTEGER,time_base_den INTEGER,codec TEXT,origin TEXT,artifact_id TEXT,request_id TEXT,correction_batch_id TEXT,created_at_ms INTEGER,UNIQUE(render_id,version_number));
@@ -1083,7 +1087,8 @@ mod tests {
              CREATE TABLE studio_correction_items(batch_id TEXT,comment_id TEXT,comment_revision INTEGER,frozen_comment_json TEXT,result_status TEXT,explanation TEXT,verification_frame_index INTEGER,verification_pts INTEGER,verification_time_us INTEGER,blocked_reason TEXT,updated_at_ms INTEGER,PRIMARY KEY(batch_id,comment_id));
              CREATE TABLE studio_drafts(project_id TEXT,version_id TEXT,frame_index INTEGER,pts INTEGER,time_base_num INTEGER,time_base_den INTEGER,timestamp_us INTEGER,proof_path TEXT,proof_sha256 TEXT,body TEXT,updated_at_ms INTEGER,PRIMARY KEY(project_id,version_id));
              CREATE TABLE studio_events(event_id INTEGER PRIMARY KEY AUTOINCREMENT,project_id TEXT,entity_type TEXT,entity_id TEXT,actor TEXT,event_type TEXT,payload_json TEXT,created_at_ms INTEGER);"
-        ).unwrap();
+            ).unwrap();
+        }
         StudioStore {
             database: Database { connection },
             desktop_root: root.to_path_buf(),
@@ -1353,7 +1358,7 @@ mod tests {
     }
 
     #[test]
-    fn complete_composition_list_preserves_most_recently_updated_order() {
+    fn complete_composition_list_uses_stable_creation_order_and_persists_primary_order() {
         let root = std::env::temp_dir().join(format!(
             "track-content-studio-composition-order-{}",
             uuid::Uuid::new_v4()
@@ -1397,7 +1402,67 @@ mod tests {
                 .iter()
                 .map(|composition| composition.composition_id.as_str())
                 .collect::<Vec<_>>(),
-            ["b-updated-latest", "c-updated-middle", "a-created-first"]
+            ["a-created-first", "b-updated-latest", "c-updated-middle"]
+        );
+
+        store
+            .save_composition_order(
+                "studio-fixture",
+                &[
+                    "c-updated-middle".to_owned(),
+                    "a-created-first".to_owned(),
+                    "b-updated-latest".to_owned(),
+                ],
+            )
+            .unwrap();
+        let mut edited = store
+            .list_compositions("studio-fixture")
+            .unwrap()
+            .into_iter()
+            .find(|composition| composition.composition_id == "a-created-first")
+            .unwrap();
+        edited.name = "Éditée après le pin".into();
+        store.save_composition(&edited).unwrap();
+        let manually_ordered = store.list_compositions("studio-fixture").unwrap();
+        assert_eq!(
+            manually_ordered
+                .iter()
+                .map(|composition| composition.composition_id.as_str())
+                .collect::<Vec<_>>(),
+            ["c-updated-middle", "a-created-first", "b-updated-latest"]
+        );
+
+        let mut new_composition = Composition::blank("studio-fixture", "Chronologie 04");
+        new_composition.composition_id = "d-created-later".to_owned();
+        store.save_composition(&new_composition).unwrap();
+        drop(store);
+
+        let mut store = test_store(&root);
+        let reloaded = store.list_compositions("studio-fixture").unwrap();
+        assert_eq!(
+            reloaded
+                .iter()
+                .map(|composition| composition.composition_id.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "c-updated-middle",
+                "a-created-first",
+                "b-updated-latest",
+                "d-created-later"
+            ]
+        );
+        store
+            .delete_composition("studio-fixture", "c-updated-middle")
+            .unwrap();
+        drop(store);
+        let store = test_store(&root);
+        let after_delete = store.list_compositions("studio-fixture").unwrap();
+        assert_eq!(
+            after_delete
+                .iter()
+                .map(|composition| composition.composition_id.as_str())
+                .collect::<Vec<_>>(),
+            ["a-created-first", "b-updated-latest", "d-created-later"]
         );
 
         drop(store);

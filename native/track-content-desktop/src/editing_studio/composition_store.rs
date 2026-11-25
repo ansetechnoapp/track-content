@@ -7,6 +7,7 @@ const MAX_COMPOSITION_JSON_BYTES: usize = 64 * 1024 * 1024;
 pub const COMPOSITION_PAGE_SIZE: usize = 50;
 pub const MAX_COMPOSITION_PAGE_SIZE: usize = 100;
 const MAX_COMPOSITION_PAGE_BYTES: usize = 64 * 1024 * 1024;
+const COMPOSITION_ORDER_SETTING_PREFIX: &str = "studio:composition-order:";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompositionCursor {
@@ -217,42 +218,80 @@ impl StudioStore {
                 None => break,
             }
         }
-        // The paged API is ordered by creation time for stable keyset cursors,
-        // but the exhaustive API historically returns the most recently
-        // updated composition first. Restore that contract from SQLite's
-        // authoritative row timestamps while the same read snapshot is open.
-        let mut order_statement = self
+        // Creation order is the stable fallback. A project-specific ID list
+        // preserves an explicit "make primary" reorder across reloads; IDs
+        // that were deleted or never saved are ignored, and newly saved rows
+        // stay at the end in creation order.
+        let order_key = composition_order_setting_key(project_id);
+        let saved_order: Option<String> = self
             .database
             .connection
-            .prepare(
-                "SELECT composition_id FROM studio_compositions
-                 WHERE project_id = ?1
-                 ORDER BY updated_at_ms DESC, composition_id ASC",
+            .query_row(
+                "SELECT value_json FROM app_settings WHERE setting_key = ?1",
+                [&order_key],
+                |row| row.get(0),
             )
-            .map_err(|error| {
-                format!("Impossible de préparer l’ordre des compositions : {error}")
-            })?;
-        let ordered_ids = order_statement
-            .query_map([project_id], |row| row.get::<_, String>(0))
-            .map_err(|error| format!("Impossible de lire l’ordre des compositions : {error}"))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| format!("Impossible de lire l’ordre des compositions : {error}"))?;
-        let order_by_id = ordered_ids
-            .into_iter()
-            .enumerate()
-            .map(|(index, composition_id)| (composition_id, index))
-            .collect::<HashMap<_, _>>();
-        compositions.sort_by_key(|composition| {
-            order_by_id
-                .get(&composition.composition_id)
-                .copied()
-                .unwrap_or(usize::MAX)
-        });
+            .optional()
+            .map_err(|error| format!("Impossible de lire l’ordre des chronologies : {error}"))?;
+        if let Some(saved_order) = saved_order
+            .and_then(|value| serde_json::from_str::<Vec<String>>(&value).ok())
+        {
+            let order_by_id = saved_order
+                .into_iter()
+                .enumerate()
+                .map(|(index, composition_id)| (composition_id, index))
+                .collect::<HashMap<_, _>>();
+            compositions.sort_by_key(|composition| {
+                order_by_id
+                    .get(&composition.composition_id)
+                    .copied()
+                    .unwrap_or(usize::MAX)
+            });
+        }
         merge_project_composition_assets(&mut compositions);
         read_snapshot.commit().map_err(|error| {
             format!("Impossible de terminer la lecture des compositions : {error}")
         })?;
         Ok(compositions)
+    }
+
+    pub fn save_composition_order(
+        &mut self,
+        project_id: &str,
+        composition_ids: &[String],
+    ) -> Result<(), String> {
+        if self.active_project(project_id)?.archived {
+            return Err("Une chronologie ne peut pas être réordonnée dans un projet archivé.".into());
+        }
+        if composition_ids.len() > 10_000
+            || composition_ids
+                .iter()
+                .any(|composition_id| composition_id.trim().is_empty())
+        {
+            return Err("L’ordre des chronologies est invalide.".into());
+        }
+        let unique_ids = composition_ids.iter().collect::<HashSet<_>>();
+        if unique_ids.len() != composition_ids.len() {
+            return Err("L’ordre des chronologies contient un identifiant en double.".into());
+        }
+        let serialized = serde_json::to_string(composition_ids)
+            .map_err(|error| format!("Impossible de préparer l’ordre des chronologies : {error}"))?;
+        self.database
+            .connection
+            .execute(
+                "INSERT INTO app_settings(setting_key, value_json, updated_at_ms)
+                 VALUES(?1, ?2, ?3)
+                 ON CONFLICT(setting_key) DO UPDATE SET
+                    value_json=excluded.value_json,
+                    updated_at_ms=excluded.updated_at_ms",
+                params![
+                    composition_order_setting_key(project_id),
+                    serialized,
+                    now_ms()
+                ],
+            )
+            .map_err(|error| format!("Impossible d’enregistrer l’ordre des chronologies : {error}"))?;
+        Ok(())
     }
 
     pub fn save_composition(&mut self, composition: &Composition) -> Result<Composition, String> {
@@ -420,6 +459,39 @@ impl StudioStore {
             params![composition_id, project_id],
         )
         .map_err(|error| format!("Impossible de supprimer la chronologie : {error}"))?;
+        let order_key = composition_order_setting_key(project_id);
+        let saved_order: Option<String> = tx
+            .query_row(
+                "SELECT value_json FROM app_settings WHERE setting_key = ?1",
+                [&order_key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| format!("Impossible de lire l’ordre des chronologies : {error}"))?;
+        if let Some(saved_order) = saved_order {
+            match serde_json::from_str::<Vec<String>>(&saved_order) {
+                Ok(mut composition_ids) => {
+                    composition_ids.retain(|id| id != composition_id);
+                    let serialized = serde_json::to_string(&composition_ids).map_err(|error| {
+                        format!("Impossible de préparer l’ordre des chronologies : {error}")
+                    })?;
+                    tx.execute(
+                        "UPDATE app_settings SET value_json = ?2, updated_at_ms = ?3
+                         WHERE setting_key = ?1",
+                        params![order_key, serialized, now_ms()],
+                    )
+                    .map_err(|error| {
+                        format!("Impossible de mettre à jour l’ordre des chronologies : {error}")
+                    })?;
+                }
+                Err(_) => {
+                    tx.execute("DELETE FROM app_settings WHERE setting_key = ?1", [&order_key])
+                        .map_err(|error| {
+                            format!("Impossible de nettoyer l’ordre des chronologies : {error}")
+                        })?;
+                }
+            }
+        }
         tx.commit().map_err(|error| {
             format!("Impossible de valider la suppression de la chronologie : {error}")
         })?;
@@ -526,6 +598,10 @@ fn sync_design_frame_links(
         }
     }
     Ok(())
+}
+
+fn composition_order_setting_key(project_id: &str) -> String {
+    format!("{COMPOSITION_ORDER_SETTING_PREFIX}{project_id}")
 }
 
 fn now_ms() -> i64 {

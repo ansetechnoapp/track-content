@@ -8,7 +8,6 @@ use super::super::editing_studio_theme::{PANEL, RADIUS_PANEL, SEPARATOR, TEXT};
 #[derive(Clone, Copy)]
 enum PanelChoice {
     Media,
-    Text,
     Sequences,
     Skills,
     Template,
@@ -24,8 +23,6 @@ pub(super) fn timeline_panel_menu_button(
 ) {
     let media_selected = editor_ui.timeline_workspace_panel_open
         && editor_ui.timeline_composition_panel == EditingStudioCompositionPanel::Media;
-    let text_selected = editor_ui.timeline_workspace_panel_open
-        && editor_ui.timeline_composition_panel == EditingStudioCompositionPanel::Text;
     let sequences_selected = editor_ui.timeline_workspace_panel_open
         && editor_ui.timeline_composition_panel == EditingStudioCompositionPanel::Sequences;
     let skills_selected = editor_ui.timeline_workspace_panel_open
@@ -90,14 +87,6 @@ pub(super) fn timeline_panel_menu_button(
                 menu.close();
             }
             if menu
-                .selectable_label(text_selected, egui::RichText::new("Texte").color(TEXT()))
-                .on_hover_text("Afficher ou masquer les textes, titres et sous-titres")
-                .clicked()
-            {
-                action = Some(PanelChoice::Text);
-                menu.close();
-            }
-            if menu
                 .selectable_label(
                     sequences_selected,
                     egui::RichText::new("Calques").color(TEXT()),
@@ -155,9 +144,6 @@ pub(super) fn timeline_panel_menu_button(
     match action {
         Some(PanelChoice::Media) => {
             toggle_workspace_panel(editor_ui, EditingStudioCompositionPanel::Media)
-        }
-        Some(PanelChoice::Text) => {
-            toggle_workspace_panel(editor_ui, EditingStudioCompositionPanel::Text)
         }
         Some(PanelChoice::Sequences) => {
             toggle_workspace_panel(editor_ui, EditingStudioCompositionPanel::Sequences)

@@ -229,8 +229,9 @@ pub(crate) use workspace::detect_voice_pause_ends;
 pub use workspace::{
     AppliedProposal, CompositionEditorState, CompositionPreviewAsset, CompositionSpeechJobState,
     CorrectionReview, DesignAnchorTool, PreparedRecapClip, RECAP_TRACK_NAME, RecapClipReceipt,
-    ReviewFilter, TimelineShareContext, TimelineShareSnapshot, TimelineShareTarget, WorkAreaRange,
-    Workspace, import_recap_media, snap_time_to_timeline, timeline_share_target_label,
+    ReviewFilter, TimelineShareContext, TimelineShareSnapshot, TimelineShareTarget, TrackContentRole,
+    WorkAreaRange, Workspace, import_recap_media, snap_time_to_timeline, timeline_share_target_label,
+    track_content_role,
 };
 
 pub fn import_request(

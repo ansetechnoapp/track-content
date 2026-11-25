@@ -13,7 +13,6 @@ import type {
 } from "../features/studio/studio-session";
 import type { AudioPipelineWorkspaceProps } from "./audio-pipeline-workspace";
 import {
-  AgentScriptManager,
   AudioPipelineWorkspace,
   CapCutControlRoom,
   CapCutFrameAnimationStudio,
@@ -250,18 +249,6 @@ export default function StudioToolWorkspace({
           projectId={activeProjectId}
           projectTitle={activeProject?.title || "Dossier vidéo actif"}
           linkedDraftId={currentLinkedDraftId}
-        />
-      );
-    case "scripts":
-      return (
-        <AgentScriptManager
-          key={`scripts:${activeProjectId}`}
-          projectId={activeProjectId}
-          productionIntent={activeProject?.productionIntent}
-          format={activeProject?.format || ""}
-          channel={activeProject?.publicationChannel || ""}
-          referenceUrl={activeProject?.referenceUrl || ""}
-          media={activeProject?.media || []}
         />
       );
     case "dossiers":

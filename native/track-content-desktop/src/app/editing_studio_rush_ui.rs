@@ -832,191 +832,52 @@ pub(super) fn navigation(ui: &mut egui::Ui, workspace: &mut Workspace, duration:
     }
 }
 
-pub(super) fn add_clip_menu(
-    ui: &mut egui::Ui,
-    workspace: &mut Workspace,
-    editor_ui: &mut EditingStudioUiState,
-    text_enabled: bool,
-    composition_layers: bool,
-) {
-    let can_import =
-        !workspace.composition.read_only() && !workspace.composition.media_import_pending();
-    let can_add_text = text_enabled && workspace.composition.can_add_text_clip();
-    let track_locked = workspace
-        .composition
-        .active_track_id()
-        .zip(workspace.composition.active.as_ref())
-        .is_some_and(|(track_id, composition)| composition.track_is_locked(&track_id));
-    let text_disabled_tooltip = if workspace.composition.read_only() {
+pub(super) fn new_chronology_button(ui: &mut egui::Ui, workspace: &mut Workspace) {
+    let enabled = workspace.composition.can_create_chronology();
+    let disabled_tooltip = if workspace.composition.read_only() {
         "Le montage est en lecture seule."
-    } else if workspace.composition.active.is_none() {
-        "Ouvre un montage pour ajouter un clip texte."
-    } else if track_locked {
-        "Déverrouille la piste sélectionnée pour y ajouter un clip."
+    } else if workspace.composition.loading || workspace.composition.media_import_pending() {
+        "Attends la fin de l’opération en cours."
     } else {
-        "Le texte n’est pas disponible dans cette vue."
+        "Sélectionne un projet pour créer une nouvelle chronologie."
     };
-    let add_track_disabled_tooltip = if workspace.composition.read_only() {
-        "Le montage est en lecture seule."
-    } else if workspace.composition.active.is_none() {
-        "Ouvre un montage pour ajouter une piste ou un calque."
-    } else {
-        "La limite de pistes de ce montage est atteinte."
-    };
-    let add_menu = ui.menu_button(egui::RichText::new("+").size(17.0).color(TEXT_ICON()), |ui| {
-        let image_response = ui
-            .add_enabled(
-                can_import && !track_locked,
-                egui::Button::new("Image fixe…"),
-            )
-            .on_disabled_hover_text(if workspace.composition.read_only() {
-                "Le montage est en lecture seule."
-            } else if workspace.composition.media_import_pending() {
-                "Attends la fin de l’opération média en cours."
-            } else {
-                "Déverrouille la piste sélectionnée pour y ajouter un média."
-            });
-        if image_response.clicked() {
-            workspace.composition.request_image_import(ui.ctx());
-            ui.close();
-        }
-        if ui
-            .add_enabled(can_add_text, egui::Button::new("Texte"))
-            .on_disabled_hover_text(text_disabled_tooltip)
-            .clicked()
-        {
-            workspace.composition.add_text_clip();
-            ui.close();
-        }
-        let video_response = ui
-            .add_enabled(can_import && !track_locked, egui::Button::new("Vidéo…"))
-            .on_disabled_hover_text(if workspace.composition.read_only() {
-                "Le montage est en lecture seule."
-            } else if workspace.composition.media_import_pending() {
-                "Attends la fin de l’opération média en cours."
-            } else {
-                "Déverrouille la piste sélectionnée pour y ajouter un média."
-            });
-        if video_response.clicked() {
-            workspace.composition.request_video_import(ui.ctx());
-            ui.close();
-        }
-        let audio_response = ui.add_enabled_ui(can_import && !track_locked, |ui| {
-            ui.menu_button("Audio", |ui| {
-                for (kind, label) in [
-                    (crate::editing_studio::AudioClipKind::Voiceover, "Voix off"),
-                    (crate::editing_studio::AudioClipKind::Music, "Musique"),
-                    (crate::editing_studio::AudioClipKind::Effect, "Effet sonore"),
-                ] {
-                    if ui.button(label).clicked() {
-                        workspace.composition.request_audio_import(kind, ui.ctx());
-                        ui.close();
-                    }
-                }
-            })
-        });
-        audio_response
-            .response
-            .on_disabled_hover_text(if workspace.composition.read_only() {
-                "Le montage est en lecture seule."
-            } else if workspace.composition.media_import_pending() {
-                "Attends la fin de l’opération média en cours."
-            } else {
-                "Déverrouille la piste sélectionnée pour y ajouter un média audio."
-            });
-        ui.separator();
-        let teaser_ready = super::editing_studio_recap_ui::recap_can_open_from_timeline(
-            &workspace.composition,
-            &editor_ui.recap,
-        );
-        let teaser_response = ui
-            .add_enabled(
-                teaser_ready,
-                egui::Button::new("Teaser / Récapitulatif animé"),
-            )
-            .on_disabled_hover_text(if editor_ui.recap.running() {
-                "Attends la fin du teaser en cours."
-            } else if workspace.composition.read_only() {
-                "Le montage est en lecture seule."
-            } else {
-                "Un teaser demande au moins trois rushs sur des pistes visibles."
-            });
-        if teaser_response.clicked() {
-            super::editing_studio_recap_ui::open_recap_generator(
-                &mut editor_ui.recap,
-                &workspace.composition,
-                crate::editing_studio::RecapScope::AllVisibleTracks,
-            );
-            ui.close();
-        }
-        let can_add_sequencer = workspace.composition.active.is_some()
-            && !workspace.composition.read_only()
-            && !track_locked;
-        let sequencer_response = ui
-            .add_enabled(
-                can_add_sequencer,
-                egui::Button::new("🎞️ Séquenceur d’images…"),
-            )
-            .on_disabled_hover_text(if workspace.composition.read_only() {
-                "Le montage est en lecture seule."
-            } else if track_locked {
-                "Déverrouille la piste sélectionnée pour y ajouter un séquenceur."
-            } else {
-                "Ouvre un montage pour ajouter un séquenceur d’images."
-            });
-        if sequencer_response.clicked() {
-            create_sequencer_at_playhead(workspace);
-            ui.close();
-        }
-        ui.separator();
-        let add_track_label = if composition_layers {
-            "Ajouter un calque"
-        } else {
-            "Ajouter une piste"
-        };
-        let add_track_response = ui
-            .add_enabled(
-                workspace.composition.can_add_track(),
-                egui::Button::new(add_track_label),
-            )
-            .on_disabled_hover_text(add_track_disabled_tooltip);
-        if add_track_response.clicked() {
-            if let Some(track_id) = workspace.composition.active_track_id() {
-                workspace
-                    .composition
-                    .insert_track_relative(&track_id, false);
-            }
-            ui.close();
-        }
-        ui.separator();
-        if ui.button("Importer les légendes CapCut…").clicked() {
-            if composition_layers {
-                editor_ui.timeline_composition_panel =
-                    super::app_state::EditingStudioCompositionPanel::Text;
-                editor_ui.timeline_workspace_panel_open = true;
-                editor_ui.timeline_last_open_sidebar =
-                    Some(super::app_state::EditingStudioTimelineSidebar::Workspace);
-            } else {
-                editor_ui.composition_panel = super::app_state::EditingStudioCompositionPanel::Text;
-            }
-            ui.close();
-        }
-    });
-    let response = add_menu
-        .response
-        .on_hover_text("Ajouter un média, du texte, de l’audio ou une piste");
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
             egui::WidgetType::Button,
-            true,
-            "Ajouter un média ou une piste",
+            enabled,
+            "Nouvelle chronologie",
         )
     });
-    ui.painter().circle_filled(
-        egui::pos2(response.rect.right() - 4.0, response.rect.top() + 4.0),
-        1.8,
-        ACCENT(),
+    if enabled && (response.hovered() || response.has_focus()) {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(4), HOVER());
+    }
+    let color = if !enabled {
+        TEXT_DISABLED()
+    } else if response.hovered() {
+        TEXT()
+    } else {
+        TEXT_ICON()
+    };
+    let center = rect.center();
+    let stroke = egui::Stroke::new(1.5, color);
+    ui.painter().line_segment(
+        [center + egui::vec2(-5.5, 0.0), center + egui::vec2(5.5, 0.0)],
+        stroke,
     );
+    ui.painter().line_segment(
+        [center + egui::vec2(0.0, -5.5), center + egui::vec2(0.0, 5.5)],
+        stroke,
+    );
+    let response = response.on_hover_text(if enabled {
+        "Nouvelle chronologie"
+    } else {
+        disabled_tooltip
+    });
+    if response.clicked() && enabled {
+        workspace.composition.create_new_chronology();
+    }
 }
 
 pub(super) fn toolbar(
@@ -1056,7 +917,7 @@ pub(super) fn toolbar(
     ui.spacing_mut().item_spacing.x = 3.0;
     ui.horizontal_wrapped(|ui| {
         if show_add_menu {
-            add_clip_menu(ui, workspace, editor_ui, true, composition_layers);
+            new_chronology_button(ui, workspace);
             ui.separator();
         }
 
@@ -1654,35 +1515,86 @@ fn paint_timeline_icon(
     }
 }
 
-fn create_sequencer_at_playhead(workspace: &mut Workspace) {
-    let selected_image_ids = workspace
-        .composition
-        .active
-        .as_ref()
-        .map(|composition| {
-            composition
-                .assets
-                .iter()
-                .filter(|asset| {
-                    asset.kind == crate::editing_studio::CompositionAssetKind::Image
-                        && workspace
-                            .composition
-                            .selected_media_asset_ids
-                            .contains(&asset.asset_id)
-                })
-                .map(|asset| asset.asset_id.clone())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    workspace
-        .composition
-        .create_image_sequencer(&selected_image_ids);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::editing_studio::Composition;
+
+    #[test]
+    fn timeline_plus_button_creates_a_new_chronology() {
+        let ctx = egui::Context::default();
+        let mut workspace = Workspace::default();
+        workspace.composition.project_id = "project".into();
+        workspace.composition.saving = true;
+        workspace
+            .composition
+            .set_active(Composition::blank("project", "Montage principal"), false);
+        let first_id = workspace
+            .composition
+            .active
+            .as_ref()
+            .unwrap()
+            .composition_id
+            .clone();
+
+        let click_position = std::cell::Cell::new(egui::Pos2::ZERO);
+        let mut render = |events: Vec<egui::Event>| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(160.0, 80.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ctx, |ui| {
+                            click_position.set(ui.cursor().min + egui::vec2(14.0, 14.0));
+                            new_chronology_button(ui, &mut workspace);
+                        });
+                },
+            );
+        };
+
+        render(vec![egui::Event::PointerMoved(click_position.get())]);
+        let position = click_position.get();
+        render(vec![
+            egui::Event::PointerMoved(position),
+            egui::Event::PointerButton {
+                pos: position,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        let position = click_position.get();
+        render(vec![
+            egui::Event::PointerMoved(position),
+            egui::Event::PointerButton {
+                pos: position,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        drop(render);
+
+        assert_eq!(workspace.composition.compositions.len(), 2);
+        assert_eq!(workspace.composition.compositions[0].composition_id, first_id);
+        let second = workspace.composition.compositions.get(1).unwrap();
+        assert_eq!(second.name, "Chronologie 02");
+        assert_eq!(
+            workspace
+                .composition
+                .active
+                .as_ref()
+                .map(|composition| composition.composition_id.as_str()),
+            Some(second.composition_id.as_str())
+        );
+    }
 
     #[test]
     fn locked_selected_clip_can_be_deleted_from_timeline_icon_and_undo_restores_it() {

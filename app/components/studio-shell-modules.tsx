@@ -21,7 +21,6 @@ const loadCapCutSpeechStudio = () => import("./capcut-speech-studio");
 const loadCapCutFrameAnimationStudio = () => import("./capcut-frame-animation-studio");
 const loadHyperFramesWorkspace = () => import("./hyperframes-workspace");
 const loadVectorizeWorkspace = () => import("./vectorize-workspace");
-const loadAgentScriptManager = () => import("./agent-script-manager");
 const loadProjectDossierPanel = () => import("./project-dossier-panel");
 const loadContentMediaClassifier = () => import("./content-media-classifier");
 const loadLocalResetPanel = () => import("./local-reset-panel");
@@ -41,7 +40,6 @@ export const CapCutSpeechStudio = dynamic(loadCapCutSpeechStudio, { ssr: false, 
 export const CapCutFrameAnimationStudio = dynamic(loadCapCutFrameAnimationStudio, { ssr: false, loading: StudioModuleLoading });
 export const HyperFramesWorkspace = dynamic(loadHyperFramesWorkspace, { ssr: false, loading: StudioModuleLoading });
 export const VectorizeWorkspace = dynamic(loadVectorizeWorkspace, { ssr: false, loading: StudioModuleLoading });
-export const AgentScriptManager = dynamic(loadAgentScriptManager, { ssr: false, loading: StudioModuleLoading });
 export const ProjectDossierPanel = dynamic(loadProjectDossierPanel, { ssr: false, loading: StudioModuleLoading });
 export const ContentMediaClassifier = dynamic(loadContentMediaClassifier, { ssr: false, loading: StudioModuleLoading });
 export const LocalResetPanel = dynamic(loadLocalResetPanel, { ssr: false, loading: StudioModuleLoading });
