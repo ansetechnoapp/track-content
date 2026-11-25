@@ -235,9 +235,10 @@ pub(crate) use workspace::read_image_preview_scaled;
 pub use workspace::{
     AppliedProposal, CompositionEditorState, CompositionPreviewAsset, CompositionSpeechJobState,
     CorrectionReview, DesignAnchorTool, PreparedRecapClip, RECAP_TRACK_NAME, RecapClipReceipt,
-    ReviewFilter, TimelineShareContext, TimelineShareSnapshot, TimelineShareTarget, TrackContentRole,
-    TrackPasteTiming, TrackTransferMode, TrackTransferTarget, WorkAreaRange, Workspace,
-    import_recap_media, snap_time_to_timeline, timeline_share_target_label, track_content_role,
+    ReviewFilter, TextPresetKind, TimelineShareContext, TimelineShareSnapshot, TimelineShareTarget,
+    TrackContentRole, TrackPasteTiming, TrackTransferMode, TrackTransferTarget, WorkAreaRange,
+    Workspace, import_recap_media, snap_time_to_timeline, timeline_share_target_label,
+    track_content_role,
 };
 
 pub fn import_request(

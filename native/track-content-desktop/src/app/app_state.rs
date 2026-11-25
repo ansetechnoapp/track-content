@@ -469,6 +469,17 @@ pub(super) enum TextAudioCompactPanel {
     Inspector,
 }
 
+/// Onglet exclusif de la colonne gauche de l'atelier Texte & audio.
+/// `Bibliothèque` est un tiroir superposé, piloté par `library_drawer_open`, hors de cet enum.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum TextAudioLeftTab {
+    #[default]
+    Script,
+    Text,
+    Captions,
+    Skills,
+}
+
 pub(super) struct ScriptVisualsLoadMessage {
     pub(super) project_id: String,
     pub(super) result: Result<
@@ -933,8 +944,9 @@ pub(super) struct EditingStudioUiState {
     pub(super) library_search: String,
     pub(super) library_drawer_open: bool,
     pub(super) text_audio_compact_panel: Option<TextAudioCompactPanel>,
-    pub(super) text_audio_captions_open: bool,
-    pub(super) text_motion_skills_open: bool,
+    pub(super) text_audio_left_tab: TextAudioLeftTab,
+    pub(super) text_audio_text_search: String,
+    pub(super) text_audio_open_text_inspector: bool,
     pub(super) text_motion_skill_expanded: BTreeSet<String>,
     pub(super) text_motion_skills_deleted: BTreeSet<String>,
     pub(super) text_motion_skills_loaded: bool,
@@ -1117,6 +1129,13 @@ impl AudioTtsVoiceApproval {
 }
 
 impl EditingStudioUiState {
+    /// Sélectionne l'onglet exclusif de la colonne gauche ; `Bibliothèque` est un tiroir indépendant.
+    pub(super) fn select_text_audio_left_tab(&mut self, tab: TextAudioLeftTab) {
+        self.text_audio_left_tab = tab;
+        self.text_motion_skill_guide_open = None;
+        self.library_drawer_open = false;
+    }
+
     pub(super) fn audio_tts_all_variants_listened(&self) -> bool {
         self.audio_tts_variants.len() == 4
             && self
@@ -1191,6 +1210,40 @@ pub(super) struct AudioTtsDuoWorkflow {
     pub(super) run_sent: bool,
     pub(super) pending_result_request_id: Option<String>,
     pub(super) result_refresh_attempts: u8,
+}
+
+#[cfg(test)]
+mod text_audio_left_tab_tests {
+    use super::{EditingStudioUiState, TextAudioLeftTab};
+
+    #[test]
+    fn left_tabs_are_exclusive_and_close_the_library_drawer() {
+        let mut state = EditingStudioUiState::default();
+        assert_eq!(state.text_audio_left_tab, TextAudioLeftTab::Script);
+
+        state.library_drawer_open = true;
+        state.text_motion_skill_guide_open = Some("kinetic_word_2d".into());
+        state.select_text_audio_left_tab(TextAudioLeftTab::Text);
+
+        assert_eq!(state.text_audio_left_tab, TextAudioLeftTab::Text);
+        assert!(!state.library_drawer_open);
+        assert!(state.text_motion_skill_guide_open.is_none());
+
+        state.select_text_audio_left_tab(TextAudioLeftTab::Captions);
+        assert_eq!(state.text_audio_left_tab, TextAudioLeftTab::Captions);
+    }
+
+    #[test]
+    fn library_drawer_toggles_without_changing_the_left_tab() {
+        let mut state = EditingStudioUiState::default();
+        state.select_text_audio_left_tab(TextAudioLeftTab::Skills);
+
+        state.library_drawer_open = true;
+        assert_eq!(state.text_audio_left_tab, TextAudioLeftTab::Skills);
+
+        state.library_drawer_open = false;
+        assert_eq!(state.text_audio_left_tab, TextAudioLeftTab::Skills);
+    }
 }
 
 #[cfg(test)]
@@ -3085,15 +3138,7 @@ impl TrackContentApp {
                         workspace.composition.select_clip(Some(clip_id.to_owned()));
                     }
                 }
-                #[cfg(feature = "gui-diagnostics")]
-                if surface == "editing-studio-text-audio"
-                    && std::env::var("TRACK_GUI_STUDIO_TEXT_PANEL_FIXTURE").as_deref() == Ok("1")
-                {
-                    editor_ui.view = EditingStudioView::TextAudioWorkshop;
-                    editor_ui.text_audio_captions_open = true;
-                    editor_ui.text_motion_skills_open = false;
-                    editor_ui.library_drawer_open = false;
-                }
+
                 #[cfg(feature = "gui-diagnostics")]
                 if surface == "editing-studio-montage-video"
                     && std::env::var("TRACK_GUI_STUDIO_SKILLS_FIXTURE").as_deref() == Ok("1")

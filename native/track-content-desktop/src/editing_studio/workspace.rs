@@ -24,7 +24,7 @@ mod timeline_tools;
 mod work_area;
 mod workers;
 pub use composition_editor::{
-    CompositionEditorState, PreparedRecapClip, RECAP_TRACK_NAME, RecapClipReceipt,
+    CompositionEditorState, PreparedRecapClip, RECAP_TRACK_NAME, RecapClipReceipt, TextPresetKind,
     TimelineDragMode, TrackContentRole, TrackPasteTiming, TrackTransferMode, TrackTransferTarget,
     import_recap_media, track_content_role,
 };

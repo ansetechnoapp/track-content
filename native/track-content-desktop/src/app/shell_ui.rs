@@ -1184,7 +1184,12 @@ impl TrackContentApp {
                                 );
                                 ui.add_space(8.0);
                                 super::editing_studio_editor_ui::studio_view_visibility_control(
-                                    ui, ctx, workspace, editor_ui,
+                                    ui,
+                                    ctx,
+                                    workspace,
+                                    editor_ui,
+                                    super::studio_shell_theme::HEADER_VIEWS_CONTROL_SIZE,
+                                    egui::RectAlign::BOTTOM_END,
                                 );
                                 ui.add_space(8.0);
                                 let composition = &workspace.composition;
@@ -2102,7 +2107,7 @@ impl TrackContentApp {
             &self.shell.project_id,
             &mut self.shell.project_selector_search_query,
             &self.workspaces.editing_studio,
-            &self.workspaces.editing_studio_ui,
+            &mut self.workspaces.editing_studio_ui,
             |ui| {
                 requested_primary_section =
                     sidebar_workspace_title_selector(ui, screen, &mut primary_section_popup_open);

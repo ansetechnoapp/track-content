@@ -56,15 +56,46 @@ pub(super) fn draw_timeline_toolbar(
         });
     let ducking_active = track_ducking_active(workspace, AudioClipKind::Music) == Some(true);
 
-    // ── Zone gauche : timecode, coupe, aimant, auto-ducking ─────────────
+    // ── Zone droite : écoute mono et mesure live ────────────────────────
+    let right_zone_width = (width * 0.45).min(260.0);
+    let right_max_rect = egui::Rect::from_min_size(
+        egui::pos2(rect.right() - right_zone_width, rect.top()),
+        egui::vec2(right_zone_width, rect.height()),
+    );
+    let mut right_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(right_max_rect)
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+    );
+    right_ui.spacing_mut().item_spacing = egui::vec2(ITEM_SPACING, 0.0);
+    right_ui.add_space(BAR_PADDING);
+
+    let readout = workspace.player.meter_readout();
+    measurement_badge(&mut right_ui, ctx, &readout);
+
+    let mono_enabled = workspace.player.monitor_mono_enabled();
+    if capsule_button(
+        &mut right_ui,
+        "Mono",
+        mono_enabled,
+        "Additionner les deux canaux à l'écoute, comme un téléphone",
+    )
+    .clicked()
+    {
+        workspace.player.set_monitor_mono(!mono_enabled);
+    }
+    let right_used_left = right_ui.min_rect().left();
+
+    // ── Zone gauche : timecode, historique, chronologie, coupe, aimant, auto-ducking
+    let left_max_width = (right_used_left - ITEM_SPACING - rect.left()).max(0.0);
+    let left_max_rect =
+        egui::Rect::from_min_size(rect.min, egui::vec2(left_max_width, rect.height()));
     let mut left_ui = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(egui::Rect::from_min_size(
-                rect.min,
-                egui::vec2(width * 0.55, rect.height()),
-            ))
+            .max_rect(left_max_rect)
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
+    left_ui.set_clip_rect(ui.clip_rect().intersect(left_max_rect));
     left_ui.spacing_mut().item_spacing = egui::vec2(ITEM_SPACING, 0.0);
     left_ui.add_space(BAR_PADDING);
 
@@ -105,6 +136,15 @@ pub(super) fn draw_timeline_toolbar(
     ) {
         workspace.composition.redo();
         ctx.request_repaint();
+    }
+
+    #[cfg(windows)]
+    if workspace.composition.compositions.len() > 1 {
+        vertical_separator(&mut left_ui);
+        super::super::editing_studio_composition_ui::composition_selector(
+            &mut left_ui,
+            &mut workspace.composition,
+        );
     }
 
     vertical_separator(&mut left_ui);
@@ -165,37 +205,11 @@ pub(super) fn draw_timeline_toolbar(
         }
     }
 
-    // ── Zone droite : écoute mono et mesure live ────────────────────────
-    let mut right_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(egui::Rect::from_min_size(
-                egui::pos2(rect.right() - width * 0.45, rect.top()),
-                egui::vec2(width * 0.45, rect.height()),
-            ))
-            .layout(egui::Layout::right_to_left(egui::Align::Center)),
-    );
-    right_ui.spacing_mut().item_spacing = egui::vec2(ITEM_SPACING, 0.0);
-    right_ui.add_space(BAR_PADDING);
-
-    let readout = workspace.player.meter_readout();
-    measurement_badge(&mut right_ui, ctx, &readout);
-
-    let mono_enabled = workspace.player.monitor_mono_enabled();
-    if capsule_button(
-        &mut right_ui,
-        "Mono",
-        mono_enabled,
-        "Additionner les deux canaux à l'écoute, comme un téléphone",
-    )
-    .clicked()
-    {
-        workspace.player.set_monitor_mono(!mono_enabled);
-    }
-
     // ── Zone centrale : zoom et densité, dans la place restante ─────────
-    let center_left = left_ui.cursor().max.x + ITEM_SPACING;
-    let center_right = right_ui.cursor().min.x - ITEM_SPACING;
-    if center_right - center_left < 120.0 {
+    let center_left = left_ui.min_rect().right() + ITEM_SPACING;
+    let center_right = right_used_left - ITEM_SPACING;
+    let center_width = center_right - center_left;
+    if center_width < 120.0 {
         return;
     }
     let mut zoom = editor_ui
@@ -203,19 +217,22 @@ pub(super) fn draw_timeline_toolbar(
         .unwrap_or(1.0)
         .clamp(ZOOM_MIN, ZOOM_MAX);
     let start_zoom = zoom;
+    let center_max_rect = egui::Rect::from_min_max(
+        egui::pos2(center_left, rect.top()),
+        egui::pos2(center_right, rect.bottom()),
+    );
     let mut center_ui = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(egui::Rect::from_min_max(
-                egui::pos2(center_left, rect.top()),
-                egui::pos2(center_right, rect.bottom()),
-            ))
+            .max_rect(center_max_rect)
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
+    center_ui.set_clip_rect(ui.clip_rect().intersect(center_max_rect));
     center_ui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
     if small_button(&mut center_ui, "\u{2212}", 22.0, None).clicked() {
         zoom = (zoom / 1.25).clamp(ZOOM_MIN, ZOOM_MAX);
     }
     if width >= ROOMY_WIDTH
+        && center_width >= 310.0
         && let Some(next_zoom) = zoom_slider(&mut center_ui, ctx, ZOOM_TRACK_WIDTH, zoom)
     {
         zoom = next_zoom;
@@ -328,11 +345,7 @@ fn capsule_button(ui: &mut egui::Ui, label: &str, active: bool, tooltip: &str) -
         egui::Button::new(
             egui::RichText::new(label)
                 .size(TEXT_SMALL)
-                .color(if active {
-                    ON_ACCENT()
-                } else {
-                    TEXT()
-                }),
+                .color(if active { ON_ACCENT() } else { TEXT() }),
         )
         .fill(if active { ACCENT() } else { PANEL_RAISED() })
         .stroke(egui::Stroke::new(
@@ -470,7 +483,13 @@ fn line_with_value(
     // textes doivent se suivre sans chevaucher.
     let galley = painter.layout_no_wrap(label.to_owned(), font.clone(), TEXT_MUTED());
     let label_width = galley.size().x;
-    painter.text(pos, egui::Align2::LEFT_TOP, label, font.clone(), TEXT_MUTED());
+    painter.text(
+        pos,
+        egui::Align2::LEFT_TOP,
+        label,
+        font.clone(),
+        TEXT_MUTED(),
+    );
     painter.text(
         pos + egui::vec2(label_width, 0.0),
         egui::Align2::LEFT_TOP,
@@ -601,5 +620,92 @@ mod tests {
                 "la course {step} doit se relire à l'identique: {round_trip}"
             );
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn timeline_toolbar_hosts_chronology_selector_and_zoom_without_overlapping_right_controls() {
+        let ctx = super::egui::Context::default();
+        let mut workspace = workspace_with_voice(0, 10_000_000);
+        let first = workspace.composition.active.clone().unwrap();
+        let mut first_renamed = first;
+        first_renamed.name = "Chronologie 01".into();
+        let second = Composition::blank("project-a", "Chronologie 02");
+        workspace.composition.active = Some(first_renamed.clone());
+        workspace.composition.compositions = vec![first_renamed, second];
+        let mut editor_ui = super::EditingStudioUiState::default();
+
+        let toolbar_rect = super::egui::Rect::from_min_size(
+            super::egui::Pos2::ZERO,
+            super::egui::vec2(1280.0, 32.0),
+        );
+        let output = ctx.run(
+            super::egui::RawInput {
+                screen_rect: Some(toolbar_rect),
+                ..Default::default()
+            },
+            |ctx| {
+                super::egui::CentralPanel::default()
+                    .frame(super::egui::Frame::NONE)
+                    .show(ctx, |ui| {
+                        super::draw_timeline_toolbar(
+                            ui,
+                            ctx,
+                            toolbar_rect,
+                            &mut workspace,
+                            &mut editor_ui,
+                            1.0,
+                        );
+                    });
+            },
+        );
+
+        let mut text_bounds: Vec<(String, super::egui::Rect)> = Vec::new();
+        fn collect(shape: &super::egui::epaint::Shape, out: &mut Vec<(String, super::egui::Rect)>) {
+            match shape {
+                super::egui::epaint::Shape::Text(t) => {
+                    let rect = t.galley.rect.translate(t.pos.to_vec2());
+                    out.push((t.galley.text().to_owned(), rect));
+                }
+                super::egui::epaint::Shape::Vec(items) => {
+                    for item in items {
+                        collect(item, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for clipped in &output.shapes {
+            collect(&clipped.shape, &mut text_bounds);
+        }
+
+        let chrono = text_bounds
+            .iter()
+            .find(|(text, _)| text.contains("Chronologie 01"))
+            .map(|(_, rect)| *rect)
+            .expect("Chronologie 01 selector should appear in Audio timeline toolbar");
+        let fit = text_bounds
+            .iter()
+            .find(|(text, _)| text == "Ajuster")
+            .map(|(_, rect)| *rect)
+            .expect("Ajuster zoom button should appear in Audio timeline toolbar");
+        let mono = text_bounds
+            .iter()
+            .find(|(text, _)| text == "Mono")
+            .map(|(_, rect)| *rect)
+            .expect("Mono button should appear on the right");
+
+        assert!(
+            chrono.right() < fit.left(),
+            "chronology selector ({:?}) must stay left of zoom controls ({:?})",
+            chrono,
+            fit
+        );
+        assert!(
+            fit.right() < mono.left(),
+            "zoom controls ({:?}) must stay left of Mono ({:?})",
+            fit,
+            mono
+        );
     }
 }

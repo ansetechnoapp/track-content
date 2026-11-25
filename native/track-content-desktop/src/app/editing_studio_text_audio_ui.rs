@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use super::{
-    app_state::{EditingStudioUiState, TextAudioCompactPanel},
+    app_state::{EditingStudioUiState, TextAudioCompactPanel, TextAudioLeftTab},
     editing_studio_timeline_cursor::{
         TimelineClipHitTest, TimelineCursorContext, paint_clip_trim_feedback,
         TimelineHoverZone, paint_drag_delta_badge, paint_ruler_scrub_indicator,
@@ -14,7 +14,8 @@ use crate::editing_studio::{
     ReviewIssue, ReviewRecord, ScriptTimelineItemKind, ScriptTimelineProjection, ShadowStyle,
     TextAccent, TextAnimation, TextAnimationKey, TextAnimationProperty, TextAnimationTarget,
     TextAudioEdit, TextDecoration, TextDecorationKind, TextPassage, TextRecipe, TextRole,
-    TextToken, TextTreatment, TimingSource, Workspace as StudioWorkspace,
+    TextToken, TextTreatment, TimingSource, TrackContentRole, Workspace as StudioWorkspace,
+    track_content_role,
 };
 
 use super::editing_studio_theme::*;
@@ -29,6 +30,8 @@ pub(super) use super::panel_resize::TEXT_AUDIO_SCRIPT_MIN_WIDTH;
 const TEXT_AUDIO_TIMELINE_MIN_ZOOM: f32 = 0.1;
 const TEXT_AUDIO_TIMELINE_MAX_ZOOM: f32 = 64.0;
 const TEXT_AUDIO_TIMELINE_MAX_CANVAS_WIDTH: f32 = 8_000.0;
+/// Largeur de l'aperçu fantôme d'un texte déposée : la durée par défaut d'un clip texte.
+const TEXT_DROP_PREVIEW_SECONDS: f64 = 3.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct TextAudioTimelineScale {
@@ -122,40 +125,23 @@ mod text_audio_timeline_scale_tests {
     }
 
     #[test]
-    fn capcut_caption_shortcut_opens_text_workshop_panel() {
-        use super::super::app_state::{EditingStudioView, TextAudioCompactPanel};
-
-        let mut state = EditingStudioUiState::default();
-        super::open_capcut_caption_panel(&mut state);
-
-        assert_eq!(state.view, EditingStudioView::TextAudioWorkshop);
-        assert_eq!(
-            state.text_audio_compact_panel,
-            Some(TextAudioCompactPanel::Script)
-        );
-        assert!(state.text_audio_captions_open);
-        assert!(!state.text_motion_skills_open);
-        assert!(!state.library_drawer_open);
-    }
-
-    #[test]
     fn skills_and_partitions_ui_state_defaults() {
         let mut state = EditingStudioUiState::default();
-        assert!(!state.text_motion_skills_open);
+        assert_eq!(state.text_audio_left_tab, TextAudioLeftTab::Script);
         assert!(state.text_motion_skill_expanded.is_empty());
         assert!(state.text_motion_skill_guide_open.is_none());
         assert!(state.text_motion_skill_copied_notice.is_none());
         assert_eq!(state.creative_proposal_selected, 0);
 
         // Open Skills catalog and expand a card.
-        state.text_motion_skills_open = true;
+        state.text_audio_left_tab = TextAudioLeftTab::Skills;
         state
             .text_motion_skill_expanded
             .insert("kinetic_word_2d".into());
         state.text_motion_skill_guide_open = Some("kinetic_word_2d".into());
         state.text_motion_skill_copied_notice = Some("Consigne copiée !".into());
 
-        assert!(state.text_motion_skills_open);
+        assert_eq!(state.text_audio_left_tab, TextAudioLeftTab::Skills);
         assert!(state.text_motion_skill_expanded.contains("kinetic_word_2d"));
         assert_eq!(
             state.text_motion_skill_guide_open.as_deref(),
@@ -820,16 +806,322 @@ mod text_audio_timeline_scale_tests {
             timeline_clamp_to_nearest_edge(3_000_000, 7_000_000, &tight_items, "clip-dragged");
         assert_eq!(clamped_none, None);
     }
-}
 
-fn open_capcut_caption_panel(editor_ui: &mut EditingStudioUiState) {
-    use super::app_state::{EditingStudioView, TextAudioCompactPanel};
+    fn header_frame(
+        ctx: &egui::Context,
+        width: f32,
+        events: Vec<egui::Event>,
+        editor_ui: &mut EditingStudioUiState,
+    ) -> (Vec<(String, egui::Rect)>, f32) {
+        let mut workspace = StudioWorkspace::default();
+        let mut height = 0.0_f32;
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 600.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    height = script_panel_header(ui, &mut workspace, editor_ui);
+                });
+            },
+        );
+        let mut texts = Vec::new();
+        for clipped in &output.shapes {
+            let mut stack = vec![&clipped.shape];
+            while let Some(shape) = stack.pop() {
+                match shape {
+                    egui::epaint::Shape::Text(text) => texts.push((
+                        text.galley.text().to_owned(),
+                        text.galley.rect.translate(text.pos.to_vec2()),
+                    )),
+                    egui::epaint::Shape::Vec(children) => stack.extend(children),
+                    _ => {}
+                }
+            }
+        }
+        (texts, height)
+    }
 
-    editor_ui.view = EditingStudioView::TextAudioWorkshop;
-    editor_ui.text_audio_compact_panel = Some(TextAudioCompactPanel::Script);
-    editor_ui.text_audio_captions_open = true;
-    editor_ui.text_motion_skills_open = false;
-    editor_ui.library_drawer_open = false;
+    /// Trois images — survol, appui, relâchement — sur l'onglet peignant `label`.
+    fn click_header_tab(
+        ctx: &egui::Context,
+        width: f32,
+        label: &str,
+        editor_ui: &mut EditingStudioUiState,
+    ) {
+        let texts = header_frame(ctx, width, Vec::new(), editor_ui).0;
+        let position = texts
+            .iter()
+            .find(|(text, _)| text == label)
+            .map(|(_, rect)| rect.center())
+            .unwrap_or_else(|| panic!("l'onglet « {label} » doit être peint"));
+        for events in [
+            vec![egui::Event::PointerMoved(position)],
+            vec![
+                egui::Event::PointerMoved(position),
+                egui::Event::PointerButton {
+                    pos: position,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            vec![
+                egui::Event::PointerMoved(position),
+                egui::Event::PointerButton {
+                    pos: position,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        ] {
+            header_frame(ctx, width, events, editor_ui);
+        }
+    }
+
+    #[test]
+    fn the_tab_bar_stays_fully_painted_when_the_panel_narrows() {
+        let ctx = egui::Context::default();
+        let mut editor_ui = EditingStudioUiState::default();
+        let tabs = ["SCRIPT", "Texte", "Sous-titres", "Skills", "Bibliothèque"];
+        let rows = |texts: &[(String, egui::Rect)]| {
+            let mut tops: Vec<f32> = tabs
+                .iter()
+                .filter_map(|label| {
+                    texts
+                        .iter()
+                        .find(|(text, _)| text == label)
+                        .map(|(_, rect)| rect.top())
+                })
+                .collect();
+            tops.sort_by(f32::total_cmp);
+            tops.dedup_by(|a, b| (*a - *b).abs() < 1.0);
+            tops.len()
+        };
+
+        let (wide, wide_height) = header_frame(&ctx, 1_200.0, Vec::new(), &mut editor_ui);
+        assert_eq!(rows(&wide), 1, "large, la barre tient sur une ligne");
+
+        for width in [240.0, 150.0] {
+            let (texts, height) = header_frame(&ctx, width, Vec::new(), &mut editor_ui);
+            for label in tabs {
+                let rect = texts
+                    .iter()
+                    .find(|(text, _)| text == label)
+                    .map(|(_, rect)| *rect)
+                    .unwrap_or_else(|| panic!("« {label} » doit rester peint à {width} px"));
+                assert!(
+                    rect.right() <= width,
+                    "« {label} » déborde du panneau à {width} px : {rect:?}"
+                );
+            }
+            if width < 200.0 {
+                assert_eq!(rows(&texts), 2, "sous 200 px, la barre doit wrapping sur 2 lignes");
+                assert!(
+                    height > wide_height,
+                    "une barre qui wraps doit prendre de la hauteur : {height} vs {wide_height}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn clicking_an_header_tab_selects_it_and_library_toggles_back() {
+        let ctx = egui::Context::default();
+        let mut editor_ui = EditingStudioUiState::default();
+        let width = 240.0;
+
+        click_header_tab(&ctx, width, "Texte", &mut editor_ui);
+        assert_eq!(editor_ui.text_audio_left_tab, TextAudioLeftTab::Text);
+
+        click_header_tab(&ctx, width, "Sous-titres", &mut editor_ui);
+        assert_eq!(
+            editor_ui.text_audio_left_tab,
+            TextAudioLeftTab::Captions,
+            "un onglet doit rester sélectionné après un changement d'onglet"
+        );
+
+        click_header_tab(&ctx, width, "SCRIPT", &mut editor_ui);
+        assert_eq!(editor_ui.text_audio_left_tab, TextAudioLeftTab::Script);
+    }
+
+    #[test]
+    fn timeline_accepts_dropped_text_preset_on_new_track_and_rejects_locked_track() {
+        use crate::editing_studio::{Composition, TextClip, TextPresetKind};
+
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(960.0, 320.0));
+        let mut workspace = StudioWorkspace::default();
+        workspace.project_id = "project".into();
+        workspace.composition.project_id = "project".into();
+        workspace
+            .composition
+            .set_active(Composition::blank("project", "Drop texte"), false);
+        let mut editor_ui = EditingStudioUiState::default();
+
+        // 1. Démarrer un drag de preset texte sur une composition sans piste texte :
+        // la rangée virtuelle "+ Nouvelle piste texte" doit apparaître et accepter le dépôt.
+        let mut texts = Vec::new();
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::DragAndDrop::set_payload(
+                    ctx,
+                    super::super::editing_studio_text_panel_ui::TextInsertDragPayload {
+                        preset: TextPresetKind::AccentBadge,
+                    },
+                );
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    timeline_panel(ui, ctx, &mut workspace, &mut editor_ui, 260.0);
+                });
+            },
+        );
+        for clipped in &output.shapes {
+            let mut stack = vec![&clipped.shape];
+            while let Some(shape) = stack.pop() {
+                match shape {
+                    egui::epaint::Shape::Text(text) => texts.push((
+                        text.galley.text().to_owned(),
+                        text.galley.rect.translate(text.pos.to_vec2()),
+                    )),
+                    egui::epaint::Shape::Vec(children) => stack.extend(children),
+                    _ => {}
+                }
+            }
+        }
+        let new_track_label_rect = texts
+            .iter()
+            .find(|(text, _)| text == "+ Nouvelle piste texte")
+            .map(|(_, rect)| *rect)
+            .expect("la rangée virtuelle + Nouvelle piste texte doit être peinte pendant le drag");
+        let drop_pos = egui::pos2(screen.center().x.max(new_track_label_rect.right() + 80.0), new_track_label_rect.center().y);
+
+        for events in [
+            vec![egui::Event::PointerMoved(drop_pos)],
+            vec![
+                egui::Event::PointerMoved(drop_pos),
+                egui::Event::PointerButton {
+                    pos: drop_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        ] {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::DragAndDrop::set_payload(
+                        ctx,
+                        super::super::editing_studio_text_panel_ui::TextInsertDragPayload {
+                            preset: TextPresetKind::AccentBadge,
+                        },
+                    );
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        timeline_panel(ui, ctx, &mut workspace, &mut editor_ui, 260.0);
+                    });
+                },
+            );
+        }
+
+        let active = workspace.composition.active.as_ref().unwrap();
+        assert_eq!(active.text_clips.len(), 1);
+        assert_eq!(active.text_audio.treatments.len(), 1);
+        assert!(editor_ui.text_audio_open_text_inspector);
+
+        // 2. Verrouiller la piste du clip posé puis tenter un drop dessus : aucun clip ajouté.
+        let locked_track_id = active.text_clips[0].track_id.clone();
+        if let Some(comp) = workspace.composition.active.as_mut() {
+            comp.tracks
+                .iter_mut()
+                .find(|track| track.track_id == locked_track_id)
+                .unwrap()
+                .locked = true;
+            // S'assurer que le clip verrouillé est seul sur cette piste pour le test.
+            let _: &TextClip = &comp.text_clips[0];
+        }
+        let mut locked_texts = Vec::new();
+        let locked_out = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::DragAndDrop::set_payload(
+                    ctx,
+                    super::super::editing_studio_text_panel_ui::TextInsertDragPayload {
+                        preset: TextPresetKind::MainTitle,
+                    },
+                );
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    timeline_panel(ui, ctx, &mut workspace, &mut editor_ui, 260.0);
+                });
+            },
+        );
+        for clipped in &locked_out.shapes {
+            let mut stack = vec![&clipped.shape];
+            while let Some(shape) = stack.pop() {
+                match shape {
+                    egui::epaint::Shape::Text(text) => locked_texts.push((
+                        text.galley.text().to_owned(),
+                        text.galley.rect.translate(text.pos.to_vec2()),
+                    )),
+                    egui::epaint::Shape::Vec(children) => stack.extend(children),
+                    _ => {}
+                }
+            }
+        }
+        let locked_row_y = locked_texts
+            .iter()
+            .find(|(text, _)| text.starts_with("Piste"))
+            .map(|(_, rect)| rect.center().y)
+            .unwrap_or(new_track_label_rect.center().y);
+        let locked_drop_pos = egui::pos2(drop_pos.x, locked_row_y);
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![
+                    egui::Event::PointerMoved(locked_drop_pos),
+                    egui::Event::PointerButton {
+                        pos: locked_drop_pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                ..Default::default()
+            },
+            |ctx| {
+                egui::DragAndDrop::set_payload(
+                    ctx,
+                    super::super::editing_studio_text_panel_ui::TextInsertDragPayload {
+                        preset: TextPresetKind::MainTitle,
+                    },
+                );
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    timeline_panel(ui, ctx, &mut workspace, &mut editor_ui, 260.0);
+                });
+            },
+        );
+        assert_eq!(
+            workspace.composition.active.as_ref().unwrap().text_clips.len(),
+            1,
+            "une piste verrouillée ne doit pas accepter le drop"
+        );
+    }
 }
 
 pub(super) fn text_audio_workbench_ui(
@@ -849,7 +1141,9 @@ pub(super) fn text_audio_workbench_ui(
         editor_ui.text_audio_timeline_zoom = None;
         editor_ui.text_audio_timeline_vertical_scroll = 0.0;
         editor_ui.text_audio_compact_panel = None;
-        editor_ui.text_audio_captions_open = false;
+        editor_ui.text_audio_left_tab = TextAudioLeftTab::default();
+        editor_ui.text_audio_text_search.clear();
+        editor_ui.text_audio_open_text_inspector = false;
         editor_ui.text_audio_review_note.clear();
     }
     reconcile_selected_passage(workspace, editor_ui);
@@ -917,22 +1211,26 @@ pub(super) fn text_audio_workbench_ui(
     #[cfg(not(feature = "gui-diagnostics"))]
     let script_minimum_width = TEXT_AUDIO_SCRIPT_MIN_WIDTH;
     #[cfg(feature = "gui-diagnostics")]
-    match std::env::var("TRACK_GUI_SNAPSHOT_SURFACE").as_deref() {
-        Ok("editing-studio-text-audio") if !script_source_snapshot => {
-            editor_ui.text_motion_skills_open = true;
+    match std::env::var("TRACK_GUI_STUDIO_TEXT_PANEL_FIXTURE").as_deref() {
+        Ok("1") | Ok("text") => editor_ui.text_audio_left_tab = TextAudioLeftTab::Text,
+        Ok("captions") => editor_ui.text_audio_left_tab = TextAudioLeftTab::Captions,
+        _ => match std::env::var("TRACK_GUI_SNAPSHOT_SURFACE").as_deref() {
+            Ok("editing-studio-text-audio") if !script_source_snapshot => {
+                editor_ui.text_audio_left_tab = TextAudioLeftTab::Skills;
+            }
+            Ok("editing-studio-text-audio") => {
+                editor_ui.text_audio_left_tab = TextAudioLeftTab::Script;
+            }
+            Ok("editing-studio-text-audio-compact") if !script_source_snapshot => {
+                editor_ui.text_audio_left_tab = TextAudioLeftTab::Skills;
+                editor_ui.text_audio_compact_panel = Some(TextAudioCompactPanel::Script);
+            }
+            Ok("editing-studio-text-audio-compact") => {
+                editor_ui.text_audio_left_tab = TextAudioLeftTab::Script;
+                editor_ui.text_audio_compact_panel = Some(TextAudioCompactPanel::Script);
+            }
+            _ => {}
         }
-        Ok("editing-studio-text-audio") => {
-            editor_ui.text_motion_skills_open = false;
-        }
-        Ok("editing-studio-text-audio-compact") if !script_source_snapshot => {
-            editor_ui.text_motion_skills_open = true;
-            editor_ui.text_audio_compact_panel = Some(TextAudioCompactPanel::Script);
-        }
-        Ok("editing-studio-text-audio-compact") => {
-            editor_ui.text_motion_skills_open = false;
-            editor_ui.text_audio_compact_panel = Some(TextAudioCompactPanel::Script);
-        }
-        _ => {}
     }
     let compact = ui.available_width() < 920.0;
     #[cfg(not(windows))]
@@ -1064,17 +1362,6 @@ pub(super) fn text_audio_workbench_ui(
         );
     }
 
-    let open_capcut_captions = ui.horizontal(|ui| {
-        ui.button("Importer les légendes CapCut…")
-            .on_hover_text(
-                "Ouvre le précontrôle et l’import direct des sous-titres et légendes CapCut.",
-            )
-            .clicked()
-    });
-    if open_capcut_captions.inner {
-        open_capcut_caption_panel(editor_ui);
-    }
-
     if !editor_ui.design_board_open {
         super::editing_studio_ui::composition_render_status_ui(ui, workspace);
     }
@@ -1148,7 +1435,11 @@ pub(super) fn text_audio_workbench_ui(
         .then_some(editor_ui.text_audio_compact_panel)
         .flatten();
     let compact_side_width = body_width.min(330.0);
-    let script_override = if editor_ui.text_motion_skills_open {
+    let wide_left_tab = matches!(
+        editor_ui.text_audio_left_tab,
+        TextAudioLeftTab::Skills | TextAudioLeftTab::Text
+    );
+    let script_override = if wide_left_tab {
         editor_ui.text_audio_skills_width_override
     } else {
         editor_ui.text_audio_script_width_override
@@ -1156,7 +1447,7 @@ pub(super) fn text_audio_workbench_ui(
     let inspector_override = editor_ui.text_audio_inspector_width_override;
     let widths = panel_resize::resolve_text_audio_widths(
         body_width,
-        editor_ui.text_motion_skills_open,
+        wide_left_tab,
         (script_minimum_width != TEXT_AUDIO_SCRIPT_MIN_WIDTH).then_some(script_minimum_width),
         script_override,
         inspector_override,
@@ -1185,7 +1476,14 @@ pub(super) fn text_audio_workbench_ui(
         );
         match active_panel {
             TextAudioCompactPanel::Script => {
-                script_panel(&mut selected_panel, ctx, workspace, editor_ui, body_height);
+                script_panel(
+                    &mut selected_panel,
+                    ctx,
+                    workspace,
+                    editor_ui,
+                    body_height,
+                    compact,
+                );
                 None
             }
             TextAudioCompactPanel::Preview => {
@@ -1216,7 +1514,7 @@ pub(super) fn text_audio_workbench_ui(
                 .max_rect(rect)
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
-        script_panel(&mut child, ctx, workspace, editor_ui, body_height);
+        script_panel(&mut child, ctx, workspace, editor_ui, body_height, false);
         body.advance_cursor_after_rect(rect);
         script_resize_delta = panel_resize::vertical_panel_resize_handle(
             &mut body,
@@ -1293,7 +1591,7 @@ pub(super) fn text_audio_workbench_ui(
             ui.allocate_ui_with_layout(
                 egui::vec2(body_width, script_height),
                 egui::Layout::top_down(egui::Align::Min),
-                |ui| script_panel(ui, ctx, workspace, editor_ui, script_height),
+                |ui| script_panel(ui, ctx, workspace, editor_ui, script_height, true),
             );
             if focused_panel == Some(TextAudioCompactPanel::Script) {
                 editor_ui.text_audio_compact_panel = None;
@@ -1329,12 +1627,12 @@ pub(super) fn text_audio_workbench_ui(
     };
 
     if let Some(delta) = script_resize_delta {
-        let script_min = if editor_ui.text_motion_skills_open {
+        let script_min = if wide_left_tab {
             panel_resize::TEXT_AUDIO_SKILLS_MIN_WIDTH
         } else {
             script_minimum_width
         };
-        let script_max = if editor_ui.text_motion_skills_open {
+        let script_max = if wide_left_tab {
             panel_resize::TEXT_AUDIO_SKILLS_MAX_WIDTH
         } else {
             panel_resize::TEXT_AUDIO_SCRIPT_MAX_WIDTH
@@ -1349,7 +1647,7 @@ pub(super) fn text_audio_workbench_ui(
         );
         let new_w = (script_width + delta).clamp(script_min, max_w);
         if (new_w - script_width).abs() > f32::EPSILON {
-            if editor_ui.text_motion_skills_open {
+            if wide_left_tab {
                 editor_ui.text_audio_skills_width_override = Some(new_w);
             } else {
                 editor_ui.text_audio_script_width_override = Some(new_w);
@@ -1479,6 +1777,7 @@ fn script_panel(
     workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
     panel_viewport_height: f32,
+    compact: bool,
 ) {
     let design_board_open = editor_ui.design_board_open;
     let library_tab_available = !design_board_open
@@ -1496,50 +1795,75 @@ fn script_panel(
             let header_height = if library_tab_available {
                 script_panel_header(ui, workspace, editor_ui)
             } else {
-                ui.label(egui::RichText::new("SCRIPT").small().strong().color(ACCENT()))
-                    .rect
-                    .height()
+                let passive_title = match editor_ui.text_audio_left_tab {
+                    TextAudioLeftTab::Script => "SCRIPT",
+                    TextAudioLeftTab::Text => "TEXTE",
+                    TextAudioLeftTab::Captions => "SOUS-TITRES",
+                    TextAudioLeftTab::Skills => "SKILLS",
+                };
+                ui.label(
+                    egui::RichText::new(passive_title)
+                        .small()
+                        .strong()
+                        .color(ACCENT()),
+                )
+                .rect
+                .height()
             };
             ui.add_space(6.0);
             let script_viewport_height = (panel_viewport_height - header_height - 28.0).max(0.0);
-            if editor_ui.text_audio_captions_open {
-                egui::ScrollArea::vertical()
-                    .id_salt("text-audio-captions-panel-scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        super::editing_studio_capcut_ui::panel_contents(
-                            ui,
-                            &mut editor_ui.capcut_caption,
-                            &mut workspace.composition,
-                        );
-                    });
-            } else if editor_ui.text_motion_skills_open {
-                egui::ScrollArea::vertical()
-                    .id_salt("text-audio-skills-scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        super::editing_studio_skills_ui::text_audio_skills_panel_contents(
-                            ui, ctx, workspace, editor_ui,
-                        );
-                    });
-            } else {
-                egui::ScrollArea::vertical()
-                    .id_salt("text-audio-script-panel-scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.add_enabled_ui(
-                            !workspace.composition.proposal_preview_read_only,
-                            |ui| {
-                                script_panel_contents(
-                                    ui,
-                                    ctx,
-                                    workspace,
-                                    editor_ui,
-                                    script_viewport_height,
-                                );
-                            },
-                        );
-                    });
+            match editor_ui.text_audio_left_tab {
+                TextAudioLeftTab::Captions => {
+                    egui::ScrollArea::vertical()
+                        .id_salt("text-audio-captions-panel-scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            super::editing_studio_capcut_ui::panel_contents(
+                                ui,
+                                &mut editor_ui.capcut_caption,
+                                &mut workspace.composition,
+                            );
+                        });
+                }
+                TextAudioLeftTab::Skills => {
+                    egui::ScrollArea::vertical()
+                        .id_salt("text-audio-skills-scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            super::editing_studio_skills_ui::text_audio_skills_panel_contents(
+                                ui, ctx, workspace, editor_ui,
+                            );
+                        });
+                }
+                TextAudioLeftTab::Text => {
+                    egui::ScrollArea::vertical()
+                        .id_salt("text-audio-text-panel-scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            super::editing_studio_text_panel_ui::panel_contents(
+                                ui, workspace, editor_ui, compact,
+                            );
+                        });
+                }
+                TextAudioLeftTab::Script => {
+                    egui::ScrollArea::vertical()
+                        .id_salt("text-audio-script-panel-scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.add_enabled_ui(
+                                !workspace.composition.proposal_preview_read_only,
+                                |ui| {
+                                    script_panel_contents(
+                                        ui,
+                                        ctx,
+                                        workspace,
+                                        editor_ui,
+                                        script_viewport_height,
+                                    );
+                                },
+                            );
+                        });
+                }
             }
         });
 }
@@ -1549,105 +1873,75 @@ fn script_panel_header(
     _workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
 ) -> f32 {
+    const TABS: [(&str, TextAudioLeftTab, &str); 4] = [
+        (
+            "SCRIPT",
+            TextAudioLeftTab::Script,
+            "Le Script regroupe les textes de la timeline par ordre chronologique.",
+        ),
+        (
+            "Texte",
+            TextAudioLeftTab::Text,
+            "Ajoute des titres et des styles de texte comme calques sur la timeline.",
+        ),
+        (
+            "Sous-titres",
+            TextAudioLeftTab::Captions,
+            "Précontrôle, conversion sécurisée et import des sous-titres et légendes CapCut",
+        ),
+        (
+            "Skills",
+            TextAudioLeftTab::Skills,
+            "Choisir un skill à demander à l’agent",
+        ),
+    ];
+    let left_tab = editor_ui.text_audio_left_tab;
+    let library_open = editor_ui.library_drawer_open;
+    let mut tab_clicked: Option<TextAudioLeftTab> = None;
+    let mut library_clicked = false;
     let tab_bar = ui.horizontal_wrapped(|ui| {
-        let compact = ui.available_width() < 300.0;
         ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
-        let source_width = if compact { 72.0 } else { 68.0 };
-        let captions_width = if compact { 88.0 } else { 82.0 };
-        let skills_width = if compact { 56.0 } else { 52.0 };
-        let library_width = if compact { 96.0 } else { 88.0 };
-        let captions_selected = editor_ui.text_audio_captions_open;
-        let source_selected =
-            !captions_selected && !editor_ui.text_motion_skills_open && !editor_ui.library_drawer_open;
-        let source = ui
-            .add_sized(
-                egui::vec2(source_width, 24.0),
-                egui::Button::new(
-                    egui::RichText::new("SCRIPT")
-                        .small()
-                        .strong()
-                        .color(if source_selected { ACCENT() } else { TEXT() }),
+        let mut underlines = Vec::with_capacity(TABS.len() + 1);
+        for (label, tab, tooltip) in TABS {
+            let selected = left_tab == tab && !library_open;
+            let response = ui
+                .add(
+                    egui::Button::new(
+                        egui::RichText::new(label)
+                            .small()
+                            .strong()
+                            .color(if selected { ACCENT() } else { TEXT() }),
+                    )
+                    .frame(false),
                 )
-                .frame(false),
-            )
-            .on_hover_text("Le Script regroupe les textes de la timeline par ordre chronologique.");
-        let captions = ui
-            .add_sized(
-                egui::vec2(captions_width, 24.0),
-                egui::Button::new(
-                    egui::RichText::new("Sous-titres")
-                        .small()
-                        .strong()
-                        .color(if captions_selected { ACCENT() } else { TEXT() }),
-                )
-                .frame(false),
-            )
-            .on_hover_text("Précontrôle, conversion sécurisée et import des sous-titres et légendes CapCut");
-        let skills_selected = editor_ui.text_motion_skills_open;
-        let skills = ui
-            .add_sized(
-                egui::vec2(skills_width, 24.0),
-                egui::Button::new(
-                    egui::RichText::new("Skills")
-                        .small()
-                        .strong()
-                        .color(if skills_selected { ACCENT() } else { TEXT() }),
-                )
-                .frame(false),
-            )
-            .on_hover_text("Choisir un skill à demander à l’agent");
-        let selected = editor_ui.library_drawer_open;
+                .on_hover_text(tooltip);
+            if response.clicked() {
+                tab_clicked = Some(tab);
+            }
+            underlines.push((response.rect, selected));
+        }
         let response = ui
-            .add_sized(
-                egui::vec2(library_width, 24.0),
+            .add(
                 egui::Button::new(
                     egui::RichText::new("Bibliothèque")
                         .small()
-                        .color(if selected { ACCENT() } else { TEXT() }),
+                        .color(if library_open { ACCENT() } else { TEXT() }),
                 )
                 .frame(false),
             )
-            .on_hover_text(if selected {
+            .on_hover_text(if library_open {
                 "Fermer la bibliothèque du projet"
             } else {
                 "Ouvrir la bibliothèque du projet"
             });
-        (
-            source.rect,
-            captions.rect,
-            skills.rect,
-            response.rect,
-            source_selected,
-            captions_selected,
-            skills_selected,
-            selected,
-            source.clicked(),
-            captions.clicked(),
-            skills.clicked(),
-            response.clicked(),
-        )
+        if response.clicked() {
+            library_clicked = true;
+        }
+        underlines.push((response.rect, library_open));
+        underlines
     });
-    let (
-        source_rect,
-        captions_rect,
-        skills_rect,
-        library_rect,
-        source_selected,
-        captions_selected,
-        skills_selected,
-        library_selected,
-        source_clicked,
-        captions_clicked,
-        skills_clicked,
-        library_clicked,
-    ) = tab_bar.inner;
-    for (rect, selected) in [
-        (source_rect, source_selected),
-        (captions_rect, captions_selected),
-        (skills_rect, skills_selected),
-        (library_rect, library_selected),
-    ] {
-        if selected {
+    for (rect, selected) in tab_bar.inner.iter() {
+        if *selected {
             let underline_y = rect.bottom() - 1.0;
             ui.painter().line_segment(
                 [
@@ -1666,31 +1960,16 @@ fn script_panel_header(
         ],
         egui::Stroke::new(1.0, SEPARATOR()),
     );
-    if captions_clicked {
-        editor_ui.text_audio_captions_open = true;
-        editor_ui.text_motion_skills_open = false;
-        editor_ui.text_motion_skill_guide_open = None;
-        editor_ui.library_drawer_open = false;
-    }
-    if source_clicked {
-        editor_ui.text_audio_captions_open = false;
-        editor_ui.text_motion_skills_open = false;
-        editor_ui.text_motion_skill_guide_open = None;
-    }
-    if skills_clicked {
-        editor_ui.text_audio_captions_open = false;
-        editor_ui.text_motion_skills_open = true;
-        if !editor_ui.text_motion_skills_loaded {
+    if let Some(tab) = tab_clicked {
+        editor_ui.select_text_audio_left_tab(tab);
+        if tab == TextAudioLeftTab::Skills && !editor_ui.text_motion_skills_loaded {
             editor_ui.text_motion_skills_deleted =
                 super::editing_studio_skills_ui::load_text_motion_skills_deleted();
             editor_ui.text_motion_skills_loaded = true;
         }
     }
     if library_clicked {
-        editor_ui.text_audio_captions_open = false;
-        editor_ui.text_motion_skills_open = false;
-        editor_ui.text_motion_skill_guide_open = None;
-        editor_ui.library_drawer_open = !library_selected;
+        editor_ui.library_drawer_open = !library_open;
     }
     tab_bar.response.rect.height()
 }
@@ -2356,9 +2635,13 @@ fn inspector_panel(
         ui.collapsing("Compréhension", |ui| {
             understanding_section(ui, workspace, editor_ui)
         });
-        ui.collapsing("Texte & mouvement", |ui| {
-            text_motion_section(ui, workspace, editor_ui)
-        });
+        let mut text_motion_header =
+            egui::CollapsingHeader::new("Texte & mouvement").default_open(true);
+        if editor_ui.text_audio_open_text_inspector {
+            text_motion_header = text_motion_header.open(Some(true));
+            editor_ui.text_audio_open_text_inspector = false;
+        }
+        text_motion_header.show(ui, |ui| text_motion_section(ui, workspace, editor_ui));
         ui.collapsing("Revue", |ui| review_section(ui, workspace, editor_ui));
     });
 }
@@ -2645,7 +2928,7 @@ fn text_motion_section(
             })
         });
     let Some(clip) = clip else {
-        ui.label("Sélectionne un clip texte ou crée un titre dans Montage vidéo.");
+        ui.label("Sélectionne un clip texte ou ajoute-en un depuis l’onglet Texte.");
         return;
     };
     let mut text = clip.text.clone();
@@ -3869,7 +4152,18 @@ fn timeline_panel(
             let scale =
                 text_audio_timeline_scale(timeline_viewport_width, duration_seconds, timeline_zoom);
             let canvas_width = scale.canvas_width;
-            let rows = text_audio_timeline_rows(workspace);
+            let dragged_text_preset = super::editing_studio_text_panel_ui::dragged_text_preset(ctx);
+            let mut rows = text_audio_timeline_rows(workspace);
+            if dragged_text_preset.is_some()
+                && !workspace.composition.read_only()
+                && workspace.composition.can_add_track()
+            {
+                rows.push(TimelineRow {
+                    id: "new-text-track".to_owned(),
+                    label: "+ Nouvelle piste texte".to_owned(),
+                    source: TimelineRowSource::NewTextTrack,
+                });
+            }
             let canvas_viewport_width = timeline_viewport_width;
             let estimated_scrollbar_height = if canvas_width > canvas_viewport_width {
                 ui.spacing().scroll.bar_width
@@ -4010,7 +4304,7 @@ fn timeline_panel(
                         ui.set_min_width(canvas_width);
                         let mut row_rects = Vec::with_capacity(rows.len());
                         for (index, row_model) in rows.iter().enumerate() {
-                        let (row, _) = ui.allocate_exact_size(
+                        let (row, _row_response) = ui.allocate_exact_size(
                             egui::vec2(canvas_width, row_height),
                             egui::Sense::hover(),
                         );
@@ -4021,6 +4315,15 @@ fn timeline_panel(
                             egui::CornerRadius::ZERO,
                             if index % 2 == 0 { CANVAS() } else { GUTTER() },
                         );
+                        let row_locked = match &row_model.source {
+                            TimelineRowSource::Track(track_id) => workspace
+                                .composition
+                                .active
+                                .as_ref()
+                                .is_some_and(|composition| composition.track_is_locked(track_id)),
+                            TimelineRowSource::UnassignedClip(_)
+                            | TimelineRowSource::NewTextTrack => false,
+                        };
                         let mut all_row_hit_rects = Vec::new();
                         let item_data = timeline_items(workspace, row_model);
                         let item_vertical_inset = if row_height < 18.0 { 1.0 } else { 3.0 };
@@ -4065,14 +4368,6 @@ fn timeline_panel(
                                 egui::Sense::click_and_drag(),
                             );
 
-                            let row_locked = match &row_model.source {
-                                TimelineRowSource::Track(track_id) => workspace
-                                    .composition
-                                    .active
-                                    .as_ref()
-                                    .is_some_and(|composition| composition.track_is_locked(track_id)),
-                                TimelineRowSource::UnassignedClip(_) => false,
-                            };
                             let (cursor, hover_zone) = resolve_clip_cursor(TimelineClipHitTest {
                                 clip_rect: hit_rect,
                                 pointer_pos: item_response.hover_pos(),
@@ -4319,6 +4614,94 @@ fn timeline_panel(
                             }
                         }
 
+                        if let Some(preset) = dragged_text_preset {
+                            let role_accepts_text = match &row_model.source {
+                                TimelineRowSource::Track(track_id) => workspace
+                                    .composition
+                                    .active
+                                    .as_ref()
+                                    .is_some_and(|composition| {
+                                        matches!(
+                                            track_content_role(composition, track_id),
+                                            TrackContentRole::Text | TrackContentRole::Empty
+                                        )
+                                    }),
+                                TimelineRowSource::NewTextTrack => workspace.composition.can_add_track(),
+                                TimelineRowSource::UnassignedClip(_) => false,
+                            };
+                            let compatible = role_accepts_text
+                                && !row_locked
+                                && !workspace.composition.read_only()
+                                && !workspace.composition.media_import_pending();
+                            let pointer = ctx
+                                .input(|i| i.pointer.hover_pos())
+                                .filter(|pointer| row.contains(*pointer));
+                            if let Some(pointer) = pointer {
+                                ctx.set_cursor_icon(if compatible {
+                                    egui::CursorIcon::PointingHand
+                                } else {
+                                    egui::CursorIcon::NotAllowed
+                                });
+                                let seconds = ((pointer.x - row.left()).max(0.0) as f64
+                                    / scale.pixels_per_second)
+                                    .clamp(0.0, duration_seconds);
+                                let requested_start_us = (seconds * 1_000_000.0).round() as i64;
+                                let ghost_right = (pointer.x
+                                    + (TEXT_DROP_PREVIEW_SECONDS * scale.pixels_per_second) as f32)
+                                    .min(row.right());
+                                let ghost_rect = egui::Rect::from_min_max(
+                                    egui::pos2(pointer.x, row.top() + 2.0),
+                                    egui::pos2(ghost_right.max(pointer.x + 6.0), row.bottom() - 2.0),
+                                );
+                                let (ghost_fill, ghost_stroke) = if compatible {
+                                    (
+                                        egui::Color32::from_rgba_unmultiplied(0, 206, 209, 65),
+                                        ACCENT(),
+                                    )
+                                } else {
+                                    (
+                                        egui::Color32::from_rgba_unmultiplied(235, 60, 60, 90),
+                                        egui::Color32::from_rgb(240, 70, 70),
+                                    )
+                                };
+                                row_painter.rect_filled(
+                                    ghost_rect,
+                                    egui::CornerRadius::same(RADIUS_CLIP),
+                                    ghost_fill,
+                                );
+                                row_painter.rect_stroke(
+                                    ghost_rect,
+                                    egui::CornerRadius::same(RADIUS_CLIP),
+                                    egui::Stroke::new(1.0, ghost_stroke),
+                                    egui::StrokeKind::Inside,
+                                );
+                                if compatible
+                                    && ctx
+                                        .input(|i| i.pointer.button_released(egui::PointerButton::Primary))
+                                {
+                                    let clip_id = match &row_model.source {
+                                        TimelineRowSource::Track(track_id) => workspace
+                                            .composition
+                                            .drop_text_preset_on_track(
+                                                track_id,
+                                                requested_start_us,
+                                                preset,
+                                            ),
+                                        TimelineRowSource::NewTextTrack => workspace
+                                            .composition
+                                            .drop_text_preset_on_new_track(requested_start_us, preset),
+                                        TimelineRowSource::UnassignedClip(_) => None,
+                                    };
+                                    if let Some(clip_id) = clip_id {
+                                        super::editing_studio_text_panel_ui::on_text_clip_inserted(
+                                            editor_ui, &clip_id,
+                                        );
+                                        egui::DragAndDrop::clear_payload(ctx);
+                                    }
+                                }
+                            }
+                        }
+
                         // Background interaction on empty track space (outside of clips)
                         if editor_ui.text_audio_timeline_drag.is_none() {
                             if let Some(pointer) = ctx.input(|i| i.pointer.interact_pos()) {
@@ -4416,7 +4799,8 @@ fn timeline_panel(
                                     .active
                                     .as_ref()
                                     .is_some_and(|composition| composition.track_is_locked(track_id)),
-                                TimelineRowSource::UnassignedClip(_) => false,
+                                TimelineRowSource::UnassignedClip(_)
+                                | TimelineRowSource::NewTextTrack => false,
                             }
                         });
                         let drag_edit_blocked =
@@ -4622,6 +5006,8 @@ struct TimelineItem {
 enum TimelineRowSource {
     Track(String),
     UnassignedClip(String),
+    /// Ligne virtuelle proposée pendant un glisser-déposer de texte.
+    NewTextTrack,
 }
 
 #[derive(Clone, Debug)]
@@ -4636,6 +5022,7 @@ impl TimelineRowSource {
         match self {
             Self::Track(source_track_id) => track_id == source_track_id,
             Self::UnassignedClip(source_clip_id) => clip_id == source_clip_id,
+            Self::NewTextTrack => false,
         }
     }
 }
@@ -4711,7 +5098,9 @@ fn timeline_items(workspace: &StudioWorkspace, row: &TimelineRow) -> Vec<Timelin
     };
     let mut items = Vec::new();
     match &row.source {
-        TimelineRowSource::Track(_) | TimelineRowSource::UnassignedClip(_) => {
+        TimelineRowSource::Track(_)
+        | TimelineRowSource::UnassignedClip(_)
+        | TimelineRowSource::NewTextTrack => {
             for clip in &composition.text_clips {
                 if !row.source.includes_clip(&clip.track_id, &clip.clip_id) {
                     continue;

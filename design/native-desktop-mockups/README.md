@@ -1,5 +1,13 @@
 # Maquettes de Track Content Desktop
 
+## Audio — suppression du bandeau supérieur et déplacement vers la timeline — 25 novembre 2026
+
+[Baseline utilisateur, maquette pleine fenêtre, comparaison avant/après et spécification](audio-top-band-removal-2026-11-25/README.md) : suppression sous Windows du bandeau supérieur de la vue **Audio** (`Chronologie 01`, `Annuler`, `Rétablir`), déplacement du sélecteur `Chronologie 01` dans `draw_timeline_toolbar` à droite de `Annuler` / `Rétablir`, et rétablissement du calcul de la zone centrale de zoom/densité. Les tests ciblés `editing_studio_audio_ui` (32/32) et `windows_studio_views_omit_duplicate_top_title_and_free_top_space` (1/1) passent ; la capture diagnostique `Build-AgentUpdate.mjs --diagnostics` reste bloquée par des erreurs de compilation préexistantes dans `editing_studio_text_audio_ui.rs`.
+
+## Contrôle de visibilité des vues sur la ligne « VUES DU STUDIO » — 25 novembre 2026
+
+[Baseline utilisateur, trois états du bouton et menu ouvert, spécification](studio-views-visibility-sidebar-2026-11-25/README.md) : l’icône **Afficher ou masquer les vues du Studio**, jusqu’ici dans la barre de titre, est dupliquée à droite du titre **VUES DU STUDIO** de la sidebar (24 × 22, popup `BOTTOM_START`). Le contrôle de la barre de titre et le menu restent inchangés. `cargo fmt`, `cargo check` et les 844 tests ciblés `editing_studio` passent, et la preuve live a été obtenue dans un worktree isolé à `6004aab6` (les erreurs de compilation de `editing_studio_text_audio_ui.rs` viennent d’une autre session sur l’arbre principal) : ligne rendue à 1920 × 1028 / DPI 100 %, popup ancré `BOTTOM_START` à x 172–517 avec le contenu réel du projet, et décochage de **Visuels** depuis ce nouveau bouton qui retire bien la vue de la sidebar. Images et mesures dans `studio-views-visibility-sidebar-2026-11-25/live-proof-2026-11-25/`.
+
 ## Barre de menus native — regroupement sous « Menu » — 24 novembre 2026
 
 [Baseline, exploration pré-code, captures post-build et audit correctif Browser](application-menu-dropdown-2026-11-24/README.md) : les menus **Fichier**, **Modifier**, **Affichage** et **Aide** sont regroupés dans **Menu** avec leurs commandes conservées; l’action panneau et Ctrl+J sont cohérents en Browser.

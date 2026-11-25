@@ -293,148 +293,104 @@ pub(super) fn audio_workbench_ui(
         editor_ui.text_audio_compact_panel = None;
     }
 
-    #[cfg(windows)]
-    let inline_navigation =
-        super::editing_studio_ui::studio_navigation_is_inline(ui, workspace, editor_ui);
+    // Sous Windows, la barre de titre porte le titre, l'état, la disposition et l'export ;
+    // la sidebar porte les vues ; Annuler/Rétablir et le sélecteur de chronologie vivent dans
+    // la barre d'outils de la timeline Audio (comme dans Montage vidéo et Texte).
     #[cfg(not(windows))]
-    let inline_navigation = false;
-    #[cfg(windows)]
-    let navigation_header_in_previous_row = !inline_navigation
-        && super::editing_studio_editor_ui::studio_view_uses_merged_toolbar(workspace, editor_ui);
-    #[cfg(not(windows))]
-    let navigation_header_in_previous_row = false;
-    #[cfg(windows)]
-    let separate_common_toolbar = ui.available_width() < 920.0;
-    // Sous Windows, la barre de titre porte le titre, l'état et l'export ; la sidebar porte les vues.
-    #[cfg(windows)]
-    let views_in_sidebar = editor_ui.studio_views_in_sidebar;
-    #[cfg(not(windows))]
-    let views_in_sidebar = false;
-    let titlebar_carries_header = cfg!(windows);
-    let band_bounds = ui.available_rect_before_wrap();
-    let band_shape = ui.painter().add(egui::Shape::Noop);
-    let band = ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        ui.horizontal_wrapped(|ui| {
-            #[cfg(windows)]
-            {
-                if !editor_ui.design_board_open
-                    && !navigation_header_in_previous_row
-                    && !titlebar_carries_header
-                {
-                    if inline_navigation {
-                        super::editing_studio_ui::studio_project_heading_inline(ui, project_title);
-                    } else {
-                        super::editing_studio_ui::studio_project_heading(ui, project_title);
-                    }
-                    ui.separator();
-                }
-            }
-            #[cfg(windows)]
-            if inline_navigation && !views_in_sidebar {
-                super::editing_studio_editor_ui::render_studio_view_navigation_inline(
-                    ui, workspace, editor_ui,
-                );
-            }
-            if !inline_navigation && !navigation_header_in_previous_row {
-                ui.heading(egui::RichText::new("Audio").color(TEXT()));
-            }
-            let selector_in_this_row = inline_navigation || navigation_header_in_previous_row;
-            if selector_in_this_row
-                && (!titlebar_carries_header || workspace.composition.compositions.len() > 1)
-            {
-                super::editing_studio_composition_ui::composition_selector(
-                    ui,
-                    &mut workspace.composition,
-                );
-            } else if !titlebar_carries_header {
-                if let Some(composition) = &workspace.composition.active {
-                    ui.label(
-                        egui::RichText::new(&composition.name)
-                            .small()
-                            .color(TEXT_MUTED()),
-                    );
-                }
-            }
-            if ui
-                .add_enabled(
-                    workspace.composition.can_undo(),
-                    egui::Button::new("Annuler"),
-                )
-                .clicked()
-            {
-                workspace.composition.undo();
-            }
-            if ui
-                .add_enabled(
-                    workspace.composition.can_redo(),
-                    egui::Button::new("Rétablir"),
-                )
-                .clicked()
-            {
-                workspace.composition.redo();
-            }
-            if !titlebar_carries_header {
-                let (status_icon, status_text, status_color, can_click) =
-                    if workspace.composition.loading {
-                        ("⏳", "Chargement…", TEXT_MUTED(), false)
-                    } else if workspace.composition.saving {
-                        ("⏳", "Sauvegarde…", TEXT_MUTED(), false)
-                    } else if workspace.composition.dirty {
-                        ("●", "Modifié", WARNING(), true)
-                    } else if workspace.composition.active.is_some() {
-                        ("✓", "Enregistré", COMMENT_RESOLVED(), false)
-                    } else {
-                        ("", "Aucune composition", TEXT_DISABLED(), false)
-                    };
-                let status_resp = ui.add_enabled(
-                    can_click,
-                    egui::Button::new(
-                        egui::RichText::new(format!("{status_icon} {status_text}"))
-                            .small()
-                            .color(status_color),
-                    )
-                    .frame(false),
-                );
-                if status_resp.clicked() {
-                    workspace.composition.retry_save();
-                }
-            }
-            #[cfg(windows)]
-            if !editor_ui.design_board_open && !separate_common_toolbar && !titlebar_carries_header
-            {
-                ui.separator();
-                super::editing_studio_ui::studio_action_bar(
-                    ui, workspace, editor_ui, ctx, true, false,
-                );
-            }
-        });
-        #[cfg(windows)]
-        if !editor_ui.design_board_open && separate_common_toolbar && !titlebar_carries_header {
+    {
+        let inline_navigation = false;
+        let navigation_header_in_previous_row = false;
+        let views_in_sidebar = false;
+        let titlebar_carries_header = cfg!(windows);
+        let band_bounds = ui.available_rect_before_wrap();
+        let band_shape = ui.painter().add(egui::Shape::Noop);
+        let band = ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
             ui.horizontal_wrapped(|ui| {
-                let action_row_width = ui.available_width();
-                ui.set_width(action_row_width);
-                super::editing_studio_ui::studio_action_bar(
-                    ui, workspace, editor_ui, ctx, true, true,
-                );
+                if !inline_navigation && !navigation_header_in_previous_row {
+                    ui.heading(egui::RichText::new("Audio").color(TEXT()));
+                }
+                let selector_in_this_row = inline_navigation || navigation_header_in_previous_row;
+                if selector_in_this_row
+                    && (!titlebar_carries_header || workspace.composition.compositions.len() > 1)
+                {
+                    super::editing_studio_composition_ui::composition_selector(
+                        ui,
+                        &mut workspace.composition,
+                    );
+                } else if !titlebar_carries_header {
+                    if let Some(composition) = &workspace.composition.active {
+                        ui.label(
+                            egui::RichText::new(&composition.name)
+                                .small()
+                                .color(TEXT_MUTED()),
+                        );
+                    }
+                }
+                if ui
+                    .add_enabled(
+                        workspace.composition.can_undo(),
+                        egui::Button::new("Annuler"),
+                    )
+                    .clicked()
+                {
+                    workspace.composition.undo();
+                }
+                if ui
+                    .add_enabled(
+                        workspace.composition.can_redo(),
+                        egui::Button::new("Rétablir"),
+                    )
+                    .clicked()
+                {
+                    workspace.composition.redo();
+                }
+                if !titlebar_carries_header {
+                    let (status_icon, status_text, status_color, can_click) =
+                        if workspace.composition.loading {
+                            ("⏳", "Chargement…", TEXT_MUTED(), false)
+                        } else if workspace.composition.saving {
+                            ("⏳", "Sauvegarde…", TEXT_MUTED(), false)
+                        } else if workspace.composition.dirty {
+                            ("●", "Modifié", WARNING(), true)
+                        } else if workspace.composition.active.is_some() {
+                            ("✓", "Enregistré", COMMENT_RESOLVED(), false)
+                        } else {
+                            ("", "Aucune composition", TEXT_DISABLED(), false)
+                        };
+                    let status_resp = ui.add_enabled(
+                        can_click,
+                        egui::Button::new(
+                            egui::RichText::new(format!("{status_icon} {status_text}"))
+                                .small()
+                                .color(status_color),
+                        )
+                        .frame(false),
+                    );
+                    if status_resp.clicked() {
+                        workspace.composition.retry_save();
+                    }
+                }
+                let _ = views_in_sidebar;
+                let _ = project_title;
             });
-        }
-    });
-    let band_rect = egui::Rect::from_min_max(
-        egui::pos2(band_bounds.left() - 10.0, band.response.rect.top() - 2.0),
-        egui::pos2(
-            band_bounds.right() + 10.0,
-            band.response.rect.bottom() + 4.0,
-        ),
-    );
-    ui.painter().set(
-        band_shape,
-        egui::Shape::rect_filled(band_rect, egui::CornerRadius::same(RADIUS_PANEL), STRIP()),
-    );
-    ui.painter().line_segment(
-        [band_rect.left_bottom(), band_rect.right_bottom()],
-        egui::Stroke::new(1.0, SEPARATOR()),
-    );
+        });
+        let band_rect = egui::Rect::from_min_max(
+            egui::pos2(band_bounds.left() - 10.0, band.response.rect.top() - 2.0),
+            egui::pos2(
+                band_bounds.right() + 10.0,
+                band.response.rect.bottom() + 4.0,
+            ),
+        );
+        ui.painter().set(
+            band_shape,
+            egui::Shape::rect_filled(band_rect, egui::CornerRadius::same(RADIUS_PANEL), STRIP()),
+        );
+        ui.painter().line_segment(
+            [band_rect.left_bottom(), band_rect.right_bottom()],
+            egui::Stroke::new(1.0, SEPARATOR()),
+        );
+    }
 
     if !editor_ui.design_board_open {
         super::editing_studio_ui::composition_render_status_ui(ui, workspace);
@@ -916,5 +872,127 @@ mod native_preview_tests {
         assert_eq!(native_preview_rect(&editor_ui, preview_rect), preview_rect);
         editor_ui.audio_voice_generator.open = true;
         assert_eq!(native_preview_rect(&editor_ui, preview_rect), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn audio_workbench_starts_directly_at_top_without_header_band_on_windows() {
+        let ctx = egui::Context::default();
+        let mut workspace = StudioWorkspace::default();
+        workspace.project_id = "project-a".into();
+        let comp_a = crate::editing_studio::Composition::blank("project-a", "Chronologie 01");
+        let comp_b = crate::editing_studio::Composition::blank("project-a", "Chronologie 02");
+        workspace.composition.compositions = vec![comp_a.clone(), comp_b];
+        workspace.composition.active = Some(comp_a);
+
+        let mut editor_ui = EditingStudioUiState::default();
+        let mut audacity = AudacityUiState {
+            io: Default::default(),
+            loaded_project_id: String::new(),
+            project_path: String::new(),
+            app_version: "3.7.x".to_owned(),
+            project_info: None,
+            link_preflight: None,
+            link_status: None,
+            watch_status: None,
+            run_files_result: None,
+            capcut_preflight: None,
+            selected_track_id: String::new(),
+            selected_run_id: String::new(),
+            variant_profile: String::new(),
+            approved_variant_profile: String::new(),
+            audio_approved: false,
+            transcription_approved: false,
+            review: super::super::app_state::AudacityReviewState::default(),
+            replace_existing: false,
+            last_workflow_run_signature: String::new(),
+            watch_poll_plan_pending: None,
+            next_watch_poll: std::time::Instant::now(),
+        };
+        let mut scripts = ScriptUiState {
+            artifact_io: Default::default(),
+            bridge: None,
+            catalog: Vec::new(),
+            history: Vec::new(),
+            stage: 0,
+            selected_id: String::new(),
+            inputs: Default::default(),
+            plan: None,
+            plan_pending: false,
+            plan_project_id: String::new(),
+            run: None,
+            pending_approval: None,
+            approval_sequence: 0,
+            pending_approval_request_id: None,
+            write_confirmed: false,
+            catalog_requested: false,
+            next_status_poll: std::time::Instant::now(),
+        };
+        let screen_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen_rect),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE.inner_margin(egui::Margin::ZERO))
+                    .show(ctx, |ui| {
+                        audio_workbench_ui(
+                            ui,
+                            ctx,
+                            &mut workspace,
+                            &mut editor_ui,
+                            "Projet test",
+                            screen_rect,
+                            &mut audacity,
+                            &mut scripts,
+                        );
+                    });
+            },
+        );
+
+        let mut texts: Vec<(String, egui::Pos2)> = Vec::new();
+        fn walk_shapes(shape: &egui::epaint::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => {
+                    out.push((text.galley.text().to_owned(), text.pos));
+                }
+                egui::epaint::Shape::Vec(vec) => {
+                    for inner in vec {
+                        walk_shapes(inner, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for clipped in &output.shapes {
+            walk_shapes(&clipped.shape, &mut texts);
+        }
+
+        let sources_tab = texts
+            .iter()
+            .find(|(text, _)| text == "Sources")
+            .map(|(_, pos)| *pos)
+            .expect("Sources tab should render in Audio workbench");
+        assert!(
+            sources_tab.y < 36.0,
+            "Sources panel should start near y=0 without a top header band (got y={})",
+            sources_tab.y
+        );
+
+        assert!(
+            !texts
+                .iter()
+                .any(|(text, pos)| pos.y < 40.0 && (text == "Annuler" || text == "Rétablir")),
+            "Annuler/Rétablir buttons must not be rendered in a top header band on Windows"
+        );
+        assert!(
+            texts
+                .iter()
+                .any(|(text, pos)| pos.y > 300.0 && text.contains("Chronologie 01")),
+            "Chronologie 01 selector should live in the Audio timeline toolbar on Windows"
+        );
     }
 }

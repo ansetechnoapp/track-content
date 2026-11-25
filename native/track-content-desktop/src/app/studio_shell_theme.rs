@@ -32,22 +32,42 @@ pub(super) const CAPSULE_RADIUS: egui::CornerRadius = egui::CornerRadius::same(6
 pub(super) const PROJECT_ROW_HEIGHT: f32 = 28.0;
 pub(super) const VIEW_ROW_HEIGHT: f32 = 31.0;
 pub(super) const PRIMARY_BUTTON_HEIGHT: f32 = 30.0;
+/// Hauteur de la ligne d'un titre de section de la sidebar ; sa droite est réservée à une action.
+pub(super) const SECTION_LABEL_ROW_HEIGHT: f32 = 22.0;
+/// Contrôle de visibilité posé à droite du titre « VUES DU STUDIO ».
+pub(super) const SIDEBAR_VIEWS_CONTROL_SIZE: egui::Vec2 = egui::vec2(24.0, SECTION_LABEL_ROW_HEIGHT);
+/// Contrôle de visibilité des vues hors sidebar (barre de titre et barre d'actions du Studio) :
+/// dimensions de l'instance unique avant la duplication sur la ligne de titre.
+pub(super) const HEADER_VIEWS_CONTROL_SIZE: egui::Vec2 = egui::vec2(28.0, 26.0);
 /// Largeur réservée à droite de la barre de titre pour le bloc d'actions du Studio
 /// (état d'enregistrement, compteur Copilote, menu des vues, export). Estimation
 /// bornée par les libellés réels : « Copilote · 999 » est le plus long des quatre.
 pub(super) const TITLEBAR_STUDIO_ACTIONS_WIDTH: f32 = 440.0;
 
-/// Libellé de section peint (VUES DU STUDIO, PROJETS) : aucun widget, donc aucun vol de hit-test.
-pub(super) fn sidebar_section_label(ui: &mut egui::Ui, text: &str) {
-    let width = ui.available_width().max(1.0);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 18.0), egui::Sense::hover());
-    ui.painter().text(
-        rect.left_top(),
-        egui::Align2::LEFT_TOP,
-        text,
-        super::editing_studio_theme::ui_font(ui.ctx(), 10.0),
-        TEXT_MUTED(),
-    );
+/// Ligne de titre de section de la sidebar (VUES DU STUDIO) : le libellé est peint, donc il ne
+/// vole aucun hit-test, et `action_width` est réservé à droite pour l'action de la section.
+pub(super) fn sidebar_section_label(
+    ui: &mut egui::Ui,
+    text: &str,
+    action_width: f32,
+    action: impl FnOnce(&mut egui::Ui),
+) {
+    let label_width = (ui.available_width() - action_width).max(1.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(label_width, SECTION_LABEL_ROW_HEIGHT),
+            egui::Sense::hover(),
+        );
+        ui.painter().text(
+            rect.left_center(),
+            egui::Align2::LEFT_CENTER,
+            text,
+            super::editing_studio_theme::ui_font(ui.ctx(), 10.0),
+            TEXT_MUTED(),
+        );
+        action(ui);
+    });
 }
 
 /// Ligne cliquable pleine largeur de la sidebar : capsule active à liseré cyan, icône peinte

@@ -6655,7 +6655,7 @@ pub(crate) fn draw_timeline_panel(
             >(ctx)
             .is_some()
             || egui::DragAndDrop::payload::<
-                super::editing_studio_capcut_ui::DefaultTextDragPayload,
+                super::editing_studio_text_panel_ui::TextInsertDragPayload,
             >(ctx)
             .is_some()
             || sequence_clip_drag_active || timeline_sequence_clip_drag_active);
@@ -7302,13 +7302,15 @@ fn paint_timeline(
     let dragged_asset_id = (!ab_mode)
         .then(|| egui::DragAndDrop::payload::<String>(ctx))
         .flatten();
-    let dragged_default_text = !share_mode
-        && !ab_mode
-        && !workspace.composition.read_only()
-        && egui::DragAndDrop::payload::<
-            super::editing_studio_capcut_ui::DefaultTextDragPayload,
-        >(ctx)
-        .is_some();
+    let dragged_text_preset = (!share_mode && !ab_mode && !workspace.composition.read_only())
+        .then(|| {
+            egui::DragAndDrop::payload::<
+                super::editing_studio_text_panel_ui::TextInsertDragPayload,
+            >(ctx)
+            .as_deref()
+            .map(|payload| payload.preset)
+        })
+        .flatten();
     let dragged_media_asset = !share_mode
         && !ab_mode
         && dragged_asset_id.as_ref().is_some_and(|asset_id| {
@@ -7362,7 +7364,7 @@ fn paint_timeline(
             || dragged_asset_id.is_some()
             || dragged_quiz_template.is_some()
             || dragged_motion_template.is_some()
-            || dragged_default_text
+            || dragged_text_preset.is_some()
             || dragged_sequence_clip.is_some()
             || dragging_sequence_clip_on_timeline)
     {
@@ -7386,7 +7388,7 @@ fn paint_timeline(
                         && (dragged_media_asset
                             || dragged_quiz_template.is_some()
                             || dragged_motion_template.is_some()
-                            || dragged_default_text
+                            || dragged_text_preset.is_some()
                             || dragging_movable_timeline_clip
                             || dragged_sequence_clip.is_some()
                             || dragging_sequence_clip_on_timeline)))
@@ -9407,10 +9409,7 @@ fn paint_timeline(
         && !ab_mode
         && !workspace.composition.read_only()
         && ctx.input(|input| input.pointer.button_released(egui::PointerButton::Primary))
-        && egui::DragAndDrop::payload::<
-            super::editing_studio_capcut_ui::DefaultTextDragPayload,
-        >(ctx)
-        .is_some()
+        && let Some(preset) = dragged_text_preset
         && let Some(position) = ctx
             .input(|input| input.pointer.interact_pos())
             .filter(|position| {
@@ -9429,12 +9428,12 @@ fn paint_timeline(
         let dropped = if let Some(track) = track_layout.get(row).filter(|track| !track.locked) {
             workspace
                 .composition
-                .drop_default_text_on_track(&track.track_id, requested_start_us)
+                .drop_text_preset_on_track(&track.track_id, requested_start_us, preset)
                 .is_some()
         } else if create_track_drop_active && row == track_layout.len() {
             workspace
                 .composition
-                .drop_default_text_on_new_track(requested_start_us)
+                .drop_text_preset_on_new_track(requested_start_us, preset)
                 .is_some()
         } else {
             false

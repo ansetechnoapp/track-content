@@ -5,12 +5,7 @@ use std::{collections::BTreeMap, path::PathBuf, sync::mpsc::Receiver};
 use crate::app::egui;
 use serde_json::{Value, json};
 
-use super::editing_studio_theme::{
-    ACCENT, PANEL, PANEL_RAISED, SEPARATOR, TEXT, TEXT_DISABLED, bold_font,
-};
-
-#[derive(Clone, Copy, Debug)]
-pub(super) struct DefaultTextDragPayload;
+use super::editing_studio_theme::{ACCENT, PANEL, SEPARATOR, TEXT};
 
 #[derive(Default)]
 pub(super) struct CapcutCaptionUiState {
@@ -634,126 +629,6 @@ pub(super) fn panel_contents(
         state.transition_workspace_open = true;
     }
     ui.add_space(8.0);
-
-    ui.label(egui::RichText::new("Ajouter du texte").strong().color(TEXT()));
-    let has_active_composition = composition.active.is_some();
-    let can_add_text = has_active_composition && composition.can_add_text_clip();
-    let disabled_text_tooltip = if !has_active_composition {
-        "Aucun montage actif."
-    } else if composition.read_only() {
-        "Le montage actif est en lecture seule."
-    } else if composition.media_import_pending() {
-        "Attends la fin de l’opération média en cours."
-    } else {
-        "Aucune piste texte n’est disponible et une piste ne peut pas être créée."
-    };
-    let tile_size = egui::vec2(96.0, 96.0);
-    let (tile_rect, tile_response) =
-        ui.allocate_exact_size(tile_size, egui::Sense::click_and_drag());
-    let tile_fill = if tile_response.hovered() && can_add_text {
-        PANEL_RAISED()
-    } else {
-        PANEL()
-    };
-    ui.painter()
-        .rect_filled(tile_rect, egui::CornerRadius::same(8), tile_fill);
-    ui.painter().rect_stroke(
-        tile_rect,
-        egui::CornerRadius::same(8),
-        egui::Stroke::new(
-            1.0,
-            if tile_response.hovered() && can_add_text {
-                ACCENT()
-            } else {
-                SEPARATOR()
-            },
-        ),
-        egui::StrokeKind::Inside,
-    );
-    ui.painter().text(
-        tile_rect.center() - egui::vec2(0.0, 5.0),
-        egui::Align2::CENTER_CENTER,
-        "Texte par\ndéfaut",
-        bold_font(ui.ctx(), 14.0),
-        if can_add_text { TEXT() } else { TEXT_DISABLED() },
-    );
-    let plus_rect = egui::Rect::from_center_size(
-        tile_rect.right_bottom() - egui::vec2(16.0, 16.0),
-        egui::vec2(22.0, 22.0),
-    );
-    let plus_response = ui.interact(
-        plus_rect,
-        ui.id().with("studio-default-text-add"),
-        if can_add_text {
-            egui::Sense::click()
-        } else {
-            egui::Sense::hover()
-        },
-    );
-    ui.painter().circle_filled(plus_rect.center(), 11.0, ACCENT());
-    ui.painter().line_segment(
-        [
-            plus_rect.center() - egui::vec2(4.0, 0.0),
-            plus_rect.center() + egui::vec2(4.0, 0.0),
-        ],
-        egui::Stroke::new(2.0, PANEL_RAISED()),
-    );
-    ui.painter().line_segment(
-        [
-            plus_rect.center() - egui::vec2(0.0, 4.0),
-            plus_rect.center() + egui::vec2(0.0, 4.0),
-        ],
-        egui::Stroke::new(2.0, PANEL_RAISED()),
-    );
-    let tile_response = tile_response
-        .on_hover_cursor(if can_add_text {
-            egui::CursorIcon::Grab
-        } else {
-            egui::CursorIcon::NotAllowed
-        })
-        .on_hover_text(if can_add_text {
-            "Clique pour ajouter · glisse la tuile sur une piste"
-        } else {
-            disabled_text_tooltip
-        });
-    let plus_response = plus_response.on_hover_text(if can_add_text {
-            "Ajouter le texte à la tête de lecture"
-        } else {
-            disabled_text_tooltip
-        });
-    plus_response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::WidgetType::Button,
-            can_add_text,
-            "Ajouter le texte par défaut",
-        )
-    });
-    if tile_response.drag_started() && can_add_text {
-        egui::DragAndDrop::set_payload(ui.ctx(), DefaultTextDragPayload);
-    }
-    if can_add_text && (tile_response.clicked() || plus_response.clicked()) {
-        let _ = composition.add_text_clip();
-    }
-    if let Some(active) = composition.active.as_ref() {
-        ui.small(format!(
-            "{} clip(s) de texte dans le montage actif.",
-            active.text_clips.len()
-        ));
-    } else {
-        ui.small("Aucun montage actif.");
-    }
-    ui.small("Édite les styles, couleurs et animations d'un texte sélectionné dans l'Inspecteur.");
-
-    ui.add_space(8.0);
-    ui.separator();
-    ui.add_space(6.0);
-    ui.label(
-        egui::RichText::new("Sous-titres & Légendes (CapCut)")
-            .strong()
-            .color(TEXT()),
-    );
-    ui.label("Précontrôle, conversion sécurisée et import direct comme clips de texte éditables.");
-    ui.add_space(6.0);
 
     let linked = state.linked_draft_id.as_deref().is_some_and(|draft_id| {
         !state.active_project_id.is_empty()

@@ -356,14 +356,30 @@ fn studio_view_sidebar_icon(view: EditingStudioView) -> crate::shell_icons::Icon
     }
 }
 
-/// Section « Vues du Studio » du panneau latéral : une capsule par vue visible. Renvoie la vue
-/// demandée sans la muter — la coque applique la sélection et navigue si nécessaire.
+/// Section « Vues du Studio » du panneau latéral : une capsule par vue visible, précédée du
+/// contrôle de visibilité posé à droite du titre. Renvoie la vue demandée sans la muter — la
+/// coque applique la sélection et navigue si nécessaire.
 pub(super) fn studio_views_sidebar_ui(
     ui: &mut egui::Ui,
+    ctx: &egui::Context,
     workspace: &StudioWorkspace,
-    editor_ui: &EditingStudioUiState,
+    editor_ui: &mut EditingStudioUiState,
 ) -> Option<EditingStudioView> {
-    crate::app::studio_shell_theme::sidebar_section_label(ui, "VUES DU STUDIO");
+    crate::app::studio_shell_theme::sidebar_section_label(
+        ui,
+        "VUES DU STUDIO",
+        crate::app::studio_shell_theme::SIDEBAR_VIEWS_CONTROL_SIZE.x,
+        |ui| {
+            studio_view_visibility_control(
+                ui,
+                ctx,
+                workspace,
+                editor_ui,
+                crate::app::studio_shell_theme::SIDEBAR_VIEWS_CONTROL_SIZE,
+                egui::RectAlign::BOTTOM_START,
+            );
+        },
+    );
     let views = visible_studio_views(workspace, editor_ui);
     if views.is_empty() {
         ui.label(
@@ -418,11 +434,17 @@ fn render_studio_project_navigation_header(
     .rect
 }
 
+/// Contrôle de visibilité des vues du Studio : même menu dans les en-têtes
+/// (`HEADER_VIEWS_CONTROL_SIZE` + `BOTTOM_END`, en barre de titre et dans la barre d'actions du
+/// Studio) et sur la ligne « VUES DU STUDIO » de la sidebar (`SIDEBAR_VIEWS_CONTROL_SIZE` +
+/// `BOTTOM_START` pour que le menu de 328 px reste à l'écran).
 pub(super) fn studio_view_visibility_control(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     workspace: &StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
+    size: egui::Vec2,
+    popup_align: egui::RectAlign,
 ) {
     let enabled = !workspace.project_id.trim().is_empty();
     let button_response = crate::shell_icons::icon_button(
@@ -431,7 +453,7 @@ pub(super) fn studio_view_visibility_control(
         false,
         enabled,
         "Afficher ou masquer les vues du Studio",
-        egui::vec2(28.0, 26.0),
+        size,
         None,
     );
     let popup_open =
@@ -455,7 +477,7 @@ pub(super) fn studio_view_visibility_control(
     popup_style.visuals.widgets.active.bg_fill = ACTIVE();
     popup_style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.5, TEXT());
     egui::Popup::menu(&button_response)
-        .align(egui::RectAlign::BOTTOM_END)
+        .align(popup_align)
         .width(328.0)
         .style(move |style: &mut egui::Style| *style = popup_style.clone())
         .frame(

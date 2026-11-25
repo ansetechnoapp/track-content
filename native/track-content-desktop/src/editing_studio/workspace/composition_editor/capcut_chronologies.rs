@@ -391,7 +391,9 @@ fn capcut_insertion_separates_video_text_and_audio_onto_dedicated_tracks_without
         .unwrap()
         .2
         .to_owned();
-    let text_id = editor.add_text_clip().unwrap();
+    let text_id = editor
+        .add_text_preset_clip(TextPresetKind::Default)
+        .unwrap();
     let text_track = editor
         .active
         .as_ref()
@@ -458,7 +460,9 @@ fn locked_selected_track_does_not_block_media_import_or_default_text_addition() 
     editor.playhead_us = 4_000_000;
     assert!(editor.can_add_text_clip());
 
-    let text_id = editor.add_text_clip().unwrap();
+    let text_id = editor
+        .add_text_preset_clip(TextPresetKind::Default)
+        .unwrap();
     let text_track = editor
         .active
         .as_ref()
@@ -492,7 +496,9 @@ fn locked_selected_track_does_not_block_media_import_or_default_text_addition() 
         TrackContentRole::Visual
     );
 
-    let dropped_text_id = editor.drop_default_text_on_new_track(8_000_000).unwrap();
+    let dropped_text_id = editor
+        .drop_text_preset_on_new_track(8_000_000, TextPresetKind::Default)
+        .unwrap();
     let dropped_text = editor
         .active
         .as_ref()

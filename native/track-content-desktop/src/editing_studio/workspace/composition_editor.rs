@@ -29,11 +29,12 @@ use crate::editing_studio::composition::{
 use crate::editing_studio::image_sequencer::ImageSequencerInstance;
 use crate::editing_studio::peak_profile::{self, PeakProfile};
 use crate::editing_studio::{
-    AudioClip, AudioClipKind, BrollAssemblyReceipt, CanvasBackgroundMode, Composition,
-    CompositionAspectRatio, CompositionAsset, CompositionAssetKind, ImageClip, MediaFitMode,
-    PreparedBrollAssembly, QuizClip, ReviewedSpeechInterval, SpeechClassificationTracks,
-    StudioStore, TextAlignment, TextClip, TextClipBoxStyle, TimelineEdit, VideoClip,
-    VideoScalingMode, import_composition_asset,
+    AudioClip, AudioClipKind, BackgroundStyle, BrollAssemblyReceipt, CanvasBackgroundMode,
+    Composition, CompositionAspectRatio, CompositionAsset, CompositionAssetKind, FrameStyle,
+    ImageClip, MediaFitMode, OutlineStyle, PreparedBrollAssembly, QuizClip, ReviewedSpeechInterval,
+    ShadowStyle, SpeechClassificationTracks, StudioStore, TextAlignment, TextClip,
+    TextClipBoxStyle, TextRole, TextTreatment, TimelineEdit, VideoClip, VideoScalingMode,
+    import_composition_asset,
 };
 
 const MAX_UNDO_STEPS: usize = 100;
@@ -61,6 +62,160 @@ pub enum TrackContentRole {
     Text,
     Audio,
     Mixed,
+}
+
+/// Styles de texte posables depuis l'onglet Texte ; rendus par les seuls
+/// `TextClip` + `TextTreatment` déjà supportés par le moteur.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextPresetKind {
+    #[default]
+    Default,
+    MainTitle,
+    Subtitle,
+    AccentBadge,
+    FramedCallout,
+    HighlightYellow,
+}
+
+pub fn build_preset_clip_and_treatment(
+    clip_id: String,
+    track_id: String,
+    start_us: i64,
+    duration_us: i64,
+    preset: TextPresetKind,
+) -> (TextClip, Option<TextTreatment>) {
+    let base_clip = TextClip {
+        clip_id: clip_id.clone(),
+        track_id,
+        start_us,
+        duration_us,
+        text: "Votre texte".into(),
+        font_size_px: 72.0,
+        color_hex: "#FFFFFF".into(),
+        x_percent: 50.0,
+        y_percent: 50.0,
+        alignment: TextAlignment::Center,
+        bold: true,
+        box_style: None,
+    };
+    if preset == TextPresetKind::Default {
+        return (base_clip, None);
+    }
+    let mut treatment = TextTreatment::neutral_for_clip(clip_id);
+    let clip = match preset {
+        TextPresetKind::Default => unreachable!("handled above"),
+        TextPresetKind::MainTitle => {
+            treatment.font_weight = 800;
+            treatment.line_height = 1.05;
+            treatment.letter_spacing_px = 1.5;
+            treatment.max_width_percent = 88.0;
+            treatment.outline = Some(OutlineStyle {
+                color_hex: "#101719".into(),
+                width_px: 3.0,
+            });
+            treatment.shadow = Some(ShadowStyle {
+                color_hex: "#000000".into(),
+                blur_px: 12.0,
+                offset_x_px: 4.0,
+                offset_y_px: 6.0,
+            });
+            TextClip {
+                text: "TITRE PRINCIPAL".into(),
+                font_size_px: 88.0,
+                y_percent: 46.0,
+                ..base_clip
+            }
+        }
+        TextPresetKind::Subtitle => {
+            treatment.role = TextRole::Subtitle;
+            treatment.font_weight = 600;
+            treatment.line_height = 1.15;
+            treatment.letter_spacing_px = 0.5;
+            treatment.max_width_percent = 90.0;
+            treatment.shadow = None;
+            treatment.background = Some(BackgroundStyle {
+                color_hex: "#101719CC".into(),
+                padding_x_px: 16.0,
+                padding_y_px: 8.0,
+                radius_px: 8.0,
+            });
+            TextClip {
+                text: "Sous-titre".into(),
+                font_size_px: 46.0,
+                y_percent: 84.0,
+                ..base_clip
+            }
+        }
+        TextPresetKind::AccentBadge => {
+            treatment.font_weight = 800;
+            treatment.line_height = 1.0;
+            treatment.letter_spacing_px = 2.0;
+            treatment.max_width_percent = 70.0;
+            treatment.shadow = None;
+            treatment.background = Some(BackgroundStyle {
+                color_hex: "#00C1CD".into(),
+                padding_x_px: 20.0,
+                padding_y_px: 10.0,
+                // 256 px est le rayon maximal accepté par la validation : Pixi le réduit
+                // à la moitié du petit côté, ce qui donne la pilule CapCut.
+                radius_px: 256.0,
+            });
+            TextClip {
+                text: "POINT CLÉ".into(),
+                font_size_px: 50.0,
+                color_hex: "#0F1418".into(),
+                y_percent: 20.0,
+                ..base_clip
+            }
+        }
+        TextPresetKind::FramedCallout => {
+            treatment.font_weight = 700;
+            treatment.line_height = 1.12;
+            treatment.letter_spacing_px = 0.8;
+            treatment.max_width_percent = 72.0;
+            treatment.shadow = None;
+            treatment.background = Some(BackgroundStyle {
+                color_hex: "#12181EE0".into(),
+                padding_x_px: 22.0,
+                padding_y_px: 12.0,
+                radius_px: 12.0,
+            });
+            treatment.frame = Some(FrameStyle {
+                color_hex: "#00C1CD".into(),
+                width_px: 2.0,
+                padding_px: 22.0,
+                radius_px: 12.0,
+            });
+            TextClip {
+                text: "À retenir".into(),
+                font_size_px: 54.0,
+                ..base_clip
+            }
+        }
+        TextPresetKind::HighlightYellow => {
+            treatment.font_weight = 900;
+            treatment.line_height = 1.05;
+            treatment.letter_spacing_px = 1.0;
+            treatment.max_width_percent = 80.0;
+            treatment.outline = Some(OutlineStyle {
+                color_hex: "#0D1117".into(),
+                width_px: 5.0,
+            });
+            treatment.shadow = Some(ShadowStyle {
+                color_hex: "#000000".into(),
+                blur_px: 10.0,
+                offset_x_px: 3.0,
+                offset_y_px: 4.0,
+            });
+            TextClip {
+                text: "MOT CLÉ".into(),
+                font_size_px: 68.0,
+                color_hex: "#FFD34E".into(),
+                ..base_clip
+            }
+        }
+    };
+    (clip, Some(treatment))
 }
 
 pub struct CompositionEditorState {
@@ -3139,7 +3294,7 @@ impl CompositionEditorState {
             }) || self.can_add_track())
     }
 
-    pub fn add_text_clip(&mut self) -> Option<String> {
+    pub fn add_text_preset_clip(&mut self, preset: TextPresetKind) -> Option<String> {
         if self.read_only() {
             self.reject_read_only_edit();
             return None;
@@ -3149,13 +3304,14 @@ impl CompositionEditorState {
             return None;
         }
         let preferred_track_id = self.active_track_id();
-        self.add_text_clip_at(preferred_track_id.as_deref(), self.playhead_us)
+        self.add_text_preset_clip_at(preferred_track_id.as_deref(), self.playhead_us, preset)
     }
 
-    pub fn add_text_clip_at(
+    pub fn add_text_preset_clip_at(
         &mut self,
         preferred_track_id: Option<&str>,
         requested_start_us: i64,
+        preset: TextPresetKind,
     ) -> Option<String> {
         if self.read_only() {
             self.reject_read_only_edit();
@@ -3171,6 +3327,10 @@ impl CompositionEditorState {
             crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US
                 .saturating_sub(requested_start_us),
         );
+        if duration_us <= 0 {
+            self.error = Some("La tête de lecture a atteint la durée maximale du montage.".into());
+            return None;
+        }
         let mut candidate = active.clone();
         let Some((track_id, start_us)) = resolve_or_create_capcut_track(
             &mut candidate,
@@ -3184,32 +3344,41 @@ impl CompositionEditorState {
             );
             return None;
         };
-        self.commit_text_clip(candidate, track_id, start_us, duration_us, requested_start_us)
+        self.commit_text_preset_clip(
+            candidate,
+            track_id,
+            start_us,
+            duration_us,
+            requested_start_us,
+            preset,
+        )
     }
 
-    fn commit_text_clip(
+    fn commit_text_preset_clip(
         &mut self,
         mut candidate: Composition,
         track_id: String,
         start_us: i64,
         duration_us: i64,
         requested_start_us: i64,
+        preset: TextPresetKind,
     ) -> Option<String> {
         let clip_id = uuid::Uuid::new_v4().to_string();
-        candidate.text_clips.push(TextClip {
-            clip_id: clip_id.clone(),
-            track_id: track_id.clone(),
+        let (clip, treatment) = build_preset_clip_and_treatment(
+            clip_id.clone(),
+            track_id.clone(),
             start_us,
             duration_us,
-            text: "Votre texte".into(),
-            font_size_px: 72.0,
-            color_hex: "#FFFFFF".into(),
-            x_percent: 50.0,
-            y_percent: 50.0,
-            alignment: TextAlignment::Center,
-            bold: true,
-            box_style: None,
-        });
+            preset,
+        );
+        candidate.text_clips.push(clip);
+        if let Some(treatment) = treatment {
+            candidate
+                .text_audio
+                .treatments
+                .retain(|existing| existing.clip_id != clip_id);
+            candidate.text_audio.treatments.push(treatment);
+        }
         if let Err(error) = candidate.validate() {
             self.error = Some(error);
             return None;
@@ -3224,15 +3393,20 @@ impl CompositionEditorState {
         Some(clip_id)
     }
 
-    pub fn drop_default_text_on_track(
+    pub fn drop_text_preset_on_track(
         &mut self,
         target_track_id: &str,
         requested_start_us: i64,
+        preset: TextPresetKind,
     ) -> Option<String> {
-        self.add_text_clip_at(Some(target_track_id), requested_start_us)
+        self.add_text_preset_clip_at(Some(target_track_id), requested_start_us, preset)
     }
 
-    pub fn drop_default_text_on_new_track(&mut self, requested_start_us: i64) -> Option<String> {
+    pub fn drop_text_preset_on_new_track(
+        &mut self,
+        requested_start_us: i64,
+        preset: TextPresetKind,
+    ) -> Option<String> {
         if self.read_only() {
             self.reject_read_only_edit();
             return None;
@@ -3266,12 +3440,13 @@ impl CompositionEditorState {
             self.error = Some("La tête de lecture a atteint la durée maximale du montage.".into());
             return None;
         }
-        self.commit_text_clip(
+        self.commit_text_preset_clip(
             candidate,
             track_id,
             requested_start_us,
             duration_us,
             requested_start_us,
+            preset,
         )
     }
 
@@ -11309,7 +11484,9 @@ mod tests {
         );
 
         editor.set_playhead_us(10_000_000);
-        let text_clip_id = editor.add_text_clip().unwrap();
+        let text_clip_id = editor
+            .add_text_preset_clip(TextPresetKind::Default)
+            .unwrap();
         let text_clip = editor
             .active
             .as_ref()
@@ -12064,6 +12241,235 @@ mod tests {
         assert_eq!(
             editor.pending_library_media_imports[0].path,
             PathBuf::from("C:/fixture/music.mp3")
+        );
+    }
+
+    fn editor_with_composition(name: &str) -> CompositionEditorState {
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(Composition::blank("project", name));
+        editor
+    }
+
+    #[test]
+    fn every_text_preset_builds_a_validation_ready_clip() {
+        for preset in [
+            TextPresetKind::Default,
+            TextPresetKind::MainTitle,
+            TextPresetKind::Subtitle,
+            TextPresetKind::AccentBadge,
+            TextPresetKind::FramedCallout,
+            TextPresetKind::HighlightYellow,
+        ] {
+            let (clip, treatment) = build_preset_clip_and_treatment(
+                format!("clip-{preset:?}"),
+                "track-1".into(),
+                1_000_000,
+                3_000_000,
+                preset,
+            );
+            let mut composition = Composition::blank("project", "Presets");
+            composition.text_clips.push(clip.clone());
+            if let Some(treatment) = treatment {
+                composition.text_audio.treatments.push(treatment);
+            }
+            composition
+                .validate()
+                .unwrap_or_else(|error| panic!("{preset:?} refusé par la validation : {error}"));
+            assert_eq!(clip.track_id, "track-1");
+            assert_eq!(clip.start_us, 1_000_000);
+            assert_eq!(clip.duration_us, 3_000_000);
+            let styled = composition
+                .text_audio
+                .treatments
+                .iter()
+                .any(|entry| entry.clip_id == clip.clip_id);
+            assert_eq!(
+                styled,
+                preset != TextPresetKind::Default,
+                "seul le texte par défaut doit rester sans traitement"
+            );
+        }
+    }
+
+    #[test]
+    fn a_preset_clip_and_its_treatment_undo_as_one_step() {
+        let mut editor = editor_with_composition("Undo");
+        editor.set_playhead_us(2_000_000);
+
+        let clip_id = editor
+            .add_text_preset_clip(TextPresetKind::MainTitle)
+            .expect("le style doit être posable");
+        {
+            let composition = editor.active.as_ref().unwrap();
+            assert!(
+                composition
+                    .text_clips
+                    .iter()
+                    .any(|clip| clip.clip_id == clip_id)
+            );
+            assert!(
+                composition
+                    .text_audio
+                    .treatments
+                    .iter()
+                    .any(|treatment| treatment.clip_id == clip_id)
+            );
+        }
+
+        editor.undo();
+
+        let composition = editor.active.as_ref().unwrap();
+        assert!(composition.text_clips.is_empty());
+        assert!(composition.text_audio.treatments.is_empty());
+    }
+
+    #[test]
+    fn dropping_a_preset_on_a_new_track_selects_the_inserted_clip() {
+        let mut editor = editor_with_composition("New track");
+
+        let clip_id = editor
+            .drop_text_preset_on_new_track(4_000_000, TextPresetKind::AccentBadge)
+            .expect("une piste texte doit pouvoir être créée");
+        let composition = editor.active.as_ref().unwrap();
+        assert_eq!(composition.tracks.len(), 2);
+        assert_eq!(
+            composition
+                .text_clips
+                .iter()
+                .find(|clip| clip.clip_id == clip_id)
+                .unwrap()
+                .track_id,
+            composition.tracks[0].track_id
+        );
+        assert_eq!(editor.selected_clip_id.as_deref(), Some(clip_id.as_str()));
+        composition.validate().unwrap();
+    }
+
+    #[test]
+    fn text_cannot_be_added_beyond_the_maximum_composition_duration() {
+        let mut editor = editor_with_composition("Max duration");
+
+        let added = editor.add_text_preset_clip_at(
+            None,
+            crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US,
+            TextPresetKind::MainTitle,
+        );
+
+        assert!(added.is_none());
+        assert_eq!(
+            editor.error.as_deref(),
+            Some("La tête de lecture a atteint la durée maximale du montage.")
+        );
+        assert!(editor.active.as_ref().unwrap().text_clips.is_empty());
+        assert!(
+            editor.undo.is_empty(),
+            "un rejet ne doit pas polluer l'historique"
+        );
+    }
+
+    #[test]
+    fn read_only_compositions_refuse_text_presets() {
+        let mut editor = editor_with_composition("Read only");
+        editor.proposal_preview_read_only = true;
+
+        assert!(
+            editor
+                .add_text_preset_clip(TextPresetKind::Subtitle)
+                .is_none()
+        );
+        assert!(editor.error.is_some());
+        assert!(editor.active.as_ref().unwrap().text_clips.is_empty());
+    }
+
+    #[test]
+    fn dropping_a_preset_on_a_free_text_track_reuses_that_track() {
+        let mut editor = editor_with_composition("Existing track");
+        let first_id = editor
+            .drop_text_preset_on_new_track(1_000_000, TextPresetKind::Subtitle)
+            .expect("une piste texte doit pouvoir être créée");
+        let composition = editor.active.as_ref().unwrap();
+        let track_id = composition
+            .text_clips
+            .iter()
+            .find(|clip| clip.clip_id == first_id)
+            .expect("le clip posé existe")
+            .track_id
+            .clone();
+        let tracks_before = composition.tracks.len();
+
+        let second_id = editor
+            .drop_text_preset_on_track(&track_id, 20_000_000, TextPresetKind::HighlightYellow)
+            .expect("un créneau libre doit rester sur la piste existante");
+
+        let composition = editor.active.as_ref().unwrap();
+        assert_eq!(composition.tracks.len(), tracks_before, "pas de piste parasite");
+        assert_eq!(
+            composition
+                .text_clips
+                .iter()
+                .filter(|clip| clip.track_id == track_id)
+                .count(),
+            2,
+            "les deux calques doivent partager la piste visée"
+        );
+        assert_eq!(editor.selected_clip_id.as_deref(), Some(second_id.as_str()));
+        composition.validate().unwrap();
+    }
+
+    #[test]
+    fn a_locked_track_never_receives_a_dropped_text_preset() {
+        let mut editor = editor_with_composition("Locked track");
+        let clip_id = editor
+            .drop_text_preset_on_new_track(1_000_000, TextPresetKind::Subtitle)
+            .expect("une piste texte doit pouvoir être créée");
+        let locked_track_id = editor
+            .active
+            .as_ref()
+            .unwrap()
+            .text_clips
+            .iter()
+            .find(|clip| clip.clip_id == clip_id)
+            .expect("le clip posé existe")
+            .track_id
+            .clone();
+        {
+            let composition = editor.active.as_mut().unwrap();
+            let track = composition
+                .tracks
+                .iter_mut()
+                .find(|track| track.track_id == locked_track_id)
+                .expect("la piste existe");
+            track.locked = true;
+        }
+
+        let dropped =
+            editor.drop_text_preset_on_track(&locked_track_id, 2_000_000, TextPresetKind::AccentBadge);
+
+        let composition = editor.active.as_ref().unwrap();
+        if let Some(clip_id) = dropped {
+            let clip = composition
+                .text_clips
+                .iter()
+                .find(|clip| clip.clip_id == clip_id)
+                .expect("le clip rejeté existe");
+            assert_ne!(
+                clip.track_id, locked_track_id,
+                "une piste verrouillée ne doit accepter aucun calque"
+            );
+        } else {
+            assert!(
+                editor.error.is_some(),
+                "un refus doit être expliqué à l'utilisateur"
+            );
+        }
+        assert_eq!(
+            composition
+                .text_clips
+                .iter()
+                .filter(|clip| clip.track_id == locked_track_id)
+                .count(),
+            1,
+            "la piste verrouillée garde son seul calque d'origine"
         );
     }
 }

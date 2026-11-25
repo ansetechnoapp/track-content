@@ -6,7 +6,7 @@ Ce dossier est le point d’entrée pour trouver et lancer rapidement les comman
 
 Ce guide concerne l’application web Track Content et les tâches agent qui l’accompagnent. Son `package.json` fixe `pnpm@10.25.0` et le dépôt conserve `pnpm-lock.yaml` : **pnpm est le lanceur commun et le gestionnaire des dépendances Node de cette application**. Il n’est pas le moteur de workflow lui-même.
 
-Le pilotage des tâches agent appartient à `tools/agent-script-manager.mjs` et au registre `tools/agent-script-registry.mjs` : ils définissent les entrées, les plans prévisualisables, les commandes autorisées et les journaux. Les programmes déclarés peuvent ensuite appeler le runtime dont ils ont besoin, notamment Node, Python ou PowerShell. On ne remplace pas ce catalogue par Cargo, Go, .NET, Maven ou un autre gestionnaire simplement parce qu’un script est écrit dans un langage donné.
+Le pilotage des tâches agent appartient à `tools/agent-script-manager.mjs` et au registre `tools/agent-script-registry.mjs` : ils définissent les entrées, les plans prévisualisables, les commandes autorisées et les journaux. Les programmes déclarés peuvent ensuite appeler le runtime dont ils ont besoin, notamment Node, Python ou PowerShell. Pour les appels fréquents en terminal ou par agent, préférer l’appel direct `node tools/agent-script-manager.mjs ...` (ou `node scripts/doctor.mjs`) plutôt que `pnpm run ...` afin d’éviter la latence du lanceur `pnpm` et le passage littéral de `--` sous pnpm 10 ; `pnpm` reste le gestionnaire de paquets et le point d’entrée `package.json` canoniques (`build`, `lint`, `typecheck`, `test`). On ne remplace pas ce catalogue par Cargo, Go, .NET, Maven ou un autre gestionnaire simplement parce qu’un script est écrit dans un langage donné.
 
 Les scripts Python existants utilisent des environnements spécialisés. `uv` n’est pas adopté pour l’application actuelle; l’ajouter demanderait de réviser les règles du dépôt et de migrer ensemble les dépendances, les verrous et les scripts d’installation. Le futur logiciel de bureau a un périmètre distinct : son ordonnanceur Rust avec eframe/egui et son catalogue de recettes suivent [`memory/agents/07-logiciel-de-bureau.md`](../memory/agents/07-logiciel-de-bureau.md) et la [proposition du logiciel natif](../project/espace-editorial/00_PILOTAGE/Inbox/proposition-logiciel-production-natif.md). Ses commandes ne doivent pas être ajoutées artificiellement à `package.json`.
 
@@ -39,25 +39,37 @@ Les raccourcis qui écrivent dans un brouillon CapCut (`capcut:production-export
 ## Trouver, préparer et exécuter une tâche
 
 ```powershell
-pnpm run agent:scripts -- search narration
-pnpm run agent:scripts -- show audio.kokoro-fr
-pnpm run agent:scripts -- plan video.capcut-manifest `
+node tools/agent-script-manager.mjs search narration [--json]
+node tools/agent-script-manager.mjs show audio.kokoro-fr
+node tools/agent-script-manager.mjs plan video.capcut-manifest `
   --input localProjectId=00000007 `
   --input mediaDirectory=production/capcut-media `
   --input trackName="Track Content · Sujet · Montage"
 ```
 
+*(Les mêmes commandes fonctionnent aussi via `pnpm run agent:scripts -- ...`, plus lent au démarrage.)*
+
 `plan` valide les champs et affiche les arguments réellement résolus sans lancer le programme métier. Si le plan est correct, on peut lancer la même tâche :
 
 ```powershell
-pnpm run agent:scripts -- run video.capcut-manifest `
+node tools/agent-script-manager.mjs run video.capcut-manifest `
   --project-id 00000007 `
   --input localProjectId=00000007 `
   --input mediaDirectory=production/capcut-media `
   --input trackName="Track Content · Sujet · Montage"
 ```
 
-`--project-id` classe le journal d’exécution; les champs `--input` sont les valeurs propres au script. On peut répéter `--input` autant de fois que nécessaire. Les valeurs passent comme arguments séparés, jamais comme commande shell construite depuis du texte libre.
+Pour éviter de retaper de nombreux paramètres sur des tâches répétitives, `plan`, `run` et `approve-run` acceptent un fichier JSON de valeurs réutilisables avec `--inputs-file <fichier.json>`, éventuellement complété ou surchargé par des `--input clé=valeur` :
+
+```powershell
+node tools/agent-script-manager.mjs plan studio.broll-assemble `
+  --inputs-file project/00000007/production/broll-preset.json `
+  --input durationSeconds=24
+```
+
+- `--inputs-file` attend un objet JSON plat (`string`, `number`, `boolean`, ou tableau de scalaires converti en lignes pour les champs multi-lignes). Les valeurs `--input` priment sur celles du fichier.
+- `--json` est pris en charge par `list`, `commands`, `search` et `quick` (sans alias cible) pour obtenir une sortie JSON structurée.
+- `--project-id` classe le journal d’exécution; les champs `--input` sont les valeurs propres au script. On peut répéter `--input` autant de fois que nécessaire. Les valeurs passent comme arguments séparés, jamais comme commande shell construite depuis du texte libre.
 
 ## Contrats des scripts
 

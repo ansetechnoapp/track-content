@@ -202,7 +202,7 @@ pub(super) fn active_project_sidebar(
     active_project_id: &str,
     search_query: &mut String,
     workspace: &crate::editing_studio::Workspace,
-    editor_ui: &super::app_state::EditingStudioUiState,
+    editor_ui: &mut super::app_state::EditingStudioUiState,
     draw_global_workspace_selector: impl FnOnce(&mut egui::Ui),
 ) -> ProjectSidebarOutput {
     if !panel_open {
@@ -361,9 +361,9 @@ pub(super) fn active_project_sidebar(
             ui.add_space(4.0);
 
             // ── Vues du Studio ───────────────────────────────────────────────
-            if let Some(view) =
-                super::editing_studio_editor_ui::studio_views_sidebar_ui(ui, workspace, editor_ui)
-            {
+            if let Some(view) = super::editing_studio_editor_ui::studio_views_sidebar_ui(
+                ui, ctx, workspace, editor_ui,
+            ) {
                 request = Some(ProjectSidebarRequest::StudioViewSelected(view));
             }
 

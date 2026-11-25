@@ -319,7 +319,9 @@ const additionalEnv = {
   TRACK_GUI_BROLL_TIMELINE_EMPTY_FIXTURE: studioFixture === "broll-empty" ? "1" : "0",
   ...(studioFixture === "motion-templates" ? { TRACK_GUI_STUDIO_MOTION_FIXTURE: "1" } : {}),
   ...(studioFixture === "chronologies" ? { TRACK_GUI_STUDIO_CHRONOLOGY_FIXTURE: "1" } : {}),
-  ...(process.env.TRACK_GUI_STUDIO_TEXT_PANEL_FIXTURE === "1" ? { TRACK_GUI_STUDIO_TEXT_PANEL_FIXTURE: "1" } : {}),
+  ...(["1", "text", "captions"].includes(process.env.TRACK_GUI_STUDIO_TEXT_PANEL_FIXTURE)
+    ? { TRACK_GUI_STUDIO_TEXT_PANEL_FIXTURE: process.env.TRACK_GUI_STUDIO_TEXT_PANEL_FIXTURE }
+    : {}),
   ...(studioFixture === "audio-sources" || studioFixture === "audio-mix"
     ? { TRACK_GUI_AUDIO_SOURCES_FIXTURE: "1" }
     : {}),

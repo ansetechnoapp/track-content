@@ -2776,7 +2776,12 @@ pub(super) fn studio_action_bar(
         |ui| {
             composition_export_button(ui, workspace, editing_view_active);
             super::editing_studio_editor_ui::studio_view_visibility_control(
-                ui, ctx, workspace, editor_ui,
+                ui,
+                ctx,
+                workspace,
+                editor_ui,
+                super::studio_shell_theme::HEADER_VIEWS_CONTROL_SIZE,
+                egui::RectAlign::BOTTOM_END,
             );
         },
     );

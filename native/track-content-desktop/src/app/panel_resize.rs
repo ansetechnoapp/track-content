@@ -109,17 +109,18 @@ pub(super) struct TextAudioPanelWidths {
 
 pub(super) fn resolve_text_audio_widths(
     available_width: f32,
-    skills_open: bool,
+    wide_left_tab: bool,
     script_min_override: Option<f32>,
     script_override: Option<f32>,
     inspector_override: Option<f32>,
 ) -> TextAudioPanelWidths {
-    let script_min = script_min_override.unwrap_or(if skills_open {
+    // Les onglets « Skills » et « Texte » affichent des grilles de cartes : colonne gauche plus large.
+    let script_min = script_min_override.unwrap_or(if wide_left_tab {
         TEXT_AUDIO_SKILLS_MIN_WIDTH
     } else {
         TEXT_AUDIO_SCRIPT_MIN_WIDTH
     });
-    let script_max = if skills_open {
+    let script_max = if wide_left_tab {
         TEXT_AUDIO_SKILLS_MAX_WIDTH
     } else {
         TEXT_AUDIO_SCRIPT_MAX_WIDTH
@@ -148,7 +149,7 @@ pub(super) fn resolve_text_audio_widths(
         script_min,
         script_max,
     );
-    let automatic_script = if skills_open {
+    let automatic_script = if wide_left_tab {
         (available_width * STUDIO_MEDIA_WIDTH_RATIO)
             .clamp(script_min, script_max)
             .min(maximum_script)
