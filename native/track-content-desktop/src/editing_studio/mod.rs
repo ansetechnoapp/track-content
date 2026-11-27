@@ -30,8 +30,12 @@ mod skill_catalog;
 mod skills_edit;
 mod speech_classification;
 mod store;
+pub mod svg_path;
 #[allow(unused_imports)]
-pub use code_motion::{CodeMotionEngine, CodeMotionSpec, validate_code_motion};
+pub use code_motion::{
+    CodeMotionEngine, CodeMotionRuntimeInfo, CodeMotionSpec, code_motion_runtimes_summary,
+    normalize_code_motion, validate_code_motion,
+};
 pub mod template_catalog_db;
 mod template_macro;
 mod template_manifest;
@@ -114,9 +118,10 @@ pub(crate) use code_artifacts_scanner::{
 pub use composition::CompositionSequence;
 #[allow(unused_imports)]
 pub use composition::{
-    AudioClip, AudioClipKind, CanvasBackgroundMode, ClipVisualVariation, ClipVisualVariations,
-    Composition, CompositionAspectRatio, CompositionAsset, CompositionAssetKind,
-    CompositionClipEffect, CompositionClipEffectKind, CompositionRenderEngine, CompositionTrack,
+    AudioClip, AudioClipKind, CanvasBackgroundMode, ClipMaskShape, ClipTransformGroup,
+    ClipVisualVariation, ClipVisualVariations, Composition, CompositionAspectRatio,
+    CompositionAsset, CompositionAssetKind, CompositionBlendMode, CompositionClipEffect,
+    CompositionClipEffectKind, CompositionClipMask, CompositionRenderEngine, CompositionTrack,
     GraphicClip, ImageClip, MAX_COMPOSITION_DURATION_US, MAX_COMPOSITION_TRACKS, MediaFitMode,
     QuizClip, SUPPORTED_PROCEDURAL_MOTION_PATTERNS, TemplateInstanceMetadata, TextAlignment,
     TextClip, TextClipBoxStyle, TimelineMarker, VideoClip, VoiceoverCandidateStatus,
@@ -126,7 +131,7 @@ pub use composition::{
 };
 pub(crate) use composition::{
     CompositionAssetMediaMetadata, import_composition_asset_with_id_from_store,
-    inspect_composition_asset_media,
+    inspect_composition_asset_media, validate_clip_box_style,
 };
 #[allow(unused_imports)]
 pub use composition_store::{

@@ -8,8 +8,19 @@ use serde::{Deserialize, Serialize};
 
 pub const VECTOR_RIG_SCHEMA_VERSION: u32 = 1;
 pub const MAX_VECTOR_RIG_ELEMENTS: usize = 64;
+pub const MAX_SVG_PATH_BYTES: usize = 16 * 1024;
+pub const MAX_PATH_SUBPATHS: usize = 64;
 pub const MAX_HTML_WIDGET_BYTES: usize = 32 * 1024;
 pub const MAX_CSS_WIDGET_BYTES: usize = 16 * 1024;
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RigLineCap {
+    #[default]
+    Round,
+    Butt,
+    Square,
+}
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -314,6 +325,29 @@ pub enum VectorRigElement {
         #[serde(default)]
         right_color: Option<String>,
     },
+    Path {
+        d: String,
+        #[serde(default)]
+        view_box: Option<[f32; 4]>,
+        #[serde(default)]
+        fill: Option<String>,
+        #[serde(default)]
+        stroke: Option<String>,
+        #[serde(default = "default_stroke_width")]
+        stroke_width: f32,
+        #[serde(default)]
+        line_cap: RigLineCap,
+        #[serde(default)]
+        trim_start: RigNumber,
+        #[serde(default = "default_one")]
+        trim_end: RigNumber,
+        #[serde(default = "default_alpha")]
+        alpha: RigNumber,
+    },
+}
+
+fn default_one() -> RigNumber {
+    RigNumber::Constant(1.0)
 }
 
 fn default_stroke_width() -> f32 {
@@ -582,6 +616,38 @@ pub fn validate_vector_rig(rig: &VectorRigSpec) -> Result<(), String> {
                 validate_rig_color_token(left_color.as_ref())?;
                 validate_rig_color_token(right_color.as_ref())?;
             }
+            VectorRigElement::Path {
+                d,
+                view_box,
+                fill,
+                stroke,
+                stroke_width,
+                line_cap: _,
+                trim_start,
+                trim_end,
+                alpha,
+            } => {
+                if d.trim().is_empty() || d.len() > MAX_SVG_PATH_BYTES {
+                    return Err("Le tracé VectorRig.Path doit faire entre 1 et 16 Ko.".into());
+                }
+                let subpaths = super::svg_path::flatten_svg_path(d)?;
+                if subpaths.len() > MAX_PATH_SUBPATHS {
+                    return Err("VectorRig.Path dépasse 64 sous-tracés.".into());
+                }
+                if let Some(vb) = view_box
+                    && (!vb.iter().all(|v| v.is_finite()) || vb[2] <= 0.0 || vb[3] <= 0.0)
+                {
+                    return Err("Le view_box de VectorRig.Path est invalide.".into());
+                }
+                if !stroke_width.is_finite() || *stroke_width < 0.0 {
+                    return Err("Épaisseur invalide dans VectorRig.Path.".into());
+                }
+                trim_start.validate("path.trim_start")?;
+                trim_end.validate("path.trim_end")?;
+                alpha.validate("path.alpha")?;
+                validate_rig_color_token(fill.as_ref())?;
+                validate_rig_color_token(stroke.as_ref())?;
+            }
         }
     }
     Ok(())
@@ -618,6 +684,36 @@ mod grid_wave_tests {
         assert_eq!(settle_start, None);
         assert_eq!(settle_end, None);
         assert!(!skip_intro);
+    }
+
+    #[test]
+    fn validates_and_flattens_path_with_trim_ranges() {
+        use super::{RigNumber, RigPhase, VectorRigSpec, validate_vector_rig};
+        let rig = VectorRigSpec {
+            version: 1,
+            elements: vec![VectorRigElement::Path {
+                d: "M 10 80 Q 50 10 90 80".into(),
+                view_box: Some([0.0, 0.0, 100.0, 100.0]),
+                fill: None,
+                stroke: Some("accent".into()),
+                stroke_width: 3.0,
+                line_cap: super::RigLineCap::Round,
+                trim_start: RigNumber::Constant(0.0),
+                trim_end: RigNumber::Range {
+                    from: 0.0,
+                    to: 1.0,
+                    phase: RigPhase::Intro,
+                    easing: super::RigEasing::EaseOut,
+                },
+                alpha: RigNumber::Constant(1.0),
+            }],
+        };
+        validate_vector_rig(&rig).unwrap();
+        let subpaths = super::super::svg_path::flatten_svg_path("M 0 0 L 100 0").unwrap();
+        let half = super::super::svg_path::slice_subpaths(&subpaths, 0.25, 0.75);
+        assert_eq!(half.len(), 1);
+        assert!((half[0][0][0] - 25.0).abs() < 0.01);
+        assert!((half[0][1][0] - 75.0).abs() < 0.01);
     }
 }
 

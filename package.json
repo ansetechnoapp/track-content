@@ -15,6 +15,7 @@
     "video:media-research": "node tools/media-research-review.mjs",
     "media:hub-migrate": "node tools/migrate-media-hub.mjs",
     "video:gimp-image-treatment": "node tools/agent-script-manager.mjs",
+    "video:svg-prepare": "node tools/svg-asset-prepare.mjs",
     "video:broll-browser": "node native/track-content-desktop/agent-control.mjs",
     "video:broll-assemble": "node tools/agent-script-manager.mjs",
     "video:openverse-search": "node tools/openverse-image-search.mjs",

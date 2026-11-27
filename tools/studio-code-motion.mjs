@@ -15,8 +15,13 @@ const RUNTIMES = Object.freeze({
   }),
   motion_local: Object.freeze({
     version: "motion-timeline-1",
-    sha256: "1ea10a4b742dcca3766e1c090e855eb337cd5d3fd04557562a1c44c75964fc7a",
+    sha256: "55d3ce2f02052ee18493d789a7fb4f3e2da57f6297b5c418278e4b8a757f94eb",
     file: "motion-timeline-1/runtime.js",
+  }),
+  gsap_local: Object.freeze({
+    version: "gsap-3.14.2",
+    sha256: "c174bfce53a729418d57a8ad8625e7247c793a22fef8e2851e3cfa3de9cd8280",
+    file: "gsap-3.14.2/gsap.min.js",
   }),
   three_local: Object.freeze({
     version: "three-0.180.0",
@@ -50,10 +55,17 @@ export function normalizeCodeMotionSpec(value) {
   })) {
     fail("La source CodeMotion contient des caractères de contrôle interdits.");
   }
-  if (typeof value.runtimeVersion !== "string" || value.runtimeVersion.length < 1 || value.runtimeVersion.length > 64) {
+  const runtime = RUNTIMES[engine];
+  const runtimeVersion = value.runtimeVersion === undefined || String(value.runtimeVersion).trim() === ""
+    ? runtime.version
+    : value.runtimeVersion;
+  const runtimeSha256 = value.runtimeSha256 === undefined || String(value.runtimeSha256).trim() === ""
+    ? runtime.sha256
+    : value.runtimeSha256;
+  if (typeof runtimeVersion !== "string" || runtimeVersion.length < 1 || runtimeVersion.length > 64) {
     fail("La version du runtime CodeMotion est invalide.");
   }
-  if (typeof value.runtimeSha256 !== "string" || !/^[0-9a-f]{64}$/iu.test(value.runtimeSha256)) {
+  if (typeof runtimeSha256 !== "string" || !/^[0-9a-f]{64}$/iu.test(runtimeSha256)) {
     fail("L’empreinte du runtime CodeMotion est invalide.");
   }
   if (value.deterministicSeed !== undefined
@@ -64,8 +76,7 @@ export function normalizeCodeMotionSpec(value) {
     && (typeof value.badgeLabel !== "string" || !value.badgeLabel.trim() || value.badgeLabel.length > 120)) {
     fail("Le libellé du cartouche CodeMotion est invalide.");
   }
-  const runtime = RUNTIMES[engine];
-  if (value.runtimeVersion !== runtime.version || value.runtimeSha256.toLowerCase() !== runtime.sha256) {
+  if (runtimeVersion !== runtime.version || runtimeSha256.toLowerCase() !== runtime.sha256) {
     fail("Le runtime CodeMotion déclaré ne correspond pas au bundle local autorisé.");
   }
   const compact = value.entrySource.toLowerCase().replace(/\s+/gu, "");
@@ -87,7 +98,11 @@ export function normalizeCodeMotionSpec(value) {
   if (engine === "html_css_animated" && compact.includes("<script")) {
     fail("Le moteur HTML/CSS CodeMotion n’accepte pas de script dans la source.");
   }
-  if (engine !== "html_css_animated" && !compact.includes("renderat")) {
+  if (engine === "gsap_local") {
+    if (!compact.includes("renderat") && !compact.includes("init")) {
+      fail("La source gsap_local doit exposer init(stage, width, height, params, seed) ou renderAt(timeUs, durationUs, width, height, params, seed).");
+    }
+  } else if (engine !== "html_css_animated" && !compact.includes("renderat")) {
     fail("La source CodeMotion doit exposer renderAt(timeUs, durationUs, width, height, params, seed).");
   }
   if (engine === "three_local") {
@@ -103,8 +118,8 @@ export function normalizeCodeMotionSpec(value) {
   return {
     engine,
     entrySource: value.entrySource,
-    runtimeVersion: value.runtimeVersion,
-    runtimeSha256: value.runtimeSha256.toLowerCase(),
+    runtimeVersion,
+    runtimeSha256: runtimeSha256.toLowerCase(),
     deterministicSeed: value.deterministicSeed ?? 0,
     ...(value.badgeLabel === undefined ? {} : { badgeLabel: value.badgeLabel }),
   };
@@ -160,7 +175,7 @@ export function buildCodeMotionSandboxHtml() {
     + 'const cleanup=()=>{try{if(typeof previousResult==="function")previousResult();else if(previousResult&&typeof previousResult.dispose==="function")previousResult.dispose();}finally{previousResult=null;}};'
     + 'const installSource=()=>{'
     + 'if(spec.engine==="html_css_animated"){stage.innerHTML=spec.entrySource;return;}'
-    + 'if(spec.engine==="motion_local"){const runtime=document.createElement("script");runtime.textContent=runtimeSource;document.head.appendChild(runtime);const entry=document.createElement("script");entry.textContent=spec.entrySource;document.body.appendChild(entry);initFn=typeof globalThis.init==="function"?globalThis.init:null;renderAt=globalThis.renderAt;return;}'
+    + 'if(spec.engine==="motion_local"||spec.engine==="gsap_local"){const runtime=document.createElement("script");runtime.textContent=runtimeSource;document.head.appendChild(runtime);if(spec.engine==="gsap_local"&&globalThis.gsap){globalThis.gsap.ticker?.lagSmoothing?.(0);globalThis.gsap.globalTimeline?.pause?.(0);}const entry=document.createElement("script");entry.textContent=spec.entrySource;document.body.appendChild(entry);initFn=typeof globalThis.init==="function"?globalThis.init:null;renderAt=globalThis.renderAt;return;}'
     + 'const entry=document.createElement("script");entry.type="module";entry.addEventListener("load",()=>{initFn=typeof globalThis.init==="function"?globalThis.init:null;renderAt=globalThis.renderAt;if(typeof renderAt!=="function"){post("error",{token,message:"renderAt na pas été exposé par le module Three.js."});return;}post("ready",{token});});entry.addEventListener("error",()=>post("error",{token,message:"Le module Three.js local na pas pu être chargé."}));entry.textContent="import * as THREE from " + JSON.stringify(runtimeUrl) + ";globalThis.THREE=THREE;" + spec.entrySource.replace(/\\bimport\\s+(?:\\*\\s+as\\s+[A-Za-z_$][\\w$]*|\\{[^}]*\\}|[A-Za-z_$][\\w$]*)\\s+from\\s+(["\'])three\\1/gu,"") + ";globalThis.init=typeof init===\\"function\\"?init:globalThis.init;globalThis.renderAt=typeof renderAt===\\"function\\"?renderAt:globalThis.renderAt;";document.body.appendChild(entry);'
     + '};'
     + 'const render=(message)=>{try{idleHandles.clear();currentTimeUs=message.timeUs;currentDurationUs=message.durationUs;currentWidth=message.width;currentHeight=message.height;currentSeed=message.seed;randomState=currentSeed|0;stage.style.width=currentWidth+"px";stage.style.height=currentHeight+"px";'
@@ -168,11 +183,12 @@ export function buildCodeMotionSandboxHtml() {
     + 'else if(initFn){if(!stageInitialized||lastWidth!==currentWidth||lastHeight!==currentHeight){cleanup();stage.replaceChildren();initFn(stage,currentWidth,currentHeight,params,currentSeed);stageInitialized=true;lastWidth=currentWidth;lastHeight=currentHeight;}}'
     + 'else{cleanup();stage.replaceChildren();}'
     + 'if(renderAt)previousResult=renderAt(currentTimeUs,currentDurationUs,currentWidth,currentHeight,params,currentSeed);'
+    + 'if(globalThis.gsap&&globalThis.gsap.globalTimeline){globalThis.gsap.globalTimeline.pause();globalThis.gsap.globalTimeline.time(currentTimeUs/1000000,false);}'
     + 'for(const timeline of Object.values(globalThis.__timelines||{})){if(timeline&&typeof timeline.seek==="function"){if(typeof timeline.pause==="function")timeline.pause();timeline.seek(currentTimeUs/1000000);}}'
     + 'for(const animation of document.getAnimations()){animation.pause();animation.currentTime=currentTimeUs/1000;}'
     + 'post("rendered",{token,requestId:message.requestId});}catch(error){post("error",{token,requestId:message.requestId,message:error instanceof Error?error.message:"Rendu CodeMotion impossible."});}};'
     + 'addEventListener("message",(event)=>{if(event.source!==parent||!event.data||event.data.protocol!=="track-content-code-motion-v1")return;const message=event.data;'
-    + 'if(message.type==="init"){token=message.token;spec=message.spec;params=message.params&&typeof message.params==="object"?message.params:{};runtimeUrl=message.runtimeDataUrl||"";try{installSource();if(spec.engine!=="three_local"){if(spec.engine!=="html_css_animated"&&typeof renderAt!=="function")throw new Error("renderAt na pas été exposé par la source CodeMotion.");post("ready",{token});}}catch(error){post("error",{token,message:error instanceof Error?error.message:"Initialisation CodeMotion impossible."});}return;}'
+    + 'if(message.type==="init"){token=message.token;spec=message.spec;params=message.params&&typeof message.params==="object"?message.params:{};runtimeUrl=message.runtimeDataUrl||"";try{installSource();if(spec.engine!=="three_local"){const validEntry=spec.engine==="html_css_animated"||typeof renderAt==="function"||(spec.engine==="gsap_local"&&typeof initFn==="function");if(!validEntry)throw new Error("renderAt na pas été exposé par la source CodeMotion.");post("ready",{token});}}catch(error){post("error",{token,message:error instanceof Error?error.message:"Initialisation CodeMotion impossible."});}return;}'
     + 'if(message.type==="render"&&message.token===token)render(message);});'
     + 'addEventListener("error",(event)=>{post("error",{token,message:String(event.message||"Erreur CodeMotion.").slice(0,500)});});'
     + 'post("hello");})();</script></body></html>';

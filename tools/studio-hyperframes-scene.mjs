@@ -459,6 +459,26 @@ export function vectorRigMarkup(spec, progress, intro) {
         else out += `<rect x="0" y="0" width="${round(ratio)}" height="100" fill="${left}"/><rect x="${round(ratio)}" y="0" width="${round(100 - ratio)}" height="100" fill="${right}"/>`;
         break;
       }
+      case "path": {
+        const a = clamp(evalNum(el.alpha ?? 1));
+        const fill = col(el.fill, null), stroke = col(el.stroke, null);
+        const sw = Number(el.stroke_width ?? 1.5);
+        const vb = Array.isArray(el.view_box) && el.view_box.length === 4 ? el.view_box.map((n) => Number(n) || 0) : [0, 0, 100, 100];
+        const ts = clamp(evalNum(el.trim_start ?? 0)), te = clamp(evalNum(el.trim_end ?? 1));
+        const lo = Math.min(ts, te), hi = Math.max(ts, te), span = hi - lo;
+        const cap = ["round", "butt", "square"].includes(el.line_cap) ? el.line_cap : "round";
+        const escapedD = String(el.d || "").replace(/[&<>"']/gu, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[c]);
+        let strokeAttrs = "";
+        if (stroke && sw > 0 && span > 0.0001) {
+          strokeAttrs = ` stroke="${stroke}" stroke-width="${round(sw)}" stroke-opacity="${round(a)}" stroke-linecap="${cap}" stroke-linejoin="round" vector-effect="non-scaling-stroke"`;
+          if (lo > 0.0001 || hi < 0.9999) {
+            strokeAttrs += ` pathLength="1" stroke-dasharray="${span.toFixed(4)} 2" stroke-dashoffset="${(-lo).toFixed(4)}"`;
+          }
+        }
+        out += `<svg x="0" y="0" width="100" height="100" viewBox="${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}" preserveAspectRatio="none" overflow="visible">`
+          + `<path d="${escapedD}" fill="${fill || "none"}" fill-opacity="${fill ? round(a) : "0"}"${strokeAttrs}/></svg>`;
+        break;
+      }
     }
   }
   return out;
@@ -850,10 +870,79 @@ export function makeSceneHtml(prepared, assetUrl) {
       if (effect.kind === "grayscale") return `grayscale(${(intensity * 100).toFixed(2)}%)`;
       if (effect.kind === "sepia") return `sepia(${(intensity * 100).toFixed(2)}%)`;
       if (effect.kind === "gaussian_blur") return `blur(${(intensity * 12).toFixed(2)}px)`;
+      if (effect.kind === "drop_shadow") {
+        return `drop-shadow(0px ${(intensity * 18).toFixed(2)}px ${(intensity * 22).toFixed(2)}px rgba(0,0,0,${(intensity * 0.72).toFixed(2)}))`;
+      }
+      if (effect.kind === "glow") {
+        return `drop-shadow(0px 0px ${(intensity * 24).toFixed(2)}px rgba(255,255,255,${(intensity * 0.75).toFixed(2)})) brightness(${(1 + intensity * 0.14).toFixed(2)})`;
+      }
+      if (effect.kind === "color_adjust") {
+        return `contrast(${(1 + intensity * 0.28).toFixed(2)}) saturate(${(1 + intensity * 0.35).toFixed(2)}) brightness(${(1 + intensity * 0.06).toFixed(2)})`;
+      }
       return "";
     })
     .filter(Boolean)
     .join(" ");
+  const vignetteStrength = (effects) => (effects || [])
+    .filter((effect) => effect.enabled !== false && effect.kind === "vignette" && Number(effect.intensity) > 0)
+    .reduce((best, effect) => Math.max(best, Number(effect.intensity)), 0);
+  const vignetteMarkup = (effects) => {
+    const strength = vignetteStrength(effects);
+    if (strength <= 0) return "";
+    return "<div data-vignette=\"\" style=\"position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle, rgba(0,0,0,0) 48%, rgba(0,0,0,"
+      + (strength * 0.78).toFixed(2) + ") 100%)\"></div>";
+  };
+  const cssBlendMode = (mode) => ({
+    normal: "normal",
+    add: "plus-lighter",
+    multiply: "multiply",
+    screen: "screen",
+    darken: "darken",
+    lighten: "lighten",
+  })[String(mode || "normal")] || "normal";
+  const maskSvgDefs = [];
+  const clipMaskCssProps = (layer) => {
+    const mask = layer.clipMask;
+    if (!mask) return [];
+    const x = Math.min(100, Math.max(0, Number(mask.x_percent ?? 50)));
+    const y = Math.min(100, Math.max(0, Number(mask.y_percent ?? 50)));
+    const w = Math.min(100, Math.max(0.1, Number(mask.width_percent ?? 80)));
+    const h = Math.min(100, Math.max(0.1, Number(mask.height_percent ?? 80)));
+    const left = x - w / 2;
+    const right = 100 - (x + w / 2);
+    const top = y - h / 2;
+    const bottom = 100 - (y + h / 2);
+    const shape = String(mask.shape || "rectangle");
+    const radius = Math.max(0, Number(mask.corner_radius_px || 0));
+    const feather = Math.max(0, Number(mask.feather_px || 0));
+    const invert = Boolean(mask.invert);
+    if (!invert && feather === 0) {
+      if (shape === "ellipse") {
+        return ["clip-path:ellipse(" + (w / 2).toFixed(3) + "% " + (h / 2).toFixed(3) + "% at " + x.toFixed(3) + "% " + y.toFixed(3) + "%)"];
+      }
+      const round = shape === "rounded_rect" && radius > 0 ? " round " + radius.toFixed(2) + "px" : "";
+      return ["clip-path:inset(" + top.toFixed(3) + "% " + right.toFixed(3) + "% " + bottom.toFixed(3) + "% " + left.toFixed(3) + "%" + round + ")"];
+    }
+    const maskId = "hf-mask-" + maskSvgDefs.length;
+    const filterId = feather > 0 ? "hf-mask-blur-" + maskSvgDefs.length : "";
+    const stdDev = (feather / Math.max(1, Math.min(canvasWidth, canvasHeight))).toFixed(5);
+    const bgFill = invert ? "#ffffff" : "#000000";
+    const fgFill = invert ? "#000000" : "#ffffff";
+    const filterAttr = filterId ? " filter=\"url(#" + filterId + ")\"" : "";
+    const geom = shape === "ellipse"
+      ? "<ellipse cx=\"" + (x / 100).toFixed(4) + "\" cy=\"" + (y / 100).toFixed(4) + "\" rx=\"" + (w / 200).toFixed(4) + "\" ry=\"" + (h / 200).toFixed(4) + "\" fill=\"" + fgFill + "\"" + filterAttr + "/>"
+      : "<rect x=\"" + (left / 100).toFixed(4) + "\" y=\"" + (top / 100).toFixed(4) + "\" width=\"" + (w / 100).toFixed(4) + "\" height=\"" + (h / 100).toFixed(4) + "\" rx=\"" + (shape === "rounded_rect" ? Math.min(0.5, radius / Math.max(1, canvasWidth)).toFixed(4) : "0") + "\" fill=\"" + fgFill + "\"" + filterAttr + "/>";
+    const blurDef = filterId ? "<filter id=\"" + filterId + "\"><feGaussianBlur stdDeviation=\"" + stdDev + "\"/></filter>" : "";
+    maskSvgDefs.push(blurDef + "<mask id=\"" + maskId + "\" maskUnits=\"objectBoundingBox\" maskContentUnits=\"objectBoundingBox\"><rect x=\"0\" y=\"0\" width=\"1\" height=\"1\" fill=\"" + bgFill + "\"/>" + geom + "</mask>");
+    return ["mask:url(#" + maskId + ")", "-webkit-mask:url(#" + maskId + ")"];
+  };
+  const layerCompositeStyles = (layer) => {
+    const out = [];
+    const blend = cssBlendMode(layer.blendMode);
+    if (blend !== "normal") out.push("mix-blend-mode:" + blend);
+    out.push(...clipMaskCssProps(layer));
+    return out;
+  };
   let trackIndex = 0;
   const markup = sortedLayers.map((layer) => {
     const renderStartUs = Math.max(layer.startUs, prepared.range.startUs);
@@ -905,11 +994,23 @@ export function makeSceneHtml(prepared, assetUrl) {
           + "\" data-duration=\"" + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" src=\""
           + escapeHtml(assetUrl(layer.assetId)) + "\" alt=\"\" draggable=\"false\" style=\"position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(24px) brightness(.7);opacity:.6;transform:scale(1.04);z-index:" + zIndex + "\">";
       }
-      html = "<img id=\"" + escapeHtml(layer.clipId) + "\" class=\"clip\" data-start=\"" + timing.start
-        + "\" data-duration=\"" + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" src=\""
-        + escapeHtml(assetUrl(layer.assetId)) + "\" alt=\"\" draggable=\"false\" style=\"position:absolute;left:50%;top:50%;"
-        + "width:100%;height:100%;transform:translate(-50%,-50%);object-fit:" + fitMode + ";z-index:" + zIndex
-        + (filter ? ";filter:" + filter : "") + "\">";
+      const vig = vignetteMarkup(layer.effects);
+      const composite = layerCompositeStyles(layer);
+      if (vig) {
+        html = "<div id=\"" + escapeHtml(layer.clipId) + "\" class=\"clip\" data-start=\"" + timing.start
+          + "\" data-duration=\"" + timing.duration + "\" data-track-index=\"" + htmlTrack
+          + "\" style=\"position:absolute;left:50%;top:50%;width:100%;height:100%;transform:translate(-50%,-50%);z-index:" + zIndex
+          + (composite.length ? ";" + composite.join(";") : "") + "\">"
+          + "<img src=\"" + escapeHtml(assetUrl(layer.assetId)) + "\" alt=\"\" draggable=\"false\" style=\"width:100%;height:100%;object-fit:" + fitMode
+          + (filter ? ";filter:" + filter : "") + "\">" + vig + "</div>";
+      } else {
+        html = "<img id=\"" + escapeHtml(layer.clipId) + "\" class=\"clip\" data-start=\"" + timing.start
+          + "\" data-duration=\"" + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" src=\""
+          + escapeHtml(assetUrl(layer.assetId)) + "\" alt=\"\" draggable=\"false\" style=\"position:absolute;left:50%;top:50%;"
+          + "width:100%;height:100%;transform:translate(-50%,-50%);object-fit:" + fitMode + ";z-index:" + zIndex
+          + (filter ? ";filter:" + filter : "")
+          + (composite.length ? ";" + composite.join(";") : "") + "\">";
+      }
     } else if (layer.kind === "sequencer") {
       html = "<div id=\"" + escapeHtml(layer.clipId) + "\" class=\"clip image-sequencer\" data-start=\"" + timing.start
         + "\" data-duration=\"" + timing.duration + "\" data-track-index=\"" + htmlTrack
@@ -927,12 +1028,14 @@ export function makeSceneHtml(prepared, assetUrl) {
           + "\" data-volume=\"0\" src=\"" + escapeHtml(assetUrl(layer.assetId))
           + "\" muted playsinline style=\"position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(24px) brightness(.7);opacity:.6;transform:scale(1.04);z-index:" + zIndex + "\"></video>";
       }
-      html = "<div id=\"" + escapeHtml(timelineId) + "\" style=\"position:absolute;inset:0;z-index:" + zIndex + "\">"
+      const composite = layerCompositeStyles(layer);
+      html = "<div id=\"" + escapeHtml(timelineId) + "\" style=\"position:absolute;inset:0;z-index:" + zIndex
+        + (composite.length ? ";" + composite.join(";") : "") + "\">"
         + "<video id=\"" + escapeHtml(layer.clipId) + "\" data-start=\"" + timing.start + "\" data-duration=\""
         + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" data-media-start=\"" + mediaStart
         + "\" data-volume=\"0\" src=\"" + escapeHtml(assetUrl(layer.assetId))
         + "\" muted playsinline style=\"position:absolute;inset:0;width:100%;height:100%;object-fit:" + fitMode
-        + (videoFilter ? ";filter:" + videoFilter : "") + "\"></video></div>";
+        + (videoFilter ? ";filter:" + videoFilter : "") + "\"></video>" + vignetteMarkup(layer.effects) + "</div>";
     } else if (layer.kind === "text") {
       const tokenCount = String(layer.text).match(/\S+/gu)?.length || 0;
       const tokens = (layer.tokens || []).slice(0, tokenCount);
@@ -961,6 +1064,9 @@ export function makeSceneHtml(prepared, assetUrl) {
         return output;
       }).join("");
       const styles = textStyle(layer, zIndex);
+      if (filter) styles.push("filter:" + filter);
+      styles.push(...layerCompositeStyles(layer));
+      const vig = vignetteMarkup(layer.effects);
       const codeMotion = layer.codeMotion || layer.boxStyle?.codeMotion || null;
       const flagPattern = layer.boxStyle?.proceduralFlagPattern;
       const motionPattern = isMotionPattern(layer.boxStyle?.proceduralPattern) ? layer.boxStyle.proceduralPattern : null;
@@ -1001,7 +1107,7 @@ export function makeSceneHtml(prepared, assetUrl) {
         + "\" data-duration=\"" + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" style=\""
         + styles.join(";") + "\">" + (codeMotion ? codeMotionFrameMarkup(layer.clipId)
           : motionSvg + widgetMarkup + "<span" + (motionPattern ? " data-motion-text=\"\"" : "") + ">" + body + "</span>" + flagStar + arrow)
-        + "</div>";
+        + vig + "</div>";
       base.words = codeMotion ? [] : words;
     } else if (layer.kind === "graphic") {
       const boxStyle = layer.boxStyle || {};
@@ -1016,6 +1122,9 @@ export function makeSceneHtml(prepared, assetUrl) {
       const radius = number(boxStyle.cornerRadiusPx ?? 0, 0, 512, "Le rayon du graphisme");
       const styles = ["position:absolute", "left:" + x + "%", "top:" + y + "%", "transform:translate(-50%,-50%)",
         "width:" + width + "%", "height:" + height + "%", "overflow:hidden", "z-index:" + zIndex];
+      if (filter) styles.push("filter:" + filter);
+      styles.push(...layerCompositeStyles(layer));
+      const vig = vignetteMarkup(layer.effects);
       if (fill) styles.push("background:" + fill);
       if (border && borderWidth > 0) styles.push("border:" + borderWidth + "px " + (layer.placeholderLabel ? "dashed " : "solid ") + border);
       if (radius > 0) styles.push("border-radius:" + radius + "px");
@@ -1040,7 +1149,7 @@ export function makeSceneHtml(prepared, assetUrl) {
       html = "<div id=\"" + escapeHtml(layer.clipId) + "\" class=\"clip\" role=\"img\" aria-label=\""
         + escapeHtml(layer.label || "Graphisme") + "\" data-start=\"" + timing.start + "\" data-duration=\""
         + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" style=\"" + styles.join(";")
-        + "\">" + (codeMotion ? codeMotionFrameMarkup(layer.clipId) : svg + widget + placeholder) + "</div>";
+        + "\">" + (codeMotion ? codeMotionFrameMarkup(layer.clipId) : svg + widget + placeholder) + vig + "</div>";
       motion = !codeMotion && (motionPattern || vectorRig)
         ? {
             pattern: motionPattern,
@@ -1081,7 +1190,17 @@ export function makeSceneHtml(prepared, assetUrl) {
     });
     return extraHtml + html;
   }).join("");
-  const sceneState = JSON.stringify({ compositionId: prepared.compositionId, duration, runtimes: codeMotionRuntimes, layers: timelineLayers }).replace(/</gu, "\\u003c");
+  const groupTransforms = (prepared.transformGroups || []).map((group) => ({
+    groupId: group.groupId,
+    memberIds: group.memberClipIds || [],
+    start: seconds(Math.max(0, Number(group.startUs || 0)) - prepared.range.startUs),
+    fps: prepared.fps,
+    keys: collectKeys({ startUs: Number(group.startUs || 0), endUs: prepared.durationUs, keyframes: group.keyframes || [] }, prepared.fps),
+  }));
+  const maskDefsHtml = maskSvgDefs.length
+    ? "<svg aria-hidden=\"true\" width=\"0\" height=\"0\" style=\"position:absolute;width:0;height:0;pointer-events:none\"><defs>" + maskSvgDefs.join("") + "</defs></svg>"
+    : "";
+  const sceneState = JSON.stringify({ compositionId: prepared.compositionId, duration, runtimes: codeMotionRuntimes, layers: timelineLayers, groups: groupTransforms }).replace(/</gu, "\\u003c");
   const script = (hasCodeMotion ? codeMotionBridgeScript(timelineLayers, codeMotionRuntimes) : "")
     + "(function(){const c=" + sceneState + ";let current=0;const nodes=new Map(c.layers.map(x=>[x.id,document.getElementById(x.id)]));"
     + "function ease(k,t){if(typeof k==='string')return k==='hold'?0:t;const v=k||{};if(v.kind==='hold')return 0;if(v.kind!=='cubic_bezier')return t;"
@@ -1102,10 +1221,10 @@ export function makeSceneHtml(prepared, assetUrl) {
     + "function updateMotion(root,x,progress,intro){const svg=root.querySelector('[data-motion-svg]');if(svg)svg.innerHTML=x.vectorRig?rigMarkup(x,progress,intro):motionMarkup(x,progress,intro);"
     + "const label=root.querySelector('[data-motion-text]');if(!label)return;if(x.pattern==='angled_neon_badge'){label.style.display='inline-block';label.style.transform='rotate(-2.2deg)';}"
     + "const animated=x.pattern?motionText(x.pattern,x.text,intro):null;if(animated!==null)label.textContent=animated;}"
-    + "function apply(v){current=Math.max(0,Math.min(c.duration,Number(v)||0));for(const x of c.layers){const n=nodes.get(x.id);if(!n)continue;const frame=Math.max(0,(current-x.start)*x.fps+x.frameOffset);"
-    + "const k=x.keys||{},b=x.base,v=x.visualVariations||{},progress=x.clipDurationSeconds>0?Math.min(1,Math.max(0,(x.clipProgressStart+current-x.start)/x.clipDurationSeconds)):0,variationScale=(v.reframe_crop?1.04:1)*(v.slow_zoom?1+.05*progress:1);const px=value(k.position_x,frame,b.x||0),py=value(k.position_y,frame,b.y||0);const sx=value(k.scale_x,frame,b.scaleX||1)*variationScale*(v.flip_horizontal?-1:1),sy=value(k.scale_y,frame,b.scaleY||1)*variationScale;"
-    + "const r=value(k.rotation_degrees,frame,b.rotation||0),o=value(k.opacity,frame,b.opacity===undefined?1:b.opacity);"
-    + "const anchor=b.transform===undefined?'translate(-50%,-50%)':(b.transform||'');if(k.opacity)n.style.opacity=String(Math.max(0,Math.min(1,o)));"
+    + "function apply(v){current=Math.max(0,Math.min(c.duration,Number(v)||0));const memberGroup=new Map();for(const g of c.groups||[]){const gf=Math.max(0,(current-g.start)*g.fps);const gk=g.keys||{};const gt={px:value(gk.position_x,gf,0),py:value(gk.position_y,gf,0),sx:value(gk.scale_x,gf,1),sy:value(gk.scale_y,gf,1),r:value(gk.rotation_degrees,gf,0),o:value(gk.opacity,gf,1)};for(const m of g.memberIds||[])memberGroup.set(m,gt);}for(const x of c.layers){const n=nodes.get(x.id);if(!n)continue;const frame=Math.max(0,(current-x.start)*x.fps+x.frameOffset);const grp=memberGroup.get(x.id.replace(/-motion-wrapper$/,''))||memberGroup.get(x.id);"
+    + "const k=x.keys||{},b=x.base,v=x.visualVariations||{},progress=x.clipDurationSeconds>0?Math.min(1,Math.max(0,(x.clipProgressStart+current-x.start)/x.clipDurationSeconds)):0,variationScale=(v.reframe_crop?1.04:1)*(v.slow_zoom?1+.05*progress:1);const px=value(k.position_x,frame,b.x||0)+(grp?grp.px:0),py=value(k.position_y,frame,b.y||0)+(grp?grp.py:0);const sx=value(k.scale_x,frame,b.scaleX||1)*variationScale*(v.flip_horizontal?-1:1)*(grp?grp.sx:1),sy=value(k.scale_y,frame,b.scaleY||1)*variationScale*(grp?grp.sy:1);"
+    + "const r=value(k.rotation_degrees,frame,b.rotation||0)+(grp?grp.r:0),o=value(k.opacity,frame,b.opacity===undefined?1:b.opacity)*(grp?grp.o:1);"
+    + "const anchor=b.transform===undefined?'translate(-50%,-50%)':(b.transform||'');if(k.opacity||grp)n.style.opacity=String(Math.max(0,Math.min(1,o)));"
     + "n.style.transform=(anchor?anchor+' ':'')+'translate('+px+'px,'+py+'px) scale('+sx+','+sy+') rotate('+r+'deg)';if(x.quiz)updateQuiz(n,x.quiz,current-x.start+x.frameOffset/x.fps);"
     + "if(x.motion)updateMotion(n,x.motion,progress,Math.min(1,Math.max(0,(x.clipProgressStart+current-x.start)/Math.max(x.clipDurationSeconds*.45,.4))));"
     + "for(const w of b.words||[]){const t=document.getElementById(w.id);if(!t)continue;const active=current>=w.start&&current<w.end;"
@@ -1128,7 +1247,7 @@ export function makeSceneHtml(prepared, assetUrl) {
     + "px;overflow:hidden;contain:layout paint size}#scene{position:absolute;left:" + offsetX + "px;top:" + offsetY
     + "px;width:" + sourceWidth + "px;height:" + sourceHeight + "px;overflow:hidden;transform:scale(" + renderScale
     + ");transform-origin:0 0;contain:layout paint size}img,video{display:block}.qvh-quiz{font-family:Arial,Helvetica,sans-serif}.qvh-grid{position:absolute;inset:0;opacity:.12;background-image:linear-gradient(var(--qvh-accent) 1px,transparent 1px),linear-gradient(90deg,var(--qvh-accent) 1px,transparent 1px);background-size:72px 72px}.qvh-inner{position:absolute;inset:3.6% 7% 3.2%}.qvh-inner header{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;justify-content:space-between}.qvh-brand{display:flex;align-items:center;gap:12px;color:var(--qvh-accent);font-size:clamp(12px,1.95vw,21px);font-weight:950;letter-spacing:2.2px}.qvh-brand i{width:14px;height:14px;border-radius:50%;background:var(--qvh-accent);box-shadow:0 0 0 7px color-mix(in srgb,var(--qvh-accent) 12%,transparent)}.qvh-counter{border:1px solid #f7fbff33;border-radius:999px;padding:8px 16px;color:#9ab0c4;font-size:clamp(10px,1.58vw,17px);font-weight:850}.qvh-inner section{position:absolute;left:0;right:0;top:5.3%}.qvh-subject{color:var(--qvh-accent);font-size:clamp(11px,1.67vw,18px);font-weight:900;letter-spacing:1.8px}.qvh-title{margin-top:14px;font-size:clamp(28px,5.65vw,61px);font-weight:950;line-height:1.03;letter-spacing:-2.2px}.qvh-clue{position:absolute;left:5.8%;top:20.3%;width:88.4%;height:22.4%;overflow:hidden;border:2px solid color-mix(in srgb,var(--qvh-accent) 55%,transparent);border-radius:34px;background:#f7f7f2;box-shadow:0 26px 70px #0005,0 0 0 10px color-mix(in srgb,var(--qvh-accent) 5%,transparent)}.qvh-flag{width:100%;height:100%;overflow:hidden}.qvh-star{position:absolute;left:50%;top:50%;width:13.2%;aspect-ratio:1;transform:translate(-50%,-50%);clip-path:polygon(50% 0%,61% 35%,98% 35%,68% 56%,79% 92%,50% 70%,21% 92%,32% 56%,2% 35%,39% 35%);filter:drop-shadow(0 4px 4px #0003)}.qvh-sheen{position:absolute;inset:0;background:linear-gradient(120deg,#ffffff3d,transparent 38%,#0002)}.qvh-clue-label{position:absolute;left:24px;top:22px;border-radius:999px;background:#08111fcc;padding:10px 15px;color:#f7fbff;font-size:clamp(10px,1.58vw,17px);font-weight:900;letter-spacing:1.5px}.qvh-reveal-outline{position:absolute;inset:0;border:6px solid #48d597;border-radius:34px;box-shadow:inset 0 0 34px #48d59766;opacity:0}.qvh-instruction{position:absolute;top:44.2%;width:100%;text-align:center;color:#9ab0c4;font-size:clamp(12px,1.95vw,21px);font-weight:750}.qvh-options{position:absolute;left:0;right:0;top:48.4%;display:grid;gap:.8%}.qvh-choice{height:5.65vh;min-height:34px;display:flex;align-items:center;gap:20px;border:2px solid #f7fbff25;border-radius:24px;padding:0 24px;box-shadow:0 10px 24px #0002}.qvh-choice-letter{width:58px;height:58px;flex:0 0 58px;border-radius:16px;display:grid;place-items:center;font-size:29px;font-weight:950}.qvh-choice-text{flex:1;font-size:clamp(17px,2.87vw,31px);font-weight:850;letter-spacing:-.4px}.qvh-choice-check{width:42px;text-align:right;font-size:34px;font-weight:950;color:#48d597}.qvh-timer{position:absolute;left:0;right:0;top:71.4%;display:flex;align-items:center;gap:18px}.qvh-meter{height:12px;flex:1;overflow:hidden;border-radius:999px;background:#ffffff1a}.qvh-meter i{display:block;width:0;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--qvh-accent),var(--qvh-secondary))}.qvh-timer b{color:var(--qvh-accent);font-size:22px}.qvh-bottom{position:absolute;left:0;right:0;top:80.2%;min-height:8.6%}.qvh-wait,.qvh-answer{height:100%;border:2px solid #f7fbff20;border-radius:26px;padding:22px 26px;background:#101d2fcc;display:flex;align-items:center;justify-content:space-between}.qvh-wait{color:#9ab0c4;font-size:22px;font-weight:750}.qvh-wait b{color:var(--qvh-accent);font-size:20px}.qvh-answer{display:block;border-color:#48d597;background:#48d59712;box-shadow:0 0 0 8px #48d5970b}.qvh-answer-title{color:#48d597;font-size:20px;font-weight:950;letter-spacing:1.6px}.qvh-explanation{margin-top:10px;color:#f7fbff;font-size:clamp(14px,2.13vw,23px);font-weight:700;line-height:1.25}.qvh-cta{position:absolute;left:0;right:0;top:93.4%;display:flex;align-items:center;gap:14px;color:#9ab0c4;font-size:clamp(12px,1.85vw,20px);font-weight:850}.qvh-progress{height:7px;flex:1;overflow:hidden;border-radius:999px;background:#ffffff1a}.qvh-progress i{display:block;width:0;height:100%;background:var(--qvh-accent)}</style></head><body>"
-    + "<div id=\"root\" data-composition-id=\"" + escapeHtml(prepared.compositionId) + "\" data-start=\"0\" data-width=\""
+    + maskDefsHtml + "<div id=\"root\" data-composition-id=\"" + escapeHtml(prepared.compositionId) + "\" data-start=\"0\" data-width=\""
     + prepared.width + "\" data-height=\"" + prepared.height + "\" data-duration=\"" + duration + "\"><div id=\"scene\">" + markup
     + "</div></div><script>" + script + "</script></body></html>";
   const portraitSizingStyles = "<style>.qvh-quiz{container-type:size}.qvh-brand{font-size:clamp(12px,1.95cqw,21px)}.qvh-counter{font-size:clamp(10px,1.58cqw,17px)}.qvh-subject{font-size:clamp(11px,1.67cqw,18px)}.qvh-title{font-size:clamp(28px,5.65cqw,61px)}.qvh-clue-label{font-size:clamp(10px,1.58cqw,17px)}.qvh-instruction{font-size:clamp(12px,1.95cqw,21px)}.qvh-choice{height:5.65cqh}.qvh-choice-text{font-size:clamp(17px,2.87cqw,31px)}.qvh-explanation{font-size:clamp(14px,2.13cqw,23px)}.qvh-cta{font-size:clamp(12px,1.85cqw,20px)}.qvh-meter i{width:100%}.qvh-answer{box-shadow:0 0 0 8px #48d59718,0 0 26px #48d5973d}</style>";

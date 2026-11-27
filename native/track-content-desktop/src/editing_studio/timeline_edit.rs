@@ -10,12 +10,12 @@ use super::image_sequencer::{
     recalculate_sequencer_timing,
 };
 use super::{
-    AnimationProperty, AudioClip, AudioClipKind, CanvasBackgroundMode, ClipVisualVariation,
-    Composition, CompositionAspectRatio, CompositionAsset, CompositionAssetKind,
-    CompositionClipEffectKind, CompositionKeyframe, CompositionRenderEngine, GraphicClip,
-    ImageClip, KeyframeInterpolation, MAX_COMPOSITION_DURATION_US, MAX_COMPOSITION_TRACKS,
-    MediaFitMode, TextAlignment, TextClip, TextClipBoxStyle, TextPresetKind, VideoClip,
-    animation::{prune_keyframes_for_clip, split_keyframes},
+    AnimationProperty, AudioClip, AudioClipKind, CanvasBackgroundMode, ClipTransformGroup,
+    ClipVisualVariation, Composition, CompositionAspectRatio, CompositionAsset,
+    CompositionAssetKind, CompositionBlendMode, CompositionClipEffectKind, CompositionClipMask,
+    CompositionKeyframe, CompositionRenderEngine, GraphicClip, ImageClip, KeyframeInterpolation,
+    MAX_COMPOSITION_DURATION_US, MAX_COMPOSITION_TRACKS, MediaFitMode, TextAlignment, TextClip,
+    TextClipBoxStyle, TextPresetKind, VideoClip, animation::{prune_keyframes_for_clip, split_keyframes},
     build_preset_clip_and_treatment, frame_to_us, scale_video_time_us, us_to_frame,
     validate_video_playback_rate,
 };
@@ -327,6 +327,22 @@ pub enum TimelineEdit {
         clip_id: String,
         effect_id: String,
     },
+    SetClipBlendMode {
+        clip_id: String,
+        blend_mode: CompositionBlendMode,
+    },
+    SetClipMask {
+        clip_id: String,
+        mask: Option<CompositionClipMask>,
+    },
+    CreateTransformGroup {
+        group_id: String,
+        name: String,
+        member_clip_ids: Vec<String>,
+    },
+    DeleteTransformGroup {
+        group_id: String,
+    },
     /// Enables or disables several clip occurrences as one undoable edit (`V`).
     SetClipsEnabled {
         clip_ids: Vec<String>,
@@ -628,6 +644,8 @@ fn timeline_edit_clip_id(edit: &TimelineEdit) -> Option<&str> {
         | TimelineEdit::SetClipEffectIntensity { clip_id, .. }
         | TimelineEdit::SetClipEffectEnabled { clip_id, .. }
         | TimelineEdit::RemoveClipEffect { clip_id, .. }
+        | TimelineEdit::SetClipBlendMode { clip_id, .. }
+        | TimelineEdit::SetClipMask { clip_id, .. }
         | TimelineEdit::ReplaceClipAsset { clip_id, .. }
         | TimelineEdit::SetClipTrack { clip_id, .. }
         | TimelineEdit::SetKeyframe { clip_id, .. }
@@ -1485,6 +1503,8 @@ impl Composition {
             | TimelineEdit::SetClipEffectIntensity { clip_id, .. }
             | TimelineEdit::SetClipEffectEnabled { clip_id, .. }
             | TimelineEdit::RemoveClipEffect { clip_id, .. }
+            | TimelineEdit::SetClipBlendMode { clip_id, .. }
+            | TimelineEdit::SetClipMask { clip_id, .. }
             | TimelineEdit::ReplaceClipAsset { clip_id, .. }
             | TimelineEdit::SetClipTrack { clip_id, .. }
             | TimelineEdit::SetKeyframe { clip_id, .. }
@@ -1546,6 +1566,10 @@ impl Composition {
                 | TimelineEdit::SetClipEffectIntensity { .. }
                 | TimelineEdit::SetClipEffectEnabled { .. }
                 | TimelineEdit::RemoveClipEffect { .. }
+                | TimelineEdit::SetClipBlendMode { .. }
+                | TimelineEdit::SetClipMask { .. }
+                | TimelineEdit::CreateTransformGroup { .. }
+                | TimelineEdit::DeleteTransformGroup { .. }
                 | TimelineEdit::SetClipVariation { .. }
                 | TimelineEdit::SetClipsEnabled { .. }
                 | TimelineEdit::ExtractVideoAudio { .. }
@@ -1769,6 +1793,29 @@ impl Composition {
                     candidate.clip_effects.remove(clip_id);
                 }
                 Some(clip_id.clone())
+            }
+            TimelineEdit::SetClipBlendMode {
+                clip_id,
+                blend_mode,
+            } => {
+                set_clip_blend_mode(&mut candidate, clip_id, *blend_mode)?;
+                Some(clip_id.clone())
+            }
+            TimelineEdit::SetClipMask { clip_id, mask } => {
+                set_clip_mask(&mut candidate, clip_id, mask.clone())?;
+                Some(clip_id.clone())
+            }
+            TimelineEdit::CreateTransformGroup {
+                group_id,
+                name,
+                member_clip_ids,
+            } => {
+                create_transform_group(&mut candidate, group_id, name, member_clip_ids)?;
+                None
+            }
+            TimelineEdit::DeleteTransformGroup { group_id } => {
+                delete_transform_group(&mut candidate, group_id)?;
+                None
             }
             TimelineEdit::SetClipVariation {
                 clip_ids,
@@ -3776,9 +3823,47 @@ fn prune_video_playback_rates(composition: &mut Composition) {
     composition
         .canvas_background_colors
         .retain(|clip_id, _| visual_clip_ids.contains(clip_id));
+    let mut all_visual_clip_ids = visual_clip_ids;
+    all_visual_clip_ids.extend(
+        composition
+            .text_clips
+            .iter()
+            .map(|clip| clip.clip_id.clone()),
+    );
+    all_visual_clip_ids.extend(
+        composition
+            .graphic_clips
+            .iter()
+            .map(|clip| clip.clip_id.clone()),
+    );
     composition
         .clip_effects
-        .retain(|clip_id, _| visual_clip_ids.contains(clip_id));
+        .retain(|clip_id, _| all_visual_clip_ids.contains(clip_id));
+    composition
+        .clip_blend_modes
+        .retain(|clip_id, _| all_visual_clip_ids.contains(clip_id));
+    composition
+        .clip_masks
+        .retain(|clip_id, _| all_visual_clip_ids.contains(clip_id));
+    for group in &mut composition.transform_groups {
+        group
+            .member_clip_ids
+            .retain(|member_id| all_visual_clip_ids.contains(member_id));
+    }
+    let dropped_groups = composition
+        .transform_groups
+        .iter()
+        .filter(|group| group.member_clip_ids.is_empty())
+        .map(|group| group.group_id.clone())
+        .collect::<Vec<_>>();
+    composition
+        .transform_groups
+        .retain(|group| !group.member_clip_ids.is_empty());
+    if !dropped_groups.is_empty() {
+        composition
+            .keyframes
+            .retain(|key| !dropped_groups.contains(&key.clip_id));
+    }
     let disabled_ids = composition
         .disabled_clip_ids
         .iter()
@@ -3958,16 +4043,8 @@ fn add_clip_effect(
     kind: CompositionClipEffectKind,
     intensity: f32,
 ) -> Result<(), String> {
-    if !composition
-        .video_clips
-        .iter()
-        .any(|clip| clip.clip_id == clip_id)
-        && !composition
-            .image_clips
-            .iter()
-            .any(|clip| clip.clip_id == clip_id)
-    {
-        return Err("Les effets visuels doivent cibler un clip vidéo ou image.".into());
+    if !is_visual_clip(composition, clip_id) {
+        return Err("Les effets visuels doivent cibler un clip visuel.".into());
     }
     if effect_id.trim().is_empty() {
         return Err("Un identifiant d’effet est obligatoire.".into());
@@ -3995,6 +4072,157 @@ fn add_clip_effect(
         enabled: true,
     });
     Ok(())
+}
+
+fn is_visual_clip(composition: &Composition, clip_id: &str) -> bool {
+    composition
+        .video_clips
+        .iter()
+        .any(|clip| clip.clip_id == clip_id)
+        || composition
+            .image_clips
+            .iter()
+            .any(|clip| clip.clip_id == clip_id)
+        || composition
+            .text_clips
+            .iter()
+            .any(|clip| clip.clip_id == clip_id)
+        || composition
+            .graphic_clips
+            .iter()
+            .any(|clip| clip.clip_id == clip_id)
+        || composition
+            .quiz_clips
+            .iter()
+            .any(|clip| clip.clip_id == clip_id)
+}
+
+fn set_clip_blend_mode(
+    composition: &mut Composition,
+    clip_id: &str,
+    blend_mode: CompositionBlendMode,
+) -> Result<(), String> {
+    if !is_visual_clip(composition, clip_id) {
+        return Err("Le mode de fusion doit cibler un clip visuel.".into());
+    }
+    if blend_mode == CompositionBlendMode::Normal {
+        composition.clip_blend_modes.remove(clip_id);
+    } else {
+        composition
+            .clip_blend_modes
+            .insert(clip_id.to_owned(), blend_mode);
+    }
+    Ok(())
+}
+
+fn set_clip_mask(
+    composition: &mut Composition,
+    clip_id: &str,
+    mask: Option<CompositionClipMask>,
+) -> Result<(), String> {
+    if !is_visual_clip(composition, clip_id) {
+        return Err("Le masque doit cibler un clip visuel.".into());
+    }
+    if let Some(mask) = mask {
+        mask.validate()?;
+        composition.clip_masks.insert(clip_id.to_owned(), mask);
+    } else {
+        composition.clip_masks.remove(clip_id);
+    }
+    Ok(())
+}
+
+fn create_transform_group(
+    composition: &mut Composition,
+    group_id: &str,
+    name: &str,
+    member_clip_ids: &[String],
+) -> Result<(), String> {
+    if group_id.trim().is_empty()
+        || composition.clip_exists(group_id)
+        || composition
+            .transform_groups
+            .iter()
+            .any(|group| group.group_id == group_id)
+    {
+        return Err("Le groupe de transformation doit avoir un identifiant unique.".into());
+    }
+    if member_clip_ids.is_empty() {
+        return Err("Un groupe de transformation doit inclure au moins un clip.".into());
+    }
+    let mut seen = HashSet::with_capacity(member_clip_ids.len());
+    for member_id in member_clip_ids {
+        if !seen.insert(member_id.as_str()) {
+            return Err("Un clip est listé en double dans le groupe de transformation.".into());
+        }
+        if !is_visual_clip(composition, member_id) {
+            return Err("Chaque membre d’un groupe de transformation doit être un clip visuel.".into());
+        }
+        if composition
+            .transform_groups
+            .iter()
+            .any(|group| group.member_clip_ids.iter().any(|id| id == member_id))
+        {
+            return Err("Un clip appartient déjà à un groupe de transformation.".into());
+        }
+    }
+    composition.transform_groups.push(ClipTransformGroup {
+        group_id: group_id.to_owned(),
+        name: name.trim().to_owned(),
+        member_clip_ids: member_clip_ids.to_vec(),
+    });
+    Ok(())
+}
+
+fn delete_transform_group(composition: &mut Composition, group_id: &str) -> Result<(), String> {
+    let before = composition.transform_groups.len();
+    composition
+        .transform_groups
+        .retain(|group| group.group_id != group_id);
+    if composition.transform_groups.len() == before {
+        return Err("Le groupe de transformation à supprimer est introuvable.".into());
+    }
+    composition.keyframes.retain(|key| key.clip_id != group_id);
+    Ok(())
+}
+
+fn copy_visual_layer_attributes(composition: &mut Composition, source_id: &str, target_id: &str) {
+    if let Some(effects) = composition.clip_effects.get(source_id).cloned() {
+        composition
+            .clip_effects
+            .insert(target_id.to_owned(), effects);
+    }
+    if let Some(blend_mode) = composition.clip_blend_modes.get(source_id).copied() {
+        composition
+            .clip_blend_modes
+            .insert(target_id.to_owned(), blend_mode);
+    }
+    if let Some(mask) = composition.clip_masks.get(source_id).cloned() {
+        composition.clip_masks.insert(target_id.to_owned(), mask);
+    }
+}
+
+fn remove_visual_layer_attributes(composition: &mut Composition, clip_id: &str) {
+    composition.clip_effects.remove(clip_id);
+    composition.clip_blend_modes.remove(clip_id);
+    composition.clip_masks.remove(clip_id);
+    for group in &mut composition.transform_groups {
+        group.member_clip_ids.retain(|id| id != clip_id);
+    }
+    let removed_groups = composition
+        .transform_groups
+        .iter()
+        .filter(|group| group.member_clip_ids.is_empty())
+        .map(|group| group.group_id.clone())
+        .collect::<Vec<_>>();
+    composition
+        .transform_groups
+        .retain(|group| !group.member_clip_ids.is_empty());
+    if !removed_groups.is_empty() {
+        composition
+            .keyframes
+            .retain(|key| !removed_groups.contains(&key.clip_id));
+    }
 }
 
 fn add_track(composition: &mut Composition, track_id: &str, name: &str) -> Result<(), String> {
@@ -4051,10 +4279,22 @@ fn set_track_state(
 }
 
 fn ensure_clip_track_unlocked(composition: &Composition, clip_id: &str) -> Result<(), String> {
-    let members = composition
-        .linked_clip_group(clip_id)
-        .map(|group| group.iter().map(String::as_str).collect::<Vec<_>>())
-        .unwrap_or_else(|| vec![clip_id]);
+    let members = if let Some(group) = composition
+        .transform_groups
+        .iter()
+        .find(|group| group.group_id == clip_id)
+    {
+        group
+            .member_clip_ids
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+    } else {
+        composition
+            .linked_clip_group(clip_id)
+            .map(|group| group.iter().map(String::as_str).collect::<Vec<_>>())
+            .unwrap_or_else(|| vec![clip_id])
+    };
     for member_id in members {
         let track_id = composition
             .video_clips
@@ -4187,7 +4427,7 @@ fn delete_track(composition: &mut Composition, track_id: &str) -> Result<(), Str
 
     for id in &deleted_clip_ids {
         composition.video_playback_rates.remove(id);
-        composition.clip_effects.remove(id);
+        remove_visual_layer_attributes(composition, id);
         composition.source_audio_muted_clip_ids.remove(id);
         composition.disabled_clip_ids.remove(id);
         composition.teaser_recipes.remove(id);
@@ -4273,7 +4513,12 @@ fn set_keyframe(
     value: f64,
     interpolation: KeyframeInterpolation,
 ) -> Result<String, String> {
-    if !composition.clip_exists(clip_id) {
+    let target_exists = composition.clip_exists(clip_id)
+        || composition
+            .transform_groups
+            .iter()
+            .any(|group| group.group_id == clip_id);
+    if !target_exists {
         return Err("Le clip ciblé par l’image clé n’existe pas.".into());
     }
     if let Some(existing) = composition
@@ -4358,11 +4603,7 @@ fn split_clip(composition: &mut Composition, clip_id: &str, at_us: i64) -> Resul
                 .source_audio_muted_clip_ids
                 .insert(second.clip_id.clone());
         }
-        if let Some(effects) = composition.clip_effects.get(clip_id).cloned() {
-            composition
-                .clip_effects
-                .insert(second.clip_id.clone(), effects);
-        }
+        copy_visual_layer_attributes(composition, clip_id, &second.clip_id);
         composition.attach_split_clip_to_linked_group(clip_id, &second.clip_id);
         return Ok(second.clip_id);
     }
@@ -4387,11 +4628,7 @@ fn split_clip(composition: &mut Composition, clip_id: &str, at_us: i64) -> Resul
         composition.image_clips[index].duration_us = offset;
         composition.image_clips.push(second.clone());
         copy_visual_framing(composition, clip_id, &second.clip_id);
-        if let Some(effects) = composition.clip_effects.get(clip_id).cloned() {
-            composition
-                .clip_effects
-                .insert(second.clip_id.clone(), effects);
-        }
+        copy_visual_layer_attributes(composition, clip_id, &second.clip_id);
         composition.attach_split_clip_to_linked_group(clip_id, &second.clip_id);
         return Ok(second.clip_id);
     }
@@ -4960,9 +5197,7 @@ fn delete_clip_with_scope(
         for (original_id, suffix_id, _, _) in &keyframe_plan.splits {
             composition.attach_split_clip_to_linked_group(original_id, suffix_id);
             copy_visual_framing(composition, original_id, suffix_id);
-            if let Some(effects) = composition.clip_effects.get(original_id).cloned() {
-                composition.clip_effects.insert(suffix_id.clone(), effects);
-            }
+            copy_visual_layer_attributes(composition, original_id, suffix_id);
             if composition.disabled_clip_ids.contains(original_id) {
                 composition.disabled_clip_ids.insert(suffix_id.clone());
             }
@@ -4975,6 +5210,7 @@ fn delete_clip_with_scope(
             super::animation::rebase_keyframes_for_clip(composition, &suffix_id, removed_prefix_us);
         }
         prune_video_playback_rates(composition);
+        remove_visual_layer_attributes(composition, clip_id);
         prune_keyframes_for_existing_clips(composition, clip_id);
         composition.teaser_recipes.remove(clip_id);
         composition.prune_text_audio_for_deleted_clips(&[clip_id.to_string()]);
@@ -5001,6 +5237,7 @@ fn delete_clip_with_scope(
         .retain(|clip| clip.clip_id != clip_id);
     composition.video_playback_rates.remove(clip_id);
     prune_video_playback_rates(composition);
+    remove_visual_layer_attributes(composition, clip_id);
     composition.keyframes.retain(|key| key.clip_id != clip_id);
     composition.teaser_recipes.remove(clip_id);
     composition.prune_text_audio_for_deleted_clips(&[clip_id.to_string()]);
@@ -5042,6 +5279,12 @@ fn prune_keyframes_for_existing_clips(composition: &mut Composition, deleted_cli
                 .graphic_clips
                 .iter()
                 .map(|clip| clip.clip_id.clone()),
+        )
+        .chain(
+            composition
+                .transform_groups
+                .iter()
+                .map(|group| group.group_id.clone()),
         )
         .collect::<std::collections::HashSet<_>>();
     composition
@@ -5640,7 +5883,10 @@ fn add_text_clip(
     if let Some(bold) = bold {
         clip.bold = bold;
     }
-    if let Some(box_style) = box_style {
+    if let Some(mut box_style) = box_style {
+        if let Some(code_motion) = box_style.code_motion.as_mut() {
+            super::code_motion::normalize_code_motion(code_motion);
+        }
         clip.box_style = Some(box_style);
     }
     composition.text_clips.push(clip);
@@ -5664,7 +5910,7 @@ fn add_graphic_clip(
     color_hex: &str,
     x_percent: f32,
     y_percent: f32,
-    box_style: TextClipBoxStyle,
+    mut box_style: TextClipBoxStyle,
 ) -> Result<String, String> {
     ensure_track_available_for_new_clip(composition, track_id)?;
     if start_us < 0
@@ -5672,6 +5918,9 @@ fn add_graphic_clip(
         || start_us.saturating_add(duration_us) > MAX_COMPOSITION_DURATION_US
     {
         return Err("Les bornes de durée du calque graphique sont invalides.".into());
+    }
+    if let Some(code_motion) = box_style.code_motion.as_mut() {
+        super::code_motion::normalize_code_motion(code_motion);
     }
     let clip_id = resolve_new_clip_id(composition, requested_clip_id)?;
     composition.graphic_clips.push(GraphicClip {
@@ -5723,7 +5972,10 @@ fn update_graphic_clip(
     if let Some(y_percent) = y_percent {
         clip.y_percent = y_percent;
     }
-    if let Some(box_style) = box_style {
+    if let Some(mut box_style) = box_style {
+        if let Some(code_motion) = box_style.code_motion.as_mut() {
+            super::code_motion::normalize_code_motion(code_motion);
+        }
         clip.box_style = box_style;
     }
     Ok(())
@@ -5794,7 +6046,12 @@ fn update_text_clip(
     if let Some(bold) = bold {
         clip.bold = bold;
     }
-    if let Some(box_style) = box_style {
+    if let Some(mut box_style) = box_style {
+        if let Some(ref mut style) = box_style
+            && let Some(code_motion) = style.code_motion.as_mut()
+        {
+            super::code_motion::normalize_code_motion(code_motion);
+        }
         clip.box_style = box_style;
     }
     Ok(())
@@ -5996,9 +6253,7 @@ fn duplicate_clip(
             .canvas_background_colors
             .insert(clip_id.clone(), color);
     }
-    if let Some(effects) = composition.clip_effects.get(source_id).cloned() {
-        composition.clip_effects.insert(clip_id.clone(), effects);
-    }
+    copy_visual_layer_attributes(composition, source_id, &clip_id);
     if let Some(variations) = composition.clip_visual_variations.get(source_id).copied() {
         composition
             .clip_visual_variations

@@ -9,6 +9,7 @@ use std::{fs, io::Read, path::Path, time::Duration};
 
 mod code_artefacts;
 mod creative_proposals;
+mod motion_studio;
 mod quiz;
 mod recap;
 mod script_visuals;
@@ -19,6 +20,10 @@ mod timeline;
 mod timeline_assets;
 pub use code_artefacts::{
     classify as code_artefacts_classify, purge as code_artefacts_purge, scan as code_artefacts_scan,
+};
+pub use motion_studio::{
+    capabilities as motion_capabilities, preview_frames as motion_preview_frames,
+    validate as motion_validate,
 };
 pub use creative_proposals::{
     apply as text_audio_apply_proposal, discard as text_audio_discard_proposal,
@@ -184,6 +189,9 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio code-artefacts scan <project-id>",
     "editing-studio code-artefacts classify <request.json>",
     "editing-studio code-artefacts purge <request.json> --confirm",
+    "editing-studio motion capabilities",
+    "editing-studio motion validate <spec-or-request.json>",
+    "editing-studio motion preview-frames <request.json>",
 ];
 
 pub fn script_visuals_capabilities() -> Result<(), String> {
@@ -233,10 +241,14 @@ pub fn catalog() -> Result<serde_json::Value, String> {
                 {"action":"assemble_video_ab","fields":["clip_a_id","clip_b_id","pattern","duration_a_us","duration_b_us","audio_mode"],"patterns":["regular","asymmetric","crescendo"],"audio_modes":["mute","keep_audio_a","alternate"],"delegates_to":"Composition::assemble_video_ab_with_options"},
                 {"action":"add_marker","fields":["marker_id","time_us","label"]},
                 {"action":"delete_marker","fields":["marker_id"]},
-                {"action":"add_clip_effect","fields":["clip_id","effect_id","kind","intensity"],"kind_values":["grayscale","sepia","gaussian_blur"]},
+                {"action":"add_clip_effect","fields":["clip_id","effect_id","kind","intensity"],"applies_to":["video","image","text","graphic","quiz"],"kind_values":["grayscale","sepia","gaussian_blur","drop_shadow","glow","color_adjust","vignette"]},
                 {"action":"set_clip_effect_intensity","fields":["clip_id","effect_id","intensity"]},
                 {"action":"set_clip_effect_enabled","fields":["clip_id","effect_id","enabled"]},
                 {"action":"remove_clip_effect","fields":["clip_id","effect_id"]},
+                {"action":"set_clip_blend_mode","fields":["clip_id","blend_mode"],"applies_to":["video","image","text","graphic","quiz"],"blend_modes":["normal","add","multiply","screen","darken","lighten"]},
+                {"action":"set_clip_mask","fields":["clip_id","mask"],"applies_to":["video","image","text","graphic","quiz"],"shapes":["rectangle","rounded_rect","ellipse"],"null_removes_mask":true},
+                {"action":"create_transform_group","fields":["group_id","name","member_clip_ids"],"keyframe_target":"group_id"},
+                {"action":"delete_transform_group","fields":["group_id"],"removes_group_keyframes":true},
                 {"action":"set_clip_variation","fields":["clip_ids","variation","enabled"],"variation_values":["flip_horizontal","reframe_crop","slow_zoom","subtle_look","mute_source_audio"]},
                 {"action":"set_clips_enabled","fields":["clip_ids","enabled"]},
                 {"action":"extract_video_audio","fields":["video_clip_id","audio_clip_id","target_track_id"],"silences_source":true},
@@ -336,7 +348,7 @@ pub fn catalog() -> Result<serde_json::Value, String> {
             {"library":"Catalogue médias du projet","use":"Choisir les vidéos, images et sons à placer dans Timeline.","commands":["media list <project-id>","media search <project-id> <query>","editing-studio timeline insert-media <request.json>"]},
             {"library":"Rendus","use":"Lire et comparer les versions déjà exportées; ce n’est pas le bac des médias à insérer.","commands":["editing-studio renders <project-id> <offset> <limit>","editing-studio versions <project-id> <render-id> <offset> <limit>"]},
             {"library":"Texte & audio","use":"Consulter les six recettes puis les appliquer ou les vérifier sur une composition via editing-studio text-audio.","commands":["editing-studio text-audio capabilities","editing-studio text-audio show <project-id> <composition-id>","editing-studio text-audio edit <request.json>","editing-studio text-audio check <project-id> <composition-id>"]},
-            {"library":"Motion","use":"Consulter ses catalogues de modèles séparés; ne pas présenter un modèle comme un média Timeline sans vérifier sa voie d’intégration.","commands":["motion catalog","motion templates catalog"]}
+            {"library":"Motion","use":"Utiliser `editing-studio motion capabilities` pour choisir le niveau créatif adapté (Natif, VectorRig, CodeMotion GSAP/Three, Externe), valider avec `validate` et inspecter les frames avec `preview-frames`.","commands":["editing-studio motion capabilities","editing-studio motion validate <spec.json>","editing-studio motion preview-frames <request.json>","motion catalog","motion templates catalog"]}
         ],
         "commands": COMMANDS,
         "json_schema_version": SCHEMA_VERSION,
@@ -755,6 +767,10 @@ mod timeline_catalog_tests {
             TimelineEdit::SetClipEffectEnabled { .. } => "set_clip_effect_enabled",
             TimelineEdit::SetClipVariation { .. } => "set_clip_variation",
             TimelineEdit::RemoveClipEffect { .. } => "remove_clip_effect",
+            TimelineEdit::SetClipBlendMode { .. } => "set_clip_blend_mode",
+            TimelineEdit::SetClipMask { .. } => "set_clip_mask",
+            TimelineEdit::CreateTransformGroup { .. } => "create_transform_group",
+            TimelineEdit::DeleteTransformGroup { .. } => "delete_transform_group",
             TimelineEdit::SetClipsEnabled { .. } => "set_clips_enabled",
             TimelineEdit::ExtractVideoAudio { .. } => "extract_video_audio",
             TimelineEdit::ReplaceClipAsset { .. } => "replace_clip_asset",
@@ -836,6 +852,10 @@ mod timeline_catalog_tests {
         r#"{"action":"set_clip_effect_enabled","clip_id":"c1","effect_id":"e1","enabled":true}"#,
         r#"{"action":"set_clip_variation","clip_ids":["c1"],"variation":"flip_horizontal","enabled":true}"#,
         r#"{"action":"remove_clip_effect","clip_id":"c1","effect_id":"e1"}"#,
+        r#"{"action":"set_clip_blend_mode","clip_id":"c1","blend_mode":"screen"}"#,
+        r#"{"action":"set_clip_mask","clip_id":"c1","mask":{"shape":"ellipse"}}"#,
+        r#"{"action":"create_transform_group","group_id":"grp-1","name":"Groupe","member_clip_ids":["c1"]}"#,
+        r#"{"action":"delete_transform_group","group_id":"grp-1"}"#,
         r#"{"action":"set_clips_enabled","clip_ids":["c1"],"enabled":false}"#,
         r#"{"action":"extract_video_audio","video_clip_id":"v1","audio_clip_id":"a1","target_track_id":"t1"}"#,
         r#"{"action":"replace_clip_asset","clip_id":"c1","new_asset_id":"asset-2"}"#,

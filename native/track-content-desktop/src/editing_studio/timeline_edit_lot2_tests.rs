@@ -670,3 +670,110 @@ fn lot2_variants_decode_from_the_documented_json() {
         }
     ));
 }
+
+#[test]
+fn ae_compositing_edits_apply_to_text_and_manage_transform_groups() {
+    use crate::editing_studio::{
+        ClipMaskShape, CompositionBlendMode, CompositionClipEffectKind, CompositionClipMask,
+    };
+
+    let mut composition = composition_with_video();
+    composition
+        .apply_timeline_edit(&TimelineEdit::AddTextClip {
+            clip_id: Some("text-1".into()),
+            track_id: "track-1".into(),
+            start_us: 0,
+            duration_us: 2_000_000,
+            text: "Hero".into(),
+            preset: None,
+            font_size_px: Some(54.0),
+            color_hex: Some("#FFFFFF".into()),
+            x_percent: Some(50.0),
+            y_percent: Some(50.0),
+            alignment: Some(TextAlignment::Center),
+            bold: Some(true),
+            box_style: None,
+        })
+        .unwrap();
+
+    composition
+        .apply_timeline_edit(&TimelineEdit::AddClipEffect {
+            clip_id: "text-1".into(),
+            effect_id: "eff-glow".into(),
+            kind: CompositionClipEffectKind::Glow,
+            intensity: 0.75,
+        })
+        .unwrap();
+    composition
+        .apply_timeline_edit(&TimelineEdit::SetClipBlendMode {
+            clip_id: "text-1".into(),
+            blend_mode: CompositionBlendMode::Add,
+        })
+        .unwrap();
+    composition
+        .apply_timeline_edit(&TimelineEdit::SetClipMask {
+            clip_id: "text-1".into(),
+            mask: Some(CompositionClipMask {
+                shape: ClipMaskShape::RoundedRect,
+                x_percent: 50.0,
+                y_percent: 50.0,
+                width_percent: 70.0,
+                height_percent: 50.0,
+                corner_radius_px: 16.0,
+                feather_px: 4.0,
+                invert: false,
+            }),
+        })
+        .unwrap();
+    composition
+        .apply_timeline_edit(&TimelineEdit::CreateTransformGroup {
+            group_id: "grp-hero".into(),
+            name: "Groupe Hero".into(),
+            member_clip_ids: vec!["video-a".into(), "text-1".into()],
+        })
+        .unwrap();
+    composition
+        .apply_timeline_edit(&TimelineEdit::SetKeyframe {
+            clip_id: "grp-hero".into(),
+            property: AnimationProperty::PositionX,
+            frame: 0,
+            value: 0.0,
+            interpolation: KeyframeInterpolation::Linear,
+        })
+        .unwrap();
+    assert_eq!(
+        composition
+            .clip_effects
+            .get("text-1")
+            .map(|effects| effects.len()),
+        Some(1),
+        "clip_effects keys: {:?}, blend_modes: {:?}",
+        composition.clip_effects.keys().collect::<Vec<_>>(),
+        composition.clip_blend_modes
+    );
+    assert_eq!(
+        composition.clip_blend_modes.get("text-1"),
+        Some(&CompositionBlendMode::Add)
+    );
+    assert!(composition.clip_masks.contains_key("text-1"));
+    assert_eq!(composition.transform_groups.len(), 1);
+
+    for sample in [
+        r#"{"action":"set_clip_blend_mode","clip_id":"text-1","blend_mode":"screen"}"#,
+        r#"{"action":"set_clip_mask","clip_id":"text-1","mask":{"shape":"ellipse"}}"#,
+        r#"{"action":"create_transform_group","group_id":"grp-2","name":"Rig","member_clip_ids":["text-1"]}"#,
+        r#"{"action":"delete_transform_group","group_id":"grp-2"}"#,
+    ] {
+        serde_json::from_str::<TimelineEdit>(sample).unwrap_or_else(|error| {
+            panic!("{sample} should decode, got {error}");
+        });
+    }
+
+    composition
+        .apply_timeline_edit(&TimelineEdit::DeleteTransformGroup {
+            group_id: "grp-hero".into(),
+        })
+        .unwrap();
+    assert!(composition.transform_groups.is_empty());
+    assert!(composition.keyframes.iter().all(|k| k.clip_id != "grp-hero"));
+}

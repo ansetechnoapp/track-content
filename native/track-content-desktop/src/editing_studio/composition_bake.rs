@@ -179,6 +179,7 @@ impl BakeJob {
                     "tools/studio-code-motion.mjs",
                     "native/track-content-desktop/resources/motion-runtimes/html-css-1/runtime.js",
                     "native/track-content-desktop/resources/motion-runtimes/motion-timeline-1/runtime.js",
+                    "native/track-content-desktop/resources/motion-runtimes/gsap-3.14.2/gsap.min.js",
                     "native/track-content-desktop/resources/motion-runtimes/three-0.180.0/three.module.min.js",
                     "tools/studio-hyperframes-image-sequencer.mjs",
                     "tools/studio-hyperframes-audio.mjs",

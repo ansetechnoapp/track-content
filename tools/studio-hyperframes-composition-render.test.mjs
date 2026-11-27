@@ -7,6 +7,7 @@ import {
   makeSceneHtml,
   motionAnimatedText,
   motionPrimitiveMarkup,
+  vectorRigMarkup,
 } from "./studio-hyperframes-scene.mjs";
 import { RENDERED_IMAGE_SEQUENCER_LAYOUTS, projectImageSequencers } from "./studio-hyperframes-image-sequencer.mjs";
 import {
@@ -602,6 +603,28 @@ const cssCodeMotion = {
   badgeLabel: "Animation locale",
 };
 
+test("VectorRig.Path renders SVG path with Trim Paths stroke-dasharray and stroke-dashoffset", () => {
+  const markup = vectorRigMarkup({
+    accent: "#38BDF8",
+    vectorRig: {
+      version: 1,
+      elements: [{
+        kind: "path",
+        d: "M10 80 Q50 10 90 80",
+        view_box: [0, 0, 100, 100],
+        stroke: "accent",
+        stroke_width: 4,
+        trim_start: 0.1,
+        trim_end: 0.6,
+      }],
+    },
+  }, 0.5, 0.5);
+  assert.match(markup, /<path d="M10 80 Q50 10 90 80"/u);
+  assert.match(markup, /pathLength="1"/u);
+  assert.match(markup, /stroke-dasharray="0\.5000 2"/u);
+  assert.match(markup, /stroke-dashoffset="-0\.1000"/u);
+});
+
 test("CodeMotion validates pinned local runtimes and rejects active or remote source", () => {
   assert.deepEqual(normalizeCodeMotionSpec(cssCodeMotion), cssCodeMotion);
   assert.equal(codeMotionRuntimeSource(cssCodeMotion), 'globalThis.TrackContentCodeMotionRuntime = Object.freeze({\n  engine: "html_css_animated",\n  version: "html-css-1",\n});\n');
@@ -613,9 +636,17 @@ test("CodeMotion validates pinned local runtimes and rejects active or remote so
     engine: "motion_local",
     entrySource: "// commentaire\nfunction renderAt(timeUs){TrackContentTimeline.set('.card',{x:timeUs/1000});}",
     runtimeVersion: "motion-timeline-1",
-    runtimeSha256: "1ea10a4b742dcca3766e1c090e855eb337cd5d3fd04557562a1c44c75964fc7a",
+    runtimeSha256: "55d3ce2f02052ee18493d789a7fb4f3e2da57f6297b5c418278e4b8a757f94eb",
   });
   assert.ok(codeMotionRuntimeSource(motionLocal).length > 2_000);
+
+  const gsapAuto = normalizeCodeMotionSpec({
+    engine: "gsap_local",
+    entrySource: "globalThis.init = (stage) => { gsap.to(stage, { opacity: 1, duration: 1 }); };",
+  });
+  assert.equal(gsapAuto.runtimeVersion, "gsap-3.14.2");
+  assert.equal(gsapAuto.runtimeSha256, "c174bfce53a729418d57a8ad8625e7247c793a22fef8e2851e3cfa3de9cd8280");
+  assert.ok(codeMotionRuntimeSource(gsapAuto).length > 60_000);
   assert.doesNotThrow(() => normalizeCodeMotionSpec({ ...cssCodeMotion, entrySource: '<svg><rect fill="url(#grad)"/></svg>' }));
   assert.throws(() => normalizeCodeMotionSpec({ ...cssCodeMotion, entrySource: 'background:url(https://example.test/a.png)' }), /interdite|SVG locales/u);
 
@@ -736,4 +767,85 @@ test("CodeMotion sandbox keeps its token private and renders deterministic clip 
     },
   });
   assert.equal(context.Math.random(), firstRandom);
+});
+
+test("AE 80/20 scene renders new effects, blend modes, clip masks, and parent transform groups", () => {
+  const prepared = {
+    compositionId: "ae-compositing",
+    width: 1080,
+    height: 1920,
+    sourceWidth: 1080,
+    sourceHeight: 1920,
+    renderScale: 1,
+    fps: 30,
+    durationSeconds: 2,
+    costProfile: "balanced",
+    range: { startUs: 0, endUs: 2_000_000 },
+    assets: new Map([["img-1", { path: "a.png", sizeBytes: 10, sha256: "a".repeat(64) }]]),
+    transformGroups: [{
+      groupId: "grp-camera",
+      memberClipIds: ["title-1", "img-clip-1"],
+      startUs: 0,
+      keyframes: [
+        { property: "position_x", frame: 0, value: 0, interpolation: "linear" },
+        { property: "position_x", frame: 30, value: 120, interpolation: "linear" },
+      ],
+    }],
+    layers: [
+      {
+        kind: "image",
+        clipId: "img-clip-1",
+        assetId: "img-1",
+        fitMode: "cover",
+        canvasBackgroundMode: "none",
+        effects: [
+          { effect_id: "e1", kind: "drop_shadow", intensity: 0.6, enabled: true },
+          { effect_id: "e2", kind: "vignette", intensity: 0.5, enabled: true },
+        ],
+        blendMode: "add",
+        clipMask: { shape: "ellipse", x_percent: 50, y_percent: 50, width_percent: 70, height_percent: 70, corner_radius_px: 0, feather_px: 0, invert: false },
+        startUs: 0,
+        endUs: 2_000_000,
+        trackIndex: 0,
+        visible: true,
+        order: 0,
+        keyframes: [],
+      },
+      {
+        kind: "text",
+        clipId: "title-1",
+        text: "Titre fusionné",
+        effects: [
+          { effect_id: "e3", kind: "glow", intensity: 0.8, enabled: true },
+          { effect_id: "e4", kind: "color_adjust", intensity: 0.5, enabled: true },
+        ],
+        blendMode: "screen",
+        clipMask: { shape: "rounded_rect", x_percent: 50, y_percent: 50, width_percent: 80, height_percent: 60, corner_radius_px: 24, feather_px: 8, invert: true },
+        startUs: 0,
+        endUs: 2_000_000,
+        trackIndex: 1,
+        visible: true,
+        order: 1,
+        fontSize: 64,
+        xPercent: 50,
+        yPercent: 50,
+        color: "#FFFFFF",
+        alignment: "center",
+        bold: true,
+        animations: [],
+        decorations: [],
+        tokens: [],
+        keyframes: [],
+      },
+    ],
+  };
+  const html = makeSceneHtml(prepared, urlFor);
+  assert.match(html, /drop-shadow\(0px 10\.80px 13\.20px rgba\(0,0,0,0\.43\)\)/u);
+  assert.match(html, /data-vignette=""/u);
+  assert.match(html, /mix-blend-mode:plus-lighter/u);
+  assert.match(html, /mix-blend-mode:screen/u);
+  assert.match(html, /clip-path:ellipse\(35\.000% 35\.000% at 50\.000% 50\.000%\)/u);
+  assert.match(html, /<mask id="hf-mask-0"/u);
+  assert.match(html, /"groupId":"grp-camera"/u);
+  for (const script of html.matchAll(/<script>([\s\S]*?)<\/script>/gu)) new Function(script[1]);
 });

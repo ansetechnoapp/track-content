@@ -23,9 +23,10 @@ use super::{
     egui, panel_resize,
 };
 use crate::editing_studio::{
-    AnimationProperty, AudioClipKind, ClipVisualVariation, Composition, CompositionAssetKind,
-    CompositionClipEffectKind, CompositionEditorState, CompositionTrack, KeyframeInterpolation,
-    TimelineDragMode, TimelineEdit, Workspace as StudioWorkspace, evaluate_property, frame_to_us,
+    AnimationProperty, AudioClipKind, ClipMaskShape, ClipVisualVariation, Composition,
+    CompositionAssetKind, CompositionBlendMode, CompositionClipEffectKind, CompositionClipMask,
+    CompositionEditorState, CompositionTrack, KeyframeInterpolation, TimelineDragMode,
+    TimelineEdit, Workspace as StudioWorkspace, evaluate_property, frame_to_us,
     max_keyframe_frame, prune_keyframes_for_clip, timeline_share_target_label, us_to_frame,
 };
 
@@ -2115,6 +2116,7 @@ enum EffectCategoryFilter {
     All,
     Color,
     Blur,
+    ShadowGlow,
 }
 
 impl EffectCategoryFilter {
@@ -2123,6 +2125,7 @@ impl EffectCategoryFilter {
             Self::All => "Tous",
             Self::Color => "Couleur",
             Self::Blur => "Flou",
+            Self::ShadowGlow => "Ombre & lueur",
         }
     }
 
@@ -2131,6 +2134,7 @@ impl EffectCategoryFilter {
             Self::All => true,
             Self::Color => kind.category() == "Couleur",
             Self::Blur => kind.category() == "Flou",
+            Self::ShadowGlow => kind.category() == "Ombre & lueur",
         }
     }
 }
@@ -2185,6 +2189,46 @@ fn composition_effects_contents(ui: &mut egui::Ui, workspace: &mut StudioWorkspa
                             )
                         })
                 })
+                .or_else(|| {
+                    composition
+                        .text_clips
+                        .iter()
+                        .find(|clip| clip.clip_id == clip_id)
+                        .map(|clip| {
+                            (
+                                clip.clip_id.clone(),
+                                if clip.text.trim().is_empty() {
+                                    "Texte".to_owned()
+                                } else {
+                                    clip.text.chars().take(28).collect()
+                                },
+                                "TEXTE",
+                                clip.start_us,
+                                clip.duration_us,
+                                composition.track_is_locked(&clip.track_id),
+                            )
+                        })
+                })
+                .or_else(|| {
+                    composition
+                        .graphic_clips
+                        .iter()
+                        .find(|clip| clip.clip_id == clip_id)
+                        .map(|clip| {
+                            (
+                                clip.clip_id.clone(),
+                                if clip.label.trim().is_empty() {
+                                    "Graphique".to_owned()
+                                } else {
+                                    clip.label.clone()
+                                },
+                                "GRAPHIQUE",
+                                clip.start_us,
+                                clip.duration_us,
+                                composition.track_is_locked(&clip.track_id),
+                            )
+                        })
+                })
         });
     let existing_effects = selected_clip
         .as_ref()
@@ -2207,7 +2251,7 @@ fn composition_effects_contents(ui: &mut egui::Ui, workspace: &mut StudioWorkspa
     );
     ui.add_space(4.0);
     ui.label(
-        egui::RichText::new("Glisse un effet sur un clip vidéo ou image de la timeline.")
+        egui::RichText::new("Glisse ou clique un effet pour tout clip visuel.")
             .size(TEXT_SMALL)
             .color(TEXT_MUTED()),
     );
@@ -2278,6 +2322,7 @@ fn composition_effects_contents(ui: &mut egui::Ui, workspace: &mut StudioWorkspa
             EffectCategoryFilter::All,
             EffectCategoryFilter::Color,
             EffectCategoryFilter::Blur,
+            EffectCategoryFilter::ShadowGlow,
         ] {
             if ui
                 .selectable_label(category == filter, filter.label())
@@ -2516,6 +2561,10 @@ fn paint_video_effect_thumbnail_at(
         CompositionClipEffectKind::Grayscale => egui::Color32::from_gray(160),
         CompositionClipEffectKind::Sepia => egui::Color32::from_rgb(193, 156, 103),
         CompositionClipEffectKind::GaussianBlur => egui::Color32::from_rgb(109, 155, 161),
+        CompositionClipEffectKind::DropShadow => egui::Color32::from_rgb(35, 42, 54),
+        CompositionClipEffectKind::Glow => egui::Color32::from_rgb(120, 210, 255),
+        CompositionClipEffectKind::ColorAdjust => egui::Color32::from_rgb(245, 158, 11),
+        CompositionClipEffectKind::Vignette => egui::Color32::from_rgb(24, 24, 32),
     };
 
     painter.rect_filled(rect, egui::CornerRadius::same(6), PANEL());
@@ -2588,6 +2637,49 @@ fn paint_video_effect_thumbnail_at(
                 egui::Color32::from_rgb(220, 240, 245),
             );
         }
+        CompositionClipEffectKind::DropShadow => {
+            let inner = rect.shrink(rect.width() * 0.18);
+            let shadow = inner.translate(egui::vec2(rect.width() * 0.06, rect.width() * 0.07));
+            painter.rect_filled(shadow, egui::CornerRadius::same(4), tint.gamma_multiply(0.85));
+            painter.rect_filled(
+                inner,
+                egui::CornerRadius::same(4),
+                egui::Color32::from_rgb(203, 213, 225),
+            );
+        }
+        CompositionClipEffectKind::Glow => {
+            let inner = rect.shrink(rect.width() * 0.14);
+            painter.rect_filled(
+                inner,
+                egui::CornerRadius::same(4),
+                egui::Color32::from_rgb(15, 23, 42),
+            );
+            painter.circle_filled(inner.center(), rect.width() * 0.22, tint.gamma_multiply(0.32));
+            painter.circle_filled(inner.center(), rect.width() * 0.12, tint);
+        }
+        CompositionClipEffectKind::ColorAdjust => {
+            let inner = rect.shrink(rect.width() * 0.14);
+            painter.rect_filled(inner, egui::CornerRadius::same(4), egui::Color32::from_rgb(30, 34, 48));
+            painter.circle_filled(
+                inner.center() - egui::vec2(rect.width() * 0.08, 0.0),
+                rect.width() * 0.13,
+                egui::Color32::from_rgb(56, 189, 248),
+            );
+            painter.circle_filled(
+                inner.center() + egui::vec2(rect.width() * 0.08, 0.0),
+                rect.width() * 0.13,
+                tint,
+            );
+        }
+        CompositionClipEffectKind::Vignette => {
+            let inner = rect.shrink(rect.width() * 0.14);
+            painter.rect_filled(inner, egui::CornerRadius::same(4), tint);
+            painter.circle_filled(
+                inner.center(),
+                rect.width() * 0.18,
+                egui::Color32::from_rgb(148, 163, 184),
+            );
+        }
     }
 }
 
@@ -2616,6 +2708,14 @@ fn composition_clip_effects_inspector(ui: &mut egui::Ui, workspace: &mut StudioW
                     .image_clips
                     .iter()
                     .any(|clip| clip.clip_id == clip_id)
+                || composition
+                    .text_clips
+                    .iter()
+                    .any(|clip| clip.clip_id == clip_id)
+                || composition
+                    .graphic_clips
+                    .iter()
+                    .any(|clip| clip.clip_id == clip_id)
         })
         .map(|track_id| {
             (
@@ -2632,6 +2732,12 @@ fn composition_clip_effects_inspector(ui: &mut egui::Ui, workspace: &mut StudioW
     };
     let composition_id = composition.composition_id.clone();
     let track_locked = composition.track_is_locked(&track_id);
+    let active_blend_mode = composition
+        .clip_blend_modes
+        .get(&clip_id)
+        .copied()
+        .unwrap_or_default();
+    let active_mask = composition.clip_masks.get(&clip_id).cloned();
     let read_only = workspace.composition.read_only();
     ui.add_space(10.0);
     ui.label(
@@ -2762,6 +2868,96 @@ fn composition_clip_effects_inspector(ui: &mut egui::Ui, workspace: &mut StudioW
     }
     if track_locked {
         ui.small("Piste verrouillée : les effets restent en lecture seule.");
+    }
+
+    ui.add_space(10.0);
+    ui.label(
+        egui::RichText::new("FUSION & MASQUE")
+            .small()
+            .strong()
+            .color(ACCENT()),
+    );
+    ui.add_space(4.0);
+    let mut selected_blend = active_blend_mode;
+    ui.add_enabled_ui(!track_locked && !read_only, |ui| {
+        egui::ComboBox::from_id_salt(("clip-blend-mode", &composition_id, &clip_id))
+            .selected_text(selected_blend.label())
+            .show_ui(ui, |ui| {
+                for mode in CompositionBlendMode::ALL {
+                    ui.selectable_value(&mut selected_blend, mode, mode.label());
+                }
+            });
+    });
+    if selected_blend != active_blend_mode {
+        workspace
+            .composition
+            .apply_edit(TimelineEdit::SetClipBlendMode {
+                clip_id: clip_id.clone(),
+                blend_mode: selected_blend,
+            });
+    }
+
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        let mut mask_enabled = active_mask.is_some();
+        if ui
+            .add_enabled_ui(!track_locked && !read_only, |ui| {
+                ui.checkbox(&mut mask_enabled, "Masque géométrique")
+            })
+            .inner
+            .changed()
+        {
+            workspace.composition.apply_edit(TimelineEdit::SetClipMask {
+                clip_id: clip_id.clone(),
+                mask: mask_enabled.then(CompositionClipMask::default),
+            });
+        }
+    });
+    if let Some(mut mask) = active_mask {
+        let mut mask_changed = false;
+        ui.add_enabled_ui(!track_locked && !read_only, |ui| {
+            egui::ComboBox::from_id_salt(("clip-mask-shape", &composition_id, &clip_id))
+                .selected_text(match mask.shape {
+                    ClipMaskShape::Rectangle => "Rectangle",
+                    ClipMaskShape::RoundedRect => "Rectangle arrondi",
+                    ClipMaskShape::Ellipse => "Ellipse",
+                })
+                .show_ui(ui, |ui| {
+                    mask_changed |= ui
+                        .selectable_value(&mut mask.shape, ClipMaskShape::Rectangle, "Rectangle")
+                        .changed();
+                    mask_changed |= ui
+                        .selectable_value(
+                            &mut mask.shape,
+                            ClipMaskShape::RoundedRect,
+                            "Rectangle arrondi",
+                        )
+                        .changed();
+                    mask_changed |= ui
+                        .selectable_value(&mut mask.shape, ClipMaskShape::Ellipse, "Ellipse")
+                        .changed();
+                });
+            let resp_w = ui.add(
+                egui::Slider::new(&mut mask.width_percent, 10.0..=100.0)
+                    .text("Largeur")
+                    .suffix(" %"),
+            );
+            let resp_h = ui.add(
+                egui::Slider::new(&mut mask.height_percent, 10.0..=100.0)
+                    .text("Hauteur")
+                    .suffix(" %"),
+            );
+            let resp_inv = ui.checkbox(&mut mask.invert, "Inverser le masque");
+            mask_changed |= (resp_w.drag_stopped() || resp_w.lost_focus())
+                || (resp_h.drag_stopped() || resp_h.lost_focus())
+                || resp_inv.changed();
+        });
+        if mask_changed {
+            workspace.composition.apply_edit(TimelineEdit::SetClipMask {
+                clip_id: clip_id.clone(),
+                mask: Some(mask),
+            });
+        }
     }
 }
 

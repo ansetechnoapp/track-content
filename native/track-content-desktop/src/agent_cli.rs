@@ -362,6 +362,21 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         {
             editing_studio::script_visuals_import(request_path)
         }
+        [command, group, action]
+            if command == "editing-studio" && group == "motion" && action == "capabilities" =>
+        {
+            editing_studio::motion_capabilities()
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "motion" && action == "validate" =>
+        {
+            editing_studio::motion_validate(request_path)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "motion" && action == "preview-frames" =>
+        {
+            editing_studio::motion_preview_frames(request_path)
+        }
         [command, group, action, project_id]
             if command == "editing-studio" && group == "code-artefacts" && action == "scan" =>
         {

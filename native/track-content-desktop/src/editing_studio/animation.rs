@@ -689,6 +689,28 @@ fn clip_animation_range(composition: &Composition, clip_id: &str) -> Option<(i64
                 .find(|clip| clip.clip_id == clip_id)
                 .map(|clip| (clip.duration_us, true))
         })
+        .or_else(|| transform_group_range(composition, clip_id).map(|(_, d)| (d, false)))
+}
+
+pub fn transform_group_time_span(composition: &Composition, group_id: &str) -> Option<(i64, i64)> {
+    let group = composition
+        .transform_groups
+        .iter()
+        .find(|candidate| candidate.group_id == group_id)?;
+    let mut min_start = i64::MAX;
+    let mut max_end = i64::MIN;
+    for member_id in &group.member_clip_ids {
+        if let Some((start_us, duration_us, _)) = composition.clip_timing_on_track(member_id) {
+            min_start = min_start.min(start_us);
+            max_end = max_end.max(start_us.saturating_add(duration_us));
+        }
+    }
+    (min_start < max_end).then_some((min_start, max_end))
+}
+
+fn transform_group_range(composition: &Composition, group_id: &str) -> Option<(i64, i64)> {
+    let (start_us, end_us) = transform_group_time_span(composition, group_id)?;
+    Some((start_us, end_us.saturating_sub(start_us)))
 }
 
 fn cubic_bezier(t: f64, p0: f64, p1: f64, p2: f64, p3: f64) -> f64 {

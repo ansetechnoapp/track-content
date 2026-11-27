@@ -296,7 +296,17 @@ export function validateUnsupportedFeatures(composition) {
   }
   validateVideoFitModes(composition.video_fit_modes, composition.video_clips);
   validateVisualFraming(composition);
-  validateClipEffects(composition.clip_effects, composition.video_clips, composition.image_clips);
+  const allVisualClips = [
+    ...composition.video_clips,
+    ...composition.image_clips,
+    ...composition.text_clips,
+    ...composition.graphic_clips,
+    ...composition.quiz_clips,
+  ];
+  validateClipEffects(composition.clip_effects, allVisualClips);
+  validateClipBlendModes(composition.clip_blend_modes, allVisualClips);
+  validateClipMasks(composition.clip_masks, allVisualClips);
+  validateTransformGroups(composition.transform_groups, allVisualClips);
   composition.clip_visual_variations = validateClipVisualVariations(
     composition.clip_visual_variations,
     composition.video_clips,
@@ -330,15 +340,31 @@ export function validateUnsupportedFeatures(composition) {
   }
 }
 
-function validateClipEffects(rawEffects, videoClips, imageClips) {
+const SUPPORTED_CLIP_EFFECT_KINDS = new Set([
+  "grayscale",
+  "sepia",
+  "gaussian_blur",
+  "drop_shadow",
+  "glow",
+  "color_adjust",
+  "vignette",
+]);
+const SUPPORTED_BLEND_MODES = new Set([
+  "normal",
+  "add",
+  "multiply",
+  "screen",
+  "darken",
+  "lighten",
+]);
+const SUPPORTED_MASK_SHAPES = new Set(["rectangle", "rounded_rect", "ellipse"]);
+
+function validateClipEffects(rawEffects, visualClips) {
   const effectsByClip = rawEffects === undefined ? {} : rawEffects;
   if (effectsByClip === null || typeof effectsByClip !== "object" || Array.isArray(effectsByClip)) {
     fail("La pile des effets vidéo du manifeste est invalide.");
   }
-  const visualClipIds = new Set([
-    ...videoClips.map((clip) => String(clip?.clip_id || "")),
-    ...imageClips.map((clip) => String(clip?.clip_id || "")),
-  ]);
+  const visualClipIds = new Set(visualClips.map((clip) => String(clip?.clip_id || "")));
   let total = 0;
   for (const [clipId, effects] of Object.entries(effectsByClip)) {
     if (!visualClipIds.has(clipId) || !Array.isArray(effects) || effects.length > 16) {
@@ -351,7 +377,7 @@ function validateClipEffects(rawEffects, videoClips, imageClips) {
       const effectId = String(effect?.effect_id || "");
       const intensity = Number(effect?.intensity);
       if (!effectId || ids.has(effectId)
-        || !["grayscale", "sepia", "gaussian_blur"].includes(String(effect?.kind || ""))
+        || !SUPPORTED_CLIP_EFFECT_KINDS.has(String(effect?.kind || ""))
         || !Number.isFinite(intensity) || intensity < 0 || intensity > 1
         || (effect?.enabled !== undefined && typeof effect.enabled !== "boolean")) {
         fail("Un effet vidéo contient un identifiant, une intensité ou un état invalide.");
@@ -360,6 +386,75 @@ function validateClipEffects(rawEffects, videoClips, imageClips) {
     }
   }
   return effectsByClip;
+}
+
+function validateClipBlendModes(rawBlendModes, visualClips) {
+  const modes = rawBlendModes === undefined ? {} : rawBlendModes;
+  if (modes === null || typeof modes !== "object" || Array.isArray(modes)) {
+    fail("Les modes de fusion du manifeste sont invalides.");
+  }
+  const visualClipIds = new Set(visualClips.map((clip) => String(clip?.clip_id || "")));
+  for (const [clipId, blendMode] of Object.entries(modes)) {
+    if (!visualClipIds.has(clipId) || !SUPPORTED_BLEND_MODES.has(String(blendMode || ""))) {
+      fail("Un mode de fusion pointe vers un clip absent ou utilise une valeur non prise en charge.");
+    }
+  }
+  return modes;
+}
+
+function validateClipMasks(rawMasks, visualClips) {
+  const masks = rawMasks === undefined ? {} : rawMasks;
+  if (masks === null || typeof masks !== "object" || Array.isArray(masks)) {
+    fail("Les masques du manifeste sont invalides.");
+  }
+  const visualClipIds = new Set(visualClips.map((clip) => String(clip?.clip_id || "")));
+  for (const [clipId, mask] of Object.entries(masks)) {
+    if (!visualClipIds.has(clipId) || !mask || typeof mask !== "object" || Array.isArray(mask)) {
+      fail("Un masque pointe vers un clip absent ou contient une structure invalide.");
+    }
+    const x = Number(mask.x_percent ?? 50);
+    const y = Number(mask.y_percent ?? 50);
+    const w = Number(mask.width_percent ?? 80);
+    const h = Number(mask.height_percent ?? 80);
+    const r = Number(mask.corner_radius_px ?? 0);
+    const feather = Number(mask.feather_px ?? 0);
+    if (!SUPPORTED_MASK_SHAPES.has(String(mask.shape || "rectangle"))
+      || !Number.isFinite(x) || x < 0 || x > 100
+      || !Number.isFinite(y) || y < 0 || y > 100
+      || !Number.isFinite(w) || w < 0.1 || w > 100
+      || !Number.isFinite(h) || h < 0.1 || h > 100
+      || !Number.isFinite(r) || r < 0 || r > 512
+      || !Number.isFinite(feather) || feather < 0 || feather > 128
+      || (mask.invert !== undefined && typeof mask.invert !== "boolean")) {
+      fail("Les dimensions ou options d’un masque de clip sont invalides.");
+    }
+  }
+  return masks;
+}
+
+function validateTransformGroups(rawGroups, visualClips) {
+  const groups = rawGroups === undefined ? [] : rawGroups;
+  if (!Array.isArray(groups)) fail("La liste des groupes de transformation est invalide.");
+  const visualClipIds = new Set(visualClips.map((clip) => String(clip?.clip_id || "")));
+  const groupIds = new Set();
+  const assignedMembers = new Set();
+  for (const group of groups) {
+    const groupId = String(group?.group_id || "");
+    const members = group?.member_clip_ids;
+    if (!groupId || groupIds.has(groupId) || visualClipIds.has(groupId)
+      || !Array.isArray(members) || members.length === 0) {
+      fail("Un groupe de transformation du manifeste est invalide.");
+    }
+    groupIds.add(groupId);
+    for (const memberId of members) {
+      const id = String(memberId || "");
+      if (!visualClipIds.has(id) || assignedMembers.has(id)) {
+        fail("Un groupe de transformation référence un clip absent ou déjà groupé.");
+      }
+      assignedMembers.add(id);
+    }
+  }
+  return groups;
 }
 
 export function validateClipVisualVariations(rawVariations, videoClips) {
@@ -715,6 +810,8 @@ async function prepare(args, desktop) {
       kind: "image",
       clipId,
       effects: composition.clip_effects?.[clipId] || [],
+      blendMode: composition.clip_blend_modes?.[clipId] || "normal",
+      clipMask: composition.clip_masks?.[clipId] || null,
       assetId,
       startUs: timing.startUs,
       endUs: timing.endUs,
@@ -746,6 +843,8 @@ async function prepare(args, desktop) {
       kind: "video",
       clipId,
       effects: composition.clip_effects?.[clipId] || [],
+      blendMode: composition.clip_blend_modes?.[clipId] || "normal",
+      clipMask: composition.clip_masks?.[clipId] || null,
       assetId,
       startUs: timing.startUs,
       endUs: timing.endUs,
@@ -817,6 +916,9 @@ async function prepare(args, desktop) {
       layers.push({
         kind: "text",
         clipId,
+        effects: composition.clip_effects?.[clipId] || [],
+        blendMode: composition.clip_blend_modes?.[clipId] || "normal",
+        clipMask: composition.clip_masks?.[clipId] || null,
         codeMotion,
         text: String(clip.text || ""),
         startUs: timing.startUs,
@@ -895,6 +997,9 @@ async function prepare(args, desktop) {
       layers.push({
         kind: "graphic",
         clipId,
+        effects: composition.clip_effects?.[clipId] || [],
+        blendMode: composition.clip_blend_modes?.[clipId] || "normal",
+        clipMask: composition.clip_masks?.[clipId] || null,
         codeMotion,
         label,
         placeholderLabel: clip.placeholder_label ?? clip.placeholderLabel ?? null,
@@ -955,6 +1060,9 @@ async function prepare(args, desktop) {
       layers.push({
         kind: "quiz",
         clipId,
+        effects: composition.clip_effects?.[clipId] || [],
+        blendMode: composition.clip_blend_modes?.[clipId] || "normal",
+        clipMask: composition.clip_masks?.[clipId] || null,
         draft,
         subject: String(clip.subject || "DRAPEAUX D’AFRIQUE"),
         backgroundColor: String(clip.background_color),
@@ -1052,6 +1160,17 @@ async function prepare(args, desktop) {
     const info = await lstat(path.dirname(file));
     if (!info.isDirectory() || info.isSymbolicLink()) fail("Un dossier de sortie n’est pas un dossier local sûr.");
   }
+  const layerSpanById = new Map(layers.map((layer) => [layer.clipId, layer]));
+  const transformGroups = (composition.transform_groups || []).map((group) => {
+    const spans = (group.member_clip_ids || []).map((id) => layerSpanById.get(id)).filter(Boolean);
+    const startUs = spans.length ? Math.min(...spans.map((span) => span.startUs)) : 0;
+    return {
+      groupId: String(group.group_id),
+      memberClipIds: [...(group.member_clip_ids || []).map(String)],
+      startUs,
+      keyframes: keyframesByClip.get(String(group.group_id)) || [],
+    };
+  });
   return {
     composition,
     projectId,
@@ -1063,6 +1182,7 @@ async function prepare(args, desktop) {
     assets,
     usedAssetIds: [...usedAssetIds],
     layers,
+    transformGroups,
     hasCodeMotion: layers.some((layer) => layer.codeMotion),
     audioSources,
     width: dimensions.width,

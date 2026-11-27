@@ -23,5 +23,6 @@ Ce fichier reste le marqueur de racine du dépôt et l’entrée vers les consig
 | Logiciel natif de bureau et intégration WebView2 | [07-logiciel-de-bureau.md](memory/agents/07-logiciel-de-bureau.md) |
 | Moteur vidéo PixiJS/WebGL 2/WebCodecs — migration Canvas 2D et HyperFrames, Remotion interdit | [08-remotion-hyperframes.md](memory/agents/08-remotion-hyperframes.md) |
 | Motion design — méthode de conception, chorégraphie, exemples et critique visuelle obligatoires | [11-motion-design.md](memory/agents/11-motion-design.md) |
+| Échelle créative agents (équivalent AE / Illustrator 80/20, routage et CLI `editing-studio motion`) | [12-echelle-creative-agents.md](memory/agents/12-echelle-creative-agents.md) |
 
 Les consignes du registre de production restent dans [project/AGENTS.md](project/AGENTS.md) et [project/Index.md](project/Index.md). Pour les commandes, suivre leurs guides et registres indiqués dans l’index thématique.

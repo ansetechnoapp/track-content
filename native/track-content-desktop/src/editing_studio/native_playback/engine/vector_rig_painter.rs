@@ -648,6 +648,61 @@ pub fn paint_vector_rig(
                     );
                 }
             }
+            VectorRigElement::Path {
+                d,
+                view_box,
+                fill,
+                stroke,
+                stroke_width,
+                line_cap: _,
+                trim_start,
+                trim_end,
+                alpha,
+            } => {
+                let Ok(subpaths) = crate::editing_studio::svg_path::flatten_svg_path(d) else {
+                    continue;
+                };
+                let a = alpha.evaluate(progress, intro);
+                let vb = view_box.unwrap_or([0.0, 0.0, 100.0, 100.0]);
+                let vw = vb[2].max(0.001);
+                let vh = vb[3].max(0.001);
+                let map_pt = |pt: [f32; 2]| {
+                    egui::pos2(
+                        rect.left() + ((pt[0] - vb[0]) / vw) * rect.width(),
+                        rect.top() + ((pt[1] - vb[1]) / vh) * rect.height(),
+                    )
+                };
+                if let Some(fill_col) =
+                    resolve_color(fill.as_deref(), accent, surface, border, accent)
+                {
+                    let fill_col = fade(fill_col, a);
+                    for sp in &subpaths {
+                        if sp.closed && sp.points.len() >= 3 {
+                            let pts: Vec<egui::Pos2> =
+                                sp.points.iter().copied().map(map_pt).collect();
+                            painter.add(egui::Shape::convex_polygon(
+                                pts,
+                                fill_col,
+                                egui::Stroke::NONE,
+                            ));
+                        }
+                    }
+                }
+                if let Some(stroke_col) =
+                    resolve_color(stroke.as_deref(), accent, surface, border, border)
+                    && *stroke_width > 0.0
+                {
+                    let ts = trim_start.evaluate(progress, intro).clamp(0.0, 1.0);
+                    let te = trim_end.evaluate(progress, intro).clamp(0.0, 1.0);
+                    let sliced = crate::editing_studio::svg_path::slice_subpaths(&subpaths, ts, te);
+                    let egui_stroke =
+                        egui::Stroke::new((*stroke_width * scale).max(0.6), fade(stroke_col, a));
+                    for pts in sliced {
+                        let mapped: Vec<egui::Pos2> = pts.into_iter().map(map_pt).collect();
+                        painter.add(egui::Shape::line(mapped, egui_stroke));
+                    }
+                }
+            }
         }
     }
 }

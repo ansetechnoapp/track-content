@@ -366,7 +366,7 @@
       clipEffects[clipId] = effects.map((effect) => {
         const kind = first(effect, "kind", "kind", "");
         const intensity = Number(effect.intensity);
-        if (!clipId || !["grayscale", "sepia", "gaussian_blur"].includes(kind)
+        if (!clipId || !["grayscale", "sepia", "gaussian_blur", "drop_shadow", "glow", "color_adjust", "vignette"].includes(kind)
           || !Number.isFinite(intensity) || intensity < 0 || intensity > 1) {
           throw new Error("Un effet vidéo contient une valeur invalide.");
         }
@@ -378,6 +378,37 @@
         };
       });
     }
+    const sourceBlendModes = first(source, "clipBlendModes", "clip_blend_modes", {}) || {};
+    const clipBlendModes = {};
+    for (const [clipId, mode] of Object.entries(sourceBlendModes)) {
+      const m = String(mode || "normal");
+      if (!clipId || !["normal", "add", "multiply", "screen", "darken", "lighten"].includes(m)) {
+        throw new Error("Un mode de fusion de la composition est invalide.");
+      }
+      clipBlendModes[clipId] = m;
+    }
+    const sourceClipMasks = first(source, "clipMasks", "clip_masks", {}) || {};
+    const clipMasks = {};
+    for (const [clipId, mask] of Object.entries(sourceClipMasks)) {
+      if (!clipId || !mask || typeof mask !== "object") continue;
+      clipMasks[clipId] = {
+        shape: String(first(mask, "shape", "shape", "rectangle")),
+        xPercent: Number(first(mask, "xPercent", "x_percent", 50)),
+        yPercent: Number(first(mask, "yPercent", "y_percent", 50)),
+        widthPercent: Number(first(mask, "widthPercent", "width_percent", 80)),
+        heightPercent: Number(first(mask, "heightPercent", "height_percent", 80)),
+        cornerRadiusPx: Number(first(mask, "cornerRadiusPx", "corner_radius_px", 0)),
+        featherPx: Number(first(mask, "featherPx", "feather_px", 0)),
+        invert: Boolean(first(mask, "invert", "invert", false)),
+      };
+    }
+    const sourceTransformGroups = first(source, "transformGroups", "transform_groups", []) || [];
+    const transformGroups = Array.isArray(sourceTransformGroups)
+      ? sourceTransformGroups.map((group) => ({
+          groupId: String(first(group, "groupId", "group_id", "")),
+          memberClipIds: (first(group, "memberClipIds", "member_clip_ids", []) || []).map(String),
+        })).filter((g) => g.groupId)
+      : [];
     const sourceTracks = first(source, "tracks", "tracks", []) || [];
     if (!Array.isArray(sourceTracks)) throw new Error("La liste des pistes de la composition est invalide.");
     const tracks = sourceTracks.map((track) => ({
@@ -547,6 +578,9 @@
       canvasBackgroundColors,
       clipVisualVariations,
       clipEffects,
+      clipBlendModes,
+      clipMasks,
+      transformGroups,
       tracks,
       soloTrackId,
       imageSequencers: normalizedImageSequencers,
@@ -1228,6 +1262,182 @@
     return points;
   }
 
+  function flattenSvgPath(d) {
+    const tokens = String(d || "").match(/[a-zA-Z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/gu) || [];
+    const subpaths = [];
+    let current = null;
+    let cx = 0, cy = 0, sx = 0, sy = 0;
+    let lastCmd = "", lastCpX = 0, lastCpY = 0;
+    let idx = 0;
+    const isNum = (tok) => tok !== undefined && !/^[a-zA-Z]$/u.test(tok);
+    const num = () => (idx < tokens.length && isNum(tokens[idx]) ? Number(tokens[idx++]) : 0);
+    const pushPt = (x, y) => {
+      if (!current) {
+        current = { points: [], closed: false };
+        subpaths.push(current);
+      }
+      current.points.push([x, y]);
+    };
+    const sampleCubic = (x0, y0, x1, y1, x2, y2, x3, y3) => {
+      for (let step = 1; step <= 16; step += 1) {
+        const t = step / 16, mt = 1 - t;
+        pushPt(
+          mt * mt * mt * x0 + 3 * mt * mt * t * x1 + 3 * mt * t * t * x2 + t * t * t * x3,
+          mt * mt * mt * y0 + 3 * mt * mt * t * y1 + 3 * mt * t * t * y2 + t * t * t * y3,
+        );
+      }
+    };
+    const sampleQuad = (x0, y0, x1, y1, x2, y2) => {
+      for (let step = 1; step <= 12; step += 1) {
+        const t = step / 12, mt = 1 - t;
+        pushPt(
+          mt * mt * x0 + 2 * mt * t * x1 + t * t * x2,
+          mt * mt * y0 + 2 * mt * t * y1 + t * t * y2,
+        );
+      }
+    };
+    while (idx < tokens.length) {
+      const cmd = /^[a-zA-Z]$/u.test(tokens[idx]) ? tokens[idx++] : lastCmd;
+      if (!cmd) break;
+      const rel = cmd === cmd.toLowerCase();
+      const upper = cmd.toUpperCase();
+      if (upper === "M") {
+        let first = true;
+        while (idx < tokens.length && isNum(tokens[idx])) {
+          const nx = num() + (rel ? cx : 0), ny = num() + (rel ? cy : 0);
+          if (first) {
+            current = { points: [[nx, ny]], closed: false };
+            subpaths.push(current);
+            sx = nx; sy = ny;
+            first = false;
+          } else {
+            pushPt(nx, ny);
+          }
+          cx = nx; cy = ny;
+        }
+        lastCmd = rel ? "l" : "L";
+      } else if (upper === "L") {
+        while (idx < tokens.length && isNum(tokens[idx])) {
+          cx = num() + (rel ? cx : 0); cy = num() + (rel ? cy : 0);
+          pushPt(cx, cy);
+        }
+        lastCmd = cmd;
+      } else if (upper === "H") {
+        while (idx < tokens.length && isNum(tokens[idx])) {
+          cx = num() + (rel ? cx : 0);
+          pushPt(cx, cy);
+        }
+        lastCmd = cmd;
+      } else if (upper === "V") {
+        while (idx < tokens.length && isNum(tokens[idx])) {
+          cy = num() + (rel ? cy : 0);
+          pushPt(cx, cy);
+        }
+        lastCmd = cmd;
+      } else if (upper === "C") {
+        while (idx < tokens.length && isNum(tokens[idx])) {
+          const x1 = num() + (rel ? cx : 0), y1 = num() + (rel ? cy : 0);
+          const x2 = num() + (rel ? cx : 0), y2 = num() + (rel ? cy : 0);
+          const x3 = num() + (rel ? cx : 0), y3 = num() + (rel ? cy : 0);
+          sampleCubic(cx, cy, x1, y1, x2, y2, x3, y3);
+          lastCpX = x2; lastCpY = y2; cx = x3; cy = y3;
+        }
+        lastCmd = cmd;
+      } else if (upper === "S") {
+        while (idx < tokens.length && isNum(tokens[idx])) {
+          const x1 = /[CcSs]/u.test(lastCmd) ? 2 * cx - lastCpX : cx;
+          const y1 = /[CcSs]/u.test(lastCmd) ? 2 * cy - lastCpY : cy;
+          const x2 = num() + (rel ? cx : 0), y2 = num() + (rel ? cy : 0);
+          const x3 = num() + (rel ? cx : 0), y3 = num() + (rel ? cy : 0);
+          sampleCubic(cx, cy, x1, y1, x2, y2, x3, y3);
+          lastCpX = x2; lastCpY = y2; cx = x3; cy = y3;
+          lastCmd = cmd;
+        }
+      } else if (upper === "Q") {
+        while (idx < tokens.length && isNum(tokens[idx])) {
+          const x1 = num() + (rel ? cx : 0), y1 = num() + (rel ? cy : 0);
+          const x2 = num() + (rel ? cx : 0), y2 = num() + (rel ? cy : 0);
+          sampleQuad(cx, cy, x1, y1, x2, y2);
+          lastCpX = x1; lastCpY = y1; cx = x2; cy = y2;
+        }
+        lastCmd = cmd;
+      } else if (upper === "T") {
+        while (idx < tokens.length && isNum(tokens[idx])) {
+          const x1 = /[QqTt]/u.test(lastCmd) ? 2 * cx - lastCpX : cx;
+          const y1 = /[QqTt]/u.test(lastCmd) ? 2 * cy - lastCpY : cy;
+          const x2 = num() + (rel ? cx : 0), y2 = num() + (rel ? cy : 0);
+          sampleQuad(cx, cy, x1, y1, x2, y2);
+          lastCpX = x1; lastCpY = y1; cx = x2; cy = y2;
+          lastCmd = cmd;
+        }
+      } else if (upper === "A") {
+        while (idx < tokens.length && isNum(tokens[idx])) {
+          num(); num(); num(); num(); num();
+          const ex = num() + (rel ? cx : 0), ey = num() + (rel ? cy : 0);
+          pushPt(ex, ey);
+          cx = ex; cy = ey;
+        }
+        lastCmd = cmd;
+      } else if (upper === "Z") {
+        if (current) {
+          current.closed = true;
+          if (current.points.length) pushPt(sx, sy);
+        }
+        cx = sx; cy = sy;
+        lastCmd = cmd;
+      } else {
+        break;
+      }
+    }
+    return subpaths;
+  }
+
+  function slicePathSubpaths(subpaths, trimStart, trimEnd) {
+    const lo = Math.min(trimStart, trimEnd), hi = Math.max(trimStart, trimEnd);
+    if (hi - lo <= 0.0001) return [];
+    let totalLen = 0;
+    const lengths = subpaths.map((sp) => {
+      let len = 0;
+      for (let i = 1; i < sp.points.length; i += 1) {
+        len += Math.hypot(sp.points[i][0] - sp.points[i - 1][0], sp.points[i][1] - sp.points[i - 1][1]);
+      }
+      totalLen += len;
+      return len;
+    });
+    if (totalLen <= 0.0001) return [];
+    const targetStart = lo * totalLen, targetEnd = hi * totalLen;
+    const out = [];
+    let cursor = 0;
+    for (let s = 0; s < subpaths.length; s += 1) {
+      const sp = subpaths[s], spLen = lengths[s];
+      if (cursor + spLen < targetStart || cursor > targetEnd || sp.points.length < 2) {
+        cursor += spLen;
+        continue;
+      }
+      const pts = [];
+      let segStart = cursor;
+      for (let i = 1; i < sp.points.length; i += 1) {
+        const [ax, ay] = sp.points[i - 1], [bx, by] = sp.points[i];
+        const segLen = Math.hypot(bx - ax, by - ay);
+        const segEnd = segStart + segLen;
+        if (segLen > 0.00001 && segEnd >= targetStart && segStart <= targetEnd) {
+          const t0 = Math.max(0, (targetStart - segStart) / segLen);
+          const t1 = Math.min(1, (targetEnd - segStart) / segLen);
+          if (t1 >= t0) {
+            const px0 = ax + (bx - ax) * t0, py0 = ay + (by - ay) * t0;
+            const px1 = ax + (bx - ax) * t1, py1 = ay + (by - ay) * t1;
+            if (!pts.length) pts.push([px0, py0]);
+            pts.push([px1, py1]);
+          }
+        }
+        segStart = segEnd;
+      }
+      if (pts.length >= 2) out.push(pts);
+      cursor += spLen;
+    }
+    return out;
+  }
+
   function paintVectorRig(graphics, rig, box, ink, progress, intro) {
     if (!rig || !Array.isArray(rig.elements) || box.w <= 1 || box.h <= 1) return;
     const scale = Math.min(3, Math.max(0.35, Math.sqrt(box.w * box.h) / 200));
@@ -1449,6 +1659,42 @@
           }
           break;
         }
+        case "path": {
+          const alpha = Math.min(1, Math.max(0, rigEvalNumber(el.alpha ?? 1, progress, intro)));
+          const fill = rigColor(el.fill, ink, null);
+          const stroke = rigColor(el.stroke, ink, null);
+          const sw = Math.max(0.6, Number(el.stroke_width ?? 1.5) * scale);
+          const vb = Array.isArray(el.view_box) && el.view_box.length === 4 ? el.view_box : [0, 0, 100, 100];
+          const vw = Math.max(0.001, Number(vb[2]) || 100), vh = Math.max(0.001, Number(vb[3]) || 100);
+          const mapX = (px) => box.x + ((px - (Number(vb[0]) || 0)) / vw) * box.w;
+          const mapY = (py) => box.y + ((py - (Number(vb[1]) || 0)) / vh) * box.h;
+          const subpaths = flattenSvgPath(el.d);
+          if (fill) {
+            for (const sp of subpaths) {
+              if (sp.points.length < 3) continue;
+              graphics.moveTo(mapX(sp.points[0][0]), mapY(sp.points[0][1]));
+              for (let i = 1; i < sp.points.length; i += 1) {
+                graphics.lineTo(mapX(sp.points[i][0]), mapY(sp.points[i][1]));
+              }
+              if (sp.closed) graphics.closePath();
+              graphics.fill({ color: fill, alpha });
+            }
+          }
+          if (stroke && Number(el.stroke_width ?? 1.5) > 0) {
+            const ts = Math.min(1, Math.max(0, rigEvalNumber(el.trim_start ?? 0, progress, intro)));
+            const te = Math.min(1, Math.max(0, rigEvalNumber(el.trim_end ?? 1, progress, intro)));
+            const sliced = slicePathSubpaths(subpaths, ts, te);
+            const cap = ["round", "butt", "square"].includes(el.line_cap) ? el.line_cap : "round";
+            for (const pts of sliced) {
+              graphics.moveTo(mapX(pts[0][0]), mapY(pts[0][1]));
+              for (let i = 1; i < pts.length; i += 1) {
+                graphics.lineTo(mapX(pts[i][0]), mapY(pts[i][1]));
+              }
+              graphics.stroke({ color: stroke, width: sw, alpha, cap, join: "round" });
+            }
+          }
+          break;
+        }
         default:
           break;
       }
@@ -1499,17 +1745,42 @@
     }
   }
 
+  function cleanupClipAux(node) {
+    if (!node) return;
+    for (const key of ["__tcAuxShadow", "__tcAuxGlow", "__tcAuxVignette", "__tcAuxMask"]) {
+      const gfx = node[key];
+      if (!gfx) continue;
+      if (key === "__tcAuxMask" && node.mask === gfx) node.mask = null;
+      try { gfx.parent?.removeChild(gfx); gfx.destroy(); } catch {}
+      node[key] = null;
+    }
+  }
+
   function applyClipEffects(PIXI, sprite, clip, currentComposition) {
     const effects = currentComposition.clipEffects[clip.id] || [];
     const lookEnabled = currentComposition.clipVisualVariations?.[clip.id]?.subtle_look === true
       || clip.visualVariations?.subtle_look === true;
+    const blendMode = ({
+      normal: "normal",
+      add: "add",
+      multiply: "multiply",
+      screen: "screen",
+      darken: "min",
+      lighten: "max",
+    })[String(currentComposition.clipBlendModes?.[clip.id] || "normal")] || "normal";
+    if (sprite.blendMode !== blendMode) sprite.blendMode = blendMode;
+    const maskSpec = currentComposition.clipMasks?.[clip.id] || null;
     const signature = [
       lookEnabled ? "look" : "",
+      maskSpec ? JSON.stringify(maskSpec) : "",
       ...effects.map((effect) => `${effect.id}:${effect.kind}:${effect.intensity}:${effect.enabled}`),
     ].join("|");
     if (sprite.__tcEffectSignature === signature) return;
     for (const oldFilter of sprite.filters || []) oldFilter.destroy?.();
     const filters = [];
+    let dropShadowIntensity = 0;
+    let glowIntensity = 0;
+    let vignetteIntensity = 0;
     for (const effect of effects) {
       if (!effect.enabled || effect.intensity <= 0) continue;
       if (effect.kind === "grayscale") {
@@ -1531,6 +1802,21 @@
           quality: 2,
           kernelSize: 5,
         }));
+      } else if (effect.kind === "color_adjust") {
+        const filter = new PIXI.ColorMatrixFilter();
+        filter.contrast(effect.intensity * 0.28, false);
+        filter.saturate(effect.intensity * 0.35, true);
+        filter.brightness(1 + effect.intensity * 0.06, true);
+        filters.push(filter);
+      } else if (effect.kind === "drop_shadow") {
+        dropShadowIntensity = Math.max(dropShadowIntensity, effect.intensity);
+      } else if (effect.kind === "glow") {
+        glowIntensity = Math.max(glowIntensity, effect.intensity);
+        const filter = new PIXI.ColorMatrixFilter();
+        filter.brightness(1 + effect.intensity * 0.14, false);
+        filters.push(filter);
+      } else if (effect.kind === "vignette") {
+        vignetteIntensity = Math.max(vignetteIntensity, effect.intensity);
       }
     }
     if (lookEnabled) {
@@ -1540,6 +1826,7 @@
       filters.push(filter);
     }
     sprite.filters = filters.length ? filters : null;
+    sprite.__tcAuxSpec = { dropShadowIntensity, glowIntensity, vignetteIntensity, maskSpec };
     sprite.__tcEffectSignature = signature;
   }
 
@@ -1760,9 +2047,136 @@
       sprite.__tcBaseTransform = { scaleX: sprite.scale.x, scaleY: sprite.scale.y };
     }
 
+    function resolveGroupTransform(clipId, timeUs) {
+      const group = (composition.transformGroups || []).find((g) => g.memberClipIds.includes(clipId));
+      if (!group) return null;
+      const allClips = [
+        ...composition.videoClips,
+        ...composition.imageClips,
+        ...composition.textClips,
+        ...composition.graphicClips,
+        ...composition.quizClips,
+      ];
+      let startUs = Infinity;
+      for (const id of group.memberClipIds) {
+        const found = allClips.find((item) => item.id === id);
+        if (found) startUs = Math.min(startUs, found.startUs);
+      }
+      const groupClip = { id: group.groupId, startUs: Number.isFinite(startUs) ? startUs : 0 };
+      return {
+        px: evaluateProperty(composition, groupClip, "position_x", timeUs, 0),
+        py: evaluateProperty(composition, groupClip, "position_y", timeUs, 0),
+        sx: evaluateProperty(composition, groupClip, "scale_x", timeUs, 1),
+        sy: evaluateProperty(composition, groupClip, "scale_y", timeUs, 1),
+        r: evaluateProperty(composition, groupClip, "rotation_degrees", timeUs, 0),
+        o: evaluateProperty(composition, groupClip, "opacity", timeUs, 1),
+      };
+    }
+
+    function ensureAuxGraphic(sprite, key, zDelta, blurStrength = 0) {
+      let gfx = sprite[key];
+      if (!gfx) {
+        gfx = new PIXI.Graphics();
+        if (blurStrength > 0) {
+          gfx.filters = [new PIXI.BlurFilter({ strength: blurStrength, quality: 2, kernelSize: 5 })];
+        }
+        stage.addChild(gfx);
+        sprite[key] = gfx;
+      }
+      gfx.zIndex = (Number(sprite.zIndex) || 0) + zDelta;
+      gfx.visible = sprite.visible;
+      return gfx;
+    }
+
+    function removeAuxGraphic(sprite, key) {
+      const gfx = sprite[key];
+      if (!gfx) return;
+      if (key === "__tcAuxMask" && sprite.mask === gfx) sprite.mask = null;
+      try { gfx.parent?.removeChild(gfx); gfx.destroy(); } catch {}
+      sprite[key] = null;
+    }
+
+    function syncClipAuxOverlays(sprite) {
+      const spec = sprite.__tcAuxSpec;
+      if (!spec || !sprite.visible) {
+        removeAuxGraphic(sprite, "__tcAuxMask");
+        removeAuxGraphic(sprite, "__tcAuxShadow");
+        removeAuxGraphic(sprite, "__tcAuxGlow");
+        removeAuxGraphic(sprite, "__tcAuxVignette");
+        return;
+      }
+      if (spec.maskSpec) {
+        const mask = spec.maskSpec;
+        const maskGfx = ensureAuxGraphic(sprite, "__tcAuxMask", -0.02, mask.featherPx > 0 ? mask.featherPx * 0.5 : 0);
+        const mx = (composition.width * Math.min(100, Math.max(0, mask.xPercent ?? 50))) / 100;
+        const my = (composition.height * Math.min(100, Math.max(0, mask.yPercent ?? 50))) / 100;
+        const mw = (composition.width * Math.min(100, Math.max(0.1, mask.widthPercent ?? 80))) / 100;
+        const mh = (composition.height * Math.min(100, Math.max(0.1, mask.heightPercent ?? 80))) / 100;
+        const rx = mx - mw / 2;
+        const ry = my - mh / 2;
+        maskGfx.clear();
+        const drawMaskShape = (g) => {
+          if (mask.shape === "ellipse") g.ellipse(mx, my, mw / 2, mh / 2);
+          else if (mask.shape === "rounded_rect" && mask.cornerRadiusPx > 0) g.roundRect(rx, ry, mw, mh, mask.cornerRadiusPx);
+          else g.rect(rx, ry, mw, mh);
+        };
+        if (mask.invert) {
+          maskGfx.rect(0, 0, composition.width, composition.height);
+          drawMaskShape(maskGfx);
+          maskGfx.cut().fill("#ffffff");
+        } else {
+          drawMaskShape(maskGfx);
+          maskGfx.fill("#ffffff");
+        }
+        sprite.mask = maskGfx;
+      } else {
+        removeAuxGraphic(sprite, "__tcAuxMask");
+      }
+
+      const bounds = sprite.getBounds?.();
+      const bx = bounds ? bounds.x : sprite.position.x - 100;
+      const by = bounds ? bounds.y : sprite.position.y - 40;
+      const bw = bounds && bounds.width > 1 ? bounds.width : 200;
+      const bh = bounds && bounds.height > 1 ? bounds.height : 80;
+
+      if (spec.dropShadowIntensity > 0) {
+        const i = spec.dropShadowIntensity;
+        const shadowGfx = ensureAuxGraphic(sprite, "__tcAuxShadow", -0.04, i * 10);
+        shadowGfx.clear().roundRect(bx, by + i * 14, bw, bh, 8).fill({ color: "#000000", alpha: Math.min(0.85, i * 0.65) * sprite.alpha });
+      } else {
+        removeAuxGraphic(sprite, "__tcAuxShadow");
+      }
+
+      if (spec.glowIntensity > 0) {
+        const i = spec.glowIntensity;
+        const glowGfx = ensureAuxGraphic(sprite, "__tcAuxGlow", -0.03, i * 12);
+        glowGfx.blendMode = "add";
+        glowGfx.clear().roundRect(bx - i * 8, by - i * 8, bw + i * 16, bh + i * 16, 12).fill({ color: "#ffffff", alpha: Math.min(0.65, i * 0.4) * sprite.alpha });
+      } else {
+        removeAuxGraphic(sprite, "__tcAuxGlow");
+      }
+
+      if (spec.vignetteIntensity > 0) {
+        const i = spec.vignetteIntensity;
+        const vigGfx = ensureAuxGraphic(sprite, "__tcAuxVignette", 0.02, 0);
+        const pad = Math.min(bw, bh) * 0.18;
+        vigGfx.clear()
+          .rect(bx, by, bw, bh)
+          .ellipse(bx + bw / 2, by + bh / 2, Math.max(1, bw / 2 - pad * 0.4), Math.max(1, bh / 2 - pad * 0.4))
+          .cut()
+          .fill({ color: "#000000", alpha: Math.min(0.82, i * 0.68) * sprite.alpha });
+      } else {
+        removeAuxGraphic(sprite, "__tcAuxVignette");
+      }
+    }
+
     function applyAnimatedTransform(sprite, clip, timeUs, baseX, baseY, baseScaleX, baseScaleY, variations = null) {
       const value = (property, fallback) => evaluateProperty(composition, clip, property, timeUs, fallback);
-      sprite.position.set(baseX + value("position_x", 0), baseY + value("position_y", 0));
+      const grp = resolveGroupTransform(clip.id, timeUs);
+      sprite.position.set(
+        baseX + value("position_x", 0) + (grp ? grp.px : 0),
+        baseY + value("position_y", 0) + (grp ? grp.py : 0),
+      );
       const progress = clip.durationUs > 0
         ? Math.min(1, Math.max(0, (timeUs - clip.startUs) / clip.durationUs))
         : 0;
@@ -1770,11 +2184,12 @@
       const zoomScale = variations?.slow_zoom ? 1 + 0.05 * progress : 1;
       const horizontalSign = variations?.flip_horizontal ? -1 : 1;
       sprite.scale.set(
-        baseScaleX * value("scale_x", 1) * cropScale * zoomScale * horizontalSign,
-        baseScaleY * value("scale_y", 1) * cropScale * zoomScale,
+        baseScaleX * value("scale_x", 1) * cropScale * zoomScale * horizontalSign * (grp ? grp.sx : 1),
+        baseScaleY * value("scale_y", 1) * cropScale * zoomScale * (grp ? grp.sy : 1),
       );
-      sprite.rotation = value("rotation_degrees", 0) * Math.PI / 180;
-      sprite.alpha = value("opacity", 1);
+      sprite.rotation = (value("rotation_degrees", 0) + (grp ? grp.r : 0)) * Math.PI / 180;
+      sprite.alpha = Math.max(0, Math.min(1, value("opacity", 1) * (grp ? grp.o : 1)));
+      syncClipAuxOverlays(sprite);
     }
 
     function createVideoRuntime(clip) {
@@ -1807,6 +2222,7 @@
       runtime.video.pause();
       options.onVideoRuntimeRemoved?.(runtime.id, runtime.video);
       if (runtime.sprite) {
+        cleanupClipAux(runtime.sprite);
         stage.removeChild(runtime.sprite);
         runtime.sprite.destroy({ texture: false, textureSource: false });
       }
@@ -1857,6 +2273,7 @@
 
     function clearText() {
       for (const runtime of textSprites) {
+        cleanupClipAux(runtime.wrapper);
         stage.removeChild(runtime.wrapper);
         runtime.wrapper.destroy({ children: true });
       }
@@ -2743,6 +3160,7 @@
           for (const loaded of loadedRecords) {
             if (!loaded?.sprite) continue;
             try {
+              cleanupClipAux(loaded.sprite);
               stage.removeChild(loaded.sprite);
               loaded.sprite.destroy({ texture: false, textureSource: false });
               if (loaded.backgroundSprite) {
@@ -3259,7 +3677,11 @@
         const { clip, wrapper, baseX, baseY, blockMask, blockBounds, tokenNodes } = runtime;
         const visible = visibleRuntimes.has(runtime);
         wrapper.visible = visible;
-        if (!visible) continue;
+        if (!visible) {
+          syncClipAuxOverlays(wrapper);
+          continue;
+        }
+        applyClipEffects(PIXI, wrapper, clip, composition);
         applyAnimatedTransform(wrapper, clip, timeUs, baseX, baseY, 1, 1);
         const block = textAnimationValues(clip, timeUs, [{ kind: "block", id: null }]);
         wrapper.position.x += block.position_x;

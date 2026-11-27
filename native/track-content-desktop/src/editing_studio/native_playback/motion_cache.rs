@@ -272,6 +272,20 @@ fn native_overlay_cache_manifest(
         .clip_effects
         .retain(|clip_id, _| !native_only_clip_ids.contains(clip_id));
     normalized
+        .clip_blend_modes
+        .retain(|clip_id, _| !native_only_clip_ids.contains(clip_id));
+    normalized
+        .clip_masks
+        .retain(|clip_id, _| !native_only_clip_ids.contains(clip_id));
+    for group in &mut normalized.transform_groups {
+        group
+            .member_clip_ids
+            .retain(|member_id| !native_only_clip_ids.contains(member_id));
+    }
+    normalized
+        .transform_groups
+        .retain(|group| !group.member_clip_ids.is_empty());
+    normalized
         .keyframes
         .retain(|keyframe| !native_only_clip_ids.contains(&keyframe.clip_id));
     for clip in &mut normalized.text_clips {

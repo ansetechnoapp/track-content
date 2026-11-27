@@ -12,17 +12,24 @@ use sha2::{Digest, Sha256};
 
 const MAX_ENTRY_SOURCE_BYTES: usize = 64 * 1024;
 const HTML_CSS_RUNTIME_VERSION: &str = "html-css-1";
-const HTML_CSS_RUNTIME_SHA256: &str = "ae9565ca307e03c210be8d992319dfa2b073695a52097a14b64580827b12d5ee";
+const HTML_CSS_RUNTIME_SHA256: &str =
+    "ae9565ca307e03c210be8d992319dfa2b073695a52097a14b64580827b12d5ee";
 const MOTION_TIMELINE_RUNTIME_VERSION: &str = "motion-timeline-1";
-const MOTION_TIMELINE_RUNTIME_SHA256: &str = "1ea10a4b742dcca3766e1c090e855eb337cd5d3fd04557562a1c44c75964fc7a";
+const MOTION_TIMELINE_RUNTIME_SHA256: &str =
+    "55d3ce2f02052ee18493d789a7fb4f3e2da57f6297b5c418278e4b8a757f94eb";
+const GSAP_RUNTIME_VERSION: &str = "gsap-3.14.2";
+const GSAP_RUNTIME_SHA256: &str =
+    "c174bfce53a729418d57a8ad8625e7247c793a22fef8e2851e3cfa3de9cd8280";
 const THREE_RUNTIME_VERSION: &str = "three-0.180.0";
-const THREE_RUNTIME_SHA256: &str = "e2b5ee6bccd38fd6d8a2428546b83c5f2426d84b152ef82be8055556e3b40eb6";
+const THREE_RUNTIME_SHA256: &str =
+    "e2b5ee6bccd38fd6d8a2428546b83c5f2426d84b152ef82be8055556e3b40eb6";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CodeMotionEngine {
     HtmlCssAnimated,
     MotionLocal,
+    GsapLocal,
     ThreeLocal,
 }
 
@@ -32,14 +39,81 @@ pub struct CodeMotionSpec {
     pub engine: CodeMotionEngine,
     /// HTML/CSS/JS local pur, borné à 64 Ko.
     pub entry_source: String,
-    /// Version épinglée du runtime local.
+    /// Version épinglée du runtime local (auto-résolue si omise en CLI).
+    #[serde(default)]
     pub runtime_version: String,
-    /// SHA-256 du bundle de runtime local autorisé.
+    /// SHA-256 du bundle de runtime local autorisé (auto-résolu si omis en CLI).
+    #[serde(default)]
     pub runtime_sha256: String,
     #[serde(default)]
     pub deterministic_seed: u64,
     #[serde(default)]
     pub badge_label: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeMotionRuntimeInfo {
+    pub engine: CodeMotionEngine,
+    pub runtime_version: &'static str,
+    pub runtime_sha256: &'static str,
+    pub entry_contract: &'static str,
+    pub recommended_for: &'static str,
+}
+
+pub fn canonical_runtime(engine: CodeMotionEngine) -> (&'static str, &'static str) {
+    match engine {
+        CodeMotionEngine::HtmlCssAnimated => (HTML_CSS_RUNTIME_VERSION, HTML_CSS_RUNTIME_SHA256),
+        CodeMotionEngine::MotionLocal => (
+            MOTION_TIMELINE_RUNTIME_VERSION,
+            MOTION_TIMELINE_RUNTIME_SHA256,
+        ),
+        CodeMotionEngine::GsapLocal => (GSAP_RUNTIME_VERSION, GSAP_RUNTIME_SHA256),
+        CodeMotionEngine::ThreeLocal => (THREE_RUNTIME_VERSION, THREE_RUNTIME_SHA256),
+    }
+}
+
+pub fn normalize_code_motion(spec: &mut CodeMotionSpec) {
+    let (canonical_version, canonical_sha256) = canonical_runtime(spec.engine);
+    if spec.runtime_version.trim().is_empty() {
+        spec.runtime_version = canonical_version.to_owned();
+    }
+    if spec.runtime_sha256.trim().is_empty() {
+        spec.runtime_sha256 = canonical_sha256.to_owned();
+    }
+}
+
+pub fn code_motion_runtimes_summary() -> Vec<CodeMotionRuntimeInfo> {
+    vec![
+        CodeMotionRuntimeInfo {
+            engine: CodeMotionEngine::HtmlCssAnimated,
+            runtime_version: HTML_CSS_RUNTIME_VERSION,
+            runtime_sha256: HTML_CSS_RUNTIME_SHA256,
+            entry_contract: "HTML/CSS pur avec animations CSS/WAAPI déterministes (sans <script>).",
+            recommended_for: "Cartes UI, badges, tableaux, mises en page CSS animées légères.",
+        },
+        CodeMotionRuntimeInfo {
+            engine: CodeMotionEngine::MotionLocal,
+            runtime_version: MOTION_TIMELINE_RUNTIME_VERSION,
+            runtime_sha256: MOTION_TIMELINE_RUNTIME_SHA256,
+            entry_contract: "JS local exposant globalThis.renderAt(timeUs, durationUs, width, height, params, seed) et optionnellement globalThis.init(stage, width, height, params, seed) avec TrackContentTimeline.",
+            recommended_for: "Animations JS légères, SVG paramétriques et timelines TrackContentTimeline.",
+        },
+        CodeMotionRuntimeInfo {
+            engine: CodeMotionEngine::GsapLocal,
+            runtime_version: GSAP_RUNTIME_VERSION,
+            runtime_sha256: GSAP_RUNTIME_SHA256,
+            entry_contract: "JS local avec GSAP 3.14.2 embarqué exposant globalThis.init(stage, width, height, params, seed) (avec gsap.timeline()) et/ou globalThis.renderAt(timeUs, durationUs, width, height, params, seed).",
+            recommended_for: "Infographies SVG multicouches, stagger, Trim Paths, chorégraphies complexes niveau After Effects + Illustrator.",
+        },
+        CodeMotionRuntimeInfo {
+            engine: CodeMotionEngine::ThreeLocal,
+            runtime_version: THREE_RUNTIME_VERSION,
+            runtime_sha256: THREE_RUNTIME_SHA256,
+            entry_contract: "Module ES avec `import * as THREE from 'three'` exposant globalThis.renderAt(...) (et optionnellement globalThis.init(...)).",
+            recommended_for: "Scènes 3D produit, caméras 3D, géométries et éclairages Three.js.",
+        },
+    ]
 }
 
 pub(crate) fn bundled_runtime(
@@ -62,6 +136,14 @@ pub(crate) fn bundled_runtime(
             include_bytes!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/resources/motion-runtimes/motion-timeline-1/runtime.js"
+            )),
+        ),
+        CodeMotionEngine::GsapLocal => (
+            GSAP_RUNTIME_VERSION,
+            GSAP_RUNTIME_SHA256,
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/resources/motion-runtimes/gsap-3.14.2/gsap.min.js"
             )),
         ),
         CodeMotionEngine::ThreeLocal => (
@@ -197,7 +279,14 @@ pub fn validate_code_motion(spec: &CodeMotionSpec) -> Result<(), String> {
                 .into(),
         );
     }
-    if spec.engine != CodeMotionEngine::HtmlCssAnimated && !compact.contains("renderat") {
+    if spec.engine == CodeMotionEngine::GsapLocal {
+        if !compact.contains("renderat") && !compact.contains("init") {
+            return Err(
+                "Le source gsap_local doit exposer globalThis.init(stage, width, height, params, seed) ou globalThis.renderAt(timeUs, durationUs, width, height, params, seed)."
+                    .into(),
+            );
+        }
+    } else if spec.engine != CodeMotionEngine::HtmlCssAnimated && !compact.contains("renderat") {
         return Err(
             "Le source motion_local/Three.js doit exposer globalThis.renderAt(timeUs, durationUs, width, height, params, seed)."
                 .into(),
@@ -275,12 +364,17 @@ mod tests {
     }
 
     #[test]
-    fn accepts_only_pinned_motion_and_three_runtimes_with_render_at() {
+    fn accepts_only_pinned_motion_gsap_and_three_runtimes() {
         for (engine, version, digest) in [
             (
                 CodeMotionEngine::MotionLocal,
                 MOTION_TIMELINE_RUNTIME_VERSION,
                 MOTION_TIMELINE_RUNTIME_SHA256,
+            ),
+            (
+                CodeMotionEngine::GsapLocal,
+                GSAP_RUNTIME_VERSION,
+                GSAP_RUNTIME_SHA256,
             ),
             (
                 CodeMotionEngine::ThreeLocal,
@@ -297,6 +391,10 @@ mod tests {
 
             motion.entry_source = "globalThis.animate = () => {};".into();
             assert!(validate_code_motion(&motion).is_err());
+            if engine == CodeMotionEngine::GsapLocal {
+                motion.entry_source = "globalThis.init = (stage) => { gsap.to(stage, { opacity: 1 }); };".into();
+                validate_code_motion(&motion).unwrap();
+            }
             if engine == CodeMotionEngine::ThreeLocal {
                 motion.entry_source = "import { Scene } from 'three';globalThis.renderAt = () => {};".into();
                 assert!(validate_code_motion(&motion).is_err());
@@ -304,5 +402,19 @@ mod tests {
                 assert!(validate_code_motion(&motion).is_err());
             }
         }
+    }
+
+    #[test]
+    fn normalizes_omitted_runtime_metadata_to_canonical_bundle() {
+        let mut gsap: CodeMotionSpec = serde_json::from_str(
+            r#"{"engine":"gsap_local","entrySource":"globalThis.init=(stage)=>{gsap.to(stage,{opacity:1});};"}"#,
+        )
+        .unwrap();
+        assert!(gsap.runtime_version.is_empty());
+        assert!(gsap.runtime_sha256.is_empty());
+        normalize_code_motion(&mut gsap);
+        assert_eq!(gsap.runtime_version, GSAP_RUNTIME_VERSION);
+        assert_eq!(gsap.runtime_sha256, GSAP_RUNTIME_SHA256);
+        validate_code_motion(&gsap).unwrap();
     }
 }

@@ -300,8 +300,27 @@ fn scope_preview_composition(
         .clip_effects
         .retain(|clip_id, _| visual_clip_ids.contains(clip_id));
     scoped
+        .clip_blend_modes
+        .retain(|clip_id, _| visual_clip_ids.contains(clip_id));
+    scoped
+        .clip_masks
+        .retain(|clip_id, _| visual_clip_ids.contains(clip_id));
+    for group in &mut scoped.transform_groups {
+        group
+            .member_clip_ids
+            .retain(|member_id| visual_clip_ids.contains(member_id));
+    }
+    scoped
+        .transform_groups
+        .retain(|group| !group.member_clip_ids.is_empty());
+    let group_ids = scoped
+        .transform_groups
+        .iter()
+        .map(|group| group.group_id.clone())
+        .collect::<HashSet<_>>();
+    scoped
         .keyframes
-        .retain(|keyframe| clip_ids.contains(&keyframe.clip_id));
+        .retain(|keyframe| clip_ids.contains(&keyframe.clip_id) || group_ids.contains(&keyframe.clip_id));
     scoped
         .text_audio
         .treatments

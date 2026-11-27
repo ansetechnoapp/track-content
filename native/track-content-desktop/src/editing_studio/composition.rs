@@ -321,23 +321,40 @@ pub enum CompositionClipEffectKind {
     Grayscale,
     Sepia,
     GaussianBlur,
+    DropShadow,
+    Glow,
+    ColorAdjust,
+    Vignette,
 }
 
 impl CompositionClipEffectKind {
-    pub const ALL: [Self; 3] = [Self::Grayscale, Self::Sepia, Self::GaussianBlur];
+    pub const ALL: [Self; 7] = [
+        Self::Grayscale,
+        Self::Sepia,
+        Self::GaussianBlur,
+        Self::DropShadow,
+        Self::Glow,
+        Self::ColorAdjust,
+        Self::Vignette,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Grayscale => "Noir et blanc",
             Self::Sepia => "Sépia",
             Self::GaussianBlur => "Flou gaussien",
+            Self::DropShadow => "Ombre portée",
+            Self::Glow => "Lueur",
+            Self::ColorAdjust => "Contraste & éclat",
+            Self::Vignette => "Vignette",
         }
     }
 
     pub fn category(self) -> &'static str {
         match self {
-            Self::Grayscale | Self::Sepia => "Couleur",
+            Self::Grayscale | Self::Sepia | Self::ColorAdjust | Self::Vignette => "Couleur",
             Self::GaussianBlur => "Flou",
+            Self::DropShadow | Self::Glow => "Ombre & lueur",
         }
     }
 
@@ -346,8 +363,131 @@ impl CompositionClipEffectKind {
             Self::Grayscale => "Retire la couleur du plan.",
             Self::Sepia => "Applique une teinte chaude au plan.",
             Self::GaussianBlur => "Adoucit l’image avec un flou uniforme.",
+            Self::DropShadow => "Projette une ombre douce derrière le calque.",
+            Self::Glow => "Ajoute un halo lumineux autour du calque.",
+            Self::ColorAdjust => "Renforce le contraste et la saturation du plan.",
+            Self::Vignette => "Assombrit les bords pour guider le regard.",
         }
     }
+}
+
+/// Compositing blend mode supported identically by PixiJS WebGL and HyperFrames CSS.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum CompositionBlendMode {
+    #[default]
+    Normal,
+    Add,
+    Multiply,
+    Screen,
+    Darken,
+    Lighten,
+}
+
+impl CompositionBlendMode {
+    pub const ALL: [Self; 6] = [
+        Self::Normal,
+        Self::Add,
+        Self::Multiply,
+        Self::Screen,
+        Self::Darken,
+        Self::Lighten,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Normal => "Normal",
+            Self::Add => "Addition",
+            Self::Multiply => "Produit (Multiply)",
+            Self::Screen => "Superposition (Screen)",
+            Self::Darken => "Obscurcir (Darken)",
+            Self::Lighten => "Éclaircir (Lighten)",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipMaskShape {
+    #[default]
+    Rectangle,
+    RoundedRect,
+    Ellipse,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct CompositionClipMask {
+    pub shape: ClipMaskShape,
+    #[serde(default = "default_mask_center_percent")]
+    pub x_percent: f32,
+    #[serde(default = "default_mask_center_percent")]
+    pub y_percent: f32,
+    #[serde(default = "default_mask_size_percent")]
+    pub width_percent: f32,
+    #[serde(default = "default_mask_size_percent")]
+    pub height_percent: f32,
+    #[serde(default)]
+    pub corner_radius_px: f32,
+    #[serde(default)]
+    pub feather_px: f32,
+    #[serde(default)]
+    pub invert: bool,
+}
+
+fn default_mask_center_percent() -> f32 {
+    50.0
+}
+
+fn default_mask_size_percent() -> f32 {
+    80.0
+}
+
+impl Default for CompositionClipMask {
+    fn default() -> Self {
+        Self {
+            shape: ClipMaskShape::Rectangle,
+            x_percent: 50.0,
+            y_percent: 50.0,
+            width_percent: 80.0,
+            height_percent: 80.0,
+            corner_radius_px: 0.0,
+            feather_px: 0.0,
+            invert: false,
+        }
+    }
+}
+
+impl CompositionClipMask {
+    pub fn validate(&self) -> Result<(), String> {
+        if !self.x_percent.is_finite() || !(0.0..=100.0).contains(&self.x_percent) {
+            return Err("La position X du masque doit être entre 0 et 100 %.".into());
+        }
+        if !self.y_percent.is_finite() || !(0.0..=100.0).contains(&self.y_percent) {
+            return Err("La position Y du masque doit être entre 0 et 100 %.".into());
+        }
+        if !self.width_percent.is_finite() || !(0.1..=100.0).contains(&self.width_percent) {
+            return Err("La largeur du masque doit être entre 0.1 et 100 %.".into());
+        }
+        if !self.height_percent.is_finite() || !(0.1..=100.0).contains(&self.height_percent) {
+            return Err("La hauteur du masque doit être entre 0.1 et 100 %.".into());
+        }
+        if !self.corner_radius_px.is_finite() || !(0.0..=512.0).contains(&self.corner_radius_px) {
+            return Err("Le rayon du masque doit être entre 0 et 512 px.".into());
+        }
+        if !self.feather_px.is_finite() || !(0.0..=128.0).contains(&self.feather_px) {
+            return Err("Le contour progressif du masque doit être entre 0 et 128 px.".into());
+        }
+        Ok(())
+    }
+}
+
+/// Lightweight null-object parent transform group coordinating multiple visual clips.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ClipTransformGroup {
+    pub group_id: String,
+    #[serde(default)]
+    pub name: String,
+    pub member_clip_ids: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -644,9 +784,18 @@ pub struct Composition {
     /// Per-video occurrence presentation toggles. Missing values preserve the legacy image.
     #[serde(default)]
     pub clip_visual_variations: BTreeMap<String, ClipVisualVariations>,
-    /// Non-destructive image effects attached to video and still-image clips.
+    /// Non-destructive image effects attached to visual clips.
     #[serde(default)]
     pub clip_effects: BTreeMap<String, Vec<CompositionClipEffect>>,
+    /// Blend modes attached to visual clips (normal by default).
+    #[serde(default)]
+    pub clip_blend_modes: BTreeMap<String, CompositionBlendMode>,
+    /// Geometric crop/reveal masks attached to visual clips.
+    #[serde(default)]
+    pub clip_masks: BTreeMap<String, CompositionClipMask>,
+    /// Lightweight parent transform groups (`position_x/y`, `scale_x/y`, `rotation_degrees`, `opacity`).
+    #[serde(default)]
+    pub transform_groups: Vec<ClipTransformGroup>,
     pub video_clips: Vec<VideoClip>,
     #[serde(default)]
     pub image_clips: Vec<ImageClip>,
@@ -1273,6 +1422,9 @@ impl Composition {
             disabled_clip_ids: BTreeSet::new(),
             clip_visual_variations: BTreeMap::new(),
             clip_effects: BTreeMap::new(),
+            clip_blend_modes: BTreeMap::new(),
+            clip_masks: BTreeMap::new(),
+            transform_groups: Vec::new(),
             video_clips: Vec::new(),
             image_clips: Vec::new(),
             text_clips: Vec::new(),
@@ -2147,10 +2299,19 @@ impl Composition {
                     .into(),
             );
         }
+        let all_visual_clip_ids = self
+            .video_clips
+            .iter()
+            .map(|clip| clip.clip_id.as_str())
+            .chain(self.image_clips.iter().map(|clip| clip.clip_id.as_str()))
+            .chain(self.text_clips.iter().map(|clip| clip.clip_id.as_str()))
+            .chain(self.graphic_clips.iter().map(|clip| clip.clip_id.as_str()))
+            .chain(self.quiz_clips.iter().map(|clip| clip.clip_id.as_str()))
+            .collect::<HashSet<_>>();
         let mut effect_count = 0_usize;
         for (clip_id, effects) in &self.clip_effects {
-            if !visual_clip_ids.contains(clip_id.as_str()) {
-                return Err("Un effet pointe vers un clip vidéo ou image absent.".into());
+            if !all_visual_clip_ids.contains(clip_id.as_str()) {
+                return Err("Un effet pointe vers un clip visuel absent.".into());
             }
             if effects.len() > 16 {
                 return Err("Un clip ne peut pas contenir plus de 16 effets.".into());
@@ -2176,6 +2337,41 @@ impl Composition {
                     return Err(
                         "L’intensité d’un effet doit être comprise entre 0 et 100 %.".into(),
                     );
+                }
+            }
+        }
+        for clip_id in self.clip_blend_modes.keys() {
+            if !all_visual_clip_ids.contains(clip_id.as_str()) {
+                return Err("Un mode de fusion pointe vers un clip visuel absent.".into());
+            }
+        }
+        for (clip_id, mask) in &self.clip_masks {
+            if !all_visual_clip_ids.contains(clip_id.as_str()) {
+                return Err("Un masque pointe vers un clip visuel absent.".into());
+            }
+            mask.validate()?;
+        }
+        if self.transform_groups.len() > MAX_CLIPS {
+            return Err("La composition dépasse le nombre maximal de groupes de transformation.".into());
+        }
+        let mut group_ids = HashSet::with_capacity(self.transform_groups.len());
+        let mut assigned_group_members = HashSet::new();
+        for group in &self.transform_groups {
+            if group.group_id.trim().is_empty()
+                || self.clip_exists(group.group_id.as_str())
+                || !group_ids.insert(group.group_id.as_str())
+            {
+                return Err("Chaque groupe de transformation doit avoir un identifiant unique distinct des clips.".into());
+            }
+            if group.member_clip_ids.is_empty() {
+                return Err("Un groupe de transformation doit contenir au moins un clip.".into());
+            }
+            for member_id in &group.member_clip_ids {
+                if !all_visual_clip_ids.contains(member_id.as_str()) {
+                    return Err("Un groupe de transformation référence un clip visuel absent.".into());
+                }
+                if !assigned_group_members.insert(member_id.as_str()) {
+                    return Err("Un clip ne peut appartenir qu’à un seul groupe de transformation.".into());
                 }
             }
         }
@@ -3010,7 +3206,7 @@ fn now_ms() -> i64 {
         .min(i64::MAX as u128) as i64
 }
 
-fn validate_clip_box_style(style: &TextClipBoxStyle) -> Result<(), String> {
+pub(crate) fn validate_clip_box_style(style: &TextClipBoxStyle) -> Result<(), String> {
     if style
         .width_percent
         .is_some_and(|value| !value.is_finite() || !(0.0..=100.0).contains(&value) || value == 0.0)
@@ -3647,5 +3843,71 @@ mod tests {
             composition.clip_visual_variations("video-1")
         );
         assert!(round_trip.validate().is_ok());
+    }
+
+    #[test]
+    fn ae_compositing_effects_blends_masks_and_transform_groups_validate_and_round_trip() {
+        let mut composition = Composition::blank("project", "AE Compositing");
+        composition.text_clips.push(TextClip {
+            clip_id: "title-1".into(),
+            track_id: super::DEFAULT_TRACK_ID.into(),
+            start_us: 0,
+            duration_us: 2_000_000,
+            text: "Titre".into(),
+            font_size_px: 48.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: true,
+            box_style: None,
+        });
+        composition.clip_effects.insert(
+            "title-1".into(),
+            vec![
+                super::CompositionClipEffect {
+                    effect_id: "eff-1".into(),
+                    kind: super::CompositionClipEffectKind::DropShadow,
+                    intensity: 0.7,
+                    enabled: true,
+                },
+                super::CompositionClipEffect {
+                    effect_id: "eff-2".into(),
+                    kind: super::CompositionClipEffectKind::Glow,
+                    intensity: 0.5,
+                    enabled: true,
+                },
+            ],
+        );
+        composition
+            .clip_blend_modes
+            .insert("title-1".into(), super::CompositionBlendMode::Screen);
+        composition.clip_masks.insert(
+            "title-1".into(),
+            super::CompositionClipMask {
+                shape: super::ClipMaskShape::Ellipse,
+                x_percent: 50.0,
+                y_percent: 50.0,
+                width_percent: 75.0,
+                height_percent: 75.0,
+                corner_radius_px: 0.0,
+                feather_px: 12.0,
+                invert: false,
+            },
+        );
+        composition.transform_groups.push(super::ClipTransformGroup {
+            group_id: "grp-1".into(),
+            name: "Caméra".into(),
+            member_clip_ids: vec!["title-1".into()],
+        });
+        assert!(composition.validate().is_ok());
+        let encoded = serde_json::to_string(&composition).unwrap();
+        let decoded: Composition = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded.clip_effects["title-1"].len(), 2);
+        assert_eq!(
+            decoded.clip_blend_modes.get("title-1"),
+            Some(&super::CompositionBlendMode::Screen)
+        );
+        assert_eq!(decoded.transform_groups.len(), 1);
     }
 }

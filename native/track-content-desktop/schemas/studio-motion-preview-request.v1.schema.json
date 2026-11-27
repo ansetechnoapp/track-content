@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Studio Motion Preview Frames Request v1",
+  "description": "Requête pour `editing-studio motion preview-frames <request.json>` permettant de prévisualiser des frames PNG clés d'un CodeMotionSpec, VectorRigSpec ou d'une composition.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["project_id"],
+  "properties": {
+    "project_id": { "type": "string", "minLength": 1 },
+    "composition_id": { "type": ["string", "null"] },
+    "duration_us": { "type": ["integer", "null"], "minimum": 100000, "maximum": 30000000 },
+    "width": { "type": ["integer", "null"], "minimum": 16, "maximum": 3840 },
+    "height": { "type": ["integer", "null"], "minimum": 16, "maximum": 3840 },
+    "fps_num": { "type": ["integer", "null"], "minimum": 1, "maximum": 60 },
+    "fps_den": { "type": ["integer", "null"], "minimum": 1, "maximum": 1000 },
+    "frame_times_us": {
+      "type": ["array", "null"],
+      "maxItems": 12,
+      "items": { "type": "integer", "minimum": 0 }
+    },
+    "label": { "type": ["string", "null"] },
+    "color_hex": { "type": ["string", "null"], "pattern": "^#[0-9a-fA-F]{6}$" },
+    "box_style": { "type": ["object", "null"] },
+    "code_motion": {
+      "type": ["object", "null"],
+      "required": ["engine", "entrySource"],
+      "properties": {
+        "engine": { "type": "string", "enum": ["html_css_animated", "motion_local", "gsap_local", "three_local"] },
+        "entrySource": { "type": "string", "minLength": 1, "maxLength": 65536 },
+        "runtimeVersion": { "type": "string" },
+        "runtimeSha256": { "type": "string" },
+        "deterministicSeed": { "type": "integer", "minimum": 0 },
+        "badgeLabel": { "type": "string" }
+      }
+    },
+    "vector_rig": { "type": ["object", "null"] }
+  }
+}
