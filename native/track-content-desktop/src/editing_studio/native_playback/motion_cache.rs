@@ -42,7 +42,8 @@ impl MotionCacheEntry {
         if cancel.load(Ordering::Acquire) {
             return Err("Rendu motion annulé.".to_owned());
         }
-        let (normalized, manifest_bytes) = native_overlay_cache_manifest(composition, solo_track_id)?;
+        let (normalized, manifest_bytes) =
+            native_overlay_cache_manifest(composition, solo_track_id)?;
         if normalized.text_audio.motion_elements.is_empty() {
             return Ok(None);
         }
@@ -145,14 +146,29 @@ fn native_overlay_cache_manifest(
                 .iter()
                 .map(|clip| clip.clip_id.clone()),
         )
-        .chain(normalized.quiz_clips.iter().map(|clip| clip.clip_id.clone()))
+        .chain(
+            normalized
+                .quiz_clips
+                .iter()
+                .map(|clip| clip.clip_id.clone()),
+        )
         .collect::<HashSet<_>>();
     let used_asset_ids = normalized
         .video_clips
         .iter()
         .map(|clip| clip.asset_id.as_str())
-        .chain(normalized.image_clips.iter().map(|clip| clip.asset_id.as_str()))
-        .chain(normalized.audio_clips.iter().map(|clip| clip.asset_id.as_str()))
+        .chain(
+            normalized
+                .image_clips
+                .iter()
+                .map(|clip| clip.asset_id.as_str()),
+        )
+        .chain(
+            normalized
+                .audio_clips
+                .iter()
+                .map(|clip| clip.asset_id.as_str()),
+        )
         .collect::<HashSet<_>>();
     normalized
         .assets
@@ -229,7 +245,10 @@ fn native_overlay_cache_manifest(
 }
 
 fn sanitize_native_overlay_text_audio(manifest: &mut Value, native_clip_ids: &HashSet<String>) {
-    let Some(text_audio) = manifest.get_mut("text_audio").and_then(Value::as_object_mut) else {
+    let Some(text_audio) = manifest
+        .get_mut("text_audio")
+        .and_then(Value::as_object_mut)
+    else {
         return;
     };
     for key in ["treatments", "decorations", "animations"] {
@@ -242,7 +261,13 @@ fn sanitize_native_overlay_text_audio(manifest: &mut Value, native_clip_ids: &Ha
             });
         }
     }
-    for key in ["script", "script_revision", "script_timeline_sync", "passage_source_track_id", "reviews"] {
+    for key in [
+        "script",
+        "script_revision",
+        "script_timeline_sync",
+        "passage_source_track_id",
+        "reviews",
+    ] {
         text_audio.remove(key);
     }
     if let Some(passages) = text_audio.get_mut("passages").and_then(Value::as_array_mut) {
@@ -286,47 +311,69 @@ fn useful_motion_range(composition: &Composition) -> Result<Option<(i64, i64)>, 
         let (mut start_us, mut end_us) = match anchor.kind {
             MotionAnchorKind::Clip => {
                 let clip_id = anchor.clip_id.as_deref().ok_or_else(|| {
-                    format!("L’ancrage de « {} » ne référence aucun clip.", element.label)
+                    format!(
+                        "L’ancrage de « {} » ne référence aucun clip.",
+                        element.label
+                    )
                 })?;
-                let (start_us, duration_us, _) = composition.clip_timing_on_track(clip_id)
+                let (start_us, duration_us, _) = composition
+                    .clip_timing_on_track(clip_id)
                     .ok_or_else(|| format!("Le clip lié à « {} » n’existe plus.", element.label))?;
                 (start_us, start_us.saturating_add(duration_us))
             }
             MotionAnchorKind::Passage => {
                 let passage_id = anchor.passage_id.as_deref().ok_or_else(|| {
-                    format!("L’ancrage de « {} » ne référence aucun passage.", element.label)
+                    format!(
+                        "L’ancrage de « {} » ne référence aucun passage.",
+                        element.label
+                    )
                 })?;
-                let passage = composition.text_audio.passages.iter()
+                let passage = composition
+                    .text_audio
+                    .passages
+                    .iter()
                     .find(|passage| passage.passage_id == passage_id)
-                    .ok_or_else(|| format!("Le passage lié à « {} » n’existe plus.", element.label))?;
+                    .ok_or_else(|| {
+                        format!("Le passage lié à « {} » n’existe plus.", element.label)
+                    })?;
                 (passage.start_us, passage.end_us)
             }
             MotionAnchorKind::Token => {
                 let token_id = anchor.token_id.as_deref().ok_or_else(|| {
                     format!("L’ancrage de « {} » ne référence aucun mot.", element.label)
                 })?;
-                let token = composition.text_audio.passages.iter()
+                let token = composition
+                    .text_audio
+                    .passages
+                    .iter()
                     .flat_map(|passage| passage.tokens.iter())
                     .find(|token| token.token_id == token_id)
                     .ok_or_else(|| format!("Le mot lié à « {} » n’existe plus.", element.label))?;
                 (token.start_us, token.end_us)
             }
             MotionAnchorKind::Time => (
-                anchor.start_us.ok_or_else(|| format!("L’ancrage temporel de « {} » est incomplet.", element.label))?,
-                anchor.end_us.ok_or_else(|| format!("L’ancrage temporel de « {} » est incomplet.", element.label))?,
+                anchor.start_us.ok_or_else(|| {
+                    format!("L’ancrage temporel de « {} » est incomplet.", element.label)
+                })?,
+                anchor.end_us.ok_or_else(|| {
+                    format!("L’ancrage temporel de « {} » est incomplet.", element.label)
+                })?,
             ),
         };
         start_us = start_us.saturating_add(anchor.offset_us);
         end_us = end_us.saturating_add(anchor.offset_us);
         if start_us < 0 || end_us <= start_us {
-            return Err(format!("La plage motion de « {} » est invalide.", element.label));
+            return Err(format!(
+                "La plage motion de « {} » est invalide.",
+                element.label
+            ));
         }
         ranges.push((start_us, end_us));
     }
 
-    Ok(ranges.into_iter().reduce(|current, range| {
-        (current.0.min(range.0), current.1.max(range.1))
-    }))
+    Ok(ranges
+        .into_iter()
+        .reduce(|current, range| (current.0.min(range.0), current.1.max(range.1))))
 }
 
 fn align_range_to_frames(
@@ -346,7 +393,8 @@ fn align_range_to_frames(
     let frame_to_us = |frame: i128| -> Result<i64, String> {
         let value = frame * denominator;
         let rounded = (value + numerator / 2) / numerator;
-        i64::try_from(rounded).map_err(|_| "La plage du cache motion dépasse la durée autorisée.".to_owned())
+        i64::try_from(rounded)
+            .map_err(|_| "La plage du cache motion dépasse la durée autorisée.".to_owned())
     };
     let aligned_start = frame_to_us(start_frame)?;
     let aligned_end = frame_to_us(end_frame)?;
@@ -360,14 +408,14 @@ fn align_range_to_frames(
 mod tests {
     use std::sync::atomic::AtomicBool;
 
-    use serde_json::Value;
     use super::{
         MotionCacheEntry, align_range_to_frames, native_overlay_cache_manifest, useful_motion_range,
     };
     use crate::editing_studio::{
-        Composition, MotionAnchor, MotionAnchorKind, MotionElement, MotionElementStyle,
-        QuizClip, TextAlignment, TextClip,
+        Composition, MotionAnchor, MotionAnchorKind, MotionElement, MotionElementStyle, QuizClip,
+        TextAlignment, TextClip,
     };
+    use serde_json::Value;
 
     #[test]
     fn quiz_only_composition_does_not_start_a_motion_cache() {
@@ -375,12 +423,9 @@ mod tests {
         let track_id = composition.tracks[0].track_id.clone();
         let mut draft = crate::quiz_video::Draft::for_country("ghana");
         draft.set_template("africa-flags-scanner");
-        composition.quiz_clips.push(QuizClip::from_draft(
-            "quiz-clip".into(),
-            track_id,
-            0,
-            draft,
-        ));
+        composition
+            .quiz_clips
+            .push(QuizClip::from_draft("quiz-clip".into(), track_id, 0, draft));
 
         let cancel = AtomicBool::new(false);
         let entry = MotionCacheEntry::for_composition(&composition, 0, None, &cancel).unwrap();
@@ -415,8 +460,11 @@ mod tests {
         });
         base.set_media_fit_mode("quiz-clip", crate::editing_studio::MediaFitMode::Cover)
             .unwrap();
-        base.set_canvas_background_mode("quiz-clip", crate::editing_studio::CanvasBackgroundMode::Blur)
-            .unwrap();
+        base.set_canvas_background_mode(
+            "quiz-clip",
+            crate::editing_studio::CanvasBackgroundMode::Blur,
+        )
+        .unwrap();
         base.text_audio.script = "Titre éditable".into();
         base.text_audio.script_revision = 1;
 
@@ -518,7 +566,10 @@ mod tests {
             note: String::new(),
         });
 
-        assert_eq!(useful_motion_range(&composition).unwrap(), Some((400_250_000, 403_250_000)));
+        assert_eq!(
+            useful_motion_range(&composition).unwrap(),
+            Some((400_250_000, 403_250_000))
+        );
     }
 
     #[test]

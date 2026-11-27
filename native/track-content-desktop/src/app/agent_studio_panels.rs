@@ -21,6 +21,7 @@ pub(super) fn apply(
         let selected_panel = match panel {
             "sequences" => EditingStudioCompositionPanel::Sequences,
             "media" => EditingStudioCompositionPanel::Media,
+            "text" | "texte" => EditingStudioCompositionPanel::Text,
             "skills" => EditingStudioCompositionPanel::Skills,
             "effects" => EditingStudioCompositionPanel::Effects,
             "quiz" => EditingStudioCompositionPanel::Quiz,
@@ -148,5 +149,32 @@ mod tests {
             .unwrap();
         assert_eq!(overrides.get(&EditingStudioView::Rhythm), Some(&true));
         assert_eq!(overrides.get(&EditingStudioView::CodeArtefacts), Some(&false));
+    }
+
+    #[test]
+    fn accepts_text_panel_aliases() {
+        for panel in ["text", "texte"] {
+            let mut editor = EditingStudioUiState::default();
+            apply(
+                &mut editor,
+                "project-a",
+                Some(panel),
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+
+            assert_eq!(
+                editor.composition_panel,
+                EditingStudioCompositionPanel::Text
+            );
+            assert_eq!(
+                editor.timeline_composition_panel,
+                EditingStudioCompositionPanel::Text
+            );
+        }
     }
 }

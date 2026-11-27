@@ -39,6 +39,8 @@ const MAX_RENDER_FRAMES = 216_000;
 const MAX_RENDER_SECONDS = 3_600;
 const MAX_RENDER_WALL_TIME_MS = 2 * 60 * 60_000;
 const MAX_COMPOSITION_DURATION_US = 6 * 60 * 60 * 1_000_000;
+// Aligné sur MAX_COMPOSITION_TRACKS du domaine Rust : garde-fou technique, pas une limite d'usage.
+const MAX_COMPOSITION_TRACKS = 512;
 const MAX_RENDER_BYTES = 24 * 1024 ** 3;
 const MAX_PREVIEW_SECONDS = 180;
 const MAX_PREVIEW_TARGETS = 120;
@@ -424,9 +426,11 @@ function clipDuration(clip, label) {
   return { startUs, durationUs, endUs: startUs + durationUs };
 }
 
-function trackVisibility(composition) {
+export function trackVisibility(composition) {
   const tracks = Array.isArray(composition.tracks) ? composition.tracks : [];
-  if (tracks.length > 32) fail("La composition dépasse la limite de 32 pistes.");
+  if (tracks.length > MAX_COMPOSITION_TRACKS) {
+    fail(`La composition dépasse la limite de ${MAX_COMPOSITION_TRACKS} pistes.`);
+  }
   const indices = new Map();
   tracks.forEach((track, index) => {
     const id = String(track.track_id ?? "");

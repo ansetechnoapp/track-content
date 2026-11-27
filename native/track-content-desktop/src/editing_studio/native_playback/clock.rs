@@ -48,20 +48,22 @@ impl AudioMasterClock {
     /// device's predicted DAC time, so the clock begins with its first sample.
     pub(crate) fn set_position(&self, time_us: i64, playing: bool, now_stream_ns: u64) {
         self.state.sequence.fetch_add(1, Ordering::AcqRel);
-        let generation = self.state.generation.load(Ordering::Relaxed).wrapping_add(1);
-        self.state.base_time_us.store(time_us.max(0), Ordering::Relaxed);
+        let generation = self
+            .state
+            .generation
+            .load(Ordering::Relaxed)
+            .wrapping_add(1);
+        self.state
+            .base_time_us
+            .store(time_us.max(0), Ordering::Relaxed);
         self.state.is_playing.store(playing, Ordering::Relaxed);
         if playing {
-            self.state
-                .generation
-                .store(generation, Ordering::Relaxed);
+            self.state.generation.store(generation, Ordering::Relaxed);
         } else {
             self.state
                 .anchor_stream_ns
                 .store(now_stream_ns, Ordering::Relaxed);
-            self.state
-                .generation
-                .store(generation, Ordering::Relaxed);
+            self.state.generation.store(generation, Ordering::Relaxed);
             self.state
                 .anchored_generation
                 .store(generation, Ordering::Relaxed);

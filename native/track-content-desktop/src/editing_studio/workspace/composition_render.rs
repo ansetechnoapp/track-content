@@ -205,10 +205,12 @@ fn scope_preview_composition(
     if track_ids.is_empty() {
         return Err("Sélectionne au moins une piste pour le rendu test.".into());
     }
-    if track_ids
-        .iter()
-        .any(|track_id| !composition.tracks.iter().any(|track| track.track_id == *track_id))
-    {
+    if track_ids.iter().any(|track_id| {
+        !composition
+            .tracks
+            .iter()
+            .any(|track| track.track_id == *track_id)
+    }) {
         return Err("Une piste du périmètre In/Out n’existe plus dans le montage actif.".into());
     }
     let mut scoped = composition.clone();
@@ -228,21 +230,21 @@ fn scope_preview_composition(
     scoped
         .video_clips
         .retain(|clip| is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id));
-    scoped.image_clips.retain(|clip| {
-        is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id)
-    });
-    scoped.text_clips.retain(|clip| {
-        is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id)
-    });
-    scoped.graphic_clips.retain(|clip| {
-        is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id)
-    });
-    scoped.quiz_clips.retain(|clip| {
-        is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id)
-    });
-    scoped.audio_clips.retain(|clip| {
-        is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id)
-    });
+    scoped
+        .image_clips
+        .retain(|clip| is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id));
+    scoped
+        .text_clips
+        .retain(|clip| is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id));
+    scoped
+        .graphic_clips
+        .retain(|clip| is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id));
+    scoped
+        .quiz_clips
+        .retain(|clip| is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id));
+    scoped
+        .audio_clips
+        .retain(|clip| is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id));
     scoped.image_sequencers.retain(|instance| {
         is_in_scope(&instance.track_id) && !composition.clip_is_disabled(&instance.instance_id)
     });
@@ -333,31 +335,26 @@ fn scope_preview_composition(
 }
 
 fn has_visible_visual_content(composition: &Composition) -> bool {
-    composition.tracks.iter().filter(|track| track.visible).any(|track| {
-        composition
-            .video_clips
-            .iter()
-            .any(|clip| clip.track_id == track.track_id && !composition.clip_is_disabled(&clip.clip_id))
-            || composition
-                .image_clips
-                .iter()
-                .any(|clip| clip.track_id == track.track_id && !composition.clip_is_disabled(&clip.clip_id))
-            || composition
-                .text_clips
-                .iter()
-                .any(|clip| clip.track_id == track.track_id && !composition.clip_is_disabled(&clip.clip_id))
-            || composition.graphic_clips.iter().any(|clip| {
+    composition
+        .tracks
+        .iter()
+        .filter(|track| track.visible)
+        .any(|track| {
+            composition.video_clips.iter().any(|clip| {
                 clip.track_id == track.track_id && !composition.clip_is_disabled(&clip.clip_id)
-            })
-            || composition
-                .quiz_clips
-                .iter()
-                .any(|clip| clip.track_id == track.track_id && !composition.clip_is_disabled(&clip.clip_id))
-            || composition.image_sequencers.iter().any(|instance| {
+            }) || composition.image_clips.iter().any(|clip| {
+                clip.track_id == track.track_id && !composition.clip_is_disabled(&clip.clip_id)
+            }) || composition.text_clips.iter().any(|clip| {
+                clip.track_id == track.track_id && !composition.clip_is_disabled(&clip.clip_id)
+            }) || composition.graphic_clips.iter().any(|clip| {
+                clip.track_id == track.track_id && !composition.clip_is_disabled(&clip.clip_id)
+            }) || composition.quiz_clips.iter().any(|clip| {
+                clip.track_id == track.track_id && !composition.clip_is_disabled(&clip.clip_id)
+            }) || composition.image_sequencers.iter().any(|instance| {
                 instance.track_id == track.track_id
                     && !composition.clip_is_disabled(&instance.instance_id)
             })
-    })
+        })
 }
 
 impl CompositionRenderState {
@@ -1274,7 +1271,14 @@ impl Workspace {
     ) -> Result<(String, PathBuf), String> {
         let mut state = std::mem::take(&mut self.composition_render);
         let result = state
-            .start_preview(self, desktop_session_id, start_us, end_us, frame_times_us, track_ids)
+            .start_preview(
+                self,
+                desktop_session_id,
+                start_us,
+                end_us,
+                frame_times_us,
+                track_ids,
+            )
             .map(|handle| (handle.run_id, handle.report_path));
         if let Err(error) = &result {
             state.set_start_error(error.clone(), &self.project_id);
@@ -1356,9 +1360,7 @@ fn resolve_preview_session_id(project_id: &str) -> Result<String, String> {
         .ok_or("Le registre des sessions Desktop ne renvoie pas sa liste de sessions.")?;
     let matches = sessions
         .iter()
-        .filter(|session| {
-            session["state"]["studio"]["project_id"].as_str() == Some(project_id)
-        })
+        .filter(|session| session["state"]["studio"]["project_id"].as_str() == Some(project_id))
         .collect::<Vec<_>>();
     match matches.as_slice() {
         [session] => session["session_id"]
@@ -2339,10 +2341,8 @@ mod preview_freshness_tests {
     use super::{
         Composition, CompositionRenderEngine, PreviewSpec, STUDIO_PREVIEW_RANGE_UNSPECIFIED_US,
         add_preview_args, add_preview_session_env, preview_encoded_dimensions,
-        preview_encoded_dimensions_with_limit,
-        preview_snapshot_is_current, resolve_preview_range,
-        validate_preview_range,
-        validate_render_limits, validate_render_limits_for_duration,
+        preview_encoded_dimensions_with_limit, preview_snapshot_is_current, resolve_preview_range,
+        validate_preview_range, validate_render_limits, validate_render_limits_for_duration,
     };
     use std::ffi::OsStr;
 
@@ -2584,7 +2584,8 @@ mod preview_freshness_tests {
     #[test]
     fn automatic_preview_defaults_to_first_180_seconds_only_above_ten_minutes() {
         let longer = composition_with_text_duration(600_000_001);
-        let mut automatic = preview_range(&longer,
+        let mut automatic = preview_range(
+            &longer,
             STUDIO_PREVIEW_RANGE_UNSPECIFIED_US,
             STUDIO_PREVIEW_RANGE_UNSPECIFIED_US,
         );
@@ -2600,7 +2601,8 @@ mod preview_freshness_tests {
         );
 
         let exactly_ten_minutes = composition_with_text_duration(600_000_000);
-        let mut automatic = preview_range(&exactly_ten_minutes,
+        let mut automatic = preview_range(
+            &exactly_ten_minutes,
             STUDIO_PREVIEW_RANGE_UNSPECIFIED_US,
             STUDIO_PREVIEW_RANGE_UNSPECIFIED_US,
         );
@@ -3277,16 +3279,24 @@ mod work_area_preview_scope_tests {
         ]);
 
         for clip_id in ["selected-video", "excluded-video"] {
-            composition.video_playback_rates.insert(clip_id.into(), 1.25);
-            composition.video_fit_modes.insert(clip_id.into(), MediaFitMode::Cover);
-            composition.visual_fit_modes.insert(clip_id.into(), MediaFitMode::Cover);
+            composition
+                .video_playback_rates
+                .insert(clip_id.into(), 1.25);
+            composition
+                .video_fit_modes
+                .insert(clip_id.into(), MediaFitMode::Cover);
+            composition
+                .visual_fit_modes
+                .insert(clip_id.into(), MediaFitMode::Cover);
             composition
                 .canvas_background_modes
                 .insert(clip_id.into(), CanvasBackgroundMode::SolidColor);
             composition
                 .canvas_background_colors
                 .insert(clip_id.into(), "#102030".into());
-            composition.source_audio_muted_clip_ids.insert(clip_id.into());
+            composition
+                .source_audio_muted_clip_ids
+                .insert(clip_id.into());
             composition.clip_effects.insert(
                 clip_id.into(),
                 vec![CompositionClipEffect {
@@ -3316,8 +3326,16 @@ mod work_area_preview_scope_tests {
             });
         }
         composition.text_audio.motion_elements.extend([
-            motion_element("selected-clip-anchor", MotionAnchorKind::Clip, Some("selected-video")),
-            motion_element("excluded-clip-anchor", MotionAnchorKind::Clip, Some("excluded-video")),
+            motion_element(
+                "selected-clip-anchor",
+                MotionAnchorKind::Clip,
+                Some("selected-video"),
+            ),
+            motion_element(
+                "excluded-clip-anchor",
+                MotionAnchorKind::Clip,
+                Some("excluded-video"),
+            ),
             motion_element("time-anchor", MotionAnchorKind::Time, None),
             motion_element("passage-anchor", MotionAnchorKind::Passage, None),
             motion_element("token-anchor", MotionAnchorKind::Token, None),
@@ -3331,12 +3349,36 @@ mod work_area_preview_scope_tests {
         assert!(!scoped.video_fit_modes.contains_key("excluded-video"));
         assert!(scoped.visual_fit_modes.contains_key("selected-video"));
         assert!(!scoped.visual_fit_modes.contains_key("excluded-video"));
-        assert!(scoped.canvas_background_modes.contains_key("selected-video"));
-        assert!(!scoped.canvas_background_modes.contains_key("excluded-video"));
-        assert!(scoped.canvas_background_colors.contains_key("selected-video"));
-        assert!(!scoped.canvas_background_colors.contains_key("excluded-video"));
-        assert!(scoped.source_audio_muted_clip_ids.contains("selected-video"));
-        assert!(!scoped.source_audio_muted_clip_ids.contains("excluded-video"));
+        assert!(
+            scoped
+                .canvas_background_modes
+                .contains_key("selected-video")
+        );
+        assert!(
+            !scoped
+                .canvas_background_modes
+                .contains_key("excluded-video")
+        );
+        assert!(
+            scoped
+                .canvas_background_colors
+                .contains_key("selected-video")
+        );
+        assert!(
+            !scoped
+                .canvas_background_colors
+                .contains_key("excluded-video")
+        );
+        assert!(
+            scoped
+                .source_audio_muted_clip_ids
+                .contains("selected-video")
+        );
+        assert!(
+            !scoped
+                .source_audio_muted_clip_ids
+                .contains("excluded-video")
+        );
         assert!(scoped.clip_effects.contains_key("selected-video"));
         assert!(!scoped.clip_effects.contains_key("excluded-video"));
         assert_eq!(scoped.keyframes.len(), 1);
@@ -3357,8 +3399,17 @@ mod work_area_preview_scope_tests {
                 "token-anchor",
             ]
         );
-        assert!(composition.video_playback_rates.contains_key("excluded-video"));
-        assert!(composition.keyframes.iter().any(|key| key.clip_id == "excluded-video"));
+        assert!(
+            composition
+                .video_playback_rates
+                .contains_key("excluded-video")
+        );
+        assert!(
+            composition
+                .keyframes
+                .iter()
+                .any(|key| key.clip_id == "excluded-video")
+        );
         assert_eq!(composition.text_audio.animations.len(), 2);
         assert_eq!(composition.text_audio.motion_elements.len(), 5);
     }
@@ -3414,20 +3465,22 @@ mod work_area_preview_scope_tests {
         composition
             .video_playback_rates
             .insert("excluded-variable-video".into(), 2.0);
-        composition.audio_clips.extend((0..49).map(|index| AudioClip {
-            clip_id: format!("excluded-audio-{index}"),
-            asset_id: format!("excluded-audio-asset-{index}"),
-            track_id: excluded_track_id.clone(),
-            kind: AudioClipKind::Effect,
-            start_us: 0,
-            source_in_us: 0,
-            duration_us: 2_000_000,
-            gain: 1.0,
-            fade_in_us: 0,
-            fade_out_us: 0,
-            narration_text: String::new(),
-            voiceover_generation: None,
-        }));
+        composition
+            .audio_clips
+            .extend((0..49).map(|index| AudioClip {
+                clip_id: format!("excluded-audio-{index}"),
+                asset_id: format!("excluded-audio-asset-{index}"),
+                track_id: excluded_track_id.clone(),
+                kind: AudioClipKind::Effect,
+                start_us: 0,
+                source_in_us: 0,
+                duration_us: 2_000_000,
+                gain: 1.0,
+                fade_in_us: 0,
+                fade_out_us: 0,
+                narration_text: String::new(),
+                voiceover_generation: None,
+            }));
 
         composition.video_clips[1].duration_us = 5_000_000;
         let source_duration_us = composition.duration_us();

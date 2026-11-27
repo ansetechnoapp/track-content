@@ -886,7 +886,10 @@ mod tests {
             composition.clip_timing_on_track("sequencer-1"),
             Some((0, 1_500_000, "track-1")),
         );
-        assert_eq!(composition.track_id_for_clip("sequencer-1"), Some("track-1"));
+        assert_eq!(
+            composition.track_id_for_clip("sequencer-1"),
+            Some("track-1")
+        );
         assert!(composition.track_has_clips("track-1"));
         assert_eq!(composition.duration_us(), 1_500_000);
         composition.validate().unwrap();

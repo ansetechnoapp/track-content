@@ -19,60 +19,38 @@ pub(super) fn generator_panel(
     workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
 ) {
-    let panel_width = ui.available_width().max(0.0);
-    ui.vertical(|ui| {
-        ui.label(
-            egui::RichText::new("RYTHME & DYNAMIQUE")
-                .small()
-                .strong()
-                .color(theme::TEXT_MUTED()),
-        );
-        #[cfg(windows)]
-        ui.label(
-            egui::RichText::new("Rythme & dynamique · B-roll, teaser animé et séquenceur d'images")
-                .small()
-                .color(theme::TEXT_MUTED()),
-        );
-        ui.add_space(5.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            let tabs = [
-                (
-                    RhythmToolChoice::Broll,
-                    "Habillage\nB-roll",
-                    "Habillage B-roll",
-                ),
-                (
-                    RhythmToolChoice::Recap,
-                    "Teaser /\nRécapitulatif",
-                    "Teaser / Récapitulatif",
-                ),
-                (
-                    RhythmToolChoice::Sequencer,
-                    "Séquenceur\nd'images",
-                    "Séquenceur d'images",
-                ),
-            ];
-            let tab_width = ((panel_width - 8.0) / 3.0).max(0.0);
-            for (tool, label, tooltip) in tabs {
-                let response = ui
-                    .add_sized(
-                        egui::vec2(tab_width, 40.0),
-                        egui::Button::selectable(editor_ui.rhythm_tool == tool, label),
-                    )
-                    .on_hover_text(tooltip);
-                if response.clicked() {
-                    editor_ui.rhythm_tool = tool;
-                    if tool == RhythmToolChoice::Recap {
-                        editor_ui.recap.open = true;
-                    }
-                    ctx.request_repaint();
-                }
-            }
-        });
-        ui.add_space(8.0);
-        ui.separator();
-        ui.add_space(6.0);
+    let items = [
+        super::editing_studio_tab_bar::StudioTabItem {
+            value: RhythmToolChoice::Broll,
+            label: "Habillage B-roll",
+            tooltip: Some("Habillage B-roll"),
+        },
+        super::editing_studio_tab_bar::StudioTabItem {
+            value: RhythmToolChoice::Recap,
+            label: "Teaser / Récapitulatif",
+            tooltip: Some("Teaser / Récapitulatif"),
+        },
+        super::editing_studio_tab_bar::StudioTabItem {
+            value: RhythmToolChoice::Sequencer,
+            label: "Séquenceur d'images",
+            tooltip: Some("Séquenceur d'images"),
+        },
+    ];
+    let (clicked, _) = super::editing_studio_tab_bar::studio_panel_tab_bar(
+        ui,
+        "rhythm-workspace-tabs",
+        &items,
+        Some(editor_ui.rhythm_tool),
+    );
+    if let Some(tool) = clicked {
+        editor_ui.rhythm_tool = tool;
+        if tool == RhythmToolChoice::Recap {
+            editor_ui.recap.open = true;
+        }
+        ctx.request_repaint();
+    }
+
+    super::editing_studio_tab_bar::studio_panel_body(ui, |ui| {
         match editor_ui.rhythm_tool {
             RhythmToolChoice::Broll => super::editing_studio_broll_ui::rhythm_panel_ui(
                 ui,

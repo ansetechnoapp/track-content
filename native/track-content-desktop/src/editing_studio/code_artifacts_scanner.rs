@@ -640,8 +640,8 @@ fn make_artifact(
     render_lock_files: &[PathBuf],
     roles: &HashMap<String, ArtifactCreativeRole>,
 ) -> Result<ScannedProjectArtifact, String> {
-    let contains_source_recipe = candidate.is_directory
-        && directory_contains_source_recipe(&candidate.path)?;
+    let contains_source_recipe =
+        candidate.is_directory && directory_contains_source_recipe(&candidate.path)?;
     let (size_bytes, modified_ms, sha256) =
         file_fingerprint(&candidate.path, candidate.is_directory)?;
     let file_name = candidate
@@ -1006,14 +1006,24 @@ pub(crate) fn directory_contains_source_recipe(path: &Path) -> Result<bool, Stri
                 directory.display()
             ));
         }
-        let entries = fs::read_dir(&directory)
-            .map_err(|error| format!("Dossier de purge illisible {} : {error}", directory.display()))?;
+        let entries = fs::read_dir(&directory).map_err(|error| {
+            format!(
+                "Dossier de purge illisible {} : {error}",
+                directory.display()
+            )
+        })?;
         for entry in entries {
             let entry = entry.map_err(|error| {
-                format!("Entrée de dossier de purge illisible dans {} : {error}", directory.display())
+                format!(
+                    "Entrée de dossier de purge illisible dans {} : {error}",
+                    directory.display()
+                )
             })?;
             let metadata = fs::symlink_metadata(entry.path()).map_err(|error| {
-                format!("Entrée de purge illisible {} : {error}", entry.path().display())
+                format!(
+                    "Entrée de purge illisible {} : {error}",
+                    entry.path().display()
+                )
             })?;
             if metadata.file_type().is_symlink() {
                 return Ok(true);
@@ -1025,7 +1035,9 @@ pub(crate) fn directory_contains_source_recipe(path: &Path) -> Result<bool, Stri
                     .path()
                     .extension()
                     .and_then(|extension| extension.to_str())
-                    .is_some_and(|extension| CODE_EXTENSIONS.contains(&extension.to_lowercase().as_str()))
+                    .is_some_and(|extension| {
+                        CODE_EXTENSIONS.contains(&extension.to_lowercase().as_str())
+                    })
             {
                 return Ok(true);
             }

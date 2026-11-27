@@ -19,17 +19,16 @@ use eframe::egui;
 use super::{
     AUDIO_SEGMENT_DURATION_US, AsyncClipDecoder, AudioClipMix, AudioDuckingMix, AudioMeterReadout,
     AudioMixPlan, AudioOutput, AudioPlanMemoryBudget, AudioSampleSegment, AudioSegmentCache,
-    AudioWindow, MotionCacheEntry, MotionCacheEvent, VideoDecodeRequest, MAX_PREVIEW_LONG_EDGE,
+    AudioWindow, MAX_PREVIEW_LONG_EDGE, MotionCacheEntry, MotionCacheEvent, VideoDecodeRequest,
     preview_dimensions, preview_dimensions_capped,
-};
-use crate::editing_studio::{
-    AnimationProperty, AudioClipKind, CanvasBackgroundMode, Composition, CompositionAsset,
-    GraphicClip,
-    MediaFitMode, TextAlignment, TextAnimation, TextAnimationProperty, TextAnimationTarget,
-    TextClip, Version, evaluate_property, parse_color,
 };
 use crate::editing_studio::image_sequencer::{
     ImageSequencerInstance, SequencerCropMode, SequencerLayout,
+};
+use crate::editing_studio::{
+    AnimationProperty, AudioClipKind, CanvasBackgroundMode, Composition, CompositionAsset,
+    GraphicClip, MediaFitMode, TextAlignment, TextAnimation, TextAnimationProperty,
+    TextAnimationTarget, TextClip, Version, evaluate_property, parse_color,
 };
 
 #[path = "engine/motion_painter.rs"]
@@ -791,9 +790,10 @@ impl NativePlaybackEngine {
             let current_window_needs_prefetch = self
                 .audio_plan_window
                 .is_none_or(|window| window.needs_prefetch(playhead_us));
-            let attempted_window_allows_retry = self.audio_plan_attempted_window.is_none_or(|window| {
-                !window.contains(playhead_us) || window.needs_prefetch(playhead_us)
-            });
+            let attempted_window_allows_retry =
+                self.audio_plan_attempted_window.is_none_or(|window| {
+                    !window.contains(playhead_us) || window.needs_prefetch(playhead_us)
+                });
             if (self.audio_plan_signature.as_ref() != Some(&audio_signature)
                 || (current_window_needs_prefetch && attempted_window_allows_retry))
                 && !self.audio_plan_loading
@@ -816,8 +816,8 @@ impl NativePlaybackEngine {
         let audio_window_covers_target = self
             .audio_plan_window
             .is_some_and(|window| window.contains(playhead_us));
-        let clock_playing = playing
-            && (!audio_enabled || !self.audio_plan_loading || audio_window_covers_target);
+        let clock_playing =
+            playing && (!audio_enabled || !self.audio_plan_loading || audio_window_covers_target);
         if changed
             || self.current_playing != clock_playing
             || seek_generation != self.seek_generation
@@ -915,7 +915,12 @@ impl NativePlaybackEngine {
                     .filter(|clip| {
                         clip.start_us <= time_us
                             && time_us < clip.start_us.saturating_add(clip.duration_us)
-                            && clip_renders(composition, &clip.clip_id, &clip.track_id, solo_track_id)
+                            && clip_renders(
+                                composition,
+                                &clip.clip_id,
+                                &clip.track_id,
+                                solo_track_id,
+                            )
                     })
                     .map(|clip| {
                         (
@@ -932,7 +937,12 @@ impl NativePlaybackEngine {
                     .filter(|clip| {
                         clip.start_us <= time_us
                             && time_us < clip.start_us.saturating_add(clip.duration_us)
-                            && clip_renders(composition, &clip.clip_id, &clip.track_id, solo_track_id)
+                            && clip_renders(
+                                composition,
+                                &clip.clip_id,
+                                &clip.track_id,
+                                solo_track_id,
+                            )
                     })
                     .map(|clip| {
                         (
@@ -949,7 +959,12 @@ impl NativePlaybackEngine {
                     .filter(|clip| {
                         clip.start_us <= time_us
                             && time_us < clip.start_us.saturating_add(clip.duration_us)
-                            && clip_renders(composition, &clip.clip_id, &clip.track_id, solo_track_id)
+                            && clip_renders(
+                                composition,
+                                &clip.clip_id,
+                                &clip.track_id,
+                                solo_track_id,
+                            )
                     })
                     .map(|clip| {
                         (
@@ -1548,13 +1563,9 @@ impl NativePlaybackEngine {
                 let Some(asset) = composition.asset(&clip.asset_id) else {
                     continue;
                 };
-                let resolved_path = crate::project_media_paths::resolve_existing_media_path(&asset.path);
-                self.request_image_load(
-                    ctx,
-                    &asset.asset_id,
-                    &asset.sha256,
-                    &resolved_path,
-                );
+                let resolved_path =
+                    crate::project_media_paths::resolve_existing_media_path(&asset.path);
+                self.request_image_load(ctx, &asset.asset_id, &asset.sha256, &resolved_path);
             }
         }
         for instance in &composition.image_sequencers {
@@ -1574,8 +1585,13 @@ impl NativePlaybackEngine {
             if !active && !upcoming {
                 continue;
             }
-            let reference_time_us = if active { playhead_us } else { instance.start_us };
-            let Some(active_index) = sequencer_active_slot_index(instance, reference_time_us) else {
+            let reference_time_us = if active {
+                playhead_us
+            } else {
+                instance.start_us
+            };
+            let Some(active_index) = sequencer_active_slot_index(instance, reference_time_us)
+            else {
                 continue;
             };
             for (slot_index, _) in sequencer_cells_for_layout(
@@ -1619,12 +1635,7 @@ impl NativePlaybackEngine {
                 };
                 let resolved_path =
                     crate::project_media_paths::resolve_existing_media_path(&asset.path);
-                self.request_image_load(
-                    ctx,
-                    &asset.asset_id,
-                    &asset.sha256,
-                    &resolved_path,
-                );
+                self.request_image_load(ctx, &asset.asset_id, &asset.sha256, &resolved_path);
             }
         }
     }
@@ -1838,7 +1849,8 @@ impl NativePlaybackEngine {
                 clip.duration_us
             };
             let (width, height) = preview_dimensions(asset.width, asset.height);
-            let resolved_path = crate::project_media_paths::resolve_existing_media_path(&asset.path);
+            let resolved_path =
+                crate::project_media_paths::resolve_existing_media_path(&asset.path);
             let request = VideoDecodeRequest {
                 ffmpeg: ffmpeg.clone(),
                 asset_path: resolved_path,
@@ -2062,7 +2074,9 @@ impl NativePlaybackEngine {
                 texture: cells.iter().find_map(|cell| cell.texture.clone()),
                 fit_mode: MediaFitMode::Cover,
                 canvas_background: None,
-                track_index: composition.track_index(&instance.track_id).unwrap_or_default(),
+                track_index: composition
+                    .track_index(&instance.track_id)
+                    .unwrap_or_default(),
                 animation: None,
                 flip_horizontal: false,
                 sequencer: Some(SequencerPreview {
@@ -2124,7 +2138,10 @@ fn sequencer_cells_for_layout(
     };
     match layout {
         SequencerLayout::FullBleed | SequencerLayout::TimelineAxis => {
-            vec![(Some(active_index), rect(0.0, 0.0, canvas_width, canvas_height))]
+            vec![(
+                Some(active_index),
+                rect(0.0, 0.0, canvas_width, canvas_height),
+            )]
         }
         SequencerLayout::AnnotatedCard => vec![(
             Some(active_index),
@@ -2146,7 +2163,12 @@ fn sequencer_cells_for_layout(
             let right_width = (inner_width - gap - column_width).max(1.0);
             let row_height = ((inner_height - gap).max(1.0) / 2.0).max(1.0);
             let lead = rect(padding, padding, column_width, inner_height);
-            let upper = rect(padding + column_width + gap, padding, right_width, row_height);
+            let upper = rect(
+                padding + column_width + gap,
+                padding,
+                right_width,
+                row_height,
+            );
             let lower = rect(
                 padding + column_width + gap,
                 padding + row_height + gap,
@@ -2180,7 +2202,12 @@ fn sequencer_cells_for_layout(
                 ),
                 (
                     slot_index(1),
-                    rect(padding + column_width + gap, padding, column_width, inner_height),
+                    rect(
+                        padding + column_width + gap,
+                        padding,
+                        column_width,
+                        inner_height,
+                    ),
                 ),
             ]
         }
@@ -2204,7 +2231,12 @@ fn sequencer_cells_for_layout(
                 ),
                 (
                     Some(active_index),
-                    rect(padding + thumbnail_width + gap, strip_y, thumbnail_width, strip_height),
+                    rect(
+                        padding + thumbnail_width + gap,
+                        strip_y,
+                        thumbnail_width,
+                        strip_height,
+                    ),
                 ),
                 (
                     slot_index(1),
@@ -2809,12 +2841,7 @@ fn lower_video_for_quiz<'a>(
             video.start_us <= time_us
                 && time_us < video.start_us.saturating_add(video.duration_us)
                 && composition.track_index(&video.track_id).unwrap_or_default() < quiz_track_index
-                && clip_renders(
-                    composition,
-                    &video.clip_id,
-                    &video.track_id,
-                    solo_track_id,
-                )
+                && clip_renders(composition, &video.clip_id, &video.track_id, solo_track_id)
         })
         .max_by_key(|video| {
             (
@@ -2871,14 +2898,7 @@ fn paint_sequencer_preview(
         }
         painter.rect_filled(cell_rect, 0.0, egui::Color32::from_rgb(11, 32, 48));
         if let Some(texture) = cell.texture.as_ref() {
-            paint_texture_fit(
-                painter,
-                cell_rect,
-                texture,
-                cell.fit_mode,
-                None,
-                false,
-            );
+            paint_texture_fit(painter, cell_rect, texture, cell.fit_mode, None, false);
         }
         if !cell.label.trim().is_empty() {
             let pad = (cell_rect.height() * 0.04).clamp(3.0, 12.0);
@@ -2946,7 +2966,10 @@ fn paint_sequencer_preview(
         }
         SequencerLayout::TimelineAxis => {
             let bar = egui::Rect::from_min_size(
-                egui::pos2(rect.left() + rect.width() * 0.05, rect.bottom() - rect.height() * 0.08),
+                egui::pos2(
+                    rect.left() + rect.width() * 0.05,
+                    rect.bottom() - rect.height() * 0.08,
+                ),
                 egui::vec2(rect.width() * 0.9, (rect.height() * 0.012).max(6.0)),
             );
             painter.rect_filled(
@@ -2956,9 +2979,16 @@ fn paint_sequencer_preview(
             );
             let progress = egui::Rect::from_min_size(
                 bar.left_top(),
-                egui::vec2(bar.width() * sequencer.progress.clamp(0.0, 1.0), bar.height()),
+                egui::vec2(
+                    bar.width() * sequencer.progress.clamp(0.0, 1.0),
+                    bar.height(),
+                ),
             );
-            painter.rect_filled(progress, egui::CornerRadius::same((bar.height() * 0.5) as u8), sequencer.accent);
+            painter.rect_filled(
+                progress,
+                egui::CornerRadius::same((bar.height() * 0.5) as u8),
+                sequencer.accent,
+            );
             painter.text(
                 egui::pos2(rect.right() - rect.width() * 0.05, bar.top() - 5.0),
                 egui::Align2::RIGHT_BOTTOM,
@@ -3072,10 +3102,8 @@ mod image_preview_tests {
 
     #[test]
     fn native_preview_projects_static_image_sequencer_frames() {
+        use crate::editing_studio::image_sequencer::{ImageSequencerInstance, SequencerSlot};
         use crate::editing_studio::{CompositionAsset, CompositionAssetKind};
-        use crate::editing_studio::image_sequencer::{
-            ImageSequencerInstance, SequencerSlot,
-        };
 
         let mut composition = Composition::blank("project", "Sequencer test");
         composition.assets.push(CompositionAsset {
@@ -3113,16 +3141,8 @@ mod image_preview_tests {
             egui::TextureOptions::LINEAR,
         );
         engine.image_textures.insert("image-asset".into(), texture);
-        let result = engine.sync_composition(
-            &context,
-            None,
-            &composition,
-            0,
-            200_000,
-            true,
-            None,
-            0,
-        );
+        let result =
+            engine.sync_composition(&context, None, &composition, 0, 200_000, true, None, 0);
         assert_eq!(result.0, 200_000);
         assert!(!result.1);
         assert_eq!(engine.preview_layers.len(), 1);
@@ -3208,16 +3228,8 @@ mod image_preview_tests {
 
         let mut engine = NativePlaybackEngine::default();
         let context = egui::Context::default();
-        let (time_us, _) = engine.sync_composition(
-            &context,
-            None,
-            &composition,
-            0,
-            250_000,
-            true,
-            None,
-            0,
-        );
+        let (time_us, _) =
+            engine.sync_composition(&context, None, &composition, 0, 250_000, true, None, 0);
 
         assert_eq!(time_us, 250_000);
         assert!(
@@ -3299,7 +3311,11 @@ fn animation_key_value(
     last.value
 }
 
-fn text_animation_start_us(composition: &Composition, clip: &TextClip, animation: &TextAnimation) -> i64 {
+fn text_animation_start_us(
+    composition: &Composition,
+    clip: &TextClip,
+    animation: &TextAnimation,
+) -> i64 {
     let Some(target_id) = animation.target_id.as_deref() else {
         return clip.start_us;
     };
@@ -3509,11 +3525,15 @@ fn paint_text_clip(
         let width = style
             .width_percent
             .map(|percent| rect.width() * percent.clamp(0.0, 100.0) / 100.0 * scale_x)
-            .unwrap_or(content_size.x + style.padding_x_px.unwrap_or(14.0) * view_scale * scale_x * 2.0);
+            .unwrap_or(
+                content_size.x + style.padding_x_px.unwrap_or(14.0) * view_scale * scale_x * 2.0,
+            );
         let height = style
             .height_percent
             .map(|percent| rect.height() * percent.clamp(0.0, 100.0) / 100.0 * scale_y)
-            .unwrap_or(content_size.y + style.padding_y_px.unwrap_or(8.0) * view_scale * scale_y * 2.0);
+            .unwrap_or(
+                content_size.y + style.padding_y_px.unwrap_or(8.0) * view_scale * scale_y * 2.0,
+            );
         let box_rect = egui::Rect::from_center_size(anchor, egui::vec2(width, height));
         if let Some(rig) = style.vector_rig.as_ref() {
             vector_rig_painter::paint_vector_rig(
@@ -3601,8 +3621,8 @@ fn paint_text_clip(
     let tilt_degrees = motion_pattern
         .and_then(motion_painter::text_angle_degrees)
         .unwrap_or(0.0);
-    let angle = (animation.rotation_degrees + tilt_degrees + text_sample.rotation_degrees)
-        .to_radians();
+    let angle =
+        (animation.rotation_degrees + tilt_degrees + text_sample.rotation_degrees).to_radians();
     let text_pos = anchor + offset;
 
     if let Some(treatment) = treatment {
@@ -3618,19 +3638,14 @@ fn paint_text_clip(
             })
             .unwrap_or((0.0, 0.0));
         let bounds = egui::Rect::from_min_size(text_pos, galley.size());
-        let shape_rect = bounds.expand2(egui::vec2(
-            padding.0 * view_scale,
-            padding.1 * view_scale,
-        ));
+        let shape_rect = bounds.expand2(egui::vec2(padding.0 * view_scale, padding.1 * view_scale));
         let shape_radius = treatment
             .background
             .as_ref()
             .map(|background| background.radius_px)
             .or_else(|| treatment.frame.as_ref().map(|frame| frame.radius_px))
             .unwrap_or(0.0);
-        let corner = egui::CornerRadius::same(
-            (shape_radius * view_scale).clamp(0.0, 255.0) as u8,
-        );
+        let corner = egui::CornerRadius::same((shape_radius * view_scale).clamp(0.0, 255.0) as u8);
         if let Some(background) = treatment.background.as_ref()
             && let Some(fill) = color_from_hex(&background.color_hex)
         {
@@ -3642,10 +3657,7 @@ fn paint_text_clip(
             animated_painter.rect_stroke(
                 shape_rect,
                 corner,
-                egui::Stroke::new(
-                    (frame.width_px * view_scale).max(0.5),
-                    stroke_color,
-                ),
+                egui::Stroke::new((frame.width_px * view_scale).max(0.5), stroke_color),
                 egui::StrokeKind::Inside,
             );
         }
@@ -3665,9 +3677,7 @@ fn paint_text_clip(
                     reveal_area.bottom(),
                 ),
             );
-            animated_painter.set_clip_rect(
-                wiped.intersect(animated_painter.clip_rect()),
-            );
+            animated_painter.set_clip_rect(wiped.intersect(animated_painter.clip_rect()));
         }
 
         let paint_galley = |painter: &egui::Painter, shift: egui::Vec2, color: egui::Color32| {
@@ -3684,8 +3694,7 @@ fn paint_text_clip(
                 shadow_color.r(),
                 shadow_color.g(),
                 shadow_color.b(),
-                (255.0 * (0.45 - (shadow.blur_px / 128.0).min(0.35))).clamp(40.0, 115.0)
-                    as u8,
+                (255.0 * (0.45 - (shadow.blur_px / 128.0).min(0.35))).clamp(40.0, 115.0) as u8,
             );
             paint_galley(
                 &animated_painter,

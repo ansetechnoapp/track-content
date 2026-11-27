@@ -9,8 +9,13 @@ use super::{Composition, CompositionAssetKind};
 /// D'où vient l'occurrence d'image.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TimelineImageSource {
-    ImageClip { design_frame_id: Option<String> },
-    SequencerSlot { instance_id: String, slot_index: usize },
+    ImageClip {
+        design_frame_id: Option<String>,
+    },
+    SequencerSlot {
+        instance_id: String,
+        slot_index: usize,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -269,9 +274,13 @@ mod tests {
             muted: false,
         });
         for id in ["a1", "a2", "a3"] {
-            composition.assets.push(asset(id, CompositionAssetKind::Image));
+            composition
+                .assets
+                .push(asset(id, CompositionAssetKind::Image));
         }
-        composition.assets.push(asset("v1", CompositionAssetKind::Video));
+        composition
+            .assets
+            .push(asset("v1", CompositionAssetKind::Video));
         let image = |clip_id: &str, asset_id: &str, track: &str, start_us: i64| ImageClip {
             clip_id: clip_id.into(),
             asset_id: asset_id.into(),
@@ -282,8 +291,12 @@ mod tests {
             scene_id: None,
             auto_timing: false,
         };
-        composition.image_clips.push(image("c-late", "a2", &first, 5_000_000));
-        composition.image_clips.push(image("c-early", "a1", "track-b", 1_000_000));
+        composition
+            .image_clips
+            .push(image("c-late", "a2", &first, 5_000_000));
+        composition
+            .image_clips
+            .push(image("c-early", "a1", "track-b", 1_000_000));
         composition.video_clips.push(VideoClip {
             clip_id: "v-clip".into(),
             asset_id: "v1".into(),
@@ -292,16 +305,18 @@ mod tests {
             source_in_us: 0,
             duration_us: 2_000_000,
         });
-        composition.image_sequencers.push(ImageSequencerInstance::new(
-            "seq-1",
-            first,
-            2_000_000,
-            1_500_000,
-            vec![
-                SequencerSlot::new("slot-1", 0, Some("a3".into()), 1_000_000),
-                SequencerSlot::new("slot-2", 1, None, 500_000),
-            ],
-        ));
+        composition
+            .image_sequencers
+            .push(ImageSequencerInstance::new(
+                "seq-1",
+                first,
+                2_000_000,
+                1_500_000,
+                vec![
+                    SequencerSlot::new("slot-1", 0, Some("a3".into()), 1_000_000),
+                    SequencerSlot::new("slot-2", 1, None, 500_000),
+                ],
+            ));
         composition
     }
 
@@ -309,7 +324,10 @@ mod tests {
     fn inventory_lists_clips_and_filled_sequencer_slots_chronologically() {
         let composition = fixture();
         let entries = timeline_image_entries(&composition);
-        let keys: Vec<_> = entries.iter().map(|entry| entry.item_key.as_str()).collect();
+        let keys: Vec<_> = entries
+            .iter()
+            .map(|entry| entry.item_key.as_str())
+            .collect();
         assert_eq!(keys, vec!["c-early", "seq:seq-1:slot-1", "c-late"]);
         assert_eq!(entries[1].start_us, 2_000_000);
         assert_eq!(entries[1].select_clip_id, "seq-1");

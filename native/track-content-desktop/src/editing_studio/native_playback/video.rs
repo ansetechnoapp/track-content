@@ -120,11 +120,7 @@ pub(crate) fn preview_dimensions(width: u32, height: u32) -> (u32, u32) {
     (scaled(width), scaled(height))
 }
 
-pub(crate) fn preview_dimensions_capped(
-    width: u32,
-    height: u32,
-    max_long_edge: u32,
-) -> (u32, u32) {
+pub(crate) fn preview_dimensions_capped(width: u32, height: u32, max_long_edge: u32) -> (u32, u32) {
     let cap = max_long_edge.clamp(240, MAX_PREVIEW_LONG_EDGE);
     let long_edge = width.max(height);
     if long_edge <= cap || long_edge == 0 {

@@ -1,0 +1,363 @@
+{
+  "id": "fable-stacked-outro",
+  "version": 3,
+  "category": "motion",
+  "kind": "scene",
+  "skillId": "fable-kinetic-tech",
+  "name": "Fable Stacked Signature Outro",
+  "description": "Outro signature style Fable 5.2 avec kicker, titre géant vert acide, filet séparateur vectoriel et 3 punchlines empilées décalées.",
+  "durationSecondsDefault": 4,
+  "durationSecondsRange": [
+    2,
+    8
+  ],
+  "supportedAspectRatios": [
+    "9:16",
+    "16:9"
+  ],
+  "toneTags": [
+    "outro",
+    "signature",
+    "minimal",
+    "punchlines"
+  ],
+  "intentTags": [
+    "outro",
+    "cta",
+    "closing",
+    "credits"
+  ],
+  "beatMarkers": [
+    {
+      "id": "brand_slam",
+      "label": "Titre marque",
+      "offsetUs": 0
+    },
+    {
+      "id": "line_1",
+      "label": "Ligne 1",
+      "offsetUs": 700000
+    },
+    {
+      "id": "line_2",
+      "label": "Ligne 2",
+      "offsetUs": 1150000
+    },
+    {
+      "id": "line_3",
+      "label": "Ligne 3",
+      "offsetUs": 1600000
+    }
+  ],
+  "boardSha256": "cb07446740393b664bf51b784c162601780094640506fc6c4128f5a8dacb2337",
+  "reference": {
+    "id": "fable-5-2-iamwesleysmits",
+    "version": 1
+  },
+  "parameters": [
+    {
+      "key": "kicker",
+      "type": "text",
+      "label": "Kicker haut",
+      "default": "coded by",
+      "required": true,
+      "targetClipRole": "kicker_top",
+      "maxChars": 28
+    },
+    {
+      "key": "brandTitle",
+      "type": "text",
+      "label": "Titre principal",
+      "default": "FABLE 5.2",
+      "required": true,
+      "targetClipRole": "brand_hero",
+      "maxChars": 24
+    },
+    {
+      "key": "line1",
+      "type": "text",
+      "label": "Ligne empilée 1",
+      "default": "no standups.",
+      "required": true,
+      "targetClipRole": "stack_line_1",
+      "maxChars": 32
+    },
+    {
+      "key": "line2",
+      "type": "text",
+      "label": "Ligne empilée 2",
+      "default": "no tickets.",
+      "required": true,
+      "targetClipRole": "stack_line_2",
+      "maxChars": 32
+    },
+    {
+      "key": "line3",
+      "type": "text",
+      "label": "Ligne empilée 3",
+      "default": "no coffee.",
+      "required": true,
+      "targetClipRole": "stack_line_3",
+      "maxChars": 32
+    },
+    {
+      "key": "couleurAccent",
+      "type": "color_hex",
+      "label": "Couleur marque",
+      "default": "#C6FF33",
+      "required": false
+    }
+  ],
+  "timelineRecipe": {
+    "tracks": [
+      {
+        "name": "G_Fond",
+        "kind": "video"
+      },
+      {
+        "name": "T_Kicker",
+        "kind": "video"
+      },
+      {
+        "name": "T_Brand",
+        "kind": "video"
+      },
+      {
+        "name": "T_Stack1",
+        "kind": "video"
+      },
+      {
+        "name": "T_Stack2",
+        "kind": "video"
+      },
+      {
+        "name": "T_Stack3",
+        "kind": "video"
+      }
+    ],
+    "clips": [
+      {
+        "role": "divider_backdrop",
+        "kind": "graphic",
+        "track": "G_Fond",
+        "offsetUs": 0,
+        "durationUs": 4000000,
+        "style": {
+          "colorHex": "#FFFFFF",
+          "xPercent": 50,
+          "yPercent": 50,
+          "boxStyle": {
+            "widthPercent": 100,
+            "heightPercent": 100,
+            "backgroundColorHex": "#0A0C10",
+            "vectorRig": {
+              "version": 1,
+              "elements": [
+                {
+                  "kind": "line",
+                  "x1": 10,
+                  "y1": 52,
+                  "x2": {
+                    "from": 10,
+                    "to": 90,
+                    "phase": "intro",
+                    "easing": "snappy"
+                  },
+                  "y2": 52,
+                  "stroke": "#FFFFFF",
+                  "stroke_width": 2.2
+                }
+              ]
+            }
+          }
+        },
+        "label": "Fond et séparateur"
+      },
+      {
+        "role": "kicker_top",
+        "kind": "text",
+        "track": "T_Kicker",
+        "offsetUs": 0,
+        "durationUs": 4000000,
+        "parameterKey": "kicker",
+        "style": {
+          "fontSizePx": 26,
+          "lineHeight": 32,
+          "colorHex": "#D4D4D8",
+          "xPercent": 50,
+          "yPercent": 32,
+          "align": "left",
+          "boxStyle": {
+            "widthPercent": 80
+          }
+        }
+      },
+      {
+        "role": "brand_hero",
+        "kind": "text",
+        "track": "T_Brand",
+        "offsetUs": 80000,
+        "durationUs": 3920000,
+        "parameterKey": "brandTitle",
+        "style": {
+          "fontSizePx": 104,
+          "lineHeight": 108,
+          "colorHex": "#C6FF33",
+          "xPercent": 50,
+          "yPercent": 42,
+          "align": "left",
+          "bold": true,
+          "uppercase": true,
+          "autoShrinkMinPx": 48,
+          "boxStyle": {
+            "widthPercent": 80
+          }
+        },
+        "aspectRatioStyles": {
+          "9:16": {
+            "xPercent": 50,
+            "yPercent": 42,
+            "fontSizePx": 94,
+            "boxStyle": {
+              "widthPercent": 84
+            }
+          },
+          "16:9": {
+            "xPercent": 50,
+            "yPercent": 41,
+            "fontSizePx": 108,
+            "boxStyle": {
+              "widthPercent": 80
+            }
+          }
+        },
+        "keyframes": [
+          {
+            "property": "opacity",
+            "offsetUs": 0,
+            "value": 0
+          },
+          {
+            "property": "opacity",
+            "offsetUs": 180000,
+            "value": 1,
+            "interpolation": {
+              "kind": "cubic_bezier",
+              "x1": 0.16,
+              "y1": 1,
+              "x2": 0.3,
+              "y2": 1
+            }
+          }
+        ]
+      },
+      {
+        "role": "stack_line_1",
+        "kind": "text",
+        "track": "T_Stack1",
+        "offsetUs": 700000,
+        "durationUs": 3300000,
+        "parameterKey": "line1",
+        "style": {
+          "fontSizePx": 46,
+          "lineHeight": 50,
+          "colorHex": "#FFFFFF",
+          "xPercent": 50,
+          "yPercent": 61,
+          "align": "left",
+          "bold": true,
+          "autoShrinkMinPx": 26,
+          "boxStyle": {
+            "widthPercent": 80
+          }
+        },
+        "keyframes": [
+          {
+            "property": "opacity",
+            "offsetUs": 0,
+            "value": 0
+          },
+          {
+            "property": "opacity",
+            "offsetUs": 140000,
+            "value": 1,
+            "interpolation": "snappy"
+          }
+        ]
+      },
+      {
+        "role": "stack_line_2",
+        "kind": "text",
+        "track": "T_Stack2",
+        "offsetUs": 1150000,
+        "durationUs": 2850000,
+        "parameterKey": "line2",
+        "style": {
+          "fontSizePx": 46,
+          "lineHeight": 50,
+          "colorHex": "#FFFFFF",
+          "xPercent": 50,
+          "yPercent": 69,
+          "align": "left",
+          "bold": true,
+          "autoShrinkMinPx": 26,
+          "boxStyle": {
+            "widthPercent": 80
+          }
+        },
+        "keyframes": [
+          {
+            "property": "opacity",
+            "offsetUs": 0,
+            "value": 0
+          },
+          {
+            "property": "opacity",
+            "offsetUs": 140000,
+            "value": 1,
+            "interpolation": "snappy"
+          }
+        ]
+      },
+      {
+        "role": "stack_line_3",
+        "kind": "text",
+        "track": "T_Stack3",
+        "offsetUs": 1600000,
+        "durationUs": 2400000,
+        "parameterKey": "line3",
+        "style": {
+          "fontSizePx": 46,
+          "lineHeight": 50,
+          "colorHex": "#FFFFFF",
+          "xPercent": 50,
+          "yPercent": 77,
+          "align": "left",
+          "bold": true,
+          "autoShrinkMinPx": 26,
+          "boxStyle": {
+            "widthPercent": 80
+          }
+        },
+        "keyframes": [
+          {
+            "property": "opacity",
+            "offsetUs": 0,
+            "value": 0
+          },
+          {
+            "property": "opacity",
+            "offsetUs": 140000,
+            "value": 1,
+            "interpolation": "snappy"
+          }
+        ]
+      }
+    ]
+  },
+  "boardUrls": [
+    "https://ik.imagekit.io/lzhljqklj/track-content-boards/cb07446740393b664bf51b784c162601780094640506fc6c4128f5a8dacb2337.webp"
+  ],
+  "skillVersion": "1.4.2",
+  "skillSha256": "689c58ad185682c832bd36b6555a39b84798881fdd017c229088f75b4cd09b63"
+}

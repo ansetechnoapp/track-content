@@ -73,7 +73,8 @@ pub(crate) fn build_motion_template_manifest(
     }
     if clips.is_empty() {
         return Err(
-            "Un gabarit motion se construit à partir d'au moins un calque texte sélectionné.".into(),
+            "Un gabarit motion se construit à partir d'au moins un calque texte sélectionné."
+                .into(),
         );
     }
     clips.sort_by_key(|clip| (clip.start_us, clip.clip_id.as_str()));
@@ -205,26 +206,23 @@ pub(crate) fn build_motion_template_manifest(
                 maximum: None,
             });
         }
-        let box_style = clip
-            .box_style
-            .as_ref()
-            .map(|style| TemplateRecipeBoxStyle {
-                width_percent: style.width_percent,
-                height_percent: style.height_percent,
-                background_color_hex: style.background_color_hex.clone(),
-                background_color_parameter: None,
-                border_color_hex: style.border_color_hex.clone(),
-                border_color_parameter: None,
-                border_width_px: style.border_width_px,
-                corner_radius_px: style.corner_radius_px,
-                padding_x_px: style.padding_x_px,
-                padding_y_px: style.padding_y_px,
-                procedural_flag_pattern_parameter: None,
-                procedural_pattern: style.procedural_pattern.clone(),
-                procedural_pattern_parameter: None,
-                vector_rig: style.vector_rig.clone(),
-                html_widget: style.html_widget.clone(),
-            });
+        let box_style = clip.box_style.as_ref().map(|style| TemplateRecipeBoxStyle {
+            width_percent: style.width_percent,
+            height_percent: style.height_percent,
+            background_color_hex: style.background_color_hex.clone(),
+            background_color_parameter: None,
+            border_color_hex: style.border_color_hex.clone(),
+            border_color_parameter: None,
+            border_width_px: style.border_width_px,
+            corner_radius_px: style.corner_radius_px,
+            padding_x_px: style.padding_x_px,
+            padding_y_px: style.padding_y_px,
+            procedural_flag_pattern_parameter: None,
+            procedural_pattern: style.procedural_pattern.clone(),
+            procedural_pattern_parameter: None,
+            vector_rig: style.vector_rig.clone(),
+            html_widget: style.html_widget.clone(),
+        });
         recipe_clips.push(TemplateRecipeClip {
             role,
             label: None,
@@ -321,9 +319,13 @@ mod tests {
 
     #[test]
     fn a_valid_selection_becomes_a_motion_manifest() {
-        let manifest =
-            build_motion_template_manifest(&fixture(), &selection(&["calque-1"]), "mon-gabarit", "Mon gabarit")
-                .expect("the selection builds a manifest");
+        let manifest = build_motion_template_manifest(
+            &fixture(),
+            &selection(&["calque-1"]),
+            "mon-gabarit",
+            "Mon gabarit",
+        )
+        .expect("the selection builds a manifest");
         assert_eq!(manifest.id, "mon-gabarit");
         assert_eq!(manifest.category, MOTION_CATEGORY);
         assert_eq!(manifest.duration_seconds_default, MOTION_MINIMUM_SECONDS);
@@ -334,11 +336,13 @@ mod tests {
     #[test]
     fn invalid_ids_empty_selections_and_media_layers_are_refused() {
         let composition = fixture();
-        let error = build_motion_template_manifest(&composition, &selection(&["calque-1"]), "ab", "")
-            .unwrap_err();
+        let error =
+            build_motion_template_manifest(&composition, &selection(&["calque-1"]), "ab", "")
+                .unwrap_err();
         assert!(error.contains("au moins trois lettres"));
         let error =
-            build_motion_template_manifest(&composition, &HashSet::new(), "mon-gabarit", "").unwrap_err();
+            build_motion_template_manifest(&composition, &HashSet::new(), "mon-gabarit", "")
+                .unwrap_err();
         assert!(error.contains("au moins un calque texte"));
         let error = build_motion_template_manifest(
             &composition,
@@ -377,10 +381,15 @@ mod tests {
 
         let mut long = fixture();
         long.text_clips[0].start_us = 0;
-        long.text_clips.push(text_layer("calque-loin", "track-t1", 40_000_000));
-        let error =
-            build_motion_template_manifest(&long, &selection(&["calque-1", "calque-loin"]), "mon-gabarit", "")
-                .unwrap_err();
+        long.text_clips
+            .push(text_layer("calque-loin", "track-t1", 40_000_000));
+        let error = build_motion_template_manifest(
+            &long,
+            &selection(&["calque-1", "calque-loin"]),
+            "mon-gabarit",
+            "",
+        )
+        .unwrap_err();
         assert!(error.contains("dépasse 30 secondes"));
     }
 }

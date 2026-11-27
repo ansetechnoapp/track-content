@@ -158,11 +158,17 @@ pub fn collect_recap_sources(
     let mut visible_tracks = Vec::new();
     for track in &composition.tracks {
         if track.visible {
-            visible_tracks.push((track.track_id.as_str(), composition.track_index(&track.track_id)));
+            visible_tracks.push((
+                track.track_id.as_str(),
+                composition.track_index(&track.track_id),
+            ));
         }
     }
     if let RecapScope::SpecificTrack { track_id } = scope {
-        let known = composition.tracks.iter().any(|track| &track.track_id == track_id);
+        let known = composition
+            .tracks
+            .iter()
+            .any(|track| &track.track_id == track_id);
         if !known {
             return Err("La piste ciblée par le teaser n’existe plus.".to_owned());
         }
@@ -170,7 +176,10 @@ pub fn collect_recap_sources(
             .iter()
             .any(|(visible, _)| *visible == track_id.as_str())
         {
-            return Err("La piste ciblée est masquée ; un teaser ne capture pas une piste cachée.".to_owned());
+            return Err(
+                "La piste ciblée est masquée ; un teaser ne capture pas une piste cachée."
+                    .to_owned(),
+            );
         }
     }
     let is_visible = |track_id: &str| {
@@ -529,13 +538,15 @@ mod tests {
             ("track-v2", false, false),
             ("track-v3", true, true),
         ] {
-            composition.tracks.push(crate::editing_studio::CompositionTrack {
-                track_id: id.to_owned(),
-                name: id.to_owned(),
-                locked,
-                visible,
-                muted: false,
-            });
+            composition
+                .tracks
+                .push(crate::editing_studio::CompositionTrack {
+                    track_id: id.to_owned(),
+                    name: id.to_owned(),
+                    locked,
+                    visible,
+                    muted: false,
+                });
         }
         composition.assets = vec![
             asset("asset-shot-1", CompositionAssetKind::Video),
@@ -561,15 +572,15 @@ mod tests {
     #[test]
     fn hidden_tracks_never_reach_the_teaser() {
         let composition = sample();
-        let sources = collect_recap_sources(
-            &composition,
-            &RecapScope::AllVisibleTracks,
-            &HashSet::new(),
-        )
-        .unwrap();
+        let sources =
+            collect_recap_sources(&composition, &RecapScope::AllVisibleTracks, &HashSet::new())
+                .unwrap();
         assert!(!sources.iter().any(|source| source.clip_id == "hidden"));
         assert!(sources.iter().any(|source| source.clip_id == "locked"));
-        let order: Vec<&str> = sources.iter().map(|source| source.clip_id.as_str()).collect();
+        let order: Vec<&str> = sources
+            .iter()
+            .map(|source| source.clip_id.as_str())
+            .collect();
         assert_eq!(order, ["still-1", "shot-1", "locked", "shot-2", "still-2"]);
     }
 
@@ -585,9 +596,8 @@ mod tests {
         assert_eq!(sources[0].clip_id, "shot-1");
 
         let selected = HashSet::from(["hidden".to_owned()]);
-        let error =
-            collect_recap_sources(&composition, &RecapScope::SelectedClipsOnly, &selected)
-                .unwrap_err();
+        let error = collect_recap_sources(&composition, &RecapScope::SelectedClipsOnly, &selected)
+            .unwrap_err();
         assert!(error.contains("visible"), "{error}");
 
         let selected = HashSet::from(["locked".to_owned()]);
@@ -629,8 +639,9 @@ mod tests {
     #[test]
     fn mixed_rushs_plan_every_shot_of_the_style() {
         let composition = sample();
-        let sources = collect_recap_sources(&composition, &RecapScope::AllVisibleTracks, &HashSet::new())
-            .unwrap();
+        let sources =
+            collect_recap_sources(&composition, &RecapScope::AllVisibleTracks, &HashSet::new())
+                .unwrap();
         let shots = plan_recap_shots(&sources, RecapStyle::GridMosaic, 3_000_000).unwrap();
         assert_eq!(shots.len(), 5);
         assert_eq!(shots[0].source.clip_id, "still-1");
@@ -647,12 +658,9 @@ mod tests {
     #[test]
     fn flash_zapping_caps_the_shot_count_and_video_probes_are_median() {
         let composition = sample();
-        let sources = collect_recap_sources(
-            &composition,
-            &RecapScope::AllVisibleTracks,
-            &HashSet::new(),
-        )
-        .unwrap();
+        let sources =
+            collect_recap_sources(&composition, &RecapScope::AllVisibleTracks, &HashSet::new())
+                .unwrap();
         let shots = plan_recap_shots(&sources, RecapStyle::FlashZapping, 2_000_000).unwrap();
         assert_eq!(
             shots.len(),

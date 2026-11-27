@@ -1,0 +1,384 @@
+{
+  "id": "fable-backend-pipeline",
+  "version": 3,
+  "category": "motion",
+  "kind": "scene",
+  "skillId": "fable-kinetic-tech",
+  "name": "Fable Backend Architecture Nodes",
+  "description": "Visualisation de pipeline ou architecture multi-nœuds (`VectorRig.Nodes`) avec titre éditorial, métrique héro et statut dynamique.",
+  "durationSecondsDefault": 4,
+  "durationSecondsRange": [
+    2,
+    8
+  ],
+  "supportedAspectRatios": [
+    "9:16",
+    "16:9"
+  ],
+  "toneTags": [
+    "architecture",
+    "backend",
+    "nodes",
+    "metric"
+  ],
+  "intentTags": [
+    "architecture",
+    "pipeline",
+    "backend",
+    "explainer"
+  ],
+  "beatMarkers": [
+    {
+      "id": "header",
+      "label": "Kicker Backend",
+      "offsetUs": 0
+    },
+    {
+      "id": "metric",
+      "label": "Chiffre clé + Nœuds",
+      "offsetUs": 350000
+    },
+    {
+      "id": "status",
+      "label": "Punchline résultat",
+      "offsetUs": 1400000
+    }
+  ],
+  "boardSha256": "cb07446740393b664bf51b784c162601780094640506fc6c4128f5a8dacb2337",
+  "reference": {
+    "id": "fable-5-2-iamwesleysmits",
+    "version": 1
+  },
+  "parameters": [
+    {
+      "key": "kicker",
+      "type": "text",
+      "label": "Kicker",
+      "default": "BACKEND · 2/4",
+      "required": true,
+      "targetClipRole": "scene_kicker",
+      "maxChars": 32
+    },
+    {
+      "key": "titre",
+      "type": "text",
+      "label": "Titre",
+      "default": "a database migration",
+      "required": true,
+      "targetClipRole": "scene_title",
+      "maxChars": 48
+    },
+    {
+      "key": "metric",
+      "type": "text",
+      "label": "Métrique clé",
+      "default": "1,052,529 ROWS MIGRATED",
+      "required": true,
+      "targetClipRole": "metric_banner",
+      "maxChars": 40
+    },
+    {
+      "key": "verdict",
+      "type": "text",
+      "label": "Verdict bas",
+      "default": "0 HUMANS CONSULTED",
+      "required": false,
+      "targetClipRole": "verdict_pill",
+      "maxChars": 40
+    },
+    {
+      "key": "couleurAccent",
+      "type": "color_hex",
+      "label": "Couleur impulsion",
+      "default": "#C6FF33",
+      "required": false
+    }
+  ],
+  "timelineRecipe": {
+    "tracks": [
+      {
+        "name": "G_Fond",
+        "kind": "video"
+      },
+      {
+        "name": "T_Kicker",
+        "kind": "video"
+      },
+      {
+        "name": "T_Titre",
+        "kind": "video"
+      },
+      {
+        "name": "G_Nodes",
+        "kind": "video"
+      },
+      {
+        "name": "T_Metric",
+        "kind": "video"
+      },
+      {
+        "name": "T_Verdict",
+        "kind": "video"
+      }
+    ],
+    "clips": [
+      {
+        "role": "dark_canvas",
+        "kind": "graphic",
+        "track": "G_Fond",
+        "offsetUs": 0,
+        "durationUs": 4000000,
+        "style": {
+          "colorHex": "#FFFFFF",
+          "xPercent": 50,
+          "yPercent": 50,
+          "boxStyle": {
+            "widthPercent": 100,
+            "heightPercent": 100,
+            "backgroundColorHex": "#0A0C10"
+          }
+        },
+        "label": "Fond de scène"
+      },
+      {
+        "role": "scene_kicker",
+        "kind": "text",
+        "track": "T_Kicker",
+        "offsetUs": 0,
+        "durationUs": 4000000,
+        "parameterKey": "kicker",
+        "style": {
+          "fontSizePx": 22,
+          "lineHeight": 26,
+          "colorHex": "#FF5E3A",
+          "xPercent": 50,
+          "yPercent": 10,
+          "align": "left",
+          "uppercase": true,
+          "fontFamily": "JetBrains Mono",
+          "boxStyle": {
+            "widthPercent": 86
+          }
+        },
+        "aspectRatioStyles": {
+          "9:16": {
+            "xPercent": 50,
+            "yPercent": 8,
+            "boxStyle": {
+              "widthPercent": 88
+            }
+          },
+          "16:9": {
+            "xPercent": 50,
+            "yPercent": 10,
+            "boxStyle": {
+              "widthPercent": 84
+            }
+          }
+        }
+      },
+      {
+        "role": "scene_title",
+        "kind": "text",
+        "track": "T_Titre",
+        "offsetUs": 60000,
+        "durationUs": 3940000,
+        "parameterKey": "titre",
+        "style": {
+          "fontSizePx": 50,
+          "lineHeight": 56,
+          "colorHex": "#FFFFFF",
+          "xPercent": 50,
+          "yPercent": 17,
+          "align": "left",
+          "bold": true,
+          "autoShrinkMinPx": 28,
+          "boxStyle": {
+            "widthPercent": 86
+          }
+        },
+        "aspectRatioStyles": {
+          "9:16": {
+            "xPercent": 50,
+            "yPercent": 14,
+            "fontSizePx": 46,
+            "boxStyle": {
+              "widthPercent": 88
+            }
+          },
+          "16:9": {
+            "xPercent": 50,
+            "yPercent": 17,
+            "fontSizePx": 52,
+            "boxStyle": {
+              "widthPercent": 84
+            }
+          }
+        }
+      },
+      {
+        "role": "pipeline_diagram",
+        "kind": "graphic",
+        "track": "G_Nodes",
+        "offsetUs": 180000,
+        "durationUs": 3820000,
+        "style": {
+          "colorHex": "#FFFFFF",
+          "xPercent": 50,
+          "yPercent": 50,
+          "boxStyle": {
+            "widthPercent": 82,
+            "heightPercent": 42,
+            "backgroundColorHex": "#11151E",
+            "borderColorHex": "#262D3D",
+            "borderWidthPx": 2,
+            "cornerRadiusPx": 16,
+            "vectorRig": {
+              "version": 1,
+              "elements": [
+                {
+                  "kind": "nodes",
+                  "x": 8,
+                  "y": 24,
+                  "w": 84,
+                  "h": 52,
+                  "count": 5,
+                  "orientation": "horizontal",
+                  "node_rx": 8,
+                  "fill": "#19202C",
+                  "stroke": "#334155",
+                  "accent": "accent",
+                  "pulse_speed": 1.8
+                }
+              ]
+            }
+          },
+          "colorParameter": "couleurAccent"
+        },
+        "aspectRatioStyles": {
+          "9:16": {
+            "xPercent": 50,
+            "yPercent": 48,
+            "boxStyle": {
+              "widthPercent": 88,
+              "heightPercent": 38
+            },
+            "colorParameter": "couleurAccent"
+          },
+          "16:9": {
+            "xPercent": 50,
+            "yPercent": 50,
+            "boxStyle": {
+              "widthPercent": 80,
+              "heightPercent": 40
+            },
+            "colorParameter": "couleurAccent"
+          }
+        },
+        "label": "Diagramme pipeline"
+      },
+      {
+        "role": "metric_banner",
+        "kind": "text",
+        "track": "T_Metric",
+        "offsetUs": 320000,
+        "durationUs": 3680000,
+        "parameterKey": "metric",
+        "style": {
+          "fontSizePx": 42,
+          "lineHeight": 48,
+          "colorHex": "#C6FF33",
+          "xPercent": 50,
+          "yPercent": 33,
+          "align": "center",
+          "bold": true,
+          "fontFamily": "JetBrains Mono",
+          "autoShrinkMinPx": 22,
+          "boxStyle": {
+            "widthPercent": 82
+          }
+        },
+        "aspectRatioStyles": {
+          "9:16": {
+            "xPercent": 50,
+            "yPercent": 31,
+            "fontSizePx": 34,
+            "boxStyle": {
+              "widthPercent": 86
+            }
+          },
+          "16:9": {
+            "xPercent": 50,
+            "yPercent": 32,
+            "fontSizePx": 42,
+            "boxStyle": {
+              "widthPercent": 80
+            }
+          }
+        }
+      },
+      {
+        "role": "verdict_pill",
+        "kind": "text",
+        "track": "T_Verdict",
+        "offsetUs": 1100000,
+        "durationUs": 2900000,
+        "parameterKey": "verdict",
+        "style": {
+          "fontSizePx": 34,
+          "lineHeight": 40,
+          "colorHex": "#0A0C10",
+          "xPercent": 50,
+          "yPercent": 82,
+          "align": "center",
+          "bold": true,
+          "uppercase": true,
+          "autoShrinkMinPx": 20,
+          "boxStyle": {
+            "widthPercent": 62,
+            "backgroundColorHex": "#FFFFFF",
+            "cornerRadiusPx": 10,
+            "paddingXPx": 24,
+            "paddingYPx": 14
+          }
+        },
+        "aspectRatioStyles": {
+          "9:16": {
+            "xPercent": 50,
+            "yPercent": 80,
+            "fontSizePx": 30,
+            "boxStyle": {
+              "widthPercent": 84
+            }
+          },
+          "16:9": {
+            "xPercent": 50,
+            "yPercent": 83,
+            "fontSizePx": 34,
+            "boxStyle": {
+              "widthPercent": 54
+            }
+          }
+        },
+        "keyframes": [
+          {
+            "property": "scale_x",
+            "offsetUs": 0,
+            "value": 0.9
+          },
+          {
+            "property": "scale_x",
+            "offsetUs": 220000,
+            "value": 1,
+            "interpolation": "spring_overshoot"
+          }
+        ]
+      }
+    ]
+  },
+  "boardUrls": [
+    "https://ik.imagekit.io/lzhljqklj/track-content-boards/cb07446740393b664bf51b784c162601780094640506fc6c4128f5a8dacb2337.webp"
+  ],
+  "skillVersion": "1.4.2",
+  "skillSha256": "689c58ad185682c832bd36b6555a39b84798881fdd017c229088f75b4cd09b63"
+}

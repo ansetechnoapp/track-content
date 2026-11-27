@@ -89,7 +89,9 @@ impl CacheJobLock {
             .read(true)
             .write(true)
             .open(&self.path)
-            .map_err(|error| format!("Impossible de renouveler le verrou {} : {error}", self.noun))?;
+            .map_err(|error| {
+                format!("Impossible de renouveler le verrou {} : {error}", self.noun)
+            })?;
         let mut current_owner = String::new();
         file.read_to_string(&mut current_owner)
             .map_err(|error| format!("Impossible de vérifier le verrou {} : {error}", self.noun))?;
@@ -130,8 +132,7 @@ impl BakeJob {
     ) -> Result<Self, String> {
         normalized.validate_render_support()?;
         let project_id = super::composition::safe_path_component(&normalized.project_id)?;
-        let composition_id =
-            super::composition::safe_path_component(&normalized.composition_id)?;
+        let composition_id = super::composition::safe_path_component(&normalized.composition_id)?;
         let desktop_root = crate::desktop_data::root()?;
         fs::create_dir_all(&desktop_root)
             .map_err(|error| format!("Impossible de préparer le profil Desktop : {error}"))?;
@@ -143,9 +144,8 @@ impl BakeJob {
             .join(project_id)
             .join("compositions")
             .join(composition_id);
-        fs::create_dir_all(&composition_root).map_err(|error| {
-            format!("Impossible de préparer le {} : {error}", vocabulary.store)
-        })?;
+        fs::create_dir_all(&composition_root)
+            .map_err(|error| format!("Impossible de préparer le {} : {error}", vocabulary.store))?;
         let composition_root = composition_root
             .canonicalize()
             .map_err(|error| format!("Impossible de résoudre le dossier du montage : {error}"))?;
@@ -345,14 +345,12 @@ impl BakeJob {
                     self.vocabulary.noun
                 )
             })?;
-        manifest
-            .write_all(&self.manifest_bytes)
-            .map_err(|error| {
-                format!(
-                    "Impossible d’écrire le manifeste {} : {error}",
-                    self.vocabulary.noun
-                )
-            })?;
+        manifest.write_all(&self.manifest_bytes).map_err(|error| {
+            format!(
+                "Impossible d’écrire le manifeste {} : {error}",
+                self.vocabulary.noun
+            )
+        })?;
         drop(manifest);
 
         progress(format!(
@@ -530,7 +528,10 @@ impl BakeJob {
                 let Ok(value) = serde_json::from_str::<Value>(&line) else {
                     continue;
                 };
-                let event = value.get("type").and_then(Value::as_str).unwrap_or_default();
+                let event = value
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
                 match event {
                     "progress" | "waiting" | "resource" => {
                         let message = value
@@ -638,12 +639,7 @@ impl BakeJob {
             return Ok(false);
         }
         let output_size = fs::metadata(&self.output_path)
-            .map_err(|error| {
-                format!(
-                    "Impossible de lire le {} : {error}",
-                    self.vocabulary.store
-                )
-            })?
+            .map_err(|error| format!("Impossible de lire le {} : {error}", self.vocabulary.store))?
             .len();
         if output_size == 0 {
             return Ok(false);
@@ -698,11 +694,7 @@ impl BakeJob {
 }
 
 fn drain(messages: &Arc<std::sync::Mutex<Vec<String>>>) -> Vec<String> {
-    std::mem::take(
-        &mut *messages
-            .lock()
-            .unwrap_or_else(|entry| entry.into_inner()),
-    )
+    std::mem::take(&mut *messages.lock().unwrap_or_else(|entry| entry.into_inner()))
 }
 
 pub(crate) fn render_engine_label(engine: CompositionRenderEngine) -> &'static str {
@@ -726,10 +718,7 @@ mod tests {
 
     fn test_lock_path() -> PathBuf {
         std::env::temp_dir()
-            .join(format!(
-                "track-content-bake-lock-{}",
-                uuid::Uuid::new_v4()
-            ))
+            .join(format!("track-content-bake-lock-{}", uuid::Uuid::new_v4()))
             .join("cache.lock")
     }
 
@@ -766,9 +755,7 @@ mod tests {
 
     #[test]
     fn queued_runner_messages_are_handed_over_once() {
-        let messages = Arc::new(std::sync::Mutex::new(vec![
-            "HyperFrames 42 %".to_owned(),
-        ]));
+        let messages = Arc::new(std::sync::Mutex::new(vec!["HyperFrames 42 %".to_owned()]));
         assert_eq!(drain(&messages).len(), 1);
         assert!(drain(&messages).is_empty());
     }

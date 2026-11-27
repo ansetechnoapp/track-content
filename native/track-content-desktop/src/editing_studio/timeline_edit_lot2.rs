@@ -75,11 +75,7 @@ impl Composition {
         }
         let mut changes = Vec::new();
         for (name, track_id) in &instance.track_ids {
-            let Some(track) = self
-                .tracks
-                .iter()
-                .find(|track| &track.track_id == track_id)
-            else {
+            let Some(track) = self.tracks.iter().find(|track| &track.track_id == track_id) else {
                 continue;
             };
             let desired = name == component_track;
@@ -151,7 +147,9 @@ impl Composition {
             for clip_ids in instance.role_clip_ids.values_mut() {
                 clip_ids.retain(|clip_id| !removed.contains(clip_id));
             }
-            instance.role_clip_ids.retain(|_, clip_ids| !clip_ids.is_empty());
+            instance
+                .role_clip_ids
+                .retain(|_, clip_ids| !clip_ids.is_empty());
             instance
                 .generated_keyframe_ids
                 .retain(|keyframe_id| !detached_keyframes.contains(keyframe_id));
@@ -201,7 +199,9 @@ impl Composition {
             for clip_ids in instance.role_clip_ids.values_mut() {
                 clip_ids.retain(|clip_id| !removed.contains(clip_id));
             }
-            instance.role_clip_ids.retain(|_, clip_ids| !clip_ids.is_empty());
+            instance
+                .role_clip_ids
+                .retain(|_, clip_ids| !clip_ids.is_empty());
             detach_instance_members(instance, &removed);
         }
         drop_singleton_instance(&mut candidate, instance_id);
@@ -276,11 +276,12 @@ fn detach_instance_members(
     instance
         .member_clip_ids
         .retain(|clip_id| !removed.contains(clip_id));
-    if !instance
-        .member_clip_ids
-        .contains(&instance.master_clip_id)
-    {
-        instance.master_clip_id = instance.member_clip_ids.first().cloned().unwrap_or_default();
+    if !instance.member_clip_ids.contains(&instance.master_clip_id) {
+        instance.master_clip_id = instance
+            .member_clip_ids
+            .first()
+            .cloned()
+            .unwrap_or_default();
     }
 }
 
@@ -340,28 +341,30 @@ mod tests {
         composition
             .text_clips
             .push(text_layer("brick", "track-brick"));
-        composition.template_instances.push(TemplateInstanceMetadata {
-            instance_id: "instance-1".into(),
-            template_id: "test-template".into(),
-            template_version: 1,
-            category: "motion".into(),
-            master_clip_id: "master".into(),
-            member_clip_ids: vec!["master".into(), "brick".into()],
-            role_clip_ids: BTreeMap::from([
-                ("fond".to_owned(), vec!["master".to_owned()]),
-                ("puce".to_owned(), vec!["brick".to_owned()]),
-            ]),
-            generated_keyframe_ids: Vec::new(),
-            tracks_generated_keyframes: false,
-            track_ids: BTreeMap::from([
-                ("V_Fond".to_owned(), master_track),
-                ("V_Puce".to_owned(), "track-brick".to_owned()),
-            ]),
-            parameters: BTreeMap::new(),
-            start_us: 0,
-            duration_us: 2_000_000,
-            is_collapsed: false,
-        });
+        composition
+            .template_instances
+            .push(TemplateInstanceMetadata {
+                instance_id: "instance-1".into(),
+                template_id: "test-template".into(),
+                template_version: 1,
+                category: "motion".into(),
+                master_clip_id: "master".into(),
+                member_clip_ids: vec!["master".into(), "brick".into()],
+                role_clip_ids: BTreeMap::from([
+                    ("fond".to_owned(), vec!["master".to_owned()]),
+                    ("puce".to_owned(), vec!["brick".to_owned()]),
+                ]),
+                generated_keyframe_ids: Vec::new(),
+                tracks_generated_keyframes: false,
+                track_ids: BTreeMap::from([
+                    ("V_Fond".to_owned(), master_track),
+                    ("V_Puce".to_owned(), "track-brick".to_owned()),
+                ]),
+                parameters: BTreeMap::new(),
+                start_us: 0,
+                duration_us: 2_000_000,
+                is_collapsed: false,
+            });
         composition.linked_clip_groups = vec![vec!["master".into(), "brick".into()]];
         composition
     }
@@ -369,13 +372,17 @@ mod tests {
     #[test]
     fn collapse_toggles_once_and_refuses_unknown_instances() {
         let mut composition = fixture();
-        assert!(composition
-            .set_template_instance_collapsed("instance-1", true)
-            .unwrap());
+        assert!(
+            composition
+                .set_template_instance_collapsed("instance-1", true)
+                .unwrap()
+        );
         assert!(composition.template_instances[0].is_collapsed);
-        assert!(!composition
-            .set_template_instance_collapsed("instance-1", true)
-            .unwrap());
+        assert!(
+            !composition
+                .set_template_instance_collapsed("instance-1", true)
+                .unwrap()
+        );
         let before = composition.clone();
         let error = composition
             .set_template_instance_collapsed("instance-fantome", true)
@@ -387,14 +394,18 @@ mod tests {
     #[test]
     fn isolation_keeps_one_component_and_refuses_locked_tracks_atomically() {
         let mut composition = fixture();
-        assert!(composition
-            .isolate_template_component("instance-1", "V_Puce")
-            .unwrap());
+        assert!(
+            composition
+                .isolate_template_component("instance-1", "V_Puce")
+                .unwrap()
+        );
         assert!(!composition.track_is_visible(&composition.tracks[0].track_id));
         assert!(composition.track_is_visible("track-brick"));
-        assert!(!composition
-            .isolate_template_component("instance-1", "V_Puce")
-            .unwrap());
+        assert!(
+            !composition
+                .isolate_template_component("instance-1", "V_Puce")
+                .unwrap()
+        );
 
         composition.tracks[1].locked = true;
         let before = composition.clone();
@@ -416,11 +427,18 @@ mod tests {
             .remove_template_component("instance-1", "V_Puce")
             .unwrap();
         assert_eq!(removed, vec!["brick".to_owned()]);
-        assert!(composition.text_clips.iter().all(|clip| clip.clip_id != "brick"));
-        assert!(composition
-            .tracks
-            .iter()
-            .all(|track| track.track_id != "track-brick"));
+        assert!(
+            composition
+                .text_clips
+                .iter()
+                .all(|clip| clip.clip_id != "brick")
+        );
+        assert!(
+            composition
+                .tracks
+                .iter()
+                .all(|track| track.track_id != "track-brick")
+        );
         assert!(
             composition.template_instances.is_empty(),
             "le dernier calque redevient une piste libre sans métadonnées de gabarit"
@@ -442,11 +460,18 @@ mod tests {
             .extract_template_component("instance-1", "V_Puce")
             .unwrap();
         assert_eq!(extracted, vec!["brick".to_owned()]);
-        assert!(composition.text_clips.iter().any(|clip| clip.clip_id == "brick"));
-        assert!(composition
-            .tracks
-            .iter()
-            .any(|track| track.track_id == "track-brick"));
+        assert!(
+            composition
+                .text_clips
+                .iter()
+                .any(|clip| clip.clip_id == "brick")
+        );
+        assert!(
+            composition
+                .tracks
+                .iter()
+                .any(|track| track.track_id == "track-brick")
+        );
         assert!(composition.template_instances.is_empty());
         assert!(composition.validate().is_ok());
     }
@@ -454,16 +479,16 @@ mod tests {
     #[test]
     fn removing_an_instance_withdraws_every_layer_and_track() {
         let mut composition = fixture();
-        let removed = composition
-            .remove_template_instance("instance-1")
-            .unwrap();
+        let removed = composition.remove_template_instance("instance-1").unwrap();
         assert_eq!(removed, vec!["master".to_owned(), "brick".to_owned()]);
         assert!(composition.text_clips.is_empty());
         assert!(composition.template_instances.is_empty());
-        assert!(composition
-            .tracks
-            .iter()
-            .all(|track| track.track_id != "track-brick"));
+        assert!(
+            composition
+                .tracks
+                .iter()
+                .all(|track| track.track_id != "track-brick")
+        );
         assert!(composition.validate().is_ok());
     }
 
@@ -490,12 +515,19 @@ mod tests {
                 component_track: "V_Puce".into(),
             })
             .unwrap();
-        assert!(composition.text_clips.iter().any(|clip| clip.clip_id == "brick"));
-        assert!(composition
-            .apply_timeline_edit(&TimelineEdit::RemoveTemplateInstance {
-                instance_id: "instance-1".into(),
-            })
-            .is_err());
+        assert!(
+            composition
+                .text_clips
+                .iter()
+                .any(|clip| clip.clip_id == "brick")
+        );
+        assert!(
+            composition
+                .apply_timeline_edit(&TimelineEdit::RemoveTemplateInstance {
+                    instance_id: "instance-1".into(),
+                })
+                .is_err()
+        );
     }
 
     #[test]
@@ -552,7 +584,12 @@ mod tests {
             extracted.template_instances[0].generated_keyframe_ids,
             vec!["kf-master".to_owned()]
         );
-        assert!(extracted.keyframes.iter().any(|kf| kf.keyframe_id == "kf-brick"));
+        assert!(
+            extracted
+                .keyframes
+                .iter()
+                .any(|kf| kf.keyframe_id == "kf-brick")
+        );
 
         let mut removed = base;
         removed
@@ -562,6 +599,11 @@ mod tests {
             removed.template_instances[0].generated_keyframe_ids,
             vec!["kf-master".to_owned()]
         );
-        assert!(removed.keyframes.iter().all(|kf| kf.keyframe_id != "kf-brick"));
+        assert!(
+            removed
+                .keyframes
+                .iter()
+                .all(|kf| kf.keyframe_id != "kf-brick")
+        );
     }
 }

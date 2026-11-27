@@ -9,7 +9,14 @@ pub const MAX_COMPOSITION_DURATION_US: i64 = 6 * 60 * 60 * 1_000_000;
 pub const MIN_VIDEO_PLAYBACK_RATE: f64 = 0.25;
 pub const MAX_VIDEO_PLAYBACK_RATE: f64 = 4.0;
 pub(super) const MAX_CLIPS: usize = 10_000;
-pub const MAX_COMPOSITION_TRACKS: usize = 32;
+pub const MAX_COMPOSITION_TRACKS: usize = 512;
+
+/// Message unique pour toute erreur de saturation de pistes, afin que le seuil
+/// technique ne soit jamais recopié en dur dans un message utilisateur ou CLI.
+pub fn track_limit_reached_message() -> String {
+    format!("La composition a atteint sa limite de {MAX_COMPOSITION_TRACKS} pistes.")
+}
+
 const MAX_COMPOSITION_SEQUENCES: usize = 1_000;
 pub const DEFAULT_TRACK_ID: &str = "track-1";
 
@@ -656,7 +663,10 @@ impl Composition {
         self.video_clips.iter().any(|clip| clip.clip_id == clip_id)
             || self.image_clips.iter().any(|clip| clip.clip_id == clip_id)
             || self.text_clips.iter().any(|clip| clip.clip_id == clip_id)
-            || self.graphic_clips.iter().any(|clip| clip.clip_id == clip_id)
+            || self
+                .graphic_clips
+                .iter()
+                .any(|clip| clip.clip_id == clip_id)
             || self.quiz_clips.iter().any(|clip| clip.clip_id == clip_id)
             || self.audio_clips.iter().any(|clip| clip.clip_id == clip_id)
             || self
@@ -1476,7 +1486,11 @@ impl Composition {
         }
         let track_id = format!("track-{}", uuid::Uuid::new_v4());
         let mut number = 1;
-        while self.tracks.iter().any(|t| t.name == format!("Piste {number}")) {
+        while self
+            .tracks
+            .iter()
+            .any(|t| t.name == format!("Piste {number}"))
+        {
             number += 1;
         }
         self.tracks.push(CompositionTrack {
@@ -1538,7 +1552,10 @@ impl Composition {
                 .iter()
                 .any(|clip| clip.track_id == track_id)
             || self.text_clips.iter().any(|clip| clip.track_id == track_id)
-            || self.graphic_clips.iter().any(|clip| clip.track_id == track_id)
+            || self
+                .graphic_clips
+                .iter()
+                .any(|clip| clip.track_id == track_id)
             || self.quiz_clips.iter().any(|clip| clip.track_id == track_id)
             || self
                 .audio_clips
@@ -1950,7 +1967,9 @@ impl Composition {
             return Err("La cadence de la composition est invalide ou dépasse 120 i/s.".into());
         }
         if self.tracks.is_empty() || self.tracks.len() > MAX_COMPOSITION_TRACKS {
-            return Err("La composition doit contenir entre une et 32 pistes.".into());
+            return Err(format!(
+                "La composition doit contenir entre une et {MAX_COMPOSITION_TRACKS} pistes."
+            ));
         }
         if self.timeline_markers.len() > MAX_CLIPS {
             return Err("La composition dépasse la limite de 10 000 marqueurs.".into());
@@ -2240,10 +2259,14 @@ impl Composition {
                 return Err("Les bornes de durée du calque graphique sont invalides.".into());
             }
             if clip.label.trim().is_empty() || clip.label.len() > 120 {
-                return Err("Le libellé d’un calque graphique doit contenir de 1 à 120 caractères.".into());
+                return Err(
+                    "Le libellé d’un calque graphique doit contenir de 1 à 120 caractères.".into(),
+                );
             }
             if parse_color(&clip.color_hex).is_none() {
-                return Err("La couleur du calque graphique doit utiliser le format #RRGGBB.".into());
+                return Err(
+                    "La couleur du calque graphique doit utiliser le format #RRGGBB.".into(),
+                );
             }
             if !clip.x_percent.is_finite()
                 || !clip.y_percent.is_finite()
@@ -2681,12 +2704,13 @@ fn inspect_svg_composition_asset_media(
     path: &Path,
 ) -> Result<CompositionAssetMediaMetadata, String> {
     const MAX_SVG_BYTES: u64 = 128 * 1024 * 1024;
-    let metadata = std::fs::metadata(path)
-        .map_err(|error| format!("Impossible de lire le SVG : {error}"))?;
+    let metadata =
+        std::fs::metadata(path).map_err(|error| format!("Impossible de lire le SVG : {error}"))?;
     if metadata.len() == 0 || metadata.len() > MAX_SVG_BYTES {
         return Err("La taille du SVG doit être comprise entre 1 octet et 128 Mio.".into());
     }
-    let bytes = std::fs::read(path).map_err(|error| format!("Impossible de lire le SVG : {error}"))?;
+    let bytes =
+        std::fs::read(path).map_err(|error| format!("Impossible de lire le SVG : {error}"))?;
     inspect_svg_composition_asset_media_bytes(&bytes)
 }
 
@@ -2976,12 +3000,17 @@ fn now_ms() -> i64 {
 }
 
 fn validate_clip_box_style(style: &TextClipBoxStyle) -> Result<(), String> {
-    if style.width_percent.is_some_and(|value| {
-        !value.is_finite() || !(0.0..=100.0).contains(&value) || value == 0.0
-    }) || style.height_percent.is_some_and(|value| {
-        !value.is_finite() || !(0.0..=100.0).contains(&value) || value == 0.0
-    }) {
-        return Err("Les dimensions du cadre doivent être comprises entre 0 et 100 % et être positives.".into());
+    if style
+        .width_percent
+        .is_some_and(|value| !value.is_finite() || !(0.0..=100.0).contains(&value) || value == 0.0)
+        || style.height_percent.is_some_and(|value| {
+            !value.is_finite() || !(0.0..=100.0).contains(&value) || value == 0.0
+        })
+    {
+        return Err(
+            "Les dimensions du cadre doivent être comprises entre 0 et 100 % et être positives."
+                .into(),
+        );
     }
     if style
         .border_width_px

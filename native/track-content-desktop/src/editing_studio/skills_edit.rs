@@ -38,18 +38,15 @@ pub(crate) fn parse_section(value: &str) -> Result<SkillSection, String> {
         "text_motion" => Ok(SkillSection::TextMotion),
         "video_montage" => Ok(SkillSection::VideoMontage),
         "audio" => Ok(SkillSection::Audio),
-        _ => Err(
-            "Section inconnue : text_motion, video_montage ou audio.".into(),
-        ),
+        _ => Err("Section inconnue : text_motion, video_montage ou audio.".into()),
     }
 }
 
 pub(crate) fn load_soft_deleted(section: SkillSection) -> Result<BTreeSet<String>, String> {
     let database = crate::storage::Database::open()?;
     match database.setting_value(section.soft_deleted_setting_key())? {
-        Some(value) => serde_json::from_value(value).map_err(|error| {
-            format!("La corbeille des skills est illisible : {error}")
-        }),
+        Some(value) => serde_json::from_value(value)
+            .map_err(|error| format!("La corbeille des skills est illisible : {error}")),
         None => Ok(BTreeSet::new()),
     }
 }
@@ -60,22 +57,16 @@ pub(crate) fn save_soft_deleted(
 ) -> Result<(), String> {
     let value = serde_json::to_value(deleted)
         .map_err(|error| format!("Impossible d'enregistrer la corbeille des skills : {error}"))?;
-    crate::storage::Database::open()?
-        .set_setting_value(section.soft_deleted_setting_key(), &value)
+    crate::storage::Database::open()?.set_setting_value(section.soft_deleted_setting_key(), &value)
 }
 
-pub(crate) fn list_skills_section(
-    section: SkillSection,
-) -> Result<SkillSectionSnapshot, String> {
+pub(crate) fn list_skills_section(section: SkillSection) -> Result<SkillSectionSnapshot, String> {
     let catalogs = load_skill_catalogs()?;
     let base = base_skills_for_section(section);
     Ok(SkillSectionSnapshot {
         merged_skills: catalogs.merge(section, base),
         soft_deleted_ids: load_soft_deleted(section)?,
-        permanently_deleted_ids: catalogs
-            .section(section)
-            .permanently_deleted
-            .clone(),
+        permanently_deleted_ids: catalogs.section(section).permanently_deleted.clone(),
     })
 }
 
@@ -193,11 +184,7 @@ pub(crate) fn create_skill(
     Ok(skill)
 }
 
-fn skill_exists_in_section(
-    catalogs: &SkillCatalogsState,
-    section: SkillSection,
-    id: &str,
-) -> bool {
+fn skill_exists_in_section(catalogs: &SkillCatalogsState, section: SkillSection, id: &str) -> bool {
     let data = catalogs.section(section);
     data.custom.contains_key(id)
         || data.overrides.contains_key(id)
@@ -882,10 +869,16 @@ mod tests {
         ] {
             assert!(!base_skills_for_section(section).is_empty());
             if section != SkillSection::Audio {
-                assert_eq!(parse_section(&format!("{section:?}").to_lowercase()).is_err(), true);
+                assert_eq!(
+                    parse_section(&format!("{section:?}").to_lowercase()).is_err(),
+                    true
+                );
             }
         }
-        assert_eq!(parse_section("text_motion").unwrap(), SkillSection::TextMotion);
+        assert_eq!(
+            parse_section("text_motion").unwrap(),
+            SkillSection::TextMotion
+        );
         assert_eq!(
             parse_section("video_montage").unwrap(),
             SkillSection::VideoMontage
@@ -956,9 +949,18 @@ mod tests {
         ] {
             let mut catalogs = SkillCatalogsState::default();
             let mut deleted = BTreeSet::new();
-            assert!(update_skill_in(&mut catalogs, section, "missing-skill", &sample_input("X")).is_err());
-            assert!(apply_soft_deleted_in(&catalogs, &mut deleted, section, "missing-skill", true).is_err());
-            assert!(apply_soft_deleted_in(&catalogs, &mut deleted, section, "missing-skill", false).is_err());
+            assert!(
+                update_skill_in(&mut catalogs, section, "missing-skill", &sample_input("X"))
+                    .is_err()
+            );
+            assert!(
+                apply_soft_deleted_in(&catalogs, &mut deleted, section, "missing-skill", true)
+                    .is_err()
+            );
+            assert!(
+                apply_soft_deleted_in(&catalogs, &mut deleted, section, "missing-skill", false)
+                    .is_err()
+            );
             assert!(hard_delete_skill_in(&mut catalogs, section, "missing-skill").is_err());
         }
     }

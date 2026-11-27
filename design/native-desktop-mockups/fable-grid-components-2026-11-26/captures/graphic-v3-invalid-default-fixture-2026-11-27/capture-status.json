@@ -1,0 +1,7 @@
+{
+  "valid": false,
+  "purpose": "diagnostic natif isolé",
+  "reason": "Le profil canonique était correct, mais TRACK_GUI_STUDIO_MOTION_FIXTURE n'était pas activé; l'écran montre la fixture média par défaut et aucun template Fable. Ne pas utiliser comme preuve UI.",
+  "executableSha256": "0D81F2907BB7B6418EC6F2D79378B03BE20811177A06DE1EE877EDA6DAA7A0E3",
+  "imageSha256": "99D1D3BA190B8286F23A948344773AA582B03DB8143A14D85C9CB752A995B813"
+}

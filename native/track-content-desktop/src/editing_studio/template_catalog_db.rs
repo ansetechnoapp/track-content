@@ -291,7 +291,8 @@ pub fn sync_manifests_into_db(
                 && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
                 && let Some(skill) = read_skill_from_hub_dir(hub_dir, stem)
             {
-                let rules_json = serde_json::to_string(&skill.rules).unwrap_or_else(|_| "{}".into());
+                let rules_json =
+                    serde_json::to_string(&skill.rules).unwrap_or_else(|_| "{}".into());
                 tx.execute(
                     "INSERT OR REPLACE INTO skills (skill_id, title, summary, markdown, rules_json, updated_at_ms)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -305,7 +306,8 @@ pub fn sync_manifests_into_db(
     let ts = now_ms();
     for manifest in manifests {
         let kind = manifest.kind.as_deref().unwrap_or("scene");
-        let ratios_json = serde_json::to_string(&manifest.supported_aspect_ratios).unwrap_or_default();
+        let ratios_json =
+            serde_json::to_string(&manifest.supported_aspect_ratios).unwrap_or_default();
         let tone_json = serde_json::to_string(&manifest.tone_tags).unwrap_or_default();
         let intent_json = serde_json::to_string(&manifest.intent_tags).unwrap_or_default();
         let mut searchable_intents = manifest.intent_tags.clone();
@@ -404,8 +406,11 @@ pub fn search_catalog(
 fn indexed_template_ids(path: &Path) -> Option<std::collections::HashSet<String>> {
     let conn = open_catalog_db_at(path).ok()?;
     let mut statement = conn.prepare("SELECT id FROM templates").ok()?;
-    let rows = statement.query_map([], |row| row.get::<_, String>(0)).ok()?;
-    rows.collect::<Result<std::collections::HashSet<_>, _>>().ok()
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .ok()?;
+    rows.collect::<Result<std::collections::HashSet<_>, _>>()
+        .ok()
 }
 
 pub fn search_catalog_at(
@@ -534,10 +539,8 @@ mod tests {
 
     #[test]
     fn fts5_indexes_and_searches_thousands_style_templates_with_pagination() {
-        let temp_dir = std::env::temp_dir().join(format!(
-            "track-content-tpl-fts-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let temp_dir =
+            std::env::temp_dir().join(format!("track-content-tpl-fts-{}", uuid::Uuid::new_v4()));
         let hub_dir = temp_dir.join("hub");
         fs::create_dir_all(hub_dir.join("skills")).unwrap();
         fs::write(

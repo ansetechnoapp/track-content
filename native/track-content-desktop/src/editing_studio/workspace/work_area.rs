@@ -17,8 +17,7 @@ impl WorkAreaRange {
     pub fn frame_count(&self, fps_num: u32, fps_den: u32) -> Option<u64> {
         let (start_us, end_us) = self.bounds()?;
         let denominator = 1_000_000_i128 * i128::from(fps_den.max(1));
-        let frames = (i128::from(end_us - start_us) * i128::from(fps_num.max(1))
-            + denominator / 2)
+        let frames = (i128::from(end_us - start_us) * i128::from(fps_num.max(1)) + denominator / 2)
             / denominator;
         Some(frames.max(1).min(i128::from(u64::MAX)) as u64)
     }
@@ -86,8 +85,8 @@ pub fn snap_time_to_timeline(composition: &Composition, time_us: i64, tolerance_
 
 pub(super) fn set_in(area: &mut Option<WorkAreaRange>, composition: &Composition, time_us: i64) {
     let duration_us = composition.duration_us().max(0);
-    let time_us = align_to_frame(time_us, composition.fps_num, composition.fps_den)
-        .clamp(0, duration_us);
+    let time_us =
+        align_to_frame(time_us, composition.fps_num, composition.fps_den).clamp(0, duration_us);
     let area = area.get_or_insert_with(WorkAreaRange::default);
     area.in_us = Some(time_us);
     if area.out_us.is_some_and(|out_us| out_us <= time_us) {
@@ -97,8 +96,8 @@ pub(super) fn set_in(area: &mut Option<WorkAreaRange>, composition: &Composition
 
 pub(super) fn set_out(area: &mut Option<WorkAreaRange>, composition: &Composition, time_us: i64) {
     let duration_us = composition.duration_us().max(0);
-    let time_us = align_to_frame(time_us, composition.fps_num, composition.fps_den)
-        .clamp(0, duration_us);
+    let time_us =
+        align_to_frame(time_us, composition.fps_num, composition.fps_den).clamp(0, duration_us);
     let area = area.get_or_insert_with(WorkAreaRange::default);
     if area.in_us.is_some_and(|in_us| in_us >= time_us) {
         area.in_us = None;
@@ -111,27 +110,51 @@ fn clip_bounds(composition: &Composition, clip_id: &str) -> Option<(i64, i64, St
         .video_clips
         .iter()
         .find(|clip| clip.clip_id == clip_id)
-        .map(|clip| (clip.start_us, clip.start_us.saturating_add(clip.duration_us), clip.track_id.clone()))
+        .map(|clip| {
+            (
+                clip.start_us,
+                clip.start_us.saturating_add(clip.duration_us),
+                clip.track_id.clone(),
+            )
+        })
         .or_else(|| {
             composition
                 .image_clips
                 .iter()
                 .find(|clip| clip.clip_id == clip_id)
-                .map(|clip| (clip.start_us, clip.start_us.saturating_add(clip.duration_us), clip.track_id.clone()))
+                .map(|clip| {
+                    (
+                        clip.start_us,
+                        clip.start_us.saturating_add(clip.duration_us),
+                        clip.track_id.clone(),
+                    )
+                })
         })
         .or_else(|| {
             composition
                 .text_clips
                 .iter()
                 .find(|clip| clip.clip_id == clip_id)
-                .map(|clip| (clip.start_us, clip.start_us.saturating_add(clip.duration_us), clip.track_id.clone()))
+                .map(|clip| {
+                    (
+                        clip.start_us,
+                        clip.start_us.saturating_add(clip.duration_us),
+                        clip.track_id.clone(),
+                    )
+                })
         })
         .or_else(|| {
             composition
                 .quiz_clips
                 .iter()
                 .find(|clip| clip.clip_id == clip_id)
-                .map(|clip| (clip.start_us, clip.start_us.saturating_add(clip.duration_us), clip.track_id.clone()))
+                .map(|clip| {
+                    (
+                        clip.start_us,
+                        clip.start_us.saturating_add(clip.duration_us),
+                        clip.track_id.clone(),
+                    )
+                })
         })
         .or_else(|| {
             composition
@@ -139,8 +162,13 @@ fn clip_bounds(composition: &Composition, clip_id: &str) -> Option<(i64, i64, St
                 .iter()
                 .find(|clip| clip.clip_id == clip_id)
                 .map(|clip| {
-                    let start_us = composition.effective_audio_clip_start_us(&clip.clip_id, clip.start_us);
-                    (start_us, start_us.saturating_add(clip.duration_us), clip.track_id.clone())
+                    let start_us =
+                        composition.effective_audio_clip_start_us(&clip.clip_id, clip.start_us);
+                    (
+                        start_us,
+                        start_us.saturating_add(clip.duration_us),
+                        clip.track_id.clone(),
+                    )
                 })
         })
 }
@@ -151,10 +179,10 @@ impl CompositionEditorState {
             return false;
         };
         let duration_us = composition.duration_us().max(0);
-        let in_us = align_to_frame(in_us, composition.fps_num, composition.fps_den)
-            .clamp(0, duration_us);
-        let out_us = align_to_frame(out_us, composition.fps_num, composition.fps_den)
-            .clamp(0, duration_us);
+        let in_us =
+            align_to_frame(in_us, composition.fps_num, composition.fps_den).clamp(0, duration_us);
+        let out_us =
+            align_to_frame(out_us, composition.fps_num, composition.fps_den).clamp(0, duration_us);
         if out_us <= in_us {
             return false;
         }
@@ -195,27 +223,55 @@ impl CompositionEditorState {
             .as_deref()
             .and_then(|clip_id| clip_bounds(composition, clip_id));
         let target = selected.or_else(|| {
-            let preferred_track = self
-                .selected_track_id
-                .as_deref()
-                .or_else(|| composition.tracks.first().map(|track| track.track_id.as_str()));
+            let preferred_track = self.selected_track_id.as_deref().or_else(|| {
+                composition
+                    .tracks
+                    .first()
+                    .map(|track| track.track_id.as_str())
+            });
             let playhead_us = self.playhead_us;
             let mut candidates = Vec::new();
             for clip in &composition.video_clips {
-                candidates.push((clip.clip_id.as_str(), clip.track_id.as_str(), clip.start_us, clip.duration_us));
+                candidates.push((
+                    clip.clip_id.as_str(),
+                    clip.track_id.as_str(),
+                    clip.start_us,
+                    clip.duration_us,
+                ));
             }
             for clip in &composition.image_clips {
-                candidates.push((clip.clip_id.as_str(), clip.track_id.as_str(), clip.start_us, clip.duration_us));
+                candidates.push((
+                    clip.clip_id.as_str(),
+                    clip.track_id.as_str(),
+                    clip.start_us,
+                    clip.duration_us,
+                ));
             }
             for clip in &composition.text_clips {
-                candidates.push((clip.clip_id.as_str(), clip.track_id.as_str(), clip.start_us, clip.duration_us));
+                candidates.push((
+                    clip.clip_id.as_str(),
+                    clip.track_id.as_str(),
+                    clip.start_us,
+                    clip.duration_us,
+                ));
             }
             for clip in &composition.quiz_clips {
-                candidates.push((clip.clip_id.as_str(), clip.track_id.as_str(), clip.start_us, clip.duration_us));
+                candidates.push((
+                    clip.clip_id.as_str(),
+                    clip.track_id.as_str(),
+                    clip.start_us,
+                    clip.duration_us,
+                ));
             }
             for clip in &composition.audio_clips {
-                let start_us = composition.effective_audio_clip_start_us(&clip.clip_id, clip.start_us);
-                candidates.push((clip.clip_id.as_str(), clip.track_id.as_str(), start_us, clip.duration_us));
+                let start_us =
+                    composition.effective_audio_clip_start_us(&clip.clip_id, clip.start_us);
+                candidates.push((
+                    clip.clip_id.as_str(),
+                    clip.track_id.as_str(),
+                    start_us,
+                    clip.duration_us,
+                ));
             }
             candidates
                 .into_iter()
@@ -224,7 +280,9 @@ impl CompositionEditorState {
                 })
                 .min_by_key(|(_, track_id, start_us, _)| {
                     (
-                        usize::from(preferred_track.is_some_and(|preferred| preferred != *track_id)),
+                        usize::from(
+                            preferred_track.is_some_and(|preferred| preferred != *track_id),
+                        ),
                         *start_us,
                     )
                 })
@@ -292,7 +350,10 @@ mod tests {
         let area = editor.work_area.as_ref().unwrap();
         assert_eq!(area.in_us, Some(1_000_000));
         assert_eq!(area.out_us, Some(2_500_000));
-        assert_eq!(area.track_ids.as_ref().unwrap(), &vec!["track-1".to_owned()]);
+        assert_eq!(
+            area.track_ids.as_ref().unwrap(),
+            &vec!["track-1".to_owned()]
+        );
     }
 
     #[test]
@@ -309,6 +370,9 @@ mod tests {
         let area = editor.work_area.as_ref().unwrap();
         assert_eq!(area.in_us, Some(2_000_000));
         assert_eq!(area.out_us, None);
-        assert_eq!(area.track_ids.as_ref().unwrap(), &vec!["track-1".to_owned()]);
+        assert_eq!(
+            area.track_ids.as_ref().unwrap(),
+            &vec!["track-1".to_owned()]
+        );
     }
 }

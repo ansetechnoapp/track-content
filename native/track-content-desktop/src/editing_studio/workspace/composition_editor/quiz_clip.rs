@@ -48,7 +48,9 @@ impl CompositionEditorState {
             .or_else(|| self.selected_track_id.clone())
             .filter(|track_id| candidate.track_index(track_id).is_some())
             .or_else(|| {
-                candidate.tracks.iter()
+                candidate
+                    .tracks
+                    .iter()
                     .find(|track| !track.locked)
                     .map(|track| track.track_id.clone())
             })
@@ -275,7 +277,9 @@ impl CompositionEditorState {
             self.error = Some("Le gabarit sélectionné n’existe plus.".into());
             return false;
         };
-        candidate.template_instances.retain(|entry| entry.instance_id != instance_id);
+        candidate
+            .template_instances
+            .retain(|entry| entry.instance_id != instance_id);
         for group in &mut candidate.linked_clip_groups {
             group.retain(|clip_id| !instance.member_clip_ids.contains(clip_id));
         }
@@ -310,14 +314,19 @@ impl CompositionEditorState {
             })
             .cloned()
         else {
-            self.error = Some("Cette ancienne instance Quiz ne peut pas être restaurée comme clip unique.".into());
+            self.error = Some(
+                "Cette ancienne instance Quiz ne peut pas être restaurée comme clip unique.".into(),
+            );
             return false;
         };
         if !crate::editing_studio::CompositionAspectRatio::supports_quiz_layout(
             candidate.width,
             candidate.height,
         ) {
-            self.error = Some("La composition doit être au format exact 9:16 ou 16:9 pour restaurer le Quiz.".into());
+            self.error = Some(
+                "La composition doit être au format exact 9:16 ou 16:9 pour restaurer le Quiz."
+                    .into(),
+            );
             return false;
         }
 
@@ -328,8 +337,8 @@ impl CompositionEditorState {
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_owned)
         };
-        let Some(question) = parameter_text("question")
-            .filter(|question| !question.trim().is_empty())
+        let Some(question) =
+            parameter_text("question").filter(|question| !question.trim().is_empty())
         else {
             self.error = Some("La question de l’ancienne instance Quiz est absente; ses calques ont été conservés.".into());
             return false;
@@ -409,13 +418,12 @@ impl CompositionEditorState {
             instance.start_us,
             draft,
         );
-        quiz.background_color = parameter_text("backgroundColor")
-            .unwrap_or_else(|| "#0b2030".into());
+        quiz.background_color =
+            parameter_text("backgroundColor").unwrap_or_else(|| "#0b2030".into());
         quiz.accent_color = parameter_text("accentColor").unwrap_or_else(|| "#65e6cf".into());
-        quiz.secondary_color = parameter_text("secondaryColor")
-            .unwrap_or_else(|| "#ffd166".into());
-        quiz.cta_text = parameter_text("ctaText")
-            .unwrap_or_else(|| "Tu avais bon ? Commente A, B ou C".into());
+        quiz.secondary_color = parameter_text("secondaryColor").unwrap_or_else(|| "#ffd166".into());
+        quiz.cta_text =
+            parameter_text("ctaText").unwrap_or_else(|| "Tu avais bon ? Commente A, B ou C".into());
         quiz.clue_asset_id = clue_asset_id;
         quiz.customized = true;
 
@@ -425,7 +433,8 @@ impl CompositionEditorState {
             .cloned()
             .collect::<HashSet<_>>();
         if removed_ids.is_empty() {
-            self.error = Some("L’ancienne instance Quiz ne contient aucun calque récupérable.".into());
+            self.error =
+                Some("L’ancienne instance Quiz ne contient aucun calque récupérable.".into());
             return false;
         }
         let other_template_track_ids = candidate
@@ -434,26 +443,50 @@ impl CompositionEditorState {
             .filter(|other| other.instance_id != instance_id)
             .flat_map(|other| other.track_ids.values().cloned())
             .collect::<HashSet<_>>();
-        let instance_track_ids = instance
-            .track_ids
-            .values()
-            .cloned()
-            .collect::<HashSet<_>>();
+        let instance_track_ids = instance.track_ids.values().cloned().collect::<HashSet<_>>();
 
-        candidate.video_clips.retain(|clip| !removed_ids.contains(&clip.clip_id));
-        candidate.image_clips.retain(|clip| !removed_ids.contains(&clip.clip_id));
-        candidate.text_clips.retain(|clip| !removed_ids.contains(&clip.clip_id));
-        candidate.audio_clips.retain(|clip| !removed_ids.contains(&clip.clip_id));
-        candidate.quiz_clips.retain(|clip| !removed_ids.contains(&clip.clip_id));
-        candidate.keyframes.retain(|keyframe| !removed_ids.contains(&keyframe.clip_id));
-        candidate.video_playback_rates.retain(|clip_id, _| !removed_ids.contains(clip_id));
-        candidate.video_fit_modes.retain(|clip_id, _| !removed_ids.contains(clip_id));
-        candidate.visual_fit_modes.retain(|clip_id, _| !removed_ids.contains(clip_id));
-        candidate.canvas_background_modes.retain(|clip_id, _| !removed_ids.contains(clip_id));
-        candidate.canvas_background_colors.retain(|clip_id, _| !removed_ids.contains(clip_id));
-        candidate.source_audio_muted_clip_ids.retain(|clip_id| !removed_ids.contains(clip_id));
-        candidate.clip_visual_variations.retain(|clip_id, _| !removed_ids.contains(clip_id));
-        candidate.clip_effects.retain(|clip_id, _| !removed_ids.contains(clip_id));
+        candidate
+            .video_clips
+            .retain(|clip| !removed_ids.contains(&clip.clip_id));
+        candidate
+            .image_clips
+            .retain(|clip| !removed_ids.contains(&clip.clip_id));
+        candidate
+            .text_clips
+            .retain(|clip| !removed_ids.contains(&clip.clip_id));
+        candidate
+            .audio_clips
+            .retain(|clip| !removed_ids.contains(&clip.clip_id));
+        candidate
+            .quiz_clips
+            .retain(|clip| !removed_ids.contains(&clip.clip_id));
+        candidate
+            .keyframes
+            .retain(|keyframe| !removed_ids.contains(&keyframe.clip_id));
+        candidate
+            .video_playback_rates
+            .retain(|clip_id, _| !removed_ids.contains(clip_id));
+        candidate
+            .video_fit_modes
+            .retain(|clip_id, _| !removed_ids.contains(clip_id));
+        candidate
+            .visual_fit_modes
+            .retain(|clip_id, _| !removed_ids.contains(clip_id));
+        candidate
+            .canvas_background_modes
+            .retain(|clip_id, _| !removed_ids.contains(clip_id));
+        candidate
+            .canvas_background_colors
+            .retain(|clip_id, _| !removed_ids.contains(clip_id));
+        candidate
+            .source_audio_muted_clip_ids
+            .retain(|clip_id| !removed_ids.contains(clip_id));
+        candidate
+            .clip_visual_variations
+            .retain(|clip_id, _| !removed_ids.contains(clip_id));
+        candidate
+            .clip_effects
+            .retain(|clip_id, _| !removed_ids.contains(clip_id));
         candidate.prune_text_audio_for_deleted_clips(&instance.member_clip_ids);
 
         for sequence in &mut candidate.sequences {
@@ -471,7 +504,9 @@ impl CompositionEditorState {
             }
             sequence.clip_ids = clip_ids;
         }
-        candidate.sequences.retain(|sequence| !sequence.clip_ids.is_empty());
+        candidate
+            .sequences
+            .retain(|sequence| !sequence.clip_ids.is_empty());
         for group in &mut candidate.linked_clip_groups {
             let mut replaced = false;
             let mut clip_ids = Vec::with_capacity(group.len());
@@ -496,10 +531,30 @@ impl CompositionEditorState {
             .video_clips
             .iter()
             .map(|clip| clip.track_id.clone())
-            .chain(candidate.image_clips.iter().map(|clip| clip.track_id.clone()))
-            .chain(candidate.text_clips.iter().map(|clip| clip.track_id.clone()))
-            .chain(candidate.audio_clips.iter().map(|clip| clip.track_id.clone()))
-            .chain(candidate.quiz_clips.iter().map(|clip| clip.track_id.clone()))
+            .chain(
+                candidate
+                    .image_clips
+                    .iter()
+                    .map(|clip| clip.track_id.clone()),
+            )
+            .chain(
+                candidate
+                    .text_clips
+                    .iter()
+                    .map(|clip| clip.track_id.clone()),
+            )
+            .chain(
+                candidate
+                    .audio_clips
+                    .iter()
+                    .map(|clip| clip.track_id.clone()),
+            )
+            .chain(
+                candidate
+                    .quiz_clips
+                    .iter()
+                    .map(|clip| clip.track_id.clone()),
+            )
             .collect::<HashSet<_>>();
         let reusable_track_id = instance_track_ids
             .iter()
@@ -512,7 +567,11 @@ impl CompositionEditorState {
             })
             .cloned();
         let target_track_id = if let Some(track_id) = reusable_track_id {
-            if let Some(track) = candidate.tracks.iter_mut().find(|track| track.track_id == track_id) {
+            if let Some(track) = candidate
+                .tracks
+                .iter_mut()
+                .find(|track| track.track_id == track_id)
+            {
                 track.name = "Quiz".into();
                 track.locked = false;
                 track.visible = true;
@@ -520,7 +579,11 @@ impl CompositionEditorState {
             }
             track_id
         } else if let Some(track_id) = candidate.add_track() {
-            if let Some(track) = candidate.tracks.iter_mut().find(|track| track.track_id == track_id) {
+            if let Some(track) = candidate
+                .tracks
+                .iter_mut()
+                .find(|track| track.track_id == track_id)
+            {
                 track.name = "Quiz".into();
             }
             track_id
@@ -625,7 +688,10 @@ impl CompositionEditorState {
             .unwrap_or_default();
         if candidate.tracks.len().saturating_add(4) > crate::editing_studio::MAX_COMPOSITION_TRACKS
         {
-            self.error = Some("Quatre pistes sont nécessaires pour éclater ce quiz; la composition a atteint sa limite de 32 pistes.".into());
+            self.error = Some(format!(
+                "Quatre pistes sont nécessaires pour éclater ce quiz; la composition a atteint sa limite de {} pistes.",
+                crate::editing_studio::MAX_COMPOSITION_TRACKS
+            ));
             return false;
         }
         if candidate.track_is_locked(&quiz.track_id) {
@@ -636,7 +702,10 @@ impl CompositionEditorState {
         let mut layer_tracks = Vec::with_capacity(4);
         for name in ["V_Fond", "V_Indice", "V_Questions", "V_Options"] {
             let Some(track_id) = candidate.add_track() else {
-                self.error = Some("Quatre pistes sont nécessaires pour éclater ce quiz; la composition a atteint sa limite de 32 pistes.".into());
+                self.error = Some(format!(
+                    "Quatre pistes sont nécessaires pour éclater ce quiz; la composition a atteint sa limite de {} pistes.",
+                    crate::editing_studio::MAX_COMPOSITION_TRACKS
+                ));
                 return false;
             };
             if let Some(track) = candidate
@@ -763,10 +832,10 @@ impl CompositionEditorState {
             let image_height = f64::from(asset_dimensions.1);
             let base_scale = (f64::from(candidate.width.max(1)) / image_width)
                 .min(f64::from(candidate.height.max(1)) / image_height);
-            let target_width = f64::from(candidate.width.max(1))
-                * if is_landscape { 0.40 } else { 0.76 };
-            let target_height = f64::from(candidate.height.max(1))
-                * if is_landscape { 0.60 } else { 0.24 };
+            let target_width =
+                f64::from(candidate.width.max(1)) * if is_landscape { 0.40 } else { 0.76 };
+            let target_height =
+                f64::from(candidate.height.max(1)) * if is_landscape { 0.60 } else { 0.24 };
             let contain_scale = (target_width / (image_width * base_scale.max(0.0001)))
                 .min(target_height / (image_height * base_scale.max(0.0001)))
                 .clamp(0.01, 20.0);
@@ -778,7 +847,8 @@ impl CompositionEditorState {
             let clue_offset_y = f64::from(candidate.height)
                 * if is_landscape { 0.50 } else { 0.32 }
                 - f64::from(candidate.height) * 0.5;
-            clue_image_transform = Some((clue_id.clone(), clue_offset_x, clue_offset_y, contain_scale));
+            clue_image_transform =
+                Some((clue_id.clone(), clue_offset_x, clue_offset_y, contain_scale));
             push_quiz_text_layer(
                 &mut candidate,
                 &mut group_ids,
@@ -1455,8 +1525,18 @@ mod tests {
         editor.error = None;
         assert!(editor.drop_quiz_template_on_track("quiz-scanner-dynamic", None, 0, 9,));
         assert_eq!(editor.active.as_ref().unwrap().quiz_clips.len(), 1);
-        assert!(editor.active.as_ref().unwrap().template_instances.is_empty());
-        assert_eq!(editor.active.as_ref().unwrap().quiz_clips[0].duration_us, 9_000_000);
+        assert!(
+            editor
+                .active
+                .as_ref()
+                .unwrap()
+                .template_instances
+                .is_empty()
+        );
+        assert_eq!(
+            editor.active.as_ref().unwrap().quiz_clips[0].duration_us,
+            9_000_000
+        );
         assert!(editor.active.as_ref().unwrap().validate().is_ok());
 
         editor.active = Some(portrait_composition());
@@ -1494,7 +1574,10 @@ mod tests {
         assert!(editor.update_quiz_clip(clip.clone(), "quiz-inspector:test"));
         let composition = editor.active.as_ref().unwrap();
         assert_eq!(composition.quiz_clips[0].duration_us, 12_000_000);
-        assert_eq!(composition.quiz_clips[0].draft.question, "Quelle est la capitale du Bénin ?");
+        assert_eq!(
+            composition.quiz_clips[0].draft.question,
+            "Quelle est la capitale du Bénin ?"
+        );
         assert_eq!(composition.quiz_clips[0].cta_text, "Commente ta réponse");
         assert!(composition.template_instances.is_empty());
         assert!(composition.text_clips.is_empty());
@@ -1513,10 +1596,19 @@ mod tests {
         let mut parameters = serde_json::Map::new();
         for (key, value) in [
             ("subject", serde_json::json!("Géographie")),
-            ("question", serde_json::json!("Quelle ville est la capitale du Sénégal ?")),
-            ("options", serde_json::json!(["Dakar", "Saint-Louis", "Thiès"])),
+            (
+                "question",
+                serde_json::json!("Quelle ville est la capitale du Sénégal ?"),
+            ),
+            (
+                "options",
+                serde_json::json!(["Dakar", "Saint-Louis", "Thiès"]),
+            ),
             ("correctIndex", serde_json::json!(0)),
-            ("explanation", serde_json::json!("Dakar est la capitale du Sénégal.")),
+            (
+                "explanation",
+                serde_json::json!("Dakar est la capitale du Sénégal."),
+            ),
             ("durationSeconds", serde_json::json!(11)),
             ("clueFlag", serde_json::json!("senegal")),
             ("backgroundColor", serde_json::json!("#102030")),
@@ -1536,7 +1628,12 @@ mod tests {
         .unwrap();
         let old_layer_count = instance.member_clip_ids.len();
         assert!(old_layer_count > 1);
-        assert!(composition.tracks.iter().any(|track| track.name.starts_with("template/")));
+        assert!(
+            composition
+                .tracks
+                .iter()
+                .any(|track| track.name.starts_with("template/"))
+        );
 
         let mut editor = CompositionEditorState::default();
         editor.active = Some(composition);
@@ -1546,13 +1643,21 @@ mod tests {
         assert_eq!(restored.quiz_clips.len(), 1);
         assert!(restored.text_clips.is_empty());
         assert!(restored.template_instances.is_empty());
-        assert!(!restored.tracks.iter().any(|track| track.name.starts_with("template/")));
+        assert!(
+            !restored
+                .tracks
+                .iter()
+                .any(|track| track.name.starts_with("template/"))
+        );
         let quiz = &restored.quiz_clips[0];
         assert_eq!(quiz.start_us, 2_000_000);
         assert_eq!(quiz.duration_us, 11_000_000);
         assert_eq!(quiz.draft.title, "Géographie");
         assert_eq!(quiz.draft.country_id, "senegal");
-        assert_eq!(quiz.draft.question, "Quelle ville est la capitale du Sénégal ?");
+        assert_eq!(
+            quiz.draft.question,
+            "Quelle ville est la capitale du Sénégal ?"
+        );
         assert_eq!(quiz.draft.options, vec!["Dakar", "Saint-Louis", "Thiès"]);
         assert_eq!(quiz.draft.correct_index, 0);
         assert_eq!(quiz.background_color, "#102030");
@@ -1564,7 +1669,12 @@ mod tests {
         assert!(undone.quiz_clips.is_empty());
         assert_eq!(undone.template_instances.len(), 1);
         assert_eq!(undone.text_clips.len(), old_layer_count);
-        assert!(undone.tracks.iter().any(|track| track.name.starts_with("template/")));
+        assert!(
+            undone
+                .tracks
+                .iter()
+                .any(|track| track.name.starts_with("template/"))
+        );
         assert!(undone.validate().is_ok());
     }
 
@@ -1623,9 +1733,12 @@ mod tests {
         let clue_frame = unpacked
             .text_clips
             .iter()
-            .find(|clip| clip.text.is_empty() && clip.box_style.as_ref().is_some_and(|style| {
-                style.width_percent == Some(40.0) && style.height_percent == Some(60.0)
-            }))
+            .find(|clip| {
+                clip.text.is_empty()
+                    && clip.box_style.as_ref().is_some_and(|style| {
+                        style.width_percent == Some(40.0) && style.height_percent == Some(60.0)
+                    })
+            })
             .unwrap();
         assert_eq!(clue_frame.x_percent, 26.0);
         assert_eq!(clue_frame.y_percent, 50.0);
@@ -1653,8 +1766,7 @@ mod tests {
                 clip.x_percent == 74.0
                     && clip.y_percent == 86.0
                     && clip.box_style.as_ref().is_some_and(|style| {
-                        style.width_percent == Some(44.0)
-                            && style.height_percent == Some(12.0)
+                        style.width_percent == Some(44.0) && style.height_percent == Some(12.0)
                     })
             })
             .unwrap();

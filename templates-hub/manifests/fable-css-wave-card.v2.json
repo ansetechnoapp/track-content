@@ -1,0 +1,591 @@
+{
+  "id": "fable-css-wave-card",
+  "version": 2,
+  "category": "motion",
+  "kind": "scene",
+  "skillId": "fable-kinetic-tech",
+  "name": "Fable CSS Wave Card 7×7",
+  "description": "Carte technique sombre avec kicker, titre condensé, grille vectorielle 7×7 animée en vagues continues et ligne de code éditable.",
+  "skillVersion": "1.4.1",
+  "skillSha256": "1d4c1185e9ff06f87da4e9e30d61dc98b157cbd8a906eba27b76f8ea408ac943",
+  "durationSecondsDefault": 2,
+  "durationSecondsRange": [
+    1,
+    8
+  ],
+  "supportedAspectRatios": [
+    "9:16",
+    "16:9"
+  ],
+  "toneTags": [
+    "ui-showcase",
+    "grid",
+    "wave",
+    "dark-tech"
+  ],
+  "intentTags": [
+    "demo",
+    "frontend",
+    "css",
+    "visual-proof"
+  ],
+  "beatMarkers": [
+    {
+      "id": "title_in",
+      "label": "Kicker & Titre",
+      "offsetUs": 0
+    },
+    {
+      "id": "grid_wave",
+      "label": "Onde 7×7",
+      "offsetUs": 0
+    },
+    {
+      "id": "code_footer",
+      "label": "Ligne code bas",
+      "offsetUs": 300000
+    },
+    {
+      "id": "scene_tagline",
+      "label": "Signature secondaire",
+      "offsetUs": 700000
+    }
+  ],
+  "boardSha256": "cb07446740393b664bf51b784c162601780094640506fc6c4128f5a8dacb2337",
+  "reference": {
+    "id": "fable-5-2-iamwesleysmits",
+    "version": 1
+  },
+  "boardFocus": {
+    "index": 4,
+    "columns": 4,
+    "rows": 4,
+    "timecodeUs": 13400000
+  },
+  "parameters": [
+    {
+      "key": "kicker",
+      "type": "text",
+      "label": "Kicker catégorie",
+      "default": "FRONTEND · 4/4",
+      "required": true,
+      "targetClipRole": "scene_kicker",
+      "maxChars": 32
+    },
+    {
+      "key": "titre",
+      "type": "text",
+      "label": "Titre scène",
+      "default": "a css animation",
+      "required": true,
+      "targetClipRole": "scene_title",
+      "maxChars": 48
+    },
+    {
+      "key": "fichier",
+      "type": "text",
+      "label": "Nom du fichier carte",
+      "default": "wave.css",
+      "required": false,
+      "maxChars": 32
+    },
+    {
+      "key": "codeAccent",
+      "type": "text",
+      "label": "Mot-clé du code",
+      "default": "@keyframes",
+      "required": false,
+      "targetClipRole": "code_footer_prefix",
+      "maxChars": 16
+    },
+    {
+      "key": "codeLine",
+      "type": "text",
+      "label": "Extrait code bas",
+      "default": " wave { 50% { scale: .3; rotate: 90deg } }",
+      "required": false,
+      "targetClipRole": "code_footer_rest",
+      "maxChars": 88
+    },
+    {
+      "key": "tagline",
+      "type": "text",
+      "label": "Signature de scène",
+      "default": "keyframes. for fun.",
+      "required": false,
+      "targetClipRole": "scene_tagline",
+      "maxChars": 24
+    },
+    {
+      "key": "couleurAccent",
+      "type": "color_hex",
+      "label": "Couleur onde",
+      "default": "#C7FF3F",
+      "required": false
+    }
+  ],
+  "timelineRecipe": {
+    "tracks": [
+      {
+        "name": "G_Fond",
+        "kind": "video"
+      },
+      {
+        "name": "G_Fenetre",
+        "kind": "video"
+      },
+      {
+        "name": "G_Grille",
+        "kind": "video"
+      },
+      {
+        "name": "T_Kicker",
+        "kind": "video"
+      },
+      {
+        "name": "T_Titre",
+        "kind": "video"
+      },
+      {
+        "name": "T_Fichier",
+        "kind": "video"
+      },
+      {
+        "name": "T_CodePrefix",
+        "kind": "video"
+      },
+      {
+        "name": "T_CodeSuite",
+        "kind": "video"
+      },
+      {
+        "name": "T_Accroche",
+        "kind": "video"
+      }
+    ],
+    "clips": [
+      {
+        "role": "scene_backdrop",
+        "label": "Fond de scène",
+        "kind": "graphic",
+        "track": "G_Fond",
+        "offsetUs": 0,
+        "durationUs": 1600000,
+        "style": {
+          "colorHex": "#FFFFFF",
+          "xPercent": 50,
+          "yPercent": 50,
+          "boxStyle": {
+            "widthPercent": 100,
+            "heightPercent": 100,
+            "backgroundColorHex": "#080808"
+          }
+        }
+      },
+      {
+        "role": "window_frame",
+        "label": "Cadre de fenêtre",
+        "kind": "graphic",
+        "track": "G_Fenetre",
+        "offsetUs": 0,
+        "durationUs": 1600000,
+        "style": {
+          "colorHex": "#C7FF3F",
+          "xPercent": 50,
+          "yPercent": 46,
+          "boxStyle": {
+            "widthPercent": 88,
+            "heightPercent": 50,
+            "backgroundColorHex": "#101010",
+            "borderColorHex": "#292929",
+            "borderWidthPx": 2,
+            "cornerRadiusPx": 26,
+            "vectorRig": {
+              "version": 1,
+              "elements": [
+                {
+                  "kind": "circle",
+                  "cx": 3.6,
+                  "cy": 3,
+                  "r": 0.8,
+                  "fill": "#3B3B3B"
+                },
+                {
+                  "kind": "circle",
+                  "cx": 6.2,
+                  "cy": 3,
+                  "r": 0.8,
+                  "fill": "#3B3B3B"
+                },
+                {
+                  "kind": "circle",
+                  "cx": 8.8,
+                  "cy": 3,
+                  "r": 0.8,
+                  "fill": "#3B3B3B"
+                },
+                {
+                  "kind": "line",
+                  "x1": 0,
+                  "y1": 6.3,
+                  "x2": 100,
+                  "y2": 6.3,
+                  "stroke": "#292929",
+                  "stroke_width": 1.2
+                },
+                {
+                  "kind": "line",
+                  "x1": 0,
+                  "y1": 86,
+                  "x2": 100,
+                  "y2": 86,
+                  "stroke": "#292929",
+                  "stroke_width": 1.2
+                }
+              ]
+            }
+          }
+        },
+        "aspectRatioStyles": {
+          "9:16": {
+            "xPercent": 50,
+            "yPercent": 46,
+            "boxStyle": {
+              "widthPercent": 88,
+              "heightPercent": 50
+            }
+          },
+          "16:9": {
+            "xPercent": 50,
+            "yPercent": 53,
+            "boxStyle": {
+              "widthPercent": 52,
+              "heightPercent": 58
+            }
+          }
+        }
+      },
+      {
+        "role": "scene_kicker",
+        "kind": "text",
+        "track": "T_Kicker",
+        "offsetUs": 0,
+        "durationUs": 1600000,
+        "parameterKey": "kicker",
+        "style": {
+          "fontSizePx": 22,
+          "lineHeight": 28,
+          "colorHex": "#C7FF3F",
+          "xPercent": 8,
+          "yPercent": 12.6,
+          "align": "left",
+          "uppercase": true,
+          "fontFamily": "Cascadia Mono",
+          "boxStyle": {
+            "widthPercent": 86
+          },
+          "letterSpacingPx": 2
+        },
+        "aspectRatioStyles": {
+          "9:16": {
+            "xPercent": 7,
+            "yPercent": 12.6,
+            "fontSizePx": 18,
+            "lineHeight": 24,
+            "boxStyle": {
+              "widthPercent": 88
+            }
+          },
+          "16:9": {
+            "xPercent": 8,
+            "yPercent": 10,
+            "fontSizePx": 22,
+            "boxStyle": {
+              "widthPercent": 84
+            }
+          }
+        }
+      },
+      {
+        "role": "scene_title",
+        "kind": "text",
+        "track": "T_Titre",
+        "offsetUs": 0,
+        "durationUs": 1600000,
+        "parameterKey": "titre",
+        "style": {
+          "fontSizePx": 80,
+          "lineHeight": 88,
+          "colorHex": "#FFFFFF",
+          "xPercent": 8,
+          "yPercent": 16.2,
+          "align": "left",
+          "bold": true,
+          "autoShrinkMinPx": 28,
+          "boxStyle": {
+            "widthPercent": 86
+          },
+          "fontFamily": "Impact",
+          "letterSpacingPx": -0.4
+        },
+        "aspectRatioStyles": {
+          "9:16": {
+            "xPercent": 7,
+            "yPercent": 16.2,
+            "fontSizePx": 80,
+            "boxStyle": {
+              "widthPercent": 88
+            },
+            "lineHeight": 88,
+            "fontFamily": "Impact",
+            "letterSpacingPx": -0.4
+          },
+          "16:9": {
+            "xPercent": 8,
+            "yPercent": 18,
+            "fontSizePx": 64,
+            "boxStyle": {
+              "widthPercent": 84
+            },
+            "lineHeight": 72,
+            "fontFamily": "Impact"
+          }
+        }
+      },
+      {
+        "role": "wave_grid",
+        "label": "Grille animée 7×7",
+        "kind": "graphic",
+        "track": "G_Grille",
+        "offsetUs": 0,
+        "durationUs": 1600000,
+        "style": {
+          "colorParameter": "couleurAccent",
+          "xPercent": 50,
+          "yPercent": 46,
+          "boxStyle": {
+            "widthPercent": 88,
+            "heightPercent": 50,
+            "vectorRig": {
+              "version": 1,
+              "elements": [
+                {
+                  "kind": "grid",
+                  "x": 12,
+                  "y": 10,
+                  "w": 76,
+                  "h": 74,
+                  "cols": 7,
+                  "rows": 7,
+                  "gap": 2.4,
+                  "rx": 1.2,
+                  "fill": "#B6D27B",
+                  "wave_fill": "accent",
+                  "center_fill": "#8B5FF0",
+                  "active_fill": "accent",
+                  "wave_speed": 2.65,
+                  "center_band_size": 3,
+                  "wave_phase_offset": 3.141593,
+                  "wave_scale_min": 0.3,
+                  "wave_rotation_degrees": 90,
+                  "skip_intro": true
+                }
+              ]
+            }
+          }
+        },
+        "aspectRatioStyles": {
+          "9:16": {
+            "xPercent": 50,
+            "yPercent": 46,
+            "boxStyle": {
+              "widthPercent": 88,
+              "heightPercent": 50
+            }
+          },
+          "16:9": {
+            "xPercent": 50,
+            "yPercent": 53,
+            "boxStyle": {
+              "widthPercent": 52,
+              "heightPercent": 58
+            }
+          }
+        }
+      },
+      {
+        "role": "window_filename",
+        "label": "Nom du fichier",
+        "kind": "text",
+        "track": "T_Fichier",
+        "offsetUs": 0,
+        "durationUs": 1600000,
+        "parameterKey": "fichier",
+        "textTemplate": "  {{fichier}}",
+        "style": {
+          "fontSizePx": 16,
+          "lineHeight": 22,
+          "colorHex": "#9CA3AF",
+          "xPercent": 27,
+          "yPercent": 30,
+          "align": "left",
+          "fontFamily": "Cascadia Mono",
+          "boxStyle": {
+            "widthPercent": 48,
+            "heightPercent": 8,
+            "paddingXPx": 8,
+            "paddingYPx": 4
+          }
+        },
+        "aspectRatioStyles": {
+          "9:16": {
+            "xPercent": 16.5,
+            "yPercent": 22.4,
+            "fontSizePx": 17,
+            "boxStyle": {
+              "widthPercent": 80
+            }
+          },
+          "16:9": {
+            "xPercent": 26,
+            "yPercent": 30,
+            "fontSizePx": 16,
+            "boxStyle": {
+              "widthPercent": 46
+            }
+          }
+        }
+      },
+      {
+        "role": "code_footer_prefix",
+        "kind": "text",
+        "track": "T_CodePrefix",
+        "offsetUs": 0,
+        "durationUs": 1600000,
+        "parameterKey": "codeAccent",
+        "textTemplate": "{{codeAccent}}",
+        "style": {
+          "fontSizePx": 26,
+          "lineHeight": 32,
+          "colorHex": "#C6FF33",
+          "xPercent": 9.5,
+          "yPercent": 68,
+          "align": "left",
+          "fontFamily": "Cascadia Mono",
+          "autoShrinkMinPx": 18,
+          "boxStyle": {
+            "widthPercent": 16
+          }
+        },
+        "aspectRatioStyles": {
+          "9:16": {
+            "xPercent": 9.5,
+            "yPercent": 68,
+            "fontSizePx": 26,
+            "boxStyle": {
+              "widthPercent": 16
+            }
+          },
+          "16:9": {
+            "xPercent": 24,
+            "yPercent": 85,
+            "fontSizePx": 22,
+            "boxStyle": {
+              "widthPercent": 14
+            }
+          }
+        }
+      },
+      {
+        "role": "code_footer_rest",
+        "kind": "text",
+        "track": "T_CodeSuite",
+        "offsetUs": 0,
+        "durationUs": 1600000,
+        "parameterKey": "codeLine",
+        "textTemplate": "{{codeLine}}",
+        "style": {
+          "fontSizePx": 26,
+          "lineHeight": 32,
+          "colorHex": "#E5E7EB",
+          "xPercent": 24.5,
+          "yPercent": 68,
+          "align": "left",
+          "fontFamily": "Cascadia Mono",
+          "autoShrinkMinPx": 18,
+          "boxStyle": {
+            "widthPercent": 68
+          }
+        },
+        "aspectRatioStyles": {
+          "9:16": {
+            "xPercent": 24.5,
+            "yPercent": 68,
+            "fontSizePx": 26,
+            "boxStyle": {
+              "widthPercent": 68
+            }
+          },
+          "16:9": {
+            "xPercent": 38,
+            "yPercent": 85,
+            "fontSizePx": 22,
+            "boxStyle": {
+              "widthPercent": 58
+            }
+          }
+        }
+      },
+      {
+        "role": "scene_tagline",
+        "kind": "text",
+        "track": "T_Accroche",
+        "offsetUs": 700000,
+        "durationUs": 900000,
+        "parameterKey": "tagline",
+        "textTemplate": "{{tagline}}",
+        "style": {
+          "fontSizePx": 72,
+          "lineHeight": 80,
+          "colorHex": "#FFFFFF",
+          "xPercent": 6.5,
+          "yPercent": 76,
+          "align": "left",
+          "bold": true,
+          "autoShrinkMinPx": 40,
+          "fontFamily": "Impact",
+          "letterSpacingPx": -0.4,
+          "boxStyle": {
+            "widthPercent": 88
+          }
+        },
+        "aspectRatioStyles": {
+          "9:16": {
+            "xPercent": 6.5,
+            "yPercent": 76,
+            "fontSizePx": 72,
+            "boxStyle": {
+              "widthPercent": 88
+            }
+          },
+          "16:9": {
+            "xPercent": 8,
+            "yPercent": 88,
+            "fontSizePx": 48,
+            "boxStyle": {
+              "widthPercent": 84
+            }
+          }
+        }
+      }
+    ]
+  },
+  "boardUrls": [
+    "https://ik.imagekit.io/lzhljqklj/track-content-boards/cb07446740393b664bf51b784c162601780094640506fc6c4128f5a8dacb2337.webp"
+  ],
+  "durationUsDefault": 1600000,
+  "durationUsRange": [
+    1000000,
+    8000000
+  ]
+}

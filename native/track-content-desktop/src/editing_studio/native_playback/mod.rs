@@ -13,6 +13,6 @@ pub(crate) use engine::NativePlaybackEngine;
 pub(crate) use metering::AudioMeterSnapshot;
 pub(crate) use motion_cache::{MotionCacheEntry, MotionCacheEvent};
 pub(crate) use video::{
-    AsyncClipDecoder, VideoDecodeRequest, MAX_PREVIEW_LONG_EDGE, preview_dimensions,
+    AsyncClipDecoder, MAX_PREVIEW_LONG_EDGE, VideoDecodeRequest, preview_dimensions,
     preview_dimensions_capped,
 };

@@ -365,11 +365,13 @@ fn load_one_result(
     let audio_path = match result.audio.storage.as_deref() {
         None => safe_project_file(project_folder, &result.audio.path)?,
         Some("media-hub") => {
-            let media_paths = crate::project_media_paths::ProjectMediaPaths::for_project_id(
-                expected_project_id,
-            )?;
+            let media_paths =
+                crate::project_media_paths::ProjectMediaPaths::for_project_id(expected_project_id)?;
             if media_paths.folder_id != expected_folder_id {
-                return Err("Le reçu audio et le hub média ne pointent pas vers le même dossier canonique.".to_owned());
+                return Err(
+                    "Le reçu audio et le hub média ne pointent pas vers le même dossier canonique."
+                        .to_owned(),
+                );
             }
             media_paths.resolve_existing_file(
                 crate::project_media_paths::ProjectMediaCategory::GeneratedVoice,
@@ -377,7 +379,9 @@ fn load_one_result(
             )?
         }
         Some(storage) => {
-            return Err(format!("Mode de stockage audio inconnu dans le reçu : {storage}"));
+            return Err(format!(
+                "Mode de stockage audio inconnu dans le reçu : {storage}"
+            ));
         }
     };
     let audio_meta = fs::metadata(&audio_path)

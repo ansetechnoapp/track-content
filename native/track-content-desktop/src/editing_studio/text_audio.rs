@@ -369,7 +369,11 @@ pub fn build_recipe_animations(
     targets: Vec<(TextAnimationTarget, Option<String>)>,
     recipe: TextRecipe,
 ) -> Vec<TextAnimation> {
-    let fps = if fps.is_finite() && fps > 0.0 { fps } else { 30.0 };
+    let fps = if fps.is_finite() && fps > 0.0 {
+        fps
+    } else {
+        30.0
+    };
     let clip_frames = ((clip_duration_us.max(1) as f64 / 1_000_000.0 * fps).round() as u32).max(2);
     let intro = intro_frames.max(1).min((clip_frames / 3).max(1));
     let outro = clip_frames
@@ -378,18 +382,15 @@ pub fn build_recipe_animations(
     let mut animations = Vec::with_capacity(targets.len());
     for (target, target_id) in targets {
         let mut keys = Vec::new();
-        let push = |keys: &mut Vec<TextAnimationKey>,
+        let push =
+            |keys: &mut Vec<TextAnimationKey>, property, frame, value, interpolation: &str| {
+                keys.push(TextAnimationKey {
                     property,
                     frame,
                     value,
-                    interpolation: &str| {
-            keys.push(TextAnimationKey {
-                property,
-                frame,
-                value,
-                interpolation: interpolation.into(),
-            });
-        };
+                    interpolation: interpolation.into(),
+                });
+            };
         match recipe {
             TextRecipe::Fade => {
                 push(
@@ -456,10 +457,7 @@ pub fn build_recipe_animations(
                 );
             }
             TextRecipe::WordEmphasis => {
-                for property in [
-                    TextAnimationProperty::ScaleX,
-                    TextAnimationProperty::ScaleY,
-                ] {
+                for property in [TextAnimationProperty::ScaleX, TextAnimationProperty::ScaleY] {
                     push(&mut keys, property, 0, 1.0, "cubic_bezier");
                     let peak = (intro / 3).max(1);
                     let recover = intro.max(peak.saturating_add(1));
@@ -4284,10 +4282,12 @@ mod tests {
                     key.property,
                     TextAnimationProperty::ScaleX | TextAnimationProperty::ScaleY
                 ))),
-                _ => assert!(animation
-                    .keys
-                    .iter()
-                    .all(|key| key.property == TextAnimationProperty::RevealProgress)),
+                _ => assert!(
+                    animation
+                        .keys
+                        .iter()
+                        .all(|key| key.property == TextAnimationProperty::RevealProgress)
+                ),
             }
         }
     }
@@ -4306,10 +4306,7 @@ mod tests {
             TextRecipe::FrameReveal,
         );
         assert_eq!(operations.len(), 2);
-        assert!(matches!(
-            operations[0],
-            TextAudioEdit::SetTreatment { .. }
-        ));
+        assert!(matches!(operations[0], TextAudioEdit::SetTreatment { .. }));
         assert!(matches!(operations[1], TextAudioEdit::SetAnimations { .. }));
         if let TextAudioEdit::SetTreatment { treatment } = &operations[0] {
             assert!(treatment.frame.is_some());
@@ -4323,7 +4320,10 @@ mod tests {
             vec![(TextAnimationTarget::Block, None)],
             TextRecipe::Fade,
         );
-        assert!(matches!(plain.as_slice(), [TextAudioEdit::SetAnimations { .. }]));
+        assert!(matches!(
+            plain.as_slice(),
+            [TextAudioEdit::SetAnimations { .. }]
+        ));
     }
 
     #[test]

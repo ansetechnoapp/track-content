@@ -100,9 +100,9 @@ impl ClipboardClipItem {
 
     pub(super) fn asset(&self) -> Option<&CompositionAsset> {
         match self {
-            Self::Video { asset, .. }
-            | Self::Image { asset, .. }
-            | Self::Audio { asset, .. } => asset.as_ref(),
+            Self::Video { asset, .. } | Self::Image { asset, .. } | Self::Audio { asset, .. } => {
+                asset.as_ref()
+            }
             Self::Text { .. } | Self::Quiz { .. } => None,
         }
     }
@@ -224,7 +224,9 @@ impl CompositionEditorState {
         let untracked = composition.tracks.len();
         ids.sort_by(|left, right| {
             timing_sort_key(composition, left, untracked).cmp(&timing_sort_key(
-                composition, right, untracked,
+                composition,
+                right,
+                untracked,
             ))
         });
         ids
@@ -311,18 +313,29 @@ impl CompositionEditorState {
                 self.error = Some("Un clip copié a une durée nulle ; collage annulé.".into());
                 return Vec::new();
             }
-            let relative_offset_us = item.start_us().saturating_sub(payload.anchor_start_us).max(0);
+            let relative_offset_us = item
+                .start_us()
+                .saturating_sub(payload.anchor_start_us)
+                .max(0);
             let requested_start_us = base_start_us.saturating_add(relative_offset_us);
-            let Some(target_track_id) =
-                paste_target_track(&mut candidate, item.track_id(), selected_track_id.as_deref(), single_item)
-            else {
-                self.error =
-                    Some("Le montage a atteint le nombre maximal de pistes ; collage annulé.".into());
+            let Some(target_track_id) = paste_target_track(
+                &mut candidate,
+                item.track_id(),
+                selected_track_id.as_deref(),
+                single_item,
+            ) else {
+                self.error = Some(
+                    "Le montage a atteint le nombre maximal de pistes ; collage annulé.".into(),
+                );
                 return Vec::new();
             };
-            let safe_start_us =
-                unblocked_track_start(&candidate, &target_track_id, requested_start_us, duration_us)
-                    .unwrap_or(requested_start_us);
+            let safe_start_us = unblocked_track_start(
+                &candidate,
+                &target_track_id,
+                requested_start_us,
+                duration_us,
+            )
+            .unwrap_or(requested_start_us);
             let new_clip_id = new_clip_id();
             if let Err(error) = insert_pasted_clip(
                 &mut candidate,
@@ -341,7 +354,9 @@ impl CompositionEditorState {
                 .iter()
                 .filter_map(|index| new_ids.get(*index).cloned())
                 .collect::<Vec<_>>();
-            if linked.len() >= 2 && let Err(error) = candidate.link_clip_group(linked) {
+            if linked.len() >= 2
+                && let Err(error) = candidate.link_clip_group(linked)
+            {
                 self.error = Some(error);
                 return Vec::new();
             }
@@ -350,7 +365,11 @@ impl CompositionEditorState {
             self.error = Some(format!("Le collage ne peut pas être appliqué : {error}"));
             return Vec::new();
         }
-        self.commit_candidate(candidate, &new_ids, &format!("{} clip(s) collé(s).", new_ids.len()));
+        self.commit_candidate(
+            candidate,
+            &new_ids,
+            &format!("{} clip(s) collé(s).", new_ids.len()),
+        );
         new_ids
     }
 
@@ -468,7 +487,9 @@ impl CompositionEditorState {
             return 0;
         }
         if let Err(error) = candidate.validate() {
-            self.error = Some(format!("Le collage des attributs ne peut pas être appliqué : {error}"));
+            self.error = Some(format!(
+                "Le collage des attributs ne peut pas être appliqué : {error}"
+            ));
             return 0;
         }
         self.commit_candidate(
@@ -522,14 +543,12 @@ impl CompositionEditorState {
                     .iter()
                     .find(|candidate| candidate.clip_id == *clip_id)
             })?;
-            Some((
-                clip.clip_id.clone(),
-                extraction_plan(composition, clip),
-            ))
+            Some((clip.clip_id.clone(), extraction_plan(composition, clip)))
         });
         let Some((video_clip_id, plan)) = plan else {
-            self.error =
-                Some("Sélectionne un clip vidéo pour extraire le son de son fichier source.".into());
+            self.error = Some(
+                "Sélectionne un clip vidéo pour extraire le son de son fichier source.".into(),
+            );
             return None;
         };
         let AudioExtractionPlan {
@@ -635,10 +654,12 @@ impl CompositionEditorState {
             return None;
         }
         if ids.len() == 1
-            && self
-                .active
-                .as_ref()
-                .is_some_and(|composition| composition.quiz_clips.iter().any(|clip| clip.clip_id == ids[0]))
+            && self.active.as_ref().is_some_and(|composition| {
+                composition
+                    .quiz_clips
+                    .iter()
+                    .any(|clip| clip.clip_id == ids[0])
+            })
         {
             let quiz_clip_id = ids[0].clone();
             if self.unpack_quiz_clip_to_layers(&quiz_clip_id) {
@@ -710,7 +731,9 @@ impl CompositionEditorState {
                 start_us,
                 duration_us,
             })) => self.apply_candidate_change(
-                move |composition| set_text_clip_bounds(composition, &clip_id, start_us, duration_us),
+                move |composition| {
+                    set_text_clip_bounds(composition, &clip_id, start_us, duration_us)
+                },
                 "Clip texte prolongé sur la piste.".into(),
             ),
             Some(Ok(ExtendPlan::Bounds {
@@ -733,8 +756,7 @@ impl CompositionEditorState {
             return;
         }
         if self.media_import_pending() {
-            self.error =
-                Some("Attends la fin de l’enregistrement ou de l’import en cours.".into());
+            self.error = Some("Attends la fin de l’enregistrement ou de l’import en cours.".into());
             return;
         }
         if self.project_id.trim().is_empty() {
@@ -763,7 +785,11 @@ impl CompositionEditorState {
     }
 
     /// Finalise « Remplacer le clip » : le média importé ne repointe que ce clip-là.
-    pub(crate) fn commit_single_clip_replacement(&mut self, asset: CompositionAsset, clip_id: &str) {
+    pub(crate) fn commit_single_clip_replacement(
+        &mut self,
+        asset: CompositionAsset,
+        clip_id: &str,
+    ) {
         if self.read_only() {
             self.reject_read_only_edit();
             remove_imported_asset(asset);
@@ -817,7 +843,8 @@ impl CompositionEditorState {
                     ));
                     return;
                 }
-                let notice = "Le clip pointe désormais le média que tu viens de choisir.".to_owned();
+                let notice =
+                    "Le clip pointe désormais le média que tu viens de choisir.".to_owned();
                 self.commit_candidate(candidate, &[clip_id.to_owned()], &notice);
                 self.invalidate_asset_previews();
                 self.asset_path_statuses
@@ -856,7 +883,8 @@ impl CompositionEditorState {
             .as_ref()
             .map(|composition| scene_split_job(composition, clip_id))
             .ok_or_else(|| {
-                "Seul un clip vidéo dont le média est référencé peut être divisé par scène.".to_owned()
+                "Seul un clip vidéo dont le média est référencé peut être divisé par scène."
+                    .to_owned()
             });
         let job = match job {
             Ok(job) => job,
@@ -884,8 +912,9 @@ impl CompositionEditorState {
         let spawned = thread::Builder::new()
             .name("studio-scene-split-worker".into())
             .spawn(move || {
-                let result = detect_scene_change_times_in_range(&path, source_in_us, source_duration_us)
-                    .map(|analysis| analysis.source_times_us);
+                let result =
+                    detect_scene_change_times_in_range(&path, source_in_us, source_duration_us)
+                        .map(|analysis| analysis.source_times_us);
                 let _ = tx.send(SceneSplitWorkerMessage {
                     project_id,
                     composition_id,
@@ -896,7 +925,9 @@ impl CompositionEditorState {
             });
         if let Err(error) = spawned {
             self.scene_split_rx = None;
-            self.error = Some(format!("Impossible de lancer la détection de scènes : {error}"));
+            self.error = Some(format!(
+                "Impossible de lancer la détection de scènes : {error}"
+            ));
             return;
         }
         self.notice = Some("Détection des changements de plan en cours…".into());
@@ -911,9 +942,10 @@ impl CompositionEditorState {
             Ok(message) => {
                 self.scene_split_rx = None;
                 let current = message.project_id == self.project_id
-                    && self.active.as_ref().is_some_and(|active| {
-                        active.composition_id == message.composition_id
-                    });
+                    && self
+                        .active
+                        .as_ref()
+                        .is_some_and(|active| active.composition_id == message.composition_id);
                 if !current {
                     self.error = Some(
                         "Le projet ou le montage a changé ; la division de scènes est annulée."
@@ -931,7 +963,8 @@ impl CompositionEditorState {
                     if let Some(error) = error {
                         self.error = Some(error);
                     } else if splits.is_empty() {
-                        self.notice = Some("Aucun changement de plan exploitable dans ce rush.".into());
+                        self.notice =
+                            Some("Aucun changement de plan exploitable dans ce rush.".into());
                     } else if self.apply_edits(&splits) {
                         self.notice =
                             Some(format!("Rush divisé en {} segments.", splits.len() + 1));
@@ -950,11 +983,11 @@ impl CompositionEditorState {
 
     /// « Ouvrir l'emplacement du fichier » — sélectionne le média dans l'explorateur Windows.
     pub fn open_clip_file_location(&mut self, clip_id: &str) {
-        let path = self
-            .active
-            .as_ref()
-            .and_then(|composition| composition.asset(media_asset_id(composition, clip_id)?)
-                .map(|asset| PathBuf::from(&asset.path)));
+        let path = self.active.as_ref().and_then(|composition| {
+            composition
+                .asset(media_asset_id(composition, clip_id)?)
+                .map(|asset| PathBuf::from(&asset.path))
+        });
         let Some(path) = path else {
             self.error = Some(
                 "Seuls les clips vidéo, image ou audio dont le média est référencé ont un fichier \
@@ -974,17 +1007,27 @@ impl CompositionEditorState {
         match thread::Builder::new()
             .name("studio-open-clip-explorer".into())
             .spawn(move || {
-                let _ = Command::new("explorer.exe").arg("/select,").arg(&path).spawn();
+                let _ = Command::new("explorer.exe")
+                    .arg("/select,")
+                    .arg(&path)
+                    .spawn();
             }) {
             Ok(_) => self.notice = Some(format!("Emplacement ouvert : {display_path}")),
             Err(error) => {
-                self.error = Some(format!("Impossible d'ouvrir l'emplacement du fichier : {error}"))
+                self.error = Some(format!(
+                    "Impossible d'ouvrir l'emplacement du fichier : {error}"
+                ))
             }
         }
     }
 
     /// Enregistre une mutation directe déjà validée, en un seul pas d'annulation.
-    pub(super) fn commit_candidate(&mut self, candidate: Composition, select: &[String], notice: &str) {
+    pub(super) fn commit_candidate(
+        &mut self,
+        candidate: Composition,
+        select: &[String],
+        notice: &str,
+    ) {
         self.snapshot_undo();
         self.active = Some(candidate);
         self.clear_stale_selection();
@@ -1023,7 +1066,11 @@ impl CompositionEditorState {
     }
 }
 
-fn timing_sort_key(composition: &Composition, clip_id: &str, untracked: usize) -> (i64, usize, String) {
+fn timing_sort_key(
+    composition: &Composition,
+    clip_id: &str,
+    untracked: usize,
+) -> (i64, usize, String) {
     composition
         .clip_timing_on_track(clip_id)
         .map(|(start_us, _, track_id)| {
@@ -1053,14 +1100,22 @@ fn replacement_request(
         .iter()
         .find(|clip| clip.clip_id == clip_id)
     {
-        return Some((ImportIntent::Video, request_track(composition, clip_id), clip.asset_id.clone()));
+        return Some((
+            ImportIntent::Video,
+            request_track(composition, clip_id),
+            clip.asset_id.clone(),
+        ));
     }
     if let Some(clip) = composition
         .image_clips
         .iter()
         .find(|clip| clip.clip_id == clip_id)
     {
-        return Some((ImportIntent::Image, request_track(composition, clip_id), clip.asset_id.clone()));
+        return Some((
+            ImportIntent::Image,
+            request_track(composition, clip_id),
+            clip.asset_id.clone(),
+        ));
     }
     let clip = composition
         .audio_clips
@@ -1166,9 +1221,24 @@ fn track_holds_visual_clips(composition: &Composition, track_id: &str) -> bool {
         .video_clips
         .iter()
         .map(|clip| clip.track_id.as_str())
-        .chain(composition.image_clips.iter().map(|clip| clip.track_id.as_str()))
-        .chain(composition.text_clips.iter().map(|clip| clip.track_id.as_str()))
-        .chain(composition.quiz_clips.iter().map(|clip| clip.track_id.as_str()))
+        .chain(
+            composition
+                .image_clips
+                .iter()
+                .map(|clip| clip.track_id.as_str()),
+        )
+        .chain(
+            composition
+                .text_clips
+                .iter()
+                .map(|clip| clip.track_id.as_str()),
+        )
+        .chain(
+            composition
+                .quiz_clips
+                .iter()
+                .map(|clip| clip.track_id.as_str()),
+        )
         .any(|clip_track_id| clip_track_id == track_id)
 }
 
@@ -1254,7 +1324,8 @@ fn scene_split_edits(
             let shifted_us = (source_delta_us as f64 / playback_rate.max(f64::EPSILON))
                 .round()
                 .max(0.0) as i64;
-            let timeline_us = snap_timeline_to_frame(composition, clip.start_us.saturating_add(shifted_us));
+            let timeline_us =
+                snap_timeline_to_frame(composition, clip.start_us.saturating_add(shifted_us));
             (timeline_us > clip.start_us && timeline_us < timeline_end_us).then_some(timeline_us)
         })
         .collect::<Vec<_>>();
@@ -1406,11 +1477,9 @@ fn extend_plan(composition: &Composition, clip_id: &str) -> Result<ExtendPlan, S
         .filter(|(clip_track, clip, _)| *clip_track == track_id && *clip != clip_id)
         .map(|(_, _, other_start_us)| other_start_us)
         .filter(|other_start_us| *other_start_us >= end_us);
-    let neighbour_limit_us = neighbours
-        .min()
-        .map_or(i64::MAX, |next_start_us| {
-            next_start_us.saturating_sub(start_us).max(0)
-        });
+    let neighbour_limit_us = neighbours.min().map_or(i64::MAX, |next_start_us| {
+        next_start_us.saturating_sub(start_us).max(0)
+    });
     let (source_in_us, asset_id) = if is_video {
         let clip = composition
             .video_clips
@@ -1448,7 +1517,8 @@ fn extend_plan(composition: &Composition, clip_id: &str) -> Result<ExtendPlan, S
         }
         maximum_timeline_us.min(neighbour_limit_us)
     } else {
-        let stepped_end_us = snap_timeline_to_frame(composition, end_us.saturating_add(EXTEND_STEP_US));
+        let stepped_end_us =
+            snap_timeline_to_frame(composition, end_us.saturating_add(EXTEND_STEP_US));
         stepped_end_us
             .saturating_sub(start_us)
             .min(neighbour_limit_us)
@@ -1496,7 +1566,10 @@ fn set_text_clip_bounds(
     Ok(())
 }
 
-pub(super) fn clipboard_item(composition: &Composition, clip_id: &str) -> Option<ClipboardClipItem> {
+pub(super) fn clipboard_item(
+    composition: &Composition,
+    clip_id: &str,
+) -> Option<ClipboardClipItem> {
     let disabled = composition.clip_is_disabled(clip_id);
     let effects = composition
         .clip_effects
@@ -1756,7 +1829,10 @@ fn paste_variations(
     variations: &ClipVisualVariations,
 ) -> Result<(), String> {
     for (variation, enabled) in [
-        (ClipVisualVariation::FlipHorizontal, variations.flip_horizontal),
+        (
+            ClipVisualVariation::FlipHorizontal,
+            variations.flip_horizontal,
+        ),
         (ClipVisualVariation::ReframeCrop, variations.reframe_crop),
         (ClipVisualVariation::SlowZoom, variations.slow_zoom),
         (ClipVisualVariation::SubtleLook, variations.subtle_look),
@@ -1774,7 +1850,12 @@ fn paste_effects(composition: &mut Composition, clip_id: &str, effects: &[Compos
         .video_clips
         .iter()
         .map(|clip| clip.clip_id.as_str())
-        .chain(composition.image_clips.iter().map(|clip| clip.clip_id.as_str()))
+        .chain(
+            composition
+                .image_clips
+                .iter()
+                .map(|clip| clip.clip_id.as_str()),
+        )
         .any(|candidate_clip_id| candidate_clip_id == clip_id);
     if !visual_media_clip {
         return;
@@ -2020,9 +2101,9 @@ fn remap_normalized_keyframes(
         .iter()
         .map(|(property, ..)| *property)
         .collect::<HashSet<AnimationProperty>>();
-    composition.keyframes.retain(|keyframe| {
-        keyframe.clip_id != clip_id || !properties.contains(&keyframe.property)
-    });
+    composition
+        .keyframes
+        .retain(|keyframe| keyframe.clip_id != clip_id || !properties.contains(&keyframe.property));
     for (property, progress, value, interpolation) in normalized {
         let frame = (progress.clamp(0.0, 1.0) * f64::from(maximum_frame)).round() as u32;
         composition.keyframes.push(CompositionKeyframe {
@@ -2106,8 +2187,9 @@ mod tests {
             fps_den: 0,
             waveform_path: None,
         });
-        let video =
-            |clip_id: &str, start_us: i64, duration_us: i64| video_clip(clip_id, start_us, duration_us);
+        let video = |clip_id: &str, start_us: i64, duration_us: i64| {
+            video_clip(clip_id, start_us, duration_us)
+        };
         let image = |clip_id: &str, start_us: i64, duration_us: i64| ImageClip {
             clip_id: clip_id.into(),
             asset_id: "image-asset".into(),
@@ -2119,13 +2201,21 @@ mod tests {
             auto_timing: false,
         };
         match fixture {
-            "video" => composition.video_clips.push(video("video-a", 1_000_000, 3_000_000)),
+            "video" => composition
+                .video_clips
+                .push(video("video-a", 1_000_000, 3_000_000)),
             "video-and-image" => {
-                composition.video_clips.push(video("video-a", 1_000_000, 3_000_000));
-                composition.image_clips.push(image("image-b", 5_000_000, 2_000_000));
+                composition
+                    .video_clips
+                    .push(video("video-a", 1_000_000, 3_000_000));
+                composition
+                    .image_clips
+                    .push(image("image-b", 5_000_000, 2_000_000));
             }
             "multi-track" => {
-                composition.video_clips.push(video("video-a", 1_000_000, 3_000_000));
+                composition
+                    .video_clips
+                    .push(video("video-a", 1_000_000, 3_000_000));
                 composition.audio_clips.push(AudioClip {
                     clip_id: "audio-b".into(),
                     asset_id: "audio-asset".into(),
@@ -2142,7 +2232,9 @@ mod tests {
                 });
             }
             "busy-audio-track" => {
-                composition.video_clips.push(video("video-a", 1_000_000, 3_000_000));
+                composition
+                    .video_clips
+                    .push(video("video-a", 1_000_000, 3_000_000));
                 composition.audio_clips.push(AudioClip {
                     clip_id: "audio-b".into(),
                     asset_id: "audio-asset".into(),
@@ -2165,7 +2257,9 @@ mod tests {
                     .find(|track| track.track_id == "track-video")
                     .expect("piste vidéo")
                     .locked = true;
-                composition.video_clips.push(video("video-a", 1_000_000, 3_000_000));
+                composition
+                    .video_clips
+                    .push(video("video-a", 1_000_000, 3_000_000));
             }
             _ => {}
         }
@@ -2214,7 +2308,9 @@ mod tests {
             active
                 .set_clip_variation("video-a", ClipVisualVariation::FlipHorizontal, true)
                 .expect("variation");
-            active.set_clip_disabled("video-a", true).expect("désactivation");
+            active
+                .set_clip_disabled("video-a", true)
+                .expect("désactivation");
             editor.active = Some(active);
         }
         select(&mut editor, &["video-a"]);
@@ -2240,7 +2336,11 @@ mod tests {
         editor.copy_selected_clips();
         editor.playhead_us = 7_000_000;
         let pasted = editor.paste_clips_at_playhead();
-        assert!(editor.error.is_none(), "collage refusé : {:?}", editor.error);
+        assert!(
+            editor.error.is_none(),
+            "collage refusé : {:?}",
+            editor.error
+        );
         assert_eq!(pasted.len(), 1);
         let clone = composition(&editor)
             .video_clips
@@ -2307,7 +2407,11 @@ mod tests {
         assert!(composition(&editor).image_clips.is_empty());
         editor.playhead_us = 5_000_000;
         let pasted = editor.paste_clips_at_playhead();
-        assert!(editor.error.is_none(), "collage refusé : {:?}", editor.error);
+        assert!(
+            editor.error.is_none(),
+            "collage refusé : {:?}",
+            editor.error
+        );
         assert_eq!(pasted.len(), 2);
         assert!(
             pasted.iter().collect::<HashSet<_>>().len() == 2,
@@ -2377,8 +2481,14 @@ mod tests {
         editor.playhead_us = 42_000_000;
         let pasted = editor.duplicate_selected_clips();
         assert_eq!(pasted.len(), 2);
-        assert_eq!(editor.playhead_us, 42_000_000, "le point de lecture ne doit pas bouger");
-        assert!(editor.clip_clipboard.is_none(), "Ctrl+D ne doit pas remplir le presse-papiers");
+        assert_eq!(
+            editor.playhead_us, 42_000_000,
+            "le point de lecture ne doit pas bouger"
+        );
+        assert!(
+            editor.clip_clipboard.is_none(),
+            "Ctrl+D ne doit pas remplir le presse-papiers"
+        );
         assert_eq!(composition(&editor).video_clips.len(), 2);
         assert_eq!(composition(&editor).image_clips.len(), 2);
     }
@@ -2438,7 +2548,10 @@ mod tests {
             .find(|clip| clip.clip_id == "image-b")
             .expect("image");
         assert_eq!(target.asset_id, "image-asset", "le média ne change jamais");
-        assert_eq!(composition(&editor).media_fit_mode("image-b"), MediaFitMode::Cover);
+        assert_eq!(
+            composition(&editor).media_fit_mode("image-b"),
+            MediaFitMode::Cover
+        );
         assert_eq!(
             composition(&editor).canvas_background_mode("image-b"),
             CanvasBackgroundMode::SolidColor
@@ -2465,10 +2578,10 @@ mod tests {
         let mut editor = editor_with("video");
         {
             let mut active = editor.active.take().expect("montage actif");
-            active.video_clips.push(video_clip("video-b", 6_000_000, 2_000_000));
             active
-                .video_playback_rates
-                .insert("video-a".into(), 1.5);
+                .video_clips
+                .push(video_clip("video-b", 6_000_000, 2_000_000));
+            active.video_playback_rates.insert("video-a".into(), 1.5);
             active
                 .set_media_fit_mode("video-a", MediaFitMode::Cover)
                 .expect("cadrage");
@@ -2519,7 +2632,10 @@ mod tests {
         let effect = &active.clip_effects["video-b"][0];
         assert_eq!(effect.kind, CompositionClipEffectKind::GaussianBlur);
         assert_eq!(effect.intensity, 0.4);
-        assert_ne!(effect.effect_id, "effect-a", "un effet recopié est un nouvel effet");
+        assert_ne!(
+            effect.effect_id, "effect-a",
+            "un effet recopié est un nouvel effet"
+        );
         let keyframe = active
             .keyframes
             .iter()
@@ -2707,7 +2823,9 @@ mod tests {
         let mut editor = editor_with("multi-track");
         {
             let mut active = editor.active.take().expect("montage actif");
-            active.video_clips.push(video_clip("video-b", 6_000_000, 2_000_000));
+            active
+                .video_clips
+                .push(video_clip("video-b", 6_000_000, 2_000_000));
             editor.active = Some(active);
         }
         select(&mut editor, &["audio-b", "video-b", "video-a"]);
@@ -2791,7 +2909,9 @@ mod tests {
         let mut editor = editor_with("video");
         {
             let mut active = editor.active.take().expect("montage actif");
-            active.image_clips.push(image("image-b", 6_000_000, 1_000_000));
+            active
+                .image_clips
+                .push(image("image-b", 6_000_000, 1_000_000));
             editor.active = Some(active);
         }
         select(&mut editor, &["video-a"]);
@@ -2869,7 +2989,11 @@ mod tests {
             "video-a",
             &[2_533_333, 2_543_333, 8_000_000],
         );
-        assert_eq!(splits.len(), 1, "deux frontières à moins d'une frame ne font qu'une coupe");
+        assert_eq!(
+            splits.len(),
+            1,
+            "deux frontières à moins d'une frame ne font qu'une coupe"
+        );
         let editor = editor_with("locked-track");
         let (splits, error) = scene_split_edits(editor.active.as_ref(), "video-a", &[2_000_000]);
         assert!(splits.is_empty());
@@ -2935,7 +3059,9 @@ mod tests {
         let mut editor = editor_with("video");
         {
             let mut active = editor.active.take().expect("montage actif");
-            active.video_clips.push(video_clip("video-b", 6_000_000, 3_000_000));
+            active
+                .video_clips
+                .push(video_clip("video-b", 6_000_000, 3_000_000));
             editor.active = Some(active);
         }
         editor.commit_single_clip_replacement(
@@ -2954,7 +3080,11 @@ mod tests {
             },
             "video-a",
         );
-        assert!(editor.error.is_none(), "remplacement refusé : {:?}", editor.error);
+        assert!(
+            editor.error.is_none(),
+            "remplacement refusé : {:?}",
+            editor.error
+        );
         let active = composition(&editor);
         let replaced = active
             .video_clips
@@ -2962,7 +3092,10 @@ mod tests {
             .find(|clip| clip.clip_id == "video-a")
             .expect("clip remplacé");
         assert_eq!(replaced.asset_id, "video-replacement");
-        assert_eq!(replaced.duration_us, 3_000_000, "le slot ne change pas de durée");
+        assert_eq!(
+            replaced.duration_us, 3_000_000,
+            "le slot ne change pas de durée"
+        );
         let sibling = active
             .video_clips
             .iter()
@@ -2984,7 +3117,9 @@ mod tests {
         let mut editor = editor_with("video");
         {
             let mut active = editor.active.take().expect("montage actif");
-            active.set_clip_disabled("video-a", true).expect("désactivation");
+            active
+                .set_clip_disabled("video-a", true)
+                .expect("désactivation");
             editor.active = Some(active);
         }
         select(&mut editor, &["video-a"]);
@@ -3022,7 +3157,9 @@ mod tests {
         let mut editor = editor_with("video");
         {
             let mut active = editor.active.take().expect("montage actif");
-            active.video_clips.push(video_clip("video-b", 6_000_000, 2_000_000));
+            active
+                .video_clips
+                .push(video_clip("video-b", 6_000_000, 2_000_000));
             active
                 .set_clip_variation("video-b", ClipVisualVariation::FlipHorizontal, true)
                 .expect("variation cible activée");

@@ -1,0 +1,56 @@
+{
+  "id": "motion-scenes-collection",
+  "version": 1,
+  "title": "Collection motion · 6 scènes",
+  "description": "Compilation séquentielle des 6 gabarits intégrés (46 s) : chaque scène est précédée et identifiée à l'écran par son numéro et son titre.",
+  "targetDurationSeconds": 46,
+  "aspectRatios": [
+    "16:9",
+    "9:16"
+  ],
+  "showBeatTitleBadges": true,
+  "beats": [
+    {
+      "order": 1,
+      "templateId": "agent-tree-minimal",
+      "templateVersion": 1,
+      "durationSeconds": 8,
+      "intent": "1 · Arbre d'agents minimaliste"
+    },
+    {
+      "order": 2,
+      "templateId": "epic-chronology-glow",
+      "templateVersion": 1,
+      "durationSeconds": 10,
+      "intent": "2 · Chronologie épique lumineuse"
+    },
+    {
+      "order": 3,
+      "templateId": "product-tilt-sphere",
+      "templateVersion": 1,
+      "durationSeconds": 8,
+      "intent": "3 · Produit en tilt 3D et mosaïque sphérique"
+    },
+    {
+      "order": 4,
+      "templateId": "tech-terminal-punch",
+      "templateVersion": 1,
+      "durationSeconds": 8,
+      "intent": "4 · Terminal technique"
+    },
+    {
+      "order": 5,
+      "templateId": "title-card-basic",
+      "templateVersion": 1,
+      "durationSeconds": 4,
+      "intent": "5 · Titre à deux niveaux"
+    },
+    {
+      "order": 6,
+      "templateId": "neural-metric-explainer",
+      "templateVersion": 1,
+      "durationSeconds": 8,
+      "intent": "6 · Vulgarisation par métrique neuronale"
+    }
+  ]
+}

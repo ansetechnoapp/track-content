@@ -6,8 +6,8 @@
   "skillId": "fable-kinetic-tech",
   "name": "Fable CSS Wave Card 7×7",
   "description": "Carte technique sombre avec kicker, titre condensé, grille vectorielle 7×7 dont les cases pivotent et pulsent en vague (`VectorRig.Grid`) et ligne de code éditable.",
-  "skillVersion": "1.3.0",
-  "skillSha256": "99dc55be141c61060a40354dba790b560266b6daea2e6b6abe3b8a7b36fc91eb",
+  "skillVersion": "1.4.0",
+  "skillSha256": "52306edbc5c64f15e7c3cddbf43f4e476fd6d120666be48ed7e4cb690196986f",
   "durationSecondsDefault": 2,
   "durationSecondsRange": [
     2,
@@ -48,7 +48,7 @@
     {
       "id": "scene_tagline",
       "label": "Signature secondaire",
-      "offsetUs": 300000
+      "offsetUs": 700000
     }
   ],
   "boardSha256": "cb07446740393b664bf51b784c162601780094640506fc6c4128f5a8dacb2337",
@@ -203,10 +203,10 @@
           "vectorRig": {
             "version": 1,
             "elements": [
-              { "kind": "circle", "cx": 3.6, "cy": 6.2, "r": 0.8, "fill": "#3B3B3B" },
-              { "kind": "circle", "cx": 6.2, "cy": 6.2, "r": 0.8, "fill": "#3B3B3B" },
-              { "kind": "circle", "cx": 8.8, "cy": 6.2, "r": 0.8, "fill": "#3B3B3B" },
-              { "kind": "line", "x1": 0, "y1": 12, "x2": 100, "y2": 12, "stroke": "#292929", "stroke_width": 1.2 },
+              { "kind": "circle", "cx": 3.6, "cy": 3, "r": 0.8, "fill": "#3B3B3B" },
+              { "kind": "circle", "cx": 6.2, "cy": 3, "r": 0.8, "fill": "#3B3B3B" },
+              { "kind": "circle", "cx": 8.8, "cy": 3, "r": 0.8, "fill": "#3B3B3B" },
+              { "kind": "line", "x1": 0, "y1": 6.3, "x2": 100, "y2": 6.3, "stroke": "#292929", "stroke_width": 1.2 },
               { "kind": "line", "x1": 0, "y1": 86, "x2": 100, "y2": 86, "stroke": "#292929", "stroke_width": 1.2 }
             ]
           }
@@ -243,7 +243,7 @@
           "lineHeight": 28,
           "colorHex": "#C7FF3F",
           "xPercent": 8,
-        "yPercent": 12.2,
+        "yPercent": 12.6,
           "align": "left",
           "uppercase": true,
           "fontFamily": "Cascadia Mono",
@@ -255,7 +255,7 @@
         "aspectRatioStyles": {
           "9:16": {
             "xPercent": 7,
-          "yPercent": 12.2,
+          "yPercent": 12.6,
           "fontSizePx": 18,
           "lineHeight": 24,
             "boxStyle": {
@@ -284,7 +284,7 @@
         "lineHeight": 88,
           "colorHex": "#FFFFFF",
           "xPercent": 8,
-        "yPercent": 14.2,
+        "yPercent": 16.2,
           "align": "left",
           "bold": true,
           "autoShrinkMinPx": 28,
@@ -297,7 +297,7 @@
         "aspectRatioStyles": {
           "9:16": {
             "xPercent": 7,
-          "yPercent": 14.2,
+          "yPercent": 16.2,
           "fontSizePx": 80,
             "boxStyle": {
               "widthPercent": 88
@@ -320,7 +320,7 @@
       },
       {
         "role": "wave_grid",
-        "label": "Grille animée 7×7",
+          "label": "Grille animée 7×7",
         "kind": "graphic",
       "track": "G_Grille",
       "offsetUs": 0,
@@ -354,8 +354,8 @@
                   "wave_phase_offset": 3.141593,
                   "wave_scale_min": 0.3,
                 "wave_rotation_degrees": 90,
-                "settle_start": 0.56,
-                "settle_end": 0.75,
+                "settle_start": 0.10,
+                "settle_end": 0.30,
                 "settle_fill": "accent",
                 "skip_intro": true
                 }
@@ -409,7 +409,7 @@
         "aspectRatioStyles": {
           "9:16": {
             "xPercent": 16.5,
-            "yPercent": 23.5,
+          "yPercent": 22.4,
             "fontSizePx": 17,
             "boxStyle": {
               "widthPercent": 80
@@ -477,8 +477,8 @@
       "role": "scene_tagline",
       "kind": "text",
       "track": "T_Accroche",
-      "offsetUs": 300000,
-      "durationUs": 1300000,
+      "offsetUs": 700000,
+      "durationUs": 900000,
       "parameterKey": "tagline",
       "textTemplate": "{{tagline}}",
       "style": {

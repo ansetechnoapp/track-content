@@ -88,7 +88,13 @@ pub enum RecapSfx {
 
 impl RecapSfx {
     #[allow(dead_code)]
-    const ALL: [Self; 5] = [Self::Woosh, Self::Shutter, Self::Bleep, Self::Thud, Self::Flash];
+    const ALL: [Self; 5] = [
+        Self::Woosh,
+        Self::Shutter,
+        Self::Bleep,
+        Self::Thud,
+        Self::Flash,
+    ];
 
     pub fn file_name(self) -> &'static str {
         match self {
@@ -585,8 +591,8 @@ fn write_filmstrip_overlay_png(
         }
         let border_top = if y < band { 0 } else { height - band };
         let local_y = y - border_top;
-        let in_hole_row = local_y >= (band - hole_height) / 2
-            && local_y < (band - hole_height) / 2 + hole_height;
+        let in_hole_row =
+            local_y >= (band - hole_height) / 2 && local_y < (band - hole_height) / 2 + hole_height;
         for x in 0..width {
             let phase = x % pitch;
             let in_hole = in_hole_row
@@ -685,7 +691,8 @@ pub fn build_recap_composition(
     overlay: Option<&PreparedOverlay>,
 ) -> Result<Composition, String> {
     config.validate()?;
-    let mut composition = Composition::blank(&workspace.project_id, &recap_composition_name(config.style));
+    let mut composition =
+        Composition::blank(&workspace.project_id, &recap_composition_name(config.style));
     composition.composition_id = workspace.teaser_composition_id.clone();
     composition.render_engine = CompositionRenderEngine::Hyperframes;
     composition.width = source.width;
@@ -911,10 +918,7 @@ struct PendingKey {
 ///
 /// Waypoints are snapped to frames and a frame already carrying a value for the same
 /// property keeps the later waypoint, so the animation always ends where the layout says.
-fn commit_keyframes(
-    composition: &mut Composition,
-    pending: &[PendingKey],
-) -> Result<(), String> {
+fn commit_keyframes(composition: &mut Composition, pending: &[PendingKey]) -> Result<(), String> {
     let mut emitted: HashMap<(String, AnimationProperty, u32), usize> = HashMap::new();
     for key in pending {
         let duration_us = composition
@@ -925,15 +929,16 @@ fn commit_keyframes(
             .ok_or("Une animation du teaser pointe vers un clip absent.".to_owned())?;
         let frame = animation::us_to_frame(composition, key.offset_us)
             .min(animation::max_keyframe_frame(composition, duration_us));
-        if let Some(index) =
-            emitted.get(&(key.clip_id.clone(), key.property, frame))
-        {
+        if let Some(index) = emitted.get(&(key.clip_id.clone(), key.property, frame)) {
             let stored = &mut composition.keyframes[*index];
             stored.value = key.value;
             stored.interpolation = key.easing.clone();
             continue;
         }
-        emitted.insert((key.clip_id.clone(), key.property, frame), composition.keyframes.len());
+        emitted.insert(
+            (key.clip_id.clone(), key.property, frame),
+            composition.keyframes.len(),
+        );
         composition.keyframes.push(CompositionKeyframe {
             keyframe_id: format!("recap-kf-{}", composition.keyframes.len()),
             clip_id: key.clip_id.clone(),
@@ -979,8 +984,13 @@ pub fn render_recap(
     progress: &mut dyn FnMut(String),
     cancel: &AtomicBool,
 ) -> Result<BakedRecap, String> {
-    let storyboard =
-        storyboard_recap(config.style, frames, source.width, source.height, config.include_sfx)?;
+    let storyboard = storyboard_recap(
+        config.style,
+        frames,
+        source.width,
+        source.height,
+        config.include_sfx,
+    )?;
     let overlay = match storyboard.overlay {
         Some(layer) => Some(prepare_recap_overlay(
             workspace,
@@ -1039,11 +1049,10 @@ fn align_recap_range(composition: &Composition, total_us: i64) -> Result<(i64, i
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
     use crate::editing_studio::{
-        CompositionAspectRatio, RecapPlacement, RecapScope, RecapShot, RecapSource,
-        RecapSourceKind,
+        CompositionAspectRatio, RecapPlacement, RecapScope, RecapShot, RecapSource, RecapSourceKind,
     };
+    use std::collections::HashSet;
 
     /// Dossier temporaire supprimé même quand une assertion échoue.
     struct TempDir {
@@ -1052,10 +1061,8 @@ mod tests {
 
     impl TempDir {
         fn new(label: &str) -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "track-content-{label}-{}",
-                uuid::Uuid::new_v4()
-            ));
+            let path = std::env::temp_dir()
+                .join(format!("track-content-{label}-{}", uuid::Uuid::new_v4()));
             fs::create_dir_all(&path).expect("le dossier temporaire du teaser se crée");
             Self { path }
         }
@@ -1094,9 +1101,7 @@ mod tests {
     }
 
     fn planned(count: usize, on_screen_us: i64) -> Vec<RecapFrame> {
-        (0..count)
-            .map(|index| frame(index, on_screen_us))
-            .collect()
+        (0..count).map(|index| frame(index, on_screen_us)).collect()
     }
 
     fn config(style: RecapStyle, include_sfx: bool) -> TimelineRecapConfig {
@@ -1136,9 +1141,14 @@ mod tests {
 
     #[test]
     fn flash_zapping_cuts_from_cell_to_cell_without_overlap() {
-        let storyboard =
-            storyboard_recap(RecapStyle::FlashZapping, &planned(5, 600_000), 1920, 1080, true)
-                .unwrap();
+        let storyboard = storyboard_recap(
+            RecapStyle::FlashZapping,
+            &planned(5, 600_000),
+            1920,
+            1080,
+            true,
+        )
+        .unwrap();
         assert_eq!(storyboard.total_us, 3_000_000);
         assert_eq!(storyboard.cells.len(), 5);
         assert_eq!(storyboard.track_count, 1);
@@ -1150,7 +1160,9 @@ mod tests {
             let scales = cell.keys.iter().map(|key| key.scale).collect::<Vec<_>>();
             assert_eq!(scales.len(), 2);
             assert_ne!(scales[0], scales[1], "every cell punches either in or out");
-            assert!((scales[0] - 1.0).abs() < 0.001 || (scales[0] - FLASH_PUNCH_SCALE).abs() < 0.001);
+            assert!(
+                (scales[0] - 1.0).abs() < 0.001 || (scales[0] - FLASH_PUNCH_SCALE).abs() < 0.001
+            );
         }
         // Four cuts, so four micro-wooshs: the first cell has nothing to cut from.
         assert_eq!(storyboard.sfx.len(), 4);
@@ -1159,9 +1171,14 @@ mod tests {
 
     #[test]
     fn filmstrip_slide_shares_one_band_and_travels_left() {
-        let storyboard =
-            storyboard_recap(RecapStyle::FilmstripSlide, &planned(4, 750_000), 1920, 1080, false)
-                .unwrap();
+        let storyboard = storyboard_recap(
+            RecapStyle::FilmstripSlide,
+            &planned(4, 750_000),
+            1920,
+            1080,
+            false,
+        )
+        .unwrap();
         assert_eq!(storyboard.cells.len(), 4);
         assert_eq!(storyboard.sfx.len(), 0);
         let scale = storyboard.cells[0].keys[0].scale;
@@ -1187,15 +1204,23 @@ mod tests {
             storyboard.overlay.map(|layer| layer.kind),
             Some(RecapOverlayKind::FilmstripPerforation)
         );
-        assert_eq!(storyboard.track_count, 5, "four cells plus the perforations");
+        assert_eq!(
+            storyboard.track_count, 5,
+            "four cells plus the perforations"
+        );
         assert_eq!(storyboard.band_height_fraction, scale);
     }
 
     #[test]
     fn filmstrip_ticks_once_per_cell_as_it_crosses_the_centre() {
-        let storyboard =
-            storyboard_recap(RecapStyle::FilmstripSlide, &planned(3, 1_000_000), 1920, 1080, true)
-                .unwrap();
+        let storyboard = storyboard_recap(
+            RecapStyle::FilmstripSlide,
+            &planned(3, 1_000_000),
+            1920,
+            1080,
+            true,
+        )
+        .unwrap();
         assert_eq!(storyboard.sfx.len(), 3);
         assert!(
             storyboard
@@ -1203,16 +1228,25 @@ mod tests {
                 .iter()
                 .all(|cue| cue.effect == RecapSfx::Shutter)
         );
-        let mut starts = storyboard.sfx.iter().map(|cue| cue.start_us).collect::<Vec<_>>();
+        let mut starts = storyboard
+            .sfx
+            .iter()
+            .map(|cue| cue.start_us)
+            .collect::<Vec<_>>();
         starts.sort_unstable();
         assert_eq!(starts, vec![1_000_000, 1_500_000, 2_000_000]);
     }
 
     #[test]
     fn dynamic_mosaic_builds_a_grid_then_hands_the_frame_to_the_centre_cell() {
-        let storyboard =
-            storyboard_recap(RecapStyle::GridMosaic, &planned(4, 750_000), 1920, 1080, true)
-                .unwrap();
+        let storyboard = storyboard_recap(
+            RecapStyle::GridMosaic,
+            &planned(4, 750_000),
+            1920,
+            1080,
+            true,
+        )
+        .unwrap();
         assert_eq!(storyboard.cells.len(), 4);
         assert_eq!(storyboard.track_count, 4);
         let centre = storyboard
@@ -1228,8 +1262,15 @@ mod tests {
             .iter()
             .filter(|cell| cell.shot_index != centre.shot_index)
         {
-            assert_eq!(cell.keys.last().unwrap().opacity, 0.0, "the others give way");
-            assert!(cell.keys[0].opacity < cell.keys[1].opacity, "cells light up");
+            assert_eq!(
+                cell.keys.last().unwrap().opacity,
+                0.0,
+                "the others give way"
+            );
+            assert!(
+                cell.keys[0].opacity < cell.keys[1].opacity,
+                "cells light up"
+            );
             assert_ne!(cell.track_index, centre.track_index);
         }
         // Four reveals plus the sweep of the takeover.
@@ -1238,9 +1279,14 @@ mod tests {
 
     #[test]
     fn a_nine_cell_mosaic_lays_out_a_full_grid() {
-        let storyboard =
-            storyboard_recap(RecapStyle::GridMosaic, &planned(9, 250_000), 1920, 1080, false)
-                .unwrap();
+        let storyboard = storyboard_recap(
+            RecapStyle::GridMosaic,
+            &planned(9, 250_000),
+            1920,
+            1080,
+            false,
+        )
+        .unwrap();
         let corner = storyboard.cells.first().unwrap();
         assert!(corner.keys[0].offset_x < 0.0 && corner.keys[0].offset_y < 0.0);
         let centre = storyboard.cells[4].keys.last().unwrap();
@@ -1266,11 +1312,17 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(rotations.windows(2).all(|pair| pair[0] != pair[1]));
         assert!(
-            storyboard.cells.iter().all(|cell| cell.rotation_degrees != 0.0),
+            storyboard
+                .cells
+                .iter()
+                .all(|cell| cell.rotation_degrees != 0.0),
             "no card falls straight"
         );
         for cell in &storyboard.cells {
-            assert!(cell.keys[0].offset_y < cell.keys[2].offset_y, "cards fall down");
+            assert!(
+                cell.keys[0].offset_y < cell.keys[2].offset_y,
+                "cards fall down"
+            );
             assert_eq!(cell.keys[0].opacity, 0.0);
             assert_eq!(cell.keys[2].opacity, 1.0);
         }
@@ -1278,25 +1330,46 @@ mod tests {
         assert_eq!(flash.kind, RecapOverlayKind::ClosingFlash);
         assert!(flash.duration_us > 0);
         assert!(flash.start_us + flash.duration_us <= storyboard.total_us);
-        assert!(storyboard.sfx.iter().any(|cue| cue.effect == RecapSfx::Thud));
-        assert!(storyboard.sfx.iter().any(|cue| cue.effect == RecapSfx::Flash));
+        assert!(
+            storyboard
+                .sfx
+                .iter()
+                .any(|cue| cue.effect == RecapSfx::Thud)
+        );
+        assert!(
+            storyboard
+                .sfx
+                .iter()
+                .any(|cue| cue.effect == RecapSfx::Flash)
+        );
     }
 
     #[test]
     fn every_style_keeps_its_animations_inside_their_own_clips() {
         for style in RecapStyle::ALL {
-            let storyboard =
-                storyboard_recap(style, &planned(style.shot_limit(), 250_000), 1920, 1080, true)
-                    .unwrap();
+            let storyboard = storyboard_recap(
+                style,
+                &planned(style.shot_limit(), 250_000),
+                1920,
+                1080,
+                true,
+            )
+            .unwrap();
             assert!(!storyboard.cells.is_empty(), "{style:?} lost every plan");
             assert!(storyboard.cells.len() <= style.shot_limit());
-            assert!(storyboard.track_count <= 32, "{style:?} needs a usable track");
+            assert!(
+                storyboard.track_count <= 32,
+                "{style:?} needs a usable track"
+            );
             for cell in &storyboard.cells {
                 assert!(cell.keys.len() >= 2, "{style:?} must animate {cell:?}");
                 let mut previous = -1;
                 for key in &cell.keys {
                     assert!(key.offset_us >= previous, "{style:?} keys stay ordered");
-                    assert!(key.offset_us < cell.duration_us, "{style:?} key out of its clip");
+                    assert!(
+                        key.offset_us < cell.duration_us,
+                        "{style:?} key out of its clip"
+                    );
                     assert!((0.0..=1.0).contains(&key.opacity), "{style:?} opacity");
                     assert!(key.scale > 0.0 && key.scale <= 20.0, "{style:?} scale");
                     previous = key.offset_us;
@@ -1324,7 +1397,8 @@ mod tests {
             ),
         ];
         for (style, expected) in cases {
-            let storyboard = storyboard_recap(style, &planned(4, 750_000), 1920, 1080, true).unwrap();
+            let storyboard =
+                storyboard_recap(style, &planned(4, 750_000), 1920, 1080, true).unwrap();
             assert_eq!(storyboard.effects(), expected, "{style:?} sound design");
         }
         for effect in RecapSfx::ALL {
@@ -1380,7 +1454,10 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(composition.render_engine, CompositionRenderEngine::Hyperframes);
+        assert_eq!(
+            composition.render_engine,
+            CompositionRenderEngine::Hyperframes
+        );
         assert_eq!(composition.composition_id, workspace.teaser_composition_id);
         assert_eq!(composition.project_id, workspace.project_id);
         assert_eq!((composition.width, composition.height), (1920, 1080));
@@ -1408,9 +1485,7 @@ mod tests {
         for clip in &composition.image_clips {
             assert!(referenced.contains(clip.asset_id.as_str()));
             assert!(
-                composition
-                    .visual_fit_modes
-                    .contains_key(&clip.clip_id),
+                composition.visual_fit_modes.contains_key(&clip.clip_id),
                 "cells keep their cover framing"
             );
         }
@@ -1419,7 +1494,12 @@ mod tests {
             .image_clips
             .iter()
             .map(|clip| clip.clip_id.as_str())
-            .chain(composition.audio_clips.iter().map(|clip| clip.clip_id.as_str()))
+            .chain(
+                composition
+                    .audio_clips
+                    .iter()
+                    .map(|clip| clip.clip_id.as_str()),
+            )
         {
             assert!(clip_ids.insert(clip), "clip ids must stay unique: {clip}");
         }
@@ -1492,7 +1572,11 @@ mod tests {
         .unwrap();
 
         assert!(composition.audio_clips.is_empty());
-        assert_eq!(composition.image_clips.len(), 4, "three cards plus the flash");
+        assert_eq!(
+            composition.image_clips.len(),
+            4,
+            "three cards plus the flash"
+        );
         assert!(
             !composition
                 .tracks
@@ -1585,7 +1669,11 @@ mod tests {
         let path = write_filmstrip_overlay_png(&directory.path, 64, 64, 0.5).unwrap();
         let image = image::open(&path).unwrap().to_rgba8();
         assert_eq!((image.width(), image.height()), (64, 64));
-        assert_eq!(image.get_pixel(32, 32).0[3], 0, "the band stays transparent");
+        assert_eq!(
+            image.get_pixel(32, 32).0[3],
+            0,
+            "the band stays transparent"
+        );
         assert_eq!(image.get_pixel(32, 2).0[3], 255, "the border is opaque");
         // 64×64 avec une bande de 16 px : trou de 2 px sur une passe de 5 px, centré sur la ligne.
         assert_eq!(
@@ -1606,7 +1694,10 @@ mod tests {
 
         let flash = write_flash_overlay_png(&directory.path, 1920, 1080).unwrap();
         let flash = image::open(flash).unwrap().to_rgba8();
-        assert!(flash.width() <= 32 && flash.height() <= 32, "stays a tiny tile");
+        assert!(
+            flash.width() <= 32 && flash.height() <= 32,
+            "stays a tiny tile"
+        );
         assert_eq!(flash.get_pixel(1, 1).0, [255, 255, 255, 255]);
     }
 }

@@ -84,121 +84,122 @@ pub(super) fn audio_sources_panel(
         })
     };
 
-    egui::Frame::group(ui.style())
+    egui::Frame::new()
         .fill(PANEL())
         .stroke(egui::Stroke::new(1.0, SEPARATOR()))
-        .inner_margin(egui::Margin::same(8))
+        .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
+        .inner_margin(egui::Margin::same(0))
         .show(ui, |ui| {
             ui.set_width(width.max(100.0));
             ui.set_height(ui.available_height());
 
             // ── Tab bar ──────────────────────────────────────────────────
             let tab_ids: egui::Id = egui::Id::new("audio-left-tab");
-            let tab_defs: [(AudioLeftTab, &str); 6] = [
-                (AudioLeftTab::Sources, "Sources"),
-                (AudioLeftTab::Audacity, "Audacity"),
-                (AudioLeftTab::ScriptCues, "Rep\u{00e8}res"),
-                (AudioLeftTab::Skills, "Skills"),
-                (AudioLeftTab::Library, "Biblioth\u{00e8}que"),
-                (AudioLeftTab::Voice, "Voix"),
+            let items = [
+                super::super::editing_studio_tab_bar::StudioTabItem {
+                    value: AudioLeftTab::Sources,
+                    label: "Sources",
+                    tooltip: None,
+                },
+                super::super::editing_studio_tab_bar::StudioTabItem {
+                    value: AudioLeftTab::Audacity,
+                    label: "Audacity",
+                    tooltip: None,
+                },
+                super::super::editing_studio_tab_bar::StudioTabItem {
+                    value: AudioLeftTab::ScriptCues,
+                    label: "Repères",
+                    tooltip: None,
+                },
+                super::super::editing_studio_tab_bar::StudioTabItem {
+                    value: AudioLeftTab::Skills,
+                    label: "Skills",
+                    tooltip: None,
+                },
+                super::super::editing_studio_tab_bar::StudioTabItem {
+                    value: AudioLeftTab::Library,
+                    label: "Bibliothèque",
+                    tooltip: None,
+                },
+                super::super::editing_studio_tab_bar::StudioTabItem {
+                    value: AudioLeftTab::Voice,
+                    label: "Voix",
+                    tooltip: None,
+                },
             ];
+            let (clicked, _) = super::super::editing_studio_tab_bar::studio_panel_tab_bar(
+                ui,
+                "audio-workspace-tabs",
+                &items,
+                Some(active_tab),
+            );
+            if let Some(tab) = clicked {
+                if active_tab != tab {
+                    editor_ui.audio_skills_open = tab == AudioLeftTab::Skills;
+                    ui.data_mut(|d| d.insert_temp(tab_ids, tab));
+                }
+            }
 
-            let mut tab_to_select = None;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                for &(tab, label) in &tab_defs {
-                    let selected = active_tab == tab;
-                    let resp = ui.add(
-                        egui::Button::new(
-                            egui::RichText::new(label)
-                                .small()
-                                .strong()
-                                .color(if selected { ACCENT() } else { TEXT_MUTED() }),
-                        )
-                        .frame(false),
-                    );
-                    let y = resp.rect.bottom() + 1.0;
-                    let color = if selected {
-                        ACCENT()
-                    } else {
-                        egui::Color32::TRANSPARENT
-                    };
-                    ui.painter().line_segment(
-                        [
-                            egui::pos2(resp.rect.left(), y),
-                            egui::pos2(resp.rect.right(), y),
-                        ],
-                        egui::Stroke::new(2.0, color),
-                    );
-                    if resp.clicked() && active_tab != tab {
-                        tab_to_select = Some(tab);
+            // ── Tab content ──────────────────────────────────────────────
+            super::super::editing_studio_tab_bar::studio_panel_body(ui, |ui| {
+                match active_tab {
+                    AudioLeftTab::Sources => {
+                        egui::ScrollArea::vertical()
+                            .id_salt("audio-sources-list-scroll")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                let roomy_controls = roomier_cards && ui.available_width() >= 520.0;
+                                audio_sources_list(
+                                    ui,
+                                    ctx,
+                                    workspace,
+                                    editor_ui,
+                                    roomier_cards,
+                                    roomy_controls,
+                                );
+                            });
+                    }
+                    AudioLeftTab::Audacity => {
+                        egui::ScrollArea::vertical()
+                            .id_salt("audio-sources-audacity-scroll")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                audacity_sources_tab(
+                                    ui,
+                                    ctx,
+                                    workspace,
+                                    project_title,
+                                    audacity,
+                                    scripts,
+                                );
+                            });
+                    }
+                    AudioLeftTab::ScriptCues => {
+                        egui::ScrollArea::vertical()
+                            .id_salt("audio-script-cues-scroll")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                audio_script_cues(ui, workspace, editor_ui);
+                            });
+                    }
+                    AudioLeftTab::Skills => {
+                        super::super::editing_studio_skills_ui::audio_skills_panel_contents(
+                            ui, ctx, workspace, editor_ui,
+                        );
+                    }
+                    AudioLeftTab::Library => {
+                        library_tab(ui);
+                    }
+                    AudioLeftTab::Voice => {
+                        super::tts_generation::render_voice_generator_tab_content(
+                            ui, ctx, workspace, editor_ui,
+                        );
                     }
                 }
             });
-            if let Some(tab) = tab_to_select {
-                editor_ui.audio_skills_open = tab == AudioLeftTab::Skills;
-                ui.data_mut(|d| d.insert_temp(tab_ids, tab));
-            }
-
-            ui.add_space(6.0);
-
-            // ── Tab content ──────────────────────────────────────────────
-            match active_tab {
-                AudioLeftTab::Sources => {
-                    egui::ScrollArea::vertical()
-                        .id_salt("audio-sources-list-scroll")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            let roomy_controls = roomier_cards && ui.available_width() >= 520.0;
-                            audio_sources_list(
-                                ui,
-                                ctx,
-                                workspace,
-                                editor_ui,
-                                roomier_cards,
-                                roomy_controls,
-                            );
-                        });
-                }
-                AudioLeftTab::Audacity => {
-                    egui::ScrollArea::vertical()
-                        .id_salt("audio-sources-audacity-scroll")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            audacity_sources_tab(
-                                ui,
-                                ctx,
-                                workspace,
-                                project_title,
-                                audacity,
-                                scripts,
-                            );
-                        });
-                }
-                AudioLeftTab::ScriptCues => {
-                    egui::ScrollArea::vertical()
-                        .id_salt("audio-script-cues-scroll")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            audio_script_cues(ui, workspace, editor_ui);
-                        });
-                }
-                AudioLeftTab::Skills => {
-                    super::super::editing_studio_skills_ui::audio_skills_panel_contents(
-                        ui, ctx, workspace, editor_ui,
-                    );
-                }
-                AudioLeftTab::Library => {
-                    library_tab(ui);
-                }
-                AudioLeftTab::Voice => {
-                    super::tts_generation::render_voice_generator_tab_content(
-                        ui, ctx, workspace, editor_ui,
-                    );
-                }
-            }
         });
 }
+
 
 // ── Sources list ─────────────────────────────────────────────────────────────
 

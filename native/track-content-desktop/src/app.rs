@@ -103,6 +103,8 @@ mod editing_studio_template_ui;
 mod editing_studio_text_audio_ui;
 #[path = "app/editing_studio_text_panel_ui.rs"]
 mod editing_studio_text_panel_ui;
+#[path = "app/editing_studio_tab_bar.rs"]
+mod editing_studio_tab_bar;
 #[path = "app/editing_studio_theme.rs"]
 mod editing_studio_theme;
 #[path = "app/editing_studio_timeline_cursor.rs"]

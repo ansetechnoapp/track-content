@@ -119,21 +119,28 @@ pub(super) fn paint_quiz_clip(
     let timer_start = if extended { 2.25 } else { 2.1 };
     let timer_progress = ((local_seconds - timer_start)
         / (timing.reveal_start - timer_start).max(0.001))
-        .clamp(0.0, 1.0);
+    .clamp(0.0, 1.0);
 
     let mut animated = clip_painter.clone();
     animated.multiply_opacity(animation.opacity.clamp(0.0, 1.0));
     paint_quiz_canvas_background(&animated, canvas_rect, scale, clip);
 
     let point = |x: f32, y: f32| {
-        egui::pos2(canvas_rect.left() + x * scale, canvas_rect.top() + y * scale)
+        egui::pos2(
+            canvas_rect.left() + x * scale,
+            canvas_rect.top() + y * scale,
+        )
     };
     let sized_rect = |x: f32, y: f32, width: f32, height: f32| {
         egui::Rect::from_min_size(point(x, y), egui::vec2(width * scale, height * scale))
     };
 
     let header_painter = opacity_painter(&animated, intro);
-    header_painter.circle_filled(point(78.0, 91.0), 8.0 * scale, quiz_color(&clip.accent_color, [101, 230, 207]));
+    header_painter.circle_filled(
+        point(78.0, 91.0),
+        8.0 * scale,
+        quiz_color(&clip.accent_color, [101, 230, 207]),
+    );
     paint_quiz_text(
         &header_painter,
         "QUIZ EXPRESS",
@@ -146,7 +153,12 @@ pub(super) fn paint_quiz_clip(
     header_painter.rect_filled(
         badge,
         egui::CornerRadius::same((21.0 * scale).clamp(0.0, 255.0) as u8),
-        egui::Color32::from_rgba_unmultiplied(clip_bg_rgb(clip)[0], clip_bg_rgb(clip)[1], clip_bg_rgb(clip)[2], 185),
+        egui::Color32::from_rgba_unmultiplied(
+            clip_bg_rgb(clip)[0],
+            clip_bg_rgb(clip)[1],
+            clip_bg_rgb(clip)[2],
+            185,
+        ),
     );
     header_painter.rect_stroke(
         badge,
@@ -213,7 +225,14 @@ pub(super) fn paint_quiz_clip(
     );
     let inset = clue_rect.shrink(12.0 * scale);
     if let Some(texture) = clue_texture {
-        super::paint_texture_fit(&clue_painter, inset, texture, MediaFitMode::Contain, None, false);
+        super::paint_texture_fit(
+            &clue_painter,
+            inset,
+            texture,
+            MediaFitMode::Contain,
+            None,
+            false,
+        );
     } else {
         let flag_rect = egui::Rect::from_center_size(
             clue_rect.center() + egui::vec2(0.0, 16.0 * scale),
@@ -227,7 +246,14 @@ pub(super) fn paint_quiz_clip(
         egui::CornerRadius::same((12.0 * scale).clamp(0.0, 255.0) as u8),
         egui::Color32::from_black_alpha(170),
     );
-    paint_quiz_text(&clue_painter, "INDICE VISUEL", clue_label, 17.0 * scale, TEXT_PRIMARY, false);
+    paint_quiz_text(
+        &clue_painter,
+        "INDICE VISUEL",
+        clue_label,
+        17.0 * scale,
+        TEXT_PRIMARY,
+        false,
+    );
 
     let instruction_alpha = (options_in * 1.4).clamp(0.0, 1.0);
     let instruction_painter = opacity_painter(&animated, instruction_alpha);
@@ -241,21 +267,32 @@ pub(super) fn paint_quiz_clip(
     );
 
     let options = (0..3)
-        .map(|index| clip.draft.options.get(index).map(String::as_str).unwrap_or("Option"))
+        .map(|index| {
+            clip.draft
+                .options
+                .get(index)
+                .map(String::as_str)
+                .unwrap_or("Option")
+        })
         .collect::<Vec<_>>();
     let correct_index = clip.draft.correct_index.min(2);
     let option_start = if extended { 930.0 } else { 930.0 };
     for index in 0..3 {
         let option_delay = index as f32 * 0.1;
-        let option_alpha = ease(local_seconds, 1.35 + option_delay, 2.25 + option_delay)
-            .max(reveal);
+        let option_alpha =
+            ease(local_seconds, 1.35 + option_delay, 2.25 + option_delay).max(reveal);
         let correct = reveal > 0.1 && index == correct_index;
         let wrong = reveal > 0.1 && index != correct_index;
-        let card_painter = opacity_painter(&animated, option_alpha * if wrong { 0.52 } else { 1.0 });
+        let card_painter =
+            opacity_painter(&animated, option_alpha * if wrong { 0.52 } else { 1.0 });
         let y = option_start + index as f32 * 124.0;
         let card = sized_rect(76.0, y, 928.0, 108.0);
         let shadow = card.translate(egui::vec2(0.0, 9.0 * scale));
-        card_painter.rect_filled(shadow, egui::CornerRadius::same((24.0 * scale).clamp(0.0, 255.0) as u8), egui::Color32::from_black_alpha(72));
+        card_painter.rect_filled(
+            shadow,
+            egui::CornerRadius::same((24.0 * scale).clamp(0.0, 255.0) as u8),
+            egui::Color32::from_black_alpha(72),
+        );
         let card_fill = if correct {
             egui::Color32::from_rgba_unmultiplied(72, 213, 151, 31)
         } else if wrong {
@@ -263,28 +300,54 @@ pub(super) fn paint_quiz_clip(
         } else {
             egui::Color32::from_rgb(16, 29, 47)
         };
-        let card_stroke = if correct { REVEAL_GREEN } else if wrong { egui::Color32::from_rgb(255, 111, 104) } else { egui::Color32::from_white_alpha(40) };
+        let card_stroke = if correct {
+            REVEAL_GREEN
+        } else if wrong {
+            egui::Color32::from_rgb(255, 111, 104)
+        } else {
+            egui::Color32::from_white_alpha(40)
+        };
         if correct {
             card_painter.rect_stroke(
                 card.expand(6.0 * scale),
                 egui::CornerRadius::same((28.0 * scale).clamp(0.0, 255.0) as u8),
-                egui::Stroke::new(5.0 * scale, egui::Color32::from_rgba_unmultiplied(72, 213, 151, 95)),
+                egui::Stroke::new(
+                    5.0 * scale,
+                    egui::Color32::from_rgba_unmultiplied(72, 213, 151, 95),
+                ),
                 egui::StrokeKind::Outside,
             );
         }
-        paint_quiz_card(&card_painter, card, card_fill, card_stroke, if correct { 3.0 } else { 2.0 } * scale, 24.0 * scale);
+        paint_quiz_card(
+            &card_painter,
+            card,
+            card_fill,
+            card_stroke,
+            if correct { 3.0 } else { 2.0 } * scale,
+            24.0 * scale,
+        );
         let badge_center = point(125.0, y + 54.0);
         card_painter.circle_filled(
             badge_center,
             29.0 * scale,
-            if correct { REVEAL_GREEN } else if wrong { egui::Color32::from_rgba_unmultiplied(255, 111, 104, 110) } else { egui::Color32::from_rgb(20, 38, 58) },
+            if correct {
+                REVEAL_GREEN
+            } else if wrong {
+                egui::Color32::from_rgba_unmultiplied(255, 111, 104, 110)
+            } else {
+                egui::Color32::from_rgb(20, 38, 58)
+            },
         );
         paint_centered_quiz_text(
             &card_painter,
             &char::from(b'A' + index as u8).to_string(),
             badge_center,
             29.0 * scale,
-            if correct { egui::Color32::from_rgb(8, 17, 31) } else { TEXT_PRIMARY },
+            if correct {
+                egui::Color32::from_rgb(8, 17, 31)
+            } else {
+                TEXT_PRIMARY
+            },
             54.0 * scale,
         );
         paint_quiz_text(
@@ -310,7 +373,11 @@ pub(super) fn paint_quiz_clip(
     let timer_rect = sized_rect(76.0, 1370.0, 928.0, 12.0);
     let timer_alpha = options_in.max(1.0 - reveal);
     let timer_painter = opacity_painter(&animated, timer_alpha);
-    timer_painter.rect_filled(timer_rect, egui::CornerRadius::same((6.0 * scale).clamp(0.0, 255.0) as u8), egui::Color32::from_white_alpha(30));
+    timer_painter.rect_filled(
+        timer_rect,
+        egui::CornerRadius::same((6.0 * scale).clamp(0.0, 255.0) as u8),
+        egui::Color32::from_white_alpha(30),
+    );
     let remaining_width = timer_rect.width() * (1.0 - timer_progress);
     paint_timer_gradient(
         &timer_painter,
@@ -321,7 +388,11 @@ pub(super) fn paint_quiz_clip(
         scale,
     );
     let count = (3 - (timer_progress * 3.0).floor() as i32).clamp(1, 3);
-    let countdown = if reveal > 0.05 { "RÉPONSE".to_owned() } else { format!("{count:02}") };
+    let countdown = if reveal > 0.05 {
+        "RÉPONSE".to_owned()
+    } else {
+        format!("{count:02}")
+    };
     paint_quiz_text(
         &timer_painter,
         &countdown,
@@ -396,10 +467,21 @@ pub(super) fn paint_quiz_clip(
     let cta_y = point(76.0, 1810.0).y;
     let cta_x = point(76.0, 1810.0).x;
     let cta_width = 350.0 * scale;
-    let cta_track = egui::Rect::from_min_size(egui::pos2(cta_x, cta_y), egui::vec2(cta_width, 7.0 * scale));
-    cta_painter.rect_filled(cta_track, egui::CornerRadius::same((4.0 * scale).clamp(0.0, 255.0) as u8), egui::Color32::from_white_alpha(30));
+    let cta_track =
+        egui::Rect::from_min_size(egui::pos2(cta_x, cta_y), egui::vec2(cta_width, 7.0 * scale));
     cta_painter.rect_filled(
-        egui::Rect::from_min_size(cta_track.min, egui::vec2(cta_width * (local_seconds / duration_seconds).clamp(0.0, 1.0), cta_track.height())),
+        cta_track,
+        egui::CornerRadius::same((4.0 * scale).clamp(0.0, 255.0) as u8),
+        egui::Color32::from_white_alpha(30),
+    );
+    cta_painter.rect_filled(
+        egui::Rect::from_min_size(
+            cta_track.min,
+            egui::vec2(
+                cta_width * (local_seconds / duration_seconds).clamp(0.0, 1.0),
+                cta_track.height(),
+            ),
+        ),
         egui::CornerRadius::same((4.0 * scale).clamp(0.0, 255.0) as u8),
         quiz_color(&clip.accent_color, [101, 230, 207]),
     );
@@ -463,8 +545,11 @@ fn quiz_timing(requested_duration_seconds: f32) -> QuizTiming {
 }
 
 fn quiz_cta_alpha(local_seconds: f32, timing: QuizTiming) -> f32 {
-    ease(local_seconds, timing.cta_start, timing.cta_end)
-        .max(ease(local_seconds, timing.reveal_start, timing.reveal_end))
+    ease(local_seconds, timing.cta_start, timing.cta_end).max(ease(
+        local_seconds,
+        timing.reveal_start,
+        timing.reveal_end,
+    ))
 }
 
 fn next_shape_index(painter: &egui::Painter) -> egui::layers::ShapeIdx {
@@ -499,7 +584,11 @@ fn rotate_shape_range(
     });
 }
 
-fn rotate_position(position: egui::Pos2, center: egui::Pos2, rotation: egui::emath::Rot2) -> egui::Pos2 {
+fn rotate_position(
+    position: egui::Pos2,
+    center: egui::Pos2,
+    rotation: egui::emath::Rot2,
+) -> egui::Pos2 {
     center + rotation * (position - center)
 }
 
@@ -596,16 +685,39 @@ fn rotate_shape(
 fn rounded_rect_points(rect: egui::Rect, radius: egui::CornerRadius) -> Vec<egui::Pos2> {
     let max_radius = (rect.width().min(rect.height()) * 0.5).max(0.0);
     let corners = [
-        (rect.right() - f32::from(radius.ne).min(max_radius), rect.top() + f32::from(radius.ne).min(max_radius), f32::from(radius.ne).min(max_radius), -std::f32::consts::FRAC_PI_2),
-        (rect.right() - f32::from(radius.se).min(max_radius), rect.bottom() - f32::from(radius.se).min(max_radius), f32::from(radius.se).min(max_radius), 0.0),
-        (rect.left() + f32::from(radius.sw).min(max_radius), rect.bottom() - f32::from(radius.sw).min(max_radius), f32::from(radius.sw).min(max_radius), std::f32::consts::FRAC_PI_2),
-        (rect.left() + f32::from(radius.nw).min(max_radius), rect.top() + f32::from(radius.nw).min(max_radius), f32::from(radius.nw).min(max_radius), std::f32::consts::PI),
+        (
+            rect.right() - f32::from(radius.ne).min(max_radius),
+            rect.top() + f32::from(radius.ne).min(max_radius),
+            f32::from(radius.ne).min(max_radius),
+            -std::f32::consts::FRAC_PI_2,
+        ),
+        (
+            rect.right() - f32::from(radius.se).min(max_radius),
+            rect.bottom() - f32::from(radius.se).min(max_radius),
+            f32::from(radius.se).min(max_radius),
+            0.0,
+        ),
+        (
+            rect.left() + f32::from(radius.sw).min(max_radius),
+            rect.bottom() - f32::from(radius.sw).min(max_radius),
+            f32::from(radius.sw).min(max_radius),
+            std::f32::consts::FRAC_PI_2,
+        ),
+        (
+            rect.left() + f32::from(radius.nw).min(max_radius),
+            rect.top() + f32::from(radius.nw).min(max_radius),
+            f32::from(radius.nw).min(max_radius),
+            std::f32::consts::PI,
+        ),
     ];
     let mut points = Vec::with_capacity(20);
     for (cx, cy, radius, start) in corners {
         for step in 0..=4 {
             let angle = start + std::f32::consts::FRAC_PI_2 * step as f32 / 4.0;
-            points.push(egui::pos2(cx + radius * angle.cos(), cy + radius * angle.sin()));
+            points.push(egui::pos2(
+                cx + radius * angle.cos(),
+                cy + radius * angle.sin(),
+            ));
         }
     }
     points
@@ -651,12 +763,18 @@ fn paint_quiz_canvas_background(
     let step = 72.0 * scale;
     let mut x = rect.left();
     while x <= rect.right() {
-        painter.line_segment([egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())], egui::Stroke::new(scale.max(0.5), grid_color));
+        painter.line_segment(
+            [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+            egui::Stroke::new(scale.max(0.5), grid_color),
+        );
         x += step.max(1.0);
     }
     let mut y = rect.top();
     while y <= rect.bottom() {
-        painter.line_segment([egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)], egui::Stroke::new(scale.max(0.5), grid_color));
+        painter.line_segment(
+            [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
+            egui::Stroke::new(scale.max(0.5), grid_color),
+        );
         y += step.max(1.0);
     }
 }
@@ -697,7 +815,10 @@ fn paint_quiz_text(
         rect.width().max(1.0),
     );
     let position = if centered {
-        egui::pos2(rect.center().x - galley.size().x * 0.5, rect.center().y - galley.size().y * 0.5)
+        egui::pos2(
+            rect.center().x - galley.size().x * 0.5,
+            rect.center().y - galley.size().y * 0.5,
+        )
     } else {
         egui::pos2(rect.left(), rect.center().y - galley.size().y * 0.5)
     };
@@ -750,7 +871,10 @@ fn paint_timer_gradient(
         painter.rect_filled(
             egui::Rect::from_min_size(
                 egui::pos2(track.left() + left, track.top()),
-                egui::vec2((segment_width + 0.5 * scale).min(width - left), track.height()),
+                egui::vec2(
+                    (segment_width + 0.5 * scale).min(width - left),
+                    track.height(),
+                ),
             ),
             egui::CornerRadius::same((track.height() * 0.5).clamp(0.0, 255.0) as u8),
             color,
@@ -786,8 +910,8 @@ fn clip_bg_rgb(clip: &QuizClip) -> [u8; 3] {
 #[cfg(test)]
 mod tests {
     use super::{
-        DESIGN_HEIGHT, DESIGN_WIDTH, blur_video_frame_rgba, paint_quiz_clip,
-        quiz_canvas_rect, quiz_cta_alpha, quiz_timing,
+        DESIGN_HEIGHT, DESIGN_WIDTH, blur_video_frame_rgba, paint_quiz_clip, quiz_canvas_rect,
+        quiz_cta_alpha, quiz_timing,
     };
     use crate::editing_studio::{
         AnimationProperty, Composition, CompositionKeyframe, KeyframeInterpolation, MediaFitMode,
@@ -846,7 +970,15 @@ mod tests {
             },
             |ctx| {
                 let painter = ctx.layer_painter(egui::LayerId::background());
-                paint_quiz_clip(&painter, viewport, &composition, 4_000_000, &clip, None, None);
+                paint_quiz_clip(
+                    &painter,
+                    viewport,
+                    &composition,
+                    4_000_000,
+                    &clip,
+                    None,
+                    None,
+                );
             },
         );
         assert!(!output.shapes.is_empty());
@@ -878,7 +1010,15 @@ mod tests {
             },
             |ctx| {
                 let painter = ctx.layer_painter(egui::LayerId::background());
-                paint_quiz_clip(&painter, viewport, &composition, 4_000_000, &clip, None, None);
+                paint_quiz_clip(
+                    &painter,
+                    viewport,
+                    &composition,
+                    4_000_000,
+                    &clip,
+                    None,
+                    None,
+                );
             },
         );
 

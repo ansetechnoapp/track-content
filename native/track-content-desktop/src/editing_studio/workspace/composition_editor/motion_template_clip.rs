@@ -1,9 +1,8 @@
 use super::*;
 
 use crate::editing_studio::{
-    MOTION_CATEGORY, TemplateManifest, all_manifests, apply_template,
-    apply_template_component, build_motion_template_manifest, find_any_manifest,
-    save_custom_manifest,
+    MOTION_CATEGORY, TemplateManifest, all_manifests, apply_template, apply_template_component,
+    build_motion_template_manifest, find_any_manifest, save_custom_manifest,
 };
 
 const TITLE_CATEGORY: &str = "title";
@@ -43,7 +42,11 @@ impl CompositionEditorState {
         } else {
             "9:16"
         };
-        if !manifest.supported_aspect_ratios.iter().any(|supported| supported == ratio) {
+        if !manifest
+            .supported_aspect_ratios
+            .iter()
+            .any(|supported| supported == ratio)
+        {
             return None;
         }
         if let Some(track_id) = target_track_id
@@ -52,7 +55,7 @@ impl CompositionEditorState {
         {
             return None;
         }
-        let duration_us = i64::from(manifest.duration_seconds_default) * 1_000_000;
+        let duration_us = manifest.default_duration_us();
         let snapped = snap_to_frame(
             requested_start_us.max(0),
             composition.fps_num,
@@ -236,11 +239,12 @@ impl CompositionEditorState {
         self.snapshot_undo_coalesced(&format!(
             "template-track-visibility:{instance_id}:{component_track_name}"
         ));
-        if let Some(track) = self
-            .active
-            .as_mut()
-            .and_then(|composition| composition.tracks.iter_mut().find(|track| track.track_id == track_id))
-        {
+        if let Some(track) = self.active.as_mut().and_then(|composition| {
+            composition
+                .tracks
+                .iter_mut()
+                .find(|track| track.track_id == track_id)
+        }) {
             track.visible = visible;
         }
         self.mark_changed();
@@ -333,8 +337,7 @@ impl CompositionEditorState {
             return false;
         }
         let Some(composition) = self.active.clone() else {
-            self.error =
-                Some("Aucun montage actif : impossible d’enregistrer un gabarit.".into());
+            self.error = Some("Aucun montage actif : impossible d’enregistrer un gabarit.".into());
             return false;
         };
         let mut selected = self.selected_clip_ids.clone();
@@ -501,15 +504,17 @@ mod tests {
         );
         assert_eq!(
             editor.preview_motion_template_drop(MOTION_TEMPLATE, Some(&first_track), 1_234_567),
-            Some(nearest_track_insert_start(
-                editor.active.as_ref().unwrap(),
-                &first_track,
-                1_233_333,
-                15_000_000,
-                false,
-            )
-            .map(|start_us| (start_us, 15_000_000))
-            .unwrap()),
+            Some(
+                nearest_track_insert_start(
+                    editor.active.as_ref().unwrap(),
+                    &first_track,
+                    1_233_333,
+                    15_000_000,
+                    false,
+                )
+                .map(|start_us| (start_us, 15_000_000))
+                .unwrap()
+            ),
             "la position demandée est d’abord recalée sur la grille d’images"
         );
 
@@ -578,9 +583,21 @@ mod tests {
                 "les calques du gabarit sont des calques natifs de la timeline"
             );
         }
-        assert_eq!(editor.selected_clip_id.as_deref(), Some(instance.master_clip_id.as_str()));
-        assert_eq!(editor.selected_clip_ids.len(), instance.member_clip_ids.len());
-        assert!(editor.notice.as_ref().unwrap().contains("calques natifs reliés"));
+        assert_eq!(
+            editor.selected_clip_id.as_deref(),
+            Some(instance.master_clip_id.as_str())
+        );
+        assert_eq!(
+            editor.selected_clip_ids.len(),
+            instance.member_clip_ids.len()
+        );
+        assert!(
+            editor
+                .notice
+                .as_ref()
+                .unwrap()
+                .contains("calques natifs reliés")
+        );
         assert!(editor.error.is_none());
         assert!(composition.validate().is_ok());
     }
@@ -597,14 +614,12 @@ mod tests {
 
         let first_track = before.tracks[0].track_id.clone();
         editor.active.as_mut().unwrap().tracks[0].locked = true;
-        assert!(
-            !editor.drop_motion_template_on_timeline(
-                MOTION_TEMPLATE,
-                Some(&first_track),
-                0,
-                &parameters
-            )
-        );
+        assert!(!editor.drop_motion_template_on_timeline(
+            MOTION_TEMPLATE,
+            Some(&first_track),
+            0,
+            &parameters
+        ));
         assert!(editor.active.as_ref().unwrap().text_clips.is_empty());
     }
 
@@ -815,27 +830,23 @@ mod tests {
         let parameters = Map::new();
         let before = editor.active.clone().unwrap();
 
-        assert!(
-            !editor.extract_motion_template_component(
-                MOTION_TEMPLATE,
-                "V_Quitte_n_existe_pas",
-                None,
-                0,
-                &parameters
-            )
-        );
+        assert!(!editor.extract_motion_template_component(
+            MOTION_TEMPLATE,
+            "V_Quitte_n_existe_pas",
+            None,
+            0,
+            &parameters
+        ));
         assert_eq!(editor.active.as_ref().unwrap(), &before);
         assert!(editor.error.as_ref().unwrap().contains("n’appartient pas"));
 
-        assert!(
-            !editor.extract_motion_template_component(
-                "quiz-scanner-dynamic",
-                "V_Question",
-                None,
-                0,
-                &parameters
-            )
-        );
+        assert!(!editor.extract_motion_template_component(
+            "quiz-scanner-dynamic",
+            "V_Question",
+            None,
+            0,
+            &parameters
+        ));
         assert!(editor.error.as_ref().unwrap().contains("n’existe plus"));
     }
 
@@ -875,13 +886,18 @@ mod tests {
         let mut editor = motion_editor();
         let first_track = editor.active.as_ref().unwrap().tracks[0].track_id.clone();
         let second_track = "piste-seconde".to_owned();
-        editor.active.as_mut().unwrap().tracks.push(CompositionTrack {
-            track_id: second_track.clone(),
-            name: "Piste 2".into(),
-            locked: false,
-            visible: true,
-            muted: false,
-        });
+        editor
+            .active
+            .as_mut()
+            .unwrap()
+            .tracks
+            .push(CompositionTrack {
+                track_id: second_track.clone(),
+                name: "Piste 2".into(),
+                locked: false,
+                visible: true,
+                muted: false,
+            });
         for (index, track_id) in [first_track.as_str(), second_track.as_str()]
             .into_iter()
             .enumerate()
@@ -970,7 +986,13 @@ mod tests {
                 .iter()
                 .map(|parameter| parameter.key.as_str())
                 .collect::<Vec<_>>(),
-            vec!["backgroundColor", "calque1", "couleur1", "calque2", "couleur2"],
+            vec![
+                "backgroundColor",
+                "calque1",
+                "couleur1",
+                "calque2",
+                "couleur2"
+            ],
             "les textes et les couleurs choisis deviennent des paramètres"
         );
         assert_eq!(manifest.parameters[1].default, serde_json::json!("Titre 1"));
@@ -1005,19 +1027,23 @@ mod tests {
     fn a_selection_that_is_not_a_motion_gabarit_is_refused() {
         let mut editor = motion_editor();
         assert!(!editor.save_selection_as_motion_template("gabarit-test", "Vide"));
-        assert!(editor
-            .error
-            .as_ref()
-            .unwrap()
-            .contains("au moins un calque texte"));
+        assert!(
+            editor
+                .error
+                .as_ref()
+                .unwrap()
+                .contains("au moins un calque texte")
+        );
 
         editor.selected_clip_ids.insert("rush-inconnu".to_owned());
         assert!(!editor.save_selection_as_motion_template("gabarit-test", "Mixte"));
-        assert!(editor
-            .error
-            .as_ref()
-            .unwrap()
-            .contains("uniquement de calques texte"));
+        assert!(
+            editor
+                .error
+                .as_ref()
+                .unwrap()
+                .contains("uniquement de calques texte")
+        );
 
         editor.selected_clip_ids.clear();
         let track_id = editor.active.as_ref().unwrap().tracks[0].track_id.clone();
@@ -1029,22 +1055,29 @@ mod tests {
         ));
         editor.selected_clip_ids.insert("calque-unique".to_owned());
         assert!(!editor.save_selection_as_motion_template("ab", "Identifiant trop court"));
-        assert!(editor
-            .error
-            .as_ref()
-            .unwrap()
-            .contains("au moins trois lettres"));
+        assert!(
+            editor
+                .error
+                .as_ref()
+                .unwrap()
+                .contains("au moins trois lettres")
+        );
 
         for index in 1..=MOTION_MAXIMUM_COMPONENT_TRACKS {
             let extra_track = format!("piste-{index}");
             let clip_id = format!("calque-extra-{index}");
-            editor.active.as_mut().unwrap().tracks.push(CompositionTrack {
-                track_id: extra_track.clone(),
-                name: format!("Piste {}", index + 2),
-                locked: false,
-                visible: true,
-                muted: false,
-            });
+            editor
+                .active
+                .as_mut()
+                .unwrap()
+                .tracks
+                .push(CompositionTrack {
+                    track_id: extra_track.clone(),
+                    name: format!("Piste {}", index + 2),
+                    locked: false,
+                    visible: true,
+                    muted: false,
+                });
             editor.active.as_mut().unwrap().text_clips.push(text_layer(
                 &clip_id,
                 &extra_track,
@@ -1054,11 +1087,13 @@ mod tests {
             editor.selected_clip_ids.insert(clip_id);
         }
         assert!(!editor.save_selection_as_motion_template("gabarit-test", "Trop de pistes"));
-        assert!(editor
-            .error
-            .as_ref()
-            .unwrap()
-            .contains("pistes de briques au plus"));
+        assert!(
+            editor
+                .error
+                .as_ref()
+                .unwrap()
+                .contains("pistes de briques au plus")
+        );
 
         editor.selected_clip_ids.clear();
         editor.selected_clip_ids.insert("calque-unique".to_owned());
@@ -1068,9 +1103,17 @@ mod tests {
             40_000_000,
             "Loin après la limite",
         ));
-        editor.selected_clip_ids.insert("calque-lointain".to_owned());
+        editor
+            .selected_clip_ids
+            .insert("calque-lointain".to_owned());
         assert!(!editor.save_selection_as_motion_template("gabarit-test", "Trop long"));
-        assert!(editor.error.as_ref().unwrap().contains("dépasse 30 secondes"));
+        assert!(
+            editor
+                .error
+                .as_ref()
+                .unwrap()
+                .contains("dépasse 30 secondes")
+        );
     }
 
     #[test]
@@ -1194,7 +1237,10 @@ mod tests {
             .unwrap();
         assert!(!updated.is_collapsed);
         assert_eq!(
-            updated.parameters.get("accentColor").and_then(|v| v.as_str()),
+            updated
+                .parameters
+                .get("accentColor")
+                .and_then(|v| v.as_str()),
             Some("#FF4D00")
         );
         let backdrop_track_id = updated.track_ids.get("V_Fond").unwrap();

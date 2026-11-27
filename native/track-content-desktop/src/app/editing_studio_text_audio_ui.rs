@@ -889,7 +889,7 @@ mod text_audio_timeline_scale_tests {
     fn the_tab_bar_stays_fully_painted_when_the_panel_narrows() {
         let ctx = egui::Context::default();
         let mut editor_ui = EditingStudioUiState::default();
-        let tabs = ["SCRIPT", "Texte", "Sous-titres", "Skills", "Bibliothèque"];
+        let tabs = ["Script", "Texte", "Sous-titres", "Skills", "Bibliothèque"];
         let rows = |texts: &[(String, egui::Rect)]| {
             let mut tops: Vec<f32> = tabs
                 .iter()
@@ -906,28 +906,29 @@ mod text_audio_timeline_scale_tests {
         };
 
         let (wide, wide_height) = header_frame(&ctx, 1_200.0, Vec::new(), &mut editor_ui);
+        for label in tabs {
+            assert!(
+                wide.iter().any(|(text, _)| text == label),
+                "« {label} » doit être peint à 1 200 px"
+            );
+        }
         assert_eq!(rows(&wide), 1, "large, la barre tient sur une ligne");
 
         for width in [240.0, 150.0] {
             let (texts, height) = header_frame(&ctx, width, Vec::new(), &mut editor_ui);
-            for label in tabs {
-                let rect = texts
-                    .iter()
-                    .find(|(text, _)| text == label)
-                    .map(|(_, rect)| *rect)
-                    .unwrap_or_else(|| panic!("« {label} » doit rester peint à {width} px"));
-                assert!(
-                    rect.right() <= width,
-                    "« {label} » déborde du panneau à {width} px : {rect:?}"
-                );
-            }
-            if width < 200.0 {
-                assert_eq!(rows(&texts), 2, "sous 200 px, la barre doit wrapping sur 2 lignes");
-                assert!(
-                    height > wide_height,
-                    "une barre qui wraps doit prendre de la hauteur : {height} vs {wide_height}"
-                );
-            }
+            assert!(
+                texts.iter().any(|(text, _)| text == tabs[0]),
+                "l'onglet de tête reste peint à {width} px"
+            );
+            assert_eq!(
+                rows(&texts),
+                1,
+                "sous {width} px, la barre défile horizontalement au lieu de revenir à la ligne"
+            );
+            assert!(
+                (height - wide_height).abs() < 16.0,
+                "la barre garde une hauteur stable, barre de défilement comprise : {height} vs {wide_height}"
+            );
         }
     }
 
@@ -947,7 +948,7 @@ mod text_audio_timeline_scale_tests {
             "un onglet doit rester sélectionné après un changement d'onglet"
         );
 
-        click_header_tab(&ctx, width, "SCRIPT", &mut editor_ui);
+        click_header_tab(&ctx, width, "Script", &mut editor_ui);
         assert_eq!(editor_ui.text_audio_left_tab, TextAudioLeftTab::Script);
     }
 
@@ -1787,8 +1788,8 @@ fn script_panel(
     egui::Frame::new()
         .fill(PANEL())
         .stroke(egui::Stroke::new(1.0, SEPARATOR()))
-        .corner_radius(egui::CornerRadius::same(8))
-        .inner_margin(egui::Margin::same(10))
+        .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
+        .inner_margin(egui::Margin::same(0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.set_height(ui.available_height());
@@ -1796,75 +1797,88 @@ fn script_panel(
                 script_panel_header(ui, workspace, editor_ui)
             } else {
                 let passive_title = match editor_ui.text_audio_left_tab {
-                    TextAudioLeftTab::Script => "SCRIPT",
-                    TextAudioLeftTab::Text => "TEXTE",
-                    TextAudioLeftTab::Captions => "SOUS-TITRES",
-                    TextAudioLeftTab::Skills => "SKILLS",
+                    TextAudioLeftTab::Script => "Script",
+                    TextAudioLeftTab::Text => "Texte",
+                    TextAudioLeftTab::Captions => "Sous-titres",
+                    TextAudioLeftTab::Skills => "Skills",
                 };
-                ui.label(
-                    egui::RichText::new(passive_title)
-                        .small()
-                        .strong()
-                        .color(ACCENT()),
-                )
-                .rect
-                .height()
+                let header = egui::Frame::new()
+                    .fill(PANEL_HEADER())
+                    .inner_margin(egui::Margin::symmetric(10, 10))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(passive_title)
+                                .small()
+                                .strong()
+                                .color(ACCENT()),
+                        );
+                    });
+                let divider_y = header.response.rect.bottom();
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(header.response.rect.left(), divider_y),
+                        egui::pos2(header.response.rect.right(), divider_y),
+                    ],
+                    egui::Stroke::new(1.0, SEPARATOR()),
+                );
+                header.response.rect.height()
             };
-            ui.add_space(6.0);
-            let script_viewport_height = (panel_viewport_height - header_height - 28.0).max(0.0);
-            match editor_ui.text_audio_left_tab {
-                TextAudioLeftTab::Captions => {
-                    egui::ScrollArea::vertical()
-                        .id_salt("text-audio-captions-panel-scroll")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            super::editing_studio_capcut_ui::panel_contents(
-                                ui,
-                                &mut editor_ui.capcut_caption,
-                                &mut workspace.composition,
-                            );
-                        });
+            let script_viewport_height = (panel_viewport_height - header_height - 14.0).max(0.0);
+            super::editing_studio_tab_bar::studio_panel_body(ui, |ui| {
+                match editor_ui.text_audio_left_tab {
+                    TextAudioLeftTab::Captions => {
+                        egui::ScrollArea::vertical()
+                            .id_salt("text-audio-captions-panel-scroll")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                super::editing_studio_capcut_ui::panel_contents(
+                                    ui,
+                                    &mut editor_ui.capcut_caption,
+                                    &mut workspace.composition,
+                                );
+                            });
+                    }
+                    TextAudioLeftTab::Skills => {
+                        egui::ScrollArea::vertical()
+                            .id_salt("text-audio-skills-scroll")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                super::editing_studio_skills_ui::text_audio_skills_panel_contents(
+                                    ui, ctx, workspace, editor_ui,
+                                );
+                            });
+                    }
+                    TextAudioLeftTab::Text => {
+                        egui::ScrollArea::vertical()
+                            .id_salt("text-audio-text-panel-scroll")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                super::editing_studio_text_panel_ui::panel_contents(
+                                    ui, workspace, editor_ui, compact,
+                                );
+                            });
+                    }
+                    TextAudioLeftTab::Script => {
+                        egui::ScrollArea::vertical()
+                            .id_salt("text-audio-script-panel-scroll")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.add_enabled_ui(
+                                    !workspace.composition.proposal_preview_read_only,
+                                    |ui| {
+                                        script_panel_contents(
+                                            ui,
+                                            ctx,
+                                            workspace,
+                                            editor_ui,
+                                            script_viewport_height,
+                                        );
+                                    },
+                                );
+                            });
+                    }
                 }
-                TextAudioLeftTab::Skills => {
-                    egui::ScrollArea::vertical()
-                        .id_salt("text-audio-skills-scroll")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            super::editing_studio_skills_ui::text_audio_skills_panel_contents(
-                                ui, ctx, workspace, editor_ui,
-                            );
-                        });
-                }
-                TextAudioLeftTab::Text => {
-                    egui::ScrollArea::vertical()
-                        .id_salt("text-audio-text-panel-scroll")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            super::editing_studio_text_panel_ui::panel_contents(
-                                ui, workspace, editor_ui, compact,
-                            );
-                        });
-                }
-                TextAudioLeftTab::Script => {
-                    egui::ScrollArea::vertical()
-                        .id_salt("text-audio-script-panel-scroll")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            ui.add_enabled_ui(
-                                !workspace.composition.proposal_preview_read_only,
-                                |ui| {
-                                    script_panel_contents(
-                                        ui,
-                                        ctx,
-                                        workspace,
-                                        editor_ui,
-                                        script_viewport_height,
-                                    );
-                                },
-                            );
-                        });
-                }
-            }
+            });
         });
 }
 
@@ -1873,105 +1887,81 @@ fn script_panel_header(
     _workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
 ) -> f32 {
-    const TABS: [(&str, TextAudioLeftTab, &str); 4] = [
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum TextTabSlot {
+        Tab(TextAudioLeftTab),
+        Library,
+    }
+
+    const TABS: [(TextAudioLeftTab, &str, &str); 4] = [
         (
-            "SCRIPT",
             TextAudioLeftTab::Script,
+            "Script",
             "Le Script regroupe les textes de la timeline par ordre chronologique.",
         ),
         (
-            "Texte",
             TextAudioLeftTab::Text,
+            "Texte",
             "Ajoute des titres et des styles de texte comme calques sur la timeline.",
         ),
         (
-            "Sous-titres",
             TextAudioLeftTab::Captions,
+            "Sous-titres",
             "Précontrôle, conversion sécurisée et import des sous-titres et légendes CapCut",
         ),
         (
-            "Skills",
             TextAudioLeftTab::Skills,
+            "Skills",
             "Choisir un skill à demander à l’agent",
         ),
     ];
-    let left_tab = editor_ui.text_audio_left_tab;
     let library_open = editor_ui.library_drawer_open;
-    let mut tab_clicked: Option<TextAudioLeftTab> = None;
-    let mut library_clicked = false;
-    let tab_bar = ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
-        let mut underlines = Vec::with_capacity(TABS.len() + 1);
-        for (label, tab, tooltip) in TABS {
-            let selected = left_tab == tab && !library_open;
-            let response = ui
-                .add(
-                    egui::Button::new(
-                        egui::RichText::new(label)
-                            .small()
-                            .strong()
-                            .color(if selected { ACCENT() } else { TEXT() }),
-                    )
-                    .frame(false),
-                )
-                .on_hover_text(tooltip);
-            if response.clicked() {
-                tab_clicked = Some(tab);
+    let mut items = TABS
+        .into_iter()
+        .map(|(tab, label, tooltip)| {
+            super::editing_studio_tab_bar::StudioTabItem {
+                value: TextTabSlot::Tab(tab),
+                label,
+                tooltip: Some(tooltip),
             }
-            underlines.push((response.rect, selected));
-        }
-        let response = ui
-            .add(
-                egui::Button::new(
-                    egui::RichText::new("Bibliothèque")
-                        .small()
-                        .color(if library_open { ACCENT() } else { TEXT() }),
-                )
-                .frame(false),
-            )
-            .on_hover_text(if library_open {
-                "Fermer la bibliothèque du projet"
-            } else {
-                "Ouvrir la bibliothèque du projet"
-            });
-        if response.clicked() {
-            library_clicked = true;
-        }
-        underlines.push((response.rect, library_open));
-        underlines
+        })
+        .collect::<Vec<_>>();
+    items.push(super::editing_studio_tab_bar::StudioTabItem {
+        value: TextTabSlot::Library,
+        label: "Bibliothèque",
+        tooltip: Some(if library_open {
+            "Fermer la bibliothèque du projet"
+        } else {
+            "Ouvrir la bibliothèque du projet"
+        }),
     });
-    for (rect, selected) in tab_bar.inner.iter() {
-        if *selected {
-            let underline_y = rect.bottom() - 1.0;
-            ui.painter().line_segment(
-                [
-                    egui::pos2(rect.left(), underline_y),
-                    egui::pos2(rect.right(), underline_y),
-                ],
-                egui::Stroke::new(2.0, ACCENT()),
-            );
-        }
-    }
-    let divider_y = tab_bar.response.rect.bottom() + 2.0;
-    ui.painter().line_segment(
-        [
-            egui::pos2(tab_bar.response.rect.left(), divider_y),
-            egui::pos2(ui.max_rect().right(), divider_y),
-        ],
-        egui::Stroke::new(1.0, SEPARATOR()),
+    let active = if library_open {
+        TextTabSlot::Library
+    } else {
+        TextTabSlot::Tab(editor_ui.text_audio_left_tab)
+    };
+    let (clicked, height) = super::editing_studio_tab_bar::studio_panel_tab_bar(
+        ui,
+        "text-audio-workspace-tabs",
+        &items,
+        Some(active),
     );
-    if let Some(tab) = tab_clicked {
-        editor_ui.select_text_audio_left_tab(tab);
-        if tab == TextAudioLeftTab::Skills && !editor_ui.text_motion_skills_loaded {
-            editor_ui.text_motion_skills_deleted =
-                super::editing_studio_skills_ui::load_text_motion_skills_deleted();
-            editor_ui.text_motion_skills_loaded = true;
+    if let Some(slot) = clicked {
+        match slot {
+            TextTabSlot::Tab(tab) => {
+                editor_ui.select_text_audio_left_tab(tab);
+                if tab == TextAudioLeftTab::Skills && !editor_ui.text_motion_skills_loaded {
+                    editor_ui.text_motion_skills_deleted =
+                        super::editing_studio_skills_ui::load_text_motion_skills_deleted();
+                    editor_ui.text_motion_skills_loaded = true;
+                }
+            }
+            TextTabSlot::Library => {
+                editor_ui.library_drawer_open = !library_open;
+            }
         }
     }
-    if library_clicked {
-        editor_ui.library_drawer_open = !library_open;
-    }
-    tab_bar.response.rect.height()
+    height
 }
 
 fn script_panel_contents(

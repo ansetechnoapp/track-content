@@ -43,7 +43,9 @@ fn caption_track_identity(composition: &Composition) -> (String, String, usize) 
 fn seconds_to_microseconds(seconds: f64, label: &str) -> Result<i64, String> {
     let micros = seconds * 1_000_000.0;
     if !seconds.is_finite() || seconds < 0.0 || !micros.is_finite() || micros > i64::MAX as f64 {
-        return Err(format!("Le timecode {label} d’une légende CapCut est invalide."));
+        return Err(format!(
+            "Le timecode {label} d’une légende CapCut est invalide."
+        ));
     }
     Ok(micros.round() as i64)
 }
@@ -76,7 +78,9 @@ pub(super) fn capcut_caption_candidate(
     for (text, start_seconds, duration_seconds) in captions {
         let text = text.trim();
         if text.is_empty() {
-            return Err("Le précontrôle contient une légende sans texte; rien n’a été importé.".into());
+            return Err(
+                "Le précontrôle contient une légende sans texte; rien n’a été importé.".into(),
+            );
         }
         let start_us = seconds_to_microseconds(*start_seconds, "de début")?;
         let duration_us = seconds_to_microseconds(*duration_seconds, "de durée")?;
@@ -116,7 +120,9 @@ impl super::CompositionEditorState {
                 .unwrap_or_else(|| "Le montage est temporairement en lecture seule.".into()));
         }
         if self.loading || self.saving || self.media_import_pending() {
-            return Err("Attends la fin du chargement, de l’enregistrement ou de l’import en cours.".into());
+            return Err(
+                "Attends la fin du chargement, de l’enregistrement ou de l’import en cours.".into(),
+            );
         }
         let composition = self
             .active
@@ -159,11 +165,8 @@ mod tests {
             track("track-a1", "Audio"),
         ]);
 
-        let (candidate, track_id) = capcut_caption_candidate(
-            &source,
-            &[("Bonjour".into(), 1.25, 2.5)],
-        )
-        .unwrap();
+        let (candidate, track_id) =
+            capcut_caption_candidate(&source, &[("Bonjour".into(), 1.25, 2.5)]).unwrap();
 
         assert_eq!(track_id, CAPCUT_CAPTIONS_TRACK_ID);
         assert_eq!(candidate.tracks[2].name, CAPCUT_CAPTIONS_TRACK_NAME);
@@ -184,7 +187,11 @@ mod tests {
         assert_eq!(clip.alignment, TextAlignment::Center);
         assert!(clip.bold);
         assert!(clip.box_style.is_none());
-        assert_eq!(source.tracks.len(), 3, "source remains untouched until commit");
+        assert_eq!(
+            source.tracks.len(),
+            3,
+            "source remains untouched until commit"
+        );
     }
 
     #[test]
@@ -194,11 +201,8 @@ mod tests {
             track("track-t2", "Légendes CapCut 2"),
         ]);
 
-        let (candidate, track_id) = capcut_caption_candidate(
-            &source,
-            &[("Bonjour".into(), 0.0, 1.0)],
-        )
-        .unwrap();
+        let (candidate, track_id) =
+            capcut_caption_candidate(&source, &[("Bonjour".into(), 0.0, 1.0)]).unwrap();
 
         assert_eq!(track_id, "track-t3");
         assert_eq!(candidate.tracks[2].name, "Légendes CapCut 3");

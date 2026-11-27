@@ -1,0 +1,7 @@
+{
+  "valid": false,
+  "purpose": "diagnostic natif isolé",
+  "reason": "La fixture n'avait pas de registre project/ synthétique; l'écran affichait une erreur et le projet gui-fixture était absent. Ne pas utiliser comme preuve UI.",
+  "executableSha256": "0D81F2907BB7B6418EC6F2D79378B03BE20811177A06DE1EE877EDA6DAA7A0E3",
+  "imageSha256": "91C7D38D70AA6E04F0F550925F1A0CA48760F67139BA1F1DE23FF44CB070CE7A"
+}

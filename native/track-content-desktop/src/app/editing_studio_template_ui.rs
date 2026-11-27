@@ -7,12 +7,11 @@ use std::time::{Duration, Instant};
 use super::app_state::{EditingStudioTemplateCatalogTab, EditingStudioUiState};
 use super::editing_studio_theme::*;
 use crate::editing_studio::{
-    TemplateManifest, TemplateParameter, TemplateParameterKind, TemplateInstanceMetadata,
-    TemplateCatalog, Workspace as StudioWorkspace, find_any_manifest, load_template_catalog,
-    parse_color,
+    TemplateCatalog, TemplateInstanceMetadata, TemplateManifest, TemplateParameter,
+    TemplateParameterKind, Workspace as StudioWorkspace, find_any_manifest,
+    find_backdrop_track_entry, is_backdrop_track_name, load_template_catalog, parse_color,
 };
 
-const BACKDROP_TRACK: &str = "V_Fond";
 const SCENE_CATEGORIES: [&str; 2] = ["motion", "title"];
 
 #[path = "editing_studio_template_ui/reference.rs"]
@@ -31,12 +30,18 @@ pub(super) fn configure_grid_diagnostic(
         _ => return Err("Preuve de gabarit Fable inconnue.".into()),
     };
     let mut composition = Composition::blank_with_aspect_ratio(
-        "gui-fixture", "Grille Fable", CompositionAspectRatio::Portrait9x16,
+        "gui-fixture",
+        "Grille Fable",
+        CompositionAspectRatio::Portrait9x16,
     );
     let instance = apply_template(&mut composition, template_id, 0, &Map::new(), None)?;
     let selected = if proof == "graphic" {
-        let grid_clip_id = composition.graphic_clips.iter().find(|clip| clip.box_style.vector_rig.is_some())
-            .map(|clip| clip.clip_id.clone()).ok_or("Grille graphique absente de la scène pilote.")?;
+        let grid_clip_id = composition
+            .graphic_clips
+            .iter()
+            .find(|clip| clip.box_style.vector_rig.is_some())
+            .map(|clip| clip.clip_id.clone())
+            .ok_or("Grille graphique absente de la scène pilote.")?;
         composition.template_instances.clear();
         composition.linked_clip_groups.clear();
         grid_clip_id
@@ -44,7 +49,9 @@ pub(super) fn configure_grid_diagnostic(
         composition.template_instances[0].is_collapsed = false;
         instance.master_clip_id
     };
-    workspace.composition.set_diagnostic_composition(composition)?;
+    workspace
+        .composition
+        .set_diagnostic_composition(composition)?;
     workspace.composition.select_clip(Some(selected));
     workspace.composition.set_playhead_us(1_500_000);
     editor_ui.template_search_query = if proof == "playbook" {
@@ -62,6 +69,15 @@ pub(super) struct MotionTemplateDragPayload {
     pub duration_seconds: u32,
     pub component_track: Option<String>,
     pub transparent_background: bool,
+}
+
+pub(super) fn template_duration_label(manifest: &TemplateManifest) -> String {
+    let duration_us = manifest.default_duration_us();
+    if duration_us % 1_000_000 == 0 {
+        (duration_us / 1_000_000).to_string()
+    } else {
+        format!("{:.1}", duration_us as f64 / 1_000_000.0)
+    }
 }
 
 /// Les gabarits personnalisés apparaissent dès qu’ils sont écrits sur disque.
@@ -142,44 +158,103 @@ fn matches_query(query: &str, manifest: &TemplateManifest) -> bool {
         || manifest.id.contains(&query)
         || manifest.description.to_lowercase().contains(&query)
         || manifest.beat_markers.iter().any(|marker| {
-            marker.id.to_lowercase().contains(&query) || marker.label.to_lowercase().contains(&query)
+            marker.id.to_lowercase().contains(&query)
+                || marker.label.to_lowercase().contains(&query)
         })
 }
 
 pub(super) fn brick_label(template_id: &str, track_name: &str) -> String {
-    const LABELS: [(&str, &str, &str); 20] = [
+    const LABELS: [(&str, &str, &str); 21] = [
+        ("title-card-basic", "V_Titre", "Titre principal"),
         ("tech-terminal-punch", "V_Titre_Badge", "Titre + badge fluo"),
         ("tech-terminal-punch", "V_Terminal", "Terminal de commande"),
         ("tech-terminal-punch", "V_Compteur", "Compteur odomètre"),
         ("tech-terminal-punch", "V_Tableau", "Tableau de lignes"),
-        ("agent-tree-minimal", "V_Ligne_Conductrice", "Ligne conductrice"),
+        (
+            "agent-tree-minimal",
+            "V_Ligne_Conductrice",
+            "Ligne conductrice",
+        ),
         ("agent-tree-minimal", "V_Typo_Serif", "Typographie serif"),
-        ("agent-tree-minimal", "V_Arbre_Bezier", "Arbre Bézier des agents"),
+        (
+            "agent-tree-minimal",
+            "V_Arbre_Bezier",
+            "Arbre Bézier des agents",
+        ),
         ("agent-tree-minimal", "V_Cartes_Agents", "Cartes des agents"),
         ("product-tilt-sphere", "V_Titre_Bicolore", "Titre bicolore"),
         ("product-tilt-sphere", "V_Carte_3D_Tilt", "Carte 3D en tilt"),
-        ("product-tilt-sphere", "V_Badges_Actions", "Badges d’actions"),
-        ("product-tilt-sphere", "V_Sphere_Mosaique", "Sphère mosaïque"),
-        ("neural-metric-explainer", "V_Stepper_Haut", "Stepper d’introduction"),
-        ("neural-metric-explainer", "V_Nuage_Mots_Flou", "Nuage de mots flous"),
-        ("neural-metric-explainer", "V_Reseau_Neurones", "Réseau de neurones"),
-        ("neural-metric-explainer", "V_Boite_Compteur", "Boîte métrique"),
+        (
+            "product-tilt-sphere",
+            "V_Badges_Actions",
+            "Badges d’actions",
+        ),
+        (
+            "product-tilt-sphere",
+            "V_Sphere_Mosaique",
+            "Sphère mosaïque",
+        ),
+        (
+            "neural-metric-explainer",
+            "V_Stepper_Haut",
+            "Stepper d’introduction",
+        ),
+        (
+            "neural-metric-explainer",
+            "V_Nuage_Mots_Flou",
+            "Nuage de mots flous",
+        ),
+        (
+            "neural-metric-explainer",
+            "V_Reseau_Neurones",
+            "Réseau de neurones",
+        ),
+        (
+            "neural-metric-explainer",
+            "V_Boite_Compteur",
+            "Boîte métrique",
+        ),
         ("epic-chronology-glow", "V_Horloge_Haut", "Horloge d’époque"),
-        ("epic-chronology-glow", "V_Scene_Particules", "Scène de particules"),
+        (
+            "epic-chronology-glow",
+            "V_Scene_Particules",
+            "Scène de particules",
+        ),
         ("epic-chronology-glow", "V_Titre_Epoque", "Titre d’époque"),
-        ("epic-chronology-glow", "V_Frise_Et_Courbe", "Frise et courbe"),
+        (
+            "epic-chronology-glow",
+            "V_Frise_Et_Courbe",
+            "Frise et courbe",
+        ),
     ];
-    LABELS
+    let exact = LABELS
         .iter()
         .find(|(id, track, _)| *id == template_id && *track == track_name)
-        .map(|(_, _, label)| (*label).to_owned())
-        .unwrap_or_else(|| {
-            track_name
-                .trim_start_matches("V_")
-                .replace('_', " ")
-                .trim()
-                .to_owned()
+        .map(|(_, _, label)| (*label).to_owned());
+    if let Some(label) = exact {
+        return label;
+    }
+    if is_backdrop_track_name(track_name) {
+        return "Fond opaque".to_owned();
+    }
+    if track_name == "T_Chapitre" {
+        return "Repère numéroté (nombre + titre)".to_owned();
+    }
+    // Un playbook préfixe les pistes par le type natif (`T_`, `G_`, `I_`, `V_`, `A_`) :
+    // le libellé français reste celui de la piste sémantique d'origine.
+    let semantic_name = track_name
+        .split_once('_')
+        .filter(|(prefix, _)| matches!(*prefix, "T" | "G" | "I" | "V" | "A"))
+        .map_or(track_name, |(_, remainder)| remainder);
+    LABELS
+        .iter()
+        .find(|(_, track, _)| {
+            track
+                .split_once('_')
+                .is_some_and(|(_, remainder)| remainder == semantic_name)
         })
+        .map(|(_, _, label)| (*label).to_owned())
+        .unwrap_or_else(|| semantic_name.replace('_', " ").trim().to_owned())
 }
 
 fn manifest_parameter<'a>(
@@ -192,11 +267,17 @@ fn manifest_parameter<'a>(
         .find(|parameter| parameter.key == key)
 }
 
-fn manifest_color(manifest: &TemplateManifest, key: &str, fallback: egui::Color32) -> egui::Color32 {
+fn manifest_color(
+    manifest: &TemplateManifest,
+    key: &str,
+    fallback: egui::Color32,
+) -> egui::Color32 {
     manifest_parameter(manifest, key)
         .and_then(|parameter| parameter.default.as_str())
         .and_then(parse_color)
-        .map_or(fallback, |rgb| egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]))
+        .map_or(fallback, |rgb| {
+            egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2])
+        })
 }
 
 fn to_hex(color: egui::Color32) -> String {
@@ -204,7 +285,9 @@ fn to_hex(color: egui::Color32) -> String {
 }
 
 fn from_hex(hex: &str, fallback: egui::Color32) -> egui::Color32 {
-    parse_color(hex).map_or(fallback, |rgb| egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]))
+    parse_color(hex).map_or(fallback, |rgb| {
+        egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2])
+    })
 }
 
 /// Rangée d’onglets segmentés à hauteur fixe : reste compacte et ne consomme pas
@@ -225,10 +308,7 @@ fn segment_tabs<T: Clone + Copy + PartialEq>(
             let response = ui
                 .add_sized(
                     egui::vec2(width, 28.0),
-                    egui::Button::selectable(
-                        *tab == selected,
-                        egui::RichText::new(*label).small(),
-                    ),
+                    egui::Button::selectable(*tab == selected, egui::RichText::new(*label).small()),
                 )
                 .on_hover_text(*tooltip);
             if response.clicked() {
@@ -323,7 +403,7 @@ fn scenes_tab(
         if ui
             .selectable_label(editor_ui.template_overlay_transparent, overlay_label)
             .on_hover_text(
-                "Active ou désactive la piste de fond V_Fond pour superposer le gabarit sur un rush.",
+                "Active ou désactive la piste de fond du gabarit pour le superposer sur un rush.",
             )
             .clicked()
         {
@@ -338,7 +418,10 @@ fn scenes_tab(
         .filter(|manifest| matches_query(query, manifest))
         .collect::<Vec<_>>();
     if !query.is_empty() {
-        let visible_ids = templates.iter().map(|manifest| manifest.id.clone()).collect::<HashSet<_>>();
+        let visible_ids = templates
+            .iter()
+            .map(|manifest| manifest.id.clone())
+            .collect::<HashSet<_>>();
         templates.extend(brick_templates().into_iter().filter(|manifest| {
             !visible_ids.contains(&manifest.id) && matches_query(query, manifest)
         }));
@@ -367,7 +450,15 @@ fn scenes_tab(
                     ui.spacing_mut().item_spacing.x = GAP;
                     for manifest in chunk {
                         let transparent = editor_ui.template_overlay_transparent;
-                        scene_card(ui, ctx, manifest, card_w, can_edit, transparent, &mut insert);
+                        scene_card(
+                            ui,
+                            ctx,
+                            manifest,
+                            card_w,
+                            can_edit,
+                            transparent,
+                            &mut insert,
+                        );
                     }
                 });
                 ui.add_space(GAP);
@@ -392,7 +483,7 @@ fn scene_card(
         .timeline_recipe
         .tracks
         .iter()
-        .filter(|track| track.name != BACKDROP_TRACK)
+        .filter(|track| !is_backdrop_track_name(&track.name))
         .count();
     let formats = manifest.supported_aspect_ratios.join(" · ");
     let inner_w = (width - 12.0).max(64.0);
@@ -451,7 +542,8 @@ fn scene_card(
             );
 
             let font = egui::FontId::proportional(8.5);
-            let formats_badge = format!("{} · {} s", formats, manifest.duration_seconds_default);
+            let duration_label = template_duration_label(manifest);
+            let formats_badge = format!("{} · {} s", formats, duration_label);
             let badge_fits = painter
                 .layout_no_wrap(formats_badge.clone(), font.clone(), TEXT_MUTED())
                 .size()
@@ -460,7 +552,7 @@ fn scene_card(
             let badge_text = if badge_fits {
                 formats_badge
             } else {
-                format!("{} s", manifest.duration_seconds_default)
+                format!("{} s", duration_label)
             };
             let badge_width = painter
                 .layout_no_wrap(badge_text.clone(), font.clone(), TEXT_MUTED())
@@ -542,7 +634,7 @@ fn scene_card(
                     ui.label(
                         egui::RichText::new(format!(
                             "{} s · {} briques · {} · Clique pour insérer à la tête de lecture, glisse sur la timeline pour poser à l’instant voulu",
-                            manifest.duration_seconds_default, brick_count, formats
+                            template_duration_label(&manifest), brick_count, formats
                         ))
                         .size(TEXT_TINY)
                         .color(ACCENT()),
@@ -576,19 +668,37 @@ pub(super) fn hide_backdrop_of_posed_scene(workspace: &mut StudioWorkspace, temp
     let Some(master_clip_id) = workspace.composition.selected_clip_id.clone() else {
         return;
     };
-    let instance_id = workspace.composition.active.as_ref().and_then(|composition| {
-        composition
-            .template_instances
-            .iter()
-            .find(|instance| {
-                instance.template_id == template_id && instance.master_clip_id == master_clip_id
-            })
-            .map(|instance| instance.instance_id.clone())
-    });
+    let instance_id = workspace
+        .composition
+        .active
+        .as_ref()
+        .and_then(|composition| {
+            composition
+                .template_instances
+                .iter()
+                .find(|instance| {
+                    instance.template_id == template_id && instance.master_clip_id == master_clip_id
+                })
+                .map(|instance| instance.instance_id.clone())
+        });
     if let Some(instance_id) = instance_id {
-        workspace
+        let backdrop_track = workspace
             .composition
-            .set_template_component_track_visibility(&instance_id, BACKDROP_TRACK, false);
+            .active
+            .as_ref()
+            .and_then(|composition| {
+                composition
+                    .template_instances
+                    .iter()
+                    .find(|instance| instance.instance_id == instance_id)
+            })
+            .and_then(find_backdrop_track_entry)
+            .map(|(name, _)| name.to_owned());
+        if let Some(track_name) = backdrop_track {
+            workspace
+                .composition
+                .set_template_component_track_visibility(&instance_id, &track_name, false);
+        }
     }
 }
 
@@ -606,7 +716,11 @@ fn components_tab(
         .small()
         .color(TEXT_MUTED()),
     );
-    search_field(ui, &mut editor_ui.template_search_query, "Rechercher une brique");
+    search_field(
+        ui,
+        &mut editor_ui.template_search_query,
+        "Rechercher une brique",
+    );
     ui.add_space(6.0);
 
     let bricks = brick_templates()
@@ -616,7 +730,7 @@ fn components_tab(
                 .timeline_recipe
                 .tracks
                 .iter()
-                .filter(|track| track.name != BACKDROP_TRACK)
+                .filter(|track| !is_backdrop_track_name(&track.name))
                 .map(|track| (manifest.clone(), track.name.clone()))
                 .collect::<Vec<_>>()
         })
@@ -624,7 +738,13 @@ fn components_tab(
             matches_query(&editor_ui.template_search_query, manifest)
                 || brick_label(&manifest.id, track_name)
                     .to_lowercase()
-                    .contains(editor_ui.template_search_query.trim().to_lowercase().as_str())
+                    .contains(
+                        editor_ui
+                            .template_search_query
+                            .trim()
+                            .to_lowercase()
+                            .as_str(),
+                    )
         })
         .collect::<Vec<_>>();
 
@@ -980,10 +1100,7 @@ fn paint_scene_thumbnail(painter: &egui::Painter, rect: egui::Rect, manifest: &T
                     rect.left() + rect.width() * (0.14 + t * 0.72),
                     rect.bottom() - rect.height() * 0.2,
                 );
-                painter.line_segment(
-                    [root, leaf],
-                    egui::Stroke::new(1.0, alpha(secondary, 190)),
-                );
+                painter.line_segment([root, leaf], egui::Stroke::new(1.0, alpha(secondary, 190)));
                 painter.circle_filled(leaf, rect.height() * 0.06, secondary);
             }
         }
@@ -1006,14 +1123,15 @@ fn paint_scene_thumbnail(painter: &egui::Painter, rect: egui::Rect, manifest: &T
             let center = rect.left_top() + egui::vec2(rect.width() * 0.74, rect.height() * 0.52);
             for row in 0..4 {
                 for column in 0..3 {
-                    let offset = egui::vec2(
-                        (column as f32 - 1.0) * 7.0,
-                        (row as f32 - 1.5) * 7.0,
-                    );
+                    let offset = egui::vec2((column as f32 - 1.0) * 7.0, (row as f32 - 1.5) * 7.0);
                     painter.circle_filled(
                         center + offset,
                         2.4,
-                        if (row + column) % 2 == 0 { accent } else { secondary },
+                        if (row + column) % 2 == 0 {
+                            accent
+                        } else {
+                            secondary
+                        },
                     );
                 }
             }
@@ -1071,13 +1189,54 @@ fn paint_scene_thumbnail(painter: &egui::Painter, rect: egui::Rect, manifest: &T
                 egui::Stroke::new(1.3, accent),
             );
         }
+        "motion-scenes-collection" => {
+            // Grille 3×2 : les six scènes dans leur ordre de lecture, chacune avec
+            // la couleur d'accent de son gabarit d'origine.
+            const TILES: [(&str, egui::Color32); 6] = [
+                ("1", egui::Color32::from_rgb(0xD9, 0x6B, 0x52)),
+                ("2", egui::Color32::from_rgb(0xE5, 0x8E, 0x3C)),
+                ("3", egui::Color32::from_rgb(0xF2, 0xB7, 0x28)),
+                ("4", egui::Color32::from_rgb(0xC6, 0xFF, 0x33)),
+                ("5", egui::Color32::from_rgb(0xF8, 0xC8, 0x4E)),
+                ("6", egui::Color32::from_rgb(0x9B, 0x72, 0xFF)),
+            ];
+            let inner = rect.shrink(4.0);
+            let gap = 3.0;
+            let tile_width = ((inner.width() - gap * 2.0) / 3.0).max(1.0);
+            let tile_height = ((inner.height() - gap) / 2.0).max(1.0);
+            for (index, (number, color)) in TILES.iter().enumerate() {
+                let column = index % 3;
+                let row = index / 3;
+                let origin = egui::pos2(
+                    inner.left() + column as f32 * (tile_width + gap),
+                    inner.top() + row as f32 * (tile_height + gap),
+                );
+                let tile = egui::Rect::from_min_size(origin, egui::vec2(tile_width, tile_height));
+                painter.rect_filled(
+                    tile,
+                    egui::CornerRadius::same(2),
+                    egui::Color32::from_rgb(0x14, 0x17, 0x1F),
+                );
+                painter.rect_filled(
+                    egui::Rect::from_min_size(origin, egui::vec2(tile_width, 2.0)),
+                    egui::CornerRadius::same(1),
+                    *color,
+                );
+                painter.text(
+                    tile.center(),
+                    egui::Align2::CENTER_CENTER,
+                    *number,
+                    egui::FontId::proportional(9.0),
+                    *color,
+                );
+            }
+        }
         _ => {
             let bars = manifest.timeline_recipe.tracks.len().max(1);
             for (index, track) in manifest.timeline_recipe.tracks.iter().enumerate() {
-                let top =
-                    rect.top() + 3.0 + index as f32 * ((rect.height() - 6.0) / bars as f32);
+                let top = rect.top() + 3.0 + index as f32 * ((rect.height() - 6.0) / bars as f32);
                 let height = ((rect.height() - 6.0) / bars as f32 * 0.62).max(1.5);
-                let color = if track.name == BACKDROP_TRACK {
+                let color = if is_backdrop_track_name(&track.name) {
                     alpha(accent, 60)
                 } else {
                     accent
@@ -1115,16 +1274,18 @@ fn paint_brick_thumbnail(
         .iter()
         .filter(|clip| clip.track == track_name)
         .collect::<Vec<_>>();
-    let span = i64::from(manifest.duration_seconds_default).saturating_mul(1_000_000).max(1);
+    let span = manifest.default_duration_us().max(1);
     for clip in &clips {
         let left = rect.left() + rect.width() * (clip.offset_us.max(0) as f32 / span as f32);
         let right = (rect.left()
-            + rect.width()
-                * ((clip.offset_us + clip.duration_us).max(0) as f32 / span as f32))
+            + rect.width() * ((clip.offset_us + clip.duration_us).max(0) as f32 / span as f32))
             .min(rect.right());
         let top = rect.top() + 3.0 + (rect.height() - 6.0) * 0.5 - 3.0;
         painter.rect_filled(
-            egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right.max(left + 2.0), top + 6.0)),
+            egui::Rect::from_min_max(
+                egui::pos2(left, top),
+                egui::pos2(right.max(left + 2.0), top + 6.0),
+            ),
             egui::CornerRadius::same(2),
             accent,
         );
@@ -1222,18 +1383,19 @@ pub(super) fn motion_template_inspector(
         } else {
             "Replier en piste maître".to_owned()
         };
-        let fold_response = ui.button(egui::RichText::new(fold_label).small()).on_hover_text(
-            "Le gabarit garde ses calques natifs : seules les lignes de la timeline changent.",
-        );
+        let fold_response = ui
+            .button(egui::RichText::new(fold_label).small())
+            .on_hover_text(
+                "Le gabarit garde ses calques natifs : seules les lignes de la timeline changent.",
+            );
         if fold_response.clicked() {
             workspace
                 .composition
                 .set_template_instance_collapsed(&instance.instance_id, !instance.is_collapsed);
         }
-        let backdrop_visible = instance
-            .track_ids
-            .get(BACKDROP_TRACK)
-            .and_then(|track_id| {
+        let backdrop_track = find_backdrop_track_entry(&instance);
+        let backdrop_visible = backdrop_track
+            .and_then(|(_, track_id)| {
                 workspace
                     .composition
                     .active
@@ -1242,25 +1404,36 @@ pub(super) fn motion_template_inspector(
                         composition
                             .tracks
                             .iter()
-                            .find(|track| &track.track_id == track_id)
+                            .find(|track| track.track_id == track_id)
                             .map(|track| track.visible)
                     })
             })
             .unwrap_or(false);
         let overlay_response = ui
-            .button(egui::RichText::new(if backdrop_visible {
-                "Fond visible"
-            } else {
-                "Fond transparent"
-            })
-            .small())
-            .on_hover_text("Masque ou ramène la piste V_Fond du gabarit.");
-        if overlay_response.clicked() {
-            workspace.composition.set_template_component_track_visibility(
-                &instance.instance_id,
-                BACKDROP_TRACK,
-                !backdrop_visible,
+            .add_enabled(
+                backdrop_track.is_some(),
+                egui::Button::new(
+                    egui::RichText::new(if backdrop_visible {
+                        "Fond visible"
+                    } else {
+                        "Fond transparent"
+                    })
+                    .small(),
+                ),
+            )
+            .on_hover_text(
+                "Masque ou ramène la piste de fond du gabarit (V_Fond, T_Fond ou G_Fond).",
             );
+        if let Some((track_name, _)) = backdrop_track
+            && overlay_response.clicked()
+        {
+            workspace
+                .composition
+                .set_template_component_track_visibility(
+                    &instance.instance_id,
+                    track_name,
+                    !backdrop_visible,
+                );
         }
     });
     ui.add_space(6.0);
@@ -1282,7 +1455,14 @@ pub(super) fn motion_template_inspector(
         if !is_playbook {
             linked_skill_and_board_block(ui, manifest);
         }
-        components_block(ui, workspace, manifest, &instance, &hidden_tracks, read_only);
+        components_block(
+            ui,
+            workspace,
+            manifest,
+            &instance,
+            &hidden_tracks,
+            read_only,
+        );
     }
 
     ui.add_space(8.0);
@@ -1306,7 +1486,15 @@ pub(super) fn motion_template_inspector(
                     "Garde tous les calques et retire le lien du gabarit : réglage libre ensuite.",
                 );
             if detach_response.clicked() {
-                workspace.composition.detach_template_instance(&instance.instance_id);
+                if workspace
+                    .composition
+                    .detach_template_instance(&instance.instance_id)
+                {
+                    ui.data_mut(|data| {
+                        data.insert_temp(egui::Id::new("studio-inspector-domain-tab"), 0usize);
+                    });
+                    editor_ui.template_inspector_show_native_layer = false;
+                }
             }
             let remove_response = ui
                 .add_enabled(
@@ -1315,7 +1503,9 @@ pub(super) fn motion_template_inspector(
                 )
                 .on_hover_text("Retire tous les calques du gabarit et ses pistes devenues vides.");
             if remove_response.clicked() {
-                workspace.composition.remove_template_instance(&instance.instance_id);
+                workspace
+                    .composition
+                    .remove_template_instance(&instance.instance_id);
             }
         });
     });
@@ -1456,9 +1646,13 @@ fn components_block(
                 .member_clip_ids
                 .iter()
                 .filter(|clip_id| {
-                    workspace.composition.active.as_ref().is_some_and(|composition| {
-                        clip_lives_on_track(composition, clip_id, track_id)
-                    })
+                    workspace
+                        .composition
+                        .active
+                        .as_ref()
+                        .is_some_and(|composition| {
+                            clip_lives_on_track(composition, clip_id, track_id)
+                        })
                 })
                 .count();
             ui.horizontal_wrapped(|ui| {
@@ -1484,10 +1678,8 @@ fn components_block(
                     let remove_response = ui
                         .add_enabled(
                             !read_only,
-                            egui::Button::new(
-                                egui::RichText::new("Retirer").size(TEXT_TINY),
-                            )
-                            .frame(false),
+                            egui::Button::new(egui::RichText::new("Retirer").size(TEXT_TINY))
+                                .frame(false),
                         )
                         .on_hover_text("Supprime les calques de ce composant et sa piste.");
                     if remove_response.clicked() {
@@ -1496,10 +1688,8 @@ fn components_block(
                     let isolate_response = ui
                         .add_enabled(
                             !read_only,
-                            egui::Button::new(
-                                egui::RichText::new("Isoler").size(TEXT_TINY),
-                            )
-                            .frame(false),
+                            egui::Button::new(egui::RichText::new("Isoler").size(TEXT_TINY))
+                                .frame(false),
                         )
                         .on_hover_text("Masque tous les autres composants du gabarit.");
                     if isolate_response.clicked() {
@@ -1508,10 +1698,8 @@ fn components_block(
                     let target_response = ui
                         .add_enabled(
                             !read_only,
-                            egui::Button::new(
-                                egui::RichText::new("Cibler").size(TEXT_TINY),
-                            )
-                            .frame(false),
+                            egui::Button::new(egui::RichText::new("Cibler").size(TEXT_TINY))
+                                .frame(false),
                         )
                         .on_hover_text("Sélectionne les calques de ce composant.");
                     if target_response.clicked() {
@@ -1557,34 +1745,44 @@ fn components_block(
                     .iter()
                     .find(|(name, _)| name == track_name)
                     .and_then(|(_, track_id)| {
-                        workspace.composition.active.as_ref().and_then(|composition| {
-                            composition
-                                .tracks
-                                .iter()
-                                .find(|track| &track.track_id == track_id)
-                                .map(|track| track.visible)
-                        })
+                        workspace
+                            .composition
+                            .active
+                            .as_ref()
+                            .and_then(|composition| {
+                                composition
+                                    .tracks
+                                    .iter()
+                                    .find(|track| &track.track_id == track_id)
+                                    .map(|track| track.visible)
+                            })
                     })
                     .unwrap_or(true);
-                workspace.composition.set_template_component_track_visibility(
-                    &instance.instance_id,
-                    track_name,
-                    !visible,
-                );
+                workspace
+                    .composition
+                    .set_template_component_track_visibility(
+                        &instance.instance_id,
+                        track_name,
+                        !visible,
+                    );
             }
             Some(("target", track_name)) => {
                 let clip_ids = instance
                     .member_clip_ids
                     .iter()
                     .filter(|clip_id| {
-                        workspace.composition.active.as_ref().is_some_and(|composition| {
-                            tracks
-                                .iter()
-                                .find(|(name, _)| name == track_name)
-                                .is_some_and(|(_, track_id)| {
-                                    clip_lives_on_track(composition, clip_id, track_id)
-                                })
-                        })
+                        workspace
+                            .composition
+                            .active
+                            .as_ref()
+                            .is_some_and(|composition| {
+                                tracks
+                                    .iter()
+                                    .find(|(name, _)| name == track_name)
+                                    .is_some_and(|(_, track_id)| {
+                                        clip_lives_on_track(composition, clip_id, track_id)
+                                    })
+                            })
                     })
                     .cloned()
                     .collect::<Vec<_>>();
@@ -1667,12 +1865,12 @@ fn palette_row(
             let response = ui
                 .add_enabled(
                     !read_only,
-                    egui::Button::new(
-                        egui::RichText::new(label).size(TEXT_TINY).color(TEXT()),
-                    )
-                    .fill(from_hex(accent, PANEL_RAISED())),
+                    egui::Button::new(egui::RichText::new(label).size(TEXT_TINY).color(TEXT()))
+                        .fill(from_hex(accent, PANEL_RAISED())),
                 )
-                .on_hover_text(format!("Fond {background} · accent {accent} · secondaire {secondary}"));
+                .on_hover_text(format!(
+                    "Fond {background} · accent {accent} · secondaire {secondary}"
+                ));
             if response.clicked() {
                 applied = Some(parameters);
             }
@@ -1717,9 +1915,7 @@ fn parameter_form(
             composition
                 .assets
                 .iter()
-                .filter(|asset| {
-                    asset.kind != crate::editing_studio::CompositionAssetKind::Audio
-                })
+                .filter(|asset| asset.kind != crate::editing_studio::CompositionAssetKind::Audio)
                 .map(|asset| (asset.asset_id.clone(), asset.name.clone()))
                 .collect::<Vec<_>>()
         })
@@ -1777,7 +1973,11 @@ fn parameter_form(
                     scene_name,
                     format_beat_offset(marker.offset_us)
                 ))
-                .id_salt(("motion-template-beat", instance.instance_id.as_str(), marker.id.as_str()))
+                .id_salt((
+                    "motion-template-beat",
+                    instance.instance_id.as_str(),
+                    marker.id.as_str(),
+                ))
                 .default_open(index == active_beat_index)
                 .open((index == active_beat_index).then_some(true))
                 .show(ui, |ui| {
@@ -1874,9 +2074,7 @@ fn render_template_parameter(
             let multiline = parameter.max_chars.unwrap_or(0) > 120;
             text_parameter(ui, instance_id, parameter, parameters, multiline)
         }
-        TemplateParameterKind::StringList => {
-            list_parameter(ui, instance_id, parameter, parameters)
-        }
+        TemplateParameterKind::StringList => list_parameter(ui, instance_id, parameter, parameters),
         TemplateParameterKind::Integer => {
             let minimum = parameter.minimum.unwrap_or(1);
             let maximum = parameter.maximum.unwrap_or(600);
@@ -1887,10 +2085,13 @@ fn render_template_parameter(
             ui.add_space(4.0);
             ui.label(&parameter.label);
             if ui
-                .add(
-                    egui::Slider::new(&mut value, minimum..=maximum)
-                        .suffix(if parameter.key.contains("Seconds") { " s" } else { "" }),
-                )
+                .add(egui::Slider::new(&mut value, minimum..=maximum).suffix(
+                    if parameter.key.contains("Seconds") {
+                        " s"
+                    } else {
+                        ""
+                    },
+                ))
                 .changed()
             {
                 parameters.insert(parameter.key.clone(), json!(value));
@@ -2040,7 +2241,12 @@ fn list_parameter(
             changed |= ui
                 .add(
                     egui::TextEdit::singleline(value)
-                        .id_salt(("motion-template-list", instance_id, parameter.key.as_str(), index))
+                        .id_salt((
+                            "motion-template-list",
+                            instance_id,
+                            parameter.key.as_str(),
+                            index,
+                        ))
                         .desired_width(ui.available_width().max(40.0)),
                 )
                 .changed();
@@ -2053,8 +2259,12 @@ fn list_parameter(
     if values.len() < maximum
         && ui
             .add(
-                egui::Button::new(egui::RichText::new("+ Ajouter").size(TEXT_TINY).color(ACCENT()))
-                    .frame(false),
+                egui::Button::new(
+                    egui::RichText::new("+ Ajouter")
+                        .size(TEXT_TINY)
+                        .color(ACCENT()),
+                )
+                .frame(false),
             )
             .clicked()
     {

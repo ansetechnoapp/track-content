@@ -12,6 +12,7 @@ import {
   calcFrameRange,
   parseArgs,
   runtimeEnvironment,
+  trackVisibility,
   validateClipVisualVariations,
   validateVideoFitModes,
   validateUnsupportedFeatures,
@@ -476,6 +477,25 @@ test("HyperFrames hands each motion clip a runtime overlay wired to the scene cl
   const script = html.match(/<script>([\s\S]*?)<\/script>/u)[1];
   assert.match(script, /function motionPrimitiveMarkup\(spec, progress, intro\)/u);
   assert.match(script, /if\(x\.motion\)updateMotion\(n,x\.motion,progress/u);
+});
+
+test("HyperFrames accepts a wide montage and rejects only the technical track ceiling", () => {
+  const tracksOf = (count) => Array.from({ length: count }, (_, index) => ({
+    track_id: `track-${index + 1}`,
+    visible: true,
+  }));
+
+  const resolve = trackVisibility({ tracks: tracksOf(40) });
+  assert.equal(resolve("track-40").index, 39);
+  assert.equal(resolve("track-40").visible, true);
+
+  const atCeiling = trackVisibility({ tracks: tracksOf(512) });
+  assert.equal(atCeiling("track-512").index, 511);
+
+  assert.throws(
+    () => trackVisibility({ tracks: tracksOf(513) }),
+    /limite de 512 pistes/u,
+  );
 });
 
 test("HyperFrames admits validated static image sequencers and keeps malformed collections blocked", () => {

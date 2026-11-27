@@ -68,7 +68,9 @@ impl Composition {
         fps_den: u32,
     ) -> Result<(), String> {
         if fps_num == 0 || fps_den == 0 || fps_num > fps_den.saturating_mul(120) {
-            return Err("La cadence de la composition doit être comprise entre > 0 et 120 i/s.".into());
+            return Err(
+                "La cadence de la composition doit être comprise entre > 0 et 120 i/s.".into(),
+            );
         }
         let mut candidate = self.clone();
         candidate.fps_num = fps_num;
@@ -78,11 +80,7 @@ impl Composition {
         Ok(())
     }
 
-    pub(crate) fn apply_set_dimensions(
-        &mut self,
-        width: u32,
-        height: u32,
-    ) -> Result<(), String> {
+    pub(crate) fn apply_set_dimensions(&mut self, width: u32, height: u32) -> Result<(), String> {
         if width < 2
             || height < 2
             || width > 8192
@@ -90,7 +88,9 @@ impl Composition {
             || width % 2 != 0
             || height % 2 != 0
         {
-            return Err("Les dimensions doivent être paires et comprises entre 2 et 8192 px.".into());
+            return Err(
+                "Les dimensions doivent être paires et comprises entre 2 et 8192 px.".into(),
+            );
         }
         let mut candidate = self.clone();
         candidate.width = width;
@@ -266,8 +266,7 @@ impl Composition {
             )
             .max()
             .unwrap_or(original_end_us);
-        let positive_ripple_limit_us =
-            MAX_COMPOSITION_DURATION_US.saturating_sub(latest_v1_end_us);
+        let positive_ripple_limit_us = MAX_COMPOSITION_DURATION_US.saturating_sub(latest_v1_end_us);
         let maximum_duration_us = original_duration_us
             .saturating_add(positive_ripple_limit_us)
             .max(MIN_DESIGN_CLIP_DURATION_US);
@@ -390,7 +389,8 @@ impl Composition {
         candidate.image_clips[target_index].start_us = original_start_us.saturating_add(delta_us);
         candidate.image_clips[target_index].duration_us = original_duration_us - delta_us;
         if let Some(previous_index) = previous_index {
-            candidate.image_clips[previous_index].duration_us = candidate.image_clips[previous_index]
+            candidate.image_clips[previous_index].duration_us = candidate.image_clips
+                [previous_index]
                 .duration_us
                 .saturating_add(delta_us);
         }
@@ -538,7 +538,9 @@ impl Composition {
         playhead_us: Option<i64>,
     ) -> Result<Option<String>, String> {
         if source_track_id == target_track_id {
-            return Err("La piste source et la piste de destination doivent être distinctes.".into());
+            return Err(
+                "La piste source et la piste de destination doivent être distinctes.".into(),
+            );
         }
         if let Some(playhead_us) = playhead_us
             && !(0..=MAX_COMPOSITION_DURATION_US).contains(&playhead_us)
@@ -599,31 +601,38 @@ mod tests {
         let mut composition = Composition::blank("project-a", "Montage");
         composition.assets.push(image_asset("asset-a"));
         composition.assets.push(image_asset("asset-b"));
-        composition.tracks.push(crate::editing_studio::CompositionTrack {
-            track_id: "track-v1".into(),
-            name: "V1".into(),
-            locked: false,
-            visible: true,
-            muted: false,
-        });
-        composition.image_clips.push(image_clip("image-a", "track-v1", 0, 2_000_000));
-        composition.image_clips.push(image_clip("image-b", "track-v1", 2_000_000, 2_000_000));
+        composition
+            .tracks
+            .push(crate::editing_studio::CompositionTrack {
+                track_id: "track-v1".into(),
+                name: "V1".into(),
+                locked: false,
+                visible: true,
+                muted: false,
+            });
+        composition
+            .image_clips
+            .push(image_clip("image-a", "track-v1", 0, 2_000_000));
+        composition
+            .image_clips
+            .push(image_clip("image-b", "track-v1", 2_000_000, 2_000_000));
         composition
     }
 
     #[test]
     fn frame_rate_and_dimensions_are_validated_atomically() {
         let mut composition = composition();
-        composition
-            .apply_set_frame_rate(29_970, 1001)
-            .unwrap();
+        composition.apply_set_frame_rate(29_970, 1001).unwrap();
         assert_eq!((composition.fps_num, composition.fps_den), (29_970, 1001));
         let before = composition.clone();
         assert!(composition.apply_set_frame_rate(121, 1).is_err());
         assert_eq!(composition, before);
 
         composition.apply_set_dimensions(1920, 1080).unwrap();
-        assert_eq!(composition.aspect_ratio, Some(CompositionAspectRatio::Landscape16x9));
+        assert_eq!(
+            composition.aspect_ratio,
+            Some(CompositionAspectRatio::Landscape16x9)
+        );
         composition.apply_set_dimensions(1000, 1000).unwrap();
         assert_eq!(composition.aspect_ratio, None);
         let before = composition.clone();
@@ -713,7 +722,11 @@ mod tests {
         assert_eq!(composition.image_clips[1].start_us, 3_000_000);
         assert!(composition.image_clips.iter().all(|clip| !clip.auto_timing));
         let before = composition.clone();
-        assert!(composition.trim_design_clip_ripple("image-a", 9_999).is_err());
+        assert!(
+            composition
+                .trim_design_clip_ripple("image-a", 9_999)
+                .is_err()
+        );
         assert_eq!(composition, before);
 
         composition
@@ -741,13 +754,15 @@ mod tests {
             bold: false,
             box_style: None,
         });
-        composition.image_sequencers.push(ImageSequencerInstance::new(
-            "sequencer",
-            "track-v1",
-            5_000_000,
-            1_000_000,
-            vec![],
-        ));
+        composition
+            .image_sequencers
+            .push(ImageSequencerInstance::new(
+                "sequencer",
+                "track-v1",
+                5_000_000,
+                1_000_000,
+                vec![],
+            ));
         composition.validate().unwrap();
 
         composition
@@ -789,9 +804,12 @@ mod tests {
     #[test]
     fn design_trim_rejects_existing_design_overlap_atomically() {
         let mut composition = composition();
-        composition
-            .image_clips
-            .push(image_clip("image-overlap", "track-v1", 1_500_000, 1_000_000));
+        composition.image_clips.push(image_clip(
+            "image-overlap",
+            "track-v1",
+            1_500_000,
+            1_000_000,
+        ));
         let before = composition.clone();
 
         assert!(
@@ -845,7 +863,10 @@ mod tests {
         let before = composition.clone();
         assert!(composition.remove_asset_cascade("asset-a", false).is_err());
         assert_eq!(composition, before);
-        assert_eq!(composition.remove_asset_cascade("asset-a", true).unwrap(), (2, 0));
+        assert_eq!(
+            composition.remove_asset_cascade("asset-a", true).unwrap(),
+            (2, 0)
+        );
         assert!(composition.image_clips.is_empty());
         assert!(composition.asset("asset-a").is_none());
         assert!(composition.asset("asset-b").is_some());
@@ -856,26 +877,14 @@ mod tests {
     fn track_copy_and_duplicate_are_atomic_and_support_requested_ids() {
         let mut composition = composition();
         let new_track = composition
-            .duplicate_track_as_edit(
-                "track-v1",
-                Some("track-copy"),
-                None,
-                None,
-                None,
-            )
+            .duplicate_track_as_edit("track-v1", Some("track-copy"), None, None, None)
             .unwrap();
         assert_eq!(new_track.as_deref(), Some("track-copy"));
         assert_eq!(composition.image_clips.len(), 4);
         let before = composition.clone();
         assert!(
             composition
-                .duplicate_track_as_edit(
-                    "track-v1",
-                    Some("track-copy"),
-                    None,
-                    None,
-                    None,
-                )
+                .duplicate_track_as_edit("track-v1", Some("track-copy"), None, None, None,)
                 .is_err()
         );
         assert_eq!(composition, before);
@@ -886,13 +895,7 @@ mod tests {
         );
         assert!(
             composition
-                .duplicate_track_as_edit(
-                    "track-v1",
-                    None,
-                    Some("missing-track"),
-                    None,
-                    None,
-                )
+                .duplicate_track_as_edit("track-v1", None, Some("missing-track"), None, None,)
                 .is_err()
         );
         assert!(

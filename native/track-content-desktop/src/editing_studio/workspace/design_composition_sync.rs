@@ -58,11 +58,12 @@ impl DesignCompositionSyncState {
                     board.project_id == message.key.project_id
                         && board.revision == message.key.board_revision
                 });
-                let same_composition = workspace.composition.active.as_ref().is_some_and(|active| {
-                    active.project_id == message.key.project_id
-                        && active.composition_id == message.key.composition_id
-                        && active.revision == message.key.composition_revision
-                });
+                let same_composition =
+                    workspace.composition.active.as_ref().is_some_and(|active| {
+                        active.project_id == message.key.project_id
+                            && active.composition_id == message.key.composition_id
+                            && active.revision == message.key.composition_revision
+                    });
                 if workspace.project_id != message.key.project_id
                     || !same_board
                     || !same_composition
@@ -168,7 +169,11 @@ impl DesignCompositionSyncState {
                 return;
             }
             let mut composition = Composition::blank(&workspace.project_id, "Montage principal");
-            if !composition.tracks.iter().any(|track| track.track_id == FRAME_TRACK_ID) {
+            if !composition
+                .tracks
+                .iter()
+                .any(|track| track.track_id == FRAME_TRACK_ID)
+            {
                 composition.tracks.push(frame_track());
             }
             workspace.composition.set_active(composition, true);
@@ -185,7 +190,9 @@ impl DesignCompositionSyncState {
             board_revision: board.revision,
         };
         if self.completed_key.as_ref() == Some(&key)
-            && self.retry_after.is_none_or(|retry_after| retry_after > Instant::now())
+            && self
+                .retry_after
+                .is_none_or(|retry_after| retry_after > Instant::now())
         {
             return;
         }
@@ -288,14 +295,20 @@ pub(crate) fn synchronize_board(
         return Err("La composition et la planche appartiennent à des projets différents.".into());
     }
     let before = composition.clone();
-    if !composition.tracks.iter().any(|track| track.track_id == FRAME_TRACK_ID) {
+    if !composition
+        .tracks
+        .iter()
+        .any(|track| track.track_id == FRAME_TRACK_ID)
+    {
         if composition.tracks.len() >= crate::editing_studio::MAX_COMPOSITION_TRACKS {
             return Err("La composition ne peut pas accueillir la piste V1 · Frames.".into());
         }
         composition.tracks.push(frame_track());
     }
     if composition.track_is_locked(FRAME_TRACK_ID) {
-        return Err("La piste V1 · Frames est verrouillée; la synchronisation est suspendue.".into());
+        return Err(
+            "La piste V1 · Frames est verrouillée; la synchronisation est suspendue.".into(),
+        );
     }
 
     for scene in &board.scenes {
@@ -464,11 +477,16 @@ fn synchronize_automatic_layout(composition: &mut Composition, board: &DesignBoa
             Some(VoiceClipTimeline {
                 start_us,
                 end_us: start_us.saturating_add(clip.duration_us),
-                silence_centers_us: waveform_silence_centers(&asset.waveform_path, asset.duration_us)
-                    .into_iter()
-                    .filter(|source_us| *source_us >= clip.source_in_us && *source_us <= source_end_us)
-                    .map(|source_us| start_us.saturating_add(source_us.saturating_sub(clip.source_in_us)))
-                    .collect(),
+                silence_centers_us: waveform_silence_centers(
+                    &asset.waveform_path,
+                    asset.duration_us,
+                )
+                .into_iter()
+                .filter(|source_us| *source_us >= clip.source_in_us && *source_us <= source_end_us)
+                .map(|source_us| {
+                    start_us.saturating_add(source_us.saturating_sub(clip.source_in_us))
+                })
+                .collect(),
             })
         })
         .collect::<Vec<_>>();
@@ -492,7 +510,9 @@ fn synchronize_automatic_layout(composition: &mut Composition, board: &DesignBoa
                 composition
                     .image_clips
                     .iter()
-                    .position(|clip| clip.design_frame_id.as_deref() == Some(frame.frame_id.as_str()))
+                    .position(|clip| {
+                        clip.design_frame_id.as_deref() == Some(frame.frame_id.as_str())
+                    })
                     .map(|index| (frame.sequence, index))
             })
             .collect::<Vec<_>>();
@@ -520,7 +540,10 @@ fn synchronize_automatic_layout(composition: &mut Composition, board: &DesignBoa
         let interval = scene_intervals.get(scene_index).copied().flatten();
         let (mut start_us, mut end_us) = interval
             .map(|interval| (interval.start_us, interval.end_us))
-            .unwrap_or((cursor_us, cursor_us.saturating_add(DEFAULT_FRAME_DURATION_US * clips.len() as i64)));
+            .unwrap_or((
+                cursor_us,
+                cursor_us.saturating_add(DEFAULT_FRAME_DURATION_US * clips.len() as i64),
+            ));
         start_us = start_us.max(cursor_us).max(0);
         if end_us <= start_us {
             end_us = start_us.saturating_add(DEFAULT_FRAME_DURATION_US * clips.len() as i64);
@@ -580,15 +603,22 @@ fn frame_boundaries(
     if frame_count == 0 {
         return vec![start_us, end_us.max(start_us)];
     }
-    let duration_us = end_us.saturating_sub(start_us).max(MIN_FRAME_DURATION_US * frame_count as i64);
+    let duration_us = end_us
+        .saturating_sub(start_us)
+        .max(MIN_FRAME_DURATION_US * frame_count as i64);
     let nominal_frame_us = duration_us / frame_count as i64;
     let mut boundaries = Vec::with_capacity(frame_count + 1);
     boundaries.push(start_us);
     for index in 1..frame_count {
-        let nominal = start_us.saturating_add(duration_us.saturating_mul(index as i64) / frame_count as i64);
+        let nominal =
+            start_us.saturating_add(duration_us.saturating_mul(index as i64) / frame_count as i64);
         let tolerance_us = ((nominal_frame_us as f64) * SNAP_TOLERANCE_FRACTION).round() as i64;
-        let lower = nominal.saturating_sub(tolerance_us).max(*boundaries.last().unwrap_or(&start_us) + MIN_FRAME_DURATION_US);
-        let upper = nominal.saturating_add(tolerance_us).min(end_us.saturating_sub(MIN_FRAME_DURATION_US));
+        let lower = nominal
+            .saturating_sub(tolerance_us)
+            .max(*boundaries.last().unwrap_or(&start_us) + MIN_FRAME_DURATION_US);
+        let upper = nominal
+            .saturating_add(tolerance_us)
+            .min(end_us.saturating_sub(MIN_FRAME_DURATION_US));
         let snapped = silence_centers_us
             .iter()
             .copied()
@@ -606,7 +636,9 @@ fn waveform_silence_centers(path: &Option<String>, source_duration_us: i64) -> V
     if source_duration_us <= 0 {
         return Vec::new();
     }
-    let Ok(path) = Path::new(path).canonicalize() else { return Vec::new() };
+    let Ok(path) = Path::new(path).canonicalize() else {
+        return Vec::new();
+    };
     let Ok(studio_root) = crate::desktop_data::root()
         .map(|root| root.join("editing-studio"))
         .and_then(|root| root.canonicalize().map_err(|error| error.to_string()))
@@ -616,12 +648,18 @@ fn waveform_silence_centers(path: &Option<String>, source_duration_us: i64) -> V
     if !path.is_file() || !path.starts_with(studio_root) {
         return Vec::new();
     }
-    let Ok(metadata) = std::fs::metadata(&path) else { return Vec::new() };
+    let Ok(metadata) = std::fs::metadata(&path) else {
+        return Vec::new();
+    };
     if metadata.len() == 0 || metadata.len() > MAX_WAVEFORM_BYTES {
         return Vec::new();
     }
-    let Ok(bytes) = std::fs::read(path) else { return Vec::new() };
-    let Ok(image) = image::load_from_memory(&bytes) else { return Vec::new() };
+    let Ok(bytes) = std::fs::read(path) else {
+        return Vec::new();
+    };
+    let Ok(image) = image::load_from_memory(&bytes) else {
+        return Vec::new();
+    };
     let waveform = image.to_rgba8();
     let (width, height) = waveform.dimensions();
     if width == 0 || height < 4 || width > 20_000 || height > 2_000 {
@@ -629,13 +667,15 @@ fn waveform_silence_centers(path: &Option<String>, source_duration_us: i64) -> V
     }
     let baseline = height / 2;
     let silence_threshold_amplitude = 10_f64.powf(SILENCE_THRESHOLD_DB / 20.0);
-    let max_vertical_silence = (f64::from(height) * silence_threshold_amplitude / 2.0).ceil() as u32;
+    let max_vertical_silence =
+        (f64::from(height) * silence_threshold_amplitude / 2.0).ceil() as u32;
     let mut quiet_columns = vec![true; width as usize];
     for x in 0..width {
         let mut furthest = 0_u32;
         for y in 0..height {
             let pixel = waveform.get_pixel(x, y).0;
-            let visible = pixel[3] > 16 && u16::from(pixel[0]) + u16::from(pixel[1]) + u16::from(pixel[2]) > 90;
+            let visible = pixel[3] > 16
+                && u16::from(pixel[0]) + u16::from(pixel[1]) + u16::from(pixel[2]) > 90;
             if visible {
                 furthest = furthest.max(y.abs_diff(baseline));
             }
@@ -645,7 +685,7 @@ fn waveform_silence_centers(path: &Option<String>, source_duration_us: i64) -> V
 
     let minimum_columns = ((MIN_SILENCE_DURATION_US as u128 * width as u128)
         .div_ceil(source_duration_us as u128))
-        .max(1) as usize;
+    .max(1) as usize;
     let mut centers = Vec::new();
     let mut index = 0;
     while index < quiet_columns.len() {
@@ -660,9 +700,7 @@ fn waveform_silence_centers(path: &Option<String>, source_duration_us: i64) -> V
         let length = index - start;
         if length >= minimum_columns {
             let center_x = start + length / 2;
-            centers.push(
-                (source_duration_us as i128 * center_x as i128 / width as i128) as i64,
-            );
+            centers.push((source_duration_us as i128 * center_x as i128 / width as i128) as i64);
         }
     }
     centers

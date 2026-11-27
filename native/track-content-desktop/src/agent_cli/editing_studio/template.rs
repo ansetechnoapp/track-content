@@ -4,14 +4,13 @@ use crate::editing_studio::template_catalog_db::{
     sync_catalog_index,
 };
 use crate::editing_studio::{
-    Composition, StudioStore, TemplateInstanceMetadata, TemplateManifest, load_template_catalog,
-    apply_template, apply_template_component, build_motion_template_manifest, find_any_manifest,
-    save_custom_manifest, template_instance_summary,
+    Composition, StudioStore, TemplateInstanceMetadata, TemplateManifest, apply_template,
+    apply_template_component, build_motion_template_manifest, find_any_manifest,
+    find_backdrop_track_entry, is_backdrop_track_name, load_template_catalog, save_custom_manifest,
+    template_instance_summary,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-
-const BACKDROP_TRACK_NAME: &str = "V_Fond";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -186,30 +185,44 @@ fn linked_skill_verification(
 }
 
 fn template_show_payload(manifest: &TemplateManifest) -> Value {
-    let component_tracks = manifest
+    let components = manifest
         .timeline_recipe
-        .tracks
+        .clips
         .iter()
-        .filter(|track| track.name != BACKDROP_TRACK_NAME)
-        .map(|track| json!({"name":track.name,"kind":track.kind}))
+        .map(|clip| {
+            json!({
+                "name": clip.label.as_deref().unwrap_or(&clip.role),
+                "kind": clip.kind,
+                "role": clip.role,
+                "track": clip.track,
+                "offset_us": clip.offset_us,
+                "duration_us": clip.duration_us,
+                "end_us": clip.offset_us.saturating_add(clip.duration_us),
+                "parameter_key": clip.parameter_key,
+                "list_index": clip.list_index,
+                "text_template": clip.text_template,
+            })
+        })
         .collect::<Vec<_>>();
     let clips = manifest
         .timeline_recipe
         .clips
         .iter()
-        .map(|clip| json!({
-            "role":clip.role,
-            "kind":clip.kind,
-            "track":clip.track,
-            "offset_us":clip.offset_us,
-            "end_us":clip.offset_us.saturating_add(clip.duration_us),
-            "duration_us":clip.duration_us,
-            "parameter_key":clip.parameter_key,
-            "list_index":clip.list_index,
-            "text_template":clip.text_template,
-            "style":clip.style,
-            "keyframes":clip.keyframes,
-        }))
+        .map(|clip| {
+            json!({
+                "role":clip.role,
+                "kind":clip.kind,
+                "track":clip.track,
+                "offset_us":clip.offset_us,
+                "end_us":clip.offset_us.saturating_add(clip.duration_us),
+                "duration_us":clip.duration_us,
+                "parameter_key":clip.parameter_key,
+                "list_index":clip.list_index,
+                "text_template":clip.text_template,
+                "style":clip.style,
+                "keyframes":clip.keyframes,
+            })
+        })
         .collect::<Vec<_>>();
     let (linked_skill, linked_skill_verification) = linked_skill_state(manifest);
     let reference_source = manifest.reference.as_ref().map(|link| {
@@ -236,7 +249,7 @@ fn template_show_payload(manifest: &TemplateManifest) -> Value {
     json!({
         "schema_version": SCHEMA_VERSION,
         "template": manifest,
-        "components": component_tracks,
+        "components": components,
         "linked_skill": linked_skill,
         "linked_skill_verification": linked_skill_verification,
         "reference_source": reference_source,
@@ -248,6 +261,8 @@ fn template_show_payload(manifest: &TemplateManifest) -> Value {
         "timeline_preview": {
             "duration_seconds_default": manifest.duration_seconds_default,
             "duration_seconds_range": manifest.duration_seconds_range,
+            "duration_us_default": manifest.default_duration_us(),
+            "duration_us_range": manifest.duration_range_us(),
             "supported_aspect_ratios": manifest.supported_aspect_ratios,
             "beat_markers": manifest.beat_markers.iter().map(|marker| json!({
                 "id": marker.id,
@@ -414,9 +429,9 @@ fn hide_backdrop_track(
     composition: &mut Composition,
     instance: &TemplateInstanceMetadata,
 ) -> Result<(), String> {
-    let track_id = instance.track_ids.get(BACKDROP_TRACK_NAME).ok_or(format!(
-        "Le gabarit ne déclare pas de piste {BACKDROP_TRACK_NAME} à masquer."
-    ))?;
+    let track_id = find_backdrop_track_entry(instance)
+        .map(|(_, id)| id)
+        .ok_or("Le gabarit ne déclare pas de piste de fond à masquer.")?;
     composition
         .tracks
         .iter_mut()
@@ -436,6 +451,8 @@ fn template_catalog_entry(manifest: &TemplateManifest) -> Value {
         "description": manifest.description,
         "duration_seconds_default": manifest.duration_seconds_default,
         "duration_seconds_range": manifest.duration_seconds_range,
+        "duration_us_default": manifest.default_duration_us(),
+        "duration_us_range": manifest.duration_range_us(),
         "supported_aspect_ratios": manifest.supported_aspect_ratios,
         "beat_markers": manifest.beat_markers,
         "parameters": manifest.parameters,
@@ -446,7 +463,7 @@ fn template_catalog_entry(manifest: &TemplateManifest) -> Value {
             .tracks
             .iter()
             .map(|track| &track.name)
-            .filter(|name| *name != BACKDROP_TRACK_NAME)
+            .filter(|name| !is_backdrop_track_name(name))
             .collect::<Vec<_>>(),
     })
 }
@@ -503,6 +520,41 @@ mod show_tests {
     }
 
     #[test]
+    fn hide_backdrop_track_supports_playbook_t_fond() {
+        use crate::editing_studio::{CompositionAspectRatio, apply_template, find_any_manifest};
+
+        let manifest = find_any_manifest("motion-scenes-collection").unwrap();
+        let mut composition = Composition::blank_with_aspect_ratio(
+            "playbook-t-fond-test",
+            "Collection",
+            CompositionAspectRatio::Landscape16x9,
+        );
+        let instance = apply_template(
+            &mut composition,
+            "motion-scenes-collection",
+            0,
+            &Map::new(),
+            None,
+        )
+        .unwrap();
+        assert!(instance.track_ids.contains_key("T_Fond"));
+        hide_backdrop_track(&mut composition, &instance).unwrap();
+        let backdrop_track_id = instance.track_ids["T_Fond"].clone();
+        assert!(
+            !composition
+                .tracks
+                .iter()
+                .find(|track| track.track_id == backdrop_track_id)
+                .unwrap()
+                .visible
+        );
+        let entry = template_catalog_entry(&manifest);
+        let components = entry["decomposable_components"].as_array().unwrap();
+        assert!(!components.iter().any(|name| name == "T_Fond"));
+        assert!(components.iter().any(|name| name == "T_Chapitre"));
+    }
+
+    #[test]
     fn show_rejects_unknown_template_ids() {
         assert!(find_any_manifest("no-such-template-id").is_err());
     }
@@ -528,15 +580,12 @@ mod save_custom_tests {
     fn the_request_rejects_empty_duplicate_and_invalid_selections() {
         let error = validate_save_custom_request(&request(&[], "mon-gabarit")).unwrap_err();
         assert!(error.contains("au moins un calque texte"));
-        let error =
-            validate_save_custom_request(&request(&["clip-a", "clip-a"], "mon-gabarit"))
-                .unwrap_err();
+        let error = validate_save_custom_request(&request(&["clip-a", "clip-a"], "mon-gabarit"))
+            .unwrap_err();
         assert!(error.contains("deux fois"));
-        let error =
-            validate_save_custom_request(&request(&["clip-a"], "   ")).unwrap_err();
+        let error = validate_save_custom_request(&request(&["clip-a"], "   ")).unwrap_err();
         assert!(error.contains("template_id"));
-        let error =
-            validate_save_custom_request(&request(&["clip-a"], "ab")).unwrap_err();
+        let error = validate_save_custom_request(&request(&["clip-a"], "ab")).unwrap_err();
         assert!(error.contains("trois lettres"));
         assert_eq!(
             validate_save_custom_request(&request(&["clip-a", "clip-b"], "mon-gabarit"))
@@ -597,7 +646,12 @@ mod save_custom_tests {
             &composition,
             &overwrite,
             |_| true,
-            |manifest| Ok(std::path::PathBuf::from(format!("/tmp/{}.v1.json", manifest.id))),
+            |manifest| {
+                Ok(std::path::PathBuf::from(format!(
+                    "/tmp/{}.v1.json",
+                    manifest.id
+                )))
+            },
             || Ok(12),
         )
         .unwrap();

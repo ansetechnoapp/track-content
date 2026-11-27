@@ -663,6 +663,13 @@ fn clip_animation_range(composition: &Composition, clip_id: &str) -> Option<(i64
         })
         .or_else(|| {
             composition
+                .graphic_clips
+                .iter()
+                .find(|clip| clip.clip_id == clip_id)
+                .map(|clip| (clip.duration_us, false))
+        })
+        .or_else(|| {
+            composition
                 .text_clips
                 .iter()
                 .find(|clip| clip.clip_id == clip_id)

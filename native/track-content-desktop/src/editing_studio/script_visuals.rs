@@ -696,8 +696,7 @@ pub fn build_voice_reference(
     composition: &super::Composition,
     voice_clip: &super::AudioClip,
 ) -> ScriptVisualVoiceReference {
-    let start =
-        composition.effective_audio_clip_start_us(&voice_clip.clip_id, voice_clip.start_us);
+    let start = composition.effective_audio_clip_start_us(&voice_clip.clip_id, voice_clip.start_us);
     let asset = composition.asset(&voice_clip.asset_id);
     ScriptVisualVoiceReference {
         composition_id: composition.composition_id.clone(),

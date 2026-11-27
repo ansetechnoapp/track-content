@@ -1764,9 +1764,8 @@ impl DesignStore {
                 continue;
             }
             let computed_sha = if item.sha256.trim().is_empty() {
-                let bytes = fs::read(&resolved).map_err(|error| {
-                    format!("Impossible de lire « {} » : {error}", item.label)
-                })?;
+                let bytes = fs::read(&resolved)
+                    .map_err(|error| format!("Impossible de lire « {} » : {error}", item.label))?;
                 sha256(&bytes)
             } else {
                 item.sha256.to_ascii_lowercase()
@@ -1835,9 +1834,7 @@ impl DesignStore {
             .database
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|error| {
-                format!("Impossible d’importer la piste dans la planche : {error}")
-            })?;
+            .map_err(|error| format!("Impossible d’importer la piste dans la planche : {error}"))?;
         ensure_project_still_active(&tx, project_id, &project.folder_id)?;
         ensure_board_row(&tx, project_id, time)?;
         let board_revision: i64 = tx

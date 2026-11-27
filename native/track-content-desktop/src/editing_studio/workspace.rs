@@ -16,8 +16,8 @@ mod composition_render;
 mod composition_silence;
 mod composition_speech;
 mod creative_proposals;
-mod design_review;
 mod design_composition_sync;
+mod design_review;
 mod playback;
 mod render_review;
 mod timeline_tools;
@@ -31,15 +31,15 @@ pub use composition_editor::{
 pub(crate) use composition_editor::{
     Destination, apply_track_payload, capture_track, read_image_preview_scaled,
 };
-pub use composition_render::CompositionRenderState;
 pub use composition_render::CompositionPreviewAsset;
+pub use composition_render::CompositionRenderState;
 pub use composition_silence::CompositionSilenceState;
 pub(crate) use composition_silence::detect_voice_pause_ends;
 pub use composition_speech::{CompositionSpeechJobState, CompositionSpeechState};
 pub use creative_proposals::AppliedProposal;
-pub use design_review::{DesignAnchorTool, DesignUiState};
 use design_composition_sync::DesignCompositionSyncState;
 pub use design_composition_sync::sync_composition_with_design_board;
+pub use design_review::{DesignAnchorTool, DesignUiState};
 pub use timeline_tools::{
     TimelineShareContext, TimelineShareSnapshot, TimelineShareTarget, timeline_share_target_label,
 };

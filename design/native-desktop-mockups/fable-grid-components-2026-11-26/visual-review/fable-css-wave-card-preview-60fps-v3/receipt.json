@@ -1,0 +1,106 @@
+{
+  "format": "track-content-studio-hyperframes-render",
+  "schemaVersion": 1,
+  "runId": "e3eb542e-09fa-429a-b593-dda919d09eb9",
+  "projectId": "gui-fixture",
+  "compositionId": "da1196b4-b95a-430f-a332-1f6a58d41390",
+  "compositionRevision": 4,
+  "compositionName": "Diagnostic Fable",
+  "manifestSha256": "7973eb5fd3b0ef419ba6d0c6100ce3d7d432a29b577ec24796ec53f55afdbe3d",
+  "videoClipVariations": [],
+  "sourceAssets": [],
+  "resolution": {
+    "width": 1080,
+    "height": 1920,
+    "sourceWidth": 1080,
+    "sourceHeight": 1920,
+    "renderScale": 1
+  },
+  "frameRate": {
+    "numerator": 60,
+    "denominator": 1
+  },
+  "color": {
+    "primaries": "bt709",
+    "transfer": "bt709",
+    "matrix": "bt709",
+    "range": "limited"
+  },
+  "frameCount": 96,
+  "durationSeconds": 1.6,
+  "requestedRange": {
+    "startUs": 0,
+    "endUs": 1600000,
+    "renderedStartUs": 0,
+    "renderedEndUs": 1600000
+  },
+  "targetFrames": [],
+  "engine": {
+    "id": "hyperframes",
+    "version": "0.8.41",
+    "runtime": "local Desktop package",
+    "browser": "Google Chrome for Testing 154.0.8037.92",
+    "compositionId": "da1196b4-b95a-430f-a332-1f6a58d41390"
+  },
+  "renderEngine": "HyperFrames 0.8.41 / packaged Chromium",
+  "encoder": {
+    "codec": "h264",
+    "backend": "FFmpeg libopenh264",
+    "pixelFormat": "yuv420p",
+    "profile": "Constrained Baseline",
+    "ffmpegVersion": "ffmpeg version n8.1.2-34-g9b6c8969e0-20260731 Copyright (c) 2000-2026 the FFmpeg developers",
+    "bitstreamFormat": "annexb",
+    "intermediateCodec": "webm",
+    "audioCodec": "aac",
+    "audioSource": "generated silence"
+  },
+  "audioTracks": [],
+  "renderedVideo": {
+    "path": "C:\\Users\\kevin\\.track-content\\worktrees\\a3fe6ffbfddc4799\\TrackContent\\Desktop\\editing-studio\\gui-fixture\\compositions\\da1196b4-b95a-430f-a332-1f6a58d41390\\renders\\preview.mp4",
+    "sizeBytes": 394970,
+    "sha256": "65727eb33191f30069583ab381d82e5c92ae673cc9bd6d0eec0b479f79e0cd76",
+    "codec": "h264",
+    "pixelFormat": "yuv420p",
+    "frameRate": "60/1"
+  },
+  "rawH264": {
+    "sizeBytes": 391244,
+    "sha256": "050a390f888e0c4c3e1c2a7a84af3d723c3b18d08cef9a73d3bca0c083233e0b",
+    "codec": "h264",
+    "bitstreamFormat": "annexb",
+    "profile": "Constrained Baseline"
+  },
+  "intermediateWebm": {
+    "sizeBytes": 1368466,
+    "sha256": "6b653f1b37f0ca6d42170f12a252fe6dd59843f6d738d7bf6cd2cd4706c16894",
+    "frameRate": {
+      "numerator": 60,
+      "denominator": 1
+    },
+    "frameCount": 96
+  },
+  "ffprobeVersion": "ffprobe version n8.1.2-34-g9b6c8969e0-20260731 Copyright (c) 2007-2026 the FFmpeg developers",
+  "startedAt": "2026-11-27T04:12:35.302Z",
+  "completedAt": "2026-11-27T04:13:42.091Z",
+  "status": "completed",
+  "supportedFeatures": [
+    "schema 8 to 11",
+    "images",
+    "video clips at native speed",
+    "graphic clips and VectorRig",
+    "per-clip video effects",
+    "per-video-clip variations and source-audio muting",
+    "text",
+    "text treatments",
+    "text decorations",
+    "motion elements",
+    "composition keyframes",
+    "audio clips",
+    "audio gain and fades",
+    "audio envelopes",
+    "audio ducking",
+    "token timing",
+    "visible and muted tracks",
+    "preview frame extraction"
+  ]
+}

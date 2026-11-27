@@ -50,10 +50,12 @@ fn image_sequencer_add_update_and_slot_operations_are_atomic() {
     .unwrap();
     composition.apply_timeline_edit(&update).unwrap();
     assert_eq!(composition.image_sequencers[0].duration_us, 1_500_000);
-    assert!(composition.image_sequencers[0]
-        .slots
-        .iter()
-        .all(|slot| slot.duration_us == 750_000));
+    assert!(
+        composition.image_sequencers[0]
+            .slots
+            .iter()
+            .all(|slot| slot.duration_us == 750_000)
+    );
 
     let add_slot: TimelineEdit = serde_json::from_str(
         r#"{"action":"edit_image_sequencer_slots","instance_id":"sequencer-a","operation":{"action":"add_slot","asset_id":"image-3","index":1,"duration_us":250000,"label":"Détail"}}"#,
@@ -68,7 +70,10 @@ fn image_sequencer_add_update_and_slot_operations_are_atomic() {
     ))
     .unwrap();
     composition.apply_timeline_edit(&reorder).unwrap();
-    assert_eq!(composition.image_sequencers[0].slots[2].slot_id, added_slot_id);
+    assert_eq!(
+        composition.image_sequencers[0].slots[2].slot_id,
+        added_slot_id
+    );
 
     let set: TimelineEdit = serde_json::from_str(&format!(
         r#"{{"action":"edit_image_sequencer_slots","instance_id":"sequencer-a","operation":{{"action":"set_slot","slot_id":"{added_slot_id}","asset_id":"image-2","duration_us":500000,"label":"Preuve","crop_mode":"contain"}}}}"#
@@ -149,7 +154,11 @@ fn image_sequencer_add_rejects_non_images_and_locked_tracks_without_mutation() {
         *asset_ids = vec!["video-asset".into()];
     }
     let before = composition.clone();
-    assert!(composition.apply_timeline_edit(&invalid_asset_edit).is_err());
+    assert!(
+        composition
+            .apply_timeline_edit(&invalid_asset_edit)
+            .is_err()
+    );
     assert_eq!(composition, before);
 }
 

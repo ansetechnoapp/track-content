@@ -349,11 +349,12 @@ impl Workspace {
                     }
                     self.player_error = None;
                     let media_time = media_time.max(0.0);
-                    let timeline_time = self.subrender_preview.as_ref().map_or(media_time, |asset| {
-                        let duration = asset.duration_us().max(1) as f64 / 1_000_000.0;
-                        let local_time = media_time.rem_euclid(duration);
-                        asset.start_us as f64 / 1_000_000.0 + local_time
-                    });
+                    let timeline_time =
+                        self.subrender_preview.as_ref().map_or(media_time, |asset| {
+                            let duration = asset.duration_us().max(1) as f64 / 1_000_000.0;
+                            let local_time = media_time.rem_euclid(duration);
+                            asset.start_us as f64 / 1_000_000.0 + local_time
+                        });
                     self.current_time_seconds = timeline_time;
                     if self.composition_preview_active {
                         self.composition
@@ -364,9 +365,9 @@ impl Workspace {
                     }
                     if self.subrender_preview.is_none()
                         && let Some(point) = self
-                        .frame_index
-                        .as_ref()
-                        .and_then(|index| index.nearest(timeline_time))
+                            .frame_index
+                            .as_ref()
+                            .and_then(|index| index.nearest(timeline_time))
                     {
                         self.current_frame_index = point.frame_index;
                     }

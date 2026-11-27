@@ -114,7 +114,11 @@ impl TrackClipboardPayload {
         self.items
             .iter()
             .map(ClipboardClipItem::start_us)
-            .chain(self.sequencers.iter().map(|copied| copied.instance.start_us))
+            .chain(
+                self.sequencers
+                    .iter()
+                    .map(|copied| copied.instance.start_us),
+            )
             .min()
             .unwrap_or(0)
     }
@@ -231,8 +235,7 @@ pub(crate) fn capture_track(
         .template_instances
         .iter()
         .filter(|instance| {
-            instance.member_clip_ids.iter().any(on_track)
-                || ids.contains(&instance.master_clip_id)
+            instance.member_clip_ids.iter().any(on_track) || ids.contains(&instance.master_clip_id)
         })
         .count();
     let detached_design_frames = items
@@ -480,7 +483,10 @@ impl CompositionEditorState {
 
     /// Autres chronologies du projet pouvant recevoir une piste : `(id, nom affiché)`.
     pub fn transfer_destinations(&self) -> Vec<(String, String)> {
-        let active_id = self.active.as_ref().map(|active| active.composition_id.as_str());
+        let active_id = self
+            .active
+            .as_ref()
+            .map(|active| active.composition_id.as_str());
         self.compositions
             .iter()
             .filter(|composition| Some(composition.composition_id.as_str()) != active_id)
@@ -591,12 +597,22 @@ impl CompositionEditorState {
             return None;
         };
         let same_chronology = payload.source_composition_id == candidate.composition_id;
-        match apply_track_payload(&mut candidate, payload, destination, timing, self.playhead_us) {
+        match apply_track_payload(
+            &mut candidate,
+            payload,
+            destination,
+            timing,
+            self.playhead_us,
+        ) {
             Ok((track_id, new_ids)) => {
                 let message = format!(
                     "Piste « {} » collée{} : {} clip(s){}.",
                     payload.track_name(),
-                    if same_chronology { "" } else { " depuis une autre chronologie" },
+                    if same_chronology {
+                        ""
+                    } else {
+                        " depuis une autre chronologie"
+                    },
                     new_ids.len(),
                     payload.report().notice_suffix()
                 );
@@ -734,21 +750,27 @@ impl CompositionEditorState {
 
         self.persist_transferred_chronology(updated);
 
-        let verb = if mode == TrackTransferMode::Move { "déplacée" } else { "copiée" };
+        let verb = if mode == TrackTransferMode::Move {
+            "déplacée"
+        } else {
+            "copiée"
+        };
         let mut notice = format!(
             "Piste « {} » {verb} vers « {label} »{}.",
             payload.track_name(),
             payload.report().notice_suffix()
         );
         if mode == TrackTransferMode::Move {
-            let next_selection = active
-                .track_index(track_id)
-                .and_then(|index| {
-                    active
-                        .tracks
-                        .get(if index + 1 < active.tracks.len() { index + 1 } else { index - 1 })
-                        .map(|track| track.track_id.clone())
-                });
+            let next_selection = active.track_index(track_id).and_then(|index| {
+                active
+                    .tracks
+                    .get(if index + 1 < active.tracks.len() {
+                        index + 1
+                    } else {
+                        index - 1
+                    })
+                    .map(|track| track.track_id.clone())
+            });
             if self.apply_edit(TimelineEdit::DeleteTrack {
                 track_id: track_id.to_owned(),
             }) {
@@ -786,8 +808,8 @@ impl CompositionEditorState {
 #[cfg(test)]
 mod tests {
     use super::*;
-use crate::editing_studio::{CompositionTrack, MAX_COMPOSITION_TRACKS};
     use crate::editing_studio::CompositionAssetKind;
+    use crate::editing_studio::{CompositionTrack, MAX_COMPOSITION_TRACKS};
 
     fn sha_hex(ch: char) -> String {
         std::iter::repeat_n(ch, 64).collect()
@@ -809,7 +831,13 @@ use crate::editing_studio::{CompositionTrack, MAX_COMPOSITION_TRACKS};
         }
     }
 
-    fn image(id: &str, asset_id: &str, track: &str, start_us: i64, frame: Option<&str>) -> ImageClip {
+    fn image(
+        id: &str,
+        asset_id: &str,
+        track: &str,
+        start_us: i64,
+        frame: Option<&str>,
+    ) -> ImageClip {
         ImageClip {
             clip_id: id.into(),
             asset_id: asset_id.into(),
@@ -825,8 +853,12 @@ use crate::editing_studio::{CompositionTrack, MAX_COMPOSITION_TRACKS};
     fn source() -> Composition {
         let mut composition = Composition::blank("projet-test", "Source");
         let track = composition.tracks[0].track_id.clone();
-        composition.assets.push(asset("a1", CompositionAssetKind::Image, &sha_hex('1')));
-        composition.assets.push(asset("a2", CompositionAssetKind::Image, &sha_hex('2')));
+        composition
+            .assets
+            .push(asset("a1", CompositionAssetKind::Image, &sha_hex('1')));
+        composition
+            .assets
+            .push(asset("a2", CompositionAssetKind::Image, &sha_hex('2')));
         composition
             .image_clips
             .push(image("c1", "a1", &track, 1_000_000, Some("frame-1")));
@@ -883,12 +915,18 @@ use crate::editing_studio::{CompositionTrack, MAX_COMPOSITION_TRACKS};
         assert!(pasted.iter().all(|clip| clip.design_frame_id.is_none()));
         assert!(pasted.iter().any(|clip| clip.start_us == 1_000_000));
         assert!(pasted.iter().any(|clip| clip.start_us == 4_000_000));
-        assert_eq!(candidate.assets.len(), 2, "les médias identiques sont dédupliqués");
+        assert_eq!(
+            candidate.assets.len(),
+            2,
+            "les médias identiques sont dédupliqués"
+        );
         // L'original garde sa liaison.
-        assert!(candidate
-            .image_clips
-            .iter()
-            .any(|clip| clip.clip_id == "c1" && clip.design_frame_id.is_some()));
+        assert!(
+            candidate
+                .image_clips
+                .iter()
+                .any(|clip| clip.clip_id == "c1" && clip.design_frame_id.is_some())
+        );
     }
 
     #[test]
@@ -924,9 +962,11 @@ use crate::editing_studio::{CompositionTrack, MAX_COMPOSITION_TRACKS};
         let track = composition.tracks[0].track_id.clone();
         let payload = capture_track(&composition, &track).unwrap();
         let mut target = Composition::blank("projet-test", "Cible");
-        target
-            .assets
-            .push(asset("other-id", CompositionAssetKind::Image, &sha_hex('1')));
+        target.assets.push(asset(
+            "other-id",
+            CompositionAssetKind::Image,
+            &sha_hex('1'),
+        ));
         let target_track = target.tracks[0].track_id.clone();
         apply_track_payload(
             &mut target,
@@ -953,30 +993,34 @@ use crate::editing_studio::{CompositionTrack, MAX_COMPOSITION_TRACKS};
 
         let mut locked = composition.clone();
         locked.tracks[0].locked = true;
-        assert!(apply_track_payload(
-            &mut locked,
-            &payload,
-            Destination::Existing(&track),
-            TrackPasteTiming::PreserveOriginalTimecodes,
-            0,
-        )
-        .is_err());
+        assert!(
+            apply_track_payload(
+                &mut locked,
+                &payload,
+                Destination::Existing(&track),
+                TrackPasteTiming::PreserveOriginalTimecodes,
+                0,
+            )
+            .is_err()
+        );
 
         let mut full = composition.clone();
         while full.tracks.len() < MAX_COMPOSITION_TRACKS {
             full.add_track();
         }
-        assert!(apply_track_payload(
-            &mut full,
-            &payload,
-            Destination::NewTrack {
-                insert_after: None,
-                requested_track_id: None,
-            },
-            TrackPasteTiming::PreserveOriginalTimecodes,
-            0,
-        )
-        .is_err());
+        assert!(
+            apply_track_payload(
+                &mut full,
+                &payload,
+                Destination::NewTrack {
+                    insert_after: None,
+                    requested_track_id: None,
+                },
+                TrackPasteTiming::PreserveOriginalTimecodes,
+                0,
+            )
+            .is_err()
+        );
     }
 
     #[test]

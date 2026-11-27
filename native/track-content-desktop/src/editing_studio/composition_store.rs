@@ -233,8 +233,8 @@ impl StudioStore {
             )
             .optional()
             .map_err(|error| format!("Impossible de lire l’ordre des chronologies : {error}"))?;
-        if let Some(saved_order) = saved_order
-            .and_then(|value| serde_json::from_str::<Vec<String>>(&value).ok())
+        if let Some(saved_order) =
+            saved_order.and_then(|value| serde_json::from_str::<Vec<String>>(&value).ok())
         {
             let order_by_id = saved_order
                 .into_iter()
@@ -261,7 +261,9 @@ impl StudioStore {
         composition_ids: &[String],
     ) -> Result<(), String> {
         if self.active_project(project_id)?.archived {
-            return Err("Une chronologie ne peut pas être réordonnée dans un projet archivé.".into());
+            return Err(
+                "Une chronologie ne peut pas être réordonnée dans un projet archivé.".into(),
+            );
         }
         if composition_ids.len() > 10_000
             || composition_ids
@@ -274,8 +276,9 @@ impl StudioStore {
         if unique_ids.len() != composition_ids.len() {
             return Err("L’ordre des chronologies contient un identifiant en double.".into());
         }
-        let serialized = serde_json::to_string(composition_ids)
-            .map_err(|error| format!("Impossible de préparer l’ordre des chronologies : {error}"))?;
+        let serialized = serde_json::to_string(composition_ids).map_err(|error| {
+            format!("Impossible de préparer l’ordre des chronologies : {error}")
+        })?;
         self.database
             .connection
             .execute(
@@ -290,7 +293,9 @@ impl StudioStore {
                     now_ms()
                 ],
             )
-            .map_err(|error| format!("Impossible d’enregistrer l’ordre des chronologies : {error}"))?;
+            .map_err(|error| {
+                format!("Impossible d’enregistrer l’ordre des chronologies : {error}")
+            })?;
         Ok(())
     }
 
@@ -534,10 +539,13 @@ impl StudioStore {
                     })?;
                 }
                 Err(_) => {
-                    tx.execute("DELETE FROM app_settings WHERE setting_key = ?1", [&order_key])
-                        .map_err(|error| {
-                            format!("Impossible de nettoyer l’ordre des chronologies : {error}")
-                        })?;
+                    tx.execute(
+                        "DELETE FROM app_settings WHERE setting_key = ?1",
+                        [&order_key],
+                    )
+                    .map_err(|error| {
+                        format!("Impossible de nettoyer l’ordre des chronologies : {error}")
+                    })?;
                 }
             }
         }
@@ -756,7 +764,12 @@ mod tests {
             .unwrap();
         assert!(
             store
-                .delete_composition_checked("studio-fixture", &first.composition_id, first.revision, true)
+                .delete_composition_checked(
+                    "studio-fixture",
+                    &first.composition_id,
+                    first.revision,
+                    true
+                )
                 .is_err()
         );
         let second = store
@@ -773,7 +786,12 @@ mod tests {
                 .is_err()
         );
         store
-            .delete_composition_checked("studio-fixture", &second.composition_id, second.revision, true)
+            .delete_composition_checked(
+                "studio-fixture",
+                &second.composition_id,
+                second.revision,
+                true,
+            )
             .unwrap();
         assert_eq!(store.list_compositions("studio-fixture").unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&root);

@@ -1,0 +1,255 @@
+{
+  "format": "track-content-studio-hyperframes-render",
+  "schemaVersion": 1,
+  "runId": "ad4c9a96-2ce8-4bab-9c96-9db59a8e622f",
+  "projectId": "gui-fable-preview-8b931a8c49d94e4ea93f41b55ea09f34",
+  "compositionId": "e581ab8b-5d6b-4568-ab20-d3b303bac69f",
+  "compositionRevision": 4,
+  "compositionName": "Diagnostic Fable",
+  "manifestSha256": "b500daeb9799ee0fb045f51aa7c12b72a373080a92c736e6a151d88eee035411",
+  "videoClipVariations": [],
+  "sourceAssets": [],
+  "resolution": {
+    "width": 360,
+    "height": 640,
+    "sourceWidth": 1080,
+    "sourceHeight": 1920,
+    "renderScale": 0.3333333333333333
+  },
+  "frameRate": {
+    "numerator": 60,
+    "denominator": 1
+  },
+  "color": {
+    "primaries": "bt709",
+    "transfer": "bt709",
+    "matrix": "bt709",
+    "range": "limited"
+  },
+  "frameCount": 120,
+  "durationSeconds": 2,
+  "requestedRange": {
+    "startUs": 0,
+    "endUs": 2000000,
+    "renderedStartUs": 0,
+    "renderedEndUs": 2000000
+  },
+  "targetFrames": [
+    {
+      "timeUs": 0,
+      "frameIndex": 0,
+      "path": "frames/frame-001.png",
+      "sizeBytes": 85118,
+      "sha256": "611f2a49e715e594dafeafba288842373d822c3a9844a620077e603d3f23116d"
+    },
+    {
+      "timeUs": 100000,
+      "frameIndex": 6,
+      "path": "frames/frame-002.png",
+      "sizeBytes": 84392,
+      "sha256": "7900759dc44faba7de5a5e75d98a4e6694a7f54389ff995fca67638ef21a36b2"
+    },
+    {
+      "timeUs": 200000,
+      "frameIndex": 12,
+      "path": "frames/frame-003.png",
+      "sizeBytes": 64485,
+      "sha256": "98f747264b1bf59562b9a3fa4ad4c5e4e6ed00cd3f41817a148bb6e81708c278"
+    },
+    {
+      "timeUs": 300000,
+      "frameIndex": 18,
+      "path": "frames/frame-004.png",
+      "sizeBytes": 73471,
+      "sha256": "2a050201dce1c1b25d5b0a9acd1a5c953e15d8e33d09f349ee253812c564618c"
+    },
+    {
+      "timeUs": 400000,
+      "frameIndex": 24,
+      "path": "frames/frame-005.png",
+      "sizeBytes": 100686,
+      "sha256": "cb273e2a67ed891d5c7569fa803c6c33d7baf23be38fc701472b1401e3d65fbe"
+    },
+    {
+      "timeUs": 500000,
+      "frameIndex": 30,
+      "path": "frames/frame-006.png",
+      "sizeBytes": 99225,
+      "sha256": "b53bf43c7c7abbc9a7672e7dc59d6df7d9c236bfd9f44a8cbb4c07f7709e960f"
+    },
+    {
+      "timeUs": 600000,
+      "frameIndex": 36,
+      "path": "frames/frame-007.png",
+      "sizeBytes": 90107,
+      "sha256": "f32d3471aecc0d5fe2423ff579b07db29082f844edbb6095c361c4bfb6ddab0a"
+    },
+    {
+      "timeUs": 700000,
+      "frameIndex": 42,
+      "path": "frames/frame-008.png",
+      "sizeBytes": 98367,
+      "sha256": "7b4268441f0b3ca5bc17decc3ec2b99fbfcf5c7991fced2a83186e6060e2cc08"
+    },
+    {
+      "timeUs": 800000,
+      "frameIndex": 48,
+      "path": "frames/frame-009.png",
+      "sizeBytes": 98325,
+      "sha256": "924e7a7c32a17014a1a196df72571031d7548a754ff755b3823804b670b11317"
+    },
+    {
+      "timeUs": 900000,
+      "frameIndex": 54,
+      "path": "frames/frame-010.png",
+      "sizeBytes": 98325,
+      "sha256": "924e7a7c32a17014a1a196df72571031d7548a754ff755b3823804b670b11317"
+    },
+    {
+      "timeUs": 1000000,
+      "frameIndex": 60,
+      "path": "frames/frame-011.png",
+      "sizeBytes": 98325,
+      "sha256": "924e7a7c32a17014a1a196df72571031d7548a754ff755b3823804b670b11317"
+    },
+    {
+      "timeUs": 1100000,
+      "frameIndex": 66,
+      "path": "frames/frame-012.png",
+      "sizeBytes": 98325,
+      "sha256": "924e7a7c32a17014a1a196df72571031d7548a754ff755b3823804b670b11317"
+    },
+    {
+      "timeUs": 1200000,
+      "frameIndex": 72,
+      "path": "frames/frame-013.png",
+      "sizeBytes": 98325,
+      "sha256": "924e7a7c32a17014a1a196df72571031d7548a754ff755b3823804b670b11317"
+    },
+    {
+      "timeUs": 1300000,
+      "frameIndex": 78,
+      "path": "frames/frame-014.png",
+      "sizeBytes": 98325,
+      "sha256": "924e7a7c32a17014a1a196df72571031d7548a754ff755b3823804b670b11317"
+    },
+    {
+      "timeUs": 1400000,
+      "frameIndex": 84,
+      "path": "frames/frame-015.png",
+      "sizeBytes": 98325,
+      "sha256": "924e7a7c32a17014a1a196df72571031d7548a754ff755b3823804b670b11317"
+    },
+    {
+      "timeUs": 1500000,
+      "frameIndex": 90,
+      "path": "frames/frame-016.png",
+      "sizeBytes": 98325,
+      "sha256": "924e7a7c32a17014a1a196df72571031d7548a754ff755b3823804b670b11317"
+    },
+    {
+      "timeUs": 1600000,
+      "frameIndex": 96,
+      "path": "frames/frame-017.png",
+      "sizeBytes": 90810,
+      "sha256": "8318197fd4e396457ba68c9f81c8d5cf396b51204926a64b835ca89eff4e31f5"
+    },
+    {
+      "timeUs": 1700000,
+      "frameIndex": 102,
+      "path": "frames/frame-018.png",
+      "sizeBytes": 90810,
+      "sha256": "8318197fd4e396457ba68c9f81c8d5cf396b51204926a64b835ca89eff4e31f5"
+    },
+    {
+      "timeUs": 1800000,
+      "frameIndex": 108,
+      "path": "frames/frame-019.png",
+      "sizeBytes": 90810,
+      "sha256": "8318197fd4e396457ba68c9f81c8d5cf396b51204926a64b835ca89eff4e31f5"
+    },
+    {
+      "timeUs": 1900000,
+      "frameIndex": 114,
+      "path": "frames/frame-020.png",
+      "sizeBytes": 90810,
+      "sha256": "8318197fd4e396457ba68c9f81c8d5cf396b51204926a64b835ca89eff4e31f5"
+    }
+  ],
+  "engine": {
+    "id": "hyperframes",
+    "version": "0.8.41",
+    "runtime": "local Desktop package",
+    "browser": "Google Chrome for Testing 154.0.8037.92",
+    "compositionId": "e581ab8b-5d6b-4568-ab20-d3b303bac69f"
+  },
+  "renderEngine": "HyperFrames 0.8.41 / packaged Chromium",
+  "encoder": {
+    "codec": "h264",
+    "backend": "FFmpeg libopenh264",
+    "pixelFormat": "yuv420p",
+    "profile": "Constrained Baseline",
+    "ffmpegVersion": "ffmpeg version n8.1.2-34-g9b6c8969e0-20260731 Copyright (c) 2000-2026 the FFmpeg developers",
+    "bitstreamFormat": "annexb",
+    "intermediateCodec": "webm",
+    "audioCodec": "aac",
+    "audioSource": "generated silence"
+  },
+  "audioTracks": [],
+  "renderedVideo": {
+    "path": "preview.mp4",
+    "sizeBytes": 145447,
+    "sha256": "658cbf7ade50b802adfff692df0ef09ad9a3eff3b98f0465a6b9e11432b78485",
+    "codec": "h264",
+    "pixelFormat": "yuv420p",
+    "frameRate": "60/1",
+    "sourcePath": "C:\\Users\\kevin\\.track-content\\TrackContent\\Desktop\\editing-studio\\gui-fable-preview-8b931a8c49d94e4ea93f41b55ea09f34\\compositions\\e581ab8b-5d6b-4568-ab20-d3b303bac69f\\preview-renders-v3\\preview.mp4"
+  },
+  "rawH264": {
+    "sizeBytes": 141148,
+    "sha256": "c55f97b21edf307e16287d9501dcd1e289fd892af1234f87c38ffed17b8033c2",
+    "codec": "h264",
+    "bitstreamFormat": "annexb",
+    "profile": "Constrained Baseline"
+  },
+  "intermediateWebm": {
+    "sizeBytes": 144024,
+    "sha256": "c5009542d8e73064a8c0eb05f08a346290ac4fcfa196277c5cc1040a4e1af19f",
+    "frameRate": {
+      "numerator": 60,
+      "denominator": 1
+    },
+    "frameCount": 120
+  },
+  "ffprobeVersion": "ffprobe version n8.1.2-34-g9b6c8969e0-20260731 Copyright (c) 2007-2026 the FFmpeg developers",
+  "startedAt": "2026-11-27T01:33:18.87Z",
+  "completedAt": "2026-11-27T01:34:50.372Z",
+  "status": "completed",
+  "supportedFeatures": [
+    "schema 8 to 11",
+    "images",
+    "video clips at native speed",
+    "graphic clips and VectorRig",
+    "per-clip video effects",
+    "per-video-clip variations and source-audio muting",
+    "text",
+    "text treatments",
+    "text decorations",
+    "motion elements",
+    "composition keyframes",
+    "audio clips",
+    "audio gain and fades",
+    "audio envelopes",
+    "audio ducking",
+    "token timing",
+    "visible and muted tracks",
+    "preview frame extraction"
+  ],
+  "template": {
+    "id": "fable-css-wave-card",
+    "manifestSha256": "e7debdc5aa784ae3e5690032a9f5798e02e1a95e90e50e9ccbda021ccaaa620c",
+    "skillVersion": "1.4.0",
+    "linkedSkillSha256": "52306edbc5c64f15e7c3cddbf43f4e476fd6d120666be48ed7e4cb690196986f",
+    "verification": "verified"
+  }
+}

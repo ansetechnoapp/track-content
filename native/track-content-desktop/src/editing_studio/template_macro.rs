@@ -11,8 +11,8 @@ use super::composition::{
 };
 use super::template_manifest::{
     TemplateManifest, TemplateParameterKind, TemplateRecipeClip, TemplateRecipeClipKind,
-    TemplateRecipeKeyframe, TemplateRecipeStyle, aspect_ratio_allowed, find_any_manifest, parameter_object,
-    resolve_parameters,
+    TemplateRecipeKeyframe, TemplateRecipeStyle, aspect_ratio_allowed, find_any_manifest,
+    parameter_object, resolve_parameters,
 };
 use super::text_audio::{TextRole, TextTreatment};
 
@@ -26,7 +26,13 @@ pub fn apply_template(
     requested_instance_id: Option<&str>,
 ) -> Result<TemplateInstanceMetadata, String> {
     let manifest = find_any_manifest(template_id)?;
-    apply_template_manifest(composition, manifest, start_us, provided_parameters, requested_instance_id)
+    apply_template_manifest(
+        composition,
+        manifest,
+        start_us,
+        provided_parameters,
+        requested_instance_id,
+    )
 }
 
 pub(super) fn apply_template_manifest(
@@ -116,16 +122,16 @@ fn apply_template_inner(
         merged_parameters.insert(key.clone(), value.clone());
     }
     let parameters = resolve_parameters(&manifest, &merged_parameters)?;
-    let duration_seconds = parameters
+    let requested_duration_us = parameters
         .get("durationSeconds")
         .and_then(Value::as_u64)
-        .and_then(|seconds| u32::try_from(seconds).ok())
-        .unwrap_or(manifest.duration_seconds_default);
-    let [minimum_duration, maximum_duration] = manifest.duration_seconds_range;
-    if !(minimum_duration..=maximum_duration).contains(&duration_seconds) {
+        .and_then(|seconds| i64::try_from(seconds).ok())
+        .and_then(|seconds| seconds.checked_mul(1_000_000));
+    let duration_us = requested_duration_us.unwrap_or_else(|| manifest.default_duration_us());
+    let [minimum_duration_us, maximum_duration_us] = manifest.duration_range_us();
+    if !(minimum_duration_us..=maximum_duration_us).contains(&duration_us) {
         return Err("La durée demandée est hors des limites du template.".into());
     }
-    let duration_us = i64::from(duration_seconds) * 1_000_000;
     if start_us.saturating_add(duration_us) > super::MAX_COMPOSITION_DURATION_US {
         return Err("Le template dépasserait les six heures autorisées.".into());
     }
@@ -133,6 +139,24 @@ fn apply_template_inner(
     composition.prune_empty_template_tracks();
     let mut track_ids = BTreeMap::new();
     let span_end_us = start_us.saturating_add(duration_us);
+    // Intervalle réellement occupé par chaque piste de la recette, à l'échelle
+    // de la durée demandée. Un playbook qui ne touche une piste que tard permet
+    // ainsi de recycler une piste occupée tôt par un autre gabarit.
+    let recipe_scale = duration_us as f64 / manifest.default_duration_us().max(1) as f64;
+    let mut track_spans = HashMap::<&str, (i64, i64)>::new();
+    for recipe_clip in &manifest.timeline_recipe.clips {
+        let clip_start_us =
+            start_us.saturating_add(((recipe_clip.offset_us as f64) * recipe_scale).round() as i64);
+        let clip_duration_us = ((recipe_clip.duration_us as f64) * recipe_scale).round() as i64;
+        let clip_end_us = clip_start_us
+            .saturating_add(clip_duration_us)
+            .min(span_end_us);
+        let span = track_spans
+            .entry(recipe_clip.track.as_str())
+            .or_insert((clip_start_us, clip_end_us));
+        span.0 = span.0.min(clip_start_us);
+        span.1 = span.1.max(clip_end_us);
+    }
     for track_recipe in &manifest.timeline_recipe.tracks {
         let retained_id = previous
             .as_ref()
@@ -151,15 +175,17 @@ fn apply_template_inner(
                 track_recipe.name
             ));
         }
-        let is_backdrop = track_recipe.name == "V_Fond";
         let stable_name = format!("template/{}/{}", manifest.id, track_recipe.name);
+        let (track_start_us, track_end_us) = track_spans
+            .get(track_recipe.name.as_str())
+            .copied()
+            .unwrap_or((start_us, span_end_us));
         let existing = retained_id.or_else(|| {
             resolve_pooled_template_track(
                 composition,
                 &stable_name,
-                is_backdrop,
-                start_us,
-                span_end_us,
+                track_start_us,
+                track_end_us,
                 &track_ids,
             )
         });
@@ -167,7 +193,7 @@ fn apply_template_inner(
             track_id
         } else {
             if composition.tracks.len() >= super::MAX_COMPOSITION_TRACKS {
-                return Err("La composition a atteint sa limite de 32 pistes.".into());
+                return Err(super::track_limit_reached_message());
             }
             let track_id = uuid::Uuid::new_v4().to_string();
             let suffix = composition
@@ -215,8 +241,7 @@ fn apply_template_inner(
         .map(|instance| instance.role_clip_ids.clone())
         .unwrap_or_default();
     let mut role_indices = HashMap::<String, usize>::new();
-    let scale =
-        duration_us as f64 / (i64::from(manifest.duration_seconds_default) * 1_000_000) as f64;
+    let scale = duration_us as f64 / manifest.default_duration_us().max(1) as f64;
     let mut generated = Vec::with_capacity(manifest.timeline_recipe.clips.len());
     for recipe in &manifest.timeline_recipe.clips {
         if let Some(expected_index) = recipe.list_index {
@@ -294,7 +319,10 @@ fn apply_template_inner(
         if manifest.kind.as_deref() == Some("playbook")
             && let Some(previous) = &previous
             && let GeneratedTemplateClip::Text { clip, .. } = &mut generated_clip
-            && let Some(edited) = composition.text_clips.iter().find(|old| old.clip_id == clip.clip_id)
+            && let Some(edited) = composition
+                .text_clips
+                .iter()
+                .find(|old| old.clip_id == clip.clip_id)
             && edited.text != clip.text
         {
             let style = recipe.effective_style_for(aspect_ratio_key);
@@ -305,7 +333,9 @@ fn apply_template_inner(
                     &clip.text,
                     style.font_size_px.unwrap_or(32.0),
                     style.auto_shrink_min_px,
-                    clip.box_style.as_ref().and_then(|box_style| box_style.width_percent),
+                    clip.box_style
+                        .as_ref()
+                        .and_then(|box_style| box_style.width_percent),
                     f64::from(composition.width.max(1)),
                 );
             }
@@ -322,13 +352,17 @@ fn apply_template_inner(
         .filter(|clip_id| !desired_ids.contains(clip_id.as_str()))
         .cloned()
         .collect::<Vec<_>>();
-    let old_member_ids = old_members.iter().map(String::as_str).collect::<HashSet<_>>();
+    let old_member_ids = old_members
+        .iter()
+        .map(String::as_str)
+        .collect::<HashSet<_>>();
     composition.keyframes.retain(|keyframe| {
         if old_generated_keyframe_ids.contains(&keyframe.keyframe_id) {
             return false;
         }
         if old_member_ids.contains(keyframe.clip_id.as_str()) {
-            return can_preserve_custom_keyframes && desired_ids.contains(keyframe.clip_id.as_str());
+            return can_preserve_custom_keyframes
+                && desired_ids.contains(keyframe.clip_id.as_str());
         }
         true
     });
@@ -417,7 +451,9 @@ fn apply_template_inner(
         parameters,
         start_us,
         duration_us,
-        is_collapsed: previous.as_ref().is_none_or(|previous| previous.is_collapsed),
+        is_collapsed: previous
+            .as_ref()
+            .is_none_or(|previous| previous.is_collapsed),
     };
     composition.template_instances.push(metadata.clone());
     composition.normalize_linked_clip_groups();
@@ -484,18 +520,17 @@ fn apply_template_component_inner(
         ));
     }
     let parameters = resolve_parameters(&manifest, provided_parameters)?;
-    let duration_seconds = parameters
+    let requested_duration_us = parameters
         .get("durationSeconds")
         .and_then(Value::as_u64)
-        .and_then(|seconds| u32::try_from(seconds).ok())
-        .unwrap_or(manifest.duration_seconds_default);
-    let [minimum_duration, maximum_duration] = manifest.duration_seconds_range;
-    if !(minimum_duration..=maximum_duration).contains(&duration_seconds) {
+        .and_then(|seconds| i64::try_from(seconds).ok())
+        .and_then(|seconds| seconds.checked_mul(1_000_000));
+    let duration_us = requested_duration_us.unwrap_or_else(|| manifest.default_duration_us());
+    let [minimum_duration_us, maximum_duration_us] = manifest.duration_range_us();
+    if !(minimum_duration_us..=maximum_duration_us).contains(&duration_us) {
         return Err("La durée demandée est hors des limites du template.".into());
     }
-    let duration_us = i64::from(duration_seconds) * 1_000_000;
-    let scale =
-        duration_us as f64 / (i64::from(manifest.duration_seconds_default) * 1_000_000) as f64;
+    let scale = duration_us as f64 / manifest.default_duration_us().max(1) as f64;
     let min_offset_us = recipe_clips
         .iter()
         .map(|clip| clip.offset_us)
@@ -537,8 +572,7 @@ fn apply_template_component_inner(
         {
             continue;
         }
-        let rel_offset_us =
-            ((recipe.offset_us - min_offset_us) as f64 * scale).round() as i64;
+        let rel_offset_us = ((recipe.offset_us - min_offset_us) as f64 * scale).round() as i64;
         let clip_duration_us = ((recipe.duration_us as f64) * scale)
             .round()
             .min((duration_us - rel_offset_us) as f64) as i64;
@@ -631,12 +665,14 @@ fn track_interval_is_free(
 fn resolve_pooled_template_track(
     composition: &Composition,
     stable_name: &str,
-    is_backdrop: bool,
     start_us: i64,
     end_us: i64,
     already_assigned: &BTreeMap<String, String>,
 ) -> Option<String> {
-    let assigned_ids = already_assigned.values().map(String::as_str).collect::<HashSet<_>>();
+    let assigned_ids = already_assigned
+        .values()
+        .map(String::as_str)
+        .collect::<HashSet<_>>();
     // 1. Exact stable track match first (preserves single-template naming & all tests)
     if let Some(track) = composition.tracks.iter().find(|track| {
         track.name == stable_name
@@ -648,21 +684,19 @@ fn resolve_pooled_template_track(
         return Some(track.track_id.clone());
     }
     // 2. Pool across existing template tracks once composition track count grows (>= 14)
-    // so dozens of templates can live in one timeline without hitting MAX_COMPOSITION_TRACKS (32).
+    // so dozens of templates can live in one timeline without hitting MAX_COMPOSITION_TRACKS.
     if composition.tracks.len() < 14 {
         return None;
     }
+    let role_suffix = stable_name.rsplit('/').next()?;
+    let expected_suffix = format!("/{role_suffix}");
     composition
         .tracks
         .iter()
         .find(|track| {
             let is_template_track =
                 track.name.starts_with("template/") || track.name.starts_with("brique/");
-            let role_matches = if is_backdrop {
-                track.name.ends_with("/V_Fond")
-            } else {
-                !track.name.ends_with("/V_Fond")
-            };
+            let role_matches = track.name.ends_with(&expected_suffix);
             is_template_track
                 && role_matches
                 && !track.locked
@@ -706,7 +740,9 @@ fn resolve_brick_track(
     if composition.tracks.len() >= 26 {
         if let Some(pooled) = composition.tracks.iter().find(|track| {
             (track.name.starts_with("brique/") || track.name.starts_with("template/"))
-                && !track.name.ends_with("/V_Fond")
+                && !super::template_manifest::is_backdrop_track_name(
+                    track.name.rsplit('/').next().unwrap_or(""),
+                )
                 && !track.locked
                 && track.visible
                 && track_interval_is_free(composition, &track.track_id, start_us, end_us)
@@ -715,7 +751,7 @@ fn resolve_brick_track(
         }
     }
     if composition.tracks.len() >= super::MAX_COMPOSITION_TRACKS {
-        return Err("La composition a atteint sa limite de 32 pistes.".into());
+        return Err(super::track_limit_reached_message());
     }
     let track_id = uuid::Uuid::new_v4().to_string();
     composition.tracks.push(CompositionTrack {
@@ -735,13 +771,17 @@ fn legacy_generated_keyframe_ids(
 ) -> Result<HashSet<String>, String> {
     let mut generated_ids = HashSet::new();
     let mut role_indices = HashMap::<String, usize>::new();
-    let time_scale = instance.duration_us as f64
-        / (i64::from(manifest.duration_seconds_default) * 1_000_000) as f64;
+    let time_scale = instance.duration_us as f64 / manifest.default_duration_us().max(1) as f64;
 
     for recipe in &manifest.timeline_recipe.clips {
         if let Some(expected_index) = recipe.list_index {
-            let (list_key, template_index) = first_list_token(&recipe.text_template)
-                .ok_or_else(|| format!("Le rôle « {} » a perdu son placeholder de liste.", recipe.role))?;
+            let (list_key, template_index) =
+                first_list_token(&recipe.text_template).ok_or_else(|| {
+                    format!(
+                        "Le rôle « {} » a perdu son placeholder de liste.",
+                        recipe.role
+                    )
+                })?;
             if template_index != expected_index {
                 return Err(format!(
                     "Le rôle « {} » a un listIndex différent de son placeholder.",
@@ -801,6 +841,8 @@ enum GeneratedTemplateClip {
         clip: TextClip,
         keyframes: Vec<CompositionKeyframe>,
         line_height_px: Option<f32>,
+        font_family: Option<String>,
+        letter_spacing_px: Option<f32>,
     },
     Graphic {
         role: String,
@@ -858,6 +900,8 @@ fn insert_generated_clip(
             clip,
             keyframes,
             line_height_px,
+            font_family,
+            letter_spacing_px,
             ..
         } => {
             let max_width_percent = clip
@@ -879,6 +923,8 @@ fn insert_generated_clip(
             treatment.font_weight = if clip.bold { 700 } else { 400 };
             treatment.line_height =
                 line_height_px.unwrap_or(clip.font_size_px * 1.08) / clip.font_size_px.max(1.0);
+            treatment.font_family = font_family;
+            treatment.letter_spacing_px = letter_spacing_px.unwrap_or_default();
             treatment.max_width_percent = max_width_percent.unwrap_or(84.0);
             composition
                 .text_audio
@@ -888,21 +934,29 @@ fn insert_generated_clip(
             composition.text_clips.push(clip);
             keyframes
         }
-        GeneratedTemplateClip::Image { clip, keyframes, .. } => {
+        GeneratedTemplateClip::Image {
+            clip, keyframes, ..
+        } => {
             composition.image_clips.push(clip);
             keyframes
         }
-        GeneratedTemplateClip::Graphic { clip, keyframes, .. } => {
+        GeneratedTemplateClip::Graphic {
+            clip, keyframes, ..
+        } => {
             composition.graphic_clips.push(clip);
             keyframes
         }
-        GeneratedTemplateClip::Video { clip, keyframes, .. } => {
+        GeneratedTemplateClip::Video {
+            clip, keyframes, ..
+        } => {
             let id = clip.clip_id.clone();
             composition.video_clips.push(clip);
             composition.set_video_fit_mode(&id, MediaFitMode::Contain)?;
             keyframes
         }
-        GeneratedTemplateClip::Audio { clip, keyframes, .. } => {
+        GeneratedTemplateClip::Audio {
+            clip, keyframes, ..
+        } => {
             composition.audio_clips.push(clip);
             keyframes
         }
@@ -917,7 +971,9 @@ fn render_recipe_text(
     parameters: &BTreeMap<String, Value>,
 ) -> Result<String, String> {
     let text = if recipe.text_template.is_empty() {
-        recipe.parameter_key.as_ref()
+        recipe
+            .parameter_key
+            .as_ref()
             .and_then(|key| parameters.get(key))
             .and_then(Value::as_str)
             .unwrap_or_default()
@@ -988,6 +1044,8 @@ fn build_recipe_clip(
                 },
                 keyframes,
                 line_height_px: style.line_height,
+                font_family: style.font_family.clone(),
+                letter_spacing_px: style.letter_spacing_px,
             })
         }
         TemplateRecipeClipKind::Graphic => {
@@ -1010,10 +1068,7 @@ fn build_recipe_clip(
                     track_id: track_id.to_owned(),
                     start_us,
                     duration_us,
-                    label: recipe
-                        .label
-                        .clone()
-                        .unwrap_or_else(|| recipe.role.clone()),
+                    label: recipe.label.clone().unwrap_or_else(|| recipe.role.clone()),
                     color_hex: color,
                     x_percent: style.x_percent.unwrap_or(50.0),
                     y_percent: style.y_percent.unwrap_or(50.0),
@@ -1228,7 +1283,9 @@ fn render_text_template(
             } else if let Some(number) = value.as_u64() {
                 rendered.push_str(&number.to_string());
             } else {
-                return Err(format!("Le paramètre « {token} » ne peut pas remplir un texte."));
+                return Err(format!(
+                    "Le paramètre « {token} » ne peut pas remplir un texte."
+                ));
             }
         }
         remainder = &after_open[close + 2..];
@@ -1290,24 +1347,26 @@ fn build_box_style(
     };
     let procedural_flag_pattern = match style.procedural_flag_pattern_parameter.as_deref() {
         Some(key) => {
-            let pattern = parameters
-                .get(key)
-                .and_then(Value::as_str)
-                .ok_or_else(|| format!("Le paramètre de drapeau « {key} » est absent ou invalide."))?;
+            let pattern = parameters.get(key).and_then(Value::as_str).ok_or_else(|| {
+                format!("Le paramètre de drapeau « {key} » est absent ou invalide.")
+            })?;
             match pattern {
                 "none" => None,
                 "ghana" | "senegal" | "nigeria" => Some(pattern.to_owned()),
-                _ => return Err(format!("Le motif de drapeau « {pattern} » n’est pas pris en charge.")),
+                _ => {
+                    return Err(format!(
+                        "Le motif de drapeau « {pattern} » n’est pas pris en charge."
+                    ));
+                }
             }
         }
         None => None,
     };
     let procedural_pattern = match style.procedural_pattern_parameter.as_deref() {
         Some(key) => {
-            let pattern = parameters
-                .get(key)
-                .and_then(Value::as_str)
-                .ok_or_else(|| format!("Le paramètre de motif motion « {key} » est absent ou invalide."))?;
+            let pattern = parameters.get(key).and_then(Value::as_str).ok_or_else(|| {
+                format!("Le paramètre de motif motion « {key} » est absent ou invalide.")
+            })?;
             if super::composition::is_supported_procedural_motion_pattern(pattern) {
                 Some(pattern.to_owned())
             } else {
@@ -1376,9 +1435,13 @@ fn compute_auto_shrunk_font_size(
     if longest_line_chars <= 1.0 {
         return base_font_size;
     }
-    let box_px = composition_width * f64::from(width_percent.unwrap_or(84.0).clamp(10.0, 100.0)) / 100.0;
-    let estimated_fit = (box_px / (longest_line_chars * 0.58)).max(f64::from(min_px.max(8.0))) as f32;
-    base_font_size.min(estimated_fit).max(min_px.min(base_font_size))
+    let box_px =
+        composition_width * f64::from(width_percent.unwrap_or(84.0).clamp(10.0, 100.0)) / 100.0;
+    let estimated_fit =
+        (box_px / (longest_line_chars * 0.58)).max(f64::from(min_px.max(8.0))) as f32;
+    base_font_size
+        .min(estimated_fit)
+        .max(min_px.min(base_font_size))
 }
 
 fn apply_media_style_transform(
@@ -1404,8 +1467,20 @@ fn apply_media_style_transform(
     let source_width = f64::from(asset_width.max(1));
     let source_height = f64::from(asset_height.max(1));
     let base_scale = (width / source_width).min(height / source_height);
-    let target_width = width * f64::from(box_style.and_then(|style| style.width_percent).unwrap_or(100.0)) / 100.0;
-    let target_height = height * f64::from(box_style.and_then(|style| style.height_percent).unwrap_or(100.0)) / 100.0;
+    let target_width = width
+        * f64::from(
+            box_style
+                .and_then(|style| style.width_percent)
+                .unwrap_or(100.0),
+        )
+        / 100.0;
+    let target_height = height
+        * f64::from(
+            box_style
+                .and_then(|style| style.height_percent)
+                .unwrap_or(100.0),
+        )
+        / 100.0;
     let fit_scale = (target_width / (source_width * base_scale.max(0.0001)))
         .min(target_height / (source_height * base_scale.max(0.0001)))
         .clamp(0.01, 20.0);
@@ -1545,6 +1620,7 @@ pub fn template_instance_summary(instance: &TemplateInstanceMetadata) -> Value {
 mod tests {
     use super::{
         GeneratedTemplateClip, apply_template, apply_template_component, build_recipe_clip,
+        resolve_pooled_template_track,
     };
     use crate::editing_studio::{
         AnimationProperty, Composition, CompositionAspectRatio, CompositionAsset,
@@ -1603,21 +1679,18 @@ mod tests {
             .iter()
             .find(|clip| clip.clip_id == instance.role_clip_ids["option_text"][0])
             .unwrap();
-        assert_eq!((first_option.x_percent, first_option.y_percent), (50.0, 48.0));
+        assert_eq!(
+            (first_option.x_percent, first_option.y_percent),
+            (50.0, 48.0)
+        );
         composition.validate().unwrap();
     }
 
     #[test]
     fn title_card_basic_keeps_its_portrait_layout() {
         let mut composition = portrait_composition();
-        let instance = apply_template(
-            &mut composition,
-            "title-card-basic",
-            0,
-            &Map::new(),
-            None,
-        )
-        .unwrap();
+        let instance =
+            apply_template(&mut composition, "title-card-basic", 0, &Map::new(), None).unwrap();
         let title = composition
             .text_clips
             .iter()
@@ -1629,9 +1702,16 @@ mod tests {
             .find(|clip| clip.clip_id == instance.role_clip_ids["subtitle_text"][0])
             .unwrap();
 
-        assert_eq!((title.x_percent, title.y_percent, title.font_size_px), (50.0, 42.0, 72.0));
         assert_eq!(
-            (subtitle.x_percent, subtitle.y_percent, subtitle.font_size_px),
+            (title.x_percent, title.y_percent, title.font_size_px),
+            (50.0, 42.0, 72.0)
+        );
+        assert_eq!(
+            (
+                subtitle.x_percent,
+                subtitle.y_percent,
+                subtitle.font_size_px
+            ),
             (50.0, 56.0, 31.0)
         );
         composition.validate().unwrap();
@@ -1644,9 +1724,14 @@ mod tests {
             "Fable CSS",
             CompositionAspectRatio::Landscape16x9,
         );
-        let instance =
-            apply_template(&mut composition, "fable-css-wave-card", 0, &Map::new(), None)
-                .unwrap();
+        let instance = apply_template(
+            &mut composition,
+            "fable-css-wave-card",
+            0,
+            &Map::new(),
+            None,
+        )
+        .unwrap();
 
         assert_eq!(composition.graphic_clips.len(), 3);
         assert_eq!(composition.text_clips.len(), 4);
@@ -1871,8 +1956,14 @@ mod tests {
         let question = clip_for_role("question_text");
         assert_eq!((question.x_percent, question.y_percent), (50.0, 18.0));
         assert_eq!(question.font_size_px, 42.0);
-        assert_eq!(question.alignment, crate::editing_studio::TextAlignment::Center);
-        assert_eq!(question.box_style.as_ref().unwrap().width_percent, Some(88.0));
+        assert_eq!(
+            question.alignment,
+            crate::editing_studio::TextAlignment::Center
+        );
+        assert_eq!(
+            question.box_style.as_ref().unwrap().width_percent,
+            Some(88.0)
+        );
 
         let clue_frame = clip_for_role("clue_frame");
         assert_eq!((clue_frame.x_percent, clue_frame.y_percent), (50.0, 38.0));
@@ -1881,20 +1972,31 @@ mod tests {
         assert_eq!(clue_box.height_percent, Some(29.0));
 
         let first_option = clip_for_role("option_text");
-        assert_eq!((first_option.x_percent, first_option.y_percent), (50.0, 48.0));
-        assert_eq!(first_option.alignment, crate::editing_studio::TextAlignment::Center);
-        assert_eq!(first_option.box_style.as_ref().unwrap().width_percent, Some(84.0));
+        assert_eq!(
+            (first_option.x_percent, first_option.y_percent),
+            (50.0, 48.0)
+        );
+        assert_eq!(
+            first_option.alignment,
+            crate::editing_studio::TextAlignment::Center
+        );
+        assert_eq!(
+            first_option.box_style.as_ref().unwrap().width_percent,
+            Some(84.0)
+        );
 
         let clue_media_id = &instance.role_clip_ids["clue_media"][0];
         let custom_keyframe_id = "custom-clue-rotation";
-        composition.keyframes.push(crate::editing_studio::CompositionKeyframe {
-            keyframe_id: custom_keyframe_id.into(),
-            clip_id: clue_media_id.clone(),
-            property: AnimationProperty::RotationDegrees,
-            frame: 12,
-            value: 7.0,
-            interpolation: crate::editing_studio::KeyframeInterpolation::default(),
-        });
+        composition
+            .keyframes
+            .push(crate::editing_studio::CompositionKeyframe {
+                keyframe_id: custom_keyframe_id.into(),
+                clip_id: clue_media_id.clone(),
+                property: AnimationProperty::RotationDegrees,
+                frame: 12,
+                value: 7.0,
+                interpolation: crate::editing_studio::KeyframeInterpolation::default(),
+            });
 
         let updated = apply_template(
             &mut composition,
@@ -1922,14 +2024,16 @@ mod tests {
         composition.aspect_ratio = None;
         let original = composition.clone();
 
-        assert!(apply_template(
-            &mut composition,
-            "quiz-scanner-dynamic",
-            0,
-            &Map::new(),
-            None,
-        )
-        .is_err());
+        assert!(
+            apply_template(
+                &mut composition,
+                "quiz-scanner-dynamic",
+                0,
+                &Map::new(),
+                None,
+            )
+            .is_err()
+        );
         assert_eq!(composition, original);
     }
 
@@ -1980,7 +2084,10 @@ mod tests {
                 let instance = apply_template(&mut composition, &manifest.id, 0, &Map::new(), None)
                     .unwrap_or_else(|error| panic!("{} ({ratio:?}) : {error}", manifest.id));
                 composition.validate().unwrap();
-                assert_eq!(instance.member_clip_ids.len(), instance.role_clip_ids.values().map(Vec::len).sum::<usize>());
+                assert_eq!(
+                    instance.member_clip_ids.len(),
+                    instance.role_clip_ids.values().map(Vec::len).sum::<usize>()
+                );
                 assert_eq!(instance.is_collapsed, true);
                 let patterned = composition
                     .text_clips
@@ -2011,7 +2118,8 @@ mod tests {
             "Motion",
             CompositionAspectRatio::Landscape16x9,
         );
-        let instance = apply_template(&mut composition, &manifest.id, 0, &Map::new(), None).unwrap();
+        let instance =
+            apply_template(&mut composition, &manifest.id, 0, &Map::new(), None).unwrap();
         let backdrop_track_id = instance.track_ids["V_Fond"].clone();
         composition
             .tracks
@@ -2163,14 +2271,8 @@ mod tests {
             "Template test",
             CompositionAspectRatio::Portrait9x16,
         );
-        let instance = apply_template(
-            &mut composition,
-            "title-card-basic",
-            0,
-            &Map::new(),
-            None,
-        )
-        .unwrap();
+        let instance =
+            apply_template(&mut composition, "title-card-basic", 0, &Map::new(), None).unwrap();
         let manifest = crate::editing_studio::find_manifest("title-card-basic").unwrap();
         let recipe = manifest
             .timeline_recipe
@@ -2288,7 +2390,7 @@ mod tests {
     }
 
     #[test]
-    fn track_pooling_allows_dropping_many_templates_without_hitting_32_track_limit() {
+    fn track_pooling_allows_dropping_many_templates_with_compact_tracks() {
         let mut composition = Composition::blank_with_aspect_ratio(
             "pool-test-project",
             "Pool test",
@@ -2301,24 +2403,109 @@ mod tests {
             "neural-metric-explainer",
             "epic-chronology-glow",
         ];
+        let mut tracks_after_first_pass = 0;
         for slot in 0..15 {
             let template_id = ids[slot % ids.len()];
             let start_us = (slot as i64) * 25_000_000;
             apply_template(&mut composition, template_id, start_us, &Map::new(), None)
                 .unwrap_or_else(|e| panic!("slot {slot} ({template_id}): {e}"));
+            if slot + 1 == ids.len() {
+                tracks_after_first_pass = composition.tracks.len();
+            }
         }
         assert_eq!(composition.template_instances.len(), 15);
         assert!(
             composition.tracks.len() <= super::super::MAX_COMPOSITION_TRACKS,
-            "tracks exceeded 32: {}",
+            "tracks exceeded {}: {}",
+            super::super::MAX_COMPOSITION_TRACKS,
             composition.tracks.len()
         );
+        // Les dix instances suivantes réutilisent le pool : aucune piste neuve.
+        assert_eq!(
+            composition.tracks.len(),
+            tracks_after_first_pass,
+            "expected pooled reuse to keep tracks compact, got {:?}",
+            composition
+                .tracks
+                .iter()
+                .map(|track| track.name.as_str())
+                .collect::<Vec<_>>()
+        );
+        composition.validate().unwrap();
+    }
+
+    #[test]
+    fn consecutive_template_insertions_fill_more_than_32_tracks() {
+        let mut composition = Composition::blank_with_aspect_ratio(
+            "wide-track-test-project",
+            "Wide track test",
+            CompositionAspectRatio::Landscape16x9,
+        );
+        let ids = [
+            "tech-terminal-punch",
+            "agent-tree-minimal",
+            "product-tilt-sphere",
+            "neural-metric-explainer",
+            "epic-chronology-glow",
+        ];
+        // Tous les gabarits partent au même instant : aucune piste déjà occupée
+        // ne peut être recyclée, donc le montage dépasse largement l'ancien plafond.
+        for slot in 0..40 {
+            let template_id = ids[slot % ids.len()];
+            apply_template(&mut composition, template_id, 0, &Map::new(), None)
+                .unwrap_or_else(|e| panic!("slot {slot} ({template_id}): {e}"));
+        }
+        assert_eq!(composition.template_instances.len(), 40);
         assert!(
-            composition.tracks.len() <= 20,
-            "expected pooled reuse to keep tracks compact, got {}",
+            composition.tracks.len() > 32,
+            "expected the widened track budget to accept the montage, got {}",
             composition.tracks.len()
         );
         composition.validate().unwrap();
+    }
+
+    #[test]
+    fn pooled_track_reuses_a_template_track_outside_its_occupancy() {
+        let mut composition = portrait_composition();
+        while composition.tracks.len() < 14 {
+            composition.add_track();
+        }
+        let early_track_id = composition.tracks[1].track_id.clone();
+        composition.tracks[1].name = "template/early/role".into();
+        composition.text_clips.push(TextClip {
+            clip_id: "early-clip".into(),
+            track_id: early_track_id.clone(),
+            start_us: 0,
+            duration_us: 4_000_000,
+            text: "Early".into(),
+            font_size_px: 48.0,
+            color_hex: "#ffffff".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+            box_style: None,
+        });
+
+        let assigned = std::collections::BTreeMap::new();
+        let overlapping = resolve_pooled_template_track(
+            &composition,
+            "template/other/role",
+            0,
+            4_000_000,
+            &assigned,
+        );
+        assert_ne!(overlapping.as_deref(), Some(early_track_id.as_str()));
+
+        // La même piste reste recyclable dès que l'intervalle demandé est libre.
+        let pooled = resolve_pooled_template_track(
+            &composition,
+            "template/other/role",
+            8_000_000,
+            12_000_000,
+            &assigned,
+        );
+        assert_eq!(pooled.as_deref(), Some(early_track_id.as_str()));
     }
 
     #[test]
@@ -2394,7 +2581,8 @@ mod tests {
                 ]
             }
         });
-        let manifest: super::super::TemplateManifest = serde_json::from_value(manifest_json).unwrap();
+        let manifest: super::super::TemplateManifest =
+            serde_json::from_value(manifest_json).unwrap();
         super::super::validate_manifest(&manifest).unwrap();
 
         let composition = Composition::blank_with_aspect_ratio(

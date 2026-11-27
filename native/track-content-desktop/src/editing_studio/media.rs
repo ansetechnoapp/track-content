@@ -269,12 +269,8 @@ pub fn inspect_media_cancellable(
     if cancelled.load(Ordering::Acquire) {
         return Err("L’inspection du média a été annulée.".into());
     }
-    let (points, stream_duration) = probe_frame_pts(
-        path,
-        header.time_base_num,
-        header.time_base_den,
-        cancelled,
-    )?;
+    let (points, stream_duration) =
+        probe_frame_pts(path, header.time_base_num, header.time_base_den, cancelled)?;
     let duration_us = header.duration_us.max(stream_duration);
     let info = MediaInfo {
         duration_seconds: duration_us as f64 / 1_000_000.0,
@@ -441,11 +437,8 @@ pub fn extract_frame_png_at_us(path: &Path, timestamp_us: i64) -> Result<Vec<u8>
         "png".to_owned(),
         "pipe:1".to_owned(),
     ];
-    let output = crate::worker::run_scheduled_media_command(
-        "ffmpeg",
-        &args,
-        MAX_PROOF_BYTES + 1024 * 1024,
-    )?;
+    let output =
+        crate::worker::run_scheduled_media_command("ffmpeg", &args, MAX_PROOF_BYTES + 1024 * 1024)?;
     if output.stdout.len() > MAX_PROOF_BYTES {
         return Err("L’image figée dépasse la limite de 48 Mio.".into());
     }
@@ -756,9 +749,8 @@ mod tests {
     #[test]
     fn header_probe_checks_cancellation_before_touching_the_path() {
         let cancelled = AtomicBool::new(true);
-        let error =
-            inspect_media_header_cancellable(Path::new("missing-media.mp4"), &cancelled)
-                .unwrap_err();
+        let error = inspect_media_header_cancellable(Path::new("missing-media.mp4"), &cancelled)
+            .unwrap_err();
         assert!(error.contains("annulée"));
     }
 

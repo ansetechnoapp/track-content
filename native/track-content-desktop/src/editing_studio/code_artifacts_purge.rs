@@ -303,7 +303,9 @@ where
     if artifact.is_directory
         && super::code_artifacts_scanner::directory_contains_source_recipe(&target)?
     {
-        return Err("Le dossier contient des recettes de sources protégées; purge annulée.".to_owned());
+        return Err(
+            "Le dossier contient des recettes de sources protégées; purge annulée.".to_owned(),
+        );
     }
 
     let bytes = artifact.size_bytes;
@@ -337,7 +339,9 @@ where
         if artifact.is_directory
             && super::code_artifacts_scanner::directory_contains_source_recipe(&target)?
         {
-            return Err("Le dossier contient des recettes de sources protégées; purge annulée.".to_owned());
+            return Err(
+                "Le dossier contient des recettes de sources protégées; purge annulée.".to_owned(),
+            );
         }
         Ok(target)
     })() {
@@ -744,8 +748,8 @@ mod tests {
         ArtifactLifecycleStatus, CompositionAsset, CompositionAssetKind,
         code_artifacts_scanner::{ProjectArtifactRoots, RenderLockState},
     };
-    use std::sync::atomic::{AtomicU64, Ordering};
     use serde_json::json;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 
@@ -849,10 +853,16 @@ mod tests {
         ] {
             let mut blocked = quiet.clone();
             *blocked.pointer_mut(pointer).unwrap() = serde_json::Value::Bool(true);
-            assert!(validate_live_purge_state("projet-test", &blocked).is_err(), "{pointer}");
+            assert!(
+                validate_live_purge_state("projet-test", &blocked).is_err(),
+                "{pointer}"
+            );
         }
         let mut incomplete = quiet.clone();
-        incomplete["sessions"][0]["state"]["timeline"].as_object_mut().unwrap().remove("saving");
+        incomplete["sessions"][0]["state"]["timeline"]
+            .as_object_mut()
+            .unwrap()
+            .remove("saving");
         assert!(validate_live_purge_state("projet-test", &incomplete).is_err());
     }
 
@@ -934,9 +944,12 @@ mod tests {
         assert!(error.contains("empreinte attendue"));
         assert!(target.exists());
         let index = read_lifecycle_index(&roots).unwrap();
-        assert!(index.events.iter().any(|event| {
-            matches!(event.action, ArtifactLifecycleAction::PurgeStarted)
-        }));
+        assert!(
+            index
+                .events
+                .iter()
+                .any(|event| { matches!(event.action, ArtifactLifecycleAction::PurgeStarted) })
+        );
         assert!(index.events.iter().any(|event| {
             matches!(event.action, ArtifactLifecycleAction::PurgeFailed)
                 && event.reason.contains("empreinte attendue")
@@ -1074,12 +1087,19 @@ mod tests {
                 .iter()
                 .any(|event| event.action == ArtifactLifecycleAction::DirectPurge)
         );
-        assert!(index.events.iter().filter(|event| {
-            matches!(
-                event.action,
-                ArtifactLifecycleAction::PurgeStarted | ArtifactLifecycleAction::DirectPurge
-            )
-        }).all(|event| event.creative_role == Some(ArtifactCreativeRole::DiscardedDraft)));
+        assert!(
+            index
+                .events
+                .iter()
+                .filter(|event| {
+                    matches!(
+                        event.action,
+                        ArtifactLifecycleAction::PurgeStarted
+                            | ArtifactLifecycleAction::DirectPurge
+                    )
+                })
+                .all(|event| event.creative_role == Some(ArtifactCreativeRole::DiscardedDraft))
+        );
     }
 
     #[test]
@@ -1088,11 +1108,19 @@ mod tests {
         let roots = roots(&temp.0);
         for (target, relative_path) in [
             (
-                roots.production_directory.as_ref().unwrap().join("design-frames"),
+                roots
+                    .production_directory
+                    .as_ref()
+                    .unwrap()
+                    .join("design-frames"),
                 "production/design-frames",
             ),
             (
-                roots.work_directory.as_ref().unwrap().join("projet-test-render"),
+                roots
+                    .work_directory
+                    .as_ref()
+                    .unwrap()
+                    .join("projet-test-render"),
                 "work/projet-test-render",
             ),
         ] {
@@ -1105,7 +1133,10 @@ mod tests {
                 &[],
                 true,
                 false,
-                RenderLockState { verified: true, ..Default::default() },
+                RenderLockState {
+                    verified: true,
+                    ..Default::default()
+                },
             )
             .unwrap();
             let artifact = snapshot
@@ -1114,7 +1145,13 @@ mod tests {
                 .find(|artifact| artifact.relative_project_path == relative_path)
                 .unwrap();
             assert!(!artifact.purgeable);
-            assert!(artifact.purge_block_reason.as_deref().unwrap().contains("recettes"));
+            assert!(
+                artifact
+                    .purge_block_reason
+                    .as_deref()
+                    .unwrap()
+                    .contains("recettes")
+            );
 
             let error = delete_artifact_direct_at(
                 &roots,
@@ -1126,7 +1163,10 @@ mod tests {
                 "agent_cli",
                 Some(ArtifactCreativeRole::DiscardedDraft),
                 false,
-                RenderLockState { verified: true, ..Default::default() },
+                RenderLockState {
+                    verified: true,
+                    ..Default::default()
+                },
                 || Ok(Vec::new()),
                 || Ok(()),
                 |_| Ok(()),
@@ -1158,7 +1198,10 @@ mod tests {
             "agent_cli",
             Some(ArtifactCreativeRole::DiscardedDraft),
             false,
-            RenderLockState { verified: true, ..Default::default() },
+            RenderLockState {
+                verified: true,
+                ..Default::default()
+            },
             || Ok(Vec::new()),
             || Ok(()),
             |_| Ok(()),

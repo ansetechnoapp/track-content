@@ -1770,9 +1770,12 @@ impl Request {
                     return Err("studio_panels doit fournir au moins un réglage.".into());
                 }
                 if let Some(panel) = composition_panel
-                    && !matches!(panel.as_str(), "sequences" | "media" | "skills" | "effects" | "quiz" | "template")
+                    && !matches!(
+                        panel.as_str(),
+                        "sequences" | "media" | "text" | "texte" | "skills" | "effects" | "quiz" | "template"
+                    )
                 {
-                    return Err("composition_panel doit être sequences, media, skills, effects, quiz ou template.".into());
+                    return Err("composition_panel doit être sequences, media, text/texte, skills, effects, quiz ou template.".into());
                 }
                 if let Some(tool) = rhythm_tool
                     && !matches!(tool.as_str(), "broll" | "recap" | "sequencer")

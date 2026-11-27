@@ -97,7 +97,12 @@ fn failed_initial_montage_save_keeps_it_active_before_creating_the_next_chronolo
     assert!(editor.dirty);
     assert!(editor.pending_new_chronology_after_save);
     assert!(editor.auto_blank_ephemeral);
-    assert!(editor.error.as_deref().is_some_and(|error| error.contains("temporary database error")));
+    assert!(
+        editor
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("temporary database error"))
+    );
 }
 
 #[test]
@@ -509,8 +514,14 @@ fn locked_selected_track_does_not_block_media_import_or_default_text_addition() 
         .unwrap();
     assert_eq!(dropped_text.start_us, 8_000_000);
     assert_ne!(dropped_text.track_id, "track-1");
-    assert_eq!(editor.selected_clip_id.as_deref(), Some(dropped_text_id.as_str()));
-    assert_eq!(editor.selected_track_id.as_deref(), Some(dropped_text.track_id.as_str()));
+    assert_eq!(
+        editor.selected_clip_id.as_deref(),
+        Some(dropped_text_id.as_str())
+    );
+    assert_eq!(
+        editor.selected_track_id.as_deref(),
+        Some(dropped_text.track_id.as_str())
+    );
     editor.active.as_ref().unwrap().validate().unwrap();
 }
 
@@ -522,12 +533,18 @@ fn track_actions_insert_tracks_immediately_above_and_below_the_reference() {
     let above = editor.insert_track_relative("track-1", true).unwrap();
     let below = editor.insert_track_relative("track-1", false).unwrap();
     let tracks = &editor.active.as_ref().unwrap().tracks;
-    let above_index = tracks.iter().position(|track| track.track_id == above).unwrap();
+    let above_index = tracks
+        .iter()
+        .position(|track| track.track_id == above)
+        .unwrap();
     let reference_index = tracks
         .iter()
         .position(|track| track.track_id == "track-1")
         .unwrap();
-    let below_index = tracks.iter().position(|track| track.track_id == below).unwrap();
+    let below_index = tracks
+        .iter()
+        .position(|track| track.track_id == below)
+        .unwrap();
     assert_eq!(above_index + 1, reference_index);
     assert_eq!(below_index, reference_index + 1);
 }

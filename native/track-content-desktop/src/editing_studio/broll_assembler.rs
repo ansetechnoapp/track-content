@@ -1,5 +1,8 @@
 //! Source discovery and deterministic planning for native B-roll insertion.
-use std::{fs, path::{Path, PathBuf}};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -147,7 +150,9 @@ pub fn discover_broll_sources(
     }
     candidates.extend(additional_paths.iter().cloned());
     if candidates.len() > BROLL_MAX_SOURCES {
-        return Err(format!("Au plus {BROLL_MAX_SOURCES} sources B-roll peuvent être analysées."));
+        return Err(format!(
+            "Au plus {BROLL_MAX_SOURCES} sources B-roll peuvent être analysées."
+        ));
     }
 
     let mut seen_paths = Vec::<PathBuf>::new();
@@ -157,7 +162,10 @@ pub fn discover_broll_sources(
         let canonical = match path.canonicalize() {
             Ok(path) => path,
             Err(error) => {
-                warnings.push(format!("{} · source inaccessible ({error})", path.display()));
+                warnings.push(format!(
+                    "{} · source inaccessible ({error})",
+                    path.display()
+                ));
                 continue;
             }
         };
@@ -166,17 +174,29 @@ pub fn discover_broll_sources(
         }
         seen_paths.push(canonical.clone());
         if !is_supported_video_path(&canonical) {
-            warnings.push(format!("{} · format vidéo non pris en charge", canonical.display()));
+            warnings.push(format!(
+                "{} · format vidéo non pris en charge",
+                canonical.display()
+            ));
             continue;
         }
         match fs::metadata(&canonical) {
-            Ok(metadata) if metadata.is_file() && metadata.len() > 0 && metadata.len() <= 20 * 1024 * 1024 * 1024 => {}
+            Ok(metadata)
+                if metadata.is_file()
+                    && metadata.len() > 0
+                    && metadata.len() <= 20 * 1024 * 1024 * 1024 => {}
             Ok(_) => {
-                warnings.push(format!("{} · taille ou type de fichier invalide", canonical.display()));
+                warnings.push(format!(
+                    "{} · taille ou type de fichier invalide",
+                    canonical.display()
+                ));
                 continue;
             }
             Err(error) => {
-                warnings.push(format!("{} · source illisible ({error})", canonical.display()));
+                warnings.push(format!(
+                    "{} · source illisible ({error})",
+                    canonical.display()
+                ));
                 continue;
             }
         };
@@ -190,12 +210,18 @@ pub fn discover_broll_sources(
             let actual_sha256 = match super::hash_file(&canonical) {
                 Ok(hash) => hash,
                 Err(error) => {
-                    warnings.push(format!("{} · empreinte impossible ({error})", canonical.display()));
+                    warnings.push(format!(
+                        "{} · empreinte impossible ({error})",
+                        canonical.display()
+                    ));
                     continue;
                 }
             };
             if !actual_sha256.eq_ignore_ascii_case(&asset.sha256) {
-                warnings.push(format!("{} · le média a changé depuis son ajout au montage", asset.name));
+                warnings.push(format!(
+                    "{} · le média a changé depuis son ajout au montage",
+                    asset.name
+                ));
                 continue;
             }
             asset.clone()
@@ -206,14 +232,20 @@ pub fn discover_broll_sources(
             ) {
                 Ok(inspected) => inspected,
                 Err(error) => {
-                    warnings.push(format!("{} · non exploitable ({error})", canonical.display()));
+                    warnings.push(format!(
+                        "{} · non exploitable ({error})",
+                        canonical.display()
+                    ));
                     continue;
                 }
             };
             let sha256 = match super::hash_file(&canonical) {
                 Ok(hash) => hash,
                 Err(error) => {
-                    warnings.push(format!("{} · empreinte impossible ({error})", canonical.display()));
+                    warnings.push(format!(
+                        "{} · empreinte impossible ({error})",
+                        canonical.display()
+                    ));
                     continue;
                 }
             };
@@ -238,7 +270,10 @@ pub fn discover_broll_sources(
             }
         };
         if asset.duration_us <= BROLL_SOURCE_MARGIN_US * 2 + 250_000 {
-            warnings.push(format!("{} · trop court après exclusion des marges de 0,5 s", asset.name));
+            warnings.push(format!(
+                "{} · trop court après exclusion des marges de 0,5 s",
+                asset.name
+            ));
             continue;
         }
         let scene_change_times_us = if asset.duration_us > 4_000_000 {
@@ -249,7 +284,10 @@ pub fn discover_broll_sources(
             ) {
                 Ok(analysis) => analysis.source_times_us,
                 Err(error) => {
-                    warnings.push(format!("{} · détection de scène indisponible ({error})", asset.name));
+                    warnings.push(format!(
+                        "{} · détection de scène indisponible ({error})",
+                        asset.name
+                    ));
                     Vec::new()
                 }
             }
@@ -317,7 +355,8 @@ pub fn prepare_broll_assembly(
                 .canonicalize()
                 .map_err(|error| format!("La source {} a disparu : {error}", source.asset.name))?;
             if !source_path.starts_with(&destination_directory) {
-                let (destination, copied) = copy_to_project_broll(&paths, &source_path, &source.asset)?;
+                let (destination, copied) =
+                    copy_to_project_broll(&paths, &source_path, &source.asset)?;
                 source.asset.path = destination.to_string_lossy().into_owned();
                 if copied {
                     copied_paths.push(destination);
@@ -325,11 +364,7 @@ pub fn prepare_broll_assembly(
             }
             added_assets.push(source.asset.clone());
         }
-        preparation_warnings.extend(
-            sources
-                .iter()
-                .filter_map(|source| source.warning.clone()),
-        );
+        preparation_warnings.extend(sources.iter().filter_map(|source| source.warning.clone()));
         options.start_us = options.start_us.max(0);
         let plan = build_broll_plan(
             composition,
@@ -373,19 +408,22 @@ pub fn build_broll_plan(
         return Err("La piste cible est verrouillée.".into());
     }
     if sources.is_empty() || sources.len() > BROLL_MAX_SOURCES {
-        return Err(format!("Sélectionne entre 1 et {BROLL_MAX_SOURCES} sources valides."));
+        return Err(format!(
+            "Sélectionne entre 1 et {BROLL_MAX_SOURCES} sources valides."
+        ));
     }
-    let (start_us, requested_duration_us) = if options.strategy == BrollPacingStrategy::FillSelection {
-        let (start, end) = options
-            .fill_selection
-            .ok_or("Marque une plage In/Out sur la timeline avant de remplir la sélection.")?;
-        if start < 0 || end <= start {
-            return Err("La plage In/Out sélectionnée est invalide.".into());
-        }
-        (start, end.saturating_sub(start))
-    } else {
-        (options.start_us, options.duration_us)
-    };
+    let (start_us, requested_duration_us) =
+        if options.strategy == BrollPacingStrategy::FillSelection {
+            let (start, end) = options
+                .fill_selection
+                .ok_or("Marque une plage In/Out sur la timeline avant de remplir la sélection.")?;
+            if start < 0 || end <= start {
+                return Err("La plage In/Out sélectionnée est invalide.".into());
+            }
+            (start, end.saturating_sub(start))
+        } else {
+            (options.start_us, options.duration_us)
+        };
     if start_us < 0
         || requested_duration_us <= 0
         || requested_duration_us > super::MAX_COMPOSITION_DURATION_US
@@ -410,11 +448,9 @@ pub fn build_broll_plan(
     }
     let end_us = start_us.saturating_add(requested_duration_us);
     let mut slot_durations = match &options.strategy {
-        BrollPacingStrategy::VoiceSync => voice_sync_durations(
-            start_us,
-            end_us,
-            voice_pause_ends_us,
-        ),
+        BrollPacingStrategy::VoiceSync => {
+            voice_sync_durations(start_us, end_us, voice_pause_ends_us)
+        }
         BrollPacingStrategy::CadenceUs { cadence_us } => {
             cadence_durations(start_us, end_us, *cadence_us)
         }
@@ -445,11 +481,7 @@ pub fn build_broll_plan(
         if clip_duration_us <= 0 {
             break;
         }
-        let source_in_us = stable_source_in(
-            source,
-            clip_duration_us,
-            usage[source_index],
-        )?;
+        let source_in_us = stable_source_in(source, clip_duration_us, usage[source_index])?;
         let clip_id = uuid::Uuid::new_v4().to_string();
         clips.push(BrollPlannedClip {
             clip_id,
@@ -490,8 +522,7 @@ pub fn build_broll_plan(
             requested_duration_us as f64 / 1_000_000.0
         ));
     }
-    if matches!(&options.strategy, BrollPacingStrategy::VoiceSync)
-        && voice_pause_ends_us.is_empty()
+    if matches!(&options.strategy, BrollPacingStrategy::VoiceSync) && voice_pause_ends_us.is_empty()
     {
         result_warnings.push(
             "Aucune pause de voix exploitable n’a été détectée; le rythme vocal utilise une cadence de secours.".into(),
@@ -516,7 +547,8 @@ fn choose_source(
     previous: Option<usize>,
     under_supply: BrollUnderSupply,
 ) -> Option<usize> {
-    usage.iter()
+    usage
+        .iter()
         .enumerate()
         .filter(|(index, count)| {
             (under_supply == BrollUnderSupply::Loop || **count == 0)
@@ -526,7 +558,13 @@ fn choose_source(
         .map(|(index, _)| index)
         .or_else(|| {
             (under_supply == BrollUnderSupply::Loop)
-                .then(|| usage.iter().enumerate().min_by_key(|(_, count)| **count).map(|(i, _)| i))
+                .then(|| {
+                    usage
+                        .iter()
+                        .enumerate()
+                        .min_by_key(|(_, count)| **count)
+                        .map(|(i, _)| i)
+                })
                 .flatten()
         })
 }
@@ -591,10 +629,15 @@ fn stable_source_in(
         .saturating_sub(BROLL_SOURCE_MARGIN_US)
         .saturating_sub(clip_duration_us);
     if max_us < min_us {
-        return Err(format!("Le B-roll {} est trop court pour garder ses marges de 0,5 s.", source.asset.name));
+        return Err(format!(
+            "Le B-roll {} est trop court pour garder ses marges de 0,5 s.",
+            source.asset.name
+        ));
     }
     let span = max_us - min_us;
-    let desired = min_us.saturating_add(((source_usage as i64 * 1_618_033).rem_euclid(span.saturating_add(1))).max(0));
+    let desired = min_us.saturating_add(
+        ((source_usage as i64 * 1_618_033).rem_euclid(span.saturating_add(1))).max(0),
+    );
     let scene = source
         .scene_change_times_us
         .iter()
@@ -623,10 +666,15 @@ fn copy_to_project_broll(
         return Ok((destination, false));
     }
     let operation_id = format!("broll-import-{}", asset.asset_id);
-    let staging_directory = paths.ensure_staging_directory(ProjectMediaCategory::Broll, &operation_id)?;
+    let staging_directory =
+        paths.ensure_staging_directory(ProjectMediaCategory::Broll, &operation_id)?;
     let staging = staging_directory.join(format!("{}.{}", asset.asset_id, extension));
-    fs::copy(source, &staging)
-        .map_err(|error| format!("Impossible de copier {} vers le hub média : {error}", source.display()))?;
+    fs::copy(source, &staging).map_err(|error| {
+        format!(
+            "Impossible de copier {} vers le hub média : {error}",
+            source.display()
+        )
+    })?;
     let source_hash = super::hash_file(source)?;
     let staged_hash = super::hash_file(&staging)?;
     if !source_hash.eq_ignore_ascii_case(&asset.sha256)
@@ -648,14 +696,24 @@ fn copy_to_project_broll(
     }
 }
 
-fn existing_broll_destination_matches(destination: &Path, expected_sha256: &str) -> Result<bool, String> {
+fn existing_broll_destination_matches(
+    destination: &Path,
+    expected_sha256: &str,
+) -> Result<bool, String> {
     let metadata = match fs::symlink_metadata(destination) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(format!("Impossible de lire le fichier B-roll de destination : {error}")),
+        Err(error) => {
+            return Err(format!(
+                "Impossible de lire le fichier B-roll de destination : {error}"
+            ));
+        }
     };
     if metadata.file_type().is_symlink() || !metadata.is_file() {
-        return Err("Le chemin de destination B-roll est occupé par un lien ou un fichier non régulier.".into());
+        return Err(
+            "Le chemin de destination B-roll est occupé par un lien ou un fichier non régulier."
+                .into(),
+        );
     }
     if !super::hash_file(destination)?.eq_ignore_ascii_case(expected_sha256) {
         return Err("Un fichier B-roll portant cet identifiant a une empreinte différente.".into());
@@ -666,13 +724,17 @@ fn existing_broll_destination_matches(destination: &Path, expected_sha256: &str)
 fn source_asset_id(path: &Path) -> String {
     use sha2::{Digest, Sha256};
     let key = path.to_string_lossy().to_ascii_lowercase();
-    format!("broll-{}", &format!("{:x}", Sha256::digest(key.as_bytes()))[..32])
+    format!(
+        "broll-{}",
+        &format!("{:x}", Sha256::digest(key.as_bytes()))[..32]
+    )
 }
 
 fn same_path(left: &Path, right: &Path) -> bool {
     #[cfg(windows)]
     {
-        left.to_string_lossy().eq_ignore_ascii_case(&right.to_string_lossy())
+        left.to_string_lossy()
+            .eq_ignore_ascii_case(&right.to_string_lossy())
     }
     #[cfg(not(windows))]
     {
@@ -683,15 +745,15 @@ fn same_path(left: &Path, right: &Path) -> bool {
 fn is_supported_video_path(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            matches!(extension.to_ascii_lowercase().as_str(), "mp4" | "webm")
-        })
+        .is_some_and(|extension| matches!(extension.to_ascii_lowercase().as_str(), "mp4" | "webm"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::editing_studio::{Composition, CompositionAspectRatio, CompositionAsset, CompositionTrack};
+    use crate::editing_studio::{
+        Composition, CompositionAspectRatio, CompositionAsset, CompositionTrack,
+    };
 
     fn composition() -> Composition {
         let mut composition = Composition::blank_with_aspect_ratio(
@@ -744,11 +806,20 @@ mod tests {
     #[test]
     fn three_short_sources_loop_without_consecutive_repeats_and_keep_margins() {
         let composition = composition();
-        let sources = vec![source(0, 4_000_000), source(1, 3_500_000), source(2, 4_500_000)];
+        let sources = vec![
+            source(0, 4_000_000),
+            source(1, 3_500_000),
+            source(2, 4_500_000),
+        ];
         let plan = build_broll_plan(
             &composition,
             &sources,
-            &options(12_000_000, BrollPacingStrategy::CadenceUs { cadence_us: 1_500_000 }),
+            &options(
+                12_000_000,
+                BrollPacingStrategy::CadenceUs {
+                    cadence_us: 1_500_000,
+                },
+            ),
             &[],
             &[],
         )
@@ -759,16 +830,24 @@ mod tests {
             assert_ne!(pair[0].asset_id, pair[1].asset_id);
         }
         for clip in plan.clips {
-            let source = sources.iter().find(|source| source.asset.asset_id == clip.asset_id).unwrap();
+            let source = sources
+                .iter()
+                .find(|source| source.asset.asset_id == clip.asset_id)
+                .unwrap();
             assert!(clip.source_in_us >= BROLL_SOURCE_MARGIN_US);
-            assert!(clip.source_in_us + clip.duration_us <= source.asset.duration_us - BROLL_SOURCE_MARGIN_US);
+            assert!(
+                clip.source_in_us + clip.duration_us
+                    <= source.asset.duration_us - BROLL_SOURCE_MARGIN_US
+            );
         }
     }
 
     #[test]
     fn ten_long_sources_are_sampled_fairly_and_voice_cuts_follow_pause_ends() {
         let composition = composition();
-        let sources = (0..10).map(|index| source(index, 18_000_000)).collect::<Vec<_>>();
+        let sources = (0..10)
+            .map(|index| source(index, 18_000_000))
+            .collect::<Vec<_>>();
         let plan = build_broll_plan(
             &composition,
             &sources,
@@ -778,9 +857,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(plan.clips[0].start_us, 0);
-        assert!(plan.clips.iter().skip(1).any(|clip| clip.start_us == 2_000_000));
-        assert!(plan.clips.iter().skip(1).any(|clip| clip.start_us == 4_800_000));
-        let used = plan.clips.iter().map(|clip| clip.asset_id.as_str()).collect::<std::collections::HashSet<_>>();
+        assert!(
+            plan.clips
+                .iter()
+                .skip(1)
+                .any(|clip| clip.start_us == 2_000_000)
+        );
+        assert!(
+            plan.clips
+                .iter()
+                .skip(1)
+                .any(|clip| clip.start_us == 4_800_000)
+        );
+        let used = plan
+            .clips
+            .iter()
+            .map(|clip| clip.asset_id.as_str())
+            .collect::<std::collections::HashSet<_>>();
         assert!(used.len() >= 5);
     }
 
@@ -788,7 +881,12 @@ mod tests {
     fn partial_under_supply_stops_after_each_source_was_used_once() {
         let composition = composition();
         let sources = vec![source(0, 3_000_000), source(1, 3_000_000)];
-        let mut options = options(12_000_000, BrollPacingStrategy::CadenceUs { cadence_us: 1_500_000 });
+        let mut options = options(
+            12_000_000,
+            BrollPacingStrategy::CadenceUs {
+                cadence_us: 1_500_000,
+            },
+        );
         options.under_supply = BrollUnderSupply::Partial;
         let plan = build_broll_plan(&composition, &sources, &options, &[], &[]).unwrap();
         assert_eq!(plan.clips.len(), 2);
@@ -805,7 +903,11 @@ mod tests {
                 .len(),
             2,
         );
-        assert!(plan.warnings.iter().any(|warning| warning.contains("Couverture partielle")));
+        assert!(
+            plan.warnings
+                .iter()
+                .any(|warning| warning.contains("Couverture partielle"))
+        );
     }
 
     #[test]
@@ -844,7 +946,12 @@ mod tests {
         let result = build_broll_plan(
             &composition,
             &[source(0, 8_000_000)],
-            &options(6_000_000, BrollPacingStrategy::CadenceUs { cadence_us: 1_500_000 }),
+            &options(
+                6_000_000,
+                BrollPacingStrategy::CadenceUs {
+                    cadence_us: 1_500_000,
+                },
+            ),
             &[],
             &[],
         );
@@ -864,7 +971,12 @@ mod tests {
         let plan = build_broll_plan(
             &composition,
             &[source(0, 5_000_000)],
-            &options(2_000_000, BrollPacingStrategy::CadenceUs { cadence_us: 1_500_000 }),
+            &options(
+                2_000_000,
+                BrollPacingStrategy::CadenceUs {
+                    cadence_us: 1_500_000,
+                },
+            ),
             &[],
             &[],
         )
@@ -912,7 +1024,13 @@ mod tests {
         let destination = directory.join("asset.mp4");
         fs::write(&outside, b"synthetic B-roll").unwrap();
         std::os::unix::fs::symlink(&outside, &destination).unwrap();
-        assert!(existing_broll_destination_matches(&destination, &super::super::hash_file(&outside).unwrap()).is_err());
+        assert!(
+            existing_broll_destination_matches(
+                &destination,
+                &super::super::hash_file(&outside).unwrap()
+            )
+            .is_err()
+        );
         fs::remove_file(&destination).unwrap();
         fs::remove_dir_all(directory).unwrap();
     }

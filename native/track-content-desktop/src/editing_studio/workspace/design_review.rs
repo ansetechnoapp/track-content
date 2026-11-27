@@ -433,7 +433,10 @@ impl Workspace {
             return Err("Frame design introuvable dans la planche active.".into());
         }
         if self.design_review_selection_blocked() {
-            return Err("Termine le chargement ou la sauvegarde du brouillon avant de changer de frame.".into());
+            return Err(
+                "Termine le chargement ou la sauvegarde du brouillon avant de changer de frame."
+                    .into(),
+            );
         }
         self.design.selected_revision_id = revision_id.to_owned();
         self.design.comments.clear();
@@ -542,18 +545,13 @@ impl Workspace {
         else {
             return;
         };
-        let Some((clip_id, start_us)) = self
-            .composition
-            .active
-            .as_ref()
-            .and_then(|composition| {
-                composition
-                    .image_clips
-                    .iter()
-                    .find(|clip| clip.design_frame_id.as_deref() == Some(frame_id.as_str()))
-                    .map(|clip| (clip.clip_id.clone(), clip.start_us))
-            })
-        else {
+        let Some((clip_id, start_us)) = self.composition.active.as_ref().and_then(|composition| {
+            composition
+                .image_clips
+                .iter()
+                .find(|clip| clip.design_frame_id.as_deref() == Some(frame_id.as_str()))
+                .map(|clip| (clip.clip_id.clone(), clip.start_us))
+        }) else {
             return;
         };
         self.composition.select_clip(Some(clip_id));
@@ -792,16 +790,16 @@ impl Workspace {
         let spawn_result = std::thread::Builder::new()
             .name("studio-design-mutation".into())
             .spawn(move || {
-            let result = run_design_mutation(&request);
-            let _ = tx.send(DesignMutationResult {
-                project_id: request.project_id,
-                project_generation: request.project_generation,
-                selected_revision_id: request.selected_revision_id,
-                generation,
-                identity: request.mutation.identity(),
-                result,
+                let result = run_design_mutation(&request);
+                let _ = tx.send(DesignMutationResult {
+                    project_id: request.project_id,
+                    project_generation: request.project_generation,
+                    selected_revision_id: request.selected_revision_id,
+                    generation,
+                    identity: request.mutation.identity(),
+                    result,
+                });
             });
-        });
         if let Err(error) = spawn_result {
             self.design.mutation_rx = None;
             let error = format!("Impossible de lancer le worker de conception : {error}");

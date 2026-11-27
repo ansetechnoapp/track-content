@@ -77,6 +77,11 @@ pub struct TemplateManifest {
     pub description: String,
     pub duration_seconds_default: u32,
     pub duration_seconds_range: [u32; 2],
+    /// Optional frame-accurate duration contract. When absent, legacy seconds fields remain authoritative.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_us_default: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_us_range: Option<[i64; 2]>,
     pub supported_aspect_ratios: Vec<String>,
     #[serde(default)]
     pub kind: Option<String>,
@@ -106,6 +111,22 @@ pub struct TemplateManifest {
     pub reference: Option<TemplateReferenceLink>,
     pub parameters: Vec<TemplateParameter>,
     pub timeline_recipe: TemplateTimelineRecipe,
+}
+
+impl TemplateManifest {
+    pub fn default_duration_us(&self) -> i64 {
+        self.duration_us_default
+            .unwrap_or_else(|| i64::from(self.duration_seconds_default) * 1_000_000)
+    }
+
+    pub fn duration_range_us(&self) -> [i64; 2] {
+        self.duration_us_range.unwrap_or_else(|| {
+            [
+                i64::from(self.duration_seconds_range[0]) * 1_000_000,
+                i64::from(self.duration_seconds_range[1]) * 1_000_000,
+            ]
+        })
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -393,7 +414,6 @@ fn collect_manifests_recursive(
     dir: &std::path::Path,
     depth: usize,
     bundled_ids: &HashSet<String>,
-    seen_ids: &mut HashSet<String>,
     manifests: &mut Vec<TemplateManifest>,
 ) {
     if depth > 4 {
@@ -402,10 +422,17 @@ fn collect_manifests_recursive(
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
+    let mut paths = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .collect::<Vec<_>>();
+    // `read_dir` order is filesystem-dependent. Sort so equal-version legacy
+    // duplicates have a deterministic first winner while version numbers decide
+    // which manifest is active for each custom template ID.
+    paths.sort();
+    for path in paths {
         if path.is_dir() {
-            collect_manifests_recursive(&path, depth + 1, bundled_ids, seen_ids, manifests);
+            collect_manifests_recursive(&path, depth + 1, bundled_ids, manifests);
             continue;
         }
         let is_json = path
@@ -421,13 +448,19 @@ fn collect_manifests_recursive(
         let Ok(manifest) = serde_json::from_str::<TemplateManifest>(&source) else {
             continue;
         };
-        if validate_manifest(&manifest).is_err()
-            || bundled_ids.contains(&manifest.id)
-            || !seen_ids.insert(manifest.id.clone())
-        {
+        if validate_manifest(&manifest).is_err() || bundled_ids.contains(&manifest.id) {
             continue;
         }
-        manifests.push(manifest);
+        if let Some(current) = manifests
+            .iter_mut()
+            .find(|current| current.id == manifest.id)
+        {
+            if manifest.version > current.version {
+                *current = manifest;
+            }
+        } else {
+            manifests.push(manifest);
+        }
     }
 }
 
@@ -440,15 +473,32 @@ pub fn custom_manifests() -> Vec<TemplateManifest> {
                 .collect::<HashSet<String>>()
         })
         .unwrap_or_default();
-    let mut seen_ids = HashSet::new();
     let mut manifests = Vec::new();
     if let Some(dir) = custom_templates_dir() {
-        collect_manifests_recursive(&dir, 0, &bundled_ids, &mut seen_ids, &mut manifests);
+        collect_manifests_recursive(&dir, 0, &bundled_ids, &mut manifests);
     }
     for dir in templates_hub_manifests_dirs() {
-        collect_manifests_recursive(&dir, 0, &bundled_ids, &mut seen_ids, &mut manifests);
+        collect_manifests_recursive(&dir, 0, &bundled_ids, &mut manifests);
     }
     manifests
+}
+
+/// Un playbook compile peut fondre ses fonds dans `V_Fond`, `G_Fond` ou `T_Fond`
+/// selon le type natif des calques d'arrière-plan de chaque scène.
+pub(crate) fn is_backdrop_track_name(track_name: &str) -> bool {
+    matches!(track_name, "V_Fond" | "T_Fond" | "G_Fond")
+}
+
+/// Renvoie le nom et l'identifiant natif de la piste de fond d'une instance, quel que soit son type.
+pub(crate) fn find_backdrop_track_entry(
+    instance: &super::TemplateInstanceMetadata,
+) -> Option<(&str, &str)> {
+    ["V_Fond", "G_Fond", "T_Fond"].into_iter().find_map(|name| {
+        instance
+            .track_ids
+            .get_key_value(name)
+            .map(|(key, id)| (key.as_str(), id.as_str()))
+    })
 }
 
 pub(crate) struct TemplateCatalog {
@@ -468,11 +518,13 @@ impl TemplateCatalog {
 pub(crate) fn load_template_catalog() -> Result<TemplateCatalog, String> {
     let mut manifests = bundled_manifests()?;
     manifests.extend(custom_manifests());
-    let mut playbook_members = HashSet::new();
+    let (builtin_playbooks, mut playbook_members) =
+        super::template_playbook::load_builtin_playbooks(&manifests)?;
+    manifests.extend(builtin_playbooks);
     if let Ok(hub) = crate::worktree_runtime::templates_hub_dir() {
         let (playbooks, members) = super::template_playbook::load_playbooks(&hub, &manifests);
         manifests.extend(playbooks);
-        playbook_members = members;
+        playbook_members.extend(members);
     }
     Ok(TemplateCatalog {
         manifests,
@@ -581,6 +633,21 @@ pub fn validate_manifest(manifest: &TemplateManifest) -> Result<(), String> {
     {
         return Err("La plage de durée du manifeste est invalide.".into());
     }
+    if manifest.duration_us_default.is_some() != manifest.duration_us_range.is_some() {
+        return Err(
+            "Les champs durationUsDefault et durationUsRange doivent être déclarés ensemble."
+                .into(),
+        );
+    }
+    let default_duration_us = manifest.default_duration_us();
+    let [minimum_duration_us, maximum_duration_us] = manifest.duration_range_us();
+    if minimum_duration_us <= 0
+        || minimum_duration_us > default_duration_us
+        || default_duration_us > maximum_duration_us
+        || maximum_duration_us > super::MAX_COMPOSITION_DURATION_US
+    {
+        return Err("La plage de durée précise du manifeste est invalide.".into());
+    }
     if manifest.board_focus.is_some_and(|focus| {
         focus.columns == 0
             || focus.columns > 16
@@ -643,7 +710,10 @@ pub fn validate_manifest(manifest: &TemplateManifest) -> Result<(), String> {
     if manifest.timeline_recipe.tracks.is_empty()
         || manifest.timeline_recipe.tracks.len() > super::MAX_COMPOSITION_TRACKS
     {
-        return Err("La recette doit déclarer de 1 à 32 pistes.".into());
+        return Err(format!(
+            "La recette doit déclarer de 1 à {} pistes.",
+            super::MAX_COMPOSITION_TRACKS
+        ));
     }
     for track in &manifest.timeline_recipe.tracks {
         if track.name.trim().is_empty() || !track_names.insert(track.name.as_str()) {
@@ -672,8 +742,7 @@ pub fn validate_manifest(manifest: &TemplateManifest) -> Result<(), String> {
             || track_kind != Some(expected_track_kind)
             || clip.offset_us < 0
             || clip.duration_us <= 0
-            || clip.offset_us.saturating_add(clip.duration_us)
-                > i64::from(manifest.duration_seconds_default) * 1_000_000
+            || clip.offset_us.saturating_add(clip.duration_us) > manifest.default_duration_us()
             || clip.source_in_us < 0
         {
             return Err(

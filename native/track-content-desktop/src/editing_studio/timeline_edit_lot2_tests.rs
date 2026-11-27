@@ -48,7 +48,10 @@ fn render_engine_edit_roundtrips_and_validates() {
         serde_json::from_str(r#"{"action":"set_render_engine","render_engine":"hyperframes"}"#)
             .expect("set_render_engine decodes");
     composition.apply_timeline_edit(&edit).unwrap();
-    assert_eq!(composition.render_engine, CompositionRenderEngine::Hyperframes);
+    assert_eq!(
+        composition.render_engine,
+        CompositionRenderEngine::Hyperframes
+    );
 
     let edit: TimelineEdit =
         serde_json::from_str(r#"{"action":"set_render_engine","render_engine":"pixi_webcodecs"}"#)
@@ -636,9 +639,7 @@ fn link_and_unlink_clip_groups_follow_the_studio_rules() {
     );
     assert!(
         composition
-            .apply_timeline_edit(&TimelineEdit::UnlinkClipGroup {
-                clip_ids: vec![],
-            })
+            .apply_timeline_edit(&TimelineEdit::UnlinkClipGroup { clip_ids: vec![] })
             .is_err()
     );
 }

@@ -230,7 +230,7 @@ fn text_insert_tooltip(composition: &CompositionEditorState) -> &'static str {
     } else if composition.media_import_pending() {
         "Attends la fin de l’opération média en cours."
     } else {
-        "Aucune piste texte libre et la limite de 32 pistes est atteinte."
+        "Aucune piste texte libre et la limite de pistes du montage est atteinte."
     }
 }
 

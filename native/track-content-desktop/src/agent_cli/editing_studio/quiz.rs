@@ -165,7 +165,7 @@ fn apply_operation(
             } else {
                 let id = composition
                     .add_track()
-                    .ok_or("La composition a atteint sa limite de 32 pistes.")?;
+                    .ok_or_else(crate::editing_studio::track_limit_reached_message)?;
                 if let Some(track) = composition
                     .tracks
                     .iter_mut()

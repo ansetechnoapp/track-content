@@ -36,7 +36,8 @@ fn mix(a: egui::Color32, b: egui::Color32, amount: f32) -> egui::Color32 {
 
 /// Bruit statique reproductible dans `0.0..1.0`, identique au rendu PixiJS et HyperFrames.
 fn noise(index: u64, salt: u64) -> f32 {
-    let angle = f64::from((index % 4096) as u32) * 12.9898 + f64::from((salt % 4096) as u32) * 78.233;
+    let angle =
+        f64::from((index % 4096) as u32) * 12.9898 + f64::from((salt % 4096) as u32) * 78.233;
     let value = (angle.sin() * 43758.5453).fract();
     (if value < 0.0 { value + 1.0 } else { value }) as f32
 }
@@ -50,7 +51,10 @@ fn rotate_point(center: egui::Pos2, point: egui::Pos2, radians: f32) -> egui::Po
     let (sin, cos) = (radians.sin(), radians.cos());
     let dx = point.x - center.x;
     let dy = point.y - center.y;
-    egui::pos2(center.x + dx * cos - dy * sin, center.y + dx * sin + dy * cos)
+    egui::pos2(
+        center.x + dx * cos - dy * sin,
+        center.y + dx * sin + dy * cos,
+    )
 }
 
 fn cornered_style(style: &TextClipBoxStyle, scale: f32) -> egui::CornerRadius {
@@ -147,10 +151,7 @@ fn odometer_text(text: &str, intro_progress: f32) -> Option<String> {
                 let ch = if next < offset {
                     '0'
                 } else {
-                    rendered[next - offset..]
-                        .chars()
-                        .next()
-                        .unwrap_or('0')
+                    rendered[next - offset..].chars().next().unwrap_or('0')
                 };
                 next += 1;
                 out.push(ch);
@@ -209,12 +210,7 @@ pub fn paint(
     }
 }
 
-fn paper_grain(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    ink: &Ink,
-    intro_progress: f32,
-) {
+fn paper_grain(painter: &egui::Painter, rect: egui::Rect, ink: &Ink, intro_progress: f32) {
     painter.rect_filled(rect, egui::CornerRadius::ZERO, ink.surface);
     let columns = 14u64;
     let rows = 14u64;
@@ -251,12 +247,20 @@ fn badge_polygon(rect: egui::Rect, inset: f32) -> Vec<egui::Pos2> {
     let center = rect.center();
     let inner = egui::Rect::from_center_size(
         center,
-        egui::vec2((rect.width() - inset).max(1.0), (rect.height() - inset).max(1.0)),
+        egui::vec2(
+            (rect.width() - inset).max(1.0),
+            (rect.height() - inset).max(1.0),
+        ),
     );
-    [inner.left_top(), inner.right_top(), inner.right_bottom(), inner.left_bottom()]
-        .into_iter()
-        .map(|point| rotate_point(center, point, BADGE_TILT_DEGREES.to_radians()))
-        .collect()
+    [
+        inner.left_top(),
+        inner.right_top(),
+        inner.right_bottom(),
+        inner.left_bottom(),
+    ]
+    .into_iter()
+    .map(|point| rotate_point(center, point, BADGE_TILT_DEGREES.to_radians()))
+    .collect()
 }
 
 fn neon_badge(painter: &egui::Painter, rect: egui::Rect, ink: &Ink, intro_progress: f32) {
@@ -282,7 +286,11 @@ fn neon_badge(painter: &egui::Painter, rect: egui::Rect, ink: &Ink, intro_progre
     );
     painter.line_segment(
         [
-            rotate_point(center, egui::pos2(rect.left(), center.y), BADGE_TILT_DEGREES.to_radians()),
+            rotate_point(
+                center,
+                egui::pos2(rect.left(), center.y),
+                BADGE_TILT_DEGREES.to_radians(),
+            ),
             rotate_point(center, tail, BADGE_TILT_DEGREES.to_radians()),
         ],
         ink.stroke(fade(ink.border, 0.7 * intro_progress), 0.7),
@@ -300,7 +308,10 @@ fn terminal_window(
     painter.rect_filled(rect, radius, ink.surface);
     let header = egui::Rect::from_min_max(
         rect.left_top(),
-        egui::pos2(rect.right(), rect.top() + (18.0 * (rect.height() / 220.0).max(0.6))),
+        egui::pos2(
+            rect.right(),
+            rect.top() + (18.0 * (rect.height() / 220.0).max(0.6)),
+        ),
     );
     painter.rect_filled(
         header,
@@ -322,10 +333,18 @@ fn terminal_window(
             fade(ink.accent, 0.45 + dot as f32 * 0.2),
         );
     }
-    painter.rect_stroke(rect, radius, ink.stroke(ink.border, 1.2), egui::StrokeKind::Inside);
+    painter.rect_stroke(
+        rect,
+        radius,
+        ink.stroke(ink.border, 1.2),
+        egui::StrokeKind::Inside,
+    );
     let scan = rect.top() + rect.height() * intro_progress;
     painter.line_segment(
-        [egui::pos2(rect.left() + 2.0, scan), egui::pos2(rect.right() - 2.0, scan)],
+        [
+            egui::pos2(rect.left() + 2.0, scan),
+            egui::pos2(rect.right() - 2.0, scan),
+        ],
         ink.stroke(fade(ink.accent, 0.18), 0.8),
     );
 }
@@ -462,7 +481,12 @@ fn node_step_card(
         egui::CornerRadius::same(2),
         fade(ink.accent, intro_progress),
     );
-    painter.rect_stroke(rect, radius, ink.stroke(fade(ink.accent, 0.7), 1.0), egui::StrokeKind::Inside);
+    painter.rect_stroke(
+        rect,
+        radius,
+        ink.stroke(fade(ink.accent, 0.7), 1.0),
+        egui::StrokeKind::Inside,
+    );
 }
 
 fn tilt_card(painter: &egui::Painter, rect: egui::Rect, ink: &Ink, progress: f32, intro: f32) {
@@ -470,9 +494,15 @@ fn tilt_card(painter: &egui::Painter, rect: egui::Rect, ink: &Ink, progress: f32
     let center = rect.center();
     let corners = [
         egui::pos2(rect.left() + rect.width() * (0.06 + sway), rect.top()),
-        egui::pos2(rect.right(), rect.top() + rect.height() * 0.10 * (1.0 - sway)),
+        egui::pos2(
+            rect.right(),
+            rect.top() + rect.height() * 0.10 * (1.0 - sway),
+        ),
         egui::pos2(rect.right() - rect.width() * (0.06 + sway), rect.bottom()),
-        egui::pos2(rect.left(), rect.bottom() - rect.height() * 0.10 * (1.0 - sway)),
+        egui::pos2(
+            rect.left(),
+            rect.bottom() - rect.height() * 0.10 * (1.0 - sway),
+        ),
     ];
     let shadow = corners
         .iter()
@@ -529,13 +559,7 @@ fn sphere_mosaic(painter: &egui::Painter, rect: egui::Rect, ink: &Ink, progress:
     }
 }
 
-fn neural_mesh(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    ink: &Ink,
-    progress: f32,
-    intro: f32,
-) {
+fn neural_mesh(painter: &egui::Painter, rect: egui::Rect, ink: &Ink, progress: f32, intro: f32) {
     let layers = [3usize, 5, 5, 2];
     let positions: Vec<Vec<egui::Pos2>> = layers
         .iter()
@@ -544,7 +568,8 @@ fn neural_mesh(
             (0..*count)
                 .map(|node| {
                     egui::pos2(
-                        rect.left() + rect.width() * ((layer_index as f32 + 0.5) / layers.len() as f32),
+                        rect.left()
+                            + rect.width() * ((layer_index as f32 + 0.5) / layers.len() as f32),
                         rect.top() + rect.height() * ((node as f32 + 0.5) / *count as f32),
                     )
                 })
@@ -561,7 +586,10 @@ fn neural_mesh(
                     continue;
                 }
                 let pulse = 0.18 + 0.5 * ((progress * 4.0 + seed * 6.28).sin().abs());
-                painter.line_segment([*from, *to], ink.stroke(fade(ink.accent, pulse * live), 0.7));
+                painter.line_segment(
+                    [*from, *to],
+                    ink.stroke(fade(ink.accent, pulse * live), 0.7),
+                );
             }
         }
     }
@@ -572,13 +600,7 @@ fn neural_mesh(
     }
 }
 
-fn campfire(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    ink: &Ink,
-    progress: f32,
-    intro: f32,
-) {
+fn campfire(painter: &egui::Painter, rect: egui::Rect, ink: &Ink, progress: f32, intro: f32) {
     let base = egui::pos2(rect.center().x, rect.bottom() - rect.height() * 0.12);
     for ring in 0..6 {
         let radius = rect.height() * (0.10 + ring as f32 * 0.11) * (0.6 + 0.4 * intro);
@@ -586,7 +608,11 @@ fn campfire(
             base,
             radius,
             fade(
-                if ring % 2 == 1 { EMBER_AMBER } else { ink.accent },
+                if ring % 2 == 1 {
+                    EMBER_AMBER
+                } else {
+                    ink.accent
+                },
                 0.10,
             ),
         );
@@ -611,20 +637,18 @@ fn campfire(
             egui::pos2(x, y),
             1.0 + (1.0 - travel) * 2.2,
             fade(
-                if travel > 0.5 { ink.accent } else { EMBER_AMBER },
+                if travel > 0.5 {
+                    ink.accent
+                } else {
+                    EMBER_AMBER
+                },
                 alpha * 0.9,
             ),
         );
     }
 }
 
-fn singularity(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    ink: &Ink,
-    progress: f32,
-    intro: f32,
-) {
+fn singularity(painter: &egui::Painter, rect: egui::Rect, ink: &Ink, progress: f32, intro: f32) {
     let center = rect.center();
     let reach = rect.width().max(rect.height()) * 0.5;
     for ring in 0..4 {
@@ -709,7 +733,10 @@ mod tests {
         assert_eq!(middle.chars().filter(|ch| *ch == ',').count(), 3);
         assert_eq!(middle.chars().filter(|ch| ch.is_ascii_digit()).count(), 11);
         assert!(middle < "47,152,463,253".to_owned());
-        assert_eq!(odometer_text("47,152,463,253", 1.0).unwrap(), "47,152,463,253");
+        assert_eq!(
+            odometer_text("47,152,463,253", 1.0).unwrap(),
+            "47,152,463,253"
+        );
         assert!(odometer_text("STEP 03/07", 0.5).is_none());
     }
 
@@ -722,7 +749,10 @@ mod tests {
 
     #[test]
     fn only_the_badge_tilts_its_own_text() {
-        assert_eq!(text_angle_degrees("angled_neon_badge"), Some(BADGE_TILT_DEGREES));
+        assert_eq!(
+            text_angle_degrees("angled_neon_badge"),
+            Some(BADGE_TILT_DEGREES)
+        );
         assert_eq!(text_angle_degrees("terminal_window"), None);
     }
 
@@ -746,10 +776,13 @@ mod tests {
     #[test]
     fn the_two_web_engines_share_the_native_pattern_registry_and_badge_tilt() {
         let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let pixi = std::fs::read_to_string(manifest_dir.join("src/editing_studio/composition-renderer.js"))
-            .expect("Le moteur PixiJS est introuvable.");
-        let hyperframes = std::fs::read_to_string(manifest_dir.join("../../tools/studio-hyperframes-scene.mjs"))
-            .expect("Le moteur HyperFrames est introuvable.");
+        let pixi = std::fs::read_to_string(
+            manifest_dir.join("src/editing_studio/composition-renderer.js"),
+        )
+        .expect("Le moteur PixiJS est introuvable.");
+        let hyperframes =
+            std::fs::read_to_string(manifest_dir.join("../../tools/studio-hyperframes-scene.mjs"))
+                .expect("Le moteur HyperFrames est introuvable.");
         let expected: Vec<String> = crate::editing_studio::SUPPORTED_PROCEDURAL_MOTION_PATTERNS
             .iter()
             .map(|pattern| (*pattern).to_owned())
@@ -775,12 +808,17 @@ mod tests {
     #[test]
     fn the_three_engines_share_the_motion_palette_and_the_sphere_card_ratio() {
         let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let own = std::fs::read_to_string(manifest_dir.join("src/editing_studio/native_playback/engine/motion_painter.rs"))
-            .expect("Le peintre motion natif est introuvable.");
-        let pixi = std::fs::read_to_string(manifest_dir.join("src/editing_studio/composition-renderer.js"))
-            .expect("Le moteur PixiJS est introuvable.");
-        let hyperframes = std::fs::read_to_string(manifest_dir.join("../../tools/studio-hyperframes-scene.mjs"))
-            .expect("Le moteur HyperFrames est introuvable.");
+        let own = std::fs::read_to_string(
+            manifest_dir.join("src/editing_studio/native_playback/engine/motion_painter.rs"),
+        )
+        .expect("Le peintre motion natif est introuvable.");
+        let pixi = std::fs::read_to_string(
+            manifest_dir.join("src/editing_studio/composition-renderer.js"),
+        )
+        .expect("Le moteur PixiJS est introuvable.");
+        let hyperframes =
+            std::fs::read_to_string(manifest_dir.join("../../tools/studio-hyperframes-scene.mjs"))
+                .expect("Le moteur HyperFrames est introuvable.");
         assert_eq!(
             (EMBER_AMBER.r(), EMBER_AMBER.g(), EMBER_AMBER.b()),
             (255, 209, 102),

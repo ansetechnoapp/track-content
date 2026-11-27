@@ -398,6 +398,7 @@ pub(super) enum EditingStudioCompositionPanel {
     Sequences,
     #[default]
     Media,
+    Text,
     Skills,
     Effects,
     Quiz,
@@ -407,6 +408,7 @@ pub(super) enum EditingStudioCompositionPanel {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum EditingStudioCompactCompositionPane {
     Media,
+    Text,
     Skills,
     Effects,
     Quiz,

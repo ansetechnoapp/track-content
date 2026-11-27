@@ -95,13 +95,7 @@ pub fn apply_script_visual_edit(
             passage_id,
             start_us,
             end_us,
-        } => create_placement_from_passage(
-            document,
-            candidate_id,
-            passage_id,
-            *start_us,
-            *end_us,
-        )?,
+        } => create_placement_from_passage(document, candidate_id, passage_id, *start_us, *end_us)?,
         ScriptVisualEdit::SetPassageTiming {
             passage_id,
             start_us,
@@ -121,9 +115,7 @@ pub fn apply_script_visual_edit(
             start_us,
             end_us,
             source_in_us,
-        } => {
-            set_placement_bounds(document, placement_id, *start_us, *end_us, *source_in_us)?
-        }
+        } => set_placement_bounds(document, placement_id, *start_us, *end_us, *source_in_us)?,
         ScriptVisualEdit::DeletePlacement { placement_id } => {
             let index = document
                 .placements
@@ -145,11 +137,7 @@ pub fn apply_script_visual_edit(
             let composition = composition
                 .filter(|composition| composition.composition_id == *composition_id)
                 .ok_or("Le montage demandé n’est pas disponible pour cette édition.")?;
-            refresh_voice_reference_in_document(
-                document,
-                composition,
-                voice_clip_id.as_deref(),
-            )?;
+            refresh_voice_reference_in_document(document, composition, voice_clip_id.as_deref())?;
         }
     }
     Ok(())
@@ -191,8 +179,7 @@ pub fn apply_script_visual_edits(
 
     // Refuse a deletion when an active transfer receipt still references the
     // placement, before mutating anything.
-    let receipts =
-        store.list_script_visual_transfer_receipts(project_id, &document.document_id)?;
+    let receipts = store.list_script_visual_transfer_receipts(project_id, &document.document_id)?;
     for edit in edits {
         if let ScriptVisualEdit::DeletePlacement { placement_id } = edit
             && receipts
@@ -318,9 +305,11 @@ fn create_placement_from_passage(
         timing_needs_review: true,
     };
     if candidate.kind == VisualCandidateKind::Video && candidate.media_duration_us > 0 {
-        placement.end_us = placement
-            .end_us
-            .min(placement.start_us.saturating_add(candidate.media_duration_us));
+        placement.end_us = placement.end_us.min(
+            placement
+                .start_us
+                .saturating_add(candidate.media_duration_us),
+        );
     }
     if placement.end_us <= placement.start_us {
         return Err("Les bornes du placement sont vides après application du média.".into());
@@ -668,33 +657,37 @@ mod tests {
         .unwrap_err();
         assert!(error.contains("voix off"));
 
-        composition.assets.push(crate::editing_studio::CompositionAsset {
-            asset_id: "asset-v".into(),
-            kind: crate::editing_studio::CompositionAssetKind::Audio,
-            name: "Voix".into(),
-            path: "voix.wav".into(),
-            sha256: "a".repeat(64),
-            duration_us: 5_000_000,
-            width: 0,
-            height: 0,
-            fps_num: 0,
-            fps_den: 1,
-            waveform_path: None,
-        });
-        composition.audio_clips.push(crate::editing_studio::AudioClip {
-            clip_id: "voice-1".into(),
-            track_id: "track-a1".into(),
-            asset_id: "asset-v".into(),
-            kind: crate::editing_studio::AudioClipKind::Voiceover,
-            start_us: 250_000,
-            duration_us: 3_000_000,
-            source_in_us: 0,
-            gain: 1.0,
-            fade_in_us: 0,
-            fade_out_us: 0,
-            narration_text: String::new(),
-            voiceover_generation: None,
-        });
+        composition
+            .assets
+            .push(crate::editing_studio::CompositionAsset {
+                asset_id: "asset-v".into(),
+                kind: crate::editing_studio::CompositionAssetKind::Audio,
+                name: "Voix".into(),
+                path: "voix.wav".into(),
+                sha256: "a".repeat(64),
+                duration_us: 5_000_000,
+                width: 0,
+                height: 0,
+                fps_num: 0,
+                fps_den: 1,
+                waveform_path: None,
+            });
+        composition
+            .audio_clips
+            .push(crate::editing_studio::AudioClip {
+                clip_id: "voice-1".into(),
+                track_id: "track-a1".into(),
+                asset_id: "asset-v".into(),
+                kind: crate::editing_studio::AudioClipKind::Voiceover,
+                start_us: 250_000,
+                duration_us: 3_000_000,
+                source_in_us: 0,
+                gain: 1.0,
+                fade_in_us: 0,
+                fade_out_us: 0,
+                narration_text: String::new(),
+                voiceover_generation: None,
+            });
         apply_script_visual_edit(
             &mut document,
             &ScriptVisualEdit::RefreshVoiceReference {
@@ -705,7 +698,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            document.voice_reference.as_ref().map(|v| v.audio_clip_id.as_str()),
+            document
+                .voice_reference
+                .as_ref()
+                .map(|v| v.audio_clip_id.as_str()),
             Some("voice-1")
         );
         assert!(document.passage("p1").unwrap().timing_needs_review);

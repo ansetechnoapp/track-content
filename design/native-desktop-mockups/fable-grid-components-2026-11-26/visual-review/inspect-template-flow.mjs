@@ -13,7 +13,8 @@ await mkdir(data, { recursive: true });
 await writeFile(path.join(projectRoot, "Index.md"), "# Projets synthétiques\n");
 await writeFile(path.join(projectRoot, "AGENTS.md"), "# Registre synthétique\n");
 await writeFile(path.join(projectDir, "Info.md"), "# Informations du projet synthétique\n\n- Identifiant local du dossier : `00000099`\n- Titre exact du projet : `Diagnostic Fable`\n- Identifiant Studio (`projectId`) : `gui-fixture`\n");
-const executable = path.join(root, "native/track-content-desktop/target/debug/track-content-desktop-agent-update.exe");
+const executable = process.env.TRACK_CONTENT_DIAGNOSTIC_EXECUTABLE
+  || path.join(root, "native/track-content-desktop/target/debug/track-content-desktop.exe");
 const env = { ...process.env, TRACK_CONTENT_PROJECT_ROOT: projectRoot, TRACK_CONTENT_DESKTOP_DATA_DIR: data };
 const call = (...args) => JSON.parse(execFileSync(executable, args, { cwd: root, env, encoding: "utf8" }));
 const createPath = path.join(profile, "create.json");
@@ -46,6 +47,22 @@ const baseline = call("editing-studio", "timeline", "show", "gui-fixture", creat
 if (!baseline.text_clips.some((clip) => clip.clip_id === title.clip_id && clip.text === "a css animation")) {
   throw new Error("Le titre source n’a pas été restauré pour la comparaison visuelle.");
 }
+const durationUs = Math.max(0, ...[...baseline.graphic_clips, ...baseline.text_clips, ...baseline.image_clips, ...baseline.video_clips, ...baseline.audio_clips]
+  .map((clip) => (clip.start_us ?? clip.offset_us ?? 0) + clip.duration_us));
+const playbookCreatePath = path.join(profile, "create-playbook.json");
+await writeFile(playbookCreatePath, JSON.stringify({ project_id: "gui-fixture", name: "Diagnostic Fable Playbook", local_test_project: true, aspect_ratio: "9:16" }));
+const playbookCreated = call("editing-studio", "timeline", "create", playbookCreatePath).composition;
+const playbookApplyPath = path.join(profile, "apply-playbook.json");
+await writeFile(playbookApplyPath, JSON.stringify({ project_id: "gui-fixture", composition_id: playbookCreated.composition_id, expected_revision: playbookCreated.revision, template_id: "fable-5-2-reel-playbook", start_us: 0 }));
+call("editing-studio", "template", "apply", playbookApplyPath);
+const playbookComposition = call("editing-studio", "timeline", "show", "gui-fixture", playbookCreated.composition_id).composition;
+const playbookDurationUs = Math.max(0, ...[
+  ...playbookComposition.graphic_clips,
+  ...playbookComposition.text_clips,
+  ...playbookComposition.image_clips,
+  ...playbookComposition.video_clips,
+  ...playbookComposition.audio_clips,
+].map((clip) => (clip.start_us ?? clip.offset_us ?? 0) + clip.duration_us));
 baseline.fps_num = 60;
 baseline.fps_den = 1;
 baseline.text_audio ??= {};
@@ -67,5 +84,11 @@ console.log(JSON.stringify({
   videoClips: baseline.video_clips.length,
   editedText: "TITRE RÉÉDITÉ",
   baselineTitle: "a css animation",
-  preview: { width: 360, height: 640, fps: 60, durationUs: baseline.duration_us, costProfile: "light" },
+  playbook: {
+    graphicClips: playbookComposition.graphic_clips.length,
+    textClips: playbookComposition.text_clips.length,
+    videoClips: playbookComposition.video_clips.length,
+    durationUs: playbookDurationUs,
+  },
+  preview: { width: 360, height: 640, fps: 60, durationUs, costProfile: "light" },
 }, null, 2));
