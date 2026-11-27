@@ -1,5 +1,7 @@
 //! Agent commands use the same native browser lifecycle as the address controls.
 use super::Workspace;
+use crate::agent_runtime::contract::{BrowserControlOperation, BrowserNavDirection};
+use eframe::egui;
 use serde_json::{Value, json};
 
 pub(super) fn open_provider_live(provider: &super::Provider) -> Result<Option<Value>, String> {
@@ -138,5 +140,115 @@ impl Workspace {
     #[cfg(not(windows))]
     pub fn agent_browser_mode(&mut self, _controlled: bool) -> Result<(), String> {
         Err("Navigateur intégré Windows requis.".into())
+    }
+
+    #[cfg(windows)]
+    pub fn agent_browser_control(
+        &mut self,
+        ctx: &egui::Context,
+        operation: &BrowserControlOperation,
+    ) -> Result<(), String> {
+        match operation {
+            BrowserControlOperation::NewTab {} => {
+                if self.flow_browser.navigation_locked() {
+                    return Err(
+                        "Le navigateur termine un import ou une transition; réessayer après son résultat."
+                            .into(),
+                    );
+                }
+                self.flow_browser.switch_mode(true)?;
+                self.flow_mode = true;
+                self.flow_browser.new_page()
+            }
+            BrowserControlOperation::ActivateTab { page_id } => {
+                let page = self
+                    .flow_browser
+                    .pages()
+                    .iter()
+                    .find(|page| page.id.to_string() == *page_id)
+                    .map(|page| page.id)
+                    .ok_or_else(|| format!("Onglet inconnu : {page_id}."))?;
+                self.flow_browser.activate_page(page)
+            }
+            BrowserControlOperation::CloseTab { page_id } => {
+                let page = self
+                    .flow_browser
+                    .pages()
+                    .iter()
+                    .find(|page| page.id.to_string() == *page_id)
+                    .map(|page| page.id)
+                    .ok_or_else(|| format!("Onglet inconnu : {page_id}."))?;
+                self.flow_browser.close_page(page)
+            }
+            BrowserControlOperation::Navigation { direction } => {
+                if !self.flow_browser.navigation_ready() {
+                    return Err("La navigation n’est pas encore prête dans cet onglet.".into());
+                }
+                let action = match direction {
+                    BrowserNavDirection::Back => "back",
+                    BrowserNavDirection::Forward => "forward",
+                    BrowserNavDirection::Reload => "reload",
+                };
+                self.flow_browser.navigation(action)
+            }
+            BrowserControlOperation::FocusAddress {} => self.flow_browser.focus_native_address(),
+            BrowserControlOperation::CreateSession { name } => {
+                self.flow_browser
+                    .create_browser_session(name, ctx)
+                    .map(|_| ())
+            }
+            BrowserControlOperation::RenameSession { session_id, name } => {
+                self.flow_browser.rename_browser_session(session_id, name, ctx)
+            }
+            BrowserControlOperation::SwitchSession { session_id } => {
+                self.flow_browser.switch_browser_session(session_id)
+            }
+            BrowserControlOperation::EnsureBookmarkFolder { request_id } => self
+                .flow_browser
+                .ensure_site_content_folder(request_id.clone())
+                .map(|_| ()),
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn agent_browser_pages_state(&self) -> Value {
+        json!({
+            "controls_ready": !self.flow_browser.navigation_locked(),
+            "navigation_ready": self.flow_browser.navigation_ready(),
+            "active_page_id": self.flow_browser.active_page_id().map(|id| id.to_string()),
+            "active_session_id": self.flow_browser.active_session_id(),
+            "sessions": self.flow_browser.sessions().iter().map(|session| json!({
+                "id": session.id,
+                "name": session.name,
+            })).collect::<Vec<_>>(),
+            "pages": self.flow_browser.pages().iter().map(|page| json!({
+                "page_id": page.id.to_string(),
+                "url": page.url,
+                "title": page.title,
+                "session_id": page.session_id,
+                "is_active": self.flow_browser.active_page_id() == Some(page.id),
+            })).collect::<Vec<_>>(),
+        })
+    }
+
+    #[cfg(not(windows))]
+    pub fn agent_browser_control(
+        &mut self,
+        _ctx: &egui::Context,
+        _operation: &BrowserControlOperation,
+    ) -> Result<(), String> {
+        Err("Navigateur intégré Windows requis.".into())
+    }
+
+    #[cfg(not(windows))]
+    pub fn agent_browser_pages_state(&self) -> Value {
+        json!({
+            "controls_ready": false,
+            "navigation_ready": false,
+            "active_page_id": null,
+            "active_session_id": null,
+            "sessions": [],
+            "pages": [],
+        })
     }
 }

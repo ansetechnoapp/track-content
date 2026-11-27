@@ -4,6 +4,7 @@ use std::{
     fs::File,
     io::{BufRead, BufReader, Cursor, Read, Write},
     path::{Path, PathBuf},
+    process::Stdio,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
@@ -66,6 +67,17 @@ pub struct MediaInfo {
     pub time_base_num: u32,
     pub time_base_den: u32,
     pub codec: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MediaHeaderInfo {
+    pub duration_us: i64,
+    pub width: u32,
+    pub height: u32,
+    pub fps_num: u32,
+    pub fps_den: u32,
+    pub time_base_num: u32,
+    pub time_base_den: u32,
 }
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
@@ -136,10 +148,13 @@ pub fn inspect_media(path: &Path) -> Result<(MediaInfo, FrameIndex), String> {
     inspect_media_cancellable(path, &not_cancelled)
 }
 
-pub fn inspect_media_cancellable(
+/// Reads only the MP4 header (streams + format) through a supervised FFprobe
+/// call: no frame index, no `-show_frames`, so the caller never pays the cost
+/// of decoding the whole file.
+pub fn inspect_media_header_cancellable(
     path: &Path,
     cancelled: &AtomicBool,
-) -> Result<(MediaInfo, FrameIndex), String> {
+) -> Result<MediaHeaderInfo, String> {
     if cancelled.load(Ordering::Acquire) {
         return Err("L’inspection du média a été annulée.".into());
     }
@@ -152,25 +167,36 @@ pub fn inspect_media_cancellable(
     {
         return Err("Le Studio accepte pour le moment uniquement les fichiers .mp4.".into());
     }
-    let mut args = [
-        "-v",
-        "error",
-        "-show_streams",
-        "-show_format",
-        "-of",
-        "json",
-    ]
-    .map(str::to_owned)
-    .to_vec();
-    args.push(path.to_string_lossy().into_owned());
-    let output = crate::worker::run_scheduled_media_command_cancellable_with_timeout(
-        "ffprobe",
-        &args,
+    let mut command = crate::system_command::background_command("ffprobe");
+    command
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=format_name,duration:stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,time_base",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = match crate::worker::run_media_command_cancellable(
+        &mut command,
         MAX_FFPROBE_JSON_BYTES,
+        64 * 1024,
         FFPROBE_METADATA_TIMEOUT,
-        cancelled,
-    )?;
-    if output.status != 0 {
+        Some(cancelled),
+    ) {
+        Ok(output) => output,
+        Err(error) => {
+            if cancelled.load(Ordering::Acquire) || error.contains("annulée") {
+                return Err("L’inspection du média a été annulée.".into());
+            }
+            return Err(format!("FFprobe n’a pas pu lire le MP4 : {error}"));
+        }
+    };
+    if !output.status.success() {
         return Err(format!(
             "FFprobe n’a pas pu lire le MP4 : {}",
             String::from_utf8_lossy(&output.stderr).trim()
@@ -222,21 +248,43 @@ pub fn inspect_media_cancellable(
         .and_then(|value| value.parse::<f64>().ok())
         .filter(|value| value.is_finite() && *value > 0.0)
         .ok_or("La durée du MP4 est absente ou invalide.")?;
-    if cancelled.load(Ordering::Acquire) {
-        return Err("L’inspection du média a été annulée.".into());
-    }
-    let (points, stream_duration) = probe_frame_pts(path, time_base_num, time_base_den, cancelled)?;
-    let duration_us = (duration_seconds * 1_000_000.0).round() as i64;
-    let duration_us = duration_us.max(stream_duration);
-    let info = MediaInfo {
-        duration_seconds: duration_us as f64 / 1_000_000.0,
+    Ok(MediaHeaderInfo {
+        duration_us: (duration_seconds * 1_000_000.0)
+            .round()
+            .clamp(1.0, i64::MAX as f64) as i64,
         width,
         height,
-        frame_count: points.len() as u64,
         fps_num,
         fps_den,
         time_base_num,
         time_base_den,
+    })
+}
+
+pub fn inspect_media_cancellable(
+    path: &Path,
+    cancelled: &AtomicBool,
+) -> Result<(MediaInfo, FrameIndex), String> {
+    let header = inspect_media_header_cancellable(path, cancelled)?;
+    if cancelled.load(Ordering::Acquire) {
+        return Err("L’inspection du média a été annulée.".into());
+    }
+    let (points, stream_duration) = probe_frame_pts(
+        path,
+        header.time_base_num,
+        header.time_base_den,
+        cancelled,
+    )?;
+    let duration_us = header.duration_us.max(stream_duration);
+    let info = MediaInfo {
+        duration_seconds: duration_us as f64 / 1_000_000.0,
+        width: header.width,
+        height: header.height,
+        frame_count: points.len() as u64,
+        fps_num: header.fps_num,
+        fps_den: header.fps_den,
+        time_base_num: header.time_base_num,
+        time_base_den: header.time_base_den,
         codec: "h264".into(),
     };
     if info.frame_count == 0 {
@@ -658,7 +706,10 @@ mod tests {
     use std::sync::atomic::AtomicBool;
     use std::sync::atomic::Ordering;
 
-    use super::{FrameIndex, FramePoint, hash_file_cancellable, parse_frame_pts};
+    use super::{
+        FrameIndex, FramePoint, hash_file_cancellable, inspect_media_header_cancellable,
+        parse_frame_pts,
+    };
 
     #[test]
     fn nearest_frame_uses_decoded_timestamps_and_prefers_earlier_ties() {
@@ -700,5 +751,55 @@ mod tests {
         let error = hash_file_cancellable(Path::new("missing-media.mp4"), &cancelled).unwrap_err();
         assert!(error.contains("annulé"));
         assert!(cancelled.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn header_probe_checks_cancellation_before_touching_the_path() {
+        let cancelled = AtomicBool::new(true);
+        let error =
+            inspect_media_header_cancellable(Path::new("missing-media.mp4"), &cancelled)
+                .unwrap_err();
+        assert!(error.contains("annulée"));
+    }
+
+    #[test]
+    fn header_probe_reads_duration_and_dimensions_without_a_frame_index() {
+        let path = std::env::temp_dir().join(format!(
+            "track-content-header-probe-{}.mp4",
+            uuid::Uuid::new_v4()
+        ));
+        let generated = crate::system_command::background_command("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=64x48:r=25:d=1",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+            ])
+            .arg(&path)
+            .output();
+        if !generated.is_ok_and(|output| output.status.success()) {
+            // No H.264 encoder on this machine: the contract below still holds,
+            // but there is nothing real to probe.
+            let _ = std::fs::remove_file(&path);
+            return;
+        }
+
+        let cancelled = AtomicBool::new(false);
+        let header = inspect_media_header_cancellable(&path, &cancelled).unwrap();
+        assert!(header.duration_us > 0);
+        assert_eq!(header.width, 64);
+        assert_eq!(header.height, 48);
+        assert_eq!((header.fps_num, header.fps_den), (25, 1));
+        assert!(header.time_base_num > 0 && header.time_base_den > 0);
+        let _ = std::fs::remove_file(path);
     }
 }

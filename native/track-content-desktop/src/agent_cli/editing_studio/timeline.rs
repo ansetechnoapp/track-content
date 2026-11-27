@@ -2,7 +2,7 @@ use super::{MAX_REQUEST_BYTES, SCHEMA_VERSION, read_json};
 use crate::agent_cli::print_json;
 use crate::editing_studio::{
     AudioClipKind, Composition, CompositionAspectRatio, CompositionAsset, CompositionAssetKind,
-    MediaFitMode, StudioStore, TimelineEdit, VideoClip, composition_canvas_size,
+    MediaFitMode, SequenceEdit, StudioStore, TimelineEdit, VideoClip, composition_canvas_size,
     composition_frame_rate, detect_scene_change_times_in_range, hash_file,
     import_composition_asset, scale_video_time_us, validate_video_playback_rate,
 };
@@ -41,7 +41,21 @@ struct EditRequest {
     expected_revision: u64,
     #[serde(default)]
     expected_asset_hashes: HashMap<String, String>,
+    /// Timeline mutations, applied before `sequence_operations`.
+    #[serde(default)]
     operations: Vec<TimelineEdit>,
+    /// Narrative-ordering mutations, applied after `operations` in one commit.
+    #[serde(default)]
+    sequence_operations: Vec<SequenceEdit>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SequenceRequest {
+    project_id: String,
+    composition_id: String,
+    expected_revision: u64,
+    sequence_operations: Vec<SequenceEdit>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -79,6 +93,40 @@ struct InsertMediaRequest {
     gain: Option<f32>,
     #[serde(default)]
     fit_mode: Option<MediaFitMode>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RenameCompositionRequest {
+    project_id: String,
+    composition_id: String,
+    expected_revision: u64,
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DuplicateCompositionRequest {
+    project_id: String,
+    composition_id: String,
+    expected_revision: u64,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeleteCompositionRequest {
+    project_id: String,
+    composition_id: String,
+    expected_revision: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReorderCompositionsRequest {
+    project_id: String,
+    composition_ids: Vec<String>,
 }
 
 pub fn list(project_id: &str) -> Result<(), String> {
@@ -367,10 +415,15 @@ fn ensure_canonical_project_record(
 
 pub fn edit(request_path: &str) -> Result<(), String> {
     let request: EditRequest = read_json(request_path, MAX_REQUEST_BYTES)?;
-    if request.operations.is_empty() || request.operations.len() > MAX_TIMELINE_OPERATIONS {
+    if request.operations.len() > MAX_TIMELINE_OPERATIONS
+        || request.sequence_operations.len() > MAX_TIMELINE_OPERATIONS
+    {
         return Err(format!(
-            "operations doit contenir de 1 à {MAX_TIMELINE_OPERATIONS} mutations."
+            "operations et sequence_operations acceptent chacun au plus {MAX_TIMELINE_OPERATIONS} mutations."
         ));
+    }
+    if request.operations.is_empty() && request.sequence_operations.is_empty() {
+        return Err("operations et sequence_operations ne peuvent pas être vides tous les deux.".into());
     }
 
     let mut store = StudioStore::open()?;
@@ -395,6 +448,11 @@ pub fn edit(request_path: &str) -> Result<(), String> {
             .map_err(|error| format!("Opération timeline {} refusée : {error}", index + 1))?;
         operation_results.push(result);
     }
+    for (index, operation) in request.sequence_operations.iter().enumerate() {
+        composition
+            .apply_sequence_edit(operation)
+            .map_err(|error| format!("Opération séquence {} refusée : {error}", index + 1))?;
+    }
 
     // All edits are validated in memory first. The store performs one
     // revision-checked SQLite transaction for the complete batch.
@@ -406,6 +464,44 @@ pub fn edit(request_path: &str) -> Result<(), String> {
         "previous_revision": request.expected_revision,
         "saved_revision": saved.revision,
         "operation_results": operation_results,
+        "sequence_operation_count": request.sequence_operations.len(),
+        "composition": saved,
+    }))
+}
+
+pub fn sequence(request_path: &str) -> Result<(), String> {
+    let request: SequenceRequest = read_json(request_path, MAX_REQUEST_BYTES)?;
+    if request.sequence_operations.is_empty()
+        || request.sequence_operations.len() > MAX_TIMELINE_OPERATIONS
+    {
+        return Err(format!(
+            "sequence_operations doit contenir de 1 à {MAX_TIMELINE_OPERATIONS} mutations."
+        ));
+    }
+
+    let mut store = StudioStore::open()?;
+    let mut composition = find_composition(&store, &request.project_id, &request.composition_id)?;
+    if composition.revision != request.expected_revision {
+        return Err(format!(
+            "Révision périmée : attendue {}, actuelle {}. Recharge la composition avant de réessayer.",
+            request.expected_revision, composition.revision
+        ));
+    }
+
+    for (index, operation) in request.sequence_operations.iter().enumerate() {
+        composition
+            .apply_sequence_edit(operation)
+            .map_err(|error| format!("Opération séquence {} refusée : {error}", index + 1))?;
+    }
+
+    let saved = store.save_composition(&composition)?;
+    print_json(&json!({
+        "schema_version": SCHEMA_VERSION,
+        "project_id": request.project_id,
+        "composition_id": request.composition_id,
+        "previous_revision": request.expected_revision,
+        "saved_revision": saved.revision,
+        "sequence_operation_count": request.sequence_operations.len(),
         "composition": saved,
     }))
 }
@@ -416,8 +512,11 @@ fn require_video_split_hashes(
     expected_hashes: &HashMap<String, String>,
 ) -> Result<(), String> {
     for operation in operations {
-        let TimelineEdit::Split { clip_id, .. } = operation else {
-            continue;
+        let clip_id = match operation {
+            TimelineEdit::Split { clip_id, .. } | TimelineEdit::RemoveRanges { clip_id, .. } => {
+                clip_id
+            }
+            _ => continue,
         };
         let Some(clip) = composition
             .video_clips
@@ -573,6 +672,188 @@ pub fn insert_media(request_path: &str) -> Result<(), String> {
     }
 }
 
+pub fn rename_composition(request_path: &str) -> Result<(), String> {
+    let request: RenameCompositionRequest = read_json(request_path, MAX_REQUEST_BYTES)?;
+    let name = validate_composition_name(&request.name)?;
+    let mut store = StudioStore::open()?;
+    let mut composition = find_composition(&store, &request.project_id, &request.composition_id)?;
+    require_composition_revision(&composition, request.expected_revision)?;
+    composition.name = name;
+    let saved = store.save_composition(&composition)?;
+    print_json(&json!({
+        "schema_version": SCHEMA_VERSION,
+        "project_id": request.project_id,
+        "composition_id": request.composition_id,
+        "previous_revision": request.expected_revision,
+        "saved_revision": saved.revision,
+        "composition": saved,
+    }))
+}
+
+pub fn duplicate_composition(request_path: &str) -> Result<(), String> {
+    let request: DuplicateCompositionRequest = read_json(request_path, MAX_REQUEST_BYTES)?;
+    let name = request
+        .name
+        .as_deref()
+        .map(validate_composition_name)
+        .transpose()?;
+    let mut store = StudioStore::open()?;
+    let source = find_composition(&store, &request.project_id, &request.composition_id)?;
+    require_composition_revision(&source, request.expected_revision)?;
+    let duplicate = duplicate_composition_definition(&source, name.as_deref())?;
+    // The saved order only lists known IDs; a new ID keeps its creation order at
+    // the end until an explicit reorder makes it primary.
+    let saved = store.save_composition(&duplicate)?;
+    print_json(&json!({
+        "schema_version": SCHEMA_VERSION,
+        "duplicated": true,
+        "project_id": request.project_id,
+        "source_composition_id": request.composition_id,
+        "composition": saved,
+    }))
+}
+
+pub fn delete_composition(request_path: &str) -> Result<(), String> {
+    let request: DeleteCompositionRequest = read_json(request_path, MAX_REQUEST_BYTES)?;
+    let mut store = StudioStore::open()?;
+    let compositions = store.list_compositions(&request.project_id)?;
+    let composition = compositions
+        .iter()
+        .find(|composition| composition.composition_id == request.composition_id)
+        .ok_or_else(|| "La composition est absente de ce projet.".to_owned())?;
+    require_composition_revision(composition, request.expected_revision)?;
+    ensure_not_last_composition(compositions.len())?;
+    store.delete_composition_checked(
+        &request.project_id,
+        &request.composition_id,
+        request.expected_revision,
+        true,
+    )?;
+    print_json(&json!({
+        "schema_version": SCHEMA_VERSION,
+        "deleted": true,
+        "project_id": request.project_id,
+        "composition_id": request.composition_id,
+        "remaining_composition_ids": compositions
+            .into_iter()
+            .filter(|composition| composition.composition_id != request.composition_id)
+            .map(|composition| composition.composition_id)
+            .collect::<Vec<_>>(),
+    }))
+}
+
+pub fn reorder_compositions(request_path: &str) -> Result<(), String> {
+    let request: ReorderCompositionsRequest = read_json(request_path, MAX_REQUEST_BYTES)?;
+    let mut store = StudioStore::open()?;
+    let existing = store
+        .list_compositions(&request.project_id)?
+        .into_iter()
+        .map(|composition| composition.composition_id)
+        .collect::<Vec<_>>();
+    validate_composition_order(&existing, &request.composition_ids)?;
+    store.save_composition_order(&request.project_id, &request.composition_ids)?;
+    print_json(&json!({
+        "schema_version": SCHEMA_VERSION,
+        "project_id": request.project_id,
+        "primary_composition_id": request.composition_ids.first(),
+        "composition_ids": request.composition_ids,
+    }))
+}
+
+pub(super) fn require_composition_revision(
+    composition: &Composition,
+    expected: u64,
+) -> Result<(), String> {
+    if composition.revision != expected {
+        return Err(format!(
+            "Révision périmée : attendue {}, actuelle {}. Recharge la composition avant de réessayer.",
+            expected, composition.revision
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn ensure_not_last_composition(remaining: usize) -> Result<(), String> {
+    if remaining <= 1 {
+        return Err(
+            "Impossible de supprimer la dernière chronologie du projet; conserve au moins un montage."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_composition_name(name: &str) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 200 {
+        return Err("Le nom de composition doit contenir de 1 à 200 caractères.".into());
+    }
+    Ok(trimmed.to_owned())
+}
+
+pub(crate) fn validate_composition_order(
+    existing: &[String],
+    requested: &[String],
+) -> Result<(), String> {
+    if requested.is_empty() {
+        return Err("composition_ids doit contenir l’ordre complet des chronologies.".into());
+    }
+    let mut seen = std::collections::HashSet::with_capacity(requested.len());
+    for composition_id in requested {
+        if !seen.insert(composition_id.as_str()) {
+            return Err("L’ordre des chronologies contient un identifiant en double.".into());
+        }
+        if !existing.iter().any(|existing| existing == composition_id) {
+            return Err(format!(
+                "La chronologie {composition_id} n’appartient pas à ce projet."
+            ));
+        }
+    }
+    if seen.len() != existing.len() {
+        return Err(
+            "composition_ids doit lister chaque chronologie du projet exactement une fois.".into(),
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn duplicate_composition_definition(
+    source: &Composition,
+    name: Option<&str>,
+) -> Result<Composition, String> {
+    let now_ms = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .min(i64::MAX as u128) as i64;
+    let mut duplicate = source.clone();
+    duplicate.composition_id = uuid::Uuid::new_v4().to_string();
+    duplicate.revision = 0;
+    duplicate.created_at_ms = now_ms;
+    duplicate.updated_at_ms = now_ms;
+    duplicate.name = match name {
+        Some(name) => name.to_owned(),
+        None => {
+            const SUFFIX: &str = " (copie)";
+            let prefix_limit = 200usize.saturating_sub(SUFFIX.chars().count());
+            let prefix = source
+                .name
+                .trim()
+                .chars()
+                .take(prefix_limit)
+                .collect::<String>();
+            format!("{}{SUFFIX}", prefix.trim_end())
+        }
+    };
+    // Une frame de conception ne peut être liée qu'à un seul clip : la copie
+    // conserve la scène mais repart sans liaison de planche.
+    for clip in &mut duplicate.image_clips {
+        clip.design_frame_id = None;
+    }
+    duplicate.validate()?;
+    Ok(duplicate)
+}
+
 fn cleanup_imported_asset(asset: &CompositionAsset) {
     let _ = std::fs::remove_file(&asset.path);
     if let Some(path) = &asset.waveform_path {
@@ -580,7 +861,7 @@ fn cleanup_imported_asset(asset: &CompositionAsset) {
     }
 }
 
-fn find_composition(
+pub(super) fn find_composition(
     store: &StudioStore,
     project_id: &str,
     composition_id: &str,
@@ -590,4 +871,155 @@ fn find_composition(
         .into_iter()
         .find(|composition| composition.composition_id == composition_id)
         .ok_or_else(|| "La composition est absente de ce projet.".into())
+}
+
+#[cfg(test)]
+mod request_contract_tests {
+    use super::{EditRequest, SequenceRequest};
+
+    #[test]
+    fn edit_request_accepts_both_operation_lists_in_order_and_rejects_unknown_fields() {
+        let request: EditRequest = serde_json::from_str(
+            r#"{"project_id":"p","composition_id":"c","expected_revision":1,"operations":[{"action":"delete_marker","marker_id":"m"}],"sequence_operations":[{"action":"create","sequence_id":"s","name":"Fil"}]}"#,
+        )
+        .expect("both lists decode");
+        assert_eq!(request.operations.len(), 1);
+        assert_eq!(request.sequence_operations.len(), 1);
+
+        assert!(
+            serde_json::from_str::<EditRequest>(
+                r#"{"project_id":"p","composition_id":"c","expected_revision":1,"operations":[],"unknown":true}"#,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn chronology_rename_trims_and_bounds_the_name() {
+        use super::validate_composition_name;
+
+        assert_eq!(
+            validate_composition_name("  Montage principal ").unwrap(),
+            "Montage principal"
+        );
+        assert_eq!(validate_composition_name("a".repeat(200).as_str()).unwrap().len(), 200);
+        assert!(validate_composition_name("   ").is_err());
+        assert!(validate_composition_name("").is_err());
+        assert!(validate_composition_name("a".repeat(201).as_str()).is_err());
+    }
+
+    #[test]
+    fn chronology_duplicate_forks_identity_and_detaches_design_frames() {
+        use super::duplicate_composition_definition;
+        use crate::editing_studio::{Composition, CompositionAsset, CompositionAssetKind, ImageClip};
+
+        let mut source = Composition::blank("project-1", "Montage principal");
+        let track_id = source.tracks[0].track_id.clone();
+        source.assets.push(CompositionAsset {
+            asset_id: "asset-1".into(),
+            kind: CompositionAssetKind::Image,
+            name: "Planche".into(),
+            path: "C:/media/planche.png".into(),
+            sha256: "0".repeat(64),
+            duration_us: 1_000_000,
+            width: 1920,
+            height: 1080,
+            fps_num: 0,
+            fps_den: 1,
+            waveform_path: None,
+        });
+        source.image_clips.push(ImageClip {
+            clip_id: "image-1".into(),
+            asset_id: "asset-1".into(),
+            track_id,
+            start_us: 0,
+            duration_us: 1_000_000,
+            design_frame_id: Some("frame-1".into()),
+            scene_id: Some("scene-1".into()),
+            auto_timing: false,
+        });
+        source.revision = 7;
+
+        let duplicate = duplicate_composition_definition(&source, None).unwrap();
+        assert_ne!(duplicate.composition_id, source.composition_id);
+        assert_eq!(duplicate.revision, 0);
+        assert_eq!(duplicate.name, "Montage principal (copie)");
+        assert_eq!(duplicate.image_clips.len(), 1);
+        assert_eq!(duplicate.image_clips[0].design_frame_id, None);
+        assert_eq!(duplicate.image_clips[0].scene_id.as_deref(), Some("scene-1"));
+
+        let named = duplicate_composition_definition(&source, Some("Variante courte")).unwrap();
+        assert_eq!(named.name, "Variante courte");
+    }
+
+    #[test]
+    fn chronology_delete_refuses_the_last_composition() {
+        use super::ensure_not_last_composition;
+
+        assert!(ensure_not_last_composition(1).is_err());
+        assert!(ensure_not_last_composition(0).is_err());
+        assert!(ensure_not_last_composition(2).is_ok());
+    }
+
+    #[test]
+    fn chronology_reorder_requires_an_exact_permutation() {
+        use super::validate_composition_order;
+
+        let existing = vec!["a".to_owned(), "b".to_owned(), "c".to_owned()];
+        assert!(validate_composition_order(&existing, &["c".into(), "a".into(), "b".into()]).is_ok());
+        assert!(validate_composition_order(&existing, &["c".into(), "a".into()]).is_err());
+        assert!(
+            validate_composition_order(&existing, &["c".into(), "a".into(), "a".into()]).is_err()
+        );
+        assert!(
+            validate_composition_order(&existing, &["c".into(), "a".into(), "d".into()]).is_err()
+        );
+        assert!(validate_composition_order(&existing, &[]).is_err());
+    }
+
+    #[test]
+    fn chronology_requests_reject_unknown_fields() {
+        use super::{DuplicateCompositionRequest, RenameCompositionRequest, ReorderCompositionsRequest};
+
+        let rename: RenameCompositionRequest = serde_json::from_str(
+            r#"{"project_id":"p","composition_id":"c","expected_revision":3,"name":"Nouveau nom"}"#,
+        )
+        .expect("rename decodes");
+        assert_eq!(rename.expected_revision, 3);
+        assert!(
+            serde_json::from_str::<RenameCompositionRequest>(
+                r#"{"project_id":"p","composition_id":"c","expected_revision":3,"name":"x","extra":1}"#,
+            )
+            .is_err()
+        );
+
+        let duplicate: DuplicateCompositionRequest = serde_json::from_str(
+            r#"{"project_id":"p","composition_id":"c","expected_revision":1}"#,
+        )
+        .expect("duplicate name is optional");
+        assert!(duplicate.name.is_none());
+
+        let reorder: ReorderCompositionsRequest = serde_json::from_str(
+            r#"{"project_id":"p","composition_ids":["b","a"]}"#,
+        )
+        .expect("reorder decodes");
+        assert_eq!(reorder.composition_ids, vec!["b".to_owned(), "a".to_owned()]);
+    }
+
+    #[test]
+    fn sequence_request_decodes_operations_and_rejects_unknown_fields() {
+        let request: SequenceRequest = serde_json::from_str(
+            r#"{"project_id":"p","composition_id":"c","expected_revision":2,"sequence_operations":[{"action":"reorder_clip","sequence_id":"seq-1","clip_id":"clip-2","index":0}]}"#,
+        )
+        .expect("sequence request decodes");
+        assert_eq!(request.expected_revision, 2);
+        assert_eq!(request.sequence_operations.len(), 1);
+
+        assert!(
+            serde_json::from_str::<SequenceRequest>(
+                r#"{"project_id":"p","composition_id":"c","expected_revision":2,"sequence_operations":[],"extra":1}"#,
+            )
+            .is_err()
+        );
+    }
 }

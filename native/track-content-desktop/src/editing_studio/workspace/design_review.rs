@@ -409,6 +409,49 @@ impl Workspace {
         });
     }
 
+    pub fn design_review_selection_blocked(&self) -> bool {
+        self.design.loading
+            || self.design.stale_cache
+            || self.design.mutation_request.is_some()
+            || self.design.draft_dirty
+            || self.design.draft_save_rx.is_some()
+    }
+
+    pub fn select_design_review_revision(&mut self, revision_id: &str) -> Result<(), String> {
+        let board = self
+            .design
+            .board
+            .as_ref()
+            .filter(|board| board.project_id == self.project_id)
+            .ok_or("Charge la planche design du projet avant de choisir une frame.")?;
+        if !board
+            .scenes
+            .iter()
+            .flat_map(|scene| &scene.frames)
+            .any(|frame| frame.current.revision_id == revision_id)
+        {
+            return Err("Frame design introuvable dans la planche active.".into());
+        }
+        if self.design_review_selection_blocked() {
+            return Err("Termine le chargement ou la sauvegarde du brouillon avant de changer de frame.".into());
+        }
+        self.design.selected_revision_id = revision_id.to_owned();
+        self.design.comments.clear();
+        self.design.selected_comment_id = None;
+        self.design.draft_text.clear();
+        self.design.draft_dirty = false;
+        self.design.kind = DesignCommentKind::Correct;
+        self.design.anchor = DesignAnchor::General;
+        self.design.anchor_tool = DesignAnchorTool::None;
+        self.design.zoom = 1.0;
+        self.design.pan = egui::Vec2::ZERO;
+        self.design.compare = false;
+        self.design.image_rect = None;
+        self.sync_composition_to_design_revision(revision_id);
+        self.refresh_design(true);
+        Ok(())
+    }
+
     pub fn select_design_revision(&mut self, revision_id: &str) {
         if self.design.selected_revision_id == revision_id {
             self.sync_composition_to_design_revision(revision_id);

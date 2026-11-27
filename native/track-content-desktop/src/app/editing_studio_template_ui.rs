@@ -1,5 +1,6 @@
 use eframe::egui;
 use serde_json::{Map, Value, json};
+use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -7,11 +8,52 @@ use super::app_state::{EditingStudioTemplateCatalogTab, EditingStudioUiState};
 use super::editing_studio_theme::*;
 use crate::editing_studio::{
     TemplateManifest, TemplateParameter, TemplateParameterKind, TemplateInstanceMetadata,
-    Workspace as StudioWorkspace, all_manifests, find_any_manifest, parse_color,
+    TemplateCatalog, Workspace as StudioWorkspace, find_any_manifest, load_template_catalog,
+    parse_color,
 };
 
 const BACKDROP_TRACK: &str = "V_Fond";
 const SCENE_CATEGORIES: [&str; 2] = ["motion", "title"];
+
+#[path = "editing_studio_template_ui/reference.rs"]
+mod reference;
+
+#[cfg(feature = "gui-diagnostics")]
+pub(super) fn configure_grid_diagnostic(
+    workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+    proof: &str,
+) -> Result<(), String> {
+    use crate::editing_studio::{Composition, CompositionAspectRatio, apply_template};
+    let template_id = match proof {
+        "graphic" => "fable-css-wave-card",
+        "playbook" => "fable-5-2-reel-playbook",
+        _ => return Err("Preuve de gabarit Fable inconnue.".into()),
+    };
+    let mut composition = Composition::blank_with_aspect_ratio(
+        "gui-fixture", "Grille Fable", CompositionAspectRatio::Portrait9x16,
+    );
+    let instance = apply_template(&mut composition, template_id, 0, &Map::new(), None)?;
+    let selected = if proof == "graphic" {
+        let grid_clip_id = composition.graphic_clips.iter().find(|clip| clip.box_style.vector_rig.is_some())
+            .map(|clip| clip.clip_id.clone()).ok_or("Grille graphique absente de la scène pilote.")?;
+        composition.template_instances.clear();
+        composition.linked_clip_groups.clear();
+        grid_clip_id
+    } else {
+        composition.template_instances[0].is_collapsed = false;
+        instance.master_clip_id
+    };
+    workspace.composition.set_diagnostic_composition(composition)?;
+    workspace.composition.select_clip(Some(selected));
+    workspace.composition.set_playhead_us(1_500_000);
+    editor_ui.template_search_query = if proof == "playbook" {
+        "fable".into()
+    } else {
+        "css wave".into()
+    };
+    Ok(())
+}
 
 /// Ce que transporte le glisser-déposer depuis le panneau Templates.
 #[derive(Clone, Debug)]
@@ -23,10 +65,19 @@ pub(super) struct MotionTemplateDragPayload {
 }
 
 /// Les gabarits personnalisés apparaissent dès qu’ils sont écrits sur disque.
-static SCENE_TEMPLATE_CACHE: OnceLock<Mutex<Option<(Instant, Vec<TemplateManifest>)>>> =
-    OnceLock::new();
+static SCENE_TEMPLATE_CACHE: OnceLock<
+    Mutex<Option<(Instant, Vec<TemplateManifest>, Vec<TemplateManifest>)>>,
+> = OnceLock::new();
 
 fn scene_templates() -> Vec<TemplateManifest> {
+    cached_template_list(false)
+}
+
+fn brick_templates() -> Vec<TemplateManifest> {
+    cached_template_list(true)
+}
+
+fn cached_template_list(bricks: bool) -> Vec<TemplateManifest> {
     let cache = SCENE_TEMPLATE_CACHE.get_or_init(|| Mutex::new(None));
     let mut guard = match cache.lock() {
         Ok(guard) => guard,
@@ -34,17 +85,45 @@ fn scene_templates() -> Vec<TemplateManifest> {
     };
     let fresh = guard
         .as_ref()
-        .is_some_and(|(cached_at, _)| cached_at.elapsed() < Duration::from_millis(750));
+        .is_some_and(|(cached_at, _, _)| cached_at.elapsed() < Duration::from_secs(30));
     if !fresh {
-        let mut manifests = all_manifests()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|manifest| SCENE_CATEGORIES.contains(&manifest.category.as_str()))
-            .collect::<Vec<_>>();
-        manifests.sort_by(|left, right| left.name.cmp(&right.name));
-        guard.replace((Instant::now(), manifests));
+        let (scenes, brick_templates) = load_template_catalog()
+            .map(|catalog| template_lists_from_catalog(catalog))
+            .unwrap_or_default();
+        guard.replace((Instant::now(), scenes, brick_templates));
     }
-    guard.as_ref().map(|(_, manifests)| manifests.clone()).unwrap_or_default()
+    guard
+        .as_ref()
+        .map(|(_, scenes, brick_templates)| {
+            if bricks {
+                brick_templates.clone()
+            } else {
+                scenes.clone()
+            }
+        })
+        .unwrap_or_default()
+}
+
+fn template_lists_from_catalog(
+    catalog: TemplateCatalog,
+) -> (Vec<TemplateManifest>, Vec<TemplateManifest>) {
+    let mut bricks = catalog
+        .manifests
+        .iter()
+        .filter(|manifest| {
+            SCENE_CATEGORIES.contains(&manifest.category.as_str())
+                && manifest.kind.as_deref() != Some("playbook")
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut scenes = catalog
+        .visible_manifests()
+        .into_iter()
+        .filter(|manifest| SCENE_CATEGORIES.contains(&manifest.category.as_str()))
+        .collect::<Vec<_>>();
+    scenes.sort_by(|left, right| left.name.cmp(&right.name));
+    bricks.sort_by(|left, right| left.name.cmp(&right.name));
+    (scenes, bricks)
 }
 
 /// Oublie le catalogue retenu : un gabarit qui vient d’être enregistré doit être posable sur-le-champ.
@@ -62,6 +141,9 @@ fn matches_query(query: &str, manifest: &TemplateManifest) -> bool {
         || manifest.name.to_lowercase().contains(&query)
         || manifest.id.contains(&query)
         || manifest.description.to_lowercase().contains(&query)
+        || manifest.beat_markers.iter().any(|marker| {
+            marker.id.to_lowercase().contains(&query) || marker.label.to_lowercase().contains(&query)
+        })
 }
 
 pub(super) fn brick_label(template_id: &str, track_name: &str) -> String {
@@ -171,7 +253,7 @@ pub(super) fn motion_templates_panel(
     );
     ui.label(
         egui::RichText::new(
-            "Scènes décomposables de 30 s et briques superposables, posées en calques natifs.",
+            "Scènes et montages décomposables, plus des briques superposables en calques natifs.",
         )
         .small()
         .color(TEXT_MUTED()),
@@ -181,7 +263,7 @@ pub(super) fn motion_templates_panel(
     let tabs = [
         (
             EditingStudioTemplateCatalogTab::Scenes,
-            "Scènes (30 s max)",
+            "Montages et scènes",
             "Gabarits complets à glisser sur la timeline",
         ),
         (
@@ -250,10 +332,17 @@ fn scenes_tab(
     });
     ui.add_space(6.0);
 
-    let templates = scene_templates()
+    let query = editor_ui.template_search_query.trim();
+    let mut templates = scene_templates()
         .into_iter()
-        .filter(|manifest| matches_query(&editor_ui.template_search_query, manifest))
+        .filter(|manifest| matches_query(query, manifest))
         .collect::<Vec<_>>();
+    if !query.is_empty() {
+        let visible_ids = templates.iter().map(|manifest| manifest.id.clone()).collect::<HashSet<_>>();
+        templates.extend(brick_templates().into_iter().filter(|manifest| {
+            !visible_ids.contains(&manifest.id) && matches_query(query, manifest)
+        }));
+    }
     if templates.is_empty() {
         ui.label(
             egui::RichText::new("Aucun gabarit motion disponible.")
@@ -520,7 +609,7 @@ fn components_tab(
     search_field(ui, &mut editor_ui.template_search_query, "Rechercher une brique");
     ui.add_space(6.0);
 
-    let bricks = scene_templates()
+    let bricks = brick_templates()
         .into_iter()
         .flat_map(|manifest| {
             manifest
@@ -1176,47 +1265,73 @@ pub(super) fn motion_template_inspector(
     });
     ui.add_space(6.0);
 
+    let is_playbook = manifest
+        .as_ref()
+        .is_some_and(|manifest| manifest.kind.as_deref() == Some("playbook"));
+    if is_playbook {
+        if let Some(manifest) = manifest.as_ref() {
+            parameter_form(ui, workspace, manifest, instance.clone(), read_only);
+            ui.add_space(8.0);
+            if palette_row(ui, workspace, Some(manifest), &instance, read_only) {
+                ui.add_space(8.0);
+            }
+        }
+    }
+
     if let Some(manifest) = manifest.as_ref() {
+        if !is_playbook {
+            linked_skill_and_board_block(ui, manifest);
+        }
         components_block(ui, workspace, manifest, &instance, &hidden_tracks, read_only);
     }
 
     ui.add_space(8.0);
-    ui.label(
+    egui::CollapsingHeader::new(
         egui::RichText::new("STRUCTURE")
             .small()
             .strong()
             .color(TEXT_MUTED()),
-    );
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        let detach_response = ui
-            .add_enabled(
-                !read_only,
-                egui::Button::new(egui::RichText::new("Décomposer").small()),
-            )
-            .on_hover_text(
-                "Garde tous les calques et retire le lien du gabarit : réglage libre ensuite.",
-            );
-        if detach_response.clicked() {
-            workspace.composition.detach_template_instance(&instance.instance_id);
-        }
-        let remove_response = ui
-            .add_enabled(
-                !read_only,
-                egui::Button::new(egui::RichText::new("Supprimer le template").small()),
-            )
-            .on_hover_text("Retire tous les calques du gabarit et ses pistes devenues vides.");
-        if remove_response.clicked() {
-            workspace.composition.remove_template_instance(&instance.instance_id);
-        }
+    )
+    .id_salt(("motion-template-structure", instance.instance_id.as_str()))
+    .default_open(true)
+    .show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let detach_response = ui
+                .add_enabled(
+                    !read_only,
+                    egui::Button::new(egui::RichText::new("Décomposer").small()),
+                )
+                .on_hover_text(
+                    "Garde tous les calques et retire le lien du gabarit : réglage libre ensuite.",
+                );
+            if detach_response.clicked() {
+                workspace.composition.detach_template_instance(&instance.instance_id);
+            }
+            let remove_response = ui
+                .add_enabled(
+                    !read_only,
+                    egui::Button::new(egui::RichText::new("Supprimer le template").small()),
+                )
+                .on_hover_text("Retire tous les calques du gabarit et ses pistes devenues vides.");
+            if remove_response.clicked() {
+                workspace.composition.remove_template_instance(&instance.instance_id);
+            }
+        });
     });
     ui.add_space(8.0);
 
-    palette_row(ui, workspace, manifest.as_ref(), &instance, read_only);
-    ui.add_space(8.0);
-
-    if let Some(manifest) = manifest.as_ref() {
-        parameter_form(ui, workspace, manifest, instance, read_only);
+    if is_playbook {
+        if let Some(manifest) = manifest.as_ref() {
+            linked_skill_and_board_block(ui, manifest);
+        }
+    } else {
+        if palette_row(ui, workspace, manifest.as_ref(), &instance, read_only) {
+            ui.add_space(8.0);
+        }
+        if let Some(manifest) = manifest.as_ref() {
+            parameter_form(ui, workspace, manifest, instance, read_only);
+        }
     }
 
     ui.add_space(8.0);
@@ -1229,6 +1344,66 @@ pub(super) fn motion_template_inspector(
     editor_ui.template_inspector_show_native_layer
 }
 
+fn linked_skill_and_board_block(ui: &mut egui::Ui, manifest: &TemplateManifest) {
+    let has_skill = manifest.skill_id.is_some();
+    let has_board = manifest.board_sha256.is_some() || !manifest.board_urls.is_empty();
+    if !has_skill && !has_board {
+        return;
+    }
+    ui.add_space(6.0);
+    egui::Frame::new()
+        .fill(PANEL_RAISED())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
+        .corner_radius(egui::CornerRadius::same(5))
+        .inner_margin(egui::Margin::same(8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            if let Some(skill_id) = manifest.skill_id.as_deref() {
+                if manifest.kind.as_deref() == Some("playbook") {
+                    egui::CollapsingHeader::new(
+                        egui::RichText::new(format!("SKILL LIÉ · {skill_id}"))
+                            .size(TEXT_TINY)
+                            .strong()
+                            .color(ACCENT()),
+                    )
+                    .id_salt(("motion-template-linked-skill", manifest.id.as_str()))
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        show_linked_skill_summary(ui, skill_id);
+                        if has_board {
+                            reference::show(ui, manifest);
+                        }
+                    });
+                } else {
+                    ui.label(
+                        egui::RichText::new(format!("SKILL LIÉ · {skill_id}"))
+                            .size(TEXT_TINY)
+                            .strong()
+                            .color(ACCENT()),
+                    );
+                    show_linked_skill_summary(ui, skill_id);
+                    if has_board {
+                        reference::show(ui, manifest);
+                    }
+                }
+            } else if has_board {
+                reference::show(ui, manifest);
+            }
+        });
+}
+
+fn show_linked_skill_summary(ui: &mut egui::Ui, skill_id: &str) {
+    if let Ok(Some(skill)) = crate::editing_studio::template_catalog_db::load_linked_skill(skill_id)
+        && !skill.summary.is_empty()
+    {
+        ui.label(
+            egui::RichText::new(skill.summary)
+                .size(TEXT_TINY)
+                .color(TEXT_MUTED()),
+        );
+    }
+}
+
 fn components_block(
     ui: &mut egui::Ui,
     workspace: &mut StudioWorkspace,
@@ -1237,12 +1412,6 @@ fn components_block(
     hidden_tracks: &std::collections::HashSet<String>,
     read_only: bool,
 ) {
-    ui.label(
-        egui::RichText::new("COMPOSANTS DÉCOMPOSABLES")
-            .small()
-            .strong()
-            .color(TEXT_MUTED()),
-    );
     let tracks = manifest
         .timeline_recipe
         .tracks
@@ -1254,160 +1423,181 @@ fn components_block(
                 .map(|track_id| (track.name.clone(), track_id.clone()))
         })
         .collect::<Vec<_>>();
-    let mut action: Option<(&'static str, String)> = None;
-    for (track_name, track_id) in &tracks {
-        let visible = workspace
-            .composition
-            .active
-            .as_ref()
-            .and_then(|composition| {
-                composition
-                    .tracks
-                    .iter()
-                    .find(|track| &track.track_id == track_id)
-                    .map(|track| track.visible)
-            })
-            .unwrap_or(true);
-        let count = instance
-            .member_clip_ids
-            .iter()
-            .filter(|clip_id| {
-                workspace
-                    .composition
-                    .active
-                    .as_ref()
-                    .is_some_and(|composition| clip_lives_on_track(composition, clip_id, track_id))
-            })
-            .count();
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            ui.label(
-                egui::RichText::new(brick_label(&manifest.id, track_name))
-                    .small()
-                    .color(if visible { TEXT() } else { TEXT_MUTED() }),
-            );
-            ui.label(
-                egui::RichText::new(format!("{count}"))
-                    .size(TEXT_TINY)
-                    .color(TEXT_DISABLED()),
-            );
-            if hidden_tracks.contains(track_id) {
-                ui.label(
-                    egui::RichText::new("repliée")
-                        .size(TEXT_TINY)
-                        .color(TEXT_DISABLED()),
-                );
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let remove_response = ui
-                    .add_enabled(
-                        !read_only,
-                        egui::Button::new(egui::RichText::new("Retirer").size(TEXT_TINY)).frame(false),
-                    )
-                    .on_hover_text("Supprime les calques de ce composant et sa piste.");
-                if remove_response.clicked() {
-                    action = Some(("remove", track_name.clone()));
-                }
-                let isolate_response = ui
-                    .add_enabled(
-                        !read_only,
-                        egui::Button::new(egui::RichText::new("Isoler").size(TEXT_TINY)).frame(false),
-                    )
-                    .on_hover_text("Masque tous les autres composants du gabarit.");
-                if isolate_response.clicked() {
-                    action = Some(("isolate", track_name.clone()));
-                }
-                let target_response = ui
-                    .add_enabled(
-                        !read_only,
-                        egui::Button::new(egui::RichText::new("Cibler").size(TEXT_TINY)).frame(false),
-                    )
-                    .on_hover_text("Sélectionne les calques de ce composant.");
-                if target_response.clicked() {
-                    action = Some(("target", track_name.clone()));
-                }
-                let eye_response = ui
-                    .add_enabled(
-                        !read_only,
-                        egui::Button::new(
-                            egui::RichText::new(if visible { "Affiché" } else { "Masqué" })
-                                .size(TEXT_TINY)
-                                .color(if visible { ACCENT() } else { TEXT_DISABLED() }),
-                        )
-                        .frame(false),
-                    )
-                    .on_hover_text(if visible {
-                        "Masquer ce composant"
-                    } else {
-                        "Afficher ce composant"
-                    });
-                if eye_response.clicked() {
-                    action = Some(("visibility", track_name.clone()));
-                }
-            });
-        });
-    }
-    let action = action
-        .as_ref()
-        .map(|(kind, track_name)| (*kind, track_name.as_str()));
-    match action {
-        Some(("remove", track_name)) => {
-            workspace
+    let is_playbook = manifest.kind.as_deref() == Some("playbook");
+    let heading = if is_playbook {
+        format!("COMPOSANTS DÉCOMPOSABLES · {}", tracks.len())
+    } else {
+        "COMPOSANTS DÉCOMPOSABLES".to_owned()
+    };
+    egui::CollapsingHeader::new(
+        egui::RichText::new(heading)
+            .small()
+            .strong()
+            .color(TEXT_MUTED()),
+    )
+    .id_salt(("motion-template-components", instance.instance_id.as_str()))
+    .default_open(!is_playbook)
+    .show(ui, |ui| {
+        let mut action: Option<(&'static str, String)> = None;
+        for (track_name, track_id) in &tracks {
+            let visible = workspace
                 .composition
-                .remove_motion_template_component(&instance.instance_id, track_name);
-        }
-        Some(("isolate", track_name)) => {
-            workspace
-                .composition
-                .isolate_motion_template_component(&instance.instance_id, track_name);
-        }
-        Some(("visibility", track_name)) => {
-            let visible = tracks
-                .iter()
-                .find(|(name, _)| name == track_name)
-                .and_then(|(_, track_id)| {
-                    workspace.composition.active.as_ref().and_then(|composition| {
-                        composition
-                            .tracks
-                            .iter()
-                            .find(|track| &track.track_id == track_id)
-                            .map(|track| track.visible)
-                    })
+                .active
+                .as_ref()
+                .and_then(|composition| {
+                    composition
+                        .tracks
+                        .iter()
+                        .find(|track| &track.track_id == track_id)
+                        .map(|track| track.visible)
                 })
                 .unwrap_or(true);
-            workspace
-                .composition
-                .set_template_component_track_visibility(
-                    &instance.instance_id,
-                    track_name,
-                    !visible,
-                );
-        }
-        Some(("target", track_name)) => {
-            let clip_ids = instance
+            let count = instance
                 .member_clip_ids
                 .iter()
                 .filter(|clip_id| {
                     workspace.composition.active.as_ref().is_some_and(|composition| {
-                        tracks
-                            .iter()
-                            .find(|(name, _)| name == track_name)
-                            .is_some_and(|(_, track_id)| {
-                                clip_lives_on_track(composition, clip_id, track_id)
-                            })
+                        clip_lives_on_track(composition, clip_id, track_id)
                     })
                 })
-                .cloned()
-                .collect::<Vec<_>>();
-            if let Some((first, rest)) = clip_ids.split_first() {
-                workspace.composition.select_clip(Some(first.clone()));
-                for clip_id in rest {
-                    workspace.composition.toggle_clip_selection(clip_id);
+                .count();
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.label(
+                    egui::RichText::new(brick_label(&manifest.id, track_name))
+                        .small()
+                        .color(if visible { TEXT() } else { TEXT_MUTED() }),
+                );
+                ui.label(
+                    egui::RichText::new(format!("{count}"))
+                        .size(TEXT_TINY)
+                        .color(TEXT_DISABLED()),
+                );
+                if hidden_tracks.contains(track_id) {
+                    ui.label(
+                        egui::RichText::new("repliée")
+                            .size(TEXT_TINY)
+                            .color(TEXT_DISABLED()),
+                    );
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let remove_response = ui
+                        .add_enabled(
+                            !read_only,
+                            egui::Button::new(
+                                egui::RichText::new("Retirer").size(TEXT_TINY),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_text("Supprime les calques de ce composant et sa piste.");
+                    if remove_response.clicked() {
+                        action = Some(("remove", track_name.clone()));
+                    }
+                    let isolate_response = ui
+                        .add_enabled(
+                            !read_only,
+                            egui::Button::new(
+                                egui::RichText::new("Isoler").size(TEXT_TINY),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_text("Masque tous les autres composants du gabarit.");
+                    if isolate_response.clicked() {
+                        action = Some(("isolate", track_name.clone()));
+                    }
+                    let target_response = ui
+                        .add_enabled(
+                            !read_only,
+                            egui::Button::new(
+                                egui::RichText::new("Cibler").size(TEXT_TINY),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_text("Sélectionne les calques de ce composant.");
+                    if target_response.clicked() {
+                        action = Some(("target", track_name.clone()));
+                    }
+                    let eye_response = ui
+                        .add_enabled(
+                            !read_only,
+                            egui::Button::new(
+                                egui::RichText::new(if visible { "Affiché" } else { "Masqué" })
+                                    .size(TEXT_TINY)
+                                    .color(if visible { ACCENT() } else { TEXT_DISABLED() }),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_text(if visible {
+                            "Masquer ce composant"
+                        } else {
+                            "Afficher ce composant"
+                        });
+                    if eye_response.clicked() {
+                        action = Some(("visibility", track_name.clone()));
+                    }
+                });
+            });
+        }
+        let action = action
+            .as_ref()
+            .map(|(kind, track_name)| (*kind, track_name.as_str()));
+        match action {
+            Some(("remove", track_name)) => {
+                workspace
+                    .composition
+                    .remove_motion_template_component(&instance.instance_id, track_name);
+            }
+            Some(("isolate", track_name)) => {
+                workspace
+                    .composition
+                    .isolate_motion_template_component(&instance.instance_id, track_name);
+            }
+            Some(("visibility", track_name)) => {
+                let visible = tracks
+                    .iter()
+                    .find(|(name, _)| name == track_name)
+                    .and_then(|(_, track_id)| {
+                        workspace.composition.active.as_ref().and_then(|composition| {
+                            composition
+                                .tracks
+                                .iter()
+                                .find(|track| &track.track_id == track_id)
+                                .map(|track| track.visible)
+                        })
+                    })
+                    .unwrap_or(true);
+                workspace.composition.set_template_component_track_visibility(
+                    &instance.instance_id,
+                    track_name,
+                    !visible,
+                );
+            }
+            Some(("target", track_name)) => {
+                let clip_ids = instance
+                    .member_clip_ids
+                    .iter()
+                    .filter(|clip_id| {
+                        workspace.composition.active.as_ref().is_some_and(|composition| {
+                            tracks
+                                .iter()
+                                .find(|(name, _)| name == track_name)
+                                .is_some_and(|(_, track_id)| {
+                                    clip_lives_on_track(composition, clip_id, track_id)
+                                })
+                        })
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                if let Some((first, rest)) = clip_ids.split_first() {
+                    workspace.composition.select_clip(Some(first.clone()));
+                    for clip_id in rest {
+                        workspace.composition.toggle_clip_selection(clip_id);
+                    }
                 }
             }
+            _ => {}
         }
-        _ => {}
-    }
+    });
 }
 
 fn clip_lives_on_track(
@@ -1434,7 +1624,36 @@ fn palette_row(
     manifest: Option<&TemplateManifest>,
     instance: &TemplateInstanceMetadata,
     read_only: bool,
-) {
+) -> bool {
+    let mut palettes = Vec::new();
+    for (label, background, accent, secondary) in WEB_PALETTES {
+        let mut parameters = instance
+            .parameters
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect::<Map<String, Value>>();
+        let mut has = false;
+        for (key, hex) in [
+            ("backgroundColor", background),
+            ("accentColor", accent),
+            ("secondaryColor", secondary),
+        ] {
+            let declared = manifest
+                .and_then(|manifest| manifest_parameter(manifest, key))
+                .is_some_and(|parameter| parameter.kind == TemplateParameterKind::ColorHex);
+            if declared && parameters.contains_key(key) {
+                parameters.insert(key.to_owned(), Value::String(hex.to_owned()));
+                has = true;
+            }
+        }
+        if has {
+            palettes.push((label, background, accent, secondary, parameters));
+        }
+    }
+    if palettes.is_empty() {
+        return false;
+    }
+
     ui.label(
         egui::RichText::new("PALETTES DE RÉFÉRENCE")
             .small()
@@ -1444,29 +1663,7 @@ fn palette_row(
     let mut applied: Option<Map<String, Value>> = None;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        for (label, background, accent, secondary) in WEB_PALETTES {
-            let mut parameters = instance
-                .parameters
-                .iter()
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect::<Map<String, Value>>();
-            let mut has = false;
-            for (key, hex) in [
-                ("backgroundColor", background),
-                ("accentColor", accent),
-                ("secondaryColor", secondary),
-            ] {
-                let declared = manifest
-                    .and_then(|manifest| manifest_parameter(manifest, key))
-                    .is_some_and(|parameter| parameter.kind == TemplateParameterKind::ColorHex);
-                if declared && parameters.contains_key(key) {
-                    parameters.insert(key.to_owned(), Value::String((*hex).to_owned()));
-                    has = true;
-                }
-            }
-            if !has {
-                continue;
-            }
+        for (label, background, accent, secondary, parameters) in palettes {
             let response = ui
                 .add_enabled(
                     !read_only,
@@ -1486,6 +1683,7 @@ fn palette_row(
             .composition
             .update_template_instance_parameters(&instance.instance_id, &parameters);
     }
+    true
 }
 
 fn parameter_form(
@@ -1495,12 +1693,16 @@ fn parameter_form(
     instance: TemplateInstanceMetadata,
     read_only: bool,
 ) {
-    ui.label(
-        egui::RichText::new("PARAMÈTRES DU GABARIT")
-            .small()
-            .strong()
-            .color(TEXT_MUTED()),
-    );
+    let has_playbook_sections =
+        manifest.kind.as_deref() == Some("playbook") && !manifest.beat_markers.is_empty();
+    if !has_playbook_sections {
+        ui.label(
+            egui::RichText::new("PARAMÈTRES DU GABARIT")
+                .small()
+                .strong()
+                .color(TEXT_MUTED()),
+        );
+    }
     let mut parameters = instance
         .parameters
         .iter()
@@ -1518,106 +1720,128 @@ fn parameter_form(
                 .filter(|asset| {
                     asset.kind != crate::editing_studio::CompositionAssetKind::Audio
                 })
-                .cloned()
+                .map(|asset| (asset.asset_id.clone(), asset.name.clone()))
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
 
-    ui.add_enabled_ui(!read_only, |ui| {
-        for parameter in &manifest.parameters {
-            match parameter.kind {
-                TemplateParameterKind::Text => {
-                    let multiline = parameter.max_chars.unwrap_or(0) > 120;
-                    changed |= text_parameter(
-                        ui,
-                        &instance.instance_id,
-                        parameter,
-                        &mut parameters,
-                        multiline,
-                    );
-                }
-                TemplateParameterKind::StringList => {
-                    changed |= list_parameter(ui, &instance.instance_id, parameter, &mut parameters);
-                }
-                TemplateParameterKind::Integer => {
-                    let minimum = parameter.minimum.unwrap_or(1);
-                    let maximum = parameter.maximum.unwrap_or(600);
-                    let mut value = parameters
-                        .get(&parameter.key)
-                        .and_then(Value::as_i64)
-                        .unwrap_or(minimum);
-                    ui.add_space(4.0);
-                    ui.label(&parameter.label);
-                    if ui
-                        .add(
-                            egui::Slider::new(&mut value, minimum..=maximum)
-                                .suffix(if parameter.key.contains("Seconds") { " s" } else { "" }),
-                        )
-                        .changed()
-                    {
-                        parameters.insert(parameter.key.clone(), json!(value));
-                        changed = true;
+    let mut rendered_keys = HashSet::new();
+    if has_playbook_sections {
+        for (index, marker) in manifest.beat_markers.iter().enumerate() {
+            let scene_prefix = format!("scene{}_", index + 1);
+            let marker_prefix = format!("{}_", marker.id);
+            rendered_keys.extend(
+                manifest
+                    .parameters
+                    .iter()
+                    .filter(|parameter| {
+                        parameter.key.starts_with(&scene_prefix)
+                            || parameter.key.starts_with(&marker_prefix)
+                    })
+                    .map(|parameter| parameter.key.clone()),
+            );
+        }
+    }
+    ui.vertical(|ui| {
+        if has_playbook_sections {
+            ui.label(
+                egui::RichText::new("SECTIONS DU PLAYBOOK")
+                    .small()
+                    .strong()
+                    .color(TEXT_MUTED()),
+            );
+            let playhead_in_template_us = workspace
+                .composition
+                .playhead_us
+                .saturating_sub(instance.start_us)
+                .max(0);
+            let active_beat_index = manifest
+                .beat_markers
+                .iter()
+                .rposition(|marker| marker.offset_us <= playhead_in_template_us)
+                .unwrap_or(0);
+            let beat_order = std::iter::once(active_beat_index).chain(
+                (0..manifest.beat_markers.len()).filter(|index| *index != active_beat_index),
+            );
+            for index in beat_order {
+                let marker = &manifest.beat_markers[index];
+                let scene_prefix = format!("scene{}_", index + 1);
+                let marker_prefix = format!("{}_", marker.id);
+                let (scene_name, intent) = marker
+                    .label
+                    .split_once(" / ")
+                    .unwrap_or((marker.label.as_str(), ""));
+                let section = egui::CollapsingHeader::new(format!(
+                    "{} · {} · {}",
+                    index + 1,
+                    scene_name,
+                    format_beat_offset(marker.offset_us)
+                ))
+                .id_salt(("motion-template-beat", instance.instance_id.as_str(), marker.id.as_str()))
+                .default_open(index == active_beat_index)
+                .open((index == active_beat_index).then_some(true))
+                .show(ui, |ui| {
+                    for parameter in manifest.parameters.iter().filter(|parameter| {
+                        parameter.key.starts_with(&scene_prefix)
+                            || parameter.key.starts_with(&marker_prefix)
+                    }) {
+                        changed |= ui
+                            .add_enabled_ui(!read_only, |ui| {
+                                render_template_parameter(
+                                    ui,
+                                    &instance.instance_id,
+                                    parameter,
+                                    &mut parameters,
+                                    &image_assets,
+                                )
+                            })
+                            .inner;
                     }
-                }
-                TemplateParameterKind::ColorHex => {
-                    let hex = parameters
-                        .get(&parameter.key)
-                        .and_then(Value::as_str)
-                        .unwrap_or("#101216")
-                        .to_owned();
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        ui.label(&parameter.label);
-                        let mut color = from_hex(&hex, PANEL_RAISED());
-                        if ui.color_edit_button_srgba(&mut color).changed() {
-                            parameters.insert(parameter.key.clone(), Value::String(to_hex(color)));
-                            changed = true;
-                        }
-                    });
-                }
-                TemplateParameterKind::AssetId => {
-                    let current = parameters
-                        .get(&parameter.key)
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned();
-                    ui.add_space(4.0);
-                    ui.label(&parameter.label);
-                    let selected_name = image_assets
-                        .iter()
-                        .find(|asset| asset.asset_id == current)
-                        .map(|asset| asset.name.clone())
-                        .unwrap_or_else(|| "Aucun média".to_owned());
-                    let mut selection = current.clone();
-                    egui::ComboBox::from_id_salt((
-                        "motion-template-asset",
-                        instance.instance_id.as_str(),
-                        parameter.key.as_str(),
-                    ))
-                    .selected_text(selected_name)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut selection, String::new(), "Aucun");
-                        for asset in &image_assets {
-                            ui.selectable_value(
-                                &mut selection,
-                                asset.asset_id.clone(),
-                                &asset.name,
-                            );
-                        }
-                    });
-                    if selection != current {
-                        parameters.insert(
-                            parameter.key.clone(),
-                            if selection.is_empty() {
-                                Value::Null
-                            } else {
-                                Value::String(selection)
-                            },
-                        );
-                        changed = true;
-                    }
+                });
+                if !intent.is_empty() {
+                    section.header_response.on_hover_text(intent);
                 }
             }
+        }
+
+        let shared_parameters = manifest
+            .parameters
+            .iter()
+            .filter(|parameter| !rendered_keys.contains(&parameter.key))
+            .collect::<Vec<_>>();
+        if !has_playbook_sections {
+            for parameter in shared_parameters {
+                changed |= ui
+                    .add_enabled_ui(!read_only, |ui| {
+                        render_template_parameter(
+                            ui,
+                            &instance.instance_id,
+                            parameter,
+                            &mut parameters,
+                            &image_assets,
+                        )
+                    })
+                    .inner;
+            }
+        } else if !shared_parameters.is_empty() {
+            egui::CollapsingHeader::new("Réglages communs")
+                .id_salt(("motion-template-shared", instance.instance_id.as_str()))
+                .default_open(false)
+                .show(ui, |ui| {
+                    for parameter in shared_parameters {
+                        changed |= ui
+                            .add_enabled_ui(!read_only, |ui| {
+                                render_template_parameter(
+                                    ui,
+                                    &instance.instance_id,
+                                    parameter,
+                                    &mut parameters,
+                                    &image_assets,
+                                )
+                            })
+                            .inner;
+                    }
+                });
         }
     });
 
@@ -1625,6 +1849,114 @@ fn parameter_form(
         workspace
             .composition
             .update_template_instance_parameters(&instance.instance_id, &parameters);
+    }
+}
+
+fn format_beat_offset(offset_us: i64) -> String {
+    let milliseconds = offset_us.max(0) / 1_000;
+    format!(
+        "{:02}:{:02}.{:03}",
+        milliseconds / 60_000,
+        (milliseconds / 1_000) % 60,
+        milliseconds % 1_000
+    )
+}
+
+fn render_template_parameter(
+    ui: &mut egui::Ui,
+    instance_id: &str,
+    parameter: &TemplateParameter,
+    parameters: &mut Map<String, Value>,
+    image_assets: &[(String, String)],
+) -> bool {
+    match parameter.kind {
+        TemplateParameterKind::Text => {
+            let multiline = parameter.max_chars.unwrap_or(0) > 120;
+            text_parameter(ui, instance_id, parameter, parameters, multiline)
+        }
+        TemplateParameterKind::StringList => {
+            list_parameter(ui, instance_id, parameter, parameters)
+        }
+        TemplateParameterKind::Integer => {
+            let minimum = parameter.minimum.unwrap_or(1);
+            let maximum = parameter.maximum.unwrap_or(600);
+            let mut value = parameters
+                .get(&parameter.key)
+                .and_then(Value::as_i64)
+                .unwrap_or(minimum);
+            ui.add_space(4.0);
+            ui.label(&parameter.label);
+            if ui
+                .add(
+                    egui::Slider::new(&mut value, minimum..=maximum)
+                        .suffix(if parameter.key.contains("Seconds") { " s" } else { "" }),
+                )
+                .changed()
+            {
+                parameters.insert(parameter.key.clone(), json!(value));
+                true
+            } else {
+                false
+            }
+        }
+        TemplateParameterKind::ColorHex => {
+            let hex = parameters
+                .get(&parameter.key)
+                .and_then(Value::as_str)
+                .unwrap_or("#101216")
+                .to_owned();
+            ui.add_space(4.0);
+            let mut changed = false;
+            ui.horizontal(|ui| {
+                ui.label(&parameter.label);
+                let mut color = from_hex(&hex, PANEL_RAISED());
+                if ui.color_edit_button_srgba(&mut color).changed() {
+                    parameters.insert(parameter.key.clone(), Value::String(to_hex(color)));
+                    changed = true;
+                }
+            });
+            changed
+        }
+        TemplateParameterKind::AssetId => {
+            let current = parameters
+                .get(&parameter.key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            ui.add_space(4.0);
+            ui.label(&parameter.label);
+            let selected_name = image_assets
+                .iter()
+                .find(|(asset_id, _)| asset_id == &current)
+                .map(|(_, name)| name.clone())
+                .unwrap_or_else(|| "Aucun média".to_owned());
+            let mut selection = current.clone();
+            egui::ComboBox::from_id_salt((
+                "motion-template-asset",
+                instance_id,
+                parameter.key.as_str(),
+            ))
+            .selected_text(selected_name)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut selection, String::new(), "Aucun");
+                for (asset_id, name) in image_assets {
+                    ui.selectable_value(&mut selection, asset_id.clone(), name);
+                }
+            });
+            if selection != current {
+                parameters.insert(
+                    parameter.key.clone(),
+                    if selection.is_empty() {
+                        Value::Null
+                    } else {
+                        Value::String(selection)
+                    },
+                );
+                true
+            } else {
+                false
+            }
+        }
     }
 }
 

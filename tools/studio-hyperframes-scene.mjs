@@ -277,6 +277,188 @@ export function motionPrimitiveMarkup(spec, progress, intro) {
   }
 }
 
+export function vectorRigMarkup(spec, progress, intro) {
+  const rig = spec.vectorRig;
+  if (!rig || !Array.isArray(rig.elements)) return "";
+  const clamp = (v) => Math.min(1, Math.max(0, Number(v) || 0));
+  const round = (v) => Number(v).toFixed(2);
+  const p = clamp(progress), i = clamp(intro);
+  const accent = spec.accent || "#ffffff";
+  const surface = spec.surface || "#0a0c10";
+  const border = spec.border || accent;
+  const col = (token, fallback) => {
+    if (!token) return fallback;
+    const t = String(token).trim();
+    if (t === "none") return null;
+    if (t === "accent") return accent;
+    if (t === "surface") return surface;
+    if (t === "border") return border;
+    if (t === "text" || t === "secondary") return "#f2f4f7";
+    return /^#[0-9a-f]{6}$/iu.test(t) ? t : fallback;
+  };
+  const blendColor = (from, to, amount) => {
+    const left = String(from || "#000000").match(/^#([0-9a-f]{6})$/iu)?.[1];
+    const right = String(to || "#000000").match(/^#([0-9a-f]{6})$/iu)?.[1];
+    if (!left || !right) return amount >= 0.5 ? to : from;
+    const t = clamp(amount);
+    const channel = (index) => {
+      const a = parseInt(left.slice(index, index + 2), 16), b = parseInt(right.slice(index, index + 2), 16);
+      return Math.round(a + (b - a) * t).toString(16).padStart(2, "0");
+    };
+    return `#${channel(0)}${channel(2)}${channel(4)}`;
+  };
+  const evalNum = (expr) => {
+    if (typeof expr === "number") return Number.isFinite(expr) ? expr : 0;
+    if (!expr || typeof expr !== "object") return 0;
+    if ("base" in expr) {
+      const freq = Number(expr.freq ?? 1), off = Number(expr.phase_offset ?? expr.phaseOffset ?? 0);
+      return Number(expr.base || 0) + Number(expr.amp || 0) * Math.sin(p * Math.PI * 2 * freq + off);
+    }
+    const phase = expr.phase || "intro";
+    const raw = phase === "progress" ? p : phase === "outro" ? clamp((p - 0.72) / 0.28) : i;
+    const easing = expr.easing || "linear";
+    let t = raw;
+    if (easing === "ease_out") t = 1 - (1 - raw) ** 3;
+    else if (easing === "snappy") t = 1 - (1 - raw) ** 4;
+    else if (easing === "spring") t = raw >= 1 ? 1 : clamp(1 - Math.exp(-6 * raw) * Math.cos(raw * 14));
+    return Number(expr.from || 0) + (Number(expr.to || 0) - Number(expr.from || 0)) * t;
+  };
+  const easeOut = (v) => { const inv = 1 - clamp(v); return 1 - inv * inv * inv; };
+  let out = "";
+  for (const el of rig.elements) {
+    switch (el.kind) {
+      case "rect": {
+        const a = clamp(evalNum(el.alpha ?? 1));
+        const fill = col(el.fill, null), stroke = col(el.stroke, null);
+        const sw = Number(el.stroke_width ?? 1.5);
+        out += `<rect x="${round(evalNum(el.x ?? 0))}" y="${round(evalNum(el.y ?? 0))}" width="${round(Math.max(0, evalNum(el.w)))}" height="${round(Math.max(0, evalNum(el.h)))}" rx="${round(Number(el.rx || 0))}" fill="${fill || "none"}" fill-opacity="${fill ? round(a) : "0"}"${stroke && sw > 0 ? ` stroke="${stroke}" stroke-width="${round(sw)}" stroke-opacity="${round(a)}" vector-effect="non-scaling-stroke"` : ""}/>`;
+        break;
+      }
+      case "circle": {
+        const a = clamp(evalNum(el.alpha ?? 1));
+        const fill = col(el.fill, null), stroke = col(el.stroke, null);
+        const sw = Number(el.stroke_width ?? 1.5);
+        out += `<circle cx="${round(evalNum(el.cx))}" cy="${round(evalNum(el.cy))}" r="${round(Math.max(0, evalNum(el.r)))}" fill="${fill || "none"}" fill-opacity="${fill ? round(a) : "0"}"${stroke && sw > 0 ? ` stroke="${stroke}" stroke-width="${round(sw)}" stroke-opacity="${round(a)}" vector-effect="non-scaling-stroke"` : ""}/>`;
+        break;
+      }
+      case "line": {
+        const a = clamp(evalNum(el.alpha ?? 1));
+        const stroke = col(el.stroke, border);
+        if (stroke) out += `<line x1="${round(evalNum(el.x1))}" y1="${round(evalNum(el.y1))}" x2="${round(evalNum(el.x2))}" y2="${round(evalNum(el.y2))}" stroke="${stroke}" stroke-width="${round(Number(el.stroke_width ?? 1.5))}" stroke-opacity="${round(a)}" vector-effect="non-scaling-stroke"/>`;
+        break;
+      }
+      case "grid": {
+        const cols = Math.max(1, Number(el.cols || 1)), rows = Math.max(1, Number(el.rows || 1)), gap = Number(el.gap ?? 2.5);
+        const gx = Number(el.x ?? 0), gy = Number(el.y ?? 0), gw = Number(el.w ?? 100), gh = Number(el.h ?? 100);
+        const cellW = (gw - gap * (cols - 1)) / cols, cellH = (gh - gap * (rows - 1)) / rows;
+        const baseCol = col(el.fill, accent) || accent, waveCol = col(el.wave_fill, null), centerCol = col(el.center_fill, null), hiCol = col(el.active_fill, baseCol) || baseCol;
+        const rx = Number(el.rx ?? 2), ws = Number(el.wave_speed ?? 1);
+        const explicitCenterSpan = el.center_band_size == null
+          ? null
+          : Math.max(1, Math.min(Math.min(cols, rows), Math.floor(Number(el.center_band_size) || 1)));
+        const centerSpanX = explicitCenterSpan ?? (cols % 2 === 0 ? 2 : 1);
+        const centerSpanY = explicitCenterSpan ?? (rows % 2 === 0 ? 2 : 1);
+        const centerStartX = Math.floor((cols - centerSpanX) / 2);
+        const centerStartY = Math.floor((rows - centerSpanY) / 2);
+        const usesAlignedWaveCenter = el.center_band_size != null
+          || el.wave_scale_min != null
+          || Number(el.wave_rotation_degrees ?? 0) !== 0
+          || Number(el.wave_phase_offset ?? 0) !== 0;
+        const waveCenterX = usesAlignedWaveCenter ? (cols - 1) * 0.5 : cols * 0.5;
+        const waveCenterY = usesAlignedWaveCenter ? (rows - 1) * 0.5 : rows * 0.5;
+        const settleStart = el.settle_start == null ? null : Number(el.settle_start);
+        const settleEnd = el.settle_end == null ? null : Number(el.settle_end);
+        const settleT = settleStart === null || settleEnd === null
+          ? 0 : clamp((p - settleStart) / (settleEnd - settleStart));
+        const settle = settleT * settleT * (3 - 2 * settleT);
+        const settledColor = col(el.settle_fill, null) || waveCol || baseCol;
+        const introScale = el.skip_intro === true ? 1 : easeOut(i);
+        for (let r = 0; r < rows; r += 1) {
+          for (let c = 0; c < cols; c += 1) {
+            const isCenter = el.active_col === c && el.active_row === r;
+            const isCenterBand = c >= centerStartX && c < centerStartX + centerSpanX
+              && r >= centerStartY && r < centerStartY + centerSpanY;
+            const dist = Math.hypot(c - waveCenterX, r - waveCenterY);
+            const phase = p * Math.PI * 2 * ws - dist * 0.7 + Number(el.wave_phase_offset ?? 0);
+            const wave = 0.55 + 0.45 * Math.sin(phase);
+            const pulse = 0.5 - 0.5 * Math.cos(phase);
+            const waveBlend = clamp((wave - 0.25) / 0.65);
+            const waveScaleMin = el.wave_scale_min == null ? null : Number(el.wave_scale_min);
+            const animatedScale = waveScaleMin !== null && Number.isFinite(waveScaleMin)
+              ? (1 - (1 - Math.min(1, Math.max(0, waveScaleMin))) * pulse) * introScale
+              : isCenter ? 0.45 + 0.55 * wave : (0.65 + 0.35 * wave) * introScale;
+            const s = animatedScale * (1 - settle) + settle;
+            const cw = Math.max(0.5, cellW * s), ch = Math.max(0.5, cellH * s);
+            const cx = gx + c * (cellW + gap) + cellW * 0.5, cy = gy + r * (cellH + gap) + cellH * 0.5;
+            const animatedColor = isCenter ? hiCol : isCenterBand && centerCol ? centerCol : waveCol ? blendColor(baseCol, waveCol, waveBlend) : baseCol;
+            const cellCol = blendColor(animatedColor, settledColor, settle);
+            const rotation = Number(el.wave_rotation_degrees ?? 0) * pulse * (1 - settle);
+            const transform = Math.abs(rotation) < 0.001 ? "" : ` transform="rotate(${round(rotation)} ${round(cx)} ${round(cy)})"`;
+            const opacity = (0.35 + 0.65 * wave) * (1 - settle) + settle;
+            out += `<rect x="${round(cx - cw / 2)}" y="${round(cy - ch / 2)}" width="${round(cw)}" height="${round(ch)}" rx="${round(rx)}" fill="${cellCol}" fill-opacity="${round(opacity)}"${transform}/>`;
+          }
+        }
+        break;
+      }
+      case "bars": {
+        const n = Math.max(1, Number(el.count || 1)), gap = Number(el.gap ?? 2.5);
+        const bx = Number(el.x ?? 0), by = Number(el.y ?? 0), bw = Number(el.w ?? 100), bh = Number(el.h ?? 100);
+        const barCol = col(el.fill, accent) || accent, trackCol = col(el.track_fill, surface) || surface;
+        const rx = Number(el.rx ?? 2), isWave = el.mode === "waveform", vert = el.orientation === "vertical" || isWave;
+        const vals = Array.isArray(el.values) ? el.values : [];
+        for (let idx = 0; idx < n; idx += 1) {
+          const target = Number(vals[idx] ?? 0.65);
+          const av = isWave ? clamp(0.2 + 0.75 * Math.abs(Math.sin(p * 18 + idx * 0.85)) * target) : clamp(target * easeOut(clamp(i * 1.25 - idx * 0.08)));
+          if (vert) {
+            const sw = Math.max(0.5, (bw - gap * Math.max(0, n - 1)) / n), sx = bx + idx * (sw + gap), fh = Math.max(1, bh * av), fy = isWave ? by + (bh - fh) * 0.5 : by + bh - fh;
+            out += `<rect x="${round(sx)}" y="${round(fy)}" width="${round(sw)}" height="${round(fh)}" rx="${round(rx)}" fill="${barCol}"/>`;
+          } else {
+            const sh = Math.max(0.5, (bh - gap * Math.max(0, n - 1)) / n), sy = by + idx * (sh + gap);
+            out += `<rect x="${round(bx)}" y="${round(sy)}" width="${round(bw)}" height="${round(sh)}" rx="${round(rx)}" fill="${trackCol}" fill-opacity="0.75"/>`
+              + `<rect x="${round(bx)}" y="${round(sy)}" width="${round(Math.max(1, bw * av))}" height="${round(sh)}" rx="${round(rx)}" fill="${barCol}"/>`;
+          }
+        }
+        break;
+      }
+      case "nodes": {
+        const n = Math.max(2, Number(el.count || 2)), nx = Number(el.x ?? 0), ny = Number(el.y ?? 0), nw = Number(el.w ?? 100), nh = Number(el.h ?? 100);
+        const nf = col(el.fill, surface) || surface, ns = col(el.stroke, border) || border, pc = col(el.accent, accent) || accent;
+        const rx = Number(el.node_rx ?? 2), vert = el.orientation !== "horizontal", activePos = ((p * Number(el.pulse_speed ?? 1)) % 1) * (n - 1);
+        for (let idx = 0; idx < n; idx += 1) {
+          const t = idx / (n - 1);
+          const rxW = vert ? nw * 0.82 : (nw / n) * 0.68, rxH = vert ? (nh / n) * 0.62 : nh * 0.72;
+          const cx = vert ? nx + nw * 0.5 : nx + rxW * 0.5 + t * (nw - rxW), cy = vert ? ny + rxH * 0.5 + t * (nh - rxH) : ny + nh * 0.5;
+          if (idx + 1 < n) {
+            const nt = (idx + 1) / (n - 1);
+            if (vert) out += `<line x1="${round(cx)}" y1="${round(cy + rxH * 0.5)}" x2="${round(cx)}" y2="${round(ny + rxH * 0.5 + nt * (nh - rxH) - rxH * 0.5)}" stroke="${ns}" stroke-width="1.5" stroke-opacity="0.55" vector-effect="non-scaling-stroke"/>`;
+            else out += `<line x1="${round(cx + rxW * 0.5)}" y1="${round(cy)}" x2="${round(nx + rxW * 0.5 + nt * (nw - rxW) - rxW * 0.5)}" y2="${round(cy)}" stroke="${ns}" stroke-width="1.5" stroke-opacity="0.55" vector-effect="non-scaling-stroke"/>`;
+          }
+          const lit = Math.abs(activePos - idx) < 0.7;
+          out += `<rect x="${round(cx - rxW / 2)}" y="${round(cy - rxH / 2)}" width="${round(rxW)}" height="${round(rxH)}" rx="${round(rx)}" fill="${nf}" stroke="${lit ? pc : ns}" stroke-width="${lit ? 2.2 : 1.1}" stroke-opacity="${lit ? 1 : 0.5}" vector-effect="non-scaling-stroke"/>`;
+        }
+        break;
+      }
+      case "viewfinder": {
+        const stroke = col(el.stroke, accent) || accent, sw = Number(el.stroke_width ?? 1.5), cs = Number(el.corner_size ?? 7);
+        const l = 4, r = 96, t = 4, b = 96, a = easeOut(i);
+        const ln = (x1, y1, x2, y2) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${stroke}" stroke-width="${round(sw)}" stroke-opacity="${round(a)}" vector-effect="non-scaling-stroke"/>`;
+        out += ln(l, t, l + cs, t) + ln(l, t, l, t + cs) + ln(r, t, r - cs, t) + ln(r, t, r, t + cs)
+          + ln(l, b, l + cs, b) + ln(l, b, l, b - cs) + ln(r, b, r - cs, b) + ln(r, b, r, b - cs);
+        if (el.rec_dot !== false && Math.floor(p * 6) % 2 === 0) out += `<circle cx="${round(l + cs * 0.5)}" cy="${round(t + cs * 0.45)}" r="1.8" fill="#ef4444"/>`;
+        break;
+      }
+      case "split_backdrop": {
+        const left = col(el.left_color, accent) || accent, right = col(el.right_color, surface) || surface;
+        const ratio = Math.min(95, Math.max(5, Number(el.split_percent ?? 50)));
+        if (el.orientation === "vertical") out += `<rect x="0" y="0" width="100" height="${round(ratio)}" fill="${left}"/><rect x="0" y="${round(ratio)}" width="100" height="${round(100 - ratio)}" fill="${right}"/>`;
+        else out += `<rect x="0" y="0" width="${round(ratio)}" height="100" fill="${left}"/><rect x="${round(ratio)}" y="0" width="${round(100 - ratio)}" height="100" fill="${right}"/>`;
+        break;
+      }
+    }
+  }
+  return out;
+}
+
 export function motionAnimatedText(pattern, text, introProgress) {
   if (pattern === "typewriter_code") {
     const graphemes = Array.from(String(text || ""));
@@ -449,6 +631,11 @@ function collectKeys(layer, fps) {
   return Object.fromEntries(grouped);
 }
 
+function textAnchorTransform(alignment) {
+  const horizontalAnchor = alignment === "left" ? "0" : alignment === "right" ? "-100%" : "-50%";
+  return "translate(" + horizontalAnchor + ",-50%)";
+}
+
 function textStyle(layer, zIndex) {
   const treatment = layer.treatment || {};
   const boxStyle = layer.boxStyle || null;
@@ -456,7 +643,7 @@ function textStyle(layer, zIndex) {
     "position:absolute",
     "left:" + number(layer.xPercent, 0, 100, "La position X du texte") + "%",
     "top:" + number(layer.yPercent, 0, 100, "La position Y du texte") + "%",
-    "transform:translate(-50%,-50%)",
+    "transform:" + textAnchorTransform(layer.alignment),
     "max-width:" + number(treatment.max_width_percent ?? 94, 1, 100, "La largeur du texte") + "%",
     "white-space:" + (treatment.wrap === false ? "pre" : "pre-wrap"),
     "font-size:" + number(layer.fontSize, 1, 1_024, "La taille du texte") + "px",
@@ -604,7 +791,7 @@ export function makeSceneHtml(prepared, assetUrl) {
   const offsetY = (prepared.height - sourceHeight * renderScale) / 2;
   const maxDepthLayers = { light: 2, balanced: 4, cinematic: 8 }[prepared.costProfile];
   if (!maxDepthLayers) throw new Error("Le profil créatif du rendu est invalide.");
-  const kindOrder = { video: 0, image: 1, sequencer: 1.5, text: 2, motion: 3, quiz: 4 };
+  const kindOrder = { video: 0, image: 1, sequencer: 1.5, graphic: 2, text: 2.1, motion: 3, quiz: 4 };
   const sortedLayers = [...prepared.layers].filter((layer) => layer.visible).sort((left, right) =>
     left.trackIndex - right.trackIndex || kindOrder[left.kind] - kindOrder[right.kind] || left.order - right.order);
   const timelineLayers = [];
@@ -669,6 +856,7 @@ export function makeSceneHtml(prepared, assetUrl) {
     const filter = cssFilterForEffects(layer.effects);
     const videoLook = layer.visualVariations?.subtle_look ? "saturate(1.02) contrast(1.04)" : "";
     const videoFilter = [filter, videoLook].filter(Boolean).join(" ");
+    if (layer.kind === "text") base.transform = textAnchorTransform(layer.alignment);
     if (layer.kind === "video" || layer.kind === "sequencer") base.transform = "";
     if (layer.kind === "quiz") {
       const quizFitMode = layer.canvasBackgroundMode === "blur" ? "contain" : layer.fitMode;
@@ -764,6 +952,8 @@ export function makeSceneHtml(prepared, assetUrl) {
       const styles = textStyle(layer, zIndex);
       const flagPattern = layer.boxStyle?.proceduralFlagPattern;
       const motionPattern = isMotionPattern(layer.boxStyle?.proceduralPattern) ? layer.boxStyle.proceduralPattern : null;
+      const vectorRig = layer.boxStyle?.vectorRig || null;
+      const htmlWidget = layer.boxStyle?.htmlWidget || null;
       const flagStar = flagPattern && flagPattern !== "nigeria"
         ? "<span aria-hidden=\"true\" style=\"position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:clamp(32px,12vw,108px);line-height:1;color:"
           + (flagPattern === "ghana" ? "#182033" : "#158447") + ";text-shadow:0 4px 4px #0003\">★</span>"
@@ -772,15 +962,21 @@ export function makeSceneHtml(prepared, assetUrl) {
         "<span aria-hidden=\"true\" style=\"position:absolute;right:-.8em;top:-.5em;color:"
           + color(item.color_hex, "La couleur de la flèche") + ";font-size:"
           + number(item.thickness_px * 8, 4, 256, "La taille de la flèche") + "px\">↗</span>").join("");
-      const motionSvg = motionPattern
+      const motionSvg = (motionPattern || vectorRig)
         ? "<svg data-motion-svg=\"\" aria-hidden=\"true\" viewBox=\"0 0 100 100\" preserveAspectRatio=\"none\""
           + " style=\"position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible\"></svg>"
         : "";
-      motion = motionPattern
+      const widgetMarkup = htmlWidget
+        ? "<div data-html-widget=\"\" style=\"position:absolute;inset:0;pointer-events:none\">"
+          + (htmlWidget.css_template || htmlWidget.cssTemplate ? "<style>" + String(htmlWidget.css_template || htmlWidget.cssTemplate).replace(/<\/style/giu, "") + "</style>" : "")
+          + String(htmlWidget.html_template || htmlWidget.htmlTemplate || "") + "</div>"
+        : "";
+      motion = (motionPattern || vectorRig)
         ? (() => {
             const accent = color(layer.color, "La couleur du texte");
             return {
               pattern: motionPattern,
+              vectorRig,
               text: String(layer.text ?? ""),
               accent,
               surface: boxColorOr(layer.boxStyle?.backgroundColor, "#0a0c10"),
@@ -791,9 +987,53 @@ export function makeSceneHtml(prepared, assetUrl) {
         : null;
       html = "<div id=\"" + escapeHtml(layer.clipId) + "\" class=\"clip\" data-start=\"" + timing.start
         + "\" data-duration=\"" + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" style=\""
-        + styles.join(";") + "\">" + motionSvg
+        + styles.join(";") + "\">" + motionSvg + widgetMarkup
         + "<span" + (motionPattern ? " data-motion-text=\"\"" : "") + ">" + body + "</span>" + flagStar + arrow + "</div>";
       base.words = words;
+    } else if (layer.kind === "graphic") {
+      const boxStyle = layer.boxStyle || {};
+      const x = number(layer.xPercent, 0, 100, "La position X du graphisme");
+      const y = number(layer.yPercent, 0, 100, "La position Y du graphisme");
+      const width = number(boxStyle.widthPercent ?? 40, 0.1, 100, "La largeur du graphisme");
+      const height = number(boxStyle.heightPercent ?? 20, 0.1, 100, "La hauteur du graphisme");
+      const accent = color(layer.color, "La couleur du graphisme");
+      const fill = boxStyle.backgroundColor ? color(boxStyle.backgroundColor, "Le fond du graphisme") : "";
+      const border = boxStyle.borderColor ? color(boxStyle.borderColor, "Le contour du graphisme") : "";
+      const borderWidth = number(boxStyle.borderWidthPx ?? 0, 0, 64, "L’épaisseur du contour graphique");
+      const radius = number(boxStyle.cornerRadiusPx ?? 0, 0, 512, "Le rayon du graphisme");
+      const styles = ["position:absolute", "left:" + x + "%", "top:" + y + "%", "transform:translate(-50%,-50%)",
+        "width:" + width + "%", "height:" + height + "%", "overflow:hidden", "z-index:" + zIndex];
+      if (fill) styles.push("background:" + fill);
+      if (border && borderWidth > 0) styles.push("border:" + borderWidth + "px solid " + border);
+      if (radius > 0) styles.push("border-radius:" + radius + "px");
+      const motionPattern = isMotionPattern(boxStyle.proceduralPattern) ? boxStyle.proceduralPattern : null;
+      const vectorRig = boxStyle.vectorRig || null;
+      const htmlWidget = boxStyle.htmlWidget || null;
+      const svg = motionPattern || vectorRig
+        ? "<svg data-motion-svg=\"\" aria-hidden=\"true\" viewBox=\"0 0 100 100\" preserveAspectRatio=\"none\" style=\"position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible\"></svg>"
+        : "";
+      const widget = htmlWidget
+        ? "<div data-html-widget=\"\" style=\"position:absolute;inset:0;pointer-events:none\">"
+          + (htmlWidget.cssTemplate || htmlWidget.css_template
+            ? "<style>" + String(htmlWidget.cssTemplate || htmlWidget.css_template).replace(/<\/style/giu, "") + "</style>"
+            : "")
+          + String(htmlWidget.htmlTemplate || htmlWidget.html_template || "") + "</div>"
+        : "";
+      html = "<div id=\"" + escapeHtml(layer.clipId) + "\" class=\"clip\" role=\"img\" aria-label=\""
+        + escapeHtml(layer.label || "Graphisme") + "\" data-start=\"" + timing.start + "\" data-duration=\""
+        + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" style=\"" + styles.join(";")
+        + "\">" + svg + widget + "</div>";
+      motion = motionPattern || vectorRig
+        ? {
+            pattern: motionPattern,
+            vectorRig,
+            text: "",
+            accent,
+            surface: boxColorOr(boxStyle.backgroundColor, "#0a0c10"),
+            border: boxColorOr(boxStyle.borderColor, accent),
+            strokeWidth: borderWidth > 0 ? borderWidth : 1.5,
+          }
+        : null;
     } else {
       const motionShape = motionMarkup(layer, timing, htmlTrack, zIndex, maxDepthLayers);
       html = motionShape.html;
@@ -831,10 +1071,10 @@ export function makeSceneHtml(prepared, assetUrl) {
     + "header.style.opacity=String(intro);header.style.transform='translateY('+((1-intro)*-18)+'px)';question.style.opacity=String(intro);question.style.transform='translateY('+((1-intro)*28)+'px)';clue.style.opacity=String(flagIn);clue.style.transform='translateY('+((1-flagIn)*24)+'px) scale('+(0.96+reveal*.04)+')';outline.style.opacity=reveal>.15?String(reveal):'0';instruction.style.opacity=String(Math.min(1,options*1.4));optionsWrap.style.opacity=String(optionsVisible);timer.style.opacity=String(Math.max(options,1-reveal));timerFill.style.width=((1-timerProgress)*100)+'%';countdown.textContent=reveal>.05?'RÉPONSE':'0'+count;"
     + "root.querySelectorAll('[data-qvh-choice]').forEach((card,index)=>{const delay=index*.1,local=quizClamp((options-delay)/Math.max(.01,1-delay)),correct=index===q.correctIndex,revealed=reveal>.1,wrong=revealed&&!correct;let transform;if(q.variant==='scanner-reveal')transform='translateX('+((1-local)*42)+'px)';else if(q.variant==='score-punch')transform='translateY('+((1-local)*30)+'px) scale('+(0.96+local*.04)+')';else transform='translateY('+((1-local)*26)+'px) scale('+(0.96+local*.04)+')';card.style.opacity=String((wrong?.52:1)*local);card.style.transform=transform;card.style.borderColor=correct&&revealed?'#48d597':wrong?'#ff6f6866':'#f7fbff25';card.style.background=correct&&revealed?'#48d5971c':wrong?'#ff6f680a':'#101d2f';const letter=card.querySelector('.qvh-choice-letter'),check=card.querySelector('.qvh-choice-check');letter.style.background=correct&&revealed?'#48d597':wrong?'#ff6f6888':'#14263a';letter.style.color=correct&&revealed?'#08111f':'#f7fbff';check.textContent=correct&&revealed?'✓':'';});"
     + "wait.style.display=revealShown?'none':'flex';answer.style.display=revealShown?'block':'none';wait.style.opacity=String(bottomVisible*(revealShown?0:1));wait.style.transform='translateY('+((1-bottomVisible)*24)+'px)';answer.style.opacity=String(bottomVisible*(revealShown?Math.max(reveal,explanationIn):0));answer.style.transform='translateY('+((1-bottomVisible)*24)+'px)';explanation.style.transform='scale('+(0.97+answerSpring*.03)+')';cta.style.opacity=String(Math.max(ctaIn,reveal));progress.style.width=(frame/Math.max(1,t.frameCount-1)*100)+'%';grid.style.transform='translate('+((1-intro)*12)+'px,'+((1-intro)*-12)+'px)';}"
-    + "const motionMarkup=(" + motionPrimitiveMarkup.toString() + ");const motionText=(" + motionAnimatedText.toString() + ");"
-    + "function updateMotion(root,x,progress,intro){const svg=root.querySelector('[data-motion-svg]');if(svg)svg.innerHTML=motionMarkup(x,progress,intro);"
+    + "const motionMarkup=(" + motionPrimitiveMarkup.toString() + ");const rigMarkup=(" + vectorRigMarkup.toString() + ");const motionText=(" + motionAnimatedText.toString() + ");"
+    + "function updateMotion(root,x,progress,intro){const svg=root.querySelector('[data-motion-svg]');if(svg)svg.innerHTML=x.vectorRig?rigMarkup(x,progress,intro):motionMarkup(x,progress,intro);"
     + "const label=root.querySelector('[data-motion-text]');if(!label)return;if(x.pattern==='angled_neon_badge'){label.style.display='inline-block';label.style.transform='rotate(-2.2deg)';}"
-    + "const animated=motionText(x.pattern,x.text,intro);if(animated!==null)label.textContent=animated;}"
+    + "const animated=x.pattern?motionText(x.pattern,x.text,intro):null;if(animated!==null)label.textContent=animated;}"
     + "function apply(v){current=Math.max(0,Math.min(c.duration,Number(v)||0));for(const x of c.layers){const n=nodes.get(x.id);if(!n)continue;const frame=Math.max(0,(current-x.start)*x.fps+x.frameOffset);"
     + "const k=x.keys||{},b=x.base,v=x.visualVariations||{},progress=x.clipDurationSeconds>0?Math.min(1,Math.max(0,(x.clipProgressStart+current-x.start)/x.clipDurationSeconds)):0,variationScale=(v.reframe_crop?1.04:1)*(v.slow_zoom?1+.05*progress:1);const px=value(k.position_x,frame,b.x||0),py=value(k.position_y,frame,b.y||0);const sx=value(k.scale_x,frame,b.scaleX||1)*variationScale*(v.flip_horizontal?-1:1),sy=value(k.scale_y,frame,b.scaleY||1)*variationScale;"
     + "const r=value(k.rotation_degrees,frame,b.rotation||0),o=value(k.opacity,frame,b.opacity===undefined?1:b.opacity);"
@@ -854,12 +1094,13 @@ export function makeSceneHtml(prepared, assetUrl) {
     + "script-src 'self' 'unsafe-inline';style-src 'self' 'unsafe-inline';img-src 'self' data: " + escapeHtml(origin) + ";media-src 'self' "
     + escapeHtml(origin) + ";font-src 'self' data:;connect-src 'self' " + escapeHtml(origin) + ";object-src 'none';base-uri 'none'\">"
     + "<style>*{box-sizing:border-box}html,body{margin:0;width:" + prepared.width + "px;height:" + prepared.height
-    + "px;overflow:hidden}body{position:relative;background:#080d0f}#root{position:absolute;left:" + offsetX + "px;top:"
-    + offsetY + "px;width:" + sourceWidth + "px;height:" + sourceHeight + "px;overflow:hidden;transform:scale(" + renderScale
+    + "px;overflow:hidden}body{position:relative;background:#080d0f}#root{position:relative;width:" + prepared.width + "px;height:" + prepared.height
+    + "px;overflow:hidden;contain:layout paint size}#scene{position:absolute;left:" + offsetX + "px;top:" + offsetY
+    + "px;width:" + sourceWidth + "px;height:" + sourceHeight + "px;overflow:hidden;transform:scale(" + renderScale
     + ");transform-origin:0 0;contain:layout paint size}img,video{display:block}.qvh-quiz{font-family:Arial,Helvetica,sans-serif}.qvh-grid{position:absolute;inset:0;opacity:.12;background-image:linear-gradient(var(--qvh-accent) 1px,transparent 1px),linear-gradient(90deg,var(--qvh-accent) 1px,transparent 1px);background-size:72px 72px}.qvh-inner{position:absolute;inset:3.6% 7% 3.2%}.qvh-inner header{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;justify-content:space-between}.qvh-brand{display:flex;align-items:center;gap:12px;color:var(--qvh-accent);font-size:clamp(12px,1.95vw,21px);font-weight:950;letter-spacing:2.2px}.qvh-brand i{width:14px;height:14px;border-radius:50%;background:var(--qvh-accent);box-shadow:0 0 0 7px color-mix(in srgb,var(--qvh-accent) 12%,transparent)}.qvh-counter{border:1px solid #f7fbff33;border-radius:999px;padding:8px 16px;color:#9ab0c4;font-size:clamp(10px,1.58vw,17px);font-weight:850}.qvh-inner section{position:absolute;left:0;right:0;top:5.3%}.qvh-subject{color:var(--qvh-accent);font-size:clamp(11px,1.67vw,18px);font-weight:900;letter-spacing:1.8px}.qvh-title{margin-top:14px;font-size:clamp(28px,5.65vw,61px);font-weight:950;line-height:1.03;letter-spacing:-2.2px}.qvh-clue{position:absolute;left:5.8%;top:20.3%;width:88.4%;height:22.4%;overflow:hidden;border:2px solid color-mix(in srgb,var(--qvh-accent) 55%,transparent);border-radius:34px;background:#f7f7f2;box-shadow:0 26px 70px #0005,0 0 0 10px color-mix(in srgb,var(--qvh-accent) 5%,transparent)}.qvh-flag{width:100%;height:100%;overflow:hidden}.qvh-star{position:absolute;left:50%;top:50%;width:13.2%;aspect-ratio:1;transform:translate(-50%,-50%);clip-path:polygon(50% 0%,61% 35%,98% 35%,68% 56%,79% 92%,50% 70%,21% 92%,32% 56%,2% 35%,39% 35%);filter:drop-shadow(0 4px 4px #0003)}.qvh-sheen{position:absolute;inset:0;background:linear-gradient(120deg,#ffffff3d,transparent 38%,#0002)}.qvh-clue-label{position:absolute;left:24px;top:22px;border-radius:999px;background:#08111fcc;padding:10px 15px;color:#f7fbff;font-size:clamp(10px,1.58vw,17px);font-weight:900;letter-spacing:1.5px}.qvh-reveal-outline{position:absolute;inset:0;border:6px solid #48d597;border-radius:34px;box-shadow:inset 0 0 34px #48d59766;opacity:0}.qvh-instruction{position:absolute;top:44.2%;width:100%;text-align:center;color:#9ab0c4;font-size:clamp(12px,1.95vw,21px);font-weight:750}.qvh-options{position:absolute;left:0;right:0;top:48.4%;display:grid;gap:.8%}.qvh-choice{height:5.65vh;min-height:34px;display:flex;align-items:center;gap:20px;border:2px solid #f7fbff25;border-radius:24px;padding:0 24px;box-shadow:0 10px 24px #0002}.qvh-choice-letter{width:58px;height:58px;flex:0 0 58px;border-radius:16px;display:grid;place-items:center;font-size:29px;font-weight:950}.qvh-choice-text{flex:1;font-size:clamp(17px,2.87vw,31px);font-weight:850;letter-spacing:-.4px}.qvh-choice-check{width:42px;text-align:right;font-size:34px;font-weight:950;color:#48d597}.qvh-timer{position:absolute;left:0;right:0;top:71.4%;display:flex;align-items:center;gap:18px}.qvh-meter{height:12px;flex:1;overflow:hidden;border-radius:999px;background:#ffffff1a}.qvh-meter i{display:block;width:0;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--qvh-accent),var(--qvh-secondary))}.qvh-timer b{color:var(--qvh-accent);font-size:22px}.qvh-bottom{position:absolute;left:0;right:0;top:80.2%;min-height:8.6%}.qvh-wait,.qvh-answer{height:100%;border:2px solid #f7fbff20;border-radius:26px;padding:22px 26px;background:#101d2fcc;display:flex;align-items:center;justify-content:space-between}.qvh-wait{color:#9ab0c4;font-size:22px;font-weight:750}.qvh-wait b{color:var(--qvh-accent);font-size:20px}.qvh-answer{display:block;border-color:#48d597;background:#48d59712;box-shadow:0 0 0 8px #48d5970b}.qvh-answer-title{color:#48d597;font-size:20px;font-weight:950;letter-spacing:1.6px}.qvh-explanation{margin-top:10px;color:#f7fbff;font-size:clamp(14px,2.13vw,23px);font-weight:700;line-height:1.25}.qvh-cta{position:absolute;left:0;right:0;top:93.4%;display:flex;align-items:center;gap:14px;color:#9ab0c4;font-size:clamp(12px,1.85vw,20px);font-weight:850}.qvh-progress{height:7px;flex:1;overflow:hidden;border-radius:999px;background:#ffffff1a}.qvh-progress i{display:block;width:0;height:100%;background:var(--qvh-accent)}</style></head><body>"
     + "<div id=\"root\" data-composition-id=\"" + escapeHtml(prepared.compositionId) + "\" data-start=\"0\" data-width=\""
-    + prepared.width + "\" data-height=\"" + prepared.height + "\" data-duration=\"" + duration + "\">" + markup
-    + "</div><script>" + script + "</script></body></html>";
+    + prepared.width + "\" data-height=\"" + prepared.height + "\" data-duration=\"" + duration + "\"><div id=\"scene\">" + markup
+    + "</div></div><script>" + script + "</script></body></html>";
   const portraitSizingStyles = "<style>.qvh-quiz{container-type:size}.qvh-brand{font-size:clamp(12px,1.95cqw,21px)}.qvh-counter{font-size:clamp(10px,1.58cqw,17px)}.qvh-subject{font-size:clamp(11px,1.67cqw,18px)}.qvh-title{font-size:clamp(28px,5.65cqw,61px)}.qvh-clue-label{font-size:clamp(10px,1.58cqw,17px)}.qvh-instruction{font-size:clamp(12px,1.95cqw,21px)}.qvh-choice{height:5.65cqh}.qvh-choice-text{font-size:clamp(17px,2.87cqw,31px)}.qvh-explanation{font-size:clamp(14px,2.13cqw,23px)}.qvh-cta{font-size:clamp(12px,1.85cqw,20px)}.qvh-meter i{width:100%}.qvh-answer{box-shadow:0 0 0 8px #48d59718,0 0 26px #48d5973d}</style>";
   return html.replace("</head>", portraitSizingStyles + landscapeStyles + "</head>");
 }

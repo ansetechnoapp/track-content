@@ -2,6 +2,9 @@
 
 use super::{TrackContentApp, egui};
 
+/// Persisted egui key that tracks which project the dock already synchronised.
+const PROJECT_CONTEXT_ID: &str = "work-panel-dossier-project-context";
+
 fn dossier_users_document_active(active_document: &str) -> bool {
     active_document == "users.md"
 }
@@ -42,7 +45,7 @@ impl TrackContentApp {
             .iter()
             .find(|project| project.project_id == active_project_id && !project.archived)
             .cloned();
-        let project_context_id = egui::Id::new("work-panel-dossier-project-context");
+        let project_context_id = egui::Id::new(PROJECT_CONTEXT_ID);
         let previous_project_id =
             ctx.data_mut(|data| data.get_persisted::<String>(project_context_id));
         let project_changed = previous_project_id.as_deref() != Some(active_project_id.as_str());
@@ -70,7 +73,7 @@ impl TrackContentApp {
             if !current_view_is_target {
                 self.cache_and_clear_work_panel_dossier();
                 if let Some(folder_id) = linked_folder_id {
-                    self.work_panel_open_dossier(&folder_id, false);
+                    let _ = self.work_panel_open_dossier(&folder_id, false, None);
                 }
             }
             ctx.data_mut(|data| {
@@ -156,7 +159,16 @@ impl TrackContentApp {
             });
     }
 
-    fn initialize_work_panel_dossiers(&mut self) {
+    /// Records the active project as already synchronised so an explicit dossier
+    /// selection is not replaced by the linked one on the next frame.
+    pub(super) fn mark_work_panel_dossier_project_context(&self, ctx: &egui::Context) {
+        let project_id = self.shell.project_id.clone();
+        ctx.data_mut(|data| {
+            data.insert_persisted(egui::Id::new(PROJECT_CONTEXT_ID), project_id)
+        });
+    }
+
+    pub(super) fn initialize_work_panel_dossiers(&mut self) {
         if self.dossier.initialized {
             return;
         }
@@ -220,7 +232,7 @@ impl TrackContentApp {
                 }
             });
         if selected_id != self.dossier.selected_id && !selected_id.is_empty() {
-            self.work_panel_open_dossier(&selected_id, false);
+            let _ = self.work_panel_open_dossier(&selected_id, false, None);
         }
         if ui.small_button("Actualiser les dossiers").clicked() {
             self.refresh_work_panel_dossier_entries();
@@ -324,7 +336,7 @@ impl TrackContentApp {
                         .map(String::as_str)
                         .unwrap_or_default();
                     if self.dossier.users_draft == saved {
-                        self.work_panel_open_dossier(&view.summary.folder_id, true);
+                        let _ = self.work_panel_open_dossier(&view.summary.folder_id, true, None);
                     } else {
                         self.dossier.reload_confirmation = true;
                     }
@@ -337,7 +349,7 @@ impl TrackContentApp {
                 );
                 ui.horizontal(|ui| {
                     if ui.button("Abandonner ma saisie et recharger").clicked() {
-                        self.work_panel_open_dossier(&view.summary.folder_id, true);
+                        let _ = self.work_panel_open_dossier(&view.summary.folder_id, true, None);
                     }
                     if ui.button("Garder ma saisie").clicked() {
                         self.dossier.reload_confirmation = false;
@@ -560,7 +572,7 @@ impl TrackContentApp {
                 }
                 self.dossier.notice = Some(notice);
                 self.refresh_work_panel_dossier_entries();
-                self.work_panel_open_dossier(&report.folder_id, false);
+                let _ = self.work_panel_open_dossier(&report.folder_id, false, None);
             }
             Err(error) => {
                 self.dossier.create_preview = None;
@@ -570,54 +582,68 @@ impl TrackContentApp {
         }
     }
 
-    pub(super) fn work_panel_open_dossier(&mut self, folder_id: &str, discard_target_draft: bool) {
+    pub(super) fn work_panel_open_dossier(
+        &mut self,
+        folder_id: &str,
+        discard_target_draft: bool,
+        active_document: Option<&str>,
+    ) -> Result<(), String> {
         self.dossier.error = None;
         let current_folder_id = self.dossier.selected_id.clone();
         let current_draft = self.dossier.users_draft.clone();
-        let result = self
+        let view = self
             .dossier
             .store
             .as_ref()
             .ok_or_else(|| "Le registre des dossiers n’est pas initialisé.".to_owned())
-            .and_then(|store| store.load(folder_id));
-        match result {
-            Ok(view) => {
-                let loaded_folder_id = view.summary.folder_id.clone();
-                let saved_content = view
-                    .documents
-                    .get("users.md")
-                    .map(String::as_str)
-                    .unwrap_or("");
-                if !current_folder_id.is_empty()
-                    && (current_folder_id != loaded_folder_id || !discard_target_draft)
-                {
-                    self.dossier
-                        .users_drafts
-                        .insert(current_folder_id.clone(), current_draft);
-                }
-                if discard_target_draft {
-                    self.dossier.users_drafts.remove(&loaded_folder_id);
-                }
-                let draft = self
-                    .dossier
-                    .users_drafts
-                    .get(&loaded_folder_id)
-                    .cloned()
-                    .unwrap_or_else(|| saved_content.to_owned());
-                self.dossier
-                    .users_drafts
-                    .insert(loaded_folder_id.clone(), draft.clone());
-                self.dossier.users_draft = draft;
-                self.dossier.selected_id = loaded_folder_id.clone();
-                if current_folder_id != loaded_folder_id {
-                    self.dossier.active_document = "Info.md".to_owned();
-                }
-                self.dossier.conflict = None;
-                self.dossier.reload_confirmation = false;
-                self.dossier.view = Some(std::sync::Arc::new(view));
+            .and_then(|store| store.load(folder_id))
+            .map_err(|error| {
+                self.dossier.error = Some(error.clone());
+                error
+            })?;
+        if let Some(document) = active_document {
+            if !view.has_document(document) {
+                let error = format!("Le document {document} n’existe pas dans ce dossier.");
+                self.dossier.error = Some(error.clone());
+                return Err(error);
             }
-            Err(error) => self.dossier.error = Some(error),
         }
+        let loaded_folder_id = view.summary.folder_id.clone();
+        let saved_content = view
+            .documents
+            .get("users.md")
+            .map(String::as_str)
+            .unwrap_or("");
+        if !current_folder_id.is_empty()
+            && (current_folder_id != loaded_folder_id || !discard_target_draft)
+        {
+            self.dossier
+                .users_drafts
+                .insert(current_folder_id.clone(), current_draft);
+        }
+        if discard_target_draft {
+            self.dossier.users_drafts.remove(&loaded_folder_id);
+        }
+        let draft = self
+            .dossier
+            .users_drafts
+            .get(&loaded_folder_id)
+            .cloned()
+            .unwrap_or_else(|| saved_content.to_owned());
+        self.dossier
+            .users_drafts
+            .insert(loaded_folder_id.clone(), draft.clone());
+        self.dossier.users_draft = draft;
+        self.dossier.selected_id = loaded_folder_id.clone();
+        if let Some(document) = active_document {
+            self.dossier.active_document = document.to_owned();
+        } else if current_folder_id != loaded_folder_id {
+            self.dossier.active_document = "Info.md".to_owned();
+        }
+        self.dossier.conflict = None;
+        self.dossier.reload_confirmation = false;
+        self.dossier.view = Some(std::sync::Arc::new(view));
+        Ok(())
     }
 
     fn cache_and_clear_work_panel_dossier(&mut self) {
@@ -655,7 +681,7 @@ impl TrackContentApp {
             Ok(crate::dossiers::SaveUserNotesResult::Saved { .. }) => {
                 self.dossier.notice =
                     Some("users.md enregistré sans reformuler tes remarques.".to_owned());
-                self.work_panel_open_dossier(&folder_id, false);
+                let _ = self.work_panel_open_dossier(&folder_id, false, None);
                 self.dossier.active_document = "users.md".to_owned();
             }
             Ok(crate::dossiers::SaveUserNotesResult::Conflict {

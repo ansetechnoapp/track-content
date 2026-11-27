@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/script-visual-transfer.v1.schema.json",
+  "title": "Script Visual Single Transfer Request v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "project_id", "composition_id", "track_id", "placement_id"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "project_id": {"type": "string", "minLength": 1, "maxLength": 200},
+    "composition_id": {"type": "string", "minLength": 1, "maxLength": 200},
+    "track_id": {"type": "string", "minLength": 1, "maxLength": 200},
+    "placement_id": {"type": "string", "minLength": 1, "maxLength": 200}
+  }
+}

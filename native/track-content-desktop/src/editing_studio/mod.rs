@@ -21,21 +21,34 @@ mod player;
 mod reference_players;
 mod scene_detection;
 mod script_visuals;
+mod script_visuals_edit;
 mod script_visuals_store;
 mod script_visuals_transfer;
 mod skill_catalog;
+mod skills_edit;
 mod speech_classification;
 mod store;
+pub mod template_catalog_db;
 mod template_macro;
 mod template_manifest;
+pub(crate) mod template_reference;
+mod template_playbook;
 mod text_audio;
 mod text_audio_proposals;
 mod text_motion_templates;
+mod text_presets;
+mod motion_template_builder;
+pub(crate) use motion_template_builder::{
+    MOTION_CATEGORY, build_motion_template_manifest, motion_slug,
+};
 mod timeline_edit;
+mod timeline_edit_lot1;
+mod timeline_edit_lot2;
 mod timeline_images;
 mod timeline_recap;
 mod timeline_recap_render;
 mod tts_catalog;
+pub mod vector_rig;
 pub mod video_capture;
 mod video_montage_skills;
 mod workspace;
@@ -64,7 +77,8 @@ pub use animation::{
 #[allow(unused_imports)]
 pub use audio_results::{
     ProjectAudioResult, ProjectAudioReviewDecision, load_project_audio_results,
-    record_project_audio_approval, record_project_audio_insertion, verify_project_audio_approval,
+    record_project_audio_approval, record_project_audio_decision, record_project_audio_insertion,
+    verify_project_audio_approval,
 };
 pub(crate) use audio_skills::audio_skills_catalog;
 #[allow(unused_imports)]
@@ -81,9 +95,16 @@ pub use code_artifacts::{
     ScannedProjectArtifact, TimelineArtifactUsage,
 };
 pub use code_artifacts_purge::{classify_project_artifact, delete_artifact_direct};
+pub(crate) use code_artifacts_purge::{
+    classify_project_artifact_at, delete_artifact_direct_at, verify_live_project_quiet,
+};
+#[cfg(test)]
+pub(crate) use code_artifacts_purge::read_lifecycle_index;
 pub use code_artifacts_scanner::scan_project_code_artifacts;
 pub(crate) use code_artifacts_scanner::project_title_from_info;
-pub(crate) use code_artifacts_scanner::ProjectArtifactRoots;
+pub(crate) use code_artifacts_scanner::{
+    ProjectArtifactRoots, RenderLockState, discover_render_locks, scan_project_code_artifacts_at,
+};
 pub(crate) use code_artifacts_cli::run as run_code_artifacts_cli;
 #[cfg(any(test, feature = "gui-diagnostics"))]
 pub use composition::CompositionSequence;
@@ -92,14 +113,18 @@ pub use composition::{
     AudioClip, AudioClipKind, CanvasBackgroundMode, ClipVisualVariation, ClipVisualVariations,
     Composition, CompositionAspectRatio, CompositionAsset, CompositionAssetKind,
     CompositionClipEffect, CompositionClipEffectKind, CompositionRenderEngine, CompositionTrack,
-    ImageClip, MAX_COMPOSITION_DURATION_US, MAX_COMPOSITION_TRACKS, MediaFitMode, QuizClip,
+    GraphicClip, ImageClip, MAX_COMPOSITION_DURATION_US, MAX_COMPOSITION_TRACKS, MediaFitMode,
+    QuizClip,
     SUPPORTED_PROCEDURAL_MOTION_PATTERNS, TemplateInstanceMetadata, TextAlignment, TextClip,
     TextClipBoxStyle, TimelineMarker, VideoClip, VoiceoverCandidateStatus,
     VoiceoverGenerationMetadata, VoiceoverProvider, composition_canvas_size,
     composition_frame_rate, import_composition_asset, is_supported_procedural_motion_pattern,
     parse_color, scale_video_time_us, validate_video_playback_rate,
 };
-pub(crate) use composition::{CompositionAssetMediaMetadata, inspect_composition_asset_media};
+pub(crate) use composition::{
+    CompositionAssetMediaMetadata, import_composition_asset_with_id_from_store,
+    inspect_composition_asset_media,
+};
 #[allow(unused_imports)]
 pub use composition_store::{
     COMPOSITION_PAGE_SIZE, CompositionCursor, CompositionPage, MAX_COMPOSITION_PAGE_SIZE,
@@ -123,7 +148,7 @@ pub use timeline_images::{
 pub(crate) use media::{extract_frame_png, extract_frame_png_at_us};
 pub use media::{
     FrameIndex, FramePoint, MediaInfo, hash_file, hash_file_cancellable, inspect_media,
-    inspect_media_cancellable, present_media,
+    inspect_media_header_cancellable, present_media,
 };
 pub(crate) use native_playback::{AudioMeterReadout, AudioMeterSnapshot};
 pub use player::{Player, PlayerEvent, PlayerMedia};
@@ -132,6 +157,7 @@ pub use reference_players::{
 };
 pub(crate) use reference_players::last_frame_timestamp_us;
 pub(crate) use scene_detection::detect_scene_change_times_in_range;
+pub use script_visuals_edit::{ScriptVisualEdit, apply_script_visual_edit, apply_script_visual_edits};
 pub(crate) use script_visuals::script_sha256;
 pub use script_visuals::{
     ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualOrigin, ScriptVisualPassage,
@@ -162,6 +188,14 @@ pub(crate) use skill_catalog::{
     AUDIO_SKILLS_DELETED_KEY, SkillCatalogsState, SkillSection, TEXT_MOTION_SKILLS_DELETED_KEY,
     VIDEO_MONTAGE_SKILLS_DELETED_KEY, load_skill_catalogs, save_skill_catalogs,
 };
+#[allow(unused_imports)]
+pub(crate) use skills_edit::{
+    SkillInput, SkillTargetContext, append_user_managed_skill_definition, audio_skill_copy_prompt,
+    build_skill_copy_prompt, clip_skill_target_context, create_skill, hard_delete_skill,
+    list_skills_section, motion_skill_from_input, new_skill_id, parse_section, restore_all_skills,
+    save_soft_deleted, soft_delete_skill, text_motion_skill_copy_prompt, update_skill,
+    validate_skill_input, video_montage_skill_copy_prompt,
+};
 pub use speech_classification::{
     ReviewedSpeechInterval, SpeechClassificationTracks, SpeechTrackCategory,
     speech_classification_track_ids,
@@ -175,11 +209,13 @@ pub use template_macro::{apply_template, apply_template_component, template_inst
 #[allow(unused_imports)]
 pub use template_manifest::{
     TemplateAudioKind, TemplateManifest, TemplateParameter, TemplateParameterKind,
+    TemplateReferenceLink,
     TemplateRecipeBoxStyle, TemplateRecipeClip, TemplateRecipeClipKind, TemplateRecipeKeyframe,
     TemplateRecipeStyle, TemplateRecipeTrack, TemplateRecipeTrackKind, TemplateTimelineRecipe,
     all_manifests, bundled_manifests, custom_manifests, custom_templates_dir, find_any_manifest,
     find_manifest, resolve_parameters, save_custom_manifest, validate_manifest,
 };
+pub(crate) use template_manifest::{TemplateCatalog, load_template_catalog};
 #[allow(unused_imports)]
 pub use text_audio::{
     ALL_TEXT_TRACKS_SOURCE, AudioAnchor, AudioAnchorKind, AudioBus, AudioBusGains, AudioTreatment,
@@ -189,7 +225,8 @@ pub use text_audio::{
     TEXT_AUDIO_SCHEMA_VERSION, TextAccent, TextAnimation, TextAnimationKey, TextAnimationProperty,
     TextAnimationTarget, TextAudioEdit, TextAudioStudio, TextDecoration, TextDecorationKind,
     TextPassage, TextRecipe, TextRole, TextToken, TextTreatment, TimingSource,
-    generate_estimated_tokens_for_segment, split_script_into_segments,
+    build_recipe_animations, build_recipe_edits, generate_estimated_tokens_for_segment,
+    split_script_into_segments,
 };
 pub use text_audio_proposals::{
     CreativeProposal, MAX_PROPOSALS_PER_SET, MIN_PROPOSALS_PER_SET, PROPOSALS_SCHEMA_VERSION,
@@ -202,11 +239,14 @@ pub(crate) use text_motion_templates::{
     text_motion_template_catalog_json, text_motion_template_guide_markdown,
 };
 #[allow(unused_imports)]
+pub use text_presets::{TextPresetKind, build_preset_clip_and_treatment};
+#[allow(unused_imports)]
 pub use timeline_edit::nearest_unblocked_range_start;
+pub(crate) use timeline_edit::SequenceEdit;
 #[allow(unused_imports)]
 pub use timeline_edit::{
-    TimelineEdit, VideoAbAssemblyPreview, VideoAbAudioMode, VideoAbOptions, VideoAbPattern,
-    VideoAbSegmentPreview, VideoAbSource,
+    ImageSequencerSlotEdit, TimelineEdit, TrackPasteTimingInput, VideoAbAssemblyPreview,
+    VideoAbAudioMode, VideoAbOptions, VideoAbPattern, VideoAbSegmentPreview, VideoAbSource,
 };
 #[allow(unused_imports)]
 pub use timeline_recap::{
@@ -230,12 +270,14 @@ pub use tts_catalog::{
 pub use video_capture::{VideoCaptureFrame, VideoCaptureMode, VideoCaptureState};
 pub(crate) use video_montage_skills::video_montage_skills_catalog;
 pub use workspace::TimelineDragMode;
+pub use workspace::sync_composition_with_design_board;
 pub(crate) use workspace::detect_voice_pause_ends;
 pub(crate) use workspace::read_image_preview_scaled;
+pub(crate) use workspace::{Destination, apply_track_payload, capture_track};
 pub use workspace::{
-    AppliedProposal, CompositionEditorState, CompositionPreviewAsset, CompositionSpeechJobState,
-    CorrectionReview, DesignAnchorTool, PreparedRecapClip, RECAP_TRACK_NAME, RecapClipReceipt,
-    ReviewFilter, TextPresetKind, TimelineShareContext, TimelineShareSnapshot, TimelineShareTarget,
+    AppliedProposal, CompositionEditorState, CompositionPreviewAsset, CompositionSilenceState,
+    CompositionSpeechJobState, CompositionSpeechState, CorrectionReview, DesignAnchorTool, PreparedRecapClip, RECAP_TRACK_NAME, RecapClipReceipt,
+    ReviewFilter, TimelineShareContext, TimelineShareSnapshot, TimelineShareTarget,
     TrackContentRole, TrackPasteTiming, TrackTransferMode, TrackTransferTarget, WorkAreaRange,
     Workspace, import_recap_media, snap_time_to_timeline, timeline_share_target_label,
     track_content_role,

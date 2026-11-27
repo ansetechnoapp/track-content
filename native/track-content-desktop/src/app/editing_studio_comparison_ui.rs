@@ -867,25 +867,20 @@ fn render_slot_controls(
             .on_hover_text("Poser le début du passage repéré")
             .clicked()
         {
-            let slot = &mut workspace.reference_players.slots[slot_index];
-            slot.loop_in_us = Some(slot.playhead_us);
-            if slot.loop_out_us.is_some_and(|out| out <= slot.playhead_us) {
-                slot.loop_enabled = false;
-            }
+            let playhead_us = workspace.reference_players.slots[slot_index].playhead_us;
+            let _ = workspace
+                .reference_players
+                .set_slot_loop_in(slot_index, Some(playhead_us));
         }
         if ui
             .small_button("B]")
             .on_hover_text("Poser la fin du passage repéré")
             .clicked()
         {
-            let slot = &mut workspace.reference_players.slots[slot_index];
-            slot.loop_out_us = Some(slot.playhead_us);
-            if slot
-                .loop_in_us
-                .is_some_and(|start| start >= slot.playhead_us)
-            {
-                slot.loop_enabled = false;
-            }
+            let playhead_us = workspace.reference_players.slots[slot_index].playhead_us;
+            let _ = workspace
+                .reference_players
+                .set_slot_loop_out(slot_index, Some(playhead_us));
         }
         let loop_valid = {
             let slot = &workspace.reference_players.slots[slot_index];
@@ -899,8 +894,10 @@ fn render_slot_controls(
             )
             .clicked()
         {
-            let slot = &mut workspace.reference_players.slots[slot_index];
-            slot.loop_enabled = !slot.loop_enabled;
+            let enabled = !workspace.reference_players.slots[slot_index].loop_enabled;
+            let _ = workspace
+                .reference_players
+                .set_slot_loop_enabled(slot_index, enabled);
         }
         if ui
             .add_enabled(

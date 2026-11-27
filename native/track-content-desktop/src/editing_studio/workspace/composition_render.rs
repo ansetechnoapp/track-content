@@ -59,6 +59,19 @@ pub struct CompositionRenderStatus {
     cancel_requested: bool,
 }
 
+impl CompositionRenderStatus {
+    pub fn cancel_requested(&self) -> bool {
+        self.cancel_requested
+    }
+
+    pub fn completed_file_name(&self) -> Option<&str> {
+        self.completed_version
+            .as_ref()
+            .and_then(|version| Path::new(&version.storage_path).file_name())
+            .and_then(|name| name.to_str())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompositionPreviewAsset {
     pub run_id: String,
@@ -221,6 +234,9 @@ fn scope_preview_composition(
     scoped.text_clips.retain(|clip| {
         is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id)
     });
+    scoped.graphic_clips.retain(|clip| {
+        is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id)
+    });
     scoped.quiz_clips.retain(|clip| {
         is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id)
     });
@@ -250,6 +266,7 @@ fn scope_preview_composition(
         .map(|clip| clip.clip_id.clone())
         .chain(scoped.image_clips.iter().map(|clip| clip.clip_id.clone()))
         .chain(scoped.text_clips.iter().map(|clip| clip.clip_id.clone()))
+        .chain(scoped.graphic_clips.iter().map(|clip| clip.clip_id.clone()))
         .chain(scoped.quiz_clips.iter().map(|clip| clip.clip_id.clone()))
         .chain(scoped.audio_clips.iter().map(|clip| clip.clip_id.clone()))
         .chain(
@@ -329,6 +346,9 @@ fn has_visible_visual_content(composition: &Composition) -> bool {
                 .text_clips
                 .iter()
                 .any(|clip| clip.track_id == track.track_id && !composition.clip_is_disabled(&clip.clip_id))
+            || composition.graphic_clips.iter().any(|clip| {
+                clip.track_id == track.track_id && !composition.clip_is_disabled(&clip.clip_id)
+            })
             || composition
                 .quiz_clips
                 .iter()
@@ -549,6 +569,7 @@ impl CompositionRenderState {
         if composition.video_clips.is_empty()
             && composition.image_clips.is_empty()
             && composition.text_clips.is_empty()
+            && composition.graphic_clips.is_empty()
             && composition.quiz_clips.is_empty()
             && composition.image_sequencers.is_empty()
         {

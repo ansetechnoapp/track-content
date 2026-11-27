@@ -13,10 +13,10 @@ struct ProjectAudioResultsMessage {
 }
 
 pub(crate) struct ProjectAudioResultsState {
-    loaded_project_id: String,
-    pub(super) results: Vec<ProjectAudioResult>,
-    loading: bool,
-    error: Option<String>,
+    pub(crate) loaded_project_id: String,
+    pub(crate) results: Vec<ProjectAudioResult>,
+    pub(crate) loading: bool,
+    pub(crate) error: Option<String>,
     receiver: Option<Receiver<ProjectAudioResultsMessage>>,
     expanded: bool,
 }
@@ -226,6 +226,10 @@ pub(super) fn request_refresh(
         return;
     }
     let project_id = project_id.to_owned();
+    if editor_ui.project_audio_results.loaded_project_id != project_id {
+        editor_ui.project_audio_results.loaded_project_id = project_id.clone();
+        editor_ui.project_audio_results.results.clear();
+    }
     let (sender, receiver) = mpsc::channel();
     let worker_project_id = project_id.clone();
     let repaint = ctx.clone();
@@ -256,7 +260,7 @@ pub(super) fn update_project_audio_result_review(
     request_id: &str,
     review_status: &str,
     composition_id: &str,
-) {
+) -> bool {
     if let Some(result) = editor_ui
         .project_audio_results
         .results
@@ -265,6 +269,9 @@ pub(super) fn update_project_audio_result_review(
     {
         result.review_status = Some(review_status.to_owned());
         result.review_composition_id = Some(composition_id.to_owned());
+        true
+    } else {
+        false
     }
 }
 

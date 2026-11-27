@@ -1,3 +1,7 @@
+#[path = "app/agent_audio_tts.rs"]
+mod agent_audio_tts;
+#[path = "app/agent_audio_analysis_live.rs"]
+mod agent_audio_analysis_live;
 #[path = "app/agent_context_share.rs"]
 mod agent_context_share;
 #[path = "app/agent_scripts/mod.rs"]
@@ -6,6 +10,32 @@ mod agent_scripts;
 mod agent_runtime_input;
 #[path = "app/agent_runtime_state.rs"]
 mod agent_runtime_state;
+#[path = "app/agent_review_control.rs"]
+mod agent_review_control;
+#[path = "app/agent_video_capture_live.rs"]
+mod agent_video_capture_live;
+#[path = "app/agent_script_visuals_live.rs"]
+mod agent_script_visuals_live;
+#[path = "app/agent_render_control.rs"]
+mod agent_render_control;
+#[path = "app/agent_timeline_live.rs"]
+mod agent_timeline_live;
+#[path = "app/agent_chronology_live.rs"]
+mod agent_chronology_live;
+#[path = "app/agent_studio_panels.rs"]
+mod agent_studio_panels;
+#[path = "app/agent_snapshot.rs"]
+mod agent_snapshot;
+#[path = "app/agent_skills_live.rs"]
+mod agent_skills_live;
+#[path = "app/agent_capcut_live.rs"]
+mod agent_capcut_live;
+#[path = "app/agent_browser_control.rs"]
+mod agent_browser_control;
+#[path = "app/agent_shell_preferences.rs"]
+mod agent_shell_preferences;
+#[path = "app/agent_work_panel.rs"]
+mod agent_work_panel;
 #[path = "app/app_state.rs"]
 mod app_state;
 #[path = "app/application_shutdown.rs"]
@@ -64,7 +94,7 @@ mod editing_studio_sequencer_ui;
 #[path = "app/editing_studio_skill_manager_ui.rs"]
 mod editing_studio_skill_manager_ui;
 #[path = "app/editing_studio_skills_ui.rs"]
-mod editing_studio_skills_ui;
+pub(crate) mod editing_studio_skills_ui;
 #[path = "app/editing_studio_speech_ui.rs"]
 mod editing_studio_speech_ui;
 #[path = "app/editing_studio_template_ui.rs"]
@@ -287,7 +317,7 @@ mod video_frame_reader_tests {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Screen {
     Home,
     AgentScripts,
@@ -313,7 +343,7 @@ fn sites_browser_surface_is_visible(
         && browser_surface == BrowserSurface::Navigator
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct WorkspaceTab {
     screen: Screen,
     browser_surface: BrowserSurface,
@@ -2239,6 +2269,14 @@ impl eframe::App for TrackContentApp {
             self.artifacts.image_preview_artifact_id.clear();
             self.artifacts.image_preview_tool_id.clear();
         }
+        if self.artifacts.io.audio_project_mismatch(&self.shell.project_id) {
+            if let Err(error) = self.close_artifact_audio_preview() {
+                self.artifacts.audio_preview_name = None;
+                self.artifacts.audio_preview_error = Some(format!(
+                    "Aperçu audio du projet précédent fermé : {error}"
+                ));
+            }
+        }
         if self.shell.screen != Screen::EditingStudio
             || self.workspaces.editing_studio_ui.view != app_state::EditingStudioView::AudioWorkshop
         {
@@ -2297,6 +2335,7 @@ impl eframe::App for TrackContentApp {
         self.tick_motion_preview(ctx);
         let _ = self.workspaces.sites_workspace.take_imported_project();
         self.poll_artifact_video_player(ctx);
+        self.poll_media_viewer_project_context(ctx);
         self.poll_media_viewer_player(ctx);
         self.poll_pending_video_shutdown(ctx);
         let script_active = self

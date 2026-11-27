@@ -219,33 +219,20 @@ impl CompositionEditorState {
             self.reject_read_only_edit();
             return false;
         }
-        let folded = self
-            .active
-            .as_ref()
-            .and_then(|composition| {
-                composition
-                    .template_instances
-                    .iter()
-                    .find(|instance| instance.instance_id == instance_id)
-                    .map(|instance| instance.is_collapsed)
-            });
-        match folded {
-            None => {
-                self.error = Some("Le gabarit sélectionné n’existe plus.".into());
-                false
-            }
-            Some(current) if current == collapsed => false,
-            Some(_) => {
+        let Some(mut candidate) = self.active.clone() else {
+            return false;
+        };
+        match candidate.set_template_instance_collapsed(instance_id, collapsed) {
+            Ok(true) => {
                 self.snapshot_undo_coalesced(&format!("template-collapse:{instance_id}"));
-                if let Some(composition) = self.active.as_mut() {
-                    for instance in &mut composition.template_instances {
-                        if instance.instance_id == instance_id {
-                            instance.is_collapsed = collapsed;
-                        }
-                    }
-                }
+                self.active = Some(candidate);
                 self.mark_changed();
                 true
+            }
+            Ok(false) => false,
+            Err(error) => {
+                self.error = Some(error);
+                false
             }
         }
     }

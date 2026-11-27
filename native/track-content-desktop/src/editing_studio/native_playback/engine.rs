@@ -24,7 +24,9 @@ use super::{
 };
 use crate::editing_studio::{
     AnimationProperty, AudioClipKind, CanvasBackgroundMode, Composition, CompositionAsset,
-    MediaFitMode, TextAlignment, Version, evaluate_property, parse_color,
+    GraphicClip,
+    MediaFitMode, TextAlignment, TextAnimation, TextAnimationProperty, TextAnimationTarget,
+    TextClip, Version, evaluate_property, parse_color,
 };
 use crate::editing_studio::image_sequencer::{
     ImageSequencerInstance, SequencerCropMode, SequencerLayout,
@@ -34,6 +36,8 @@ use crate::editing_studio::image_sequencer::{
 mod motion_painter;
 #[path = "engine/quiz_painter.rs"]
 mod quiz_painter;
+#[path = "engine/vector_rig_painter.rs"]
+mod vector_rig_painter;
 
 const PREFETCH_LEAD_US: i64 = 1_500_000;
 const MAX_PREVIEW_VIDEO_DECODERS: usize = 8;
@@ -898,6 +902,7 @@ impl NativePlaybackEngine {
         enum PaintItem<'a> {
             Texture(&'a PreviewLayer),
             Text(&'a crate::editing_studio::TextClip),
+            Graphic(&'a GraphicClip),
             Quiz(&'a crate::editing_studio::QuizClip),
         }
         let mut items = layers
@@ -922,7 +927,7 @@ impl NativePlaybackEngine {
             )
             .chain(
                 composition
-                    .quiz_clips
+                    .graphic_clips
                     .iter()
                     .filter(|clip| {
                         clip.start_us <= time_us
@@ -933,6 +938,23 @@ impl NativePlaybackEngine {
                         (
                             composition.track_index(&clip.track_id).unwrap_or_default(),
                             2u8,
+                            PaintItem::Graphic(clip),
+                        )
+                    }),
+            )
+            .chain(
+                composition
+                    .quiz_clips
+                    .iter()
+                    .filter(|clip| {
+                        clip.start_us <= time_us
+                            && time_us < clip.start_us.saturating_add(clip.duration_us)
+                            && clip_renders(composition, &clip.clip_id, &clip.track_id, solo_track_id)
+                    })
+                    .map(|clip| {
+                        (
+                            composition.track_index(&clip.track_id).unwrap_or_default(),
+                            3u8,
                             PaintItem::Quiz(clip),
                         )
                     }),
@@ -943,7 +965,18 @@ impl NativePlaybackEngine {
             match item {
                 PaintItem::Texture(layer) => paint_preview_layer(&clip_painter, rect, layer),
                 PaintItem::Text(clip) => {
-                    paint_text_clip(&clip_painter, rect, composition, time_us, clip)
+                    paint_text_clip(&clip_painter, rect, composition, time_us, clip, true)
+                }
+                PaintItem::Graphic(clip) => {
+                    let motion_layer = clip.as_motion_layer();
+                    paint_text_clip(
+                        &clip_painter,
+                        rect,
+                        composition,
+                        time_us,
+                        &motion_layer,
+                        false,
+                    );
                 }
                 PaintItem::Quiz(clip) => quiz_painter::paint_quiz_clip(
                     &clip_painter,
@@ -3198,36 +3231,230 @@ mod image_preview_tests {
     }
 }
 
+/// Valeurs composées des animations texte (`text_audio.animations`) pour un
+/// clip à un instant donné. Identité quand aucune animation n'est posée.
+#[derive(Clone, Copy)]
+struct TextAnimationSample {
+    position_x: f32,
+    position_y: f32,
+    scale_x: f32,
+    scale_y: f32,
+    rotation_degrees: f32,
+    opacity: f32,
+    reveal_progress: f32,
+}
+
+impl TextAnimationSample {
+    fn identity() -> Self {
+        Self {
+            position_x: 0.0,
+            position_y: 0.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            rotation_degrees: 0.0,
+            opacity: 1.0,
+            reveal_progress: 1.0,
+        }
+    }
+}
+
+fn animation_key_value(
+    animation: &TextAnimation,
+    start_us: i64,
+    time_us: i64,
+    fps: f64,
+    property: TextAnimationProperty,
+    fallback: f32,
+) -> f32 {
+    let mut keys = animation
+        .keys
+        .iter()
+        .filter(|key| key.property == property)
+        .collect::<Vec<_>>();
+    if keys.is_empty() {
+        return fallback;
+    }
+    keys.sort_by_key(|key| key.frame);
+    let frame = (time_us.saturating_sub(start_us).max(0) as f64 * fps / 1_000_000.0) as f32;
+    if frame <= keys[0].frame as f32 {
+        return keys[0].value;
+    }
+    let last = keys[keys.len() - 1];
+    if frame >= last.frame as f32 {
+        return last.value;
+    }
+    for pair in keys.windows(2) {
+        let (left, right) = (pair[0], pair[1]);
+        if frame < right.frame as f32 {
+            let span = (right.frame as f32 - left.frame as f32).max(1.0);
+            let progress = ((frame - left.frame as f32) / span).clamp(0.0, 1.0);
+            let eased = match left.interpolation.as_str() {
+                "hold" => 0.0,
+                "cubic_bezier" => progress * progress * (3.0 - 2.0 * progress),
+                _ => progress,
+            };
+            return left.value + (right.value - left.value) * eased;
+        }
+    }
+    last.value
+}
+
+fn text_animation_start_us(composition: &Composition, clip: &TextClip, animation: &TextAnimation) -> i64 {
+    let Some(target_id) = animation.target_id.as_deref() else {
+        return clip.start_us;
+    };
+    if animation.target == TextAnimationTarget::Block {
+        return clip.start_us;
+    }
+    composition
+        .text_audio
+        .passages
+        .iter()
+        .filter(|passage| {
+            passage
+                .linked_clip_ids
+                .iter()
+                .chain(&passage.source_clip_ids)
+                .any(|linked| linked == &clip.clip_id)
+        })
+        .flat_map(|passage| passage.tokens.iter())
+        .filter(|token| {
+            if animation.target == TextAnimationTarget::Group {
+                token.group_id.as_deref() == Some(target_id)
+            } else {
+                token.token_id == target_id
+            }
+        })
+        .map(|token| token.start_us)
+        .min()
+        .unwrap_or(clip.start_us)
+}
+
+fn text_animation_sample(
+    composition: &Composition,
+    clip: &TextClip,
+    time_us: i64,
+) -> TextAnimationSample {
+    let mut sample = TextAnimationSample::identity();
+    let fps = f64::from(composition.fps_num) / f64::from(composition.fps_den.max(1));
+    for animation in composition
+        .text_audio
+        .animations
+        .iter()
+        .filter(|animation| animation.clip_id == clip.clip_id)
+    {
+        let start_us = text_animation_start_us(composition, clip, animation);
+        let value = |property, fallback| {
+            animation_key_value(animation, start_us, time_us, fps, property, fallback)
+        };
+        sample.position_x += value(TextAnimationProperty::PositionX, 0.0);
+        sample.position_y += value(TextAnimationProperty::PositionY, 0.0);
+        sample.rotation_degrees += value(TextAnimationProperty::RotationDegrees, 0.0);
+        sample.scale_x *= value(TextAnimationProperty::ScaleX, 1.0);
+        sample.scale_y *= value(TextAnimationProperty::ScaleY, 1.0);
+        sample.opacity *= value(TextAnimationProperty::Opacity, 1.0);
+        sample.reveal_progress *= value(TextAnimationProperty::RevealProgress, 1.0);
+    }
+    sample.opacity = sample.opacity.clamp(0.0, 1.0);
+    sample.reveal_progress = sample.reveal_progress.clamp(0.0, 1.0);
+    sample.scale_x = sample.scale_x.clamp(0.0, 20.0);
+    sample.scale_y = sample.scale_y.clamp(0.0, 20.0);
+    sample
+}
+
+/// Police du texte natif : la famille grasse du Studio quand elle est liée,
+/// sinon la police proportionnelle d'egui (aucune famille non liée).
+fn text_painter_font(painter: &egui::Painter, size: f32, bold: bool) -> egui::FontId {
+    if bold {
+        let family = egui::FontFamily::Name("studio-bold".into());
+        if painter
+            .ctx()
+            .fonts(|fonts| fonts.families().contains(&family))
+        {
+            return egui::FontId::new(size, family);
+        }
+    }
+    egui::FontId::proportional(size)
+}
+
+fn fit_text_font_size(
+    painter: &egui::Painter,
+    text: &str,
+    requested_size: f32,
+    bold: bool,
+    color: egui::Color32,
+    max_width: f32,
+) -> f32 {
+    if !max_width.is_finite() || max_width <= 1.0 {
+        return requested_size;
+    }
+    let measured = painter
+        .layout_no_wrap(
+            text.to_owned(),
+            text_painter_font(painter, requested_size, bold),
+            color,
+        )
+        .size()
+        .x;
+    if measured <= max_width || measured <= 1.0 {
+        requested_size
+    } else {
+        (requested_size * max_width / measured).max(1.0)
+    }
+}
+
 fn paint_text_clip(
     painter: &egui::Painter,
     rect: egui::Rect,
     composition: &Composition,
     time_us: i64,
-    clip: &crate::editing_studio::TextClip,
+    clip: &TextClip,
+    draw_text: bool,
 ) {
     let animation = preview_animation(composition, &clip.clip_id, clip.start_us, time_us);
-    let scale_x = animation.scale_x;
-    let scale_y = animation.scale_y;
     let box_style = clip.box_style.as_ref();
     let motion_pattern = box_style.and_then(|style| style.procedural_pattern.as_deref());
+    // Les réglages `Style & Cadre` et les recettes ne s'appliquent qu'aux clips
+    // texte natifs : un gabarit motion ou un quiz garde son rendu historique.
+    let native_text = box_style.is_none();
+    let treatment = native_text
+        .then(|| {
+            composition
+                .text_audio
+                .treatments
+                .iter()
+                .find(|item| item.clip_id == clip.clip_id)
+        })
+        .flatten();
+    let text_sample = if native_text {
+        text_animation_sample(composition, clip, time_us)
+    } else {
+        TextAnimationSample::identity()
+    };
+    let scale_x = animation.scale_x * text_sample.scale_x;
+    let scale_y = animation.scale_y * text_sample.scale_y;
     // Un gabarit motion porte des tailles en pixels de composition : sa police suit
     // l'échelle du moniteur. Les clips existants gardent l'échelle historique, sinon le
     // lecteur natif des quiz se met à diverger de tout ce qui a été livré jusqu'ici.
-    let view_scale = if motion_pattern.is_some() {
+    let view_scale = if motion_pattern.is_some()
+        || box_style.is_some_and(|style| style.vector_rig.is_some() || style.html_widget.is_some())
+    {
         (rect.width() / composition.width.max(1) as f32).max(0.0001)
     } else {
         1.0
     };
     let font_scale = (scale_x * scale_y).sqrt() * view_scale;
     let x = rect.left()
-        + rect.width() * (clip.x_percent.clamp(0.0, 100.0) / 100.0 + animation.position_x);
+        + rect.width() * (clip.x_percent.clamp(0.0, 100.0) / 100.0 + animation.position_x)
+        + text_sample.position_x * view_scale;
     let y = rect.top()
-        + rect.height() * (clip.y_percent.clamp(0.0, 100.0) / 100.0 + animation.position_y);
+        + rect.height() * (clip.y_percent.clamp(0.0, 100.0) / 100.0 + animation.position_y)
+        + text_sample.position_y * view_scale;
     let anchor = egui::pos2(x, y);
     let color = color_from_hex(&clip.color_hex).unwrap_or(egui::Color32::WHITE);
-    let font = egui::FontId::proportional((clip.font_size_px * font_scale).max(1.0));
+    let is_bold = clip.bold || treatment.is_some_and(|treatment| treatment.font_weight >= 600);
     let mut animated_painter = painter.clone();
-    animated_painter.multiply_opacity(animation.opacity);
+    animated_painter.multiply_opacity(animation.opacity * text_sample.opacity);
     let elapsed_us = time_us.saturating_sub(clip.start_us).max(0);
     let progress = (elapsed_us as f32 / clip.duration_us.max(1) as f32).clamp(0.0, 1.0);
     let intro_progress =
@@ -3235,22 +3462,77 @@ fn paint_text_clip(
     let display_text = motion_pattern
         .and_then(|pattern| motion_painter::animated_text(pattern, &clip.text, intro_progress))
         .unwrap_or_else(|| clip.text.clone());
-    let galley = painter.layout_no_wrap(display_text, font.clone(), color);
+    let requested_font_size = (clip.font_size_px * font_scale).max(1.0);
+    let available_text_width = box_style
+        .and_then(|style| style.width_percent)
+        .map(|percent| {
+            let styled_width = rect.width() * percent.clamp(0.0, 100.0) / 100.0 * scale_x;
+            let canvas_width = match clip.alignment {
+                TextAlignment::Left => rect.right() - x,
+                TextAlignment::Center => 2.0 * (x - rect.left()).min(rect.right() - x),
+                TextAlignment::Right => x - rect.left(),
+            };
+            let padding = box_style
+                .and_then(|style| style.padding_x_px)
+                .unwrap_or(0.0)
+                * view_scale
+                * scale_x
+                * 2.0;
+            styled_width.min(canvas_width.max(0.0)) - padding
+        });
+    let font = draw_text.then(|| {
+        let font_size = available_text_width.map_or(requested_font_size, |width| {
+            fit_text_font_size(
+                painter,
+                &display_text,
+                requested_font_size,
+                is_bold,
+                color,
+                width,
+            )
+        });
+        text_painter_font(painter, font_size, is_bold)
+    });
+    let wrap_width = treatment.map(|treatment| {
+        rect.width() * treatment.max_width_percent.clamp(20.0, 100.0) / 100.0 * view_scale
+    });
+    let galley = font.map(|font| match (treatment, wrap_width) {
+        (Some(treatment), Some(width)) if treatment.wrap && width > 1.0 => {
+            painter.layout(display_text, font.clone(), color, width)
+        }
+        _ => painter.layout_no_wrap(display_text, font, color),
+    });
+    let content_size = galley
+        .as_ref()
+        .map_or(egui::Vec2::ZERO, |galley| galley.size());
     if let Some(style) = box_style {
         let width = style
             .width_percent
             .map(|percent| rect.width() * percent.clamp(0.0, 100.0) / 100.0 * scale_x)
-            .unwrap_or(
-                galley.size().x + style.padding_x_px.unwrap_or(14.0) * view_scale * scale_x * 2.0,
-            );
+            .unwrap_or(content_size.x + style.padding_x_px.unwrap_or(14.0) * view_scale * scale_x * 2.0);
         let height = style
             .height_percent
             .map(|percent| rect.height() * percent.clamp(0.0, 100.0) / 100.0 * scale_y)
-            .unwrap_or(
-                galley.size().y + style.padding_y_px.unwrap_or(8.0) * view_scale * scale_y * 2.0,
-            );
+            .unwrap_or(content_size.y + style.padding_y_px.unwrap_or(8.0) * view_scale * scale_y * 2.0);
         let box_rect = egui::Rect::from_center_size(anchor, egui::vec2(width, height));
-        if let Some(pattern) = motion_pattern {
+        if let Some(rig) = style.vector_rig.as_ref() {
+            vector_rig_painter::paint_vector_rig(
+                &animated_painter,
+                box_rect,
+                rig,
+                style,
+                color,
+                progress,
+                intro_progress,
+            );
+        } else if let Some(widget) = style.html_widget.as_ref() {
+            vector_rig_painter::paint_html_widget_placeholder(
+                &animated_painter,
+                box_rect,
+                widget,
+                color,
+            );
+        } else if let Some(pattern) = motion_pattern {
             motion_painter::paint(
                 &animated_painter,
                 box_rect,
@@ -3275,6 +3557,20 @@ fn paint_text_clip(
                 ),
                 background,
             );
+        } else if !draw_text
+            && motion_pattern.is_none()
+            && style.procedural_flag_pattern.is_none()
+            && style.vector_rig.is_none()
+            && style.html_widget.is_none()
+            && let Some(fill) = color_from_hex(&clip.color_hex)
+        {
+            animated_painter.rect_filled(
+                box_rect,
+                egui::CornerRadius::same(
+                    (style.corner_radius_px.unwrap_or(0.0) * font_scale).clamp(0.0, 255.0) as u8,
+                ),
+                fill,
+            );
         }
         let border = motion_pattern
             .is_none()
@@ -3291,6 +3587,12 @@ fn paint_text_clip(
             );
         }
     }
+    if !draw_text {
+        return;
+    }
+    let Some(galley) = galley else {
+        return;
+    };
     let offset = match clip.alignment {
         TextAlignment::Left => egui::vec2(0.0, -galley.size().y * 0.5),
         TextAlignment::Center => egui::vec2(-galley.size().x * 0.5, -galley.size().y * 0.5),
@@ -3299,8 +3601,126 @@ fn paint_text_clip(
     let tilt_degrees = motion_pattern
         .and_then(motion_painter::text_angle_degrees)
         .unwrap_or(0.0);
-    let text_shape = egui::epaint::TextShape::new(anchor + offset, galley, color)
-        .with_angle((animation.rotation_degrees + tilt_degrees).to_radians());
+    let angle = (animation.rotation_degrees + tilt_degrees + text_sample.rotation_degrees)
+        .to_radians();
+    let text_pos = anchor + offset;
+
+    if let Some(treatment) = treatment {
+        let padding = treatment
+            .background
+            .as_ref()
+            .map(|background| (background.padding_x_px, background.padding_y_px))
+            .or_else(|| {
+                treatment
+                    .frame
+                    .as_ref()
+                    .map(|frame| (frame.padding_px, frame.padding_px))
+            })
+            .unwrap_or((0.0, 0.0));
+        let bounds = egui::Rect::from_min_size(text_pos, galley.size());
+        let shape_rect = bounds.expand2(egui::vec2(
+            padding.0 * view_scale,
+            padding.1 * view_scale,
+        ));
+        let shape_radius = treatment
+            .background
+            .as_ref()
+            .map(|background| background.radius_px)
+            .or_else(|| treatment.frame.as_ref().map(|frame| frame.radius_px))
+            .unwrap_or(0.0);
+        let corner = egui::CornerRadius::same(
+            (shape_radius * view_scale).clamp(0.0, 255.0) as u8,
+        );
+        if let Some(background) = treatment.background.as_ref()
+            && let Some(fill) = color_from_hex(&background.color_hex)
+        {
+            animated_painter.rect_filled(shape_rect, corner, fill);
+        }
+        if let Some(frame) = treatment.frame.as_ref()
+            && let Some(stroke_color) = color_from_hex(&frame.color_hex)
+        {
+            animated_painter.rect_stroke(
+                shape_rect,
+                corner,
+                egui::Stroke::new(
+                    (frame.width_px * view_scale).max(0.5),
+                    stroke_color,
+                ),
+                egui::StrokeKind::Inside,
+            );
+        }
+
+        // Révélation : volet horizontal sur le bloc, comme le moteur Web.
+        let reveal = text_sample.reveal_progress.clamp(0.0, 1.0);
+        let reveal_area = if treatment.background.is_some() || treatment.frame.is_some() {
+            shape_rect
+        } else {
+            bounds
+        };
+        if reveal < 1.0 {
+            let wiped = egui::Rect::from_min_max(
+                reveal_area.left_top(),
+                egui::pos2(
+                    reveal_area.left() + reveal_area.width() * reveal,
+                    reveal_area.bottom(),
+                ),
+            );
+            animated_painter.set_clip_rect(
+                wiped.intersect(animated_painter.clip_rect()),
+            );
+        }
+
+        let paint_galley = |painter: &egui::Painter, shift: egui::Vec2, color: egui::Color32| {
+            painter.add(
+                egui::epaint::TextShape::new(text_pos + shift, galley.clone(), color)
+                    .with_angle(angle),
+            );
+        };
+
+        if let Some(shadow) = treatment.shadow.as_ref()
+            && let Some(shadow_color) = color_from_hex(&shadow.color_hex)
+        {
+            let soft = egui::Color32::from_rgba_unmultiplied(
+                shadow_color.r(),
+                shadow_color.g(),
+                shadow_color.b(),
+                (255.0 * (0.45 - (shadow.blur_px / 128.0).min(0.35))).clamp(40.0, 115.0)
+                    as u8,
+            );
+            paint_galley(
+                &animated_painter,
+                egui::vec2(
+                    shadow.offset_x_px * view_scale,
+                    shadow.offset_y_px * view_scale,
+                ),
+                soft,
+            );
+        }
+
+        if let Some(outline) = treatment.outline.as_ref()
+            && let Some(outline_color) = color_from_hex(&outline.color_hex)
+        {
+            let radius = (outline.width_px * view_scale * 0.5).max(0.5);
+            for (dx, dy) in [
+                (1.0, 0.0),
+                (-1.0, 0.0),
+                (0.0, 1.0),
+                (0.0, -1.0),
+                (0.7071, 0.7071),
+                (0.7071, -0.7071),
+                (-0.7071, 0.7071),
+                (-0.7071, -0.7071),
+            ] {
+                paint_galley(
+                    &animated_painter,
+                    egui::vec2(dx * radius, dy * radius),
+                    outline_color,
+                );
+            }
+        }
+    }
+
+    let text_shape = egui::epaint::TextShape::new(text_pos, galley, color).with_angle(angle);
     animated_painter.add(text_shape);
 }
 

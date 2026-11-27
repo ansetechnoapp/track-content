@@ -7,29 +7,61 @@ use serde::Deserialize;
 use serde_json::json;
 use std::{fs, io::Read, path::Path, time::Duration};
 
+mod code_artefacts;
 mod creative_proposals;
 mod quiz;
+mod recap;
 mod script_visuals;
+mod skills;
 mod template;
 mod text_audio;
 mod timeline;
+mod timeline_assets;
+pub use code_artefacts::{
+    classify as code_artefacts_classify, purge as code_artefacts_purge, scan as code_artefacts_scan,
+};
 pub use creative_proposals::{
     apply as text_audio_apply_proposal, discard as text_audio_discard_proposal,
     propose as text_audio_propose, retain as text_audio_retain_proposal,
     show as text_audio_proposal_show,
 };
 pub use quiz::apply as quiz_apply;
+pub use recap::{generate as recap_generate, plan as recap_plan};
+pub use script_visuals::cancel_transfer as script_visuals_cancel_transfer;
+pub use script_visuals::edit as script_visuals_edit;
 pub use script_visuals::import as script_visuals_import;
+pub use script_visuals::resume_transfer as script_visuals_resume_transfer;
+pub use script_visuals::show as script_visuals_show;
+pub use script_visuals::transfer as script_visuals_transfer;
 pub use script_visuals::transfer_all as script_visuals_transfer_all;
-pub use template::{apply as template_apply, list as template_list};
+pub use script_visuals::undo_transfer as script_visuals_undo_transfer;
+pub use skills::{
+    delete as skills_delete, edit as skills_edit, list as skills_list,
+    render_prompt as skills_render_prompt, show as skills_show,
+};
+pub use template::{
+    apply as template_apply, index as template_index, list as template_list,
+    save_custom as template_save_custom, search as template_search, show as template_show,
+};
 pub use text_audio::{
     capabilities as text_audio_capabilities, check as text_audio_check, edit as text_audio_edit,
     preview as text_audio_preview, review as text_audio_review, show as text_audio_show,
     show_paged as text_audio_show_paged,
 };
 pub use timeline::{
-    create as timeline_create, cut_candidates as timeline_cut_candidates, edit as timeline_edit,
-    insert_media as timeline_insert_media, list as timeline_list, show as timeline_show,
+    create as timeline_create, cut_candidates as timeline_cut_candidates,
+    delete_composition as timeline_delete_composition,
+    duplicate_composition as timeline_duplicate_composition, edit as timeline_edit,
+    insert_media as timeline_insert_media, list as timeline_list,
+    rename_composition as timeline_rename_composition,
+    reorder_compositions as timeline_reorder_compositions, sequence as timeline_sequence,
+    show as timeline_show,
+};
+pub use timeline_assets::{
+    import_asset as timeline_import_asset,
+    remove_asset as timeline_remove_asset,
+    replace_missing_asset as timeline_replace_missing_asset,
+    transfer_track as timeline_transfer_track,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +131,7 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio design require-approved <project-id>",
     "editing-studio design plan <request.json>",
     "editing-studio design present <request.json>",
+    "editing-studio design sync-composition <request.json>",
     "editing-studio design comments <project-id> <revision-id> <offset> <limit>",
     "editing-studio design events <project-id> <after-event-id> [wait-ms]",
     "editing-studio design corrections next <project-id> --claim <agent-id>",
@@ -110,8 +143,25 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio timeline cut-candidates <request.json>",
     "editing-studio timeline create <request.json>",
     "editing-studio timeline edit <request.json>",
+    "editing-studio timeline sequence <request.json>",
     "editing-studio timeline insert-media <request.json>",
+    "editing-studio timeline import-asset <request.json>",
+    "editing-studio timeline replace-missing-asset <request.json>",
+    "editing-studio timeline remove-asset <request.json>",
+    "editing-studio timeline transfer-track <request.json>",
+    "editing-studio timeline rename <request.json>",
+    "editing-studio timeline duplicate <request.json>",
+    "editing-studio timeline delete <request.json>",
+    "editing-studio timeline reorder <request.json>",
     "editing-studio quiz apply <request.json>",
+    "editing-studio recap plan <request.json>",
+    "editing-studio recap generate <request.json>",
+    "editing-studio template list",
+    "editing-studio template search [query|request.json]",
+    "editing-studio template index",
+    "editing-studio template show <template-id>",
+    "editing-studio template apply <request.json>",
+    "editing-studio template save-custom <request.json>",
     "editing-studio text-audio capabilities",
     "editing-studio text-audio show <project-id> <composition-id> [offset limit [script-offset script-limit]]",
     "editing-studio text-audio edit <request.json>",
@@ -123,9 +173,22 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio text-audio apply-proposal <set-id> <proposal-id>",
     "editing-studio text-audio retain-proposal <set-id> <proposal-id>",
     "editing-studio text-audio discard-proposal <set-id>",
+    "editing-studio script-visuals show <project-id>",
     "editing-studio script-visuals import <request.json>",
     "editing-studio script-visuals transfer-all <project-id> --track-id <id> [--composition-id <id>] [--confirm]",
+    "editing-studio skills list [text_motion|video_montage|audio]",
+    "editing-studio skills show <section> <skill-id>",
+    "editing-studio skills render-prompt <request.json>",
+    "editing-studio skills edit <request.json>",
+    "editing-studio skills delete <section> <skill-id> [--confirm]",
+    "editing-studio code-artefacts scan <project-id>",
+    "editing-studio code-artefacts classify <request.json>",
+    "editing-studio code-artefacts purge <request.json> --confirm",
 ];
+
+pub fn script_visuals_capabilities() -> Result<(), String> {
+    print_json(&script_visuals::capabilities())
+}
 
 pub fn catalog() -> Result<serde_json::Value, String> {
     Ok(json!({
@@ -155,18 +218,68 @@ pub fn catalog() -> Result<serde_json::Value, String> {
                 {"action":"set_bounds","fields":["clip_id","start_us","source_in_us","duration_us"],"applies_to":["video","audio"]},
                 {"action":"move","fields":["clip_id","start_us"]},
                 {"action":"delete","fields":["clip_id","ripple"],"ripple_default":false},
+                {"action":"delete_with_track_ripple","fields":["clip_id","track_id"],"ripple_scope":"designated_track_only"},
+                {"action":"remove_ranges","fields":["clip_id","ranges"],"ranges_format":"[[start_us, end_us], ...]","ranges_must_ascend":true,"ripple_scope":"every_track","requires_expected_asset_hash_for_video":true},
                 {"action":"keep_range","fields":["clip_id","source_in_us","duration_us"],"applies_to":["video","audio"]},
                 {"action":"set_playback_rate","fields":["clip_id","playback_rate"],"applies_to":["video"],"range":[0.25,4.0],"preserves_source_in_and_out":true},
                 {"action":"set_aspect_ratio","fields":["aspect_ratio"],"values":["16:9","9:16"],"changes":["composition_canvas","preview","final_render"],"preserves_timeline_and_clip_keyframes":true},
                 {"action":"set_fit_mode","fields":["clip_id","fit_mode"],"values":["contain","cover"],"applies_to":["video"],"preserves_source_aspect_ratio":true},
+                {"action":"set_framing_mode","fields":["clip_id","fit_mode","background_mode"],"values":{"fit_mode":["contain","cover"],"background_mode":["none","blur","solid_color"]},"applies_to":["video"]},
+                {"action":"set_canvas_background_color","fields":["clip_id","color"],"color_format":"#RRGGBB","applies_to":["video"]},
+                {"action":"move_image_sequencer_boundary","fields":["instance_id","left_slot_id","right_slot_id","boundary_us"],"slots_must_be_adjacent":true,"keeps_positive_durations":true},
+                {"action":"add_image_sequencer","fields":["instance_id","track_id","start_us","asset_ids","layout","pacing_mode","cadence_us","motion_style","transition_style","effect_style","accent_color"],"asset_ids_must_be_imported_images":true,"track_must_exist_and_be_unlocked":true,"cadence_us_range":[250000,3000000],"render_support_is_validated":true},
+                {"action":"update_image_sequencer","fields":["instance_id","layout","pacing_mode","cadence_us","motion_style","transition_style","effect_style","accent_color","is_collapsed"],"requires_at_least_one_field":true,"recalculates_timing_on_pacing_change":true},
+                {"action":"edit_image_sequencer_slots","fields":["instance_id","operation"],"operations":["add_slot","remove_slot","reorder_slot","set_slot"],"indices_zero_based":true,"preserves_positive_slot_durations":true},
+                {"action":"assemble_video_ab","fields":["clip_a_id","clip_b_id","pattern","duration_a_us","duration_b_us","audio_mode"],"patterns":["regular","asymmetric","crescendo"],"audio_modes":["mute","keep_audio_a","alternate"],"delegates_to":"Composition::assemble_video_ab_with_options"},
+                {"action":"add_marker","fields":["marker_id","time_us","label"]},
+                {"action":"delete_marker","fields":["marker_id"]},
+                {"action":"add_clip_effect","fields":["clip_id","effect_id","kind","intensity"],"kind_values":["grayscale","sepia","gaussian_blur"]},
+                {"action":"set_clip_effect_intensity","fields":["clip_id","effect_id","intensity"]},
+                {"action":"set_clip_effect_enabled","fields":["clip_id","effect_id","enabled"]},
+                {"action":"remove_clip_effect","fields":["clip_id","effect_id"]},
+                {"action":"set_clip_variation","fields":["clip_ids","variation","enabled"],"variation_values":["flip_horizontal","reframe_crop","slow_zoom","subtle_look","mute_source_audio"]},
+                {"action":"set_clips_enabled","fields":["clip_ids","enabled"]},
+                {"action":"extract_video_audio","fields":["video_clip_id","audio_clip_id","target_track_id"],"silences_source":true},
+                {"action":"replace_clip_asset","fields":["clip_id","new_asset_id"],"leaves_sibling_clips_untouched":true},
                 {"action":"add_track","fields":["track_id","name"]},
                 {"action":"rename_track","fields":["track_id","name"]},
                 {"action":"move_track","fields":["track_id","index"],"index_base":0},
                 {"action":"delete_track","fields":["track_id"],"empty_track_only":true},
+                {"action":"set_track_state","fields":["track_id","locked","visible","muted"]},
                 {"action":"set_clip_track","fields":["clip_id","track_id"]},
                 {"action":"set_keyframe","fields":["clip_id","property","frame","value","interpolation"],"upsert_key":"clip_id+property+frame"},
-                {"action":"remove_keyframe","fields":["clip_id","property","frame"]}
+                {"action":"remove_keyframe","fields":["clip_id","property","frame"]},
+                {"action":"set_render_engine","fields":["render_engine"],"values":["pixi_webcodecs","hyperframes"]},
+                {"action":"set_frame_rate","fields":["fps_num","fps_den"],"maximum_fps":120,"rejects_zero_components":true},
+                {"action":"set_dimensions","fields":["width","height"],"even_dimensions_range":[2,8192],"recomputes_aspect_ratio":true},
+                {"action":"set_creative_cost_profile","fields":["cost_profile"],"values":["light","balanced","cinematic"]},
+                {"action":"update_image_clip","fields":["clip_id","start_us","duration_us","design_frame_id","scene_id","auto_timing"],"requires_at_least_one_optional_field":true,"explicit_null_clears_design_frame_id_or_scene_id":true,"same_track_overlap_rejected":true},
+                {"action":"trim_design_clip_ripple","fields":["clip_id","duration_us"],"minimum_duration_us":10000,"ripples_later_v1_clips":true,"requires_design_frame":true},
+                {"action":"trim_design_clip_roll_start","fields":["clip_id","start_us"],"keeps_clip_end_fixed":true,"adjusts_contiguous_previous_v1_clip":true,"requires_design_frame":true},
+                {"action":"remove_asset","fields":["asset_id","remove_referencing_clips"],"remove_referencing_clips_default":false,"clears_sequencer_slots":true},
+                {"action":"duplicate_track","fields":["track_id","new_track_id","insert_after_track_id","paste_timing","playhead_us"],"paste_timing_values":["preserve_original_timecodes","at_playhead"],"returns_new_track_id":true},
+                {"action":"copy_track_to_track","fields":["source_track_id","target_track_id","paste_timing","playhead_us"],"rejects_same_source_and_target":true,"paste_timing_values":["preserve_original_timecodes","at_playhead"]},
+                {"action":"set_template_instance_collapsed","fields":["instance_id","collapsed"],"delegates_to":"Composition::set_template_instance_collapsed"},
+                {"action":"isolate_template_component","fields":["instance_id","component_track"],"hides_other_instance_tracks":true,"refuses_locked_tracks":true},
+                {"action":"remove_template_component","fields":["instance_id","component_track"],"removes_clips_and_empty_track":true,"refuses_locked_tracks":true},
+                {"action":"extract_template_component","fields":["instance_id","component_track"],"keeps_layers_as_free_clips":true,"preserves_timecodes":true},
+                {"action":"remove_template_instance","fields":["instance_id"],"removes_every_member_clip_and_empty_tracks":true},
+                {"action":"add_text_clip","fields":["clip_id","track_id","start_us","duration_us","text","preset","font_size_px","color_hex","x_percent","y_percent","alignment","bold","box_style"],"preset_values":["default","main_title","subtitle","accent_badge","framed_callout","highlight_yellow"],"font_size_px_range":[8.0,512.0],"position_percent_range":[0.0,100.0]},
+                {"action":"update_text_clip","fields":["clip_id","text","font_size_px","color_hex","x_percent","y_percent","alignment","bold","box_style"],"requires_at_least_one_field":true,"null_box_style_removes_the_card":true},
+                {"action":"add_graphic_clip","fields":["clip_id","track_id","start_us","duration_us","label","color_hex","x_percent","y_percent","box_style"],"position_percent_range":[0.0,100.0],"text_content":false},
+                {"action":"update_graphic_clip","fields":["clip_id","label","color_hex","x_percent","y_percent","box_style"],"requires_at_least_one_field":true,"text_content":false},
+                {"action":"set_audio_clip","fields":["clip_id","kind","gain","fade_in_us","fade_out_us","narration_text"],"requires_at_least_one_field":true,"gain_range":[0.0,4.0],"fades_within_clip_duration":true},
+                {"action":"duplicate_clip","fields":["clip_id","new_clip_id","start_us","track_id"],"applies_to":["video","image","text","graphic","quiz","audio"],"copies":["playback_rate","visual_fit_modes","canvas_background_modes","canvas_background_colors","clip_effects","clip_visual_variations","source_audio_muted_clip_ids","disabled_clip_ids","keyframes"],"default_start_us":"source_end"},
+                {"action":"link_clip_group","fields":["clip_ids"]},
+                {"action":"unlink_clip_group","fields":["clip_ids"],"detaches_template_instances":true}
             ],
+            "sequence_actions": [
+                {"action":"create","fields":["sequence_id","name"]},
+                {"action":"add_clip","fields":["sequence_id","clip_id"],"rejects_clip_already_in_a_sequence":true},
+                {"action":"reorder_clip","fields":["sequence_id","clip_id","index"],"index_base":0,"reflows_contiguous_timeline":true},
+                {"action":"move_clip","fields":["sequence_id","clip_id","index","track_id","target_start_us"],"index_base":0,"target_start_us_translates_the_sequence":true}
+            ],
+            "sequence_request": {"project_id":"...","composition_id":"...","expected_revision":1,"sequence_operations":[{"action":"create","sequence_id":"seq-main","name":"Fil principal"}]},
                 "quiz": {
                     "command": "editing-studio quiz apply <request.json>",
                     "actions": ["add", "update", "delete", "unpack"],
@@ -180,9 +293,22 @@ pub fn catalog() -> Result<serde_json::Value, String> {
                 "interpolation": ["hold","linear","cubic_bezier"]
             },
             "insert_media_request": {"project_id":"...","composition_id":"...","expected_revision":1,"expected_media_revision":1,"media_id":"desktop-asset:...","track_id":"track-1","start_us":0,"source_in_us":0,"duration_us":3000000,"playback_rate":1.0,"fit_mode":"cover","audio_kind":"effect","gain":0.8},
+            "asset_commands": {
+                "import": "editing-studio timeline import-asset <request.json>",
+                "replace_missing": "editing-studio timeline replace-missing-asset <request.json>",
+                "remove": "editing-studio timeline remove-asset <request.json>",
+                "revision_checked": true,
+                "optional_expected_sha256": "64 caractères hexadécimaux comparés sans sensibilité à la casse"
+            },
+            "transfer_track_command": "editing-studio timeline transfer-track <request.json>",
+            "transfer_track_request": {"project_id":"...","source_composition_id":"...","expected_source_revision":1,"track_id":"...","mode":"copy|move","target_composition_id":"...","expected_target_revision":1,"create_new_chronology":false,"new_chronology_name":null,"paste_timing":"preserve_original_timecodes|at_playhead","playhead_us":0},
+            "transfer_track_destination_rule": "target_composition_id et expected_target_revision ensemble, ou create_new_chronology=true ; la cible doit différer de la source",
             "create_request": {"project_id":"...","name":"Montage principal","source_path":"C:/media/source.mp4","aspect_ratio":"9:16","fit_mode":"cover"},
             "video_split_edit_request": {"project_id":"...","composition_id":"...","expected_revision":1,"expected_asset_hashes":{"video-asset-id":"sha256-from-timeline-show"},"operations":[{"action":"split","clip_id":"remaining-video-clip-id","at_us":5000000}]},
-            "edit_request": {"project_id":"...","composition_id":"...","expected_revision":1,"operations":[{"action":"set_keyframe","clip_id":"...","property":"opacity","frame":0,"value":0,"interpolation":{"kind":"cubic_bezier","x1":0.25,"y1":0.1,"x2":0.25,"y2":1}}]}
+            "edit_request": {"project_id":"...","composition_id":"...","expected_revision":1,"operations":[{"action":"set_keyframe","clip_id":"...","property":"opacity","frame":0,"value":0,"interpolation":{"kind":"cubic_bezier","x1":0.25,"y1":0.1,"x2":0.25,"y2":1}}]},
+            "image_sequencer_add_request": {"project_id":"...","composition_id":"...","expected_revision":1,"operations":[{"action":"add_image_sequencer","track_id":"track-1","start_us":0,"asset_ids":["image-1","image-2"],"layout":"full_bleed","pacing_mode":"fixed_cadence","cadence_us":500000}]},
+            "image_sequencer_slot_edit_request": {"project_id":"...","composition_id":"...","expected_revision":1,"operations":[{"action":"edit_image_sequencer_slots","instance_id":"sequencer-1","operation":{"action":"add_slot","asset_id":"image-3","index":1,"duration_us":750000,"label":"Détail"}}]},
+            "video_ab_request": {"project_id":"...","composition_id":"...","expected_revision":1,"operations":[{"action":"assemble_video_ab","clip_a_id":"clip-a","clip_b_id":"clip-b","pattern":"crescendo","duration_a_us":1500000,"duration_b_us":1000000,"audio_mode":"mute"}]}
         },
         "text_audio": {
             "schema_version": crate::editing_studio::TEXT_AUDIO_SCHEMA_VERSION,
@@ -194,6 +320,18 @@ pub fn catalog() -> Result<serde_json::Value, String> {
             "creative_proposals": creative_proposals::capabilities()?,
         },
         "script_visuals": script_visuals::capabilities(),
+        "skills": {
+            "commands": skills::COMMANDS,
+            "sections": ["text_motion", "video_montage", "audio"],
+            "catalogue_source": "same profile-local catalogue as the Studio skill manager",
+            "hard_delete": "requires --confirm (CLI) or confirm=true (live studio_skills_control)",
+            "render_prompt": "shares build_skill_copy_prompt with the Studio skill cards",
+            "request_schemas": [
+                "schemas/skills-edit-request.v1.schema.json",
+                "schemas/skills-render-prompt.v1.schema.json"
+            ],
+        },
+        "code_artefacts": code_artefacts::capabilities(),
         "library_routing": [
             {"library":"Catalogue médias du projet","use":"Choisir les vidéos, images et sons à placer dans Timeline.","commands":["media list <project-id>","media search <project-id> <query>","editing-studio timeline insert-media <request.json>"]},
             {"library":"Rendus","use":"Lire et comparer les versions déjà exportées; ce n’est pas le bac des médias à insérer.","commands":["editing-studio renders <project-id> <offset> <limit>","editing-studio versions <project-id> <render-id> <offset> <limit>"]},
@@ -419,6 +557,41 @@ pub fn design_present(request_path: &str) -> Result<(), String> {
     print_json(&json!({"schema_version":SCHEMA_VERSION,"receipt":receipt}))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DesignSyncCompositionRequest {
+    schema_version: u32,
+    project_id: String,
+    composition_id: String,
+    expected_revision: u64,
+}
+
+pub fn design_sync_composition(request_path: &str) -> Result<(), String> {
+    let request: DesignSyncCompositionRequest = read_json(request_path, MAX_REQUEST_BYTES)?;
+    if request.schema_version != SCHEMA_VERSION {
+        return Err(format!("schema_version doit être {SCHEMA_VERSION}."));
+    }
+    let mut store = StudioStore::open()?;
+    let (composition, synced) =
+        crate::editing_studio::sync_composition_with_design_board(
+            &mut store,
+            &request.project_id,
+            &request.composition_id,
+            request.expected_revision,
+        )?;
+    let board = DesignStore::open()?.board(&request.project_id)?;
+    print_json(&json!({
+        "schema_version": SCHEMA_VERSION,
+        "project_id": request.project_id,
+        "composition_id": composition.composition_id,
+        "synced": synced,
+        "board_revision": board.revision,
+        "previous_revision": request.expected_revision,
+        "saved_revision": composition.revision,
+        "composition": composition,
+    }))
+}
+
 pub fn design_comments(
     project_id: &str,
     revision_id: &str,
@@ -542,5 +715,313 @@ mod script_visual_bounded_json_tests {
         let mut reader = Cursor::new(b"1234567");
 
         assert_eq!(read_bounded(&mut reader, 7).unwrap(), b"1234567");
+    }
+}
+
+#[cfg(test)]
+mod timeline_catalog_tests {
+    use super::COMMANDS;
+    use super::catalog;
+    use crate::editing_studio::{ImageSequencerSlotEdit, SequenceEdit, TimelineEdit};
+    use serde_json::json;
+    use std::collections::BTreeSet;
+
+    /// Exhaustive mapping: adding a `TimelineEdit` variant breaks this test
+    /// until the catalogue and its sample payload are updated too.
+    fn timeline_action(edit: &TimelineEdit) -> &'static str {
+        match edit {
+            TimelineEdit::Split { .. } => "split",
+            TimelineEdit::Trim { .. } => "trim",
+            TimelineEdit::SetBounds { .. } => "set_bounds",
+            TimelineEdit::Move { .. } => "move",
+            TimelineEdit::MoveImageSequencerBoundary { .. } => "move_image_sequencer_boundary",
+            TimelineEdit::AddImageSequencer { .. } => "add_image_sequencer",
+            TimelineEdit::UpdateImageSequencer { .. } => "update_image_sequencer",
+            TimelineEdit::EditImageSequencerSlots { .. } => "edit_image_sequencer_slots",
+            TimelineEdit::AssembleVideoAb { .. } => "assemble_video_ab",
+            TimelineEdit::Delete { .. } => "delete",
+            TimelineEdit::DeleteWithTrackRipple { .. } => "delete_with_track_ripple",
+            TimelineEdit::AddMarker { .. } => "add_marker",
+            TimelineEdit::DeleteMarker { .. } => "delete_marker",
+            TimelineEdit::RemoveRanges { .. } => "remove_ranges",
+            TimelineEdit::KeepRange { .. } => "keep_range",
+            TimelineEdit::SetPlaybackRate { .. } => "set_playback_rate",
+            TimelineEdit::SetAspectRatio { .. } => "set_aspect_ratio",
+            TimelineEdit::SetFitMode { .. } => "set_fit_mode",
+            TimelineEdit::SetFramingMode { .. } => "set_framing_mode",
+            TimelineEdit::SetCanvasBackgroundColor { .. } => "set_canvas_background_color",
+            TimelineEdit::AddClipEffect { .. } => "add_clip_effect",
+            TimelineEdit::SetClipEffectIntensity { .. } => "set_clip_effect_intensity",
+            TimelineEdit::SetClipEffectEnabled { .. } => "set_clip_effect_enabled",
+            TimelineEdit::SetClipVariation { .. } => "set_clip_variation",
+            TimelineEdit::RemoveClipEffect { .. } => "remove_clip_effect",
+            TimelineEdit::SetClipsEnabled { .. } => "set_clips_enabled",
+            TimelineEdit::ExtractVideoAudio { .. } => "extract_video_audio",
+            TimelineEdit::ReplaceClipAsset { .. } => "replace_clip_asset",
+            TimelineEdit::AddTrack { .. } => "add_track",
+            TimelineEdit::RenameTrack { .. } => "rename_track",
+            TimelineEdit::MoveTrack { .. } => "move_track",
+            TimelineEdit::DeleteTrack { .. } => "delete_track",
+            TimelineEdit::SetTrackState { .. } => "set_track_state",
+            TimelineEdit::SetClipTrack { .. } => "set_clip_track",
+            TimelineEdit::SetKeyframe { .. } => "set_keyframe",
+            TimelineEdit::RemoveKeyframe { .. } => "remove_keyframe",
+            TimelineEdit::SetRenderEngine { .. } => "set_render_engine",
+            TimelineEdit::AddTextClip { .. } => "add_text_clip",
+            TimelineEdit::UpdateTextClip { .. } => "update_text_clip",
+            TimelineEdit::AddGraphicClip { .. } => "add_graphic_clip",
+            TimelineEdit::UpdateGraphicClip { .. } => "update_graphic_clip",
+            TimelineEdit::SetAudioClip { .. } => "set_audio_clip",
+            TimelineEdit::DuplicateClip { .. } => "duplicate_clip",
+            TimelineEdit::LinkClipGroup { .. } => "link_clip_group",
+            TimelineEdit::UnlinkClipGroup { .. } => "unlink_clip_group",
+            TimelineEdit::SetFrameRate { .. } => "set_frame_rate",
+            TimelineEdit::SetDimensions { .. } => "set_dimensions",
+            TimelineEdit::SetCreativeCostProfile { .. } => "set_creative_cost_profile",
+            TimelineEdit::UpdateImageClip { .. } => "update_image_clip",
+            TimelineEdit::TrimDesignClipRipple { .. } => "trim_design_clip_ripple",
+            TimelineEdit::TrimDesignClipRollStart { .. } => "trim_design_clip_roll_start",
+            TimelineEdit::RemoveAsset { .. } => "remove_asset",
+            TimelineEdit::DuplicateTrack { .. } => "duplicate_track",
+            TimelineEdit::CopyTrackToTrack { .. } => "copy_track_to_track",
+            TimelineEdit::SetTemplateInstanceCollapsed { .. } => "set_template_instance_collapsed",
+            TimelineEdit::IsolateTemplateComponent { .. } => "isolate_template_component",
+            TimelineEdit::RemoveTemplateComponent { .. } => "remove_template_component",
+            TimelineEdit::ExtractTemplateComponent { .. } => "extract_template_component",
+            TimelineEdit::RemoveTemplateInstance { .. } => "remove_template_instance",
+        }
+    }
+
+    fn sequence_action(edit: &SequenceEdit) -> &'static str {
+        match edit {
+            SequenceEdit::Create { .. } => "create",
+            SequenceEdit::AddClip { .. } => "add_clip",
+            SequenceEdit::ReorderClip { .. } => "reorder_clip",
+            SequenceEdit::MoveClip { .. } => "move_clip",
+        }
+    }
+
+    fn slot_action(edit: &ImageSequencerSlotEdit) -> &'static str {
+        match edit {
+            ImageSequencerSlotEdit::AddSlot { .. } => "add_slot",
+            ImageSequencerSlotEdit::RemoveSlot { .. } => "remove_slot",
+            ImageSequencerSlotEdit::ReorderSlot { .. } => "reorder_slot",
+            ImageSequencerSlotEdit::SetSlot { .. } => "set_slot",
+        }
+    }
+
+    const TIMELINE_SAMPLES: &[&str] = &[
+        r#"{"action":"split","clip_id":"c1","at_us":1}"#,
+        r#"{"action":"trim","clip_id":"c1","source_in_us":0,"duration_us":1}"#,
+        r#"{"action":"set_bounds","clip_id":"c1","start_us":0,"source_in_us":0,"duration_us":1}"#,
+        r#"{"action":"move","clip_id":"c1","start_us":0}"#,
+        r#"{"action":"move_image_sequencer_boundary","instance_id":"s1","left_slot_id":"a","right_slot_id":"b","boundary_us":1}"#,
+        r#"{"action":"add_image_sequencer","track_id":"t1","start_us":0,"asset_ids":["image-1"]}"#,
+        r#"{"action":"update_image_sequencer","instance_id":"s1","cadence_us":750000}"#,
+        r#"{"action":"edit_image_sequencer_slots","instance_id":"s1","operation":{"action":"add_slot","asset_id":"image-1"}}"#,
+        r#"{"action":"assemble_video_ab","clip_a_id":"a","clip_b_id":"b","pattern":"asymmetric","duration_a_us":1000000,"duration_b_us":750000,"audio_mode":"alternate"}"#,
+        r#"{"action":"delete","clip_id":"c1","ripple":false}"#,
+        r#"{"action":"delete_with_track_ripple","clip_id":"c1","track_id":"t1"}"#,
+        r#"{"action":"add_marker","marker_id":"m1","time_us":0,"label":"Repère"}"#,
+        r#"{"action":"delete_marker","marker_id":"m1"}"#,
+        r#"{"action":"remove_ranges","clip_id":"c1","ranges":[[0,1]]}"#,
+        r#"{"action":"keep_range","clip_id":"c1","source_in_us":0,"duration_us":1}"#,
+        r#"{"action":"set_playback_rate","clip_id":"c1","playback_rate":1.5}"#,
+        r#"{"action":"set_aspect_ratio","aspect_ratio":"9:16"}"#,
+        r#"{"action":"set_fit_mode","clip_id":"c1","fit_mode":"cover"}"#,
+        r#"{"action":"set_framing_mode","clip_id":"c1","fit_mode":"cover","background_mode":"blur"}"#,
+        r##"{"action":"set_canvas_background_color","clip_id":"c1","color":"#112233"}"##,
+        r#"{"action":"add_clip_effect","clip_id":"c1","effect_id":"e1","kind":"grayscale","intensity":0.5}"#,
+        r#"{"action":"set_clip_effect_intensity","clip_id":"c1","effect_id":"e1","intensity":0.4}"#,
+        r#"{"action":"set_clip_effect_enabled","clip_id":"c1","effect_id":"e1","enabled":true}"#,
+        r#"{"action":"set_clip_variation","clip_ids":["c1"],"variation":"flip_horizontal","enabled":true}"#,
+        r#"{"action":"remove_clip_effect","clip_id":"c1","effect_id":"e1"}"#,
+        r#"{"action":"set_clips_enabled","clip_ids":["c1"],"enabled":false}"#,
+        r#"{"action":"extract_video_audio","video_clip_id":"v1","audio_clip_id":"a1","target_track_id":"t1"}"#,
+        r#"{"action":"replace_clip_asset","clip_id":"c1","new_asset_id":"asset-2"}"#,
+        r#"{"action":"add_track","track_id":"t1","name":"Piste"}"#,
+        r#"{"action":"rename_track","track_id":"t1","name":"Piste"}"#,
+        r#"{"action":"move_track","track_id":"t1","index":0}"#,
+        r#"{"action":"delete_track","track_id":"t1"}"#,
+        r#"{"action":"set_track_state","track_id":"t1","locked":false,"visible":true,"muted":false}"#,
+        r#"{"action":"set_clip_track","clip_id":"c1","track_id":"t1"}"#,
+        r#"{"action":"set_keyframe","clip_id":"c1","property":"opacity","frame":0,"value":1.0}"#,
+        r#"{"action":"remove_keyframe","clip_id":"c1","property":"opacity","frame":0}"#,
+        r#"{"action":"set_render_engine","render_engine":"hyperframes"}"#,
+        r#"{"action":"add_text_clip","track_id":"t1","start_us":0,"duration_us":1000000,"text":"Titre"}"#,
+        r#"{"action":"update_text_clip","clip_id":"c1","text":"Titre"}"#,
+        r##"{"action":"add_graphic_clip","track_id":"v1","start_us":0,"duration_us":1000000,"label":"Cadre","color_hex":"#ffffff","x_percent":50.0,"y_percent":50.0,"box_style":{}}"##,
+        r#"{"action":"update_graphic_clip","clip_id":"g1","x_percent":48.0}"#,
+        r#"{"action":"set_audio_clip","clip_id":"c1","gain":0.5}"#,
+        r#"{"action":"duplicate_clip","clip_id":"c1","start_us":0}"#,
+        r#"{"action":"link_clip_group","clip_ids":["c1","c2"]}"#,
+        r#"{"action":"unlink_clip_group","clip_ids":["c1"]}"#,
+        r#"{"action":"set_frame_rate","fps_num":30,"fps_den":1}"#,
+        r#"{"action":"set_dimensions","width":1080,"height":1920}"#,
+        r#"{"action":"set_creative_cost_profile","cost_profile":"balanced"}"#,
+        r#"{"action":"update_image_clip","clip_id":"c1","design_frame_id":null}"#,
+        r#"{"action":"trim_design_clip_ripple","clip_id":"c1","duration_us":1000000}"#,
+        r#"{"action":"trim_design_clip_roll_start","clip_id":"c1","start_us":1000000}"#,
+        r#"{"action":"remove_asset","asset_id":"asset-1","remove_referencing_clips":true}"#,
+        r#"{"action":"duplicate_track","track_id":"t1","new_track_id":"t2"}"#,
+        r#"{"action":"copy_track_to_track","source_track_id":"t1","target_track_id":"t2"}"#,
+        r#"{"action":"set_template_instance_collapsed","instance_id":"i1","collapsed":true}"#,
+        r#"{"action":"isolate_template_component","instance_id":"i1","component_track":"V_Titre"}"#,
+        r#"{"action":"remove_template_component","instance_id":"i1","component_track":"V_Titre"}"#,
+        r#"{"action":"extract_template_component","instance_id":"i1","component_track":"V_Titre"}"#,
+        r#"{"action":"remove_template_instance","instance_id":"i1"}"#,
+    ];
+
+    const SEQUENCE_SAMPLES: &[&str] = &[
+        r#"{"action":"create","sequence_id":"s1","name":"Fil"}"#,
+        r#"{"action":"add_clip","sequence_id":"s1","clip_id":"c1"}"#,
+        r#"{"action":"reorder_clip","sequence_id":"s1","clip_id":"c1","index":1}"#,
+        r#"{"action":"move_clip","sequence_id":"s1","clip_id":"c1","index":0,"track_id":"t1","target_start_us":0}"#,
+    ];
+
+    const SLOT_SAMPLES: &[&str] = &[
+        r#"{"action":"add_slot","asset_id":"image-1"}"#,
+        r#"{"action":"remove_slot","slot_id":"slot-1"}"#,
+        r#"{"action":"reorder_slot","slot_id":"slot-1","index":0}"#,
+        r#"{"action":"set_slot","slot_id":"slot-1","crop_mode":"contain"}"#,
+    ];
+
+    fn catalog_action_names(value: &serde_json::Value, key: &str) -> BTreeSet<String> {
+        value[key]
+            .as_array()
+            .expect("catalogue array")
+            .iter()
+            .map(|entry| {
+                entry["action"]
+                    .as_str()
+                    .expect("action name")
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn catalog_lists_every_timeline_and_sequence_action() {
+        let catalog = catalog().expect("editing-studio catalogue");
+
+        let schema: serde_json::Value = serde_json::from_str(include_str!(
+            "../../schemas/agent-capabilities.v1.schema.json"
+        ))
+        .expect("agent capabilities schema parses");
+        let editing_schema = jsonschema::validator_for(&schema["$defs"]["editingStudio"])
+            .expect("editing-studio capabilities schema compiles");
+        let errs: Vec<String> = editing_schema.iter_errors(&catalog).map(|e| e.to_string()).collect();
+        assert!(
+            errs.is_empty() && editing_schema.is_valid(&catalog),
+            "editing-studio catalogue does not satisfy agent capabilities schema ({}): {catalog}",
+            errs.join("; ")
+        );
+
+        let parsed_timeline = TIMELINE_SAMPLES
+            .iter()
+            .map(|sample| {
+                let value: serde_json::Value =
+                    serde_json::from_str(sample).expect("sample JSON");
+                let edit: TimelineEdit =
+                    serde_json::from_value(value).unwrap_or_else(|error| panic!("{sample}: {error}"));
+                timeline_action(&edit).to_owned()
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            parsed_timeline.len(),
+            TIMELINE_SAMPLES.len(),
+            "timeline samples must not repeat an action"
+        );
+        assert_eq!(
+            catalog_action_names(&catalog["timeline"], "actions"),
+            parsed_timeline
+        );
+
+        let parsed_sequence = SEQUENCE_SAMPLES
+            .iter()
+            .map(|sample| {
+                let value: serde_json::Value =
+                    serde_json::from_str(sample).expect("sample JSON");
+                let edit: SequenceEdit =
+                    serde_json::from_value(value).unwrap_or_else(|error| panic!("{sample}: {error}"));
+                sequence_action(&edit).to_owned()
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(parsed_sequence.len(), SEQUENCE_SAMPLES.len());
+        assert_eq!(
+            catalog_action_names(&catalog["timeline"], "sequence_actions"),
+            parsed_sequence
+        );
+
+        let parsed_slots = SLOT_SAMPLES
+            .iter()
+            .map(|sample| {
+                let value: serde_json::Value =
+                    serde_json::from_str(sample).expect("slot sample JSON");
+                let edit: ImageSequencerSlotEdit = serde_json::from_value(value)
+                    .unwrap_or_else(|error| panic!("{sample}: {error}"));
+                slot_action(&edit).to_owned()
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(parsed_slots.len(), SLOT_SAMPLES.len());
+        assert_eq!(
+            parsed_slots,
+            catalog["timeline"]["actions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|action| action["action"] == "edit_image_sequencer_slots")
+                .unwrap()["operations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|operation| operation.as_str().unwrap().to_owned())
+                .collect::<BTreeSet<_>>()
+        );
+
+        let catalog_commands = catalog["commands"].as_array().unwrap();
+        for command in [
+            "editing-studio recap plan <request.json>",
+            "editing-studio recap generate <request.json>",
+            "editing-studio template show <template-id>",
+            "editing-studio script-visuals show <project-id>",
+            "editing-studio code-artefacts scan <project-id>",
+            "editing-studio code-artefacts classify <request.json>",
+            "editing-studio code-artefacts purge <request.json> --confirm",
+        ] {
+            assert!(COMMANDS.contains(&command), "COMMANDS misses {command}");
+            assert!(
+                catalog_commands
+                    .iter()
+                    .any(|entry| entry.as_str() == Some(command)),
+                "catalogue misses {command}"
+            );
+        }
+        assert_eq!(catalog["script_visuals"]["show"]["read_only"], true);
+        assert_eq!(catalog["code_artefacts"]["scan"]["read_only"], true);
+        assert_eq!(
+            catalog["code_artefacts"]["purge"]["requires_literal_confirmation_flag"],
+            "--confirm"
+        );
+        assert_eq!(
+            catalog["code_artefacts"]["purge"]["fails_closed_on_unverifiable_state"],
+            true
+        );
+        assert_eq!(
+            catalog["code_artefacts"]["purge"]["rechecks_fingerprint_immediately_before_delete"],
+            true
+        );
+        assert_eq!(
+            catalog["code_artefacts"]["classify"]["creative_role_values"],
+            json!([
+                "a_roll",
+                "b_roll",
+                "typography",
+                "audio_narration",
+                "tooling_utility",
+                "template_reusable",
+                "discarded_draft"
+            ])
+        );
     }
 }

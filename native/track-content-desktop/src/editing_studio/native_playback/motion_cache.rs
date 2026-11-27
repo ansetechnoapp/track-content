@@ -13,7 +13,7 @@ use serde_json::Value;
 use super::super::composition_bake::{BakeJob, BakeVocabulary};
 use crate::editing_studio::Composition;
 
-const MOTION_ENGINE_VERSION: &str = "track-content-motion-cache-v5";
+const MOTION_ENGINE_VERSION: &str = "track-content-motion-cache-v6";
 
 static MOTION_VOCABULARY: BakeVocabulary = BakeVocabulary {
     noun: "motion",
@@ -139,6 +139,12 @@ fn native_overlay_cache_manifest(
         .text_clips
         .iter()
         .map(|clip| clip.clip_id.clone())
+        .chain(
+            normalized
+                .graphic_clips
+                .iter()
+                .map(|clip| clip.clip_id.clone()),
+        )
         .chain(normalized.quiz_clips.iter().map(|clip| clip.clip_id.clone()))
         .collect::<HashSet<_>>();
     let used_asset_ids = normalized
@@ -192,6 +198,13 @@ fn native_overlay_cache_manifest(
         clip.alignment = crate::editing_studio::TextAlignment::Center;
         clip.bold = false;
         clip.box_style = None;
+    }
+    for clip in &mut normalized.graphic_clips {
+        clip.label.clear();
+        clip.color_hex = "#ffffff".to_owned();
+        clip.x_percent = 50.0;
+        clip.y_percent = 50.0;
+        clip.box_style = crate::editing_studio::TextClipBoxStyle::default();
     }
     for clip in &mut normalized.quiz_clips {
         let duration = (clip.duration_us / 1_000_000).clamp(5, 15) as u32;

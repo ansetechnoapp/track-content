@@ -195,7 +195,9 @@ fn destination(key: &str) -> Result<WorkspaceTab, String> {
         "browser" => Screen::Browser,
         "editing-studio" => Screen::EditingStudio,
         "hyperframes-studio" => Screen::HyperframesStudio,
-        "sites" | "history" => Screen::Home,
+        // Accueil contains both Opérations et résultats and Sites et médias.
+        "history" | "sites" => Screen::Home,
+        "motion" | "module:motion" => Screen::Motion,
         "production" => Screen::Production,
         "projects" => Screen::Projects,
         "import" => Screen::Import,
@@ -213,6 +215,7 @@ fn panel(key: &str) -> Result<RightPanelTab, String> {
         "browser" => RightPanelTab::Browser,
         "artifact-preview" => RightPanelTab::ArtifactPreview,
         "media-viewer" => RightPanelTab::MediaViewer,
+        "dossier" => RightPanelTab::Dossier,
         "output" => return Err("La vue Output a été retirée; ouvre la destination agent-scripts.".into()),
         _ => return Err("Vue du panneau inconnue.".into()),
     })
@@ -273,7 +276,7 @@ impl TrackContentApp {
             self.shell.screen,
             self.shell.layout_preferences.panel_visible,
         );
-        json!({
+        let mut state = json!({
             "browser_workspaces":browser_workspaces,
             "live_contract_revision":1,
             "destination":self.agent_destination(),
@@ -289,7 +292,9 @@ impl TrackContentApp {
             "script_visuals":{"document_id":self.workspaces.editing_studio_ui.script_visuals.document.as_ref().map(|document| &document.document_id),"revision":self.workspaces.editing_studio_ui.script_visuals.document.as_ref().map(|document| document.revision),"dirty":self.workspaces.editing_studio_ui.script_visuals.dirty,"loading":self.workspaces.editing_studio_ui.script_visuals.loading,"placement_count":self.workspaces.editing_studio_ui.script_visuals.document.as_ref().map_or(0,|document|document.placements.len()),"transfer_receipt_count":self.workspaces.editing_studio_ui.script_visuals.transfer_receipts.len()},
             "timeline":{"composition_id":self.workspaces.editing_studio.composition.active.as_ref().map(|c| &c.composition_id),"revision":self.workspaces.editing_studio.composition.active.as_ref().map(|c| c.revision),"selected_clip_id":self.workspaces.editing_studio.composition.selected_clip_id,"playhead_us":self.workspaces.editing_studio.composition.playhead_us,"zoom":self.workspaces.editing_studio.timeline_zoom,"start_seconds":self.workspaces.editing_studio.timeline_start_seconds,"dirty":self.workspaces.editing_studio.composition.dirty,"saving":self.workspaces.editing_studio.composition.saving},"studio":{"project_id":self.workspaces.editing_studio.project_id,"view":if self.workspaces.editing_studio_ui.design_board_open {"design"} else {match self.workspaces.editing_studio_ui.view {EditingStudioView::MontageVideo=>"montage_video",EditingStudioView::ReferenceComparison=>"comparison",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench",EditingStudioView::AudioWorkshop=>"audio_workbench",EditingStudioView::ScriptVisuals=>"script_visuals",EditingStudioView::Rhythm=>"rhythm",EditingStudioView::CodeArtefacts=>"code_artefacts"}},"main_view":match self.workspaces.editing_studio_ui.view {EditingStudioView::MontageVideo=>"montage_video",EditingStudioView::ReferenceComparison=>"comparison",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench",EditingStudioView::AudioWorkshop=>"audio_workbench",EditingStudioView::ScriptVisuals=>"script_visuals",EditingStudioView::Rhythm=>"rhythm",EditingStudioView::CodeArtefacts=>"code_artefacts"},"design_board_open":self.workspaces.editing_studio_ui.design_board_open,"design_board_columns":self.workspaces.editing_studio_ui.design_board_columns.count(),"render_id":self.workspaces.editing_studio.render_id,"version_id":self.workspaces.editing_studio.version_id,"design_revision_id":self.workspaces.editing_studio.design.selected_revision_id,"board_revision":self.workspaces.editing_studio.design.board.as_ref().map(|board|board.revision),"approval_current":self.workspaces.editing_studio.design.board.as_ref().is_some_and(|board|board.approval_current),"gemini_voiceover":gemini_voiceover_runtime,"audio_tts_modal_open":self.workspaces.editing_studio_ui.audio_voice_generator.open && self.workspaces.editing_studio_ui.audio_voice_generator.provider == super::editing_studio_audio_ui::AudioVoiceGeneratorProvider::EdgeTts,"audio_voice_generator_open":self.workspaces.editing_studio_ui.audio_voice_generator.open,"audio_voice_generator_provider":match self.workspaces.editing_studio_ui.audio_voice_generator.provider { super::editing_studio_audio_ui::AudioVoiceGeneratorProvider::EdgeTts => "edge_tts", super::editing_studio_audio_ui::AudioVoiceGeneratorProvider::Gemini => "gemini" },"audio_tts_status":match self.workspaces.editing_studio_ui.audio_tts_status {super::app_state::AudioTtsStatus::Idle => "idle",super::app_state::AudioTtsStatus::Preflight => "preflight",super::app_state::AudioTtsStatus::Generating => "generating",super::app_state::AudioTtsStatus::Ready => "ready",super::app_state::AudioTtsStatus::Error => "error"},"audio_tts_purpose":&self.workspaces.editing_studio_ui.audio_tts_purpose,"audio_tts_voice":&self.workspaces.editing_studio_ui.audio_tts_voice,"audio_tts_language":&self.workspaces.editing_studio_ui.audio_tts_language,"audio_tts_profile":&self.workspaces.editing_studio_ui.audio_tts_profile,"audio_tts_request_path":self.workspaces.editing_studio_ui.audio_tts_request_path.as_deref(),"audio_tts_request_id":self.workspaces.editing_studio_ui.audio_tts_request_id.as_deref(),"audio_tts_result_path":self.workspaces.editing_studio_ui.audio_tts_result_path.as_deref(),"audio_tts_result_request_id":self.workspaces.editing_studio_ui.audio_tts_result_request_id.as_deref(),"audio_tts_result_purpose":&self.workspaces.editing_studio_ui.audio_tts_result_purpose,"audio_tts_preview_completed":self.workspaces.editing_studio_ui.audio_tts_preview_completed,"audio_tts_result_approved":self.workspaces.editing_studio_ui.audio_tts_result_approved,"audio_tts_inserted_clip_id":self.workspaces.editing_studio_ui.audio_tts_inserted_clip_id.as_deref(),"audio_tts_notice":self.workspaces.editing_studio_ui.audio_tts_notice.as_deref(),"audio_tts_error":self.workspaces.editing_studio_ui.audio_tts_error.as_deref(),"comparison":{"visible_slots":self.workspaces.editing_studio.reference_players.visible_count,"montage_armed":self.workspaces.editing_studio.reference_players.montage_armed,"slots":self.workspaces.editing_studio.reference_players.visible_slots().map(|slot|json!({"slot_number":slot.slot_index+1,"label":slot.source.as_ref().map(|source|&source.label),"source_path":slot.source.as_ref().map(|source|source.path.to_string_lossy().into_owned()),"playhead_us":slot.playhead_us,"playing":slot.playing,"armed":slot.armed_for_group,"muted":slot.muted,"loop_in_us":slot.loop_in_us,"loop_out_us":slot.loop_out_us,"loop_enabled":slot.loop_enabled,"error":slot.error})).collect::<Vec<_>>()},"render_status":render_status},
             "timeline_share_selection":timeline_share_selection_state(self)
-        })
+        });
+        super::agent_snapshot::extend_window_state(&mut state, self);
+        state
     }
 
     pub(super) fn poll_agent_runtime(&mut self, ctx: &egui::Context) {
@@ -672,6 +677,18 @@ impl TrackContentApp {
         }
     }
 
+    pub(in crate::app) fn ensure_agent_studio_project(&self, project_id: &str) -> Result<(), String> {
+        if self.shell.project_id != project_id
+            || self.workspaces.editing_studio.project_id != project_id
+        {
+            return Err(
+                "Révèle d’abord le projet exact du Studio avec studio_reveal avant de le piloter."
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
     fn handle_agent_command(
         &mut self,
         request: &Request,
@@ -700,12 +717,17 @@ impl TrackContentApp {
                 return Ok(None);
             }
             Command::Navigate { destination: key } => {
-                let target = destination(key)?;
-                self.open_or_focus_tab(target);
+                if key == "dossier" {
+                    super::agent_work_panel::navigate_to_dossier(self, ctx)?;
+                } else if key == "project-media" {
+                    super::agent_work_panel::navigate_to_project_media(self, ctx)?;
+                } else {
+                    let target = destination(key)?;
+                    self.open_or_focus_tab(target);
+                }
                 // A navigation may arrive from the CLI while eframe is idle.
                 // Repaint so the embedded CEF viewport receives the new
                 // workspace visibility in this transition, even during startup.
-                ctx.request_repaint();
                 "applied"
             }
             Command::SelectProject { project_id } => {
@@ -761,160 +783,9 @@ impl TrackContentApp {
                     "audio" | "audio_workbench" | "audio_workshop" => {
                         EditingStudioView::AudioWorkshop
                     }
-                    "audio_tts" | "audio_tts_modal" => {
-                        self.workspaces.editing_studio_ui.text_audio_compact_panel =
-                            Some(super::app_state::TextAudioCompactPanel::Script);
-                        super::editing_studio_audio_ui::open_tts_generation_modal(
-                            ctx,
-                            &mut self.workspaces.editing_studio_ui,
-                        );
-                        if self
-                            .workspaces
-                            .editing_studio_ui
-                            .audio_tts_purpose
-                            .is_empty()
-                        {
-                            self.workspaces.editing_studio_ui.audio_tts_purpose =
-                                "audition".to_owned();
-                        }
-                        if self.workspaces.editing_studio_ui.audio_tts_voice.is_empty() {
-                            self.workspaces.editing_studio_ui.audio_tts_voice = "female".to_owned();
-                            self.workspaces.editing_studio_ui.audio_tts_language = "fr".to_owned();
-                            self.workspaces.editing_studio_ui.audio_tts_profile =
-                                "natural".to_owned();
-                        }
-                        EditingStudioView::AudioWorkshop
-                    }
-                    "audio_tts_generate" => {
-                        self.workspaces.editing_studio_ui.text_audio_compact_panel =
-                            Some(super::app_state::TextAudioCompactPanel::Script);
-                        super::editing_studio_audio_ui::open_tts_generation_modal(
-                            ctx,
-                            &mut self.workspaces.editing_studio_ui,
-                        );
-                        if self
-                            .workspaces
-                            .editing_studio_ui
-                            .audio_tts_purpose
-                            .is_empty()
-                        {
-                            self.workspaces.editing_studio_ui.audio_tts_purpose =
-                                "audition".to_owned();
-                        }
-                        if self.workspaces.editing_studio_ui.audio_tts_voice.is_empty() {
-                            self.workspaces.editing_studio_ui.audio_tts_voice = "female".to_owned();
-                            self.workspaces.editing_studio_ui.audio_tts_language = "fr".to_owned();
-                            self.workspaces.editing_studio_ui.audio_tts_profile =
-                                "natural".to_owned();
-                        }
-                        if self
-                            .workspaces
-                            .editing_studio_ui
-                            .audio_tts_text
-                            .trim()
-                            .is_empty()
-                        {
-                            self.workspaces.editing_studio_ui.audio_tts_text =
-                                "Bonjour, ceci est une audition. Elle sert à vérifier le timbre et la diction de la voix avant la narration complète.".to_owned();
-                        }
-                        let editor = &mut self.workspaces.editing_studio_ui;
-                        editor.audio_tts_purpose = "audition".to_owned();
-                        editor.audio_tts_project_id = project.project_id.clone();
-                        editor.audio_tts_request_text = editor.resolved_audio_tts_test_excerpt();
-                        editor.audio_tts_result_purpose = "audition".to_owned();
-                        if let Err(error) = editor.audio_tts_preview_player.close() {
-                            editor.audio_tts_preview_error = Some(error);
-                        }
-                        editor.audio_tts_preview_receiver = None;
-                        editor.audio_tts_preview_loading = false;
-                        editor.audio_tts_request_path = None;
-                        editor.audio_tts_request_id = None;
-                        editor.audio_tts_request_sha256.clear();
-                        editor.audio_tts_status = super::app_state::AudioTtsStatus::Preflight;
-                        editor.audio_tts_error = None;
-                        editor.audio_tts_notice = None;
-                        editor.audio_tts_result_path = None;
-                        editor.audio_tts_result_duration_us = None;
-                        editor.audio_tts_result_text = None;
-                        editor.audio_tts_result_request_id = None;
-                        editor.audio_tts_result_approved = false;
-                        editor.audio_tts_inserted_clip_id = None;
-                        editor.audio_tts_preview_source_path = None;
-                        editor.audio_tts_preview_started = false;
-                        // Un nouveau résultat n'a pas encore été écouté : le contrôle
-                        // de validation ne doit pas apparaître armé.
-                        editor.audio_tts_preview_completed = false;
-                        editor.audio_tts_prepare_requested = true;
-                        EditingStudioView::AudioWorkshop
-                    }
-                    "audio_tts_approve" => {
-                        let editor = &mut self.workspaces.editing_studio_ui;
-                        editor.audio_tts_approve_requested = true;
-                        EditingStudioView::AudioWorkshop
-                    }
-                    "audio_tts_insert" => {
-                        self.workspaces.editing_studio_ui.audio_tts_insert_requested = true;
-                        EditingStudioView::AudioWorkshop
-                    }
-                    "audio_tts_close" => {
-                        super::editing_studio_audio_ui::close_audio_voice_generator(
-                            &mut self.workspaces.editing_studio_ui,
-                        );
-                        EditingStudioView::AudioWorkshop
-                    }
-                    "audio_tts_undo" => {
-                        self.workspaces.editing_studio.composition.undo();
-                        EditingStudioView::AudioWorkshop
-                    }
-                    "audio_tts_redo" => {
-                        self.workspaces.editing_studio.composition.redo();
-                        EditingStudioView::AudioWorkshop
-                    }
-                    "audio_tts_size_full" => {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
-                            1920.0, 1028.0,
-                        )));
-                        EditingStudioView::AudioWorkshop
-                    }
-                    "audio_tts_size_compact" => {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
-                            980.0, 780.0,
-                        )));
-                        EditingStudioView::AudioWorkshop
-                    }
-                    voice_view if voice_view.starts_with("audio_tts_voice:") => {
-                        let voice_name = voice_view.strip_prefix("audio_tts_voice:").unwrap_or("");
-                        if crate::editing_studio::is_forbidden_voice(voice_name, "") {
-                            return Err("Cette voix est interdite dans Track Content.".into());
-                        }
-                        let editor = &mut self.workspaces.editing_studio_ui;
-                        if editor.audio_tts_voice != voice_name {
-                            if matches!(
-                                editor.audio_tts_status,
-                                super::app_state::AudioTtsStatus::Preflight
-                                    | super::app_state::AudioTtsStatus::Generating
-                            ) {
-                                return Err(
-                                    "Une demande TTS est en cours; attends sa fin avant de changer de voix.".into(),
-                                );
-                            }
-                            let had_result = editor.audio_tts_status
-                                == super::app_state::AudioTtsStatus::Ready
-                                || editor.audio_tts_result_path.is_some();
-                            editor.audio_tts_voice = voice_name.to_owned();
-                            if had_result {
-                                super::editing_studio_audio_ui::invalidate_tts_result(editor, true);
-                            }
-                        }
-                        self.workspaces.editing_studio_ui.text_audio_compact_panel =
-                            Some(super::app_state::TextAudioCompactPanel::Script);
-                        super::editing_studio_audio_ui::open_tts_generation_modal(
-                            ctx,
-                            &mut self.workspaces.editing_studio_ui,
-                        );
-                        EditingStudioView::AudioWorkshop
-                    }
                     "script_visuals" => EditingStudioView::ScriptVisuals,
+                    "rhythm" => EditingStudioView::Rhythm,
+                    "code_artefacts" => EditingStudioView::CodeArtefacts,
                     _ => return Err("Vue Studio inconnue.".into()),
                 };
                 if self.workspaces.sites_workspace.media_import_busy() {
@@ -931,7 +802,14 @@ impl TrackContentApp {
                     return Err(error);
                 }
                 let design_board_open = view == "design";
-                self.workspaces.editing_studio_ui.view = studio_view;
+                super::editing_studio_editor_ui::select_studio_view(
+                    &mut self.workspaces.editing_studio_ui,
+                    studio_view,
+                );
+                if studio_view == EditingStudioView::Rhythm {
+                    self.workspaces.editing_studio_ui.composition_compact_pane =
+                        super::app_state::EditingStudioCompactCompositionPane::Rhythm;
+                }
                 self.workspaces.editing_studio_ui.design_board_open = design_board_open;
                 let show_design_preview = design_board_open
                     || self.workspaces.editing_studio_ui.view == EditingStudioView::FrameReview;
@@ -944,6 +822,106 @@ impl TrackContentApp {
                 self.workspaces.editing_studio.refresh(true);
                 self.workspaces.editing_studio.refresh_design(true);
                 self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
+                "applied"
+            }
+            Command::StudioAudioTts {
+                project_id,
+                operation,
+            } => {
+                super::agent_audio_tts::apply(self, ctx, project_id, operation)?;
+                "applied"
+            }
+            Command::StudioSkillsControl {
+                project_id,
+                operation,
+            } => {
+                super::agent_skills_live::apply(self, project_id, operation)?;
+                "applied"
+            }
+            Command::StudioCapcutControl {
+                project_id,
+                operation,
+            } => {
+                super::agent_capcut_live::apply(self, ctx, project_id, operation)?;
+                "applied"
+            }
+            Command::BrowserControl { operation } => {
+                super::agent_browser_control::apply(self, ctx, operation)?;
+                "applied"
+            }
+            Command::StudioReviewControl { project_id, review } => {
+                super::agent_review_control::apply(self, ctx, project_id, review)?;
+                "applied"
+            }
+            Command::StudioRenderControl {
+                project_id,
+                operation,
+            } => {
+                super::agent_render_control::apply(self, project_id, operation)?;
+                "applied"
+            }
+            Command::StudioSilenceControl {
+                project_id,
+                operation,
+            } => {
+                super::agent_audio_analysis_live::apply_silence(self, project_id, operation)?;
+                "applied"
+            }
+            Command::StudioSpeechControl {
+                project_id,
+                operation,
+            } => {
+                super::agent_audio_analysis_live::apply_speech(self, project_id, operation)?;
+                "applied"
+            }
+            Command::StudioVideoCaptureControl {
+                project_id,
+                operation,
+            } => {
+                super::agent_video_capture_live::apply(self, project_id, operation)?;
+                "applied"
+            }
+            Command::StudioScriptVisualsControl {
+                project_id,
+                operation,
+            } => {
+                super::agent_script_visuals_live::apply(self, project_id, operation)?;
+                "applied"
+            }
+            Command::ShellPreferences { preferences } => {
+                super::agent_shell_preferences::apply(self, ctx, preferences)?
+            }
+            Command::WorkPanelControl { operation } => {
+                super::agent_work_panel::apply(self, ctx, operation)?
+            }
+            Command::StudioPanels {
+                project_id,
+                composition_panel,
+                rhythm_tool,
+                workspace_panel_open,
+                inspector_panel_open,
+                view_visibility,
+                design_board_columns,
+            } => {
+                if self.shell.project_id != *project_id
+                    || self.workspaces.editing_studio.project_id != *project_id
+                {
+                    return Err(
+                        "Révèle d’abord le projet exact du Studio avec studio_reveal avant de régler ses panneaux.".into(),
+                    );
+                }
+                let notice = super::agent_studio_panels::apply(
+                    &mut self.workspaces.editing_studio_ui,
+                    project_id,
+                    composition_panel.as_deref(),
+                    rhythm_tool.as_deref(),
+                    *workspace_panel_open,
+                    *inspector_panel_open,
+                    view_visibility.as_deref(),
+                    *design_board_columns,
+                )?;
+                self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
+                self.shell.notice = Some(notice);
                 "applied"
             }
             Command::CanvasRendererAcquire {
@@ -1548,6 +1526,11 @@ impl TrackContentApp {
                 playhead_us,
                 zoom,
                 start_seconds,
+                selected_clip_ids,
+                selected_track_id,
+                snap_enabled,
+                main_track_magnet_enabled,
+                work_area,
             } => {
                 let workspace = &mut self.workspaces.editing_studio;
                 if workspace.project_id != *project_id || self.shell.project_id != *project_id {
@@ -1575,6 +1558,15 @@ impl TrackContentApp {
                     }
                     workspace.composition.select_clip(Some(id.clone()));
                 }
+                super::agent_timeline_live::apply_timeline_state(
+                    workspace,
+                    clip_id.as_deref(),
+                    selected_clip_ids.as_deref(),
+                    selected_track_id.as_deref(),
+                    *snap_enabled,
+                    *main_track_magnet_enabled,
+                    work_area.as_ref(),
+                )?;
                 if let Some(time) = playhead_us {
                     super::editing_studio_rush_ui::seek(workspace, *time as f64 / 1_000_000.0);
                 }
@@ -1603,6 +1595,47 @@ impl TrackContentApp {
                 }
                 self.workspaces.editing_studio_ui.view = EditingStudioView::Timeline;
                 self.workspaces.editing_studio_ui.design_board_open = false;
+                "applied"
+            }
+            Command::StudioTimelineAction {
+                project_id,
+                composition_id,
+                live_action,
+            } => {
+                let workspace = &mut self.workspaces.editing_studio;
+                if workspace.project_id != *project_id || self.shell.project_id != *project_id {
+                    return Err(
+                        "Ouvre d’abord la timeline du projet exact avec studio_reveal.".into(),
+                    );
+                }
+                if workspace
+                    .composition
+                    .active
+                    .as_ref()
+                    .is_none_or(|c| c.composition_id != *composition_id)
+                    && !workspace.composition.select_composition(composition_id)
+                {
+                    return Err("Montage indisponible ou modifications locales en cours; attends sa sauvegarde et son chargement.".into());
+                }
+                let outcome =
+                    super::agent_timeline_live::apply_timeline_action(workspace, live_action.clone())?;
+                self.shell.notice = Some(outcome);
+                if !self
+                    .workspaces
+                    .editing_studio_ui
+                    .view
+                    .uses_composition_player()
+                {
+                    self.workspaces.editing_studio_ui.view = EditingStudioView::Timeline;
+                }
+                self.workspaces.editing_studio_ui.design_board_open = false;
+                "applied"
+            }
+            Command::StudioChronology {
+                project_id,
+                operation,
+            } => {
+                super::agent_chronology_live::apply(self, project_id, operation)?;
                 "applied"
             }
             Command::Panel { tab } => {
@@ -2490,7 +2523,7 @@ mod tests {
     use super::PendingStudioPreview;
     use super::{
         Screen, acquire_canvas_renderer_lease, authorize_canvas_renderer_lease,
-        canvas_renderer_needed, gemini_voiceover_runtime_state, is_current_agent_actor_generation,
+        canvas_renderer_needed, destination, gemini_voiceover_runtime_state, is_current_agent_actor_generation,
         next_agent_actor_generation, panel_is_visible, release_canvas_renderer_lease,
         take_expired_canvas_renderer_lease, take_expired_pending_studio_preview,
     };
@@ -2546,6 +2579,35 @@ mod tests {
         assert!(!panel_is_visible(Screen::Browser, true));
         assert!(panel_is_visible(Screen::Home, true));
         assert!(!panel_is_visible(Screen::Home, false));
+    }
+
+    #[test]
+    fn navigation_aliases_resolve_to_real_desktop_surfaces() {
+        for (key, screen) in [
+            ("home", Screen::Home),
+            ("history", Screen::Home),
+            ("sites", Screen::Home),
+            ("browser", Screen::Browser),
+            ("scripts", Screen::AgentScripts),
+            ("agent-scripts", Screen::AgentScripts),
+            ("motion", Screen::Motion),
+            ("module:motion", Screen::Motion),
+            ("production", Screen::Production),
+            ("projects", Screen::Projects),
+        ] {
+            assert_eq!(destination(key).unwrap().screen, screen, "{key}");
+        }
+        // `project-media` is intercepted before this mapping; the similarly named
+        // GUI diagnostic surface is not a navigation destination.
+        for key in [
+            "module:unknown",
+            "reference:missing",
+            "project-media",
+            "project-media-gallery",
+        ] {
+            assert!(destination(key).is_err(), "{key}");
+        }
+        assert!(destination("tools").unwrap_err().contains("Outils web"));
     }
 
     #[test]

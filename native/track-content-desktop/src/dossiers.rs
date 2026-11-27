@@ -48,6 +48,15 @@ pub struct DossierView {
     pub users_sha256: String,
 }
 
+impl DossierView {
+    pub fn has_document(&self, document: &str) -> bool {
+        match document.strip_prefix("prompt:") {
+            Some(name) => self.prompt_files.iter().any(|file| file.file_name == name),
+            None => self.documents.contains_key(document),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct DossierImportPreview {
     pub source_path: String,

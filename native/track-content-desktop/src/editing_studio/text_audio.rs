@@ -338,6 +338,221 @@ impl TextRecipe {
             Self::FrameReveal,
         ]
     }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fade => "Fondu",
+            Self::Slide => "Glissement",
+            Self::GroupReveal => "Par groupe",
+            Self::WordReveal => "Mot à mot",
+            Self::WordEmphasis => "Emphase mot",
+            Self::FrameReveal => "Cadre",
+        }
+    }
+
+    pub fn category_label(self) -> &'static str {
+        match self {
+            Self::Fade | Self::Slide => "Entrée",
+            Self::GroupReveal | Self::WordReveal | Self::WordEmphasis => "Mot / Groupe",
+            Self::FrameReveal => "Cadre",
+        }
+    }
+}
+
+/// Construit les animations d'une recette texte pour les cibles demandées.
+/// Fonction pure : aucun accès UI, aucun état global, durée d'entrée en images.
+pub fn build_recipe_animations(
+    clip_id: &str,
+    clip_duration_us: i64,
+    fps: f64,
+    intro_frames: u32,
+    targets: Vec<(TextAnimationTarget, Option<String>)>,
+    recipe: TextRecipe,
+) -> Vec<TextAnimation> {
+    let fps = if fps.is_finite() && fps > 0.0 { fps } else { 30.0 };
+    let clip_frames = ((clip_duration_us.max(1) as f64 / 1_000_000.0 * fps).round() as u32).max(2);
+    let intro = intro_frames.max(1).min((clip_frames / 3).max(1));
+    let outro = clip_frames
+        .saturating_sub(intro)
+        .max(intro.saturating_add(1));
+    let mut animations = Vec::with_capacity(targets.len());
+    for (target, target_id) in targets {
+        let mut keys = Vec::new();
+        let push = |keys: &mut Vec<TextAnimationKey>,
+                    property,
+                    frame,
+                    value,
+                    interpolation: &str| {
+            keys.push(TextAnimationKey {
+                property,
+                frame,
+                value,
+                interpolation: interpolation.into(),
+            });
+        };
+        match recipe {
+            TextRecipe::Fade => {
+                push(
+                    &mut keys,
+                    TextAnimationProperty::Opacity,
+                    0,
+                    0.0,
+                    "cubic_bezier",
+                );
+                push(
+                    &mut keys,
+                    TextAnimationProperty::Opacity,
+                    intro,
+                    1.0,
+                    "cubic_bezier",
+                );
+                if outro < clip_frames {
+                    push(
+                        &mut keys,
+                        TextAnimationProperty::Opacity,
+                        outro,
+                        1.0,
+                        "hold",
+                    );
+                }
+                push(
+                    &mut keys,
+                    TextAnimationProperty::Opacity,
+                    clip_frames,
+                    0.0,
+                    "cubic_bezier",
+                );
+            }
+            TextRecipe::Slide => {
+                push(
+                    &mut keys,
+                    TextAnimationProperty::PositionY,
+                    0,
+                    -90.0,
+                    "cubic_bezier",
+                );
+                push(
+                    &mut keys,
+                    TextAnimationProperty::PositionY,
+                    intro,
+                    0.0,
+                    "cubic_bezier",
+                );
+                if outro < clip_frames {
+                    push(
+                        &mut keys,
+                        TextAnimationProperty::PositionY,
+                        outro,
+                        0.0,
+                        "hold",
+                    );
+                }
+                push(
+                    &mut keys,
+                    TextAnimationProperty::PositionY,
+                    clip_frames,
+                    90.0,
+                    "cubic_bezier",
+                );
+            }
+            TextRecipe::WordEmphasis => {
+                for property in [
+                    TextAnimationProperty::ScaleX,
+                    TextAnimationProperty::ScaleY,
+                ] {
+                    push(&mut keys, property, 0, 1.0, "cubic_bezier");
+                    let peak = (intro / 3).max(1);
+                    let recover = intro.max(peak.saturating_add(1));
+                    push(&mut keys, property, peak, 1.12, "cubic_bezier");
+                    push(&mut keys, property, recover, 1.0, "cubic_bezier");
+                    if recover < clip_frames {
+                        push(&mut keys, property, clip_frames, 1.0, "hold");
+                    }
+                }
+            }
+            TextRecipe::WordReveal | TextRecipe::GroupReveal | TextRecipe::FrameReveal => {
+                push(
+                    &mut keys,
+                    TextAnimationProperty::RevealProgress,
+                    0,
+                    0.0,
+                    "cubic_bezier",
+                );
+                push(
+                    &mut keys,
+                    TextAnimationProperty::RevealProgress,
+                    intro,
+                    1.0,
+                    "cubic_bezier",
+                );
+                if outro < clip_frames {
+                    push(
+                        &mut keys,
+                        TextAnimationProperty::RevealProgress,
+                        outro,
+                        1.0,
+                        "hold",
+                    );
+                }
+                push(
+                    &mut keys,
+                    TextAnimationProperty::RevealProgress,
+                    clip_frames,
+                    0.0,
+                    "cubic_bezier",
+                );
+            }
+        }
+        animations.push(TextAnimation {
+            animation_id: uuid::Uuid::new_v4().to_string(),
+            clip_id: clip_id.to_owned(),
+            target,
+            target_id,
+            recipe: Some(recipe),
+            keys,
+        });
+    }
+    animations
+}
+
+/// Prépare les opérations d'édition d'une recette texte. `FrameReveal` ajoute
+/// d'abord un cadre au traitement du clip, exactement comme l'éditeur texte.
+pub fn build_recipe_edits(
+    composition: &Composition,
+    clip_id: &str,
+    clip_duration_us: i64,
+    intro_frames: u32,
+    targets: Vec<(TextAnimationTarget, Option<String>)>,
+    recipe: TextRecipe,
+) -> Vec<TextAudioEdit> {
+    let fps = f64::from(composition.fps_num) / f64::from(composition.fps_den.max(1));
+    let animations = build_recipe_animations(
+        clip_id,
+        clip_duration_us,
+        fps,
+        intro_frames,
+        targets,
+        recipe,
+    );
+    let mut operations = Vec::with_capacity(2);
+    if recipe == TextRecipe::FrameReveal {
+        let mut treatment = composition
+            .text_audio
+            .treatments
+            .iter()
+            .find(|item| item.clip_id == clip_id)
+            .cloned()
+            .unwrap_or_else(|| TextTreatment::neutral_for_clip(clip_id));
+        treatment.frame.get_or_insert(FrameStyle {
+            color_hex: "#FFFFFF".into(),
+            width_px: 2.0,
+            padding_px: 18.0,
+            radius_px: 10.0,
+        });
+        operations.push(TextAudioEdit::SetTreatment { treatment });
+    }
+    operations.push(TextAudioEdit::SetAnimations { animations });
+    operations
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -4016,6 +4231,100 @@ fn one_f32() -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn recipe_clip() -> TextClip {
+        TextClip {
+            clip_id: "text-1".into(),
+            track_id: "track-text".into(),
+            start_us: 0,
+            duration_us: 4_000_000,
+            text: "Un titre".into(),
+            font_size_px: 64.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: true,
+            box_style: None,
+        }
+    }
+
+    #[test]
+    fn build_recipe_animations_produces_expected_keys_for_all_recipes() {
+        for recipe in TextRecipe::all() {
+            let animations = build_recipe_animations(
+                "text-1",
+                4_000_000,
+                30.0,
+                18,
+                vec![(TextAnimationTarget::Block, None)],
+                recipe,
+            );
+            assert_eq!(animations.len(), 1, "{recipe:?}");
+            let animation = &animations[0];
+            assert_eq!(animation.clip_id, "text-1");
+            assert_eq!(animation.recipe, Some(recipe));
+            assert!(!animation.keys.is_empty(), "{recipe:?}");
+            assert!(!animation.animation_id.is_empty());
+            validate_animation(animation).expect("les clés générées sont valides");
+            match recipe {
+                TextRecipe::Fade => assert!(
+                    animation
+                        .keys
+                        .iter()
+                        .all(|key| key.property == TextAnimationProperty::Opacity)
+                ),
+                TextRecipe::Slide => assert!(
+                    animation
+                        .keys
+                        .iter()
+                        .all(|key| key.property == TextAnimationProperty::PositionY)
+                ),
+                TextRecipe::WordEmphasis => assert!(animation.keys.iter().all(|key| matches!(
+                    key.property,
+                    TextAnimationProperty::ScaleX | TextAnimationProperty::ScaleY
+                ))),
+                _ => assert!(animation
+                    .keys
+                    .iter()
+                    .all(|key| key.property == TextAnimationProperty::RevealProgress)),
+            }
+        }
+    }
+
+    #[test]
+    fn build_recipe_edits_frame_reveal_adds_frame_treatment() {
+        let mut composition = Composition::blank("project", "Recette cadre");
+        composition.text_clips.push(recipe_clip());
+
+        let operations = build_recipe_edits(
+            &composition,
+            "text-1",
+            4_000_000,
+            18,
+            vec![(TextAnimationTarget::Block, None)],
+            TextRecipe::FrameReveal,
+        );
+        assert_eq!(operations.len(), 2);
+        assert!(matches!(
+            operations[0],
+            TextAudioEdit::SetTreatment { .. }
+        ));
+        assert!(matches!(operations[1], TextAudioEdit::SetAnimations { .. }));
+        if let TextAudioEdit::SetTreatment { treatment } = &operations[0] {
+            assert!(treatment.frame.is_some());
+        }
+
+        let plain = build_recipe_edits(
+            &composition,
+            "text-1",
+            4_000_000,
+            18,
+            vec![(TextAnimationTarget::Block, None)],
+            TextRecipe::Fade,
+        );
+        assert!(matches!(plain.as_slice(), [TextAudioEdit::SetAnimations { .. }]));
+    }
 
     #[test]
     fn french_multiline_script_round_trips_and_preserves_unchanged_passages() {

@@ -20,6 +20,7 @@ mod timeline_headers;
 mod timeline_toolbar;
 #[path = "editing_studio_audio_ui/tts_generation.rs"]
 mod tts_generation;
+pub(in crate::app) use tts_generation::start_edge_tts_generation;
 #[path = "editing_studio_audio_ui/tts_settings.rs"]
 mod tts_settings;
 #[path = "editing_studio_audio_ui/voice_generator_modal.rs"]
@@ -35,7 +36,9 @@ use crate::editing_studio::{AudioClipKind, Workspace as StudioWorkspace};
 
 use super::editing_studio_theme::*;
 
-pub(super) use gemini_generation::GeminiPanelState;
+pub(super) use gemini_generation::{
+    GeminiPanelState, approve_narration_result, approve_test_result,
+};
 use inspector::audio_inspector_panel;
 pub(super) use inspector::voiceover_candidate_actions;
 pub(super) use project_results::ProjectAudioResultsState;
@@ -262,13 +265,13 @@ pub(super) fn update_project_audio_result_review(
     request_id: &str,
     review_status: &str,
     composition_id: &str,
-) {
+) -> bool {
     project_results::update_project_audio_result_review(
         editor_ui,
         request_id,
         review_status,
         composition_id,
-    );
+    )
 }
 
 pub(super) fn is_voice_track_name(name: &str) -> bool {

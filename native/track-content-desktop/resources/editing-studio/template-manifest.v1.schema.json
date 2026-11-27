@@ -15,10 +15,66 @@
     "durationSecondsDefault": { "type": "integer", "minimum": 1 },
     "durationSecondsRange": { "type": "array", "prefixItems": [{ "type": "integer", "minimum": 1 }, { "type": "integer", "minimum": 1 }], "minItems": 2, "maxItems": 2 },
     "supportedAspectRatios": { "type": "array", "items": { "enum": ["9:16", "16:9"] }, "minItems": 1 },
+    "kind": { "enum": ["scene", "brick", "playbook"] },
+    "skillId": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "skillVersion": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "skillSha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" },
+    "toneTags": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 32 },
+    "intentTags": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 32 },
+    "beatMarkers": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "label", "offsetUs"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "label": { "type": "string", "minLength": 1 },
+          "offsetUs": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "boardSha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" },
+    "boardFocus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["index", "columns", "rows"],
+      "properties": {
+        "index": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "columns": { "type": "integer", "minimum": 1, "maximum": 16 },
+        "rows": { "type": "integer", "minimum": 1, "maximum": 16 },
+        "timecodeUs": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "boardUrls": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 12 },
+    "reference": { "$ref": "#/$defs/referenceLink" },
     "parameters": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/parameter" } },
     "timelineRecipe": { "$ref": "#/$defs/timelineRecipe" }
   },
+  "allOf": [
+    {
+      "if": {
+        "anyOf": [
+          { "required": ["skillVersion"] },
+          { "required": ["skillSha256"] }
+        ]
+      },
+      "then": {
+        "required": ["skillId", "skillVersion", "skillSha256"]
+      }
+    }
+  ],
   "$defs": {
+    "referenceLink": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[a-z0-9][a-z0-9-]*$" },
+        "version": { "type": "integer", "minimum": 1 }
+      }
+    },
     "parameter": {
       "type": "object",
       "additionalProperties": false,
@@ -58,7 +114,8 @@
       "required": ["role", "kind", "track", "offsetUs", "durationUs"],
       "properties": {
         "role": { "type": "string", "minLength": 1 },
-        "kind": { "enum": ["text", "image", "video", "audio"] },
+        "kind": { "enum": ["text", "graphic", "image", "video", "audio"] },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
         "track": { "type": "string", "minLength": 1 },
         "offsetUs": { "type": "integer", "minimum": 0 },
         "durationUs": { "type": "integer", "minimum": 1 },
@@ -92,6 +149,10 @@
         "align": { "enum": ["left", "center", "right"] },
         "fontWeight": { "enum": ["normal", "bold"] },
         "bold": { "type": "boolean" },
+        "fontFamily": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "letterSpacingPx": { "type": "number", "minimum": -16, "maximum": 64 },
+        "uppercase": { "type": "boolean" },
+        "autoShrinkMinPx": { "type": "number", "minimum": 8, "maximum": 256 },
         "boxStyle": { "$ref": "#/$defs/boxStyle" }
       }
     },
@@ -128,7 +189,18 @@
             "chronology_axis_bar"
           ]
         },
-        "proceduralPatternParameter": { "type": "string", "minLength": 1 }
+        "proceduralPatternParameter": { "type": "string", "minLength": 1 },
+        "vectorRig": { "type": "object" },
+        "htmlWidget": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["htmlTemplate"],
+          "properties": {
+            "htmlTemplate": { "type": "string", "minLength": 1 },
+            "cssTemplate": { "type": "string" },
+            "badgeLabel": { "type": "string" }
+          }
+        }
       }
     },
     "keyframe": {
@@ -138,7 +210,24 @@
       "properties": {
         "property": { "enum": ["position_x", "position_y", "scale_x", "scale_y", "rotation_degrees", "opacity"] },
         "offsetUs": { "type": "integer", "minimum": 0 },
-        "value": { "type": "number" }
+        "value": { "type": "number" },
+        "interpolation": {
+          "oneOf": [
+            { "enum": ["linear", "hold", "ease_out", "snappy", "spring_overshoot"] },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "x1", "y1", "x2", "y2"],
+              "properties": {
+                "kind": { "const": "cubic_bezier" },
+                "x1": { "type": "number", "minimum": 0, "maximum": 1 },
+                "y1": { "type": "number", "minimum": -8, "maximum": 8 },
+                "x2": { "type": "number", "minimum": 0, "maximum": 1 },
+                "y2": { "type": "number", "minimum": -8, "maximum": 8 }
+              }
+            }
+          ]
+        }
       }
     }
   }

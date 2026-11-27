@@ -24,11 +24,13 @@ mod timeline_tools;
 mod work_area;
 mod workers;
 pub use composition_editor::{
-    CompositionEditorState, PreparedRecapClip, RECAP_TRACK_NAME, RecapClipReceipt, TextPresetKind,
+    CompositionEditorState, PreparedRecapClip, RECAP_TRACK_NAME, RecapClipReceipt,
     TimelineDragMode, TrackContentRole, TrackPasteTiming, TrackTransferMode, TrackTransferTarget,
     import_recap_media, track_content_role,
 };
-pub(crate) use composition_editor::read_image_preview_scaled;
+pub(crate) use composition_editor::{
+    Destination, apply_track_payload, capture_track, read_image_preview_scaled,
+};
 pub use composition_render::CompositionRenderState;
 pub use composition_render::CompositionPreviewAsset;
 pub use composition_silence::CompositionSilenceState;
@@ -37,6 +39,7 @@ pub use composition_speech::{CompositionSpeechJobState, CompositionSpeechState};
 pub use creative_proposals::AppliedProposal;
 pub use design_review::{DesignAnchorTool, DesignUiState};
 use design_composition_sync::DesignCompositionSyncState;
+pub use design_composition_sync::sync_composition_with_design_board;
 pub use timeline_tools::{
     TimelineShareContext, TimelineShareSnapshot, TimelineShareTarget, timeline_share_target_label,
 };

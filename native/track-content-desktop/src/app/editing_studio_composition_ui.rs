@@ -25,11 +25,13 @@ use super::{
 use crate::editing_studio::{
     AnimationProperty, AudioClipKind, ClipVisualVariation, Composition,
     CompositionAssetKind, CompositionClipEffectKind, CompositionEditorState, CompositionTrack,
-    KeyframeInterpolation, TextAlignment, TextClip, TimelineDragMode, TimelineEdit,
+    KeyframeInterpolation, TimelineDragMode, TimelineEdit,
     Workspace as StudioWorkspace, evaluate_property, frame_to_us, max_keyframe_frame,
     prune_keyframes_for_clip, timeline_share_target_label, us_to_frame,
 };
 
+#[path = "editing_studio_composition_ui/graphic_inspector.rs"]
+mod graphic_inspector;
 #[path = "editing_studio_composition_ui/animation.rs"]
 mod animation;
 #[path = "editing_studio_composition_ui/clip_context_menu.rs"]
@@ -38,6 +40,8 @@ mod clip_context_menu;
 mod chronology_tabs;
 #[path = "editing_studio_composition_ui/flat_ui.rs"]
 mod flat_ui;
+#[path = "editing_studio_composition_ui/text_inspector.rs"]
+mod text_inspector;
 #[path = "editing_studio_composition_ui/media_assets.rs"]
 mod media_assets;
 #[path = "editing_studio_composition_ui/format_controls.rs"]
@@ -2965,6 +2969,21 @@ fn composition_sequence_list(
             clip.duration_us,
         )
     }));
+    clips.extend(composition.graphic_clips.iter().map(|clip| {
+        (
+            clip.clip_id.clone(),
+            format!("GRAPHISME · {}", clip.label),
+            clip.track_id.clone(),
+            composition.track_index(&clip.track_id).unwrap_or(usize::MAX),
+            composition
+                .tracks
+                .iter()
+                .find(|track| track.track_id == clip.track_id)
+                .map_or_else(|| "Calque".to_owned(), |track| track.name.clone()),
+            clip.start_us,
+            clip.duration_us,
+        )
+    }));
     clips.extend(composition.audio_clips.iter().map(|clip| {
         let name = composition
             .asset(&clip.asset_id)
@@ -5080,6 +5099,8 @@ fn inspector_panel(
                     .any(|clip| clip.clip_id == selected)
                 {
                     Some(InspectorKind::Text)
+                } else if composition.graphic_clips.iter().any(|clip| clip.clip_id == selected) {
+                    Some(InspectorKind::Graphic)
                 } else if composition
                     .audio_clips
                     .iter()
@@ -5143,9 +5164,17 @@ fn inspector_panel(
     panel_with_margin(ui, 0, |ui| {
         // ── En-tête : onglet flush "Détails" si aucun clip sélectionné, ou titre/actions ──
         let header_width = ui.available_width();
-        ui.allocate_ui_with_layout(
+        // La barre d'onglets doit réserver sa hauteur réelle : peindre via
+        // `painter()` sans allouer de widget laisse le curseur vertical en
+        // place et le contenu défilant mord sur le soulignement cyan.
+        let (header_rect, _) = ui.allocate_exact_size(
             egui::vec2(header_width, 36.0),
-            egui::Layout::left_to_right(egui::Align::Center),
+            egui::Sense::hover(),
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(header_rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
             |header| {
                 let rect = header.max_rect();
                 header
@@ -5179,6 +5208,7 @@ fn inspector_panel(
                         Some(InspectorKind::Video) => &["Vidéo", "Audio", "Vitesse", "Animation"],
                         Some(InspectorKind::Audio) => &["Audio", "Vitesse"],
                         Some(InspectorKind::Text) => &["Texte", "Animation"],
+                        Some(InspectorKind::Graphic) => &["Graphisme"],
                         Some(InspectorKind::Image) => &["Image", "Animation"],
                         Some(InspectorKind::TemplateMotion) => &["Gabarit", "Animation"],
                         Some(InspectorKind::Quiz | InspectorKind::TemplateQuiz) => {
@@ -5277,6 +5307,7 @@ fn inspector_panel(
                 egui::Frame::new()
                     .inner_margin(egui::Margin::symmetric(14, 0))
                     .show(ui, |ui| {
+                let mut text_inspector_shown = false;
                 let candidate_clip = workspace
                     .composition
                     .active
@@ -5373,7 +5404,20 @@ fn inspector_panel(
                                     })
                                 });
                         if all_text {
-                            edit_selected_text_multi(ui, workspace, &selected_ids);
+                            let active_domain_tab = ui
+                                .data(|d| {
+                                    d.get_temp::<usize>(egui::Id::new(
+                                        "studio-inspector-domain-tab",
+                                    ))
+                                })
+                                .unwrap_or(0);
+                            text_inspector::show_multi(
+                                ui,
+                                workspace,
+                                &selected_ids,
+                                active_domain_tab,
+                            );
+                            text_inspector_shown = true;
                         } else {
                             edit_selected_multi_summary(ui, workspace, &selected_ids);
                         }
@@ -5385,7 +5429,22 @@ fn inspector_panel(
                         );
                     } else {
                         match clip_kind {
-                            Some(InspectorKind::Text) => edit_selected_text(ui, workspace),
+                            Some(InspectorKind::Text) => {
+                                let active_domain_tab = ui
+                                    .data(|d| {
+                                        d.get_temp::<usize>(egui::Id::new(
+                                            "studio-inspector-domain-tab",
+                                        ))
+                                    })
+                                    .unwrap_or(0);
+                                text_inspector::show_single(
+                                    ui,
+                                    ctx,
+                                    workspace,
+                                    active_domain_tab,
+                                );
+                                text_inspector_shown = true;
+                            }
                             Some(InspectorKind::Audio) => edit_selected_audio(ui, ctx, workspace),
                             Some(InspectorKind::Video) => {
                                 if let Some(clip_id) = selected.as_deref() {
@@ -5407,6 +5466,7 @@ fn inspector_panel(
                                 )
                             }
                             Some(InspectorKind::Image) => edit_selected_image(ui, ctx, workspace),
+                            Some(InspectorKind::Graphic) => graphic_inspector::show(ui, workspace),
                             Some(InspectorKind::Quiz) => {
                                 super::editing_studio_quiz_ui::quiz_clip_inspector(ui, workspace)
                             }
@@ -5431,6 +5491,8 @@ fn inspector_panel(
                                                     .any(|clip| clip.clip_id == selected)
                                                 {
                                                     Some(InspectorKind::Text)
+                                                } else if composition.graphic_clips.iter().any(|clip| clip.clip_id == selected) {
+                                                    Some(InspectorKind::Graphic)
                                                 } else if composition
                                                     .image_clips
                                                     .iter()
@@ -5459,11 +5521,25 @@ fn inspector_panel(
                                     ui.separator();
                                     match native_kind {
                                         Some(InspectorKind::Text) => {
-                                            edit_selected_text(ui, workspace)
+                                            let active_domain_tab = ui
+                                                .data(|d| {
+                                                    d.get_temp::<usize>(egui::Id::new(
+                                                        "studio-inspector-domain-tab",
+                                                    ))
+                                                })
+                                                .unwrap_or(0);
+                                            text_inspector::show_single(
+                                                ui,
+                                                ctx,
+                                                workspace,
+                                                active_domain_tab,
+                                            );
+                                            text_inspector_shown = true;
                                         }
                                         Some(InspectorKind::Image) => {
                                             edit_selected_image(ui, ctx, workspace)
                                         }
+                                        Some(InspectorKind::Graphic) => graphic_inspector::show(ui, workspace),
                                         Some(InspectorKind::Audio) => {
                                             edit_selected_audio(ui, ctx, workspace)
                                         }
@@ -5499,7 +5575,7 @@ fn inspector_panel(
                         }
                     }
                 }
-                if composition_layers {
+                if composition_layers && !text_inspector_shown {
                     if let Some(clip_id) = selected.as_deref() {
                         let pruned =
                             workspace
@@ -5763,6 +5839,7 @@ fn composition_import_menu(
 #[derive(Clone, Copy)]
 enum InspectorKind {
     Text,
+    Graphic,
     Audio,
     Video,
     Image,
@@ -5770,342 +5847,6 @@ enum InspectorKind {
     TemplateQuiz,
     TemplateMotion,
     Sequencer,
-}
-
-fn edit_selected_text(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
-    let Some(clip_id) = workspace.composition.selected_clip_id.clone() else {
-        return;
-    };
-    let Some(mut clip) = workspace
-        .composition
-        .active
-        .as_ref()
-        .and_then(|composition| {
-            composition
-                .text_clips
-                .iter()
-                .find(|clip| clip.clip_id == clip_id)
-                .cloned()
-        })
-    else {
-        return;
-    };
-    let track_locked = workspace
-        .composition
-        .active
-        .as_ref()
-        .is_some_and(|composition| composition.track_is_locked(&clip.track_id));
-    ui.label(egui::RichText::new("TEXTE À L’ÉCRAN").small().strong());
-    ui.add_space(6.0);
-    ui.add_enabled_ui(!track_locked, |ui| {
-        let mut changed = false;
-        ui.label("Texte");
-        changed |= ui
-            .add(
-                egui::TextEdit::multiline(&mut clip.text)
-                    .desired_rows(3)
-                    .hint_text("Saisis le texte à afficher…"),
-            )
-            .changed();
-        ui.add_space(6.0);
-        changed |= time_field(ui, "Début", &mut clip.start_us);
-        changed |= time_field(ui, "Durée", &mut clip.duration_us);
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.label("Taille");
-            changed |= ui
-                .add(
-                    egui::DragValue::new(&mut clip.font_size_px)
-                        .range(8.0..=512.0)
-                        .speed(1.0)
-                        .suffix(" px"),
-                )
-                .changed();
-        });
-        ui.horizontal(|ui| {
-            ui.label("Couleur");
-            let rgb =
-                crate::editing_studio::parse_color(&clip.color_hex).unwrap_or([255, 255, 255]);
-            let mut color = color_from_rgb(rgb);
-            if ui.color_edit_button_srgba(&mut color).changed() {
-                clip.color_hex = format!("#{:02X}{:02X}{:02X}", color.r(), color.g(), color.b());
-                changed = true;
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.label("Alignement");
-            for (alignment, label) in [
-                (TextAlignment::Left, "Gauche"),
-                (TextAlignment::Center, "Centre"),
-                (TextAlignment::Right, "Droite"),
-            ] {
-                if ui
-                    .selectable_label(clip.alignment == alignment, label)
-                    .clicked()
-                {
-                    clip.alignment = alignment;
-                    changed = true;
-                }
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.label("Position");
-            changed |= ui
-                .add(
-                    egui::DragValue::new(&mut clip.x_percent)
-                        .range(0.0..=100.0)
-                        .speed(0.5)
-                        .suffix(" % X"),
-                )
-                .changed();
-            changed |= ui
-                .add(
-                    egui::DragValue::new(&mut clip.y_percent)
-                        .range(0.0..=100.0)
-                        .speed(0.5)
-                        .suffix(" % Y"),
-                )
-                .changed();
-        });
-        changed |= ui.checkbox(&mut clip.bold, "Gras").changed();
-        if changed {
-            clip.start_us = clip.start_us.clamp(
-                0,
-                crate::editing_studio::MAX_COMPOSITION_DURATION_US.saturating_sub(1),
-            );
-            clip.duration_us = clip.duration_us.clamp(
-                1,
-                crate::editing_studio::MAX_COMPOSITION_DURATION_US.saturating_sub(clip.start_us),
-            );
-            workspace
-                .composition
-                .snapshot_undo_coalesced(&format!("text:{clip_id}"));
-            if let Some(active) = &mut workspace.composition.active
-                && let Some(stored) = active
-                    .text_clips
-                    .iter_mut()
-                    .find(|item| item.clip_id == clip_id)
-            {
-                *stored = clip;
-            }
-            workspace.composition.mark_changed();
-        }
-    });
-    if track_locked {
-        ui.small("Piste verrouillée : déverrouille-la pour modifier ce clip.");
-    } else {
-        ui.add_space(8.0);
-        let delete_btn = egui::Button::new(
-            egui::RichText::new("🗑 Supprimer le clip").color(egui::Color32::from_rgb(235, 87, 87)),
-        );
-        if ui
-            .add(delete_btn)
-            .on_hover_text("Supprimer ce clip de la timeline (Suppr)")
-            .clicked()
-        {
-            workspace.composition.remove_selected();
-        }
-    }
-}
-
-fn edit_selected_text_multi(
-    ui: &mut egui::Ui,
-    workspace: &mut StudioWorkspace,
-    selected_ids: &[String],
-) {
-    let Some(composition) = workspace.composition.active.as_ref() else {
-        return;
-    };
-    let clips: Vec<TextClip> = composition
-        .text_clips
-        .iter()
-        .filter(|clip| selected_ids.contains(&clip.clip_id))
-        .cloned()
-        .collect();
-    if clips.is_empty() {
-        return;
-    }
-    let any_track_locked = clips
-        .iter()
-        .any(|clip| composition.track_is_locked(&clip.track_id));
-
-    ui.label(
-        egui::RichText::new(format!("TEXTE À L’ÉCRAN ({} CLIPS)", clips.len()))
-            .small()
-            .strong(),
-    );
-    ui.add_space(6.0);
-
-    ui.add_enabled_ui(!any_track_locked, |ui| {
-        let mut text_label = format!("[ Textes multiples · {} phrases distinctes ]", clips.len());
-        ui.label("Texte");
-        ui.add_enabled(
-            false,
-            egui::TextEdit::multiline(&mut text_label).desired_rows(2),
-        );
-        ui.small("🔒 Chaque clip conserve son texte individuel.");
-        ui.add_space(6.0);
-
-        let min_start = clips.iter().map(|c| c.start_us).min().unwrap_or(0);
-        let max_end = clips
-            .iter()
-            .map(|c| c.start_us.saturating_add(c.duration_us))
-            .max()
-            .unwrap_or(0);
-        let span_seconds = (max_end.saturating_sub(min_start)) as f64 / 1_000_000.0;
-        let start_seconds = min_start as f64 / 1_000_000.0;
-        ui.horizontal(|ui| {
-            ui.label("Début premier clip");
-            ui.monospace(format_timestamp(start_seconds));
-        });
-        ui.horizontal(|ui| {
-            ui.label("Étendue totale");
-            ui.monospace(format_timestamp(span_seconds));
-        });
-        ui.add_space(6.0);
-
-        let mut changed_size = None;
-        let mut changed_color = None;
-        let mut changed_alignment = None;
-        let mut changed_pos = None;
-        let mut changed_bold = None;
-
-        let all_same_size = clips
-            .windows(2)
-            .all(|w| (w[0].font_size_px - w[1].font_size_px).abs() < 0.1);
-        let mut size = clips[0].font_size_px;
-        ui.horizontal(|ui| {
-            ui.label("Taille");
-            if ui
-                .add(
-                    egui::DragValue::new(&mut size)
-                        .range(8.0..=512.0)
-                        .speed(1.0)
-                        .suffix(" px"),
-                )
-                .changed()
-            {
-                changed_size = Some(size);
-            }
-            if !all_same_size && changed_size.is_none() {
-                ui.small("(variées)");
-            }
-        });
-
-        let all_same_color = clips.windows(2).all(|w| w[0].color_hex == w[1].color_hex);
-        let rgb =
-            crate::editing_studio::parse_color(&clips[0].color_hex).unwrap_or([255, 255, 255]);
-        let mut color = color_from_rgb(rgb);
-        ui.horizontal(|ui| {
-            ui.label("Couleur");
-            if ui.color_edit_button_srgba(&mut color).changed() {
-                changed_color = Some(format!(
-                    "#{:02X}{:02X}{:02X}",
-                    color.r(),
-                    color.g(),
-                    color.b()
-                ));
-            }
-            if !all_same_color && changed_color.is_none() {
-                ui.small("(variées)");
-            }
-        });
-
-        ui.horizontal(|ui| {
-            ui.label("Alignement");
-            for (alignment, label) in [
-                (TextAlignment::Left, "Gauche"),
-                (TextAlignment::Center, "Centre"),
-                (TextAlignment::Right, "Droite"),
-            ] {
-                let all_match = clips.iter().all(|c| c.alignment == alignment);
-                if ui.selectable_label(all_match, label).clicked() {
-                    changed_alignment = Some(alignment);
-                }
-            }
-        });
-
-        let mut x_percent = clips[0].x_percent;
-        let mut y_percent = clips[0].y_percent;
-        ui.horizontal(|ui| {
-            ui.label("Position");
-            let mut pos_changed = false;
-            pos_changed |= ui
-                .add(
-                    egui::DragValue::new(&mut x_percent)
-                        .range(0.0..=100.0)
-                        .speed(0.5)
-                        .suffix(" % X"),
-                )
-                .changed();
-            pos_changed |= ui
-                .add(
-                    egui::DragValue::new(&mut y_percent)
-                        .range(0.0..=100.0)
-                        .speed(0.5)
-                        .suffix(" % Y"),
-                )
-                .changed();
-            if pos_changed {
-                changed_pos = Some((x_percent, y_percent));
-            }
-        });
-
-        let all_bold = clips.iter().all(|c| c.bold);
-        let mut bold = all_bold;
-        if ui.checkbox(&mut bold, "Gras").changed() {
-            changed_bold = Some(bold);
-        }
-
-        let any_change = changed_size.is_some()
-            || changed_color.is_some()
-            || changed_alignment.is_some()
-            || changed_pos.is_some()
-            || changed_bold.is_some();
-
-        if any_change {
-            workspace
-                .composition
-                .snapshot_undo_coalesced("text:batch_styling");
-            if let Some(active) = &mut workspace.composition.active {
-                for clip in &mut active.text_clips {
-                    if selected_ids.contains(&clip.clip_id) {
-                        if let Some(size) = changed_size {
-                            clip.font_size_px = size;
-                        }
-                        if let Some(ref color) = changed_color {
-                            clip.color_hex = color.clone();
-                        }
-                        if let Some(alignment) = changed_alignment {
-                            clip.alignment = alignment;
-                        }
-                        if let Some((x, y)) = changed_pos {
-                            clip.x_percent = x;
-                            clip.y_percent = y;
-                        }
-                        if let Some(bold) = changed_bold {
-                            clip.bold = bold;
-                        }
-                    }
-                }
-            }
-            workspace.composition.mark_changed();
-        }
-
-        ui.add_space(12.0);
-        let delete_btn = egui::Button::new(
-            egui::RichText::new(format!("Supprimer les {} clips sélectionnés", clips.len()))
-                .color(ERROR()),
-        );
-        if ui.add(delete_btn).clicked() {
-            workspace.composition.remove_selected();
-        }
-    });
-
-    if any_track_locked {
-        ui.add_space(4.0);
-        ui.small("Certains clips sélectionnés se trouvent sur une piste verrouillée.");
-    }
 }
 
 fn edit_selected_multi_summary(
@@ -6117,12 +5858,15 @@ fn edit_selected_multi_summary(
         return;
     };
     let mut text_count = 0;
+    let mut graphic_count = 0;
     let mut video_count = 0;
     let mut image_count = 0;
     let mut audio_count = 0;
     for id in selected_ids {
         if composition.text_clips.iter().any(|c| &c.clip_id == id) {
             text_count += 1;
+        } else if composition.graphic_clips.iter().any(|c| &c.clip_id == id) {
+            graphic_count += 1;
         } else if composition.video_clips.iter().any(|c| &c.clip_id == id) {
             video_count += 1;
         } else if composition.image_clips.iter().any(|c| &c.clip_id == id) {
@@ -6143,6 +5887,9 @@ fn edit_selected_multi_summary(
     ui.label("Éléments inclus :");
     if text_count > 0 {
         ui.label(format!("• {text_count} clip(s) texte"));
+    }
+    if graphic_count > 0 {
+        ui.label(format!("• {graphic_count} composant(s) graphique(s)"));
     }
     if video_count > 0 {
         ui.label(format!("• {video_count} clip(s) vidéo"));
@@ -7909,6 +7656,41 @@ fn paint_timeline(
                         }
                     }),
             );
+            clips.extend(composition.graphic_clips.iter().filter_map(|clip| {
+                if hidden_tracks.contains(&clip.track_id) || folded_members.contains(&clip.clip_id) {
+                    return None;
+                }
+                let collapsed = composition.template_instances.iter().find(|instance| {
+                    instance.is_collapsed && instance.master_clip_id == clip.clip_id
+                });
+                let (label, kind_label, start_us, duration_us) = if let Some(instance) = collapsed {
+                    let name = crate::editing_studio::find_any_manifest(&instance.template_id)
+                        .map(|manifest| manifest.name)
+                        .unwrap_or_else(|_| instance.template_id.clone());
+                    (
+                        format!("{name} · {} pistes", instance.track_ids.len()),
+                        "TEMPLATE",
+                        instance.start_us,
+                        instance.duration_us,
+                    )
+                } else {
+                    (clip.label.clone(), "GRAPHISME", clip.start_us, clip.duration_us)
+                };
+                Some(TimelineClip {
+                    id: clip.clip_id.clone(),
+                    label,
+                    kind_label,
+                    start_us,
+                    duration_us,
+                    row: track_row(track_layout, &clip.track_id),
+                    fill: CLIP_SEQUENCER_BODY(),
+                    kind: TimelineClipKind::Graphic,
+                    disabled: composition.clip_is_disabled(&clip.clip_id),
+                    effect_count: 0,
+                    variation_labels: clip_state_labels(composition, &clip.clip_id, Vec::new()),
+                    media: None,
+                })
+            }));
             clips.extend(composition.quiz_clips.iter().map(|clip| {
                 let template = crate::quiz_video::get_template(&clip.draft.template_id);
                 TimelineClip {
@@ -8221,7 +8003,7 @@ fn paint_timeline(
                 TimelineClipKind::Text => CLIP_TEXT_HEAD(),
                 TimelineClipKind::Audio => CLIP_AUDIO_HEAD(),
                 TimelineClipKind::Quiz => ACCENT(),
-                TimelineClipKind::Sequencer => CLIP_SEQUENCER_HEAD(),
+                TimelineClipKind::Graphic | TimelineClipKind::Sequencer => CLIP_SEQUENCER_HEAD(),
             }
         };
         if timeline_drop_preview_clip_id.as_deref() == Some(clip.id.as_str()) {
@@ -8347,7 +8129,7 @@ fn paint_timeline(
                         },
                     );
                 }
-                TimelineClipKind::Text | TimelineClipKind::Quiz | TimelineClipKind::Sequencer => {}
+                TimelineClipKind::Text | TimelineClipKind::Graphic | TimelineClipKind::Quiz | TimelineClipKind::Sequencer => {}
             }
         }
         if clip.kind == TimelineClipKind::Sequencer {
@@ -10382,6 +10164,7 @@ enum TimelineClipKind {
     Video,
     Image,
     Text,
+    Graphic,
     Audio,
     Quiz,
     Sequencer,
@@ -10544,7 +10327,8 @@ fn panel_with_margin(ui: &mut egui::Ui, margin: i8, add_contents: impl FnOnce(&m
 mod sequence_drag_tests {
     use super::*;
     use crate::editing_studio::{
-        CompositionAsset, CompositionAssetKind, CompositionTrack, TextClip, VideoClip,
+        CompositionAsset, CompositionAssetKind, CompositionTrack, TextAlignment, TextClip,
+        VideoClip,
     };
 
     #[test]
@@ -12439,5 +12223,153 @@ mod sequence_drag_tests {
             workspace.composition.media_import_pending(),
             "le dépôt sur SOURCES DU PROJET non vide doit lancer l’import"
         );
+    }
+
+    #[test]
+    fn text_inspector_header_does_not_overlap_body_and_switches_tabs() {
+        let ctx = egui::Context::default();
+        let mut workspace = StudioWorkspace::default();
+        let mut composition = Composition::blank("project", "Test Inspecteur");
+        composition.tracks.push(CompositionTrack {
+            track_id: "track-text".into(),
+            name: "Texte 1".into(),
+            locked: false,
+            visible: true,
+            muted: false,
+        });
+        composition.text_clips.push(crate::editing_studio::TextClip {
+            clip_id: "clip-1".into(),
+            track_id: "track-text".into(),
+            start_us: 0,
+            duration_us: 2_000_000,
+            text: "Votre texte".into(),
+            font_size_px: 72.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: crate::editing_studio::TextAlignment::Center,
+            bold: true,
+            box_style: None,
+        });
+        workspace.composition.active = Some(composition);
+        workspace.composition.selected_clip_id = Some("clip-1".into());
+        let mut editor_ui = EditingStudioUiState::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 760.0));
+
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    inspector_panel(ui, ctx, &mut workspace, &mut editor_ui, "Projet", true);
+                });
+            },
+        );
+
+        let mut textes = Vec::new();
+        fn gather(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+            match shape {
+                egui::Shape::Text(text) => {
+                    out.push((text.galley.text().to_owned(), text.visual_bounding_rect()));
+                }
+                egui::Shape::Vec(children) => {
+                    for child in children {
+                        gather(child, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for clipped in &output.shapes {
+            gather(&clipped.shape, &mut textes);
+        }
+
+        let tab_text = textes
+            .iter()
+            .find(|(text, _)| text == "Texte")
+            .expect("onglet Texte visible")
+            .1;
+        let anim_tab = textes
+            .iter()
+            .find(|(text, _)| text == "Animation")
+            .expect("onglet Animation visible")
+            .1;
+        let basique = textes
+            .iter()
+            .find(|(text, _)| text == "Basique")
+            .expect("sous-onglet Basique visible")
+            .1;
+        // L'en-tête mesure 36 pt depuis le bord du panneau : le sous-onglet
+        // Basique doit démarrer nettement en dessous des onglets Texte/Animation.
+        assert!(
+            basique.top() > tab_text.bottom() + 12.0,
+            "chevauchement détecté : basique.top()={} tab_text.bottom()={}",
+            basique.top(),
+            tab_text.bottom()
+        );
+        assert!(
+            !textes.iter().any(|(text, _)| text == "ANIMATION"),
+            "la section images-clés ne doit pas être dupliquée sous l'onglet Texte"
+        );
+        let police_label = textes
+            .iter()
+            .find(|(text, _)| text == "Police")
+            .expect("libellé Police visible")
+            .1;
+        let align_label = textes
+            .iter()
+            .find(|(text, _)| text == "Alignement")
+            .expect("libellé Alignement visible")
+            .1;
+        let hex_label = textes
+            .iter()
+            .find(|(text, _)| text == "#FFFFFF")
+            .expect("valeur hex visible")
+            .1;
+        assert!(
+            (police_label.left() - align_label.left()).abs() < 1.0,
+            "les libellés doivent être alignés à gauche : Police={} Alignement={}",
+            police_label.left(),
+            align_label.left()
+        );
+        assert!(
+            hex_label.left() > align_label.right(),
+            "la colonne des contrôles doit démarrer après le plus long libellé : hex={} align_right={}",
+            hex_label.left(),
+            align_label.right()
+        );
+
+        // Cliquer sur l'onglet Animation bascule réellement vers Recettes / Images-clés.
+        let mut switched = Vec::new();
+        for pressed in [true, false] {
+            let next = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events: vec![
+                        egui::Event::PointerMoved(anim_tab.center()),
+                        egui::Event::PointerButton {
+                            pos: anim_tab.center(),
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        inspector_panel(ui, ctx, &mut workspace, &mut editor_ui, "Projet", true);
+                    });
+                },
+            );
+            switched.clear();
+            for clipped in &next.shapes {
+                gather(&clipped.shape, &mut switched);
+            }
+        }
+        assert!(switched.iter().any(|(text, _)| text == "Recettes"));
+        assert!(switched.iter().any(|(text, _)| text == "Images-clés"));
     }
 }

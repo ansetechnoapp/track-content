@@ -105,6 +105,33 @@ pub(super) struct ArtifactIoState {
     audio_preview_cancel: Option<Arc<AtomicBool>>,
 }
 
+impl ArtifactIoState {
+    pub(super) fn audio_project_mismatch(&self, project_id: &str) -> bool {
+        self.audio_context
+            .as_ref()
+            .is_some_and(|(context_project_id, _, _, _)| context_project_id != project_id)
+    }
+}
+
+#[cfg(test)]
+mod artifact_audio_preview_isolation_tests {
+    use super::ArtifactIoState;
+
+    #[test]
+    fn audio_preview_reports_only_an_active_cross_project_mismatch() {
+        let mut state = ArtifactIoState::default();
+        assert!(!state.audio_project_mismatch("project-b"));
+        state.audio_context = Some((
+            "project-a".to_owned(),
+            "storage-ref".to_owned(),
+            "hash".to_owned(),
+            1,
+        ));
+        assert!(state.audio_project_mismatch("project-b"));
+        assert!(!state.audio_project_mismatch("project-a"));
+    }
+}
+
 #[derive(Clone)]
 struct ArtifactDialogContext {
     generation: u64,
@@ -991,6 +1018,107 @@ impl TrackContentApp {
                 ctx.request_repaint_after(Duration::from_millis(100));
             }
         }
+    }
+
+    pub(super) fn artifact_preview_state(&self) -> serde_json::Value {
+        use serde_json::json;
+
+        fn optional(value: &str) -> Option<&str> {
+            (!value.is_empty()).then_some(value)
+        }
+        let action_key = |action: &ArtifactAction| match action {
+            ArtifactAction::Video => "video",
+            ArtifactAction::Image => "image",
+            ArtifactAction::Text { copy: true } => "text_copy",
+            ArtifactAction::Text { copy: false } => "text",
+            ArtifactAction::Export(_) => "export",
+        };
+        let active_job = self.artifacts.io.active_artifact_job.as_ref().map(|job| {
+            json!({
+                "project_id": job.project_id,
+                "artifact_id": job.artifact.artifact_id,
+                "action": action_key(&job.action),
+            })
+        });
+        let audio_project_id = self
+            .artifacts
+            .io
+            .audio_context
+            .as_ref()
+            .map(|(project_id, _, _, _)| project_id.as_str());
+        let text = self
+            .artifacts
+            .text
+            .as_ref()
+            .filter(|_| self.artifacts.job_project == self.shell.project_id)
+            .map(|(artifact_id, sha256, _)| {
+                json!({
+                    "project_id": self.artifacts.job_project,
+                    "artifact_id": artifact_id,
+                    "sha256": sha256,
+                    "loaded": true,
+                })
+            });
+        json!({
+            "project_id": optional(&self.artifacts.video_preview_project_id),
+            "video_preview_name": self.artifacts.video_preview_name,
+            "audio_preview_name": self.artifacts.audio_preview_name,
+            "image_preview_artifact_id": optional(&self.artifacts.image_preview_artifact_id),
+            "video": {
+                "project_id": optional(&self.artifacts.video_preview_project_id),
+                "artifact_id": self.artifacts.io.video_artifact_id,
+                "name": self.artifacts.video_preview_name,
+                "loading": self.artifacts.video_preview_loading,
+                "ready": self.artifacts.player.external_video_path.is_some(),
+                "error": self.artifacts.video_preview_error,
+            },
+            "image": {
+                "project_id": optional(&self.artifacts.image_project),
+                "artifact_id": optional(&self.artifacts.image_preview_artifact_id),
+                "tool_id": optional(&self.artifacts.image_preview_tool_id),
+                "name": self.artifacts.image_preview.as_ref().map(|(name, _)| name.as_str()),
+                "ready": self.artifacts.image_preview.is_some(),
+            },
+            "audio": {
+                "project_id": audio_project_id,
+                "name": self.artifacts.audio_preview_name,
+                "loading": self.artifacts.audio_preview_loading,
+                "ready": self.artifacts.audio_player.is_open(),
+                "error": self.artifacts.audio_preview_error,
+            },
+            "text": text,
+            "active_job": active_job,
+            "job_busy": self.artifacts.jobs.busy(),
+        })
+    }
+
+    pub(super) fn artifact_text_preview_screen(&self, ui: &mut egui::Ui) {
+        if self.artifacts.job_project != self.shell.project_id {
+            return;
+        }
+        let Some((artifact_id, sha256, content)) = &self.artifacts.text else {
+            return;
+        };
+        let name = self
+            .shell
+            .artifacts
+            .iter()
+            .find(|artifact| {
+                artifact.artifact_id == *artifact_id && artifact.sha256 == *sha256
+            })
+            .map(|artifact| artifact.name.as_str())
+            .unwrap_or(artifact_id.as_str());
+        ui.add_space(12.0);
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            ui.heading(format!("Aperçu texte · {name}"));
+            ui.small("Contenu chargé en lecture seule depuis l’artefact du projet actif.");
+            egui::ScrollArea::vertical()
+                .id_salt("artifact-text-preview")
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    ui.monospace(content);
+                });
+        });
     }
 
     pub(super) fn artifact_audio_preview_screen(&mut self, ui: &mut egui::Ui) {

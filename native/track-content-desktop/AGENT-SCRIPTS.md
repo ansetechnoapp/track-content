@@ -50,6 +50,17 @@ Si `project_id` est omis, le run est rangé sous `desktop-global`. Les opératio
 
 Cette commande ne rend pas les autres modules `/tools` exécutables à elle seule. Chaque adaptateur reste bloqué tant que ses précontrôles, ses réglages et ses résultats ne sont pas portés et vérifiés dans le catalogue natif.
 
+## Découverte des schémas, des raccourcis et des séquences
+
+```powershell
+track-content-desktop.exe agent schema list
+track-content-desktop.exe agent schema show agent-capabilities.v1
+track-content-desktop.exe agent shortcuts
+track-content-desktop.exe editing-studio timeline sequence .\sequence-request.json
+```
+
+`agent schema list` et `agent schema show` impriment les schémas JSON embarqués du binaire : l’identifiant est le nom de fichier sans `.schema.json`. `agent shortcuts` décrit les raccourcis clavier réels par contexte, avec la garde appliquée et la commande CLI équivalente lorsqu’elle existe; il ne remplace pas une commande métier. `timeline sequence` applique un lot atomique de `SequenceEdit` (`create`, `add_clip`, `reorder_clip`, `move_clip`) avec `expected_revision`; le même tableau peut accompagner `timeline edit` dans `sequence_operations`, après les `operations`. Voir le [guide CLI](docs/agent-first-cli.md#construire-une-composition-dans-timeline).
+
 ## Recherche B-roll dans le navigateur intégré
 
 `agent-control.mjs broll-search` ouvre les recherches publiques Pexels, Pixabay, Mixkit, Coverr et Openverse dans le profil CEF isolé **Recherche B-roll**. Il attend une confirmation CDP de la page avant de répondre `loaded`; un défi anti-bot, une connexion, une 404 ou un délai est rendu comme un état distinct, jamais comme une page chargée. `--window-session-id` choisit la fenêtre Desktop et `--browser-profile` le profil; la commande s’arrête si le profil manque et ne bascule pas vers **Personnel**. Les filtres URL observés sont l’orientation paysage et le 4K sur Pexels, et le 4K sur Pixabay. Le formulaire Mixkit transforme la recherche en `/free-stock-video/discover/<slug>/`; sa route `/search/?s=` directe renvoie une 404.
@@ -70,7 +81,7 @@ Lire [le guide des sites, licences et méthodes B-roll](../../memory/agents/10-r
 
 ## Frames de conception et retours du Studio de montage
 
-Le parcours groupé `video.studio-review-publish` accepte une planche de frames et des versions MP4, les dépose par les commandes ci-dessous, conserve les demandes idempotentes et révèle la bonne vue dans la fenêtre ouverte. Chaque scène de conception doit contenir exactement douze images distinctes, numérotées de 1 à 12; les versions d’une frame ne comptent pas comme des frames supplémentaires. Le [manifeste v2 et la commande](../../tools/video-production/README.md#dépôt-de-revue-dans-le-studio-ouvert) sont la référence d’exécution. `node native/track-content-desktop/agent-control.mjs studio <project-id> design|frame|video|montage_video|timeline|text_audio_workbench` sélectionne le projet canonique et la vue, même si ses anciennes données métier ne sont pas importées. `desktop status` expose aussi `state.studio`.
+Le parcours groupé `video.studio-review-publish` accepte une planche de frames et des versions MP4, les dépose par les commandes ci-dessous, conserve les demandes idempotentes et révèle la bonne vue dans la fenêtre ouverte. Chaque scène de conception doit contenir exactement douze images distinctes, numérotées de 1 à 12; les versions d’une frame ne comptent pas comme des frames supplémentaires. Le [manifeste v2 et la commande](../../tools/video-production/README.md#dépôt-de-revue-dans-le-studio-ouvert) sont la référence d’exécution. `node native/track-content-desktop/agent-control.mjs studio <project-id> design|frame|video|montage_video|comparison|timeline|text_audio_workbench|audio_workbench|script_visuals|rhythm|code_artefacts` sélectionne le projet canonique et la vue, même si ses anciennes données métier ne sont pas importées. `studio_panels` contrôle les panneaux de montage, l’outil Rythme, les vues visibles par projet et le nombre de colonnes de la planche (1 à 6 via la commande); voir le tableau du [contrat live](docs/agent-first/live-control.md#commandes-du-studio). `desktop status` expose aussi `state.studio`.
 
 ```powershell
 track-content-desktop.exe editing-studio design board <project-id>
@@ -91,9 +102,14 @@ track-content-desktop.exe editing-studio timeline show <project-id> <composition
 track-content-desktop.exe editing-studio timeline cut-candidates <request.json>
 track-content-desktop.exe editing-studio timeline create <request.json>
 track-content-desktop.exe editing-studio timeline edit <request.json>
+track-content-desktop.exe editing-studio template show <template-id>
+track-content-desktop.exe editing-studio recap plan <request.json>
+track-content-desktop.exe editing-studio recap generate <request.json>
 ```
 
 `timeline cut-candidates` analyse sans mutation les changements visuels du clip vidéo donné avec FFmpeg, vérifie l’empreinte de sa source et refuse une révision périmée. Il retourne au plus 200 candidats; `source_us` est le timestamp brut du détecteur et `timeline_us` est converti puis aligné sur la cadence de la composition. Ce sont des repères de plan, pas des décisions de coupe; l’agent doit vérifier les exemples de l’utilisateur ainsi que l’image et le son avant de préparer le lot `timeline edit`. Le partage **Continuer les découpes** ajoute au bundle local une demande d’exécution, les `example_clip_ids` et les `target_clip_ids`; l’agent inclut aussi le hash source dans `expected_asset_hashes` afin que le CLI refuse d’appliquer un lot si le média a changé.
+
+Le catalogue `agent capabilities editing-studio` décrit aussi les actions du séquenceur d’images (`add_image_sequencer`, `update_image_sequencer`, `edit_image_sequencer_slots`) et `assemble_video_ab`. Elles passent par `timeline edit` et le contrôle de révision habituel; les séquenceurs exigent des images importées et une piste déverrouillée, tandis que A/B exige deux vidéos contiguës dans la même séquence narrative. `template show` affiche les valeurs par défaut, les bornes, les pistes et l’aperçu de recette avant `template apply`; il expose aussi `linked_skill_verification`. N’utiliser comme version contrôlée que l’état `verified`; `mismatch` conserve le Markdown et les règles chargées pour inspection tout en signalant que le pin ne correspond plus.
 
 ```json
 {

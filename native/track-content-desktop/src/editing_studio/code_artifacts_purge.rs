@@ -59,9 +59,29 @@ pub fn classify_project_artifact(
     project_title: &str,
 ) -> Result<(), String> {
     let roots = ProjectArtifactRoots::for_project_id(project_id)?;
-    let render_state = super::code_artifacts_scanner::discover_render_locks(&roots)?;
-    let snapshot = scan_project_code_artifacts_at(
+    classify_project_artifact_at(
         &roots,
+        relative_path,
+        role,
+        operator,
+        compositions,
+        timeline_verified,
+        project_title,
+    )
+}
+
+pub(crate) fn classify_project_artifact_at(
+    roots: &ProjectArtifactRoots,
+    relative_path: &str,
+    role: ArtifactCreativeRole,
+    operator: &str,
+    compositions: &[Composition],
+    timeline_verified: bool,
+    project_title: &str,
+) -> Result<(), String> {
+    let render_state = super::code_artifacts_scanner::discover_render_locks(roots)?;
+    let snapshot = scan_project_code_artifacts_at(
+        roots,
         project_title,
         compositions,
         timeline_verified,
@@ -92,6 +112,74 @@ pub fn classify_project_artifact(
     )
 }
 
+pub(crate) fn verify_live_project_quiet(project_id: &str) -> Result<(), String> {
+    let status = crate::agent_runtime::store::Store::open()
+        .and_then(|store| store.status())
+        .map_err(|error| format!("État Desktop non vérifiable avant purge : {error}"))?;
+    validate_live_purge_state(project_id, &status)
+}
+
+fn validate_live_purge_state(project_id: &str, status: &serde_json::Value) -> Result<(), String> {
+    let sessions = status
+        .get("sessions")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("État Desktop sans liste de sessions vérifiable.")?;
+    let mut matching_session = false;
+    for session in sessions {
+        let state = session
+            .get("state")
+            .ok_or("Session Desktop sans état vérifiable.")?;
+        let render_status = state
+            .pointer("/studio/render_status")
+            .ok_or("État de rendu Desktop incomplet; purge annulée.")?;
+        let render_running = match render_status {
+            serde_json::Value::Null => false,
+            serde_json::Value::Object(map) => map
+                .get("running")
+                .and_then(serde_json::Value::as_bool)
+                .ok_or("État de rendu Desktop incomplet; purge annulée.")?,
+            _ => return Err("État de rendu Desktop incomplet; purge annulée.".to_owned()),
+        };
+        if render_running {
+            return Err("Un rendu Desktop est actif; purge annulée.".to_owned());
+        }
+        let session_project_id = state
+            .pointer("/studio/project_id")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("Projet Desktop de la session non vérifiable; purge annulée.")?;
+        if session_project_id != project_id {
+            continue;
+        }
+        matching_session = true;
+        for key in [
+            "loaded",
+            "loading",
+            "load_failed",
+            "dirty",
+            "saving",
+            "media_import_pending",
+        ] {
+            let value = state
+                .pointer(&format!("/timeline/{key}"))
+                .and_then(serde_json::Value::as_bool)
+                .ok_or("État de timeline Desktop incomplet; purge annulée.")?;
+            let blocked = match key {
+                "loaded" => !value,
+                _ => value,
+            };
+            if blocked {
+                return Err(format!(
+                    "La timeline Desktop n’est pas vérifiée et enregistrée ({key}); purge annulée."
+                ));
+            }
+        }
+    }
+    if !matching_session {
+        return Err("Aucune session Desktop fraîche du projet; purge annulée.".to_owned());
+    }
+    Ok(())
+}
+
 pub fn delete_artifact_direct(
     project_id: &str,
     relative_path: &str,
@@ -100,8 +188,10 @@ pub fn delete_artifact_direct(
     timeline_verified: bool,
     local_render_active: bool,
     operator: &str,
+    creative_role: Option<ArtifactCreativeRole>,
     dry_run: bool,
 ) -> Result<ArtifactPurgeOutcome, String> {
+    verify_live_project_quiet(project_id)?;
     let roots = ProjectArtifactRoots::for_project_id(project_id)?;
     let mut compositions = current_compositions.to_vec();
     let fresh = super::StudioStore::open()
@@ -117,6 +207,7 @@ pub fn delete_artifact_direct(
         timeline_verified,
         local_render_active,
         operator,
+        creative_role,
         dry_run,
         render_state,
         || {
@@ -126,10 +217,12 @@ pub fn delete_artifact_direct(
                     format!("Impossible de revérifier les chronologies avant purge : {error}")
                 })
         },
+        || verify_live_project_quiet(project_id),
+        |_| Ok(()),
     )
 }
 
-pub(crate) fn delete_artifact_direct_at<F>(
+pub(crate) fn delete_artifact_direct_at<F, G, H>(
     roots: &ProjectArtifactRoots,
     relative_path: &str,
     project_title: &str,
@@ -137,12 +230,17 @@ pub(crate) fn delete_artifact_direct_at<F>(
     timeline_verified: bool,
     local_render_active: bool,
     operator: &str,
+    creative_role: Option<ArtifactCreativeRole>,
     dry_run: bool,
     render_state: RenderLockState,
     reload_compositions: F,
+    verify_live_state: G,
+    verify_expected_fingerprint: H,
 ) -> Result<ArtifactPurgeOutcome, String>
 where
     F: FnOnce() -> Result<Vec<Composition>, String>,
+    G: Fn() -> Result<(), String>,
+    H: Fn(&ScannedProjectArtifact) -> Result<(), String>,
 {
     let normalized = normalize_relative_path(relative_path)?;
     let snapshot = scan_project_code_artifacts_at(
@@ -161,6 +259,7 @@ where
     validate_purge_snapshot(&snapshot, artifact)?;
     let target = resolve_allowed_target(roots, artifact)?;
     verify_target_fingerprint(artifact, &target)?;
+    verify_live_state()?;
 
     if dry_run {
         return Ok(ArtifactPurgeOutcome {
@@ -182,6 +281,7 @@ where
     if local_render_active || !latest_render_state.lock_files.is_empty() {
         return Err("Un calcul ou un bail de rendu est actif; purge annulée.".to_owned());
     }
+    verify_live_state()?;
 
     let latest_snapshot = scan_project_code_artifacts_at(
         roots,
@@ -199,6 +299,12 @@ where
     validate_purge_snapshot(&latest_snapshot, artifact)?;
     let target = resolve_allowed_target(roots, artifact)?;
     verify_target_fingerprint(artifact, &target)?;
+    verify_expected_fingerprint(artifact)?;
+    if artifact.is_directory
+        && super::code_artifacts_scanner::directory_contains_source_recipe(&target)?
+    {
+        return Err("Le dossier contient des recettes de sources protégées; purge annulée.".to_owned());
+    }
 
     let bytes = artifact.size_bytes;
     let sha256 = artifact.sha256.clone();
@@ -219,9 +325,41 @@ where
             sha256: sha256.clone(),
             reason: reason.to_owned(),
             operator: normalize_operator(operator),
-            creative_role: None,
+            creative_role,
         },
     )?;
+
+    let target = match (|| -> Result<PathBuf, String> {
+        let target = resolve_allowed_target(roots, artifact)?;
+        verify_target_fingerprint(artifact, &target)?;
+        verify_expected_fingerprint(artifact)?;
+        verify_live_state()?;
+        if artifact.is_directory
+            && super::code_artifacts_scanner::directory_contains_source_recipe(&target)?
+        {
+            return Err("Le dossier contient des recettes de sources protégées; purge annulée.".to_owned());
+        }
+        Ok(target)
+    })() {
+        Ok(target) => target,
+        Err(error) => {
+            let _ = append_lifecycle_event(
+                roots,
+                ArtifactLifecycleEvent {
+                    event_id: event_id("purge-failed"),
+                    timestamp_ms: now_ms(),
+                    action: ArtifactLifecycleAction::PurgeFailed,
+                    relative_path: relative_path.clone(),
+                    bytes_freed: 0,
+                    sha256: sha256.clone(),
+                    reason: error.clone(),
+                    operator: normalize_operator(operator),
+                    creative_role,
+                },
+            );
+            return Err(error);
+        }
+    };
 
     let removal = if artifact.is_directory {
         fs::remove_dir_all(&target)
@@ -240,7 +378,7 @@ where
                 sha256: sha256.clone(),
                 reason: error.to_string(),
                 operator: normalize_operator(operator),
-                creative_role: None,
+                creative_role,
             },
         );
         return Err(format!(
@@ -259,7 +397,7 @@ where
             sha256: sha256.clone(),
             reason: reason.to_owned(),
             operator: normalize_operator(operator),
-            creative_role: None,
+            creative_role,
         },
     ) {
         return Err(format!(
@@ -607,6 +745,7 @@ mod tests {
         code_artifacts_scanner::{ProjectArtifactRoots, RenderLockState},
     };
     use std::sync::atomic::{AtomicU64, Ordering};
+    use serde_json::json;
 
     static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 
@@ -659,6 +798,152 @@ mod tests {
     }
 
     #[test]
+    fn live_purge_guard_rejects_dirty_saving_and_render_states() {
+        let quiet = serde_json::json!({
+            "sessions": [{"state": {
+                "studio": {
+                    "project_id": "projet-test",
+                    "render_status": {"running": false}
+                },
+                "timeline": {
+                    "loaded": true,
+                    "loading": false,
+                    "load_failed": false,
+                    "dirty": false,
+                    "saving": false,
+                    "media_import_pending": false
+                }
+            }}]
+        });
+        validate_live_purge_state("projet-test", &quiet).unwrap();
+        let mut null_render_status = quiet.clone();
+        null_render_status["sessions"][0]["state"]["studio"]["render_status"] =
+            serde_json::Value::Null;
+        validate_live_purge_state("projet-test", &null_render_status).unwrap();
+        assert!(validate_live_purge_state("projet-test", &json!({"sessions": []})).is_err());
+        let mut other_project = quiet.clone();
+        other_project["sessions"][0]["state"]["studio"]["project_id"] = json!("autre-projet");
+        assert!(validate_live_purge_state("projet-test", &other_project).is_err());
+        let mut missing_render_state = quiet.clone();
+        missing_render_state["sessions"][0]["state"]["studio"]
+            .as_object_mut()
+            .unwrap()
+            .remove("render_status");
+        assert!(validate_live_purge_state("projet-test", &missing_render_state).is_err());
+        let mut malformed_render_state = quiet.clone();
+        malformed_render_state["sessions"][0]["state"]["studio"]["render_status"]["running"] =
+            serde_json::Value::Null;
+        assert!(validate_live_purge_state("projet-test", &malformed_render_state).is_err());
+        let mut missing_project = quiet.clone();
+        missing_project["sessions"][0]["state"]
+            .as_object_mut()
+            .unwrap()
+            .remove("studio");
+        assert!(validate_live_purge_state("projet-test", &missing_project).is_err());
+        for pointer in [
+            "/sessions/0/state/timeline/dirty",
+            "/sessions/0/state/timeline/saving",
+            "/sessions/0/state/timeline/loading",
+            "/sessions/0/state/timeline/media_import_pending",
+            "/sessions/0/state/studio/render_status/running",
+        ] {
+            let mut blocked = quiet.clone();
+            *blocked.pointer_mut(pointer).unwrap() = serde_json::Value::Bool(true);
+            assert!(validate_live_purge_state("projet-test", &blocked).is_err(), "{pointer}");
+        }
+        let mut incomplete = quiet.clone();
+        incomplete["sessions"][0]["state"]["timeline"].as_object_mut().unwrap().remove("saving");
+        assert!(validate_live_purge_state("projet-test", &incomplete).is_err());
+    }
+
+    #[test]
+    fn purge_rechecks_live_state_before_deleting() {
+        let temp = TempRoot::new();
+        let roots = roots(&temp.0);
+        let target = roots
+            .production_directory
+            .as_ref()
+            .unwrap()
+            .join("pixi-preview/renders/scene-240p.mp4");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(&target, b"preview").unwrap();
+        let result = delete_artifact_direct_at(
+            &roots,
+            "production/pixi-preview/renders/scene-240p.mp4",
+            "Projet test",
+            &[],
+            true,
+            false,
+            "agent_cli",
+            Some(ArtifactCreativeRole::DiscardedDraft),
+            false,
+            RenderLockState {
+                verified: true,
+                ..Default::default()
+            },
+            || Ok(Vec::new()),
+            || Err("La timeline vient de devenir sale.".to_owned()),
+            |_| Ok(()),
+        );
+        assert!(result.unwrap_err().contains("timeline"));
+        assert!(target.exists());
+    }
+
+    #[test]
+    fn purge_rechecks_expected_fingerprint_after_journaling() {
+        use std::cell::Cell;
+
+        let temp = TempRoot::new();
+        let roots = roots(&temp.0);
+        let target = roots
+            .production_directory
+            .as_ref()
+            .unwrap()
+            .join("pixi-preview/renders/scene-240p.mp4");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(&target, b"preview").unwrap();
+        let checks = Cell::new(0usize);
+        let error = delete_artifact_direct_at(
+            &roots,
+            "production/pixi-preview/renders/scene-240p.mp4",
+            "Projet test",
+            &[],
+            true,
+            false,
+            "agent_cli",
+            Some(ArtifactCreativeRole::DiscardedDraft),
+            false,
+            RenderLockState {
+                verified: true,
+                ..Default::default()
+            },
+            || Ok(Vec::new()),
+            || Ok(()),
+            |_| {
+                checks.set(checks.get() + 1);
+                if checks.get() == 2 {
+                    Err("L’empreinte attendue a changé après le journal.".to_owned())
+                } else {
+                    Ok(())
+                }
+            },
+        )
+        .unwrap_err();
+
+        assert_eq!(checks.get(), 2);
+        assert!(error.contains("empreinte attendue"));
+        assert!(target.exists());
+        let index = read_lifecycle_index(&roots).unwrap();
+        assert!(index.events.iter().any(|event| {
+            matches!(event.action, ArtifactLifecycleAction::PurgeStarted)
+        }));
+        assert!(index.events.iter().any(|event| {
+            matches!(event.action, ArtifactLifecycleAction::PurgeFailed)
+                && event.reason.contains("empreinte attendue")
+        }));
+    }
+
+    #[test]
     fn active_timeline_blocks_direct_delete_and_leaves_the_file_intact() {
         let temp = TempRoot::new();
         let roots = roots(&temp.0);
@@ -701,12 +986,15 @@ mod tests {
             true,
             false,
             "user_ui",
+            None,
             false,
             RenderLockState {
                 verified: true,
                 ..Default::default()
             },
             || Ok(vec![composition]),
+            || Ok(()),
+            |_| Ok(()),
         );
         let error = result.unwrap_err();
         assert!(
@@ -760,12 +1048,15 @@ mod tests {
             true,
             false,
             "agent_cli",
+            Some(ArtifactCreativeRole::DiscardedDraft),
             false,
             RenderLockState {
                 verified: true,
                 ..Default::default()
             },
             || Ok(Vec::new()),
+            || Ok(()),
+            |_| Ok(()),
         )
         .unwrap();
         assert!(!target.exists());
@@ -783,6 +1074,98 @@ mod tests {
                 .iter()
                 .any(|event| event.action == ArtifactLifecycleAction::DirectPurge)
         );
+        assert!(index.events.iter().filter(|event| {
+            matches!(
+                event.action,
+                ArtifactLifecycleAction::PurgeStarted | ArtifactLifecycleAction::DirectPurge
+            )
+        }).all(|event| event.creative_role == Some(ArtifactCreativeRole::DiscardedDraft)));
+    }
+
+    #[test]
+    fn directory_purge_refuses_nested_source_recipes() {
+        let temp = TempRoot::new();
+        let roots = roots(&temp.0);
+        for (target, relative_path) in [
+            (
+                roots.production_directory.as_ref().unwrap().join("design-frames"),
+                "production/design-frames",
+            ),
+            (
+                roots.work_directory.as_ref().unwrap().join("projet-test-render"),
+                "work/projet-test-render",
+            ),
+        ] {
+            let recipe = target.join("nested/recipe.mjs");
+            fs::create_dir_all(recipe.parent().unwrap()).unwrap();
+            fs::write(&recipe, b"export const fixture = true;").unwrap();
+            let snapshot = super::super::code_artifacts_scanner::scan_project_code_artifacts_at(
+                &roots,
+                "Projet test",
+                &[],
+                true,
+                false,
+                RenderLockState { verified: true, ..Default::default() },
+            )
+            .unwrap();
+            let artifact = snapshot
+                .artifacts
+                .iter()
+                .find(|artifact| artifact.relative_project_path == relative_path)
+                .unwrap();
+            assert!(!artifact.purgeable);
+            assert!(artifact.purge_block_reason.as_deref().unwrap().contains("recettes"));
+
+            let error = delete_artifact_direct_at(
+                &roots,
+                relative_path,
+                "Projet test",
+                &[],
+                true,
+                false,
+                "agent_cli",
+                Some(ArtifactCreativeRole::DiscardedDraft),
+                false,
+                RenderLockState { verified: true, ..Default::default() },
+                || Ok(Vec::new()),
+                || Ok(()),
+                |_| Ok(()),
+            )
+            .unwrap_err();
+            assert!(error.contains("recettes de sources"));
+            assert!(recipe.exists());
+        }
+    }
+
+    #[test]
+    fn verified_staging_directory_without_source_recipes_can_be_purged() {
+        let temp = TempRoot::new();
+        let roots = roots(&temp.0);
+        let target = roots
+            .production_directory
+            .as_ref()
+            .unwrap()
+            .join("source-frames/frame.png");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(&target, b"frame").unwrap();
+        let result = delete_artifact_direct_at(
+            &roots,
+            "production/source-frames",
+            "Projet test",
+            &[],
+            true,
+            false,
+            "agent_cli",
+            Some(ArtifactCreativeRole::DiscardedDraft),
+            false,
+            RenderLockState { verified: true, ..Default::default() },
+            || Ok(Vec::new()),
+            || Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(result.bytes_freed, 5);
+        assert!(!target.parent().unwrap().exists());
     }
 
     #[test]

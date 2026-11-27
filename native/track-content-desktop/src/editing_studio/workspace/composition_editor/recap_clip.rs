@@ -69,55 +69,40 @@ impl PreparedRecapClip {
     pub fn discard_uncommitted_copies(&self) {
         let _ = std::fs::remove_file(&self.copied_path);
     }
-}
 
-impl CompositionEditorState {
-    /// Inserts a rendered teaser as one undoable transaction.
-    pub fn apply_recap_clip(&mut self, prepared: PreparedRecapClip) -> Result<RecapClipReceipt, String> {
-        let reject = |error: String| {
-            let _ = std::fs::remove_file(&prepared.copied_path);
-            error
-        };
-        prepared.config.validate().map_err(reject)?;
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return Err(reject(
-                self.error
-                    .clone()
-                    .unwrap_or_else(|| "Le montage est temporairement en lecture seule.".into()),
-            ));
-        }
-        if self.edit_revision != prepared.edit_revision {
-            return Err(reject(
-                "Le montage a changé pendant la préparation; le teaser n’a pas été inséré.".into(),
-            ));
-        }
-        let Some(mut candidate) = self.active.clone() else {
-            return Err(reject("Aucune composition active ne peut recevoir le teaser.".into()));
-        };
-        if candidate.project_id != prepared.project_id
-            || candidate.composition_id != prepared.composition_id
+    /// Applies the rendered teaser to a candidate composition without persisting it.
+    ///
+    /// The caller owns the revision check and commit. This shared mutation keeps the UI and
+    /// CLI insertion rules identical while letting each caller commit through its own store.
+    pub fn apply_to_composition(
+        &self,
+        composition: &mut Composition,
+        playhead_us: i64,
+    ) -> Result<RecapClipReceipt, String> {
+        self.config.validate()?;
+        if composition.project_id != self.project_id
+            || composition.composition_id != self.composition_id
         {
-            return Err(reject(
-                "Le projet ou la composition a changé pendant la préparation du teaser.".into(),
-            ));
+            return Err(
+                "Le projet ou la composition ne correspond pas au teaser préparé.".to_owned(),
+            );
         }
-        let replaced = match prepared.replaces_clip_id.as_deref() {
+
+        let mut candidate = composition.clone();
+        let replaced = match self.replaces_clip_id.as_deref() {
             Some(clip_id) => Some((
                 clip_id.to_owned(),
                 candidate
                     .clip_timing_on_track(clip_id)
-                    .ok_or_else(|| {
-                        reject("Le teaser à remplacer n’est plus dans le montage.".into())
-                    })?
+                    .ok_or_else(|| "Le teaser à remplacer n’est plus dans le montage.".to_owned())?
                     .0,
             )),
             None => None,
         };
         let start_us = match replaced.as_ref() {
             Some((_, start_us)) => *start_us,
-            None => match prepared.config.placement {
-                RecapPlacement::Playhead => self.playhead_us,
+            None => match self.config.placement {
+                RecapPlacement::Playhead => playhead_us,
                 RecapPlacement::CompositionStart => 0,
             },
         }
@@ -130,66 +115,56 @@ impl CompositionEditorState {
                 .map(|track| (track.track_id.clone(), track.locked, track.visible));
             match existing {
                 Some((_, true, _)) => {
-                    return Err(reject(
+                    return Err(
                         "La piste Teaser est verrouillée ; déverrouille-la pour y insérer un teaser."
                             .to_owned(),
-                    ));
+                    );
                 }
                 Some((_, false, false)) => {
-                    return Err(reject(
+                    return Err(
                         "La piste Teaser est masquée ; rends-la visible pour y insérer un teaser."
                             .to_owned(),
-                    ));
+                    );
                 }
                 Some((track_id, false, true)) => track_id,
                 None => {
                     // The teaser covers the montage it summarises, so it joins the top of the stack.
                     let track_id = uuid::Uuid::new_v4().to_string();
-                    if let Err(error) = candidate.apply_timeline_edit(&TimelineEdit::AddTrack {
+                    candidate.apply_timeline_edit(&TimelineEdit::AddTrack {
                         track_id: track_id.clone(),
                         name: RECAP_TRACK_NAME.to_owned(),
-                    }) {
-                        return Err(reject(format!(
-                            "La piste Teaser n’a pas pu être créée : {error}"
-                        )));
-                    }
+                    })?;
                     track_id
                 }
             }
         };
 
         if let Some((clip_id, _)) = replaced.as_ref() {
-            if let Err(error) = candidate.apply_timeline_edit(&TimelineEdit::Delete {
+            candidate.apply_timeline_edit(&TimelineEdit::Delete {
                 clip_id: clip_id.clone(),
                 ripple: false,
-            }) {
-                return Err(reject(format!(
-                    "Le teaser existant n’a pas pu être remplacé : {error}"
-                )));
-            }
+            })?;
         }
 
-        candidate.assets.push(prepared.asset.clone());
+        candidate.assets.push(self.asset.clone());
         let clip_id = uuid::Uuid::new_v4().to_string();
-        let duration_us = prepared.asset.duration_us;
+        let duration_us = self.asset.duration_us;
         candidate.video_clips.push(VideoClip {
             clip_id: clip_id.clone(),
-            asset_id: prepared.asset.asset_id.clone(),
+            asset_id: self.asset.asset_id.clone(),
             track_id: track_id.clone(),
             start_us,
             source_in_us: 0,
             duration_us,
         });
-        if let Err(error) = candidate.set_media_fit_mode(&clip_id, MediaFitMode::Cover) {
-            return Err(reject(format!("Le cadrage du teaser a été refusé : {error}")));
-        }
+        candidate.set_media_fit_mode(&clip_id, MediaFitMode::Cover)?;
         candidate.teaser_recipes.insert(
             clip_id.clone(),
             RecapRecipe {
-                config: prepared.config.clone(),
-                teaser_composition_id: prepared.teaser_composition_id.clone(),
-                render_key: prepared.render_key.clone(),
-                shot_count: prepared.shot_count,
+                config: self.config.clone(),
+                teaser_composition_id: self.teaser_composition_id.clone(),
+                render_key: self.render_key.clone(),
+                shot_count: self.shot_count,
             },
         );
 
@@ -199,21 +174,62 @@ impl CompositionEditorState {
             .filter(|clip| clip.track_id == track_id)
             .cloned()
             .collect::<Vec<_>>();
-        if let Err(error) = validate_video_sequence(&track_clips) {
-            return Err(reject(format!(
-                "La piste du teaser ne peut pas recevoir ce clip : {error}"
-            )));
+        validate_video_sequence(&track_clips).map_err(|error| {
+            format!("La piste du teaser ne peut pas recevoir ce clip : {error}")
+        })?;
+        candidate
+            .validate()
+            .map_err(|error| format!("La transaction du teaser a été annulée : {error}"))?;
+
+        *composition = candidate;
+        Ok(RecapClipReceipt {
+            clip_id,
+            asset_id: self.asset.asset_id.clone(),
+            track_id,
+            start_us,
+            duration_us,
+            style: self.config.style,
+            replaced_clip_id: replaced.map(|(clip_id, _)| clip_id),
+            undo_available: false,
+        })
+    }
+}
+
+impl CompositionEditorState {
+    /// Inserts a rendered teaser as one undoable transaction.
+    pub fn apply_recap_clip(
+        &mut self,
+        prepared: PreparedRecapClip,
+    ) -> Result<RecapClipReceipt, String> {
+        let reject = |error: String| {
+            prepared.discard_uncommitted_copies();
+            error
+        };
+        prepared.config.validate().map_err(reject)?;
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return Err(reject(self.error.clone().unwrap_or_else(|| {
+                "Le montage est temporairement en lecture seule.".into()
+            })));
         }
-        if let Err(error) = candidate.validate() {
-            return Err(reject(format!(
-                "La transaction du teaser a été annulée : {error}"
-            )));
+        if self.edit_revision != prepared.edit_revision {
+            return Err(reject(
+                "Le montage a changé pendant la préparation; le teaser n’a pas été inséré.".into(),
+            ));
         }
+        let Some(mut candidate) = self.active.clone() else {
+            return Err(reject(
+                "Aucune composition active ne peut recevoir le teaser.".into(),
+            ));
+        };
+        let receipt = prepared
+            .apply_to_composition(&mut candidate, self.playhead_us)
+            .map_err(reject)?;
 
         self.snapshot_undo();
         self.active = Some(candidate);
-        self.selected_clip_id = Some(clip_id.clone());
-        self.selected_clip_ids.insert(clip_id.clone());
+        self.selected_clip_id = Some(receipt.clip_id.clone());
+        self.selected_clip_ids.insert(receipt.clip_id.clone());
         self.error = None;
         self.mark_changed();
         self.notice = Some(format!(
@@ -221,14 +237,8 @@ impl CompositionEditorState {
             prepared.config.style.label()
         ));
         Ok(RecapClipReceipt {
-            clip_id,
-            asset_id: prepared.asset.asset_id,
-            track_id,
-            start_us,
-            duration_us,
-            style: prepared.config.style,
-            replaced_clip_id: replaced.map(|(clip_id, _)| clip_id),
             undo_available: !self.undo.is_empty(),
+            ..receipt
         })
     }
 
@@ -244,7 +254,9 @@ impl CompositionEditorState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::editing_studio::{Composition, CompositionAspectRatio, MAX_COMPOSITION_DURATION_US, RecapScope};
+    use crate::editing_studio::{
+        Composition, CompositionAspectRatio, MAX_COMPOSITION_DURATION_US, RecapScope,
+    };
 
     fn teaser_asset() -> CompositionAsset {
         CompositionAsset {
@@ -343,7 +355,9 @@ mod tests {
                 auto_timing: false,
             });
         }
-        composition.validate().expect("the fixture document is valid");
+        composition
+            .validate()
+            .expect("the fixture document is valid");
         editor
     }
 
@@ -375,7 +389,10 @@ mod tests {
             Some(after.tracks.len() - 1),
             "the teaser paints above the rushes it summarises"
         );
-        assert_eq!(editor.selected_clip_id.as_deref(), Some(receipt.clip_id.as_str()));
+        assert_eq!(
+            editor.selected_clip_id.as_deref(),
+            Some(receipt.clip_id.as_str())
+        );
         assert!(after.validate().is_ok());
         // The teaser brings its own mixed sound design, so its audio stays unmuted.
         assert!(!after.source_audio_muted_clip_ids.contains(&receipt.clip_id));
@@ -421,7 +438,11 @@ mod tests {
             .selected_clip_ids
             .extend(["rush-1".to_owned(), "rush-2".to_owned()]);
         let before = editor.active.clone().unwrap();
-        assert_eq!(before.image_clips.len(), 2, "the fixture carries real rushes");
+        assert_eq!(
+            before.image_clips.len(),
+            2,
+            "the fixture carries real rushes"
+        );
         let receipt = editor
             .apply_recap_clip(prepared(&editor, RecapStyle::FilmstripSlide))
             .unwrap();
@@ -441,7 +462,10 @@ mod tests {
             "undo keeps the source rushes selected and drops the teaser clip it removed"
         );
         assert!(!editor.selected_clip_ids.contains(&receipt.clip_id));
-        assert_ne!(editor.selected_clip_id.as_deref(), Some(receipt.clip_id.as_str()));
+        assert_ne!(
+            editor.selected_clip_id.as_deref(),
+            Some(receipt.clip_id.as_str())
+        );
 
         editor.redo();
         let restored = editor.active.as_ref().unwrap();
@@ -585,7 +609,11 @@ mod tests {
             replacement.replaced_clip_id.as_deref(),
             Some(first.clip_id.as_str())
         );
-        assert!(composition.teaser_recipes.contains_key(&replacement.clip_id));
+        assert!(
+            composition
+                .teaser_recipes
+                .contains_key(&replacement.clip_id)
+        );
         assert!(!composition.teaser_recipes.contains_key(&first.clip_id));
         assert_eq!(composition.validate(), Ok(()));
     }
@@ -630,7 +658,10 @@ mod tests {
 
         let error = editor.apply_recap_clip(prepared).unwrap_err();
         assert!(error.contains("pendant la préparation"), "{error}");
-        assert!(!copied.exists(), "la copie d’un teaser refusé est supprimée");
+        assert!(
+            !copied.exists(),
+            "la copie d’un teaser refusé est supprimée"
+        );
     }
 
     #[test]
@@ -645,6 +676,9 @@ mod tests {
         prepared.copied_path.clone_from(&copied);
 
         prepared.discard_uncommitted_copies();
-        assert!(!copied.exists(), "un rendu abandonné ne laisse pas sa copie");
+        assert!(
+            !copied.exists(),
+            "un rendu abandonné ne laisse pas sa copie"
+        );
     }
 }

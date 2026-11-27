@@ -6,12 +6,12 @@ use super::animation::{
     AnimationProperty, CompositionKeyframe, KeyframeInterpolation, us_to_frame,
 };
 use super::composition::{
-    AudioClip, AudioClipKind, Composition, CompositionAspectRatio, CompositionTrack, ImageClip,
-    MediaFitMode, TextAlignment, TextClip, TextClipBoxStyle, VideoClip,
+    AudioClip, AudioClipKind, Composition, CompositionAspectRatio, CompositionTrack, GraphicClip,
+    ImageClip, MediaFitMode, TextAlignment, TextClip, TextClipBoxStyle, VideoClip,
 };
 use super::template_manifest::{
     TemplateManifest, TemplateParameterKind, TemplateRecipeClip, TemplateRecipeClipKind,
-    TemplateRecipeKeyframe, aspect_ratio_allowed, find_any_manifest, parameter_object,
+    TemplateRecipeKeyframe, TemplateRecipeStyle, aspect_ratio_allowed, find_any_manifest, parameter_object,
     resolve_parameters,
 };
 use super::text_audio::{TextRole, TextTreatment};
@@ -25,10 +25,21 @@ pub fn apply_template(
     provided_parameters: &Map<String, Value>,
     requested_instance_id: Option<&str>,
 ) -> Result<TemplateInstanceMetadata, String> {
+    let manifest = find_any_manifest(template_id)?;
+    apply_template_manifest(composition, manifest, start_us, provided_parameters, requested_instance_id)
+}
+
+pub(super) fn apply_template_manifest(
+    composition: &mut Composition,
+    manifest: TemplateManifest,
+    start_us: i64,
+    provided_parameters: &Map<String, Value>,
+    requested_instance_id: Option<&str>,
+) -> Result<TemplateInstanceMetadata, String> {
     let mut candidate = composition.clone();
     let metadata = apply_template_inner(
         &mut candidate,
-        template_id,
+        manifest,
         start_us,
         provided_parameters,
         requested_instance_id,
@@ -40,12 +51,11 @@ pub fn apply_template(
 
 fn apply_template_inner(
     composition: &mut Composition,
-    template_id: &str,
+    manifest: TemplateManifest,
     start_us: i64,
     provided_parameters: &Map<String, Value>,
     requested_instance_id: Option<&str>,
 ) -> Result<TemplateInstanceMetadata, String> {
-    let manifest = find_any_manifest(template_id)?;
     if start_us < 0 {
         return Err("Le début d’un template doit être positif ou nul.".into());
     }
@@ -122,6 +132,7 @@ fn apply_template_inner(
 
     composition.prune_empty_template_tracks();
     let mut track_ids = BTreeMap::new();
+    let span_end_us = start_us.saturating_add(duration_us);
     for track_recipe in &manifest.timeline_recipe.tracks {
         let retained_id = previous
             .as_ref()
@@ -140,13 +151,17 @@ fn apply_template_inner(
                 track_recipe.name
             ));
         }
+        let is_backdrop = track_recipe.name == "V_Fond";
         let stable_name = format!("template/{}/{}", manifest.id, track_recipe.name);
         let existing = retained_id.or_else(|| {
-            composition
-                .tracks
-                .iter()
-                .find(|track| track.name == stable_name && !track.locked && track.visible)
-                .map(|track| track.track_id.clone())
+            resolve_pooled_template_track(
+                composition,
+                &stable_name,
+                is_backdrop,
+                start_us,
+                span_end_us,
+                &track_ids,
+            )
         });
         let track_id = if let Some(track_id) = existing {
             track_id
@@ -264,7 +279,7 @@ fn apply_template_inner(
         {
             continue;
         }
-        let generated_clip = build_recipe_clip(
+        let mut generated_clip = build_recipe_clip(
             composition,
             &manifest,
             recipe,
@@ -276,6 +291,25 @@ fn apply_template_inner(
             scale,
             aspect_ratio_key,
         )?;
+        if manifest.kind.as_deref() == Some("playbook")
+            && let Some(previous) = &previous
+            && let GeneratedTemplateClip::Text { clip, .. } = &mut generated_clip
+            && let Some(edited) = composition.text_clips.iter().find(|old| old.clip_id == clip.clip_id)
+            && edited.text != clip.text
+        {
+            let style = recipe.effective_style_for(aspect_ratio_key);
+            let previous_text = render_recipe_text(recipe, &style, &previous.parameters)?;
+            if previous_text == clip.text {
+                clip.text.clone_from(&edited.text);
+                clip.font_size_px = compute_auto_shrunk_font_size(
+                    &clip.text,
+                    style.font_size_px.unwrap_or(32.0),
+                    style.auto_shrink_min_px,
+                    clip.box_style.as_ref().and_then(|box_style| box_style.width_percent),
+                    f64::from(composition.width.max(1)),
+                );
+            }
+        }
         generated.push(generated_clip);
     }
 
@@ -307,6 +341,9 @@ fn apply_template_inner(
             .retain(|clip| clip.clip_id != *clip_id);
         composition
             .text_clips
+            .retain(|clip| clip.clip_id != *clip_id);
+        composition
+            .graphic_clips
             .retain(|clip| clip.clip_id != *clip_id);
         composition
             .audio_clips
@@ -465,7 +502,14 @@ fn apply_template_component_inner(
         .min()
         .unwrap_or(0);
 
-    let track_id = resolve_brick_track(composition, &manifest.id, component_track_name, target_track_id)?;
+    let track_id = resolve_brick_track(
+        composition,
+        &manifest.id,
+        component_track_name,
+        target_track_id,
+        start_us,
+        start_us.saturating_add(duration_us),
+    )?;
 
     let mut generated = Vec::with_capacity(recipe_clips.len());
     for recipe in &recipe_clips {
@@ -540,12 +584,103 @@ fn apply_template_component_inner(
     Ok(created_clip_ids)
 }
 
-/// Réutilise la piste demandée, sinon la piste propre à la brique, sinon en crée une.
+fn track_interval_is_free(
+    composition: &Composition,
+    track_id: &str,
+    start_us: i64,
+    end_us: i64,
+) -> bool {
+    let overlaps = |clip_start: i64, clip_duration: i64| -> bool {
+        let clip_end = clip_start.saturating_add(clip_duration.max(0));
+        clip_start < end_us && clip_end > start_us
+    };
+    if composition
+        .video_clips
+        .iter()
+        .any(|clip| clip.track_id == track_id && overlaps(clip.start_us, clip.duration_us))
+        || composition
+            .image_clips
+            .iter()
+            .any(|clip| clip.track_id == track_id && overlaps(clip.start_us, clip.duration_us))
+        || composition
+            .text_clips
+            .iter()
+            .any(|clip| clip.track_id == track_id && overlaps(clip.start_us, clip.duration_us))
+        || composition
+            .graphic_clips
+            .iter()
+            .any(|clip| clip.track_id == track_id && overlaps(clip.start_us, clip.duration_us))
+        || composition
+            .audio_clips
+            .iter()
+            .any(|clip| clip.track_id == track_id && overlaps(clip.start_us, clip.duration_us))
+        || composition
+            .quiz_clips
+            .iter()
+            .any(|clip| clip.track_id == track_id && overlaps(clip.start_us, clip.duration_us))
+        || composition
+            .image_sequencers
+            .iter()
+            .any(|seq| seq.track_id == track_id && overlaps(seq.start_us, seq.duration_us))
+    {
+        return false;
+    }
+    true
+}
+
+fn resolve_pooled_template_track(
+    composition: &Composition,
+    stable_name: &str,
+    is_backdrop: bool,
+    start_us: i64,
+    end_us: i64,
+    already_assigned: &BTreeMap<String, String>,
+) -> Option<String> {
+    let assigned_ids = already_assigned.values().map(String::as_str).collect::<HashSet<_>>();
+    // 1. Exact stable track match first (preserves single-template naming & all tests)
+    if let Some(track) = composition.tracks.iter().find(|track| {
+        track.name == stable_name
+            && !track.locked
+            && track.visible
+            && !assigned_ids.contains(track.track_id.as_str())
+            && track_interval_is_free(composition, &track.track_id, start_us, end_us)
+    }) {
+        return Some(track.track_id.clone());
+    }
+    // 2. Pool across existing template tracks once composition track count grows (>= 14)
+    // so dozens of templates can live in one timeline without hitting MAX_COMPOSITION_TRACKS (32).
+    if composition.tracks.len() < 14 {
+        return None;
+    }
+    composition
+        .tracks
+        .iter()
+        .find(|track| {
+            let is_template_track =
+                track.name.starts_with("template/") || track.name.starts_with("brique/");
+            let role_matches = if is_backdrop {
+                track.name.ends_with("/V_Fond")
+            } else {
+                !track.name.ends_with("/V_Fond")
+            };
+            is_template_track
+                && role_matches
+                && !track.locked
+                && track.visible
+                && !assigned_ids.contains(track.track_id.as_str())
+                && track_interval_is_free(composition, &track.track_id, start_us, end_us)
+        })
+        .map(|track| track.track_id.clone())
+}
+
+/// Réutilise la piste demandée, sinon la piste propre à la brique, sinon une piste du pool libre, sinon en crée une.
 fn resolve_brick_track(
     composition: &mut Composition,
     template_id: &str,
     component_track_name: &str,
     target_track_id: Option<&str>,
+    start_us: i64,
+    end_us: i64,
 ) -> Result<String, String> {
     if let Some(track_id) = target_track_id {
         let track = composition
@@ -559,14 +694,26 @@ fn resolve_brick_track(
         return Ok(track_id.to_owned());
     }
     let stable_name = format!("brique/{}/{}", template_id, component_track_name);
-    if let Some(track) = composition
-        .tracks
-        .iter()
-        .find(|track| track.name == stable_name && !track.locked && track.visible)
-    {
+    if let Some(track) = composition.tracks.iter().find(|track| {
+        track.name == stable_name
+            && !track.locked
+            && track.visible
+            && track_interval_is_free(composition, &track.track_id, start_us, end_us)
+    }) {
         return Ok(track.track_id.clone());
     }
     composition.prune_empty_template_tracks();
+    if composition.tracks.len() >= 26 {
+        if let Some(pooled) = composition.tracks.iter().find(|track| {
+            (track.name.starts_with("brique/") || track.name.starts_with("template/"))
+                && !track.name.ends_with("/V_Fond")
+                && !track.locked
+                && track.visible
+                && track_interval_is_free(composition, &track.track_id, start_us, end_us)
+        }) {
+            return Ok(pooled.track_id.clone());
+        }
+    }
     if composition.tracks.len() >= super::MAX_COMPOSITION_TRACKS {
         return Err("La composition a atteint sa limite de 32 pistes.".into());
     }
@@ -655,6 +802,11 @@ enum GeneratedTemplateClip {
         keyframes: Vec<CompositionKeyframe>,
         line_height_px: Option<f32>,
     },
+    Graphic {
+        role: String,
+        clip: GraphicClip,
+        keyframes: Vec<CompositionKeyframe>,
+    },
     Image {
         role: String,
         clip: ImageClip,
@@ -676,6 +828,7 @@ impl GeneratedTemplateClip {
     fn clip_id(&self) -> &str {
         match self {
             Self::Text { clip, .. } => &clip.clip_id,
+            Self::Graphic { clip, .. } => &clip.clip_id,
             Self::Image { clip, .. } => &clip.clip_id,
             Self::Video { clip, .. } => &clip.clip_id,
             Self::Audio { clip, .. } => &clip.clip_id,
@@ -685,6 +838,7 @@ impl GeneratedTemplateClip {
     fn role(&self) -> &str {
         match self {
             Self::Text { role, .. }
+            | Self::Graphic { role, .. }
             | Self::Image { role, .. }
             | Self::Video { role, .. }
             | Self::Audio { role, .. } => role,
@@ -738,6 +892,10 @@ fn insert_generated_clip(
             composition.image_clips.push(clip);
             keyframes
         }
+        GeneratedTemplateClip::Graphic { clip, keyframes, .. } => {
+            composition.graphic_clips.push(clip);
+            keyframes
+        }
         GeneratedTemplateClip::Video { clip, keyframes, .. } => {
             let id = clip.clip_id.clone();
             composition.video_clips.push(clip);
@@ -753,6 +911,27 @@ fn insert_generated_clip(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn render_recipe_text(
+    recipe: &TemplateRecipeClip,
+    style: &TemplateRecipeStyle,
+    parameters: &BTreeMap<String, Value>,
+) -> Result<String, String> {
+    let text = if recipe.text_template.is_empty() {
+        recipe.parameter_key.as_ref()
+            .and_then(|key| parameters.get(key))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    } else {
+        render_text_template(&recipe.text_template, parameters)?
+    };
+    Ok(if style.uppercase == Some(true) {
+        text.to_uppercase()
+    } else {
+        text
+    })
+}
+
 fn build_recipe_clip(
     composition: &Composition,
     manifest: &TemplateManifest,
@@ -769,7 +948,7 @@ fn build_recipe_clip(
     let style = recipe.effective_style_for(aspect_ratio);
     match recipe.kind {
         TemplateRecipeClipKind::Text => {
-            let text = render_text_template(&recipe.text_template, parameters)?;
+            let text = render_recipe_text(recipe, &style, parameters)?;
             let color = resolve_color(
                 style.color_parameter.as_deref(),
                 style.color_hex.as_deref(),
@@ -781,6 +960,14 @@ fn build_recipe_clip(
                 .as_ref()
                 .map(|style| build_box_style(style, parameters))
                 .transpose()?;
+            let base_font_size = style.font_size_px.unwrap_or(32.0);
+            let font_size_px = compute_auto_shrunk_font_size(
+                &text,
+                base_font_size,
+                style.auto_shrink_min_px,
+                box_style.as_ref().and_then(|box_s| box_s.width_percent),
+                f64::from(composition.width.max(1)),
+            );
             Ok(GeneratedTemplateClip::Text {
                 role: recipe.role.clone(),
                 clip: TextClip {
@@ -789,7 +976,7 @@ fn build_recipe_clip(
                     start_us,
                     duration_us,
                     text,
-                    font_size_px: style.font_size_px.unwrap_or(32.0),
+                    font_size_px,
                     color_hex: color,
                     x_percent: style.x_percent.unwrap_or(50.0),
                     y_percent: style.y_percent.unwrap_or(50.0),
@@ -801,6 +988,38 @@ fn build_recipe_clip(
                 },
                 keyframes,
                 line_height_px: style.line_height,
+            })
+        }
+        TemplateRecipeClipKind::Graphic => {
+            let color = resolve_color(
+                style.color_parameter.as_deref(),
+                style.color_hex.as_deref(),
+                parameters,
+                "#FFFFFF",
+            )?;
+            let box_style = style
+                .box_style
+                .as_ref()
+                .map(|style| build_box_style(style, parameters))
+                .transpose()?
+                .unwrap_or_default();
+            Ok(GeneratedTemplateClip::Graphic {
+                role: recipe.role.clone(),
+                clip: GraphicClip {
+                    clip_id,
+                    track_id: track_id.to_owned(),
+                    start_us,
+                    duration_us,
+                    label: recipe
+                        .label
+                        .clone()
+                        .unwrap_or_else(|| recipe.role.clone()),
+                    color_hex: color,
+                    x_percent: style.x_percent.unwrap_or(50.0),
+                    y_percent: style.y_percent.unwrap_or(50.0),
+                    box_style,
+                },
+                keyframes,
             })
         }
         TemplateRecipeClipKind::Image => {
@@ -1111,6 +1330,18 @@ fn build_box_style(
             None => None,
         },
     };
+    let html_widget = style
+        .html_widget
+        .as_ref()
+        .map(|widget| {
+            let html_template = render_text_template(&widget.html_template, parameters)?;
+            Ok::<_, String>(super::vector_rig::HtmlWidgetSpec {
+                html_template,
+                css_template: widget.css_template.clone(),
+                badge_label: widget.badge_label.clone(),
+            })
+        })
+        .transpose()?;
     Ok(TextClipBoxStyle {
         width_percent: style.width_percent,
         height_percent: style.height_percent,
@@ -1122,7 +1353,32 @@ fn build_box_style(
         padding_y_px: style.padding_y_px,
         procedural_flag_pattern,
         procedural_pattern,
+        vector_rig: style.vector_rig.clone(),
+        html_widget,
     })
+}
+
+fn compute_auto_shrunk_font_size(
+    text: &str,
+    base_font_size: f32,
+    min_font_size: Option<f32>,
+    width_percent: Option<f32>,
+    composition_width: f64,
+) -> f32 {
+    let Some(min_px) = min_font_size else {
+        return base_font_size;
+    };
+    let longest_line_chars = text
+        .lines()
+        .map(|line| line.chars().count())
+        .max()
+        .unwrap_or(0) as f64;
+    if longest_line_chars <= 1.0 {
+        return base_font_size;
+    }
+    let box_px = composition_width * f64::from(width_percent.unwrap_or(84.0).clamp(10.0, 100.0)) / 100.0;
+    let estimated_fit = (box_px / (longest_line_chars * 0.58)).max(f64::from(min_px.max(8.0))) as f32;
+    base_font_size.min(estimated_fit).max(min_px.min(base_font_size))
 }
 
 fn apply_media_style_transform(
@@ -1215,6 +1471,46 @@ fn compile_keyframe(
         "opacity" => AnimationProperty::Opacity,
         _ => return Err("La recette contient une propriété animée inconnue.".into()),
     };
+    let interpolation = match keyframe.interpolation.as_ref() {
+        None => KeyframeInterpolation::default(),
+        Some(super::template_manifest::TemplateKeyframeInterpolation::Preset(name)) => {
+            match name.as_str() {
+                "linear" => KeyframeInterpolation::Linear,
+                "hold" => KeyframeInterpolation::Hold,
+                "ease_out" => KeyframeInterpolation::CubicBezier {
+                    x1: 0.16,
+                    y1: 1.0,
+                    x2: 0.3,
+                    y2: 1.0,
+                },
+                "snappy" => KeyframeInterpolation::CubicBezier {
+                    x1: 0.2,
+                    y1: 0.9,
+                    x2: 0.2,
+                    y2: 1.0,
+                },
+                "spring_overshoot" => KeyframeInterpolation::CubicBezier {
+                    x1: 0.34,
+                    y1: 1.56,
+                    x2: 0.64,
+                    y2: 1.0,
+                },
+                other => return Err(format!("Interpolation de clé inconnue : {other}.")),
+            }
+        }
+        Some(super::template_manifest::TemplateKeyframeInterpolation::CubicBezier {
+            x1,
+            y1,
+            x2,
+            y2,
+            ..
+        }) => KeyframeInterpolation::CubicBezier {
+            x1: *x1,
+            y1: *y1,
+            x2: *x2,
+            y2: *y2,
+        },
+    };
     Ok(CompositionKeyframe {
         keyframe_id: uuid::Uuid::new_v4().to_string(),
         clip_id: clip_id.to_owned(),
@@ -1224,7 +1520,7 @@ fn compile_keyframe(
             ((keyframe.offset_us as f64) * time_scale).round() as i64,
         ),
         value: keyframe.value,
-        interpolation: KeyframeInterpolation::default(),
+        interpolation,
     })
 }
 
@@ -1338,6 +1634,70 @@ mod tests {
             (subtitle.x_percent, subtitle.y_percent, subtitle.font_size_px),
             (50.0, 56.0, 31.0)
         );
+        composition.validate().unwrap();
+    }
+
+    #[test]
+    fn fable_css_wave_card_uses_native_graphics_and_editable_text_without_media_assets() {
+        let mut composition = Composition::blank_with_aspect_ratio(
+            "fable-css-test",
+            "Fable CSS",
+            CompositionAspectRatio::Landscape16x9,
+        );
+        let instance =
+            apply_template(&mut composition, "fable-css-wave-card", 0, &Map::new(), None)
+                .unwrap();
+
+        assert_eq!(composition.graphic_clips.len(), 3);
+        assert_eq!(composition.text_clips.len(), 4);
+        assert!(composition.assets.is_empty());
+        assert!(composition.video_clips.is_empty());
+        assert!(composition.image_clips.is_empty());
+        assert!(composition.audio_clips.is_empty());
+        assert_eq!(instance.member_clip_ids.len(), 7);
+
+        let graphic = |role: &str| {
+            composition
+                .graphic_clips
+                .iter()
+                .find(|clip| instance.role_clip_ids[role].contains(&clip.clip_id))
+                .unwrap()
+        };
+        let frame = graphic("window_frame");
+        assert_eq!(frame.label, "Cadre de fenêtre");
+        assert!(frame.box_style.vector_rig.is_none());
+        assert!(frame.box_style.border_color_hex.is_some());
+
+        let grid = graphic("wave_grid");
+        assert_eq!(grid.label, "Grille animée 6×6");
+        assert!(grid.box_style.vector_rig.is_some());
+        assert!(grid.box_style.border_color_hex.is_none());
+        assert!(grid.box_style.background_color_hex.is_none());
+        assert_ne!(frame.track_id, grid.track_id);
+
+        let filename = composition
+            .text_clips
+            .iter()
+            .find(|clip| instance.role_clip_ids["window_filename"].contains(&clip.clip_id))
+            .unwrap();
+        assert_eq!(filename.text, "  wave.css");
+        assert!(
+            composition
+                .text_clips
+                .iter()
+                .any(|clip| clip.text == "a css animation")
+        );
+        assert!(
+            composition
+                .text_clips
+                .iter()
+                .any(|clip| clip.text.contains("@keyframes wave"))
+        );
+
+        let motion_layer = grid.as_motion_layer();
+        assert!(motion_layer.text.is_empty());
+        assert_eq!(motion_layer.color_hex, grid.color_hex);
+        assert_eq!(motion_layer.box_style.as_ref(), Some(&grid.box_style));
         composition.validate().unwrap();
     }
 
@@ -1925,5 +2285,143 @@ mod tests {
         composition.prune_empty_template_tracks();
         assert_eq!(composition.tracks.len(), before_tracks);
         assert!(!composition.tracks.is_empty());
+    }
+
+    #[test]
+    fn track_pooling_allows_dropping_many_templates_without_hitting_32_track_limit() {
+        let mut composition = Composition::blank_with_aspect_ratio(
+            "pool-test-project",
+            "Pool test",
+            CompositionAspectRatio::Landscape16x9,
+        );
+        let ids = [
+            "tech-terminal-punch",
+            "agent-tree-minimal",
+            "product-tilt-sphere",
+            "neural-metric-explainer",
+            "epic-chronology-glow",
+        ];
+        for slot in 0..15 {
+            let template_id = ids[slot % ids.len()];
+            let start_us = (slot as i64) * 25_000_000;
+            apply_template(&mut composition, template_id, start_us, &Map::new(), None)
+                .unwrap_or_else(|e| panic!("slot {slot} ({template_id}): {e}"));
+        }
+        assert_eq!(composition.template_instances.len(), 15);
+        assert!(
+            composition.tracks.len() <= super::super::MAX_COMPOSITION_TRACKS,
+            "tracks exceeded 32: {}",
+            composition.tracks.len()
+        );
+        assert!(
+            composition.tracks.len() <= 20,
+            "expected pooled reuse to keep tracks compact, got {}",
+            composition.tracks.len()
+        );
+        composition.validate().unwrap();
+    }
+
+    #[test]
+    fn vector_rig_bezier_and_auto_shrink_compile_cleanly() {
+        let manifest_json = serde_json::json!({
+            "id": "rig-test-scene",
+            "version": 1,
+            "kind": "scene",
+            "category": "motion",
+            "name": "Rig Test",
+            "description": "Test VectorRig + Bezier + AutoShrink",
+            "durationSecondsDefault": 6,
+            "durationSecondsRange": [5, 15],
+            "supportedAspectRatios": ["16:9", "9:16"],
+            "skillId": "fable-kinetic-tech",
+            "toneTags": ["tech"],
+            "intentTags": ["split"],
+            "parameters": [
+                { "key": "headline", "type": "text", "label": "Titre", "default": "Texte tres long pour verifier auto shrink sur une ligne", "maxChars": 120 }
+            ],
+            "timelineRecipe": {
+                "tracks": [
+                    { "name": "V_Fond", "kind": "video" },
+                    { "name": "V_Titre", "kind": "video" }
+                ],
+                "clips": [
+                    {
+                        "role": "background",
+                        "kind": "text",
+                        "track": "V_Fond",
+                        "offsetUs": 0,
+                        "durationUs": 6000000,
+                        "textTemplate": "",
+                        "style": {
+                            "fontSizePx": 8,
+                            "xPercent": 50,
+                            "yPercent": 50,
+                            "boxStyle": {
+                                "widthPercent": 100,
+                                "heightPercent": 100,
+                                "vectorRig": {
+                                    "version": 1,
+                                    "elements": [
+                                        { "kind": "split_backdrop", "split_percent": 50, "orientation": "horizontal", "left_color": "#C6FF33", "right_color": "#FFFFFF" },
+                                        { "kind": "bars", "x": 10, "y": 70, "w": 80, "h": 12, "count": 8, "mode": "waveform", "fill": "accent" }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    {
+                        "role": "headline",
+                        "kind": "text",
+                        "track": "V_Titre",
+                        "offsetUs": 0,
+                        "durationUs": 6000000,
+                        "parameterKey": "headline",
+                        "textTemplate": "{{headline}}",
+                        "style": {
+                            "fontSizePx": 96,
+                            "autoShrinkMinPx": 24,
+                            "uppercase": true,
+                            "xPercent": 50,
+                            "yPercent": 50,
+                            "colorHex": "#101216",
+                            "boxStyle": { "widthPercent": 50 }
+                        },
+                        "keyframes": [
+                            { "property": "scale_x", "offsetUs": 0, "value": 0.8, "interpolation": "spring_overshoot" },
+                            { "property": "scale_x", "offsetUs": 300000, "value": 1.0 }
+                        ]
+                    }
+                ]
+            }
+        });
+        let manifest: super::super::TemplateManifest = serde_json::from_value(manifest_json).unwrap();
+        super::super::validate_manifest(&manifest).unwrap();
+
+        let composition = Composition::blank_with_aspect_ratio(
+            "rig-test",
+            "Rig",
+            CompositionAspectRatio::Landscape16x9,
+        );
+        let style = manifest.timeline_recipe.clips[1].effective_style_for("16:9");
+        let computed = super::compute_auto_shrunk_font_size(
+            "TEXTE TRES LONG POUR VERIFIER AUTO SHRINK SUR UNE LIGNE",
+            style.font_size_px.unwrap(),
+            style.auto_shrink_min_px,
+            style.box_style.as_ref().and_then(|b| b.width_percent),
+            f64::from(composition.width),
+        );
+        assert!(computed < 96.0 && computed >= 24.0, "got {computed}");
+        let kf = super::compile_keyframe(
+            &composition,
+            &manifest.timeline_recipe.clips[1].keyframes[0],
+            "c1",
+            1.0,
+        )
+        .unwrap();
+        assert!(matches!(
+            kf.interpolation,
+            super::KeyframeInterpolation::CubicBezier { .. }
+        ));
+        composition.validate().unwrap();
     }
 }

@@ -1,0 +1,389 @@
+{
+  "id": "fable-html-window-card",
+  "version": 1,
+  "category": "motion",
+  "kind": "scene",
+  "skillId": "fable-kinetic-tech",
+  "name": "Fable HTML/CSS Window Card",
+  "description": "Carte de démonstration native, cadre de fenêtre, trois points VectorRig et deux TextClip éditables pour l’invite et le mot héro, sans widget HTML.",
+  "durationSecondsDefault": 4,
+  "durationSecondsRange": [
+    2,
+    8
+  ],
+  "supportedAspectRatios": [
+    "9:16",
+    "16:9"
+  ],
+  "toneTags": [
+    "window",
+    "ui",
+    "native",
+    "code"
+  ],
+  "intentTags": [
+    "code",
+    "terminal",
+    "ui-card",
+    "trends"
+  ],
+  "beatMarkers": [
+    {
+      "id": "kicker",
+      "label": "Surtitre",
+      "offsetUs": 0
+    },
+    {
+      "id": "card_snap",
+      "label": "Ouverture de la fenêtre native",
+      "offsetUs": 250000
+    }
+  ],
+  "boardSha256": "cb07446740393b664bf51b784c162601780094640506fc6c4128f5a8dacb2337",
+  "reference": { "id": "fable-5-2-iamwesleysmits", "version": 1 },
+  "parameters": [
+    {
+      "key": "kicker",
+      "type": "text",
+      "label": "Kicker",
+      "default": "TRENDS · 3/3",
+      "required": true,
+      "targetClipRole": "scene_kicker",
+      "maxChars": 28
+    },
+    {
+      "key": "titre",
+      "type": "text",
+      "label": "Titre",
+      "default": "vibe coding",
+      "required": true,
+      "targetClipRole": "scene_title",
+      "maxChars": 48
+    },
+    {
+      "key": "prompt",
+      "type": "text",
+      "label": "Invite commande",
+      "default": "> make it pop. no bugs pls.",
+      "required": true,
+      "maxChars": 64,
+      "targetClipRole": "prompt_command"
+    },
+    {
+      "key": "heroWord",
+      "type": "text",
+      "label": "Mot géant HTML",
+      "default": "VIBE CODING",
+      "required": true,
+      "maxChars": 24,
+      "targetClipRole": "hero_word"
+    },
+    {
+      "key": "couleurAccent",
+      "type": "color_hex",
+      "label": "Couleur accent",
+      "default": "#C6FF33",
+      "required": false
+    }
+  ],
+  "timelineRecipe": {
+    "tracks": [
+      {
+        "name": "V_Fond",
+        "kind": "video"
+      },
+      {
+        "name": "V_Titre",
+        "kind": "video"
+      },
+      {
+        "name": "V_Widget",
+        "kind": "video"
+      }
+    ],
+    "clips": [
+      {
+        "role": "dark_canvas",
+        "kind": "text",
+        "track": "V_Fond",
+        "offsetUs": 0,
+        "durationUs": 4000000,
+        "textTemplate": "",
+        "style": {
+          "fontSizePx": 18,
+          "colorHex": "#FFFFFF",
+          "xPercent": 50,
+          "yPercent": 50,
+          "boxStyle": {
+            "widthPercent": 100,
+            "heightPercent": 100,
+            "backgroundColorHex": "#0A0C10"
+          }
+        }
+      },
+      {
+        "role": "scene_kicker",
+        "kind": "text",
+        "track": "V_Titre",
+        "offsetUs": 0,
+        "durationUs": 4000000,
+        "parameterKey": "kicker",
+        "style": {
+          "fontSizePx": 22,
+          "lineHeight": 26,
+          "colorHex": "#C6FF33",
+          "xPercent": 50,
+          "yPercent": 11,
+          "align": "left",
+          "uppercase": true,
+          "fontFamily": "JetBrains Mono",
+          "boxStyle": {
+            "widthPercent": 86
+          }
+        }
+      },
+      {
+        "role": "scene_title",
+        "kind": "text",
+        "track": "V_Titre",
+        "offsetUs": 60000,
+        "durationUs": 3940000,
+        "parameterKey": "titre",
+        "style": {
+          "fontSizePx": 50,
+          "lineHeight": 56,
+          "colorHex": "#FFFFFF",
+          "xPercent": 50,
+          "yPercent": 18,
+          "align": "left",
+          "bold": true,
+          "autoShrinkMinPx": 28,
+          "boxStyle": {
+            "widthPercent": 86
+          }
+        }
+      },
+      {
+        "role": "window_frame",
+        "kind": "text",
+        "track": "V_Widget",
+        "offsetUs": 220000,
+        "durationUs": 3780000,
+        "textTemplate": "",
+        "style": {
+          "fontSizePx": 8,
+          "lineHeight": 8,
+          "colorHex": "#FFFFFF",
+          "xPercent": 50,
+          "yPercent": 56,
+          "align": "center",
+          "boxStyle": {
+            "widthPercent": 78,
+            "heightPercent": 54,
+            "backgroundColorHex": "#11141C",
+            "borderColorHex": "#2C3448",
+            "borderWidthPx": 2,
+            "cornerRadiusPx": 16,
+            "paddingXPx": 24,
+            "paddingYPx": 20,
+            "vectorRig": {
+              "version": 1,
+              "elements": [
+                {
+                  "kind": "circle",
+                  "cx": 8,
+                  "cy": 12,
+                  "r": 1.4,
+                  "fill": "#FF5F57"
+                },
+                {
+                  "kind": "circle",
+                  "cx": 15,
+                  "cy": 12,
+                  "r": 1.4,
+                  "fill": "#FEBC2E"
+                },
+                {
+                  "kind": "circle",
+                  "cx": 22,
+                  "cy": 12,
+                  "r": 1.4,
+                  "fill": "#28C840"
+                }
+              ]
+            }
+          }
+        },
+        "aspectRatioStyles": {
+          "9:16": {
+            "xPercent": 50,
+            "yPercent": 54,
+            "boxStyle": {
+              "widthPercent": 88,
+              "heightPercent": 46
+            }
+          },
+          "16:9": {
+            "xPercent": 50,
+            "yPercent": 56,
+            "boxStyle": {
+              "widthPercent": 74,
+              "heightPercent": 54
+            }
+          }
+        }
+      },
+      {
+        "role": "prompt_command",
+        "kind": "text",
+        "track": "V_Widget",
+        "offsetUs": 220000,
+        "durationUs": 3780000,
+        "parameterKey": "prompt",
+        "style": {
+          "fontSizePx": 18,
+          "lineHeight": 24,
+          "colorHex": "#E4E4E7",
+          "xPercent": 50,
+          "yPercent": 44,
+          "align": "left",
+          "fontFamily": "JetBrains Mono",
+          "autoShrinkMinPx": 12,
+          "boxStyle": {
+            "widthPercent": 66,
+            "heightPercent": 14,
+            "backgroundColorHex": "#1A202C",
+            "borderColorHex": "#252E3A",
+            "borderWidthPx": 1,
+            "cornerRadiusPx": 8,
+            "paddingXPx": 16,
+            "paddingYPx": 10
+          }
+        },
+        "aspectRatioStyles": {
+          "9:16": {
+            "xPercent": 50,
+            "yPercent": 43,
+            "boxStyle": {
+              "widthPercent": 78,
+              "heightPercent": 14
+            }
+          },
+          "16:9": {
+            "xPercent": 50,
+            "yPercent": 43,
+            "boxStyle": {
+              "widthPercent": 64,
+              "heightPercent": 14
+            }
+          }
+        },
+        "keyframes": [
+          {
+            "property": "opacity",
+            "offsetUs": 0,
+            "value": 0
+          },
+          {
+            "property": "opacity",
+            "offsetUs": 140000,
+            "value": 1,
+            "interpolation": "snappy"
+          },
+          {
+            "property": "position_y",
+            "offsetUs": 0,
+            "value": 3
+          },
+          {
+            "property": "position_y",
+            "offsetUs": 180000,
+            "value": 0,
+            "interpolation": "snappy"
+          }
+        ]
+      },
+      {
+        "role": "hero_word",
+        "kind": "text",
+        "track": "V_Widget",
+        "offsetUs": 220000,
+        "durationUs": 3780000,
+        "parameterKey": "heroWord",
+        "style": {
+          "fontSizePx": 50,
+          "lineHeight": 56,
+          "colorParameter": "couleurAccent",
+          "xPercent": 50,
+          "yPercent": 64,
+          "align": "center",
+          "bold": true,
+          "uppercase": true,
+          "autoShrinkMinPx": 26,
+          "boxStyle": {
+            "widthPercent": 82,
+            "heightPercent": 23
+          }
+        },
+        "aspectRatioStyles": {
+          "9:16": {
+            "xPercent": 50,
+            "yPercent": 64,
+            "fontSizePx": 46,
+            "boxStyle": {
+              "widthPercent": 84,
+              "heightPercent": 22
+            }
+          },
+          "16:9": {
+            "xPercent": 50,
+            "yPercent": 64,
+            "fontSizePx": 52,
+            "boxStyle": {
+              "widthPercent": 70,
+              "heightPercent": 22
+            }
+          }
+        },
+        "keyframes": [
+          {
+            "property": "opacity",
+            "offsetUs": 600000,
+            "value": 0
+          },
+          {
+            "property": "opacity",
+            "offsetUs": 780000,
+            "value": 1,
+            "interpolation": "snappy"
+          },
+          {
+            "property": "scale_x",
+            "offsetUs": 600000,
+            "value": 0.92
+          },
+          {
+            "property": "scale_x",
+            "offsetUs": 880000,
+            "value": 1,
+            "interpolation": "spring_overshoot"
+          },
+          {
+            "property": "scale_y",
+            "offsetUs": 600000,
+            "value": 0.92
+          },
+          {
+            "property": "scale_y",
+            "offsetUs": 880000,
+            "value": 1,
+            "interpolation": "spring_overshoot"
+          }
+        ]
+      }
+    ]
+  },
+  "boardUrls": [
+    "https://ik.imagekit.io/lzhljqklj/track-content-boards/cb07446740393b664bf51b784c162601780094640506fc6c4128f5a8dacb2337.webp"
+  ]
+}

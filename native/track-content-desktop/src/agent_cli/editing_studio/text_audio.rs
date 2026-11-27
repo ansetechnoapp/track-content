@@ -68,6 +68,9 @@ pub fn catalogue() -> serde_json::Value {
             {"action":"set_script","parameters":{"text":{"type":"string","max_characters":200000}},"effect":"Edits linked TextClip.text or Voiceover narration_text while preserving existing clip IDs, tracks, timecodes, durations and media. When no source exists, materializes the Script as chronological TextClip items. A new trailing line or sentence appended after terminal punctuation creates new TextClip items after the existing Script sources, using estimated durations and an unlocked text track; it does not create TextPassage records."},
             {"action":"set_voiceover_script","parameters":{"clip_id":"existing Voiceover AudioClip ID","text":{"type":"string","max_characters":200000}},"effect":"Sets only the selected Voiceover.narration_text, preserving graphic TextClip contents; refreshes the chronological Script projection."},
             {"action":"set_script_timeline_sync","parameters":{"enabled":"boolean; true requires at least one timeline text or voiceover source"},"effect":"Enables or disables the chronological Script projection of TextClip.text and AudioClip.narration_text across tracks; clears the legacy passage source while leaving every TextPassage untouched. Edits keep each source clip and its timecode."},
+            {"action":"generate_clips_from_manual_script","parameters":{"track_id":"optional unlocked text track ID","start_us":"optional first clip start","replace_existing":"optional boolean; clears the target track first"},"effect":"Materializes the manual Script as chronological TextClip items using estimated durations; keeps existing IDs when the source already exists."},
+            {"action":"clear_text_track","parameters":{"track_id":"optional text track ID; omit to clear every text track"},"effect":"Removes the TextClip items of one track (or all of them) without touching treatments, passages or audio."},
+            {"action":"reconcile_script_live","parameters":{"text":{"type":"string","max_characters":200000},"auto_ripple":"optional boolean"},"effect":"Reconciles the live Script with the timeline text sources: rewritten lines keep their clip identity, new lines are appended after the last source and removals follow auto_ripple."},
             {"action":"set_passage_source_track","parameters":{"track_id":"track ID, '*all*' for all text tracks (legacy mode), or null for Script manuel"},"effect":"Legacy passage mode: derives the script and one passage per text block from the selected text track(s). It disables script_timeline_sync; null restores manual script editing."},
             {"action":"upsert_passage","parameters":{"passage":{"type":"TextPassage","max_tokens":50000}},"effect":"Creates or updates source, intent, accents, placement notes, explicit timing and stable token IDs."},
             {"action":"delete_passage","parameters":{"passage_id":"stable ID"},"effect":"Removes the passage; dependent sound, decoration and animation anchors are reported by check."},
@@ -777,5 +780,122 @@ mod tests {
                 .any(|item| item["code"] == "text_visual_overlap_estimate")
         );
         assert!(diagnostics.iter().all(|item| item["estimate"] == true));
+    }
+
+    /// Chaque variante `TextAudioEdit` doit rester documentée dans le catalogue :
+    /// ce mapping exhaustif casse la compilation à tout nouvel oubli.
+    fn text_audio_action(edit: &TextAudioEdit) -> &'static str {
+        match edit {
+            TextAudioEdit::SetScript { .. } => "set_script",
+            TextAudioEdit::SetVoiceoverScript { .. } => "set_voiceover_script",
+            TextAudioEdit::SetPassageSourceTrack { .. } => "set_passage_source_track",
+            TextAudioEdit::SetScriptTimelineSync { .. } => "set_script_timeline_sync",
+            TextAudioEdit::GenerateClipsFromManualScript { .. } => "generate_clips_from_manual_script",
+            TextAudioEdit::ClearTextTrack { .. } => "clear_text_track",
+            TextAudioEdit::ReconcileScriptLive { .. } => "reconcile_script_live",
+            TextAudioEdit::AddTextClip { .. } => "add_text_clip",
+            TextAudioEdit::UpdateTextClip { .. } => "update_text_clip",
+            TextAudioEdit::RemoveTextClip { .. } => "remove_text_clip",
+            TextAudioEdit::ApplyMotionTemplate { .. } => "apply_motion_template",
+            TextAudioEdit::AddMotionElement { .. } => "add_motion_element",
+            TextAudioEdit::UpdateMotionElement { .. } => "update_motion_element",
+            TextAudioEdit::RemoveMotionElement { .. } => "remove_motion_element",
+            TextAudioEdit::SetCreativeDirection { .. } => "set_creative_direction",
+            TextAudioEdit::UpsertPassage { .. } => "upsert_passage",
+            TextAudioEdit::DeletePassage { .. } => "delete_passage",
+            TextAudioEdit::SetReviewState { .. } => "set_review_state",
+            TextAudioEdit::SetTreatment { .. } => "set_treatment",
+            TextAudioEdit::RemoveTreatment { .. } => "remove_treatment",
+            TextAudioEdit::SetDecoration { .. } => "set_decoration",
+            TextAudioEdit::RemoveDecoration { .. } => "remove_decoration",
+            TextAudioEdit::SetAnimation { .. } => "set_animation",
+            TextAudioEdit::SetAnimations { .. } => "set_animations",
+            TextAudioEdit::RemoveAnimation { .. } => "remove_animation",
+            TextAudioEdit::SetAudioTreatment { .. } => "set_audio_treatment",
+            TextAudioEdit::RemoveAudioTreatment { .. } => "remove_audio_treatment",
+            TextAudioEdit::SetAudioBusGain { .. } => "set_audio_bus_gain",
+            TextAudioEdit::AddReview { .. } => "add_review",
+            TextAudioEdit::ResolveIssue { .. } => "resolve_issue",
+        }
+    }
+
+    #[test]
+    fn the_catalogue_documents_every_text_audio_action() {
+        let catalogue = catalogue();
+        let documented = catalogue["operation_catalogue"]
+            .as_array()
+            .expect("operation catalogue")
+            .iter()
+            .map(|entry| entry["action"].as_str().expect("action name").to_owned())
+            .collect::<std::collections::BTreeSet<_>>();
+        let expected = [
+            "set_script",
+            "set_voiceover_script",
+            "set_passage_source_track",
+            "set_script_timeline_sync",
+            "generate_clips_from_manual_script",
+            "clear_text_track",
+            "reconcile_script_live",
+            "add_text_clip",
+            "update_text_clip",
+            "remove_text_clip",
+            "apply_motion_template",
+            "add_motion_element",
+            "update_motion_element",
+            "remove_motion_element",
+            "set_creative_direction",
+            "upsert_passage",
+            "delete_passage",
+            "set_review_state",
+            "set_treatment",
+            "remove_treatment",
+            "set_decoration",
+            "remove_decoration",
+            "set_animation",
+            "set_animations",
+            "remove_animation",
+            "set_audio_treatment",
+            "remove_audio_treatment",
+            "set_audio_bus_gain",
+            "add_review",
+            "resolve_issue",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            documented, expected,
+            "chaque variante TextAudioEdit doit être documentée une seule fois"
+        );
+
+        let samples = [
+            r#"{"action":"set_script","text":"Bonjour"}"#,
+            r#"{"action":"set_voiceover_script","clip_id":"clip-a","text":"Bonjour"}"#,
+            r#"{"action":"set_passage_source_track","track_id":"track-t1"}"#,
+            r#"{"action":"set_script_timeline_sync","enabled":true}"#,
+            r#"{"action":"generate_clips_from_manual_script","track_id":"track-t1","start_us":0,"replace_existing":true}"#,
+            r#"{"action":"clear_text_track","track_id":"track-t1"}"#,
+            r#"{"action":"reconcile_script_live","text":"Bonjour","auto_ripple":true}"#,
+            r#"{"action":"remove_text_clip","clip_id":"clip-a"}"#,
+            r#"{"action":"apply_motion_template","template_id":"title-card-basic","parameters":{}}"#,
+            r#"{"action":"remove_motion_element","element_id":"element-a"}"#,
+            r#"{"action":"delete_passage","passage_id":"passage-a"}"#,
+            r#"{"action":"remove_treatment","clip_id":"clip-a"}"#,
+            r#"{"action":"remove_decoration","decoration_id":"decoration-a"}"#,
+            r#"{"action":"set_animations","animations":[]}"#,
+            r#"{"action":"remove_animation","animation_id":"animation-a"}"#,
+            r#"{"action":"remove_audio_treatment","clip_id":"clip-a"}"#,
+            r#"{"action":"set_audio_bus_gain","bus":"music","gain":0.8}"#,
+            r#"{"action":"resolve_issue","review_id":"review-a","issue_id":"issue-a","resolved":true}"#,
+        ];
+        for sample in samples {
+            let edit: TextAudioEdit = serde_json::from_str(sample)
+                .unwrap_or_else(|error| panic!("{sample}: {error}"));
+            assert!(
+                documented.contains(text_audio_action(&edit)),
+                "catalogue misses {}",
+                text_audio_action(&edit)
+            );
+        }
     }
 }

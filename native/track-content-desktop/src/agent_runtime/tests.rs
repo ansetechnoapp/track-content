@@ -280,8 +280,53 @@ fn request_schema_and_serde_agree_on_all_command_variants() {
         Command::Navigate {
             destination: "module:motion".into(),
         },
+        Command::Navigate {
+            destination: "dossier".into(),
+        },
+        Command::Navigate {
+            destination: "project-media".into(),
+        },
+        Command::Navigate {
+            destination: "history".into(),
+        },
+        Command::Navigate {
+            destination: "sites".into(),
+        },
+        Command::Navigate {
+            destination: "module:motion".into(),
+        },
         Command::SelectProject {
             project_id: "project-a".into(),
+        },
+        Command::StudioReveal {
+            project_id: "project-a".into(),
+            view: "comparison".into(),
+        },
+        Command::StudioReveal {
+            project_id: "project-a".into(),
+            view: "rhythm".into(),
+        },
+        Command::StudioReveal {
+            project_id: "project-a".into(),
+            view: "code_artefacts".into(),
+        },
+        Command::StudioPanels {
+            project_id: "project-a".into(),
+            composition_panel: Some("template".into()),
+            rhythm_tool: Some("sequencer".into()),
+            workspace_panel_open: Some(true),
+            inspector_panel_open: Some(false),
+            view_visibility: Some(vec![
+                super::contract::StudioViewVisibility {
+                    view: "rhythm".into(),
+                    visible: true,
+                },
+                super::contract::StudioViewVisibility {
+                    view: "code_artefacts".into(),
+                    visible: false,
+                },
+            ]),
+            design_board_columns: Some(5),
         },
         Command::StudioTimeline {
             project_id: "project-a".into(),
@@ -290,6 +335,94 @@ fn request_schema_and_serde_agree_on_all_command_variants() {
             playhead_us: None,
             zoom: Some(0.1),
             start_seconds: Some(0.0),
+            selected_clip_ids: None,
+            selected_track_id: None,
+            snap_enabled: None,
+            main_track_magnet_enabled: None,
+            work_area: None,
+        },
+        Command::StudioTimeline {
+            project_id: "project-a".into(),
+            composition_id: "composition-a".into(),
+            clip_id: Some("clip-a".into()),
+            playhead_us: Some(1_000_000),
+            zoom: None,
+            start_seconds: None,
+            selected_clip_ids: Some(vec!["clip-a".into(), "clip-b".into()]),
+            selected_track_id: Some("track-1".into()),
+            snap_enabled: Some(true),
+            main_track_magnet_enabled: Some(false),
+            work_area: Some(super::contract::WorkAreaCommand::Set {
+                in_us: 1_000_000,
+                out_us: 4_000_000,
+                track_ids: vec!["track-1".into()],
+            }),
+        },
+        Command::StudioTimelineAction {
+            project_id: "project-a".into(),
+            composition_id: "composition-a".into(),
+            live_action: super::contract::TimelineLiveAction::Undo,
+        },
+        Command::StudioTimelineAction {
+            project_id: "project-a".into(),
+            composition_id: "composition-a".into(),
+            live_action: super::contract::TimelineLiveAction::DeleteSelected { ripple: true },
+        },
+        Command::StudioTimelineAction {
+            project_id: "project-a".into(),
+            composition_id: "composition-a".into(),
+            live_action: super::contract::TimelineLiveAction::StepFrames { frames: -2 },
+        },
+        Command::StudioTimelineAction {
+            project_id: "project-a".into(),
+            composition_id: "composition-a".into(),
+            live_action: super::contract::TimelineLiveAction::StepSeconds { seconds: 0.5 },
+        },
+        Command::StudioTimelineAction {
+            project_id: "project-a".into(),
+            composition_id: "composition-a".into(),
+            live_action: super::contract::TimelineLiveAction::SeekStart,
+        },
+        Command::StudioTimelineAction {
+            project_id: "project-a".into(),
+            composition_id: "composition-a".into(),
+            live_action: super::contract::TimelineLiveAction::SeekEnd,
+        },
+        Command::StudioChronology {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioChronologyOperation::Create {},
+        },
+        Command::StudioChronology {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioChronologyOperation::Select {
+                composition_id: "composition-a".into(),
+            },
+        },
+        Command::StudioChronology {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioChronologyOperation::Rename {
+                composition_id: "composition-a".into(),
+                name: "Chronologie principale".into(),
+            },
+        },
+        Command::StudioChronology {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioChronologyOperation::Duplicate {
+                composition_id: "composition-a".into(),
+            },
+        },
+        Command::StudioChronology {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioChronologyOperation::SetPrimary {
+                composition_id: "composition-a".into(),
+            },
+        },
+        Command::StudioChronology {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioChronologyOperation::Delete {
+                composition_id: "composition-a".into(),
+                expected_revision: 7,
+            },
         },
         Command::CanvasRendererAcquire {
             project_id: "project-a".into(),
@@ -315,6 +448,51 @@ fn request_schema_and_serde_agree_on_all_command_variants() {
         Command::Panel {
             tab: "agents".into(),
         },
+        Command::Panel {
+            tab: "dossier".into(),
+        },
+        Command::ShellPreferences {
+            preferences: super::contract::ShellPreferences {
+                ui_appearance: Some(super::contract::ShellAppearance::Auto),
+                panel_visible: Some(true),
+                panel_dock: Some(super::contract::ShellPanelDock::Right),
+                ..super::contract::ShellPreferences::default()
+            },
+        },
+        Command::WorkPanelControl {
+            operation: super::contract::WorkPanelOperation::CloseTab {
+                tab: "dossier".into(),
+            },
+        },
+        Command::WorkPanelControl {
+            operation: super::contract::WorkPanelOperation::OpenDossier {
+                folder_id: "00000016".into(),
+                active_document: Some("prompt:scene-01.md".into()),
+            },
+        },
+        Command::WorkPanelControl {
+            operation: super::contract::WorkPanelOperation::SelectDocument {
+                active_document: "users.md".into(),
+            },
+        },
+        Command::WorkPanelControl {
+            operation: super::contract::WorkPanelOperation::OpenMedia {
+                path: "C:/medias/00000016/01_sources/images/source.png".into(),
+            },
+        },
+        Command::WorkPanelControl {
+            operation: super::contract::WorkPanelOperation::OpenArtifactPreview {
+                artifact_id: "artifact-0f3b7c21".into(),
+            },
+        },
+        Command::WorkPanelControl {
+            operation: super::contract::WorkPanelOperation::CloseMedia {},
+        },
+        Command::StudioTimelineAction {
+            project_id: "project-a".into(),
+            composition_id: "composition-a".into(),
+            live_action: super::contract::TimelineLiveAction::Play,
+        },
         Command::BrowserNavigate {
             url: "https://example.com".into(),
         },
@@ -339,6 +517,266 @@ fn request_schema_and_serde_agree_on_all_command_variants() {
         assert!(validator.is_valid(&value), "{value}");
         serde_json::from_value::<Request>(value).unwrap();
     }
+}
+
+#[test]
+fn lot1_chronology_and_transport_validation_rejects_unsafe_values() {
+    for live_action in [
+        super::contract::TimelineLiveAction::StepFrames { frames: 0 },
+        super::contract::TimelineLiveAction::StepFrames { frames: 10_001 },
+        super::contract::TimelineLiveAction::StepSeconds { seconds: 0.0 },
+        super::contract::TimelineLiveAction::StepSeconds { seconds: f64::NAN },
+        super::contract::TimelineLiveAction::StepSeconds { seconds: f64::INFINITY },
+        super::contract::TimelineLiveAction::StepSeconds { seconds: 3600.1 },
+    ] {
+        let mut req = request("invalid-transport", "window-a");
+        req.command = Command::StudioTimelineAction {
+            project_id: "project-a".into(),
+            composition_id: "composition-a".into(),
+            live_action,
+        };
+        assert!(req.validate().is_err());
+    }
+
+    let mut req = request("invalid-chronology", "window-a");
+    req.command = Command::StudioChronology {
+        project_id: "project-a".into(),
+        operation: super::contract::StudioChronologyOperation::Rename {
+            composition_id: "composition-a".into(),
+            name: "   ".into(),
+        },
+    };
+    assert!(req.validate().is_err());
+
+    let schema: serde_json::Value =
+        serde_json::from_str(include_str!("../../schemas/desktop-command.v1.schema.json")).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    for live_action in [
+        json!({"step_frames": {"frames": 0}}),
+        json!({"step_frames": {"frames": 10001}}),
+        json!({"step_seconds": {"seconds": 0}}),
+        json!({"step_seconds": {"seconds": 3601}}),
+        json!({"seek_start": {}}),
+    ] {
+        let value = json!({
+            "schema_version": 1,
+            "request_id": "invalid-transport",
+            "session_id": "window-a",
+            "agent_id": "test-agent",
+            "command": {
+                "action": "studio_timeline_action",
+                "project_id": "project-a",
+                "composition_id": "composition-a",
+                "live_action": live_action,
+            },
+        });
+        assert!(!validator.is_valid(&value), "schema accepted {value}");
+    }
+
+    let mut value = request("invalid-chronology", "window-a");
+    value.command = Command::StudioChronology {
+        project_id: "project-a".into(),
+        operation: super::contract::StudioChronologyOperation::Create {},
+    };
+    let mut value = serde_json::to_value(value).unwrap();
+    value["command"]["operation"]["unexpected"] = json!(true);
+    assert!(
+        serde_json::from_value::<Request>(value.clone()).is_err(),
+        "unknown chronology field accepted: {value}"
+    );
+    assert!(!validator.is_valid(&value));
+
+    let delete_without_revision = json!({
+        "schema_version": 1,
+        "request_id": "invalid-chronology",
+        "session_id": "window-a",
+        "agent_id": "test-agent",
+        "command": {
+            "action": "studio_chronology",
+            "project_id": "project-a",
+            "operation": {"action": "delete", "composition_id": "composition-a"},
+        },
+    });
+    assert!(serde_json::from_value::<Request>(delete_without_revision.clone()).is_err());
+    assert!(!validator.is_valid(&delete_without_revision));
+}
+
+#[test]
+fn studio_reveal_and_panel_commands_cover_every_real_view() {
+    let schema: serde_json::Value =
+        serde_json::from_str(include_str!("../../schemas/desktop-command.v1.schema.json")).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    for view in [
+        "design",
+        "frame",
+        "video",
+        "montage_video",
+        "comparison",
+        "timeline",
+        "text_audio_workbench",
+        "audio_workbench",
+        "script_visuals",
+        "rhythm",
+        "code_artefacts",
+    ] {
+        let mut req = request("studio-view", "window-a");
+        req.command = Command::StudioReveal {
+            project_id: "project-a".into(),
+            view: view.into(),
+        };
+        req.validate().unwrap_or_else(|error| panic!("{view}: {error}"));
+        let value = serde_json::to_value(req).unwrap();
+        assert!(validator.is_valid(&value), "schema rejects view {view}: {value}");
+    }
+
+    for panel in ["sequences", "media", "skills", "effects", "quiz", "template"] {
+        let mut req = request("studio-panel", "window-a");
+        req.command = Command::StudioPanels {
+            project_id: "project-a".into(),
+            composition_panel: Some(panel.into()),
+            rhythm_tool: None,
+            workspace_panel_open: None,
+            inspector_panel_open: None,
+            view_visibility: None,
+            design_board_columns: None,
+        };
+        req.validate().unwrap_or_else(|error| panic!("{panel}: {error}"));
+        let value = serde_json::to_value(req).unwrap();
+        assert!(validator.is_valid(&value), "schema rejects panel {panel}: {value}");
+    }
+    for tool in ["broll", "recap", "sequencer"] {
+        let mut req = request("studio-rhythm-tool", "window-a");
+        req.command = Command::StudioPanels {
+            project_id: "project-a".into(),
+            composition_panel: None,
+            rhythm_tool: Some(tool.into()),
+            workspace_panel_open: None,
+            inspector_panel_open: None,
+            view_visibility: None,
+            design_board_columns: None,
+        };
+        req.validate().unwrap_or_else(|error| panic!("{tool}: {error}"));
+        let value = serde_json::to_value(req).unwrap();
+        assert!(validator.is_valid(&value), "schema rejects rhythm tool {tool}: {value}");
+    }
+    for columns in 1..=6 {
+        let mut req = request("studio-columns", "window-a");
+        req.command = Command::StudioPanels {
+            project_id: "project-a".into(),
+            composition_panel: None,
+            rhythm_tool: None,
+            workspace_panel_open: None,
+            inspector_panel_open: None,
+            view_visibility: None,
+            design_board_columns: Some(columns),
+        };
+        req.validate().unwrap();
+        let value = serde_json::to_value(req).unwrap();
+        assert!(validator.is_valid(&value), "schema rejects columns {columns}: {value}");
+    }
+
+    let mut req = request("studio-panels", "window-a");
+    req.command = Command::StudioPanels {
+        project_id: "project-a".into(),
+        composition_panel: None,
+        rhythm_tool: None,
+        workspace_panel_open: None,
+        inspector_panel_open: None,
+        view_visibility: Some(vec![super::contract::StudioViewVisibility {
+            view: "rhythm".into(),
+            visible: false,
+        }]),
+        design_board_columns: None,
+    };
+    req.validate().unwrap();
+    let value = serde_json::to_value(&req).unwrap();
+    assert!(validator.is_valid(&value), "schema rejects studio_panels: {value}");
+
+    if let Command::StudioPanels { view_visibility, .. } = &mut req.command {
+        *view_visibility = Some(vec![super::contract::StudioViewVisibility {
+            view: "unknown".into(),
+            visible: true,
+        }]);
+    }
+    assert!(req.validate().is_err());
+
+    req.command = Command::StudioPanels {
+        project_id: "project-a".into(),
+        composition_panel: None,
+        rhythm_tool: None,
+        workspace_panel_open: None,
+        inspector_panel_open: None,
+        view_visibility: None,
+        design_board_columns: Some(7),
+    };
+    assert!(req.validate().is_err());
+    if let Command::StudioPanels { design_board_columns, .. } = &mut req.command {
+        *design_board_columns = Some(0);
+    }
+    assert!(req.validate().is_err());
+
+    req.command = Command::StudioPanels {
+        project_id: "project-a".into(),
+        composition_panel: None,
+        rhythm_tool: None,
+        workspace_panel_open: None,
+        inspector_panel_open: None,
+        view_visibility: None,
+        design_board_columns: None,
+    };
+    assert!(req.validate().is_err());
+    let value = serde_json::to_value(req).unwrap();
+    assert!(!validator.is_valid(&value), "schema accepted empty studio_panels: {value}");
+    let value = json!({
+        "schema_version": 1,
+        "request_id": "lot5-request",
+        "session_id": "lot5-session",
+        "agent_id": "lot5-test",
+        "command": {
+            "action": "work_panel_control",
+            "operation": {"action": "close_media", "path": "C:/media/source.png"},
+        },
+    });
+    assert!(
+        serde_json::from_value::<super::contract::Request>(value.clone()).is_err(),
+        "serde accepted close_media with a path: {value}"
+    );
+    assert!(
+        !validator.is_valid(&value),
+        "schema accepted close_media with a path: {value}"
+    );
+}
+
+#[test]
+fn desktop_live_capabilities_schema_lists_studio_panels_and_lot_5_controls() {
+    let schema: serde_json::Value = serde_json::from_str(include_str!(
+        "../../schemas/agent-capabilities.v1.schema.json"
+    ))
+    .unwrap();
+    let live_schema = schema["$defs"]["nativeFeatures"]["properties"]["desktop_live"].clone();
+    let validator = jsonschema::validator_for(&live_schema).unwrap();
+    let capabilities = super::contract::capabilities();
+    assert!(validator.is_valid(&capabilities), "{capabilities}");
+    for action in [
+        "studio_panels",
+        "studio_chronology",
+        "shell_preferences",
+        "work_panel_control",
+    ] {
+        assert!(capabilities["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value.as_str() == Some(action)));
+    }
+    assert!(capabilities["panel_tabs"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("dossier")));
+    assert!(capabilities["destinations"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("dossier")));
 }
 
 #[test]
@@ -376,6 +814,11 @@ fn timeline_view_command_rejects_invalid_numeric_ranges() {
         playhead_us: Some(17_300_000),
         zoom: Some(16.0),
         start_seconds: Some(16.0),
+        selected_clip_ids: None,
+        selected_track_id: None,
+        snap_enabled: None,
+        main_track_magnet_enabled: None,
+        work_area: None,
     };
     assert!(req.validate().is_ok());
     if let Command::StudioTimeline { zoom, .. } = &mut req.command {
@@ -398,6 +841,62 @@ fn timeline_view_command_rejects_invalid_numeric_ranges() {
         *playhead_us = Some(-1);
     }
     assert!(req.validate().is_err());
+
+    let over_limit: Vec<String> = (0..257).map(|i| format!("clip-{i}")).collect();
+    req.command = Command::StudioTimeline {
+        project_id: "project".into(),
+        composition_id: "composition".into(),
+        clip_id: None,
+        playhead_us: None,
+        zoom: None,
+        start_seconds: None,
+        selected_clip_ids: Some(over_limit),
+        selected_track_id: None,
+        snap_enabled: None,
+        main_track_magnet_enabled: None,
+        work_area: None,
+    };
+    assert!(req.validate().is_err());
+
+    req.command = Command::StudioTimeline {
+        project_id: "project".into(),
+        composition_id: "composition".into(),
+        clip_id: Some("clip-a".into()),
+        playhead_us: None,
+        zoom: None,
+        start_seconds: None,
+        selected_clip_ids: Some(vec!["clip-b".into()]),
+        selected_track_id: None,
+        snap_enabled: None,
+        main_track_magnet_enabled: None,
+        work_area: None,
+    };
+    assert!(req.validate().is_err());
+
+    assert!(
+        serde_json::from_value::<super::contract::TimelineLiveAction>(json!({
+            "delete_selected": { "ripple": true, "extra": 1 }
+        }))
+        .is_err()
+    );
+
+    let set_all_tracks = Command::StudioTimeline {
+        project_id: "project".into(),
+        composition_id: "composition".into(),
+        clip_id: None,
+        playhead_us: None,
+        zoom: None,
+        start_seconds: None,
+        selected_clip_ids: None,
+        selected_track_id: None,
+        snap_enabled: None,
+        main_track_magnet_enabled: None,
+        work_area: Some(super::contract::WorkAreaCommand::SetTracks {
+            track_ids: vec![],
+        }),
+    };
+    req.command = set_all_tracks;
+    assert!(req.validate().is_ok());
 }
 
 #[test]
@@ -480,4 +979,553 @@ fn studio_preview_command_allows_an_omitted_range_for_native_auto_selection() {
     .unwrap();
     req.command = partial;
     assert!(req.validate().is_err());
+}
+
+#[test]
+fn studio_panels_rejects_design_and_frame_duplicate_visibility_override() {
+    let command: Command = serde_json::from_value(json!({
+        "action": "studio_panels",
+        "project_id": "project",
+        "view_visibility": [
+            { "view": "design", "visible": true },
+            { "view": "frame", "visible": false }
+        ]
+    }))
+    .unwrap();
+    let mut req = request("studio-panels-dup-view", "window-a");
+    req.command = command;
+    let error = req.validate().unwrap_err();
+    assert!(error.contains("répéter"), "unexpected error: {error}");
+}
+
+#[test]
+fn lot2_render_silence_and_speech_commands_round_trip_and_validate() {
+    let schema: serde_json::Value =
+        serde_json::from_str(include_str!("../../schemas/desktop-command.v1.schema.json")).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    for command in [
+        Command::StudioRenderControl {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioRenderOperation::StartFullExport {
+                composition_id: "composition-a".into(),
+                expected_revision: 3,
+            },
+        },
+        Command::StudioRenderControl {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioRenderOperation::CancelExport {},
+        },
+        Command::StudioRenderControl {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioRenderOperation::StartWorkAreaSubrender {
+                composition_id: "composition-a".into(),
+                expected_revision: 3,
+                in_us: Some(1_000_000),
+                out_us: Some(9_000_000),
+            },
+        },
+        Command::StudioRenderControl {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioRenderOperation::StopSubrender {},
+        },
+        Command::StudioSilenceControl {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioSilenceOperation::Analyze {
+                composition_id: "composition-a".into(),
+                clip_id: "clip-a".into(),
+                threshold_db: Some(-36.0),
+                minimum_silence_seconds: Some(0.6),
+                edge_padding_seconds: Some(0.12),
+            },
+        },
+        Command::StudioSilenceControl {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioSilenceOperation::SetRangeIncluded {
+                index: 0,
+                included: false,
+            },
+        },
+        Command::StudioSilenceControl {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioSilenceOperation::Apply {
+                composition_id: "composition-a".into(),
+                expected_revision: 3,
+                confirm_full_clip_removal: true,
+            },
+        },
+        Command::StudioSpeechControl {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioSpeechOperation::Analyze {
+                composition_id: "composition-a".into(),
+                clip_id: "clip-a".into(),
+                sensitivity: Some(super::contract::StudioSpeechSensitivity::Agressif),
+            },
+        },
+        Command::StudioSpeechControl {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioSpeechOperation::SetCategory {
+                segment_index: 2,
+                category: super::contract::StudioSpeechCategory::SpokenHidden,
+            },
+        },
+        Command::StudioSpeechControl {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioSpeechOperation::Reset {},
+        },
+    ] {
+        let mut req = request("lot2", "window-a");
+        req.command = command;
+        req.validate().unwrap();
+        let value = serde_json::to_value(req).unwrap();
+        assert!(validator.is_valid(&value), "{value}");
+        serde_json::from_value::<Request>(value).unwrap();
+    }
+}
+
+#[test]
+fn lot2_audio_analysis_commands_reject_out_of_range_values_and_unknown_fields() {
+    let schema: serde_json::Value =
+        serde_json::from_str(include_str!("../../schemas/desktop-command.v1.schema.json")).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+
+    let mut req = request("silence", "window-a");
+    req.command = Command::StudioSilenceControl {
+        project_id: "project-a".into(),
+        operation: super::contract::StudioSilenceOperation::Analyze {
+            composition_id: "composition-a".into(),
+            clip_id: "clip-a".into(),
+            threshold_db: Some(-5.0),
+            minimum_silence_seconds: None,
+            edge_padding_seconds: None,
+        },
+    };
+    assert!(req.validate().is_err());
+    if let Command::StudioSilenceControl {
+        operation: super::contract::StudioSilenceOperation::Analyze { threshold_db, .. },
+        ..
+    } = &mut req.command
+    {
+        *threshold_db = Some(-36.0);
+    }
+    req.validate().unwrap();
+    if let Command::StudioSilenceControl {
+        operation: super::contract::StudioSilenceOperation::Analyze {
+            minimum_silence_seconds,
+            ..
+        },
+        ..
+    } = &mut req.command
+    {
+        *minimum_silence_seconds = Some(0.1);
+    }
+    assert!(req.validate().is_err());
+    if let Command::StudioSilenceControl {
+        operation: super::contract::StudioSilenceOperation::Analyze {
+            minimum_silence_seconds,
+            edge_padding_seconds,
+            ..
+        },
+        ..
+    } = &mut req.command
+    {
+        *minimum_silence_seconds = Some(0.6);
+        *edge_padding_seconds = Some(0.75);
+    }
+    assert!(req.validate().is_err());
+
+    let mut req = request("render", "window-a");
+    req.command = Command::StudioRenderControl {
+        project_id: "project-a".into(),
+        operation: super::contract::StudioRenderOperation::StartWorkAreaSubrender {
+            composition_id: "composition-a".into(),
+            expected_revision: 1,
+            in_us: Some(0),
+            out_us: None,
+        },
+    };
+    assert!(req.validate().is_err());
+    if let Command::StudioRenderControl {
+        operation: super::contract::StudioRenderOperation::StartWorkAreaSubrender { out_us, .. },
+        ..
+    } = &mut req.command
+    {
+        *out_us = Some(500_000);
+    }
+    assert!(req.validate().is_err());
+    if let Command::StudioRenderControl {
+        operation: super::contract::StudioRenderOperation::StartWorkAreaSubrender { out_us, .. },
+        ..
+    } = &mut req.command
+    {
+        *out_us = Some(31_000_000);
+    }
+    assert!(req.validate().is_err());
+    if let Command::StudioRenderControl {
+        operation: super::contract::StudioRenderOperation::StartWorkAreaSubrender { out_us, .. },
+        ..
+    } = &mut req.command
+    {
+        *out_us = Some(4_000_000);
+    }
+    req.validate().unwrap();
+
+    let partial_range = json!({
+        "schema_version": 1,
+        "request_id": "render",
+        "session_id": "window-a",
+        "agent_id": "test-agent",
+        "command": {
+            "action": "studio_render_control",
+            "project_id": "project-a",
+            "operation": {
+                "action": "start_work_area_subrender",
+                "composition_id": "composition-a",
+                "expected_revision": 1,
+                "in_us": 0
+            }
+        }
+    });
+    assert!(
+        !validator.is_valid(&partial_range),
+        "schema accepted a half-open work area range"
+    );
+
+    let invalid_category = json!({
+        "schema_version": 1,
+        "request_id": "speech",
+        "session_id": "window-a",
+        "agent_id": "test-agent",
+        "command": {
+            "action": "studio_speech_control",
+            "project_id": "project-a",
+            "operation": {"action": "set_category", "segment_index": 0, "category": "spoken"}
+        }
+    });
+    assert!(serde_json::from_value::<Request>(invalid_category.clone()).is_err());
+    assert!(!validator.is_valid(&invalid_category));
+
+    let unknown_field = json!({
+        "schema_version": 1,
+        "request_id": "silence",
+        "session_id": "window-a",
+        "agent_id": "test-agent",
+        "command": {
+            "action": "studio_silence_control",
+            "project_id": "project-a",
+            "operation": {"action": "cancel", "index": 0}
+        }
+    });
+    assert!(serde_json::from_value::<Request>(unknown_field.clone()).is_err());
+    assert!(!validator.is_valid(&unknown_field));
+}
+
+#[test]
+fn desktop_live_capabilities_advertise_the_lot2_studio_controls() {
+    let capabilities = super::contract::capabilities();
+    let actions = capabilities["actions"].as_array().unwrap();
+    for action in [
+        "studio_render_control",
+        "studio_silence_control",
+        "studio_speech_control",
+    ] {
+        assert!(
+            actions.iter().any(|value| value.as_str() == Some(action)),
+            "capabilities miss {action}"
+        );
+    }
+    for key in ["render_control", "silence_control", "speech_control"] {
+        assert!(
+            capabilities["studio"].get(key).is_some(),
+            "capabilities studio.{key} is missing"
+        );
+    }
+}
+
+#[test]
+fn desktop_live_capabilities_advertise_the_lot3_studio_controls() {
+    let capabilities = super::contract::capabilities();
+    let actions = capabilities["actions"].as_array().unwrap();
+    for action in [
+        "studio_video_capture_control",
+        "studio_script_visuals_control",
+    ] {
+        assert!(
+            actions.iter().any(|value| value.as_str() == Some(action)),
+            "capabilities miss {action}"
+        );
+    }
+    for key in ["video_capture_control", "script_visuals_control"] {
+        assert!(
+            capabilities["studio"].get(key).is_some(),
+            "capabilities studio.{key} is missing"
+        );
+    }
+}
+fn lot4_validator() -> jsonschema::Validator {
+    let schema: serde_json::Value =
+        serde_json::from_str(include_str!("../../schemas/desktop-command.v1.schema.json")).unwrap();
+    jsonschema::validator_for(&schema).unwrap()
+}
+
+#[test]
+fn lot4_gemini_skills_capcut_and_browser_commands_round_trip_and_validate() {
+    let validator = lot4_validator();
+    for command in [
+        Command::StudioAudioTts {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioAudioTtsOperation::OpenGemini {
+                text: "Bonjour".into(),
+                voice: "Kore".into(),
+                style: String::new(),
+                model: String::new(),
+                max_chars_per_chunk: Some(6_000),
+            },
+        },
+        Command::StudioAudioTts {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioAudioTtsOperation::GenerateGemini {
+                text: "Bonjour".into(),
+                purpose: super::contract::StudioTtsPurpose::Audition,
+                voice: "Kore".into(),
+                style: "posé".into(),
+                model: String::new(),
+                max_chars_per_chunk: None,
+                authorization: "demande-explicite".into(),
+            },
+        },
+        Command::StudioAudioTts {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioAudioTtsOperation::ApproveGemini {
+                purpose: super::contract::StudioTtsPurpose::Narration,
+            },
+        },
+        Command::StudioAudioTts {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioAudioTtsOperation::InsertGemini {},
+        },
+        Command::StudioAudioTts {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioAudioTtsOperation::ResetGemini {},
+        },
+        Command::StudioAudioTts {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioAudioTtsOperation::RegenerateCandidate {
+                clip_id: "clip-a".into(),
+                text: Some("Nouveau texte".into()),
+                edge_rate: Some(-10),
+            },
+        },
+        Command::StudioAudioTts {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioAudioTtsOperation::RefreshProjectResults {},
+        },
+        Command::StudioAudioTts {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioAudioTtsOperation::ReviewProjectResult {
+                request_id: "request-a".into(),
+                composition_id: "composition-a".into(),
+                review_status: "approved".into(),
+            },
+        },
+        Command::StudioSkillsControl {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioSkillsOperation::OpenGuide {
+                section: crate::editing_studio::SkillSection::TextMotion,
+                skill_id: "kinetic_title".into(),
+            },
+        },
+        Command::StudioSkillsControl {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioSkillsOperation::RestoreAll {
+                section: crate::editing_studio::SkillSection::Audio,
+            },
+        },
+        Command::StudioSkillsControl {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioSkillsOperation::HardDelete {
+                section: crate::editing_studio::SkillSection::Audio,
+                id: "custom_old_1".into(),
+                confirm: true,
+            },
+        },
+        Command::StudioCapcutControl {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioCapcutOperation::RunPreflight {},
+        },
+        Command::StudioCapcutControl {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioCapcutOperation::ImportCaptions {},
+        },
+        Command::StudioCapcutControl {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioCapcutOperation::SetTransitionWorkspace { open: true },
+        },
+        Command::BrowserControl {
+            operation: super::contract::BrowserControlOperation::NewTab {},
+        },
+        Command::BrowserControl {
+            operation: super::contract::BrowserControlOperation::ActivateTab {
+                page_id: "12".into(),
+            },
+        },
+        Command::BrowserControl {
+            operation: super::contract::BrowserControlOperation::Navigation {
+                direction: super::contract::BrowserNavDirection::Reload,
+            },
+        },
+        Command::BrowserControl {
+            operation: super::contract::BrowserControlOperation::CreateSession {
+                name: "Veille".into(),
+            },
+        },
+        Command::BrowserControl {
+            operation: super::contract::BrowserControlOperation::EnsureBookmarkFolder {
+                request_id: "request-a".into(),
+            },
+        },
+    ] {
+        let mut req = request("lot4", "window-a");
+        req.command = command;
+        req.validate().unwrap();
+        let value = serde_json::to_value(req).unwrap();
+        assert!(validator.is_valid(&value), "{value}");
+        serde_json::from_value::<Request>(value).unwrap();
+    }
+}
+
+#[test]
+fn lot4_gemini_regeneration_and_browser_values_are_rejected() {
+    let mut gemini = request("gemini", "window-a");
+    gemini.command = Command::StudioAudioTts {
+        project_id: "project-a".into(),
+        operation: super::contract::StudioAudioTtsOperation::GenerateGemini {
+            text: "Bonjour".into(),
+            purpose: super::contract::StudioTtsPurpose::Audition,
+            voice: "Kore".into(),
+            style: String::new(),
+            model: String::new(),
+            max_chars_per_chunk: None,
+            authorization: String::new(),
+        },
+    };
+    assert!(
+        gemini
+            .validate()
+            .unwrap_err()
+            .contains("demande-explicite")
+    );
+
+    for max_chars in [Some(499), Some(12_001)] {
+        gemini.command = Command::StudioAudioTts {
+            project_id: "project-a".into(),
+            operation: super::contract::StudioAudioTtsOperation::OpenGemini {
+                text: "Bonjour".into(),
+                voice: "Kore".into(),
+                style: String::new(),
+                model: String::new(),
+                max_chars_per_chunk: max_chars,
+            },
+        };
+        assert!(gemini.validate().unwrap_err().contains("500"));
+    }
+
+    let mut candidate = request("candidate", "window-a");
+    candidate.command = Command::StudioAudioTts {
+        project_id: "project-a".into(),
+        operation: super::contract::StudioAudioTtsOperation::RegenerateCandidate {
+            clip_id: "clip-a".into(),
+            text: Some("   ".into()),
+            edge_rate: Some(101),
+        },
+    };
+    assert!(candidate.validate().is_err());
+
+    let mut review = request("review", "window-a");
+    review.command = Command::StudioAudioTts {
+        project_id: "project-a".into(),
+        operation: super::contract::StudioAudioTtsOperation::ReviewProjectResult {
+            request_id: "request-a".into(),
+            composition_id: "composition-a".into(),
+            review_status: "published".into(),
+        },
+    };
+    assert!(review.validate().unwrap_err().contains("review_status"));
+
+    let mut session = request("session", "window-a");
+    session.command = Command::BrowserControl {
+        operation: super::contract::BrowserControlOperation::CreateSession {
+            name: "x".repeat(49),
+        },
+    };
+    assert!(session.validate().unwrap_err().contains("48"));
+
+    session.command = Command::BrowserControl {
+        operation: super::contract::BrowserControlOperation::RenameSession {
+            session_id: "session-a".into(),
+            name: "   ".into(),
+        },
+    };
+    assert!(session.validate().is_err());
+
+    session.command = Command::BrowserControl {
+        operation: super::contract::BrowserControlOperation::ActivateTab {
+            page_id: "invalid page".into(),
+        },
+    };
+    assert!(session.validate().is_err());
+
+    let mut skill = request("skill", "window-a");
+    skill.command = Command::StudioSkillsControl {
+        project_id: "project-a".into(),
+        operation: super::contract::StudioSkillsOperation::Create {
+            section: crate::editing_studio::SkillSection::VideoMontage,
+            skill: super::contract::StudioSkillInput {
+                name_fr: String::new(),
+                category_fr: "Montage".into(),
+                summary_fr: "Résumé".into(),
+                intent_fr: "Intention".into(),
+                use_when_fr: "Quand".into(),
+                prompt_template_fr: "Prompt".into(),
+                markdown_guide: String::new(),
+            },
+        },
+    };
+    assert!(skill.validate().unwrap_err().contains("name_fr"));
+}
+
+#[test]
+fn lot4_capabilities_advertise_skills_capcut_and_browser_and_match_the_schema_enum() {
+    let capabilities = super::contract::capabilities();
+    let actions = capabilities["actions"].as_array().unwrap();
+    for action in [
+        "studio_skills_control",
+        "studio_capcut_control",
+        "browser_control",
+    ] {
+        assert!(
+            actions.iter().any(|value| value.as_str() == Some(action)),
+            "capabilities miss {action}"
+        );
+    }
+    for key in ["skills_control", "capcut_control", "audio_gemini"] {
+        assert!(
+            capabilities["studio"].get(key).is_some(),
+            "capabilities studio.{key} is missing"
+        );
+    }
+    assert!(capabilities["browser"]["control"].is_string());
+
+    let schema: serde_json::Value =
+        serde_json::from_str(include_str!("../../schemas/agent-capabilities.v1.schema.json"))
+            .unwrap();
+    let published = schema["$defs"]["nativeFeatures"]["properties"]["desktop_live"]["properties"]
+        ["actions"]["items"]["enum"]
+        .as_array()
+        .unwrap();
+    for action in ["studio_skills_control", "studio_capcut_control", "browser_control"] {
+        assert!(
+            published.iter().any(|value| value.as_str() == Some(action)),
+            "agent-capabilities schema miss {action}"
+        );
+    }
 }

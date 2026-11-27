@@ -121,6 +121,7 @@ fn purge_artifacts(
             timeline_verified,
             false,
             "agent_cli",
+            None,
             dry_run,
         )?;
         print_outcome(&outcome);
@@ -160,6 +161,7 @@ fn purge_artifacts(
             timeline_verified,
             false,
             "agent_cli",
+            None,
             dry_run,
         )?;
         total_bytes = total_bytes.saturating_add(outcome.bytes_freed);

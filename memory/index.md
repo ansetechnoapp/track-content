@@ -1,5 +1,9 @@
 # Mémoire opérationnelle du projet
 
+- 2026-11-26 — [Montage Fable regroupé dans le Studio](2026-11-26/fable-playbook-regroupe.md). Une carte insère les sept scènes éditables sur cinq pistes, par un playbook de 28 s. Les 63 tests Rust ciblés et les cinq tests Node passent après correction du manifeste de la fenêtre de code.
+
+- 2026-11-25 — [Suppression de la latence de chargement de Visuels](2026-11-25/optimisation-chargement-visuels.md) : le document et les montages s’affichent désormais après les seules requêtes SQLite, puis un scan d’arrière-plan annulable remplit la galerie sans `mark_dirty`. Cause mesurée sur `SC01_BROLL_pixabay-vallee-305242_raw.mp4` : 35,5 s d’indexation `-show_frames` remplacés par une sonde d’en-tête à 0,47 s, mémorisée par `local_media_probe_cache` (schéma 16 → 17). Filtres `media`, `header_probe`, `storage`, `script_visuals` et `local_sources` réussis; parcours de la fenêtre Desktop non exécuté.
+
 - 2026-11-23 — [Thème global et Paramètres Desktop](2026-11-23/theme-parameters-desktop.md) : styles egui clair/sombre isolés, bascule optimiste avec restauration en cas d’échec, ligne d’état stable et titre du projet visible. Six tests ciblés passent; la fenêtre Desktop vérifie clair, sombre, automatique et le projet « Maison dans la forêt ».
 
 - 2026-11-22 — [Recherche des pratiques Rust](../native/track-content-desktop/docs/rust-quality-reform.md#recherche-des-pratiques-rust--22-novembre-2026) : recommandations officielles sur erreurs, modularité, tests et Clippy, avec raisons d’application au crate Desktop et décisions locales.

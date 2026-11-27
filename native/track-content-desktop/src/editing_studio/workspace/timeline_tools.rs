@@ -398,7 +398,17 @@ impl TimelineToolsState {
         self.snap_enabled
     }
 
+    pub fn set_snap_enabled(&mut self, enabled: bool) -> bool {
+        self.snap_enabled = enabled;
+        self.snap_enabled
+    }
+
     pub fn main_track_magnet_enabled(&self) -> bool {
+        self.main_track_magnet_enabled
+    }
+
+    pub fn set_main_track_magnet_enabled(&mut self, enabled: bool) -> bool {
+        self.main_track_magnet_enabled = enabled;
         self.main_track_magnet_enabled
     }
 

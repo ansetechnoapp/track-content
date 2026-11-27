@@ -210,6 +210,20 @@ pub struct UtilityViews {
     ports_loaded: bool,
 }
 
+/// Read-only port snapshot for the agent status contract.
+pub(crate) struct AgentPortsSnapshot {
+    pub loading: bool,
+    pub error: Option<String>,
+    pub entries: Vec<AgentPortEntry>,
+}
+
+pub(crate) struct AgentPortEntry {
+    pub protocol: String,
+    pub address: String,
+    pub port: u16,
+    pub pid: u32,
+}
+
 impl Default for UtilityViews {
     fn default() -> Self {
         Self {
@@ -220,6 +234,25 @@ impl Default for UtilityViews {
 }
 
 impl UtilityViews {
+    /// Copies the last completed port scan; it does not launch a refresh.
+    pub(crate) fn agent_ports_snapshot(&self) -> AgentPortsSnapshot {
+        AgentPortsSnapshot {
+            loading: self.ports.loading,
+            error: self.ports.error.clone(),
+            entries: self
+                .ports
+                .entries
+                .iter()
+                .map(|entry| AgentPortEntry {
+                    protocol: entry.protocol.clone(),
+                    address: entry.address.clone(),
+                    port: entry.port,
+                    pid: entry.pid,
+                })
+                .collect(),
+        }
+    }
+
     pub fn activate(&mut self, tab: crate::work_panel::Tab) {
         if tab == crate::work_panel::Tab::Ports && !self.ports_loaded {
             self.ports.refresh();

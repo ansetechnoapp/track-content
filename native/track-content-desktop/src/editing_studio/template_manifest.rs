@@ -44,7 +44,28 @@ fn required_by_default() -> bool {
     true
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TemplateBeatMarker {
+    pub id: String,
+    pub label: String,
+    pub offset_us: i64,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum TemplateKeyframeInterpolation {
+    Preset(String),
+    CubicBezier {
+        kind: String,
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+    },
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TemplateManifest {
     #[serde(default, rename = "$schema")]
@@ -57,11 +78,54 @@ pub struct TemplateManifest {
     pub duration_seconds_default: u32,
     pub duration_seconds_range: [u32; 2],
     pub supported_aspect_ratios: Vec<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub skill_id: Option<String>,
+    /// Version reported by the linked skill's rules file when the manifest pins it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_version: Option<String>,
+    /// SHA-256 of the linked skill Markdown and canonical rules JSON together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_sha256: Option<String>,
+    #[serde(default)]
+    pub tone_tags: Vec<String>,
+    #[serde(default)]
+    pub intent_tags: Vec<String>,
+    #[serde(default)]
+    pub beat_markers: Vec<TemplateBeatMarker>,
+    #[serde(default)]
+    pub board_sha256: Option<String>,
+    /// Optional zero-based row-major focus tile used by board previews.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board_focus: Option<TemplateBoardFocus>,
+    #[serde(default)]
+    pub board_urls: Vec<String>,
+    /// Versioned pointer to shared source provenance; the source media itself is never embedded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<TemplateReferenceLink>,
     pub parameters: Vec<TemplateParameter>,
     pub timeline_recipe: TemplateTimelineRecipe,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TemplateReferenceLink {
+    pub id: String,
+    pub version: u32,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TemplateBoardFocus {
+    pub index: u8,
+    pub columns: u8,
+    pub rows: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timecode_us: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TemplateTimelineRecipe {
     pub tracks: Vec<TemplateRecipeTrack>,
@@ -86,6 +150,9 @@ pub enum TemplateRecipeTrackKind {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TemplateRecipeClip {
     pub role: String,
+    /// Optional user-facing label for native layers; defaults to the role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     pub kind: TemplateRecipeClipKind,
     pub track: String,
     pub offset_us: i64,
@@ -132,9 +199,15 @@ impl TemplateRecipeClip {
         override_if_present!(align);
         override_if_present!(font_weight);
         override_if_present!(bold);
+        override_if_present!(font_family);
+        override_if_present!(letter_spacing_px);
+        override_if_present!(uppercase);
+        override_if_present!(auto_shrink_min_px);
 
         if let Some(override_box_style) = &override_style.box_style {
-            let box_style = style.box_style.get_or_insert_with(TemplateRecipeBoxStyle::default);
+            let box_style = style
+                .box_style
+                .get_or_insert_with(TemplateRecipeBoxStyle::default);
             macro_rules! override_box_if_present {
                 ($field:ident) => {
                     if override_box_style.$field.is_some() {
@@ -155,16 +228,19 @@ impl TemplateRecipeClip {
             override_box_if_present!(procedural_flag_pattern_parameter);
             override_box_if_present!(procedural_pattern);
             override_box_if_present!(procedural_pattern_parameter);
+            override_box_if_present!(vector_rig);
+            override_box_if_present!(html_widget);
         }
 
         style
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum TemplateRecipeClipKind {
     Text,
+    Graphic,
     Image,
     Video,
     Audio,
@@ -191,6 +267,10 @@ pub struct TemplateRecipeStyle {
     pub align: Option<TextAlignment>,
     pub font_weight: Option<String>,
     pub bold: Option<bool>,
+    pub font_family: Option<String>,
+    pub letter_spacing_px: Option<f32>,
+    pub uppercase: Option<bool>,
+    pub auto_shrink_min_px: Option<f32>,
     pub box_style: Option<TemplateRecipeBoxStyle>,
 }
 
@@ -211,6 +291,10 @@ pub struct TemplateRecipeBoxStyle {
     /// Motif motion littéral, gardé à côté de la forme paramétrée pour qu’une recette fige un rendu.
     pub procedural_pattern: Option<String>,
     pub procedural_pattern_parameter: Option<String>,
+    /// DSL vectoriel déclaratif optionnel (`VectorRig v1`).
+    pub vector_rig: Option<super::vector_rig::VectorRigSpec>,
+    /// Widget HTML/CSS paramétré optionnel.
+    pub html_widget: Option<super::vector_rig::HtmlWidgetSpec>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -219,6 +303,8 @@ pub struct TemplateRecipeKeyframe {
     pub property: String,
     pub offset_us: i64,
     pub value: f64,
+    #[serde(default)]
+    pub interpolation: Option<TemplateKeyframeInterpolation>,
 }
 
 const BUILTIN_MANIFESTS: &[(&str, &str)] = &[
@@ -232,23 +318,33 @@ const BUILTIN_MANIFESTS: &[(&str, &str)] = &[
     ),
     (
         "tech-terminal-punch",
-        include_str!("../../resources/editing-studio/template-manifests/tech-terminal-punch.v1.json"),
+        include_str!(
+            "../../resources/editing-studio/template-manifests/tech-terminal-punch.v1.json"
+        ),
     ),
     (
         "agent-tree-minimal",
-        include_str!("../../resources/editing-studio/template-manifests/agent-tree-minimal.v1.json"),
+        include_str!(
+            "../../resources/editing-studio/template-manifests/agent-tree-minimal.v1.json"
+        ),
     ),
     (
         "product-tilt-sphere",
-        include_str!("../../resources/editing-studio/template-manifests/product-tilt-sphere.v1.json"),
+        include_str!(
+            "../../resources/editing-studio/template-manifests/product-tilt-sphere.v1.json"
+        ),
     ),
     (
         "neural-metric-explainer",
-        include_str!("../../resources/editing-studio/template-manifests/neural-metric-explainer.v1.json"),
+        include_str!(
+            "../../resources/editing-studio/template-manifests/neural-metric-explainer.v1.json"
+        ),
     ),
     (
         "epic-chronology-glow",
-        include_str!("../../resources/editing-studio/template-manifests/epic-chronology-glow.v1.json"),
+        include_str!(
+            "../../resources/editing-studio/template-manifests/epic-chronology-glow.v1.json"
+        ),
     ),
 ];
 
@@ -285,25 +381,33 @@ pub fn custom_templates_dir() -> Option<PathBuf> {
     )
 }
 
-pub fn custom_manifests() -> Vec<TemplateManifest> {
-    let Some(dir) = custom_templates_dir() else {
+/// Dossier partagé des gabarits/briques dans `templates-hub/` (hors Git).
+pub fn templates_hub_manifests_dirs() -> Vec<PathBuf> {
+    let Ok(hub) = crate::worktree_runtime::templates_hub_dir() else {
         return Vec::new();
     };
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return Vec::new();
+    vec![hub.join("manifests"), hub.join("bricks")]
+}
+
+fn collect_manifests_recursive(
+    dir: &std::path::Path,
+    depth: usize,
+    bundled_ids: &HashSet<String>,
+    seen_ids: &mut HashSet<String>,
+    manifests: &mut Vec<TemplateManifest>,
+) {
+    if depth > 4 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
     };
-    let bundled_ids = bundled_manifests()
-        .map(|manifests| {
-            manifests
-                .into_iter()
-                .map(|manifest| manifest.id)
-                .collect::<HashSet<String>>()
-        })
-        .unwrap_or_default();
-    let mut seen_ids = HashSet::new();
-    let mut manifests = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
+        if path.is_dir() {
+            collect_manifests_recursive(&path, depth + 1, bundled_ids, seen_ids, manifests);
+            continue;
+        }
         let is_json = path
             .file_name()
             .and_then(|name| name.to_str())
@@ -325,13 +429,59 @@ pub fn custom_manifests() -> Vec<TemplateManifest> {
         }
         manifests.push(manifest);
     }
+}
+
+pub fn custom_manifests() -> Vec<TemplateManifest> {
+    let bundled_ids = bundled_manifests()
+        .map(|manifests| {
+            manifests
+                .into_iter()
+                .map(|manifest| manifest.id)
+                .collect::<HashSet<String>>()
+        })
+        .unwrap_or_default();
+    let mut seen_ids = HashSet::new();
+    let mut manifests = Vec::new();
+    if let Some(dir) = custom_templates_dir() {
+        collect_manifests_recursive(&dir, 0, &bundled_ids, &mut seen_ids, &mut manifests);
+    }
+    for dir in templates_hub_manifests_dirs() {
+        collect_manifests_recursive(&dir, 0, &bundled_ids, &mut seen_ids, &mut manifests);
+    }
     manifests
 }
 
-pub fn all_manifests() -> Result<Vec<TemplateManifest>, String> {
+pub(crate) struct TemplateCatalog {
+    pub(crate) manifests: Vec<TemplateManifest>,
+    pub(crate) playbook_members: HashSet<String>,
+}
+
+impl TemplateCatalog {
+    pub(crate) fn visible_manifests(self) -> Vec<TemplateManifest> {
+        self.manifests
+            .into_iter()
+            .filter(|manifest| !self.playbook_members.contains(&manifest.id))
+            .collect()
+    }
+}
+
+pub(crate) fn load_template_catalog() -> Result<TemplateCatalog, String> {
     let mut manifests = bundled_manifests()?;
     manifests.extend(custom_manifests());
-    Ok(manifests)
+    let mut playbook_members = HashSet::new();
+    if let Ok(hub) = crate::worktree_runtime::templates_hub_dir() {
+        let (playbooks, members) = super::template_playbook::load_playbooks(&hub, &manifests);
+        manifests.extend(playbooks);
+        playbook_members = members;
+    }
+    Ok(TemplateCatalog {
+        manifests,
+        playbook_members,
+    })
+}
+
+pub fn all_manifests() -> Result<Vec<TemplateManifest>, String> {
+    Ok(load_template_catalog()?.manifests)
 }
 
 pub fn find_any_manifest(template_id: &str) -> Result<TemplateManifest, String> {
@@ -369,6 +519,26 @@ pub fn save_custom_manifest(manifest: &TemplateManifest) -> Result<PathBuf, Stri
 }
 
 pub fn validate_manifest(manifest: &TemplateManifest) -> Result<(), String> {
+    match (
+        manifest.skill_version.as_deref(),
+        manifest.skill_sha256.as_deref(),
+    ) {
+        (None, None) => {}
+        (Some(version), Some(sha256))
+            if manifest
+                .skill_id
+                .as_deref()
+                .is_some_and(|id| !id.trim().is_empty())
+                && !version.trim().is_empty()
+                && version.len() <= 64
+                && sha256.len() == 64
+                && sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) => {}
+        _ => {
+            return Err(
+                "Le pin du skill doit déclarer skillId, skillVersion et un skillSha256 SHA-256 valide.".into(),
+            );
+        }
+    }
     if manifest.id.trim().is_empty()
         || manifest.id.len() > 120
         || !manifest
@@ -381,6 +551,20 @@ pub fn validate_manifest(manifest: &TemplateManifest) -> Result<(), String> {
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
         || manifest.version == 0
+        || manifest.reference.as_ref().is_some_and(|reference| {
+            reference.version == 0
+                || reference.id.is_empty()
+                || reference.id.len() > 120
+                || !reference
+                    .id
+                    .as_bytes()
+                    .first()
+                    .is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+                || !reference
+                    .id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        })
         || manifest.category.trim().is_empty()
         || manifest.name.trim().is_empty()
         || manifest.description.trim().is_empty()
@@ -396,6 +580,18 @@ pub fn validate_manifest(manifest: &TemplateManifest) -> Result<(), String> {
         || u64::from(maximum_duration) * 1_000_000 > super::MAX_COMPOSITION_DURATION_US as u64
     {
         return Err("La plage de durée du manifeste est invalide.".into());
+    }
+    if manifest.board_focus.is_some_and(|focus| {
+        focus.columns == 0
+            || focus.columns > 16
+            || focus.rows == 0
+            || focus.rows > 16
+            || focus.index >= focus.columns.saturating_mul(focus.rows)
+            || focus
+                .timecode_us
+                .is_some_and(|time_us| !(0..=super::MAX_COMPOSITION_DURATION_US).contains(&time_us))
+    }) {
+        return Err("Le recadrage du board doit viser une case existante dans une grille de 1 à 16 colonnes et lignes.".into());
     }
     if manifest.supported_aspect_ratios.is_empty()
         || manifest
@@ -468,6 +664,10 @@ pub fn validate_manifest(manifest: &TemplateManifest) -> Result<(), String> {
             TemplateRecipeTrackKind::Video
         };
         if clip.role.trim().is_empty()
+            || clip
+                .label
+                .as_ref()
+                .is_some_and(|label| label.trim().is_empty() || label.len() > 120)
             || !track_names.contains(clip.track.as_str())
             || track_kind != Some(expected_track_kind)
             || clip.offset_us < 0
@@ -480,6 +680,16 @@ pub fn validate_manifest(manifest: &TemplateManifest) -> Result<(), String> {
                 "Une occurrence de clip contient un rôle, une piste ou un minutage invalide."
                     .into(),
             );
+        }
+        if clip.kind == TemplateRecipeClipKind::Graphic
+            && (!clip.text_template.is_empty()
+                || clip.parameter_key.is_some()
+                || clip.list_index.is_some())
+        {
+            return Err(format!(
+                "Le rôle graphique « {} » ne peut pas porter de texte ni de paramètre texte.",
+                clip.role
+            ));
         }
         if let Some(parameter_key) = &clip.parameter_key {
             let definition = manifest
@@ -520,7 +730,10 @@ pub fn validate_manifest(manifest: &TemplateManifest) -> Result<(), String> {
         validate_recipe_style(manifest, clip, &clip.style)?;
         for (ratio, style) in &clip.aspect_ratio_styles {
             if !matches!(ratio.as_str(), "9:16" | "16:9")
-                || !manifest.supported_aspect_ratios.iter().any(|supported| supported == ratio)
+                || !manifest
+                    .supported_aspect_ratios
+                    .iter()
+                    .any(|supported| supported == ratio)
             {
                 return Err(format!(
                     "Le rôle « {} » définit un style pour un ratio absent ou non pris en charge.",
@@ -575,6 +788,41 @@ pub fn validate_manifest(manifest: &TemplateManifest) -> Result<(), String> {
                     "Une image clé du rôle « {} » est invalide.",
                     clip.role
                 ));
+            }
+            if let Some(interpolation) = &keyframe.interpolation {
+                match interpolation {
+                    TemplateKeyframeInterpolation::Preset(name) => {
+                        if !matches!(
+                            name.as_str(),
+                            "linear" | "hold" | "ease_out" | "snappy" | "spring_overshoot"
+                        ) {
+                            return Err(format!(
+                                "Le mode d’interpolation « {name} » du rôle « {} » est inconnu.",
+                                clip.role
+                            ));
+                        }
+                    }
+                    TemplateKeyframeInterpolation::CubicBezier {
+                        kind,
+                        x1,
+                        y1,
+                        x2,
+                        y2,
+                    } => {
+                        if kind != "cubic_bezier"
+                            || ![*x1, *y1, *x2, *y2].iter().all(|v| v.is_finite())
+                            || !(0.0..=1.0).contains(x1)
+                            || !(0.0..=1.0).contains(x2)
+                            || !(-8.0..=8.0).contains(y1)
+                            || !(-8.0..=8.0).contains(y2)
+                        {
+                            return Err(format!(
+                                "Les poignées Bézier du rôle « {} » sont invalides.",
+                                clip.role
+                            ));
+                        }
+                    }
+                }
             }
         }
     }
@@ -732,6 +980,12 @@ fn validate_recipe_style(
                 clip.role
             ));
         }
+        if let Some(rig) = &box_style.vector_rig {
+            super::vector_rig::validate_vector_rig(rig)?;
+        }
+        if let Some(widget) = &box_style.html_widget {
+            super::vector_rig::validate_html_widget(widget)?;
+        }
     }
     Ok(())
 }
@@ -880,7 +1134,29 @@ pub fn parameter_object(values: &BTreeMap<String, Value>) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{bundled_manifests, find_manifest};
+    use super::{bundled_manifests, find_manifest, validate_manifest};
+
+    #[test]
+    fn linked_skill_pin_is_optional_but_requires_version_and_valid_digest() {
+        let mut manifest = bundled_manifests().unwrap().remove(0);
+        validate_manifest(&manifest).expect("legacy manifest remains valid without a pin");
+
+        manifest.skill_id = Some("fable-kinetic-tech".into());
+        manifest.skill_version = Some("1.2.0".into());
+        assert!(
+            validate_manifest(&manifest).is_err(),
+            "a half pin is invalid"
+        );
+
+        manifest.skill_sha256 = Some("a".repeat(64));
+        validate_manifest(&manifest).expect("complete skill pin is valid");
+
+        manifest.skill_sha256 = Some("not-a-digest".into());
+        assert!(
+            validate_manifest(&manifest).is_err(),
+            "digest must be SHA-256 hex"
+        );
+    }
 
     #[test]
     fn quiz_catalog_bundles_one_vertical_reference_template_for_both_canvas_ratios() {

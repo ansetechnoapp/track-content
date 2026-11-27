@@ -1,0 +1,140 @@
+{
+  "skillId": "fable-kinetic-tech",
+  "version": "1.3.0",
+  "title": "Fable Kinetic Tech — pilote en 7 scènes",
+  "references": [
+    "https://skillry.dev/ai-videos/fable5-2/iamwesleysmits-599912",
+    "https://skillry.dev/",
+    "https://claudevideo.org/",
+    "https://createmotion.io/"
+  ],
+  "pacing": {
+    "beatDurationSecondsMin": 1.8,
+    "beatDurationSecondsMax": 3,
+    "staggerDelayMs": [
+      90,
+      140
+    ],
+    "defaultEasing": "cubic_bezier",
+    "defaultCubicBezier": [
+      0.16,
+      1,
+      0.3,
+      1
+    ],
+    "sceneDurationSeconds": 4,
+    "beatMeaning": "Les beats de 1,8 à 3,0 s désignent les changements visuels internes, pas la durée des scènes."
+  },
+  "typography": {
+    "maxWordsPerHook": 7,
+    "maxSimultaneousTextBlocks": 3,
+    "alwaysEnableAutoShrink": true,
+    "sceneOverrides": {
+      "fable-css-wave-card": {
+        "maxSimultaneousTextBlocks": 6,
+        "roles": [
+          "kicker",
+          "titre",
+          "fichier",
+          "codeAccent",
+          "codeLine",
+          "tagline"
+        ],
+        "note": "Six TextClips distincts; le mot-clé du code est lime, sa suite est blanche et la signature arrive après 300 ms."
+      },
+      "fable-html-window-card": {
+        "maxSimultaneousTextBlocks": 4,
+        "roles": [
+          "kicker",
+          "titre",
+          "prompt",
+          "heroWord"
+        ],
+        "note": "Quatre blocs courts sur des zones distinctes. Garder au plus deux phrases complètes à l’écran."
+      }
+    }
+  },
+  "sfxCues": [
+    {
+      "trigger": "scene_cut",
+      "sfx": "whoosh_tight",
+      "durationMs": 120,
+      "gainDb": -14
+    },
+    {
+      "trigger": "ui_card_pop",
+      "sfx": "pop_mechanical",
+      "durationMs": 60,
+      "gainDb": -18
+    },
+    {
+      "trigger": "outro_title",
+      "sfx": "sub_impact",
+      "durationMs": 240,
+      "gainDb": -12
+    }
+  ],
+  "themeAdapters": {
+    "fable_acid": {
+      "bg": "#0A0C10",
+      "surface": "#FFFFFF",
+      "accent": "#C6FF33",
+      "secondary": "#5B2EFF"
+    },
+    "finance_editorial": {
+      "bg": "#0B1320",
+      "surface": "#F8FAFC",
+      "accent": "#10B981",
+      "secondary": "#F59E0B"
+    },
+    "gaming_hyper": {
+      "bg": "#090612",
+      "surface": "#161129",
+      "accent": "#FF2E63",
+      "secondary": "#08D9D6"
+    }
+  },
+  "linkedTemplates": [
+    "fable-hook-split",
+    "fable-html-window-card",
+    "fable-css-wave-card",
+    "fable-backend-pipeline",
+    "fable-parallel-agents",
+    "fable-mascot-waveform",
+    "fable-stacked-outro"
+  ],
+  "componentContract": {
+    "sourceVideoIsReferenceOnly": true,
+    "visibleCopyUsesEditableTextClips": true,
+    "graphicsUseSeparateGraphicClips": true,
+    "referenceBoardsAreContentAddressed": true,
+    "availableMediaClipKinds": ["image", "video", "audio"],
+    "codeComponentKindsAvailable": ["vector_rig", "html_css_widget"],
+    "codeComponentKindsNotYetAvailable": ["gsap", "three_js"],
+    "timelineRule": "Never use the source reference video as a background to simulate the template."
+  },
+  "agentWorkflow": {
+    "beforeApplyingTemplate": "Call editing-studio template show <template-id>; read linked_skill.markdown and linked_skill.rules; inspect reference_source.record separately from board; inspect board.local_path or board.urls at the manifest board_focus timecode.",
+    "playbookScenes": "Inspect the playbook and every scene manifest that will be applied.",
+    "applyLoadsSkillAutomatically": false,
+    "missingReferenceBehavior": "Report a missing skill, source record, or board and do not claim visual comparison.",
+    "unverifiedSourceBehavior": "Use an unverified source only for visual analysis; never add its video or excerpts to the produced timeline."
+  },
+  "pilot": {
+    "status": "pilote",
+    "referenceDurationSeconds": 47.55,
+    "targetDurationSeconds": 28,
+    "sceneCount": 7,
+    "sceneDurationSeconds": 4,
+    "sceneOrder": [
+      "fable-hook-split",
+      "fable-html-window-card",
+      "fable-css-wave-card",
+      "fable-backend-pipeline",
+      "fable-parallel-agents",
+      "fable-mascot-waveform",
+      "fable-stacked-outro"
+    ]
+  },
+  "referenceUse": "Les références listées inspirent le rythme. Elles ne garantissent ni une licence de réutilisation ni une reproduction fidèle du film source."
+}

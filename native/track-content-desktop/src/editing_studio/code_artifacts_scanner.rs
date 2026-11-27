@@ -640,6 +640,8 @@ fn make_artifact(
     render_lock_files: &[PathBuf],
     roles: &HashMap<String, ArtifactCreativeRole>,
 ) -> Result<ScannedProjectArtifact, String> {
+    let contains_source_recipe = candidate.is_directory
+        && directory_contains_source_recipe(&candidate.path)?;
     let (size_bytes, modified_ms, sha256) =
         file_fingerprint(&candidate.path, candidate.is_directory)?;
     let file_name = candidate
@@ -705,9 +707,11 @@ fn make_artifact(
             false,
             Some("Ce fichier est utilisé dans une ou plusieurs chronologies.".to_owned()),
         )
-    } else if candidate.protected || is_code {
+    } else if candidate.protected || is_code || contains_source_recipe {
         let reason = if is_code {
             "Le code source est conservé par défaut.".to_owned()
+        } else if contains_source_recipe {
+            "Le dossier contient des recettes de sources protégées.".to_owned()
         } else if candidate.protected
             && matches!(
                 candidate.area,
@@ -991,6 +995,43 @@ fn storage_metrics(artifacts: &[ScannedProjectArtifact]) -> ProjectStorageMetric
         }
     }
     metrics
+}
+
+pub(crate) fn directory_contains_source_recipe(path: &Path) -> Result<bool, String> {
+    let mut pending = vec![(path.to_path_buf(), 0usize)];
+    while let Some((directory, depth)) = pending.pop() {
+        if depth > MAX_TREE_DEPTH {
+            return Err(format!(
+                "Profondeur de vérification des recettes dépassée : {}",
+                directory.display()
+            ));
+        }
+        let entries = fs::read_dir(&directory)
+            .map_err(|error| format!("Dossier de purge illisible {} : {error}", directory.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| {
+                format!("Entrée de dossier de purge illisible dans {} : {error}", directory.display())
+            })?;
+            let metadata = fs::symlink_metadata(entry.path()).map_err(|error| {
+                format!("Entrée de purge illisible {} : {error}", entry.path().display())
+            })?;
+            if metadata.file_type().is_symlink() {
+                return Ok(true);
+            }
+            if metadata.is_dir() {
+                pending.push((entry.path(), depth + 1));
+            } else if !metadata.is_file()
+                || entry
+                    .path()
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| CODE_EXTENSIONS.contains(&extension.to_lowercase().as_str()))
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 pub(crate) fn file_fingerprint(

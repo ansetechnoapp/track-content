@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/script-visual-edit.v1.schema.json",
+  "title": "Script Visual Curation Edit Request v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "project_id", "expected_revision", "operations"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "project_id": {"type": "string", "minLength": 1, "maxLength": 200},
+    "expected_revision": {"type": "integer", "minimum": 1, "maximum": 9223372036854775807},
+    "operations": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {"$ref": "#/$defs/operation"}
+    }
+  },
+  "$defs": {
+    "id": {"type": "string", "minLength": 1, "maxLength": 200},
+    "timeUs": {"type": "integer", "minimum": 0, "maximum": 21600000000},
+    "operation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "placement_id", "review_state"],
+          "properties": {
+            "op": {"const": "set_placement_review_state"},
+            "placement_id": {"$ref": "#/$defs/id"},
+            "review_state": {"enum": ["proposed", "approved", "reserved"]}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "placement_id", "candidate_id"],
+          "properties": {
+            "op": {"const": "replace_placement_candidate"},
+            "placement_id": {"$ref": "#/$defs/id"},
+            "candidate_id": {"$ref": "#/$defs/id"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "candidate_id", "passage_id"],
+          "properties": {
+            "op": {"const": "create_placement_from_passage"},
+            "candidate_id": {"$ref": "#/$defs/id"},
+            "passage_id": {"$ref": "#/$defs/id"},
+            "start_us": {"anyOf": [{"$ref": "#/$defs/timeUs"}, {"type": "null"}]},
+            "end_us": {"anyOf": [{"$ref": "#/$defs/timeUs"}, {"type": "null"}]}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "passage_id", "start_us", "end_us"],
+          "properties": {
+            "op": {"const": "set_passage_timing"},
+            "passage_id": {"$ref": "#/$defs/id"},
+            "start_us": {"$ref": "#/$defs/timeUs"},
+            "end_us": {"$ref": "#/$defs/timeUs"},
+            "confirm_timing": {"type": "boolean"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "passage_id"],
+          "properties": {
+            "op": {"const": "confirm_passage_timing"},
+            "passage_id": {"$ref": "#/$defs/id"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "placement_id", "start_us", "end_us"],
+          "properties": {
+            "op": {"const": "set_placement_bounds"},
+            "placement_id": {"$ref": "#/$defs/id"},
+            "start_us": {"$ref": "#/$defs/timeUs"},
+            "end_us": {"$ref": "#/$defs/timeUs"},
+            "source_in_us": {"$ref": "#/$defs/timeUs"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "placement_id"],
+          "properties": {
+            "op": {"const": "delete_placement"},
+            "placement_id": {"$ref": "#/$defs/id"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "composition_id"],
+          "properties": {
+            "op": {"const": "sync_passages_with_composition"},
+            "composition_id": {"$ref": "#/$defs/id"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "composition_id"],
+          "properties": {
+            "op": {"const": "refresh_voice_reference"},
+            "composition_id": {"$ref": "#/$defs/id"},
+            "voice_clip_id": {"anyOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]}
+          }
+        }
+      ]
+    }
+  }
+}

@@ -113,6 +113,13 @@ pub(super) struct RecapUiState {
     notice: Option<String>,
 }
 
+impl RecapUiState {
+    /// Feedback surfaced to `desktop status` without exposing the whole UI state.
+    pub(super) fn agent_feedback(&self) -> (Option<&str>, Option<&str>) {
+        (self.error.as_deref(), self.notice.as_deref())
+    }
+}
+
 impl Default for RecapUiState {
     fn default() -> Self {
         Self {

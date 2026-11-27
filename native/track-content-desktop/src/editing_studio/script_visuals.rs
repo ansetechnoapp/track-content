@@ -692,6 +692,100 @@ pub(crate) fn now_ms() -> i64 {
         .min(i64::MAX as u128) as i64
 }
 
+pub fn build_voice_reference(
+    composition: &super::Composition,
+    voice_clip: &super::AudioClip,
+) -> ScriptVisualVoiceReference {
+    let start =
+        composition.effective_audio_clip_start_us(&voice_clip.clip_id, voice_clip.start_us);
+    let asset = composition.asset(&voice_clip.asset_id);
+    ScriptVisualVoiceReference {
+        composition_id: composition.composition_id.clone(),
+        composition_revision: composition.revision,
+        audio_clip_id: voice_clip.clip_id.clone(),
+        label: asset
+            .map(|a| a.name.clone())
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| "Voix off".into()),
+        asset_id: voice_clip.asset_id.clone(),
+        asset_sha256: asset.map(|a| a.sha256.clone()).unwrap_or_default(),
+        track_id: voice_clip.track_id.clone(),
+        source_in_us: voice_clip.source_in_us,
+        start_us: start,
+        end_us: start.saturating_add(voice_clip.duration_us),
+    }
+}
+
+pub fn mark_voice_dependent_timings_for_review(document: &mut ScriptVisualDocument) -> usize {
+    let mut review_count = 0;
+    for passage in &mut document.passages {
+        if passage.start_us.is_some()
+            && passage
+                .timing_basis
+                .is_some_and(|basis| basis != VisualTimingBasis::Manual)
+            && !passage.timing_needs_review
+        {
+            passage.timing_needs_review = true;
+            review_count += 1;
+        }
+    }
+    for placement in &mut document.placements {
+        if placement.timing_basis != VisualTimingBasis::Manual && !placement.timing_needs_review {
+            placement.timing_needs_review = true;
+            review_count += 1;
+        }
+    }
+    review_count
+}
+
+fn voice_timing_changed(
+    previous: Option<&ScriptVisualVoiceReference>,
+    next: Option<&ScriptVisualVoiceReference>,
+) -> bool {
+    match (previous, next) {
+        (None, None) => false,
+        (Some(previous), Some(next)) => {
+            previous.composition_id != next.composition_id
+                || previous.audio_clip_id != next.audio_clip_id
+                || previous.asset_id != next.asset_id
+                || !previous
+                    .asset_sha256
+                    .eq_ignore_ascii_case(&next.asset_sha256)
+                || previous.track_id != next.track_id
+                || previous.source_in_us != next.source_in_us
+                || previous.start_us != next.start_us
+                || previous.end_us != next.end_us
+        }
+        _ => true,
+    }
+}
+
+/// Refreshes `doc.voice_reference` from the selected (or first) voiceover clip
+/// of `composition`, flagging non-manual timings if the voice timing changed.
+pub fn refresh_voice_reference_in_document(
+    doc: &mut ScriptVisualDocument,
+    composition: &super::Composition,
+    voice_clip_id: Option<&str>,
+) -> Result<usize, String> {
+    let voice_clip = composition
+        .audio_clips
+        .iter()
+        .find(|clip| {
+            clip.kind == super::AudioClipKind::Voiceover
+                && voice_clip_id.is_none_or(|id| clip.clip_id == id)
+        })
+        .ok_or("La composition ne contient aucun clip voix off correspondant.")?;
+    let next = build_voice_reference(composition, voice_clip);
+    let review_count = if voice_timing_changed(doc.voice_reference.as_ref(), Some(&next)) {
+        mark_voice_dependent_timings_for_review(doc)
+    } else {
+        0
+    };
+    doc.voice_reference = Some(next);
+    doc.updated_at_ms = now_ms();
+    Ok(review_count)
+}
+
 pub fn sync_script_visual_document_with_composition(
     doc: &mut ScriptVisualDocument,
     composition: &super::Composition,

@@ -189,6 +189,36 @@ test("HyperFrames HTML follows the clip timing contract and keeps timed visibili
   assert.match(html, /background:#080d0f/u);
 });
 
+test("HyperFrames text anchors follow their left, center, or right alignment", () => {
+  const prepared = {
+    compositionId: "text-anchor-scene",
+    width: 1080,
+    height: 1920,
+    sourceWidth: 1080,
+    sourceHeight: 1920,
+    renderScale: 1,
+    fps: 30,
+    durationSeconds: 1,
+    costProfile: "balanced",
+    range: { startUs: 0, endUs: 1_000_000 },
+    layers: [
+      { kind: "text", clipId: "text-left", text: "Gauche", startUs: 0, endUs: 1_000_000, trackIndex: 0, visible: true, order: 0, fontSize: 32, xPercent: 7, yPercent: 13, color: "#FFFFFF", alignment: "left", animations: [], decorations: [], tokens: [], keyframes: [] },
+      { kind: "text", clipId: "text-center", text: "Centre", startUs: 0, endUs: 1_000_000, trackIndex: 0, visible: true, order: 1, fontSize: 32, xPercent: 50, yPercent: 50, color: "#FFFFFF", alignment: "center", animations: [], decorations: [], tokens: [], keyframes: [] },
+      { kind: "text", clipId: "text-right", text: "Droite", startUs: 0, endUs: 1_000_000, trackIndex: 0, visible: true, order: 2, fontSize: 32, xPercent: 93, yPercent: 87, color: "#FFFFFF", alignment: "right", animations: [], decorations: [], tokens: [], keyframes: [] },
+    ],
+  };
+
+  const html = makeSceneHtml(prepared, urlFor);
+  for (const [alignment, x, y, transform] of [
+    ["left", 7, 13, "translate(0,-50%)"],
+    ["center", 50, 50, "translate(-50%,-50%)"],
+    ["right", 93, 87, "translate(-100%,-50%)"],
+  ]) {
+    assert.ok(html.includes("left:" + x + "%;top:" + y + "%;" + "transform:" + transform));
+    assert.ok(html.includes('"transform":"' + transform + '"'));
+  }
+});
+
 test("Quiz Blur duplicates the active lower-track video as a blurred backdrop", () => {
   const prepared = {
     compositionId: "quiz-blur-scene",
@@ -248,7 +278,7 @@ test("HyperFrames previews scale the whole source canvas to match Pixi proportio
 
   const html = makeSceneHtml(prepared, urlFor);
   assert.match(html, /html,body\{margin:0;width:800px;height:450px;overflow:hidden\}/u);
-  assert.ok(html.includes("#root{position:absolute;left:0px;top:0px;width:1920px;height:1080px;overflow:hidden;transform:scale(" + prepared.renderScale + ");transform-origin:0 0"));
+  assert.ok(html.includes("#root{position:relative;width:800px;height:450px;overflow:hidden;contain:layout paint size}#scene{position:absolute;left:0px;top:0px;width:1920px;height:1080px;overflow:hidden;transform:scale(" + prepared.renderScale + ");transform-origin:0 0"));
   assert.match(html, /data-width="800" data-height="450"/u);
   assert.match(html, /object-fit:cover/u);
 });

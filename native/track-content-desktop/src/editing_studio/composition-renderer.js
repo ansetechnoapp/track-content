@@ -588,6 +588,18 @@
         bold: Boolean(clip.bold),
         boxStyle: normalizeTextBoxStyle(clip),
       })),
+      graphicClips: (first(source, "graphicClips", "graphic_clips", []) || []).map((clip) => ({
+        id: first(clip, "id", "clip_id", ""),
+        label: String(clip.label || ""),
+        color: first(clip, "color", "color_hex", "#ffffff"),
+        startUs: Number(first(clip, "startUs", "start_us", 0)),
+        durationUs: Number(first(clip, "durationUs", "duration_us", 0)),
+        ...trackState(clip),
+        xPercent: Number(first(clip, "xPercent", "x_percent", 50)),
+        yPercent: Number(first(clip, "yPercent", "y_percent", 50)),
+        boxStyle: normalizeTextBoxStyle(clip),
+        isGraphic: true,
+      })),
       quizClips: (first(source, "quizClips", "quiz_clips", []) || []).map((clip) => ({
         id: first(clip, "id", "clip_id", ""),
         startUs: Number(first(clip, "startUs", "start_us", 0)),
@@ -751,6 +763,8 @@
       paddingYPx: first(source, "paddingYPx", "padding_y_px", null),
       proceduralFlagPattern: first(source, "proceduralFlagPattern", "procedural_flag_pattern", null),
       proceduralPattern: first(source, "proceduralPattern", "procedural_pattern", null),
+      vectorRig: first(source, "vectorRig", "vector_rig", null),
+      htmlWidget: first(source, "htmlWidget", "html_widget", null),
     };
   }
 
@@ -1144,6 +1158,301 @@
     }
     motionPoly(graphics, [[head, y - box.h * 0.4], [head + box.h * 0.5, y], [head, y + box.h * 0.4]],
       ink.accent, 1, null, 0, 1);
+  }
+
+  function rigEvalNumber(expr, progress, intro) {
+    if (typeof expr === "number") return Number.isFinite(expr) ? expr : 0;
+    if (!expr || typeof expr !== "object") return 0;
+    const p = Math.min(1, Math.max(0, progress));
+    const i = Math.min(1, Math.max(0, intro));
+    if ("base" in expr) {
+      const freq = Number(expr.freq ?? 1);
+      const offset = Number(expr.phase_offset ?? expr.phaseOffset ?? 0);
+      return Number(expr.base || 0) + Number(expr.amp || 0) * Math.sin(p * Math.PI * 2 * freq + offset);
+    }
+    const phase = expr.phase || "intro";
+    const raw = phase === "progress" ? p : phase === "outro" ? Math.min(1, Math.max(0, (p - 0.72) / 0.28)) : i;
+    const easing = expr.easing || "linear";
+    let t = raw;
+    if (easing === "ease_out") t = 1 - (1 - raw) ** 3;
+    else if (easing === "snappy") t = 1 - (1 - raw) ** 4;
+    else if (easing === "spring") t = raw >= 1 ? 1 : Math.min(1.15, Math.max(0, 1 - Math.exp(-6 * raw) * Math.cos(raw * 14)));
+    return Number(expr.from || 0) + (Number(expr.to || 0) - Number(expr.from || 0)) * t;
+  }
+
+  function rigColor(token, ink, fallback) {
+    if (!token) return fallback;
+    const t = String(token).trim();
+    if (t === "none") return null;
+    if (t === "accent") return ink.accent;
+    if (t === "surface") return ink.surface;
+    if (t === "border") return ink.border;
+    if (t === "text" || t === "secondary") return "#f2f4f7";
+    return /^#[0-9a-f]{6}$/iu.test(t) ? t : fallback;
+  }
+
+  function blendRigColors(from, to, amount) {
+    const left = String(from || "#000000").match(/^#([0-9a-f]{6})$/iu)?.[1];
+    const right = String(to || "#000000").match(/^#([0-9a-f]{6})$/iu)?.[1];
+    if (!left || !right) return amount >= 0.5 ? to : from;
+    const t = Math.min(1, Math.max(0, Number(amount) || 0));
+    const channel = (index) => {
+      const a = parseInt(left.slice(index, index + 2), 16);
+      const b = parseInt(right.slice(index, index + 2), 16);
+      return Math.round(a + (b - a) * t).toString(16).padStart(2, "0");
+    };
+    return `#${channel(0)}${channel(2)}${channel(4)}`;
+  }
+
+  function rotatedRoundedRectPoints(cx, cy, width, height, radius, rotationDegrees) {
+    const halfWidth = Math.max(0, width) * 0.5;
+    const halfHeight = Math.max(0, height) * 0.5;
+    const round = Math.min(Math.max(0, radius), halfWidth, halfHeight);
+    const angle = rotationDegrees * Math.PI / 180;
+    const sin = Math.sin(angle), cos = Math.cos(angle);
+    const points = [];
+    const corners = [
+      [halfWidth - round, -halfHeight + round, -Math.PI / 2],
+      [halfWidth - round, halfHeight - round, 0],
+      [-halfWidth + round, halfHeight - round, Math.PI / 2],
+      [-halfWidth + round, -halfHeight + round, Math.PI],
+    ];
+    for (const [cornerX, cornerY, startAngle] of corners) {
+      for (let step = 0; step <= 4; step += 1) {
+        const theta = startAngle + Math.PI / 2 * step / 4;
+        const localX = cornerX + round * Math.cos(theta);
+        const localY = cornerY + round * Math.sin(theta);
+        points.push(cx + localX * cos - localY * sin, cy + localX * sin + localY * cos);
+      }
+    }
+    return points;
+  }
+
+  function paintVectorRig(graphics, rig, box, ink, progress, intro) {
+    if (!rig || !Array.isArray(rig.elements) || box.w <= 1 || box.h <= 1) return;
+    const scale = Math.min(3, Math.max(0.35, Math.sqrt(box.w * box.h) / 200));
+    const mx = (pct) => box.x + box.w * (pct / 100);
+    const my = (pct) => box.y + box.h * (pct / 100);
+    for (const el of rig.elements) {
+      switch (el.kind) {
+        case "rect": {
+          const alpha = Math.min(1, Math.max(0, rigEvalNumber(el.alpha ?? 1, progress, intro)));
+          const x = mx(rigEvalNumber(el.x ?? 0, progress, intro));
+          const y = my(rigEvalNumber(el.y ?? 0, progress, intro));
+          const w = Math.max(0, box.w * rigEvalNumber(el.w, progress, intro) / 100);
+          const h = Math.max(0, box.h * rigEvalNumber(el.h, progress, intro) / 100);
+          const rx = Number(el.rx || 0) * scale;
+          const fill = rigColor(el.fill, ink, null);
+          const stroke = rigColor(el.stroke, ink, null);
+          if (fill) graphics.roundRect(x, y, w, h, rx).fill({ color: fill, alpha });
+          if (stroke && Number(el.stroke_width ?? 1.5) > 0) {
+            graphics.roundRect(x, y, w, h, rx).stroke({ color: stroke, width: Math.max(0.6, Number(el.stroke_width ?? 1.5) * scale), alpha });
+          }
+          break;
+        }
+        case "circle": {
+          const alpha = Math.min(1, Math.max(0, rigEvalNumber(el.alpha ?? 1, progress, intro)));
+          const cx = mx(rigEvalNumber(el.cx, progress, intro));
+          const cy = my(rigEvalNumber(el.cy, progress, intro));
+          const r = Math.max(0, Math.min(box.w, box.h) * rigEvalNumber(el.r, progress, intro) / 100);
+          const fill = rigColor(el.fill, ink, null);
+          const stroke = rigColor(el.stroke, ink, null);
+          if (fill) graphics.circle(cx, cy, r).fill({ color: fill, alpha });
+          if (stroke && Number(el.stroke_width ?? 1.5) > 0) {
+            graphics.circle(cx, cy, r).stroke({ color: stroke, width: Math.max(0.6, Number(el.stroke_width ?? 1.5) * scale), alpha });
+          }
+          break;
+        }
+        case "line": {
+          const alpha = Math.min(1, Math.max(0, rigEvalNumber(el.alpha ?? 1, progress, intro)));
+          const stroke = rigColor(el.stroke, ink, ink.border);
+          if (stroke) {
+            motionLine(graphics, [mx(rigEvalNumber(el.x1, progress, intro)), my(rigEvalNumber(el.y1, progress, intro))],
+              [mx(rigEvalNumber(el.x2, progress, intro)), my(rigEvalNumber(el.y2, progress, intro))],
+              stroke, Math.max(0.6, Number(el.stroke_width ?? 1.5) * scale), alpha);
+          }
+          break;
+        }
+        case "grid": {
+          const cols = Math.max(1, Number(el.cols || 1));
+          const rows = Math.max(1, Number(el.rows || 1));
+          const gap = Number(el.gap ?? 2.5);
+          const gx = mx(Number(el.x ?? 0));
+          const gy = my(Number(el.y ?? 0));
+          const gw = box.w * Number(el.w ?? 100) / 100;
+          const gh = box.h * Number(el.h ?? 100) / 100;
+          const cellW = (gw - gap * (cols - 1) * box.w / 100) / cols;
+          const cellH = (gh - gap * (rows - 1) * box.h / 100) / rows;
+          const stepX = cellW + gap * box.w / 100;
+          const stepY = cellH + gap * box.h / 100;
+          const baseCol = rigColor(el.fill, ink, ink.accent) || ink.accent;
+          const waveCol = rigColor(el.wave_fill, ink, null);
+          const centerCol = rigColor(el.center_fill, ink, null);
+          const hiCol = rigColor(el.active_fill, ink, baseCol) || baseCol;
+          const rx = Number(el.rx ?? 2) * scale;
+          const waveSpeed = Number(el.wave_speed ?? 1);
+          const explicitCenterSpan = el.center_band_size == null
+            ? null
+            : Math.max(1, Math.min(Math.min(cols, rows), Math.floor(Number(el.center_band_size) || 1)));
+          const centerSpanX = explicitCenterSpan ?? (cols % 2 === 0 ? 2 : 1);
+          const centerSpanY = explicitCenterSpan ?? (rows % 2 === 0 ? 2 : 1);
+          const centerStartX = Math.floor((cols - centerSpanX) / 2);
+          const centerStartY = Math.floor((rows - centerSpanY) / 2);
+          const usesAlignedWaveCenter = el.center_band_size != null
+            || el.wave_scale_min != null
+            || Number(el.wave_rotation_degrees ?? 0) !== 0
+            || Number(el.wave_phase_offset ?? 0) !== 0;
+          const waveCenterX = usesAlignedWaveCenter ? (cols - 1) * 0.5 : cols * 0.5;
+          const waveCenterY = usesAlignedWaveCenter ? (rows - 1) * 0.5 : rows * 0.5;
+          const settleStart = el.settle_start == null ? null : Number(el.settle_start);
+          const settleEnd = el.settle_end == null ? null : Number(el.settle_end);
+          const settleT = settleStart === null || settleEnd === null
+            ? 0 : Math.min(1, Math.max(0, (progress - settleStart) / (settleEnd - settleStart)));
+          const settle = settleT * settleT * (3 - 2 * settleT);
+          const settledColor = rigColor(el.settle_fill, ink, null) || waveCol || baseCol;
+          const introScale = el.skip_intro === true ? 1 : motionEaseOutCubic(intro);
+          for (let r = 0; r < rows; r += 1) {
+            for (let c = 0; c < cols; c += 1) {
+              const isCenter = el.active_col === c && el.active_row === r;
+              const isCenterBand = c >= centerStartX && c < centerStartX + centerSpanX
+                && r >= centerStartY && r < centerStartY + centerSpanY;
+              const dist = Math.hypot(c - waveCenterX, r - waveCenterY);
+              const phase = progress * Math.PI * 2 * waveSpeed - dist * 0.7 + Number(el.wave_phase_offset ?? 0);
+              const wave = 0.55 + 0.45 * Math.sin(phase);
+              const pulse = 0.5 - 0.5 * Math.cos(phase);
+              const waveBlend = Math.min(1, Math.max(0, (wave - 0.25) / 0.65));
+              const waveScaleMin = el.wave_scale_min == null ? null : Number(el.wave_scale_min);
+              const s = waveScaleMin !== null && Number.isFinite(waveScaleMin)
+                ? (1 - (1 - Math.min(1, Math.max(0, waveScaleMin))) * pulse) * introScale
+                : isCenter ? 0.45 + 0.55 * wave : (0.65 + 0.35 * wave) * introScale;
+              const settledScale = s * (1 - settle) + settle;
+              const settledW = Math.max(1, cellW * settledScale);
+              const settledH = Math.max(1, cellH * settledScale);
+              const cx = gx + c * stepX + cellW * 0.5;
+              const cy = gy + r * stepY + cellH * 0.5;
+              const animatedCellCol = isCenter ? hiCol
+                : isCenterBand && centerCol ? centerCol
+                  : waveCol ? blendRigColors(baseCol, waveCol, waveBlend) : baseCol;
+              const cellCol = blendRigColors(animatedCellCol, settledColor, settle);
+              const rotation = Number(el.wave_rotation_degrees ?? 0) * pulse * (1 - settle);
+              const cellShape = Math.abs(rotation) < 0.001
+                ? graphics.roundRect(cx - settledW / 2, cy - settledH / 2, settledW, settledH, rx)
+                : graphics.poly(rotatedRoundedRectPoints(cx, cy, settledW, settledH, rx, rotation));
+              cellShape.fill({ color: cellCol, alpha: (0.35 + 0.65 * wave) * (1 - settle) + settle });
+            }
+          }
+          break;
+        }
+        case "bars": {
+          const n = Math.max(1, Number(el.count || 1));
+          const bx = mx(Number(el.x ?? 0));
+          const by = my(Number(el.y ?? 0));
+          const bw = box.w * Number(el.w ?? 100) / 100;
+          const bh = box.h * Number(el.h ?? 100) / 100;
+          const gap = Number(el.gap ?? 2.5);
+          const barCol = rigColor(el.fill, ink, ink.accent) || ink.accent;
+          const trackCol = rigColor(el.track_fill, ink, ink.surface) || ink.surface;
+          const rx = Number(el.rx ?? 2) * scale;
+          const isWaveform = el.mode === "waveform";
+          const vertical = el.orientation === "vertical" || isWaveform;
+          const values = Array.isArray(el.values) ? el.values : [];
+          for (let idx = 0; idx < n; idx += 1) {
+            const target = Number(values[idx] ?? 0.65);
+            const animVal = isWaveform
+              ? Math.min(1, Math.max(0.08, 0.2 + 0.75 * Math.abs(Math.sin(progress * 18 + idx * 0.85)) * target))
+              : Math.min(1, Math.max(0, target * motionEaseOutCubic(Math.min(1, Math.max(0, intro * 1.25 - idx * 0.08)))));
+            if (vertical) {
+              const gapPx = gap * box.w / 100;
+              const slotW = Math.max(1, (bw - gapPx * Math.max(0, n - 1)) / n);
+              const sx = bx + idx * (slotW + gapPx);
+              const fh = Math.max(2, bh * animVal);
+              const fy = isWaveform ? by + (bh - fh) * 0.5 : by + bh - fh;
+              graphics.roundRect(sx, fy, slotW, fh, rx).fill(barCol);
+            } else {
+              const gapPx = gap * box.h / 100;
+              const slotH = Math.max(1, (bh - gapPx * Math.max(0, n - 1)) / n);
+              const sy = by + idx * (slotH + gapPx);
+              graphics.roundRect(bx, sy, bw, slotH, rx).fill({ color: trackCol, alpha: 0.75 });
+              graphics.roundRect(bx, sy, Math.max(2, bw * animVal), slotH, rx).fill(barCol);
+            }
+          }
+          break;
+        }
+        case "nodes": {
+          const n = Math.max(2, Number(el.count || 2));
+          const nx = mx(Number(el.x ?? 0));
+          const ny = my(Number(el.y ?? 0));
+          const nw = box.w * Number(el.w ?? 100) / 100;
+          const nh = box.h * Number(el.h ?? 100) / 100;
+          const nodeFill = rigColor(el.fill, ink, ink.surface) || ink.surface;
+          const nodeStroke = rigColor(el.stroke, ink, ink.border) || ink.border;
+          const pulseCol = rigColor(el.accent, ink, ink.accent) || ink.accent;
+          const rx = Number(el.node_rx ?? 2) * scale;
+          const vertical = el.orientation !== "horizontal";
+          const activePos = ((progress * Number(el.pulse_speed ?? 1)) % 1) * (n - 1);
+          for (let idx = 0; idx < n; idx += 1) {
+            const t = idx / (n - 1);
+            const rect = vertical
+              ? { w: nw * 0.82, h: (nh / n) * 0.62, cx: nx + nw * 0.5, cy: ny + ((nh / n) * 0.62) * 0.5 + t * (nh - (nh / n) * 0.62) }
+              : { w: (nw / n) * 0.68, h: nh * 0.72, cx: nx + ((nw / n) * 0.68) * 0.5 + t * (nw - (nw / n) * 0.68), cy: ny + nh * 0.5 };
+            if (idx + 1 < n) {
+              const nextT = (idx + 1) / (n - 1);
+              if (vertical) {
+                const bh = (nh / n) * 0.62;
+                motionLine(graphics, [rect.cx, rect.cy + bh * 0.5], [rect.cx, ny + bh * 0.5 + nextT * (nh - bh) - bh * 0.5], nodeStroke, 1.5 * scale, 0.55);
+              } else {
+                const bw = (nw / n) * 0.68;
+                motionLine(graphics, [rect.cx + bw * 0.5, rect.cy], [nx + bw * 0.5 + nextT * (nw - bw) - bw * 0.5, rect.cy], nodeStroke, 1.5 * scale, 0.55);
+              }
+            }
+            const isLit = Math.abs(activePos - idx) < 0.7;
+            graphics.roundRect(rect.cx - rect.w / 2, rect.cy - rect.h / 2, rect.w, rect.h, rx)
+              .fill(nodeFill)
+              .stroke({ color: isLit ? pulseCol : nodeStroke, width: (isLit ? 2.2 : 1.1) * scale, alpha: isLit ? 1 : 0.5 });
+          }
+          break;
+        }
+        case "viewfinder": {
+          const col = rigColor(el.stroke, ink, ink.accent) || ink.accent;
+          const sw = Math.max(1, Number(el.stroke_width ?? 1.5) * scale);
+          const cw = box.w * Number(el.corner_size ?? 7) / 100;
+          const ch = box.h * Number(el.corner_size ?? 7) / 100;
+          const padX = box.w * 0.04;
+          const padY = box.h * 0.04;
+          const l = box.x + padX, r = box.x + box.w - padX, t = box.y + padY, b = box.y + box.h - padY;
+          const a = motionEaseOutCubic(intro);
+          motionLine(graphics, [l, t], [l + cw, t], col, sw, a);
+          motionLine(graphics, [l, t], [l, t + ch], col, sw, a);
+          motionLine(graphics, [r, t], [r - cw, t], col, sw, a);
+          motionLine(graphics, [r, t], [r, t + ch], col, sw, a);
+          motionLine(graphics, [l, b], [l + cw, b], col, sw, a);
+          motionLine(graphics, [l, b], [l, b - ch], col, sw, a);
+          motionLine(graphics, [r, b], [r - cw, b], col, sw, a);
+          motionLine(graphics, [r, b], [r, b - ch], col, sw, a);
+          if (el.rec_dot !== false && Math.floor(progress * 6) % 2 === 0) {
+            graphics.circle(l + cw * 0.5, t + ch * 0.45, Math.max(2.5, 4 * scale)).fill("#ef4444");
+          }
+          break;
+        }
+        case "split_backdrop": {
+          const left = rigColor(el.left_color, ink, ink.accent) || ink.accent;
+          const right = rigColor(el.right_color, ink, ink.surface) || ink.surface;
+          const ratio = Math.min(0.95, Math.max(0.05, Number(el.split_percent ?? 50) / 100));
+          if (el.orientation === "vertical") {
+            const sy = box.h * ratio;
+            graphics.rect(box.x, box.y, box.w, sy).fill(left);
+            graphics.rect(box.x, box.y + sy, box.w, box.h - sy).fill(right);
+          } else {
+            const sx = box.w * ratio;
+            graphics.rect(box.x, box.y, sx, box.h).fill(left);
+            graphics.rect(box.x + sx, box.y, box.w - sx, box.h).fill(right);
+          }
+          break;
+        }
+        default:
+          break;
+      }
+    }
   }
 
   function activeVideoClipsAt(clips, timeUs) {
@@ -2112,11 +2421,14 @@
     }
 
     function buildTextRuntime(clip) {
-      const treatment = composition.textAudio.treatments.find((item) => item.clipId === clip.id) || null;
+      const isGraphic = clip.isGraphic === true;
+      const treatment = isGraphic
+        ? null
+        : composition.textAudio.treatments.find((item) => item.clipId === clip.id) || null;
       const maxWidth = composition.width * Math.max(0.2, Math.min(1, Number(treatment?.maxWidthPercent ?? 84) / 100));
       let plainTextNode = null;
       const shadow = treatment?.shadow;
-      const style = new PIXI.TextStyle({
+      const style = isGraphic ? null : new PIXI.TextStyle({
         fontFamily: treatment?.fontFamily || "Arial, sans-serif",
         fontSize: clip.fontSizePx,
         fontWeight: String(treatment?.fontWeight || (clip.bold ? 700 : 400)),
@@ -2134,10 +2446,12 @@
           distance: Math.hypot(Number(shadow.offsetXPx || 0), Number(shadow.offsetYPx || 0)),
         } : null,
       });
-      const linkedPassage = composition.textAudio.passages.find((passage) => passage.linkedClipIds.includes(clip.id));
+      const linkedPassage = isGraphic
+        ? null
+        : composition.textAudio.passages.find((passage) => passage.linkedClipIds.includes(clip.id));
       let segments = [];
       let tokenCursor = 0;
-      if (linkedPassage?.tokens.length) {
+      if (!isGraphic && linkedPassage?.tokens.length) {
         for (const token of linkedPassage.tokens) {
           const tokenText = token.text;
           if (!tokenText) continue;
@@ -2271,7 +2585,7 @@
           }
           y += current.height;
         }
-      } else {
+      } else if (!isGraphic) {
         const text = new PIXI.Text({ text: clip.text, style });
         text.anchor.set(clip.alignment === "left" ? 0 : clip.alignment === "right" ? 1 : 0.5, 0.5);
         textContent.addChild(text);
@@ -2285,8 +2599,8 @@
       const boxStyle = clip.boxStyle;
       if (background || frame || boxStyle) {
         const shape = new PIXI.Graphics();
-        const paddingX = Number(boxStyle?.paddingXPx ?? background?.paddingXPx ?? frame?.paddingPx ?? 0);
-        const paddingY = Number(boxStyle?.paddingYPx ?? background?.paddingYPx ?? frame?.paddingPx ?? 0);
+        const paddingX = Number(boxStyle?.paddingXPx ?? background?.paddingXPx ?? frame?.paddingPx ?? (isGraphic ? 14 : 0));
+        const paddingY = Number(boxStyle?.paddingYPx ?? background?.paddingYPx ?? frame?.paddingPx ?? (isGraphic ? 8 : 0));
         const explicitWidth = Number(boxStyle?.widthPercent);
         const explicitHeight = Number(boxStyle?.heightPercent);
         const width = Number.isFinite(explicitWidth) && explicitWidth > 0
@@ -2300,6 +2614,7 @@
         const radius = Number(boxStyle?.cornerRadiusPx ?? background?.radiusPx ?? frame?.radiusPx ?? 0);
         const flagPattern = boxStyle?.proceduralFlagPattern;
         const motionPattern = isMotionPattern(boxStyle?.proceduralPattern) ? boxStyle.proceduralPattern : null;
+        const vectorRig = boxStyle?.vectorRig || null;
         if (flagPattern === "ghana") {
           shape.rect(x, y, width, height / 3).fill("#d64a51");
           shape.rect(x, y + height / 3, width, height / 3).fill("#f3c84b");
@@ -2312,15 +2627,15 @@
           shape.rect(x, y, width / 3, height).fill("#16834b");
           shape.rect(x + width / 3, y, width / 3, height).fill("#f7f7ef");
           shape.rect(x + width * 2 / 3, y, width / 3, height).fill("#16834b");
-        } else if (motionPattern) {
-          // Le motif procédural peint lui-même son fond et sa bordure image par image.
-        } else if (boxStyle?.backgroundColor) {
-          shape.roundRect(x, y, width, height, radius).fill(boxStyle.backgroundColor);
+        } else if (motionPattern || vectorRig) {
+          // Le motif procédural ou VectorRig peint lui-même son fond et sa bordure image par image.
+        } else if (boxStyle?.backgroundColor || isGraphic) {
+          shape.roundRect(x, y, width, height, radius).fill(boxStyle?.backgroundColor || clip.color);
         }
         if (background) shape.roundRect(x, y, width, height, radius).fill(background.colorHex);
         const borderColor = boxStyle?.borderColor || frame?.colorHex;
         const borderWidth = Number(boxStyle?.borderWidthPx ?? frame?.widthPx ?? 0);
-        if (!motionPattern && borderColor && borderWidth > 0) {
+        if (!motionPattern && !vectorRig && borderColor && borderWidth > 0) {
           shape.roundRect(x, y, width, height, radius).stroke({ color: borderColor, width: borderWidth });
         }
         if (flagPattern && flagPattern !== "nigeria") {
@@ -2338,19 +2653,20 @@
         }
         if (frame) shape.roundRect(x, y, width, height, Number(frame.radiusPx || radius)).stroke({ color: frame.colorHex, width: Number(frame.widthPx || 1) });
         content.addChildAt(shape, 0);
-        if (motionPattern) {
+        if (motionPattern || vectorRig) {
           const node = new PIXI.Graphics();
           content.addChildAt(node, 0);
           procedural = {
             pattern: motionPattern,
+            vectorRig,
             node,
             box: { x, y, w: width, h: height, r: radius },
-            ink: {
+        ink: {
               accent: clip.color || "#ffffff",
               surface: boxStyle?.backgroundColor || "#0a0c10",
               border: boxStyle?.borderColor || clip.color || "#ffffff",
               width: Number(boxStyle?.borderWidthPx ?? 1.5),
-              text: clip.text || "",
+          text: isGraphic ? "" : clip.text || "",
             },
           };
         }
@@ -2809,7 +3125,16 @@
       clearQuizRuntimes();
       textSprites = composition.nativeOverlaysRenderedNatively
         ? []
-        : composition.textClips.map(buildTextRuntime);
+        : [
+            ...composition.textClips,
+            ...composition.graphicClips.map((clip) => ({
+              ...clip,
+              text: "",
+              fontSizePx: 0,
+              alignment: "center",
+              bold: false,
+            })),
+          ].map(buildTextRuntime);
       quizRuntimes = composition.nativeOverlaysRenderedNatively
         ? []
         : composition.quizClips.flatMap((clip) => composition.canvasBackgroundModes[clip.id] === "blur"
@@ -2903,17 +3228,21 @@
       const progress = Math.min(1, Math.max(0, elapsed / duration));
       const introProgress = Math.min(1, Math.max(0, elapsed / Math.max(duration * 0.45, 400000)));
       procedural.node.clear();
-      paintMotionPrimitive(
-        procedural.node,
-        procedural.pattern,
-        procedural.box,
-        procedural.ink,
-        progress,
-        introProgress,
-      );
+      if (procedural.vectorRig) {
+        paintVectorRig(procedural.node, procedural.vectorRig, procedural.box, procedural.ink, progress, introProgress);
+      } else if (procedural.pattern) {
+        paintMotionPrimitive(
+          procedural.node,
+          procedural.pattern,
+          procedural.box,
+          procedural.ink,
+          progress,
+          introProgress,
+        );
+      }
       if (!plainTextNode) return;
       if (procedural.pattern === "angled_neon_badge") plainTextNode.rotation = MOTION_BADGE_TILT_RADIANS;
-      const animated = motionAnimatedText(procedural.pattern, procedural.ink.text, introProgress);
+      const animated = procedural.pattern ? motionAnimatedText(procedural.pattern, procedural.ink.text, introProgress) : null;
       if (animated !== null) plainTextNode.text = animated;
     }
 

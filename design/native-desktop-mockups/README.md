@@ -1,5 +1,15 @@
 # Maquettes de Track Content Desktop
 
+## Studio de montage — Scène pilote Fable — 26 novembre 2026
+
+[Pilote, captures natives diagnostiques et provenance vidéo/planche](fable-grid-components-2026-11-26/README.md) : timeline qui distingue trois composants graphiques de quatre textes éditables, skill lié, fiche source versionnée et planche ImageKit dédupliquée. La nouvelle maquette de provenance attend sa capture post-build. Le rendu vidéo reste à comparer en lecture continue avec la source.
+
+[Refonte implémentée de l’inspecteur du playbook](fable-grid-components-2026-11-26/inspector-refonte-v1/README.md) : beat au playhead mis en avant, groupes secondaires repliables et capture diagnostique post-implémentation source-parité.
+
+## Studio de montage — Inspecteur Texte — 25 novembre 2026
+
+Implémentation de l’inspecteur texte décrit par les maquettes CapCut de référence : en-tête à onglets réellement réservé (36 pt), sous-onglets segmentés `Basique` / `Style & Cadre` et `Recettes` / `Images-clés`, grille libellé / valeur à colonne fixe, zone de saisie pleine largeur, `Taille` en curseur + champ `px`, alignement à trois icônes et grille de dix préréglages `Aa`. L’onglet `Animation` du clip texte est désormais branché et les recettes s’appliquent directement depuis la grille de cartes ; le lecteur natif rend aussi `TextTreatment` et les animations texte. `cargo fmt`, `cargo check --tests`, `text_audio` (34/34), `text_inspector` (3/3) et `native_playback::engine` (7/7) passent. **Non vérifié** : pas de capture diagnostique `Build-AgentUpdate.mjs` pour ce lot, donc la comparaison visuelle avant/après en fenêtre réelle reste à produire.
+
 ## Audio — suppression du bandeau supérieur et déplacement vers la timeline — 25 novembre 2026
 
 [Baseline utilisateur, maquette pleine fenêtre, comparaison avant/après et spécification](audio-top-band-removal-2026-11-25/README.md) : suppression sous Windows du bandeau supérieur de la vue **Audio** (`Chronologie 01`, `Annuler`, `Rétablir`), déplacement du sélecteur `Chronologie 01` dans `draw_timeline_toolbar` à droite de `Annuler` / `Rétablir`, et rétablissement du calcul de la zone centrale de zoom/densité. Les tests ciblés `editing_studio_audio_ui` (32/32) et `windows_studio_views_omit_duplicate_top_title_and_free_top_space` (1/1) passent ; la capture diagnostique `Build-AgentUpdate.mjs --diagnostics` reste bloquée par des erreurs de compilation préexistantes dans `editing_studio_text_audio_ui.rs`.

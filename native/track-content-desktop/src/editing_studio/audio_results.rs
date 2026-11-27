@@ -141,6 +141,20 @@ pub fn record_project_audio_approval(
     project_id: &str,
     composition_id: &str,
 ) -> Result<ProjectAudioReviewDecision, String> {
+    record_project_audio_decision(result, project_id, composition_id, "approved")
+}
+
+/// Persists a Studio audio review decision (`pending`, `approved`, or `rejected`)
+/// against the verified project audio receipt on disk.
+pub fn record_project_audio_decision(
+    result: &ProjectAudioResult,
+    project_id: &str,
+    composition_id: &str,
+    decision_value: &str,
+) -> Result<ProjectAudioReviewDecision, String> {
+    if !matches!(decision_value, "pending" | "approved" | "rejected") {
+        return Err("review_status doit être pending, approved ou rejected.".to_owned());
+    }
     if result.project_id != project_id
         || project_id.trim().is_empty()
         || composition_id.trim().is_empty()
@@ -174,7 +188,7 @@ pub fn record_project_audio_approval(
         request_id: result.request_id.clone(),
         audio_sha256: result.audio.sha256.clone(),
         composition_id: composition_id.to_owned(),
-        decision: "approved".to_owned(),
+        decision: decision_value.to_owned(),
         decided_at: format!(
             "{:020}",
             SystemTime::now()

@@ -382,6 +382,7 @@ impl TrackContentApp {
                 ui.small("Image décodée dans Desktop · limite 20 Mio et 24 mégapixels.");
             });
         }
+        self.artifact_text_preview_screen(ui);
         if let Some(error) = effects.action_error {
             ui.colored_label(crate::ui_theme::error(ui), error);
         }
@@ -783,9 +784,16 @@ impl TrackContentApp {
                                         artifact.sha256.clone(),
                                     ));
                                 }
-                                if matches!(extension.as_str(), "json" | "txt" | "md" | "srt" | "vtt" | "csv")
-                                    && ui.button("Copier le contenu").clicked()
-                                {
+                                let is_text = artifact.mime_type.to_ascii_lowercase().starts_with("text/")
+                                    || artifact.mime_type.eq_ignore_ascii_case("application/json")
+                                    || matches!(extension.as_str(), "json" | "txt" | "md" | "srt" | "vtt" | "csv");
+                                if is_text && ui.button("Aperçu texte").clicked() {
+                                    effects.artifact_job = Some((
+                                        artifact.clone(),
+                                        ArtifactAction::Text { copy: false },
+                                    ));
+                                }
+                                if is_text && ui.button("Copier le contenu").clicked() {
                                     effects.artifact_job = Some((
                                         artifact.clone(),
                                         ArtifactAction::Text { copy: true },

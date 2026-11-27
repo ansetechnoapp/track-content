@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/template-reference.v1.schema.json",
+  "title": "Track Content Template Reference v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "version", "durationUs", "rightsStatus", "intendedUse"],
+  "anyOf": [
+    { "required": ["sourceVideoUrl"] },
+    { "required": ["sourceVideoSha256"] },
+    { "required": ["originalPostUrl"] },
+    { "required": ["discoveryPageUrl"] }
+  ],
+  "dependentRequired": {
+    "sourceVideoSha256": ["sourceVideoBytes"],
+    "sourceVideoBytes": ["sourceVideoSha256"]
+  },
+  "properties": {
+    "$schema": { "type": "string" },
+    "id": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "version": { "type": "integer", "minimum": 1 },
+    "creator": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "platform": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "discoveryPageUrl": { "type": "string", "format": "uri", "pattern": "^https://" },
+    "originalPostUrl": { "type": "string", "format": "uri", "pattern": "^https://" },
+    "sourceVideoUrl": { "type": "string", "format": "uri", "pattern": "^https://" },
+    "sourceVideoSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "sourceVideoBytes": { "type": "integer", "minimum": 1 },
+    "durationUs": { "type": "integer", "minimum": 1 },
+    "rightsStatus": { "enum": ["unverified", "licensed", "permission_granted", "public_domain", "restricted"] },
+    "intendedUse": { "const": "visual_analysis_only" }
+  }
+}

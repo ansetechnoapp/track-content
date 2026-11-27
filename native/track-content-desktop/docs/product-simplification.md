@@ -380,7 +380,7 @@ Le bon résultat n'est pas « zéro outil web ». C'est **une entrée recommand�
 4. Observer les liens et données qui restent dépendants de l'ancien chemin. Un inventaire des appels ne mesure pas l'usage réel.
 5. Supprimer le code d'interface devenu sans responsabilité seulement après transfert des contrats. Toute suppression de données exige une décision distincte et un traitement explicite des sauvegardes.
 
-Les destinations `import`, `module:<module_id>` et `reference:<reference_id>` font aussi partie du catalogue de capacités live (`src/agent_runtime/contract.rs:266–277`). Retirer une destination du rail n'autorise donc pas à casser ces adresses. Prévoir une redirection compatible ou une évolution versionnée de ce contrat avant suppression du routeur.
+La destination live `import` reste déclarée par le schéma et le catalogue de capacités. Les anciennes formes génériques `module:<module_id>` et `reference:<reference_id>` ne sont plus routées : seuls les alias explicites du schéma, notamment `module:motion`, sont acceptés. Retirer une destination du rail n'autorise donc pas à casser `import`; toute évolution de ces adresses doit conserver le schéma, le catalogue, le routeur et leurs tests cohérents.
 
 ## Architecture d'interface proposée
 

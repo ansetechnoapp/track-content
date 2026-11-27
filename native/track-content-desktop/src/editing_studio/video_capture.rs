@@ -270,6 +270,105 @@ pub fn purge_cache(dir: &Path, keep_annotated_hashes: &[String]) -> Result<u64, 
     Ok(freed_bytes)
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct VideoCaptureExtractSummary {
+    pub cache_dir: PathBuf,
+    pub total_cache_bytes: u64,
+    pub frames: Vec<VideoCaptureFrame>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct VideoCapturePurgeSummary {
+    pub cache_dir: PathBuf,
+    pub purged_count: u64,
+    pub kept_commented_count: u64,
+    pub bytes_reclaimed: u64,
+    pub remaining_cache_bytes: u64,
+}
+
+/// Extracts the ephemeral captures for one project video and reports the
+/// resulting cache, reusing the single FFmpeg worker path of the UI.
+pub fn extract_project_video_frames(
+    project_id: &str,
+    video_path: &Path,
+    mode: VideoCaptureMode,
+) -> Result<VideoCaptureExtractSummary, String> {
+    let frames = extract_video_frames(project_id, video_path, mode)?;
+    let cache_dir = capture_cache_dir(project_id, video_path)?;
+    Ok(VideoCaptureExtractSummary {
+        total_cache_bytes: calculate_cache_size(&cache_dir),
+        frames,
+        cache_dir,
+    })
+}
+
+/// Reads the existing ephemeral captures without extracting anything.
+pub fn list_project_video_captures(
+    project_id: &str,
+    video_path: &Path,
+) -> Result<VideoCaptureExtractSummary, String> {
+    let cache_dir = capture_cache_dir(project_id, video_path)?;
+    let frames = load_cached_frames(&cache_dir)?;
+    Ok(VideoCaptureExtractSummary {
+        total_cache_bytes: calculate_cache_size(&cache_dir),
+        frames,
+        cache_dir,
+    })
+}
+
+/// Purges ephemeral captures while preserving every frame whose SHA-256 is in
+/// `keep_annotated_hashes` (the frames carrying a comment in the UI).
+pub fn purge_project_video_captures(
+    project_id: &str,
+    video_path: &Path,
+    keep_annotated_hashes: &[String],
+) -> Result<VideoCapturePurgeSummary, String> {
+    let cache_dir = capture_cache_dir(project_id, video_path)?;
+    let before = list_project_video_captures(project_id, video_path)?;
+    let kept_commented_count = before
+        .frames
+        .iter()
+        .filter(|frame| {
+            keep_annotated_hashes
+                .iter()
+                .any(|hash| hash.eq_ignore_ascii_case(&frame.sha256))
+        })
+        .count() as u64;
+    let purged_count = (before.frames.len() as u64).saturating_sub(kept_commented_count);
+    let bytes_reclaimed = purge_cache(&cache_dir, keep_annotated_hashes)?;
+    Ok(VideoCapturePurgeSummary {
+        cache_dir: cache_dir.clone(),
+        purged_count,
+        kept_commented_count,
+        bytes_reclaimed,
+        remaining_cache_bytes: calculate_cache_size(&cache_dir),
+    })
+}
+
+/// Dry-run counterpart used by the CLI before an explicit --confirm.
+pub fn preview_purge_project_video_captures(
+    project_id: &str,
+    video_path: &Path,
+    keep_annotated_hashes: &[String],
+) -> Result<(u64, u64, u64), String> {
+    let summary = list_project_video_captures(project_id, video_path)?;
+    let mut purgeable = 0_u64;
+    let mut kept = 0_u64;
+    let mut reclaimed = 0_u64;
+    for frame in &summary.frames {
+        if keep_annotated_hashes
+            .iter()
+            .any(|hash| hash.eq_ignore_ascii_case(&frame.sha256))
+        {
+            kept += 1;
+        } else {
+            purgeable += 1;
+            reclaimed = reclaimed.saturating_add(frame.file_size_bytes);
+        }
+    }
+    Ok((purgeable, kept, reclaimed))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

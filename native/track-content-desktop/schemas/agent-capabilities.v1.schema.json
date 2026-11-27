@@ -6,7 +6,7 @@
     {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema_version", "protocol", "scope", "schema_path", "policies", "detail_command", "script_plan_command", "script_commands", "modules", "native_features"],
+      "required": ["schema_version", "protocol", "scope", "schema_path", "policies", "detail_command", "script_plan_command", "script_commands", "schema_commands", "discovery_commands", "modules", "native_features"],
       "properties": {
         "schema_version": { "const": 1 },
         "protocol": { "const": "track-content-agent-capabilities.v1" },
@@ -16,6 +16,8 @@
         "detail_command": { "const": "tool <module-id>" },
         "script_plan_command": { "const": "scripts plan <request.json>" },
         "script_commands": { "$ref": "#/$defs/scriptCommands" },
+        "schema_commands": { "$ref": "#/$defs/discoveryCommands" },
+        "discovery_commands": { "$ref": "#/$defs/discoveryCommands" },
         "modules": {
           "type": "array",
           "items": { "$ref": "#/$defs/moduleSummary" }
@@ -26,7 +28,7 @@
     {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema_version", "protocol", "scope", "schema_path", "policies", "detail_command", "script_plan_command", "script_commands", "module"],
+      "required": ["schema_version", "protocol", "scope", "schema_path", "policies", "detail_command", "script_plan_command", "script_commands", "schema_commands", "discovery_commands", "module"],
       "properties": {
         "schema_version": { "const": 1 },
         "protocol": { "const": "track-content-agent-capabilities.v1" },
@@ -36,51 +38,89 @@
         "detail_command": { "const": "tool <module-id>" },
         "script_plan_command": { "const": "scripts plan <request.json>" },
         "script_commands": { "$ref": "#/$defs/scriptCommands" },
+        "schema_commands": { "$ref": "#/$defs/discoveryCommands" },
+        "discovery_commands": { "$ref": "#/$defs/discoveryCommands" },
         "module": { "oneOf": [ { "$ref": "#/$defs/moduleDetail" }, { "$ref": "#/$defs/editingStudio" } ] }
       }
     }
   ],
   "$defs": {
+    "discoveryCommands": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
     "nativeFeatures": {
       "type": "object",
       "additionalProperties": false,
       "required": ["editing_studio"],
       "properties": {
         "editing_studio": { "$ref": "#/$defs/editingStudio" },
-        "desktop_live": { "type": "object", "required": ["schema_version", "protocol", "actions"], "properties": { "schema_version": { "const": 1 }, "protocol": { "const": "track-content-desktop-live" }, "actions": { "type": "array", "items": { "type": "string" } } } }
+        "desktop_live": {
+          "type": "object",
+          "required": ["schema_version", "protocol", "actions", "panel_tabs", "destinations"],
+          "properties": {
+            "schema_version": { "const": 1 },
+            "protocol": { "const": "track-content-desktop-live" },
+            "actions": {
+              "type": "array",
+              "items": {
+                "enum": ["navigate","select_project","studio_reveal","studio_panels","studio_timeline","studio_timeline_action","studio_chronology","studio_audio_tts","studio_review_control","studio_render_control","studio_silence_control","studio_speech_control","studio_video_capture_control","studio_script_visuals_control","studio_skills_control","studio_capcut_control","browser_control","shell_preferences","work_panel_control","studio_preview","studio_proposal_preview","studio_assemble_broll","canvas_renderer_acquire","canvas_renderer_release","canvas_renderer_authorize","canvas_renderer_quarantine","panel","browser_navigate","browser_navigate_in_session","browser_mode","refresh","message","input","snapshot"]
+              }
+            },
+            "panel_tabs": {
+              "type": "array",
+              "items": { "enum": ["home","agents","terminal","journal","ports","browser","artifact-preview","media-viewer","dossier"] }
+            },
+            "destinations": {
+              "type": "array",
+              "items": { "enum": ["home","history","sites","browser","scripts","agent-scripts","settings","editing-studio","hyperframes-studio","motion","module:motion","production","projects","import","dossier","project-media"] }
+            }
+          }
+        }
       }
     },
     "editingStudio": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "title", "status", "project_scope", "review_policy", "claim_lease_minutes", "commands", "json_schema_version"],
+      "required": [
+        "id",
+        "title",
+        "status",
+        "project_scope",
+        "review_policy",
+        "required_design_frames_per_scene",
+        "design_frame_sequence",
+        "claim_lease_minutes",
+        "timeline",
+        "text_audio",
+        "script_visuals",
+        "code_artefacts",
+        "skills",
+        "library_routing",
+        "commands",
+        "json_schema_version"
+      ],
       "properties": {
         "id": { "const": "editing-studio" },
         "title": { "const": "Studio de montage" },
         "status": { "const": "available" },
         "project_scope": { "const": "explicit_project_id_required" },
         "review_policy": { "type": "string", "minLength": 1 },
+        "required_design_frames_per_scene": { "type": "integer", "minimum": 1 },
+        "design_frame_sequence": { "type": "string", "minLength": 1 },
         "claim_lease_minutes": { "const": 15 },
+        "timeline": { "type": "object" },
+        "text_audio": { "type": "object" },
+        "script_visuals": { "type": "object" },
+        "code_artefacts": { "type": "object" },
+        "skills": { "type": "object" },
+        "library_routing": { "type": "array", "items": { "type": "object" } },
         "json_schema_version": { "const": 1 },
         "commands": {
           "type": "array",
           "minItems": 11,
-          "maxItems": 11,
-          "items": {
-            "enum": [
-              "editing-studio renders <project-id> <offset> <limit>",
-              "editing-studio versions <project-id> <render-id> <offset> <limit>",
-              "editing-studio frames <project-id> <version-id> <offset> <limit>",
-              "editing-studio present <request.json>",
-              "editing-studio comments <project-id> <version-id> <offset> <limit>",
-              "editing-studio corrections list <project-id> <offset> <limit>",
-              "editing-studio corrections show <project-id> <batch-id>",
-              "editing-studio corrections next <project-id> --claim <agent-id>",
-              "editing-studio corrections renew <project-id> <batch-id> <agent-id>",
-              "editing-studio corrections release <project-id> <batch-id> <agent-id>",
-              "editing-studio corrections submit <result.json>"
-            ]
-          }
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
         }
       }
     },

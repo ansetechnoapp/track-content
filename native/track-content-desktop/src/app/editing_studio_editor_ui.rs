@@ -212,7 +212,7 @@ fn composition_has_content(composition: &crate::editing_studio::Composition) -> 
         || !composition.audio_clips.is_empty()
 }
 
-fn studio_view_label(view: EditingStudioView) -> &'static str {
+pub(super) fn studio_view_label(view: EditingStudioView) -> &'static str {
     match view {
         EditingStudioView::MontageVideo => "Montage vidéo",
         EditingStudioView::ReferenceComparison => "Comparaison",
@@ -237,7 +237,7 @@ fn studio_view_is_visible(
         .unwrap_or(true)
 }
 
-fn visible_studio_views(
+pub(super) fn visible_studio_views(
     workspace: &StudioWorkspace,
     editor_ui: &EditingStudioUiState,
 ) -> Vec<EditingStudioView> {

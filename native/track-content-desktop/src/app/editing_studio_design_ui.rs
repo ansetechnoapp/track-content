@@ -973,6 +973,10 @@ pub(super) fn board_strip_ui(
                         "6",
                         "Jusqu’à six cartes par ligne, selon la largeur disponible.",
                     ),
+                    (DesignBoardColumns::Five, "5", "Jusqu’à cinq cartes par ligne."),
+                    (DesignBoardColumns::Four, "4", "Jusqu’à quatre cartes par ligne."),
+                    (DesignBoardColumns::Three, "3", "Jusqu’à trois cartes par ligne."),
+                    (DesignBoardColumns::Two, "2", "Jusqu’à deux cartes par ligne."),
                     (
                         DesignBoardColumns::One,
                         "1",

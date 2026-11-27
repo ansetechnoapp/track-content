@@ -140,6 +140,7 @@ impl Workspace {
         if preferences.panel_dock != dock {
             preferences.panel_dock = dock;
             self.expanded = false;
+            preferences.panel_expanded = false;
         }
     }
 

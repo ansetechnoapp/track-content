@@ -333,6 +333,123 @@ impl ReferencePlayersState {
         true
     }
 
+    /// Sets the loop-in marker of one loaded slot. When the resulting bounds are
+    /// invalid the loop is disabled, matching the on-screen A/B behavior.
+    pub fn set_slot_loop_in(
+        &mut self,
+        slot_index: usize,
+        time_us: Option<i64>,
+    ) -> Result<(), String> {
+        let slot = self
+            .slots
+            .get_mut(slot_index)
+            .filter(|slot| slot.source.is_some())
+            .ok_or("Le slot de comparaison demandé n’a pas de vidéo chargée.")?;
+        slot.loop_in_us = time_us;
+        if let (Some(start), Some(end)) = (slot.loop_in_us, slot.loop_out_us)
+            && start >= end
+        {
+            slot.loop_enabled = false;
+        }
+        Ok(())
+    }
+
+    /// Sets the loop-out marker of one loaded slot.
+    pub fn set_slot_loop_out(
+        &mut self,
+        slot_index: usize,
+        time_us: Option<i64>,
+    ) -> Result<(), String> {
+        let slot = self
+            .slots
+            .get_mut(slot_index)
+            .filter(|slot| slot.source.is_some())
+            .ok_or("Le slot de comparaison demandé n’a pas de vidéo chargée.")?;
+        slot.loop_out_us = time_us;
+        if let (Some(start), Some(end)) = (slot.loop_in_us, slot.loop_out_us)
+            && start >= end
+        {
+            slot.loop_enabled = false;
+        }
+        Ok(())
+    }
+
+    /// Enables or disables the A/B loop of one loaded slot. Enabling requires a
+    /// complete, ordered pair of bounds.
+    pub fn set_slot_loop_enabled(
+        &mut self,
+        slot_index: usize,
+        enabled: bool,
+    ) -> Result<(), String> {
+        let slot = self
+            .slots
+            .get_mut(slot_index)
+            .filter(|slot| slot.source.is_some())
+            .ok_or("Le slot de comparaison demandé n’a pas de vidéo chargée.")?;
+        if enabled && !valid_loop(slot) {
+            return Err("Le passage repéré exige un début et une fin ordonnés.".into());
+        }
+        slot.loop_enabled = enabled;
+        Ok(())
+    }
+
+    /// Seeks one loaded slot to an absolute composition time, clamped to the
+    /// last decodable frame of its source.
+    pub fn seek_slot(&mut self, slot_index: usize, position_us: i64) -> Result<(), String> {
+        let slot = self
+            .slots
+            .get_mut(slot_index)
+            .filter(|slot| slot.source.is_some())
+            .ok_or("Le slot de comparaison demandé n’a pas de vidéo chargée.")?;
+        let source = slot.source.as_ref().expect("checked above");
+        let maximum = last_frame_timestamp_us(source.duration_us, source.fps_num, source.fps_den);
+        let target = position_us.clamp(0, maximum);
+        slot.playhead_us = target;
+        let _ = slot
+            .player
+            .command("seek", Some(target as f64 / 1_000_000.0));
+        Ok(())
+    }
+
+    /// Detaches the media of one slot and resets its playback, markers and error.
+    pub fn clear_slot(&mut self, slot_index: usize) -> Result<(), String> {
+        let slot = self
+            .slots
+            .get_mut(slot_index)
+            .ok_or("Le slot de comparaison demandé n’existe pas.")?;
+        if slot.playing {
+            let _ = slot.player.command("pause", None);
+        }
+        slot.source = None;
+        slot.playing = false;
+        slot.playhead_us = 0;
+        slot.loop_in_us = None;
+        slot.loop_out_us = None;
+        slot.loop_enabled = false;
+        slot.armed_for_group = false;
+        slot.error = None;
+        Ok(())
+    }
+
+    /// Binds the catalog entry identified by `candidate_id` to one slot.
+    pub fn set_slot_source_by_id(
+        &mut self,
+        slot_index: usize,
+        candidate_id: &str,
+    ) -> Result<(), String> {
+        if slot_index >= self.slots.len() {
+            return Err("Le slot de comparaison demandé n’existe pas.".into());
+        }
+        let candidate = self
+            .catalog
+            .iter()
+            .find(|candidate| candidate.id == candidate_id)
+            .cloned()
+            .ok_or("La source de référence demandée n’existe pas dans le catalogue.")?;
+        self.set_slot_source(slot_index, candidate);
+        Ok(())
+    }
+
     /// `workspace_seek` receives a signed microsecond delta. Workspace owns
     /// the montage playhead, so its caller adds this delta to the live time.
     pub fn step_armed_frames(
@@ -1378,5 +1495,67 @@ mod tests {
 
         assert_eq!(loop_wrap_target(&slot, 1_999_999), None);
         assert_eq!(loop_wrap_target(&slot, 2_000_000), Some(1_000_000));
+    }
+
+    #[test]
+    fn slot_loop_bounds_require_ordering_and_a_loaded_source() {
+        let mut state = ReferencePlayersState::default();
+        assert!(state.set_slot_loop_in(0, Some(0)).is_err());
+        state.set_slot_source(0, candidate("one"));
+        state.set_slot_loop_in(0, Some(2_000_000)).unwrap();
+        state.set_slot_loop_out(0, Some(1_000_000)).unwrap();
+        assert!(!state.slots[0].loop_enabled);
+        assert!(state.set_slot_loop_enabled(0, true).is_err());
+        state.set_slot_loop_out(0, Some(3_000_000)).unwrap();
+        state.set_slot_loop_enabled(0, true).unwrap();
+        assert!(state.slots[0].loop_enabled);
+    }
+
+    #[test]
+    fn seek_slot_clamps_to_the_last_decodable_frame() {
+        let mut state = ReferencePlayersState::default();
+        state.set_slot_source(0, candidate("one"));
+        state.seek_slot(0, 99_000_000).unwrap();
+        let source = state.slots[0].source.as_ref().unwrap();
+        assert_eq!(
+            state.slots[0].playhead_us,
+            last_frame_timestamp_us(source.duration_us, source.fps_num, source.fps_den)
+        );
+        state.seek_slot(0, -5).unwrap();
+        assert_eq!(state.slots[0].playhead_us, 0);
+    }
+
+    #[test]
+    fn clear_slot_resets_every_field_and_disarms() {
+        let mut state = ReferencePlayersState::default();
+        state.set_slot_source(0, candidate("one"));
+        state.slots[0].playhead_us = 500_000;
+        state.slots[0].loop_in_us = Some(0);
+        state.slots[0].loop_out_us = Some(1_000_000);
+        state.slots[0].loop_enabled = true;
+        state.slots[0].armed_for_group = true;
+        state.clear_slot(0).unwrap();
+        let slot = &state.slots[0];
+        assert!(slot.source.is_none());
+        assert_eq!(slot.playhead_us, 0);
+        assert!(slot.loop_in_us.is_none());
+        assert!(slot.loop_out_us.is_none());
+        assert!(!slot.loop_enabled);
+        assert!(!slot.armed_for_group);
+    }
+
+    #[test]
+    fn set_slot_source_by_id_uses_the_catalog() {
+        let mut state = ReferencePlayersState::default();
+        assert!(state.set_slot_source_by_id(0, "missing").is_err());
+        state.catalog.push(candidate("known"));
+        state.set_slot_source_by_id(0, "known").unwrap();
+        assert_eq!(
+            state.slots[0]
+                .source
+                .as_ref()
+                .map(|source| source.id.as_str()),
+            Some("known")
+        );
     }
 }

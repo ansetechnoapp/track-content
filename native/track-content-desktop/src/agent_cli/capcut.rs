@@ -5,6 +5,16 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::PathBuf;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CaptureExtractRequest {
+    schema_version: u32,
+    project_id: String,
+    media_id: String,
+    mode: String,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -574,6 +584,138 @@ pub(super) fn resolve_capture_source(project_id: &str, media_id: &str) -> Result
         "sourcePath": source_path,
         "sourceEncoding": source_encoding,
         "sizeBytes": media["sizeBytes"],
+    }))
+}
+
+/// Resolves the verified local path of one CapCut source media, reusing the
+/// exact allowlisted resolution of `captures resolve-source`.
+fn capture_media_path(project_id: &str, media_id: &str) -> Result<PathBuf, String> {
+    let (_, result) = capture_sources(project_id)?;
+    let media = result
+        .get("media")
+        .and_then(Value::as_array)
+        .and_then(|entries| {
+            let matches: Vec<&Value> = entries
+                .iter()
+                .filter(|item| item.get("mediaId").and_then(Value::as_str) == Some(media_id))
+                .collect();
+            (matches.len() == 1).then(|| matches[0])
+        })
+        .ok_or_else(|| {
+            "Le mediaId doit désigner une source CapCut unique du projet lié.".to_owned()
+        })?;
+    if media.get("available").and_then(Value::as_bool) != Some(true) {
+        return Err(media
+            .get("blocker")
+            .and_then(Value::as_str)
+            .unwrap_or("La source CapCut sélectionnée n’est pas exploitable.")
+            .to_owned());
+    }
+    let source_path = media
+        .get("sourcePath")
+        .and_then(Value::as_str)
+        .filter(|path| !path.trim().is_empty())
+        .ok_or_else(|| "Le service CapCut n’a pas résolu un chemin de source vérifié.".to_owned())?;
+    Ok(PathBuf::from(source_path))
+}
+
+pub(super) fn list_video_captures(project_id: &str, media_id: &str) -> Result<(), String> {
+    let video_path = capture_media_path(project_id, media_id)?;
+    let summary = crate::editing_studio::video_capture::list_project_video_captures(
+        project_id,
+        &video_path,
+    )?;
+    print_json(&json!({
+        "schema_version": 1,
+        "project_id": project_id,
+        "media_id": media_id,
+        "read_only": true,
+        "cache_dir": summary.cache_dir.to_string_lossy(),
+        "total_cache_bytes": summary.total_cache_bytes,
+        "frames": summary.frames,
+    }))
+}
+
+pub(super) fn extract_video_captures(request_path: &str) -> Result<(), String> {
+    let bytes = fs::read(request_path)
+        .map_err(|error| format!("Impossible de lire la demande Captures : {error}"))?;
+    if bytes.len() as u64 > super::MAX_REQUEST_BYTES {
+        return Err("La demande Captures dépasse 1 Mio.".to_owned());
+    }
+    let request: CaptureExtractRequest = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("Demande Captures JSON invalide : {error}"))?;
+    if request.schema_version != 1 {
+        return Err("schema_version doit être égal à 1.".to_owned());
+    }
+    if request.project_id.trim().is_empty()
+        || request.project_id == "desktop-global"
+        || request.media_id.trim().is_empty()
+    {
+        return Err("project_id et media_id sont obligatoires.".to_owned());
+    }
+    let mode = match request.mode.as_str() {
+        "intelligent" => crate::editing_studio::video_capture::VideoCaptureMode::Intelligent,
+        "every_second" => crate::editing_studio::video_capture::VideoCaptureMode::EverySecond,
+        _ => return Err("mode doit valoir intelligent ou every_second.".to_owned()),
+    };
+    let video_path = capture_media_path(&request.project_id, &request.media_id)?;
+    let summary = crate::editing_studio::video_capture::extract_project_video_frames(
+        &request.project_id,
+        &video_path,
+        mode,
+    )?;
+    print_json(&json!({
+        "schema_version": 1,
+        "project_id": request.project_id,
+        "media_id": request.media_id,
+        "cache_dir": summary.cache_dir.to_string_lossy(),
+        "total_cache_bytes": summary.total_cache_bytes,
+        "frames": summary.frames,
+    }))
+}
+
+pub(super) fn purge_video_captures(
+    project_id: &str,
+    media_id: &str,
+    confirm: bool,
+) -> Result<(), String> {
+    let video_path = capture_media_path(project_id, media_id)?;
+    // The cache itself never stores comment state; commented frames are the
+    // ones the GUI keeps by SHA-256. Without GUI state every cached frame is
+    // purgeable, and --confirm is still required for the real deletion.
+    let keep: Vec<String> = Vec::new();
+    if !confirm {
+        let (purgeable_count, kept_commented_count, bytes_reclaimable) =
+            crate::editing_studio::video_capture::preview_purge_project_video_captures(
+                project_id,
+                &video_path,
+                &keep,
+            )?;
+        return print_json(&json!({
+            "schema_version": 1,
+            "project_id": project_id,
+            "media_id": media_id,
+            "dry_run": true,
+            "confirmation_required": purgeable_count > 0,
+            "purgeable_count": purgeable_count,
+            "kept_commented_count": kept_commented_count,
+            "bytes_reclaimable": bytes_reclaimable,
+        }));
+    }
+    let summary = crate::editing_studio::video_capture::purge_project_video_captures(
+        project_id,
+        &video_path,
+        &keep,
+    )?;
+    print_json(&json!({
+        "schema_version": 1,
+        "project_id": project_id,
+        "media_id": media_id,
+        "dry_run": false,
+        "purged_count": summary.purged_count,
+        "kept_commented_count": summary.kept_commented_count,
+        "bytes_reclaimed": summary.bytes_reclaimed,
+        "remaining_cache_bytes": summary.remaining_cache_bytes,
     }))
 }
 

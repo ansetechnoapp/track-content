@@ -51,6 +51,8 @@ pub struct LayoutPreferences {
     pub legacy_context_visible: bool,
     pub panel_visible: bool,
     pub panel_dock: DockPosition,
+    pub panel_expanded: bool,
+    pub editing_studio_compact_layout: Option<bool>,
     #[serde(default, skip_serializing)]
     pub navigation_width: f32,
     pub panel_width: f32,
@@ -79,11 +81,13 @@ pub struct LayoutPreferences {
 impl Default for LayoutPreferences {
     fn default() -> Self {
         Self {
-            schema_version: 3,
+            schema_version: 4,
             navigation_visible: false,
             legacy_context_visible: false,
             panel_visible: false,
             panel_dock: DockPosition::Bottom,
+            panel_expanded: false,
+            editing_studio_compact_layout: None,
             navigation_width: DEFAULT_NAVIGATION_WIDTH,
             panel_width: DEFAULT_PANEL_WIDTH,
             panel_height: DEFAULT_PANEL_HEIGHT,
@@ -141,12 +145,18 @@ impl LayoutPreferences {
                 } else {
                     self.utility_panel_height
                 };
-                self.schema_version = 3;
+                self.schema_version = 4;
             }
-            3 => {}
+            3 => {
+                self.schema_version = 4;
+            }
+            4 => {}
             _ => return Self::default(),
         }
 
+        if !self.panel_visible {
+            self.panel_expanded = false;
+        }
         self.legacy_context_visible = false;
         self.panel_width = finite_clamp(
             self.panel_width,
@@ -273,8 +283,10 @@ mod tests {
     #[test]
     fn new_preferences_start_with_one_hidden_bottom_panel() {
         let preferences = LayoutPreferences::default().normalized();
-        assert_eq!(preferences.schema_version, 3);
+        assert_eq!(preferences.schema_version, 4);
         assert!(!preferences.panel_visible);
+        assert!(!preferences.panel_expanded);
+        assert_eq!(preferences.editing_studio_compact_layout, None);
         assert_eq!(preferences.panel_dock, DockPosition::Bottom);
         assert_eq!(preferences.panel_width, DEFAULT_PANEL_WIDTH);
         assert_eq!(preferences.panel_height, DEFAULT_PANEL_HEIGHT);
@@ -293,7 +305,9 @@ mod tests {
         }))
         .unwrap();
         let migrated = old.normalized();
-        assert_eq!(migrated.schema_version, 3);
+        assert_eq!(migrated.schema_version, 4);
+        assert!(!migrated.panel_expanded);
+        assert_eq!(migrated.editing_studio_compact_layout, None);
         assert!(migrated.panel_visible);
         assert_eq!(migrated.panel_dock, DockPosition::Right);
         assert_eq!(migrated.panel_width, 620.0);
@@ -346,25 +360,46 @@ mod tests {
     }
 
     #[test]
-    fn version_three_settings_round_trip_without_legacy_keys() {
+    fn version_four_settings_round_trip_without_legacy_keys() {
         let preferences = LayoutPreferences {
             panel_visible: true,
             panel_dock: DockPosition::Right,
+            panel_expanded: true,
+            editing_studio_compact_layout: Some(false),
             panel_width: 700.0,
             panel_height: 350.0,
             ..LayoutPreferences::default()
         };
         let value = serde_json::to_value(&preferences).unwrap();
-        assert_eq!(value["schema_version"], 3);
+        assert_eq!(value["schema_version"], 4);
         assert_eq!(value["panel_dock"], "right");
+        assert_eq!(value["panel_expanded"], true);
+        assert_eq!(value["editing_studio_compact_layout"], false);
         assert!(value.get("terminal_dock").is_none());
         assert!(value.get("navigation_visible").is_none());
         assert!(value.get("navigation_width").is_none());
         let restored: LayoutPreferences = serde_json::from_value(value).unwrap();
         assert_eq!(restored.panel_visible, preferences.panel_visible);
         assert_eq!(restored.panel_dock, preferences.panel_dock);
+        assert_eq!(restored.panel_expanded, preferences.panel_expanded);
+        assert_eq!(
+            restored.editing_studio_compact_layout,
+            preferences.editing_studio_compact_layout
+        );
         assert_eq!(restored.panel_width, preferences.panel_width);
         assert_eq!(restored.panel_height, preferences.panel_height);
+
+        let version_three: LayoutPreferences = serde_json::from_value(serde_json::json!({
+            "schema_version": 3,
+            "panel_visible": true,
+            "panel_dock": "bottom",
+            "panel_expanded": true,
+        }))
+        .unwrap();
+        let migrated = version_three.normalized();
+        assert_eq!(migrated.schema_version, 4);
+        assert!(migrated.panel_expanded);
+        assert_eq!(migrated.editing_studio_compact_layout, None);
 
         let legacy: LayoutPreferences = serde_json::from_value(serde_json::json!({
             "navigation_visible": true,
@@ -373,6 +408,39 @@ mod tests {
         .unwrap();
         assert!(legacy.navigation_visible);
         assert_eq!(legacy.navigation_width, 270.0);
+    }
+
+    #[test]
+    fn shell_layout_preferences_round_trip_through_desktop_settings() {
+        let root = std::env::temp_dir().join(format!(
+            "track-layout-settings-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let preferences = LayoutPreferences {
+            panel_visible: true,
+            panel_dock: DockPosition::Right,
+            panel_expanded: true,
+            editing_studio_compact_layout: Some(true),
+            panel_width: 680.0,
+            panel_height: 390.0,
+            ..LayoutPreferences::default()
+        };
+        let expected = serde_json::to_value(&preferences).unwrap();
+        {
+            let mut database = crate::storage::Database::open_at(&root).unwrap();
+            database
+                .set_setting_value(crate::layout::LAYOUT_SETTING_KEY, &expected)
+                .unwrap();
+        }
+        let database = crate::storage::Database::open_at(&root).unwrap();
+        let stored = database
+            .setting_value(crate::layout::LAYOUT_SETTING_KEY)
+            .unwrap()
+            .unwrap();
+        let restored: LayoutPreferences = serde_json::from_value(stored).unwrap();
+        assert_eq!(serde_json::to_value(restored).unwrap(), expected);
+        drop(database);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -510,6 +578,16 @@ mod tests {
                 assert_eq!(preferences.panel_dock, saved_dock);
             }
         }
+    }
+
+    #[test]
+    fn hidden_panel_cannot_restore_an_expanded_layout() {
+        let preferences = LayoutPreferences {
+            panel_visible: false,
+            panel_expanded: true,
+            ..LayoutPreferences::default()
+        };
+        assert!(!preferences.normalized().panel_expanded);
     }
 
     #[test]

@@ -396,6 +396,49 @@ pub struct TextClipBoxStyle {
     pub procedural_flag_pattern: Option<String>,
     /// Motif procédural de motion design optionnel, rendu à l’identique par les trois moteurs.
     pub procedural_pattern: Option<String>,
+    /// DSL vectoriel déclaratif optionnel (`VectorRig v1`) rendu sans recompilation par les trois moteurs.
+    #[serde(default)]
+    pub vector_rig: Option<super::vector_rig::VectorRigSpec>,
+    /// Widget HTML/CSS paramétré optionnel pour les scènes riches HyperFrames.
+    #[serde(default)]
+    pub html_widget: Option<super::vector_rig::HtmlWidgetSpec>,
+}
+
+/// A native, independently editable graphic layer. It reuses the established motion drawing
+/// contract without storing text as hidden payload.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct GraphicClip {
+    pub clip_id: String,
+    #[serde(default)]
+    pub track_id: String,
+    pub start_us: i64,
+    pub duration_us: i64,
+    pub label: String,
+    pub color_hex: String,
+    pub x_percent: f32,
+    pub y_percent: f32,
+    pub box_style: TextClipBoxStyle,
+}
+
+impl GraphicClip {
+    /// Project the graphic into the established motion painter's input for one render pass.
+    /// The projection is transient; the composition continues to store a `GraphicClip`.
+    pub fn as_motion_layer(&self) -> TextClip {
+        TextClip {
+            clip_id: self.clip_id.clone(),
+            track_id: self.track_id.clone(),
+            start_us: self.start_us,
+            duration_us: self.duration_us,
+            text: String::new(),
+            font_size_px: 8.0,
+            color_hex: self.color_hex.clone(),
+            x_percent: self.x_percent,
+            y_percent: self.y_percent,
+            alignment: TextAlignment::Center,
+            bold: false,
+            box_style: Some(self.box_style.clone()),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -590,6 +633,9 @@ pub struct Composition {
     #[serde(default)]
     pub image_clips: Vec<ImageClip>,
     pub text_clips: Vec<TextClip>,
+    /// Native geometric layers that carry no text data.
+    #[serde(default)]
+    pub graphic_clips: Vec<GraphicClip>,
     #[serde(default)]
     /// Legacy QuizClip occurrences; new templates do not write this collection.
     pub quiz_clips: Vec<QuizClip>,
@@ -610,6 +656,7 @@ impl Composition {
         self.video_clips.iter().any(|clip| clip.clip_id == clip_id)
             || self.image_clips.iter().any(|clip| clip.clip_id == clip_id)
             || self.text_clips.iter().any(|clip| clip.clip_id == clip_id)
+            || self.graphic_clips.iter().any(|clip| clip.clip_id == clip_id)
             || self.quiz_clips.iter().any(|clip| clip.clip_id == clip_id)
             || self.audio_clips.iter().any(|clip| clip.clip_id == clip_id)
             || self
@@ -631,6 +678,12 @@ impl Composition {
             })
             .or_else(|| {
                 self.text_clips
+                    .iter()
+                    .find(|clip| clip.clip_id == clip_id)
+                    .map(|clip| (clip.start_us, clip.duration_us, clip.track_id.as_str()))
+            })
+            .or_else(|| {
+                self.graphic_clips
                     .iter()
                     .find(|clip| clip.clip_id == clip_id)
                     .map(|clip| (clip.start_us, clip.duration_us, clip.track_id.as_str()))
@@ -690,6 +743,7 @@ impl Composition {
             self.video_clips.len()
                 + self.image_clips.len()
                 + self.text_clips.len()
+                + self.graphic_clips.len()
                 + self.quiz_clips.len()
                 + self.audio_clips.len()
                 + self.image_sequencers.len(),
@@ -707,6 +761,12 @@ impl Composition {
             );
         }
         for clip in &self.text_clips {
+            clip_layouts.insert(
+                clip.clip_id.as_str(),
+                (clip.start_us, clip.duration_us, clip.track_id.as_str()),
+            );
+        }
+        for clip in &self.graphic_clips {
             clip_layouts.insert(
                 clip.clip_id.as_str(),
                 (clip.start_us, clip.duration_us, clip.track_id.as_str()),
@@ -1195,6 +1255,7 @@ impl Composition {
             video_clips: Vec::new(),
             image_clips: Vec::new(),
             text_clips: Vec::new(),
+            graphic_clips: Vec::new(),
             quiz_clips: Vec::new(),
             audio_clips: Vec::new(),
             keyframes: Vec::new(),
@@ -1477,6 +1538,7 @@ impl Composition {
                 .iter()
                 .any(|clip| clip.track_id == track_id)
             || self.text_clips.iter().any(|clip| clip.track_id == track_id)
+            || self.graphic_clips.iter().any(|clip| clip.track_id == track_id)
             || self.quiz_clips.iter().any(|clip| clip.track_id == track_id)
             || self
                 .audio_clips
@@ -1502,6 +1564,12 @@ impl Composition {
             )
             .chain(
                 self.text_clips
+                    .iter()
+                    .filter(|clip| clip.track_id == track_id)
+                    .map(|clip| clip.clip_id.as_str()),
+            )
+            .chain(
+                self.graphic_clips
                     .iter()
                     .filter(|clip| clip.track_id == track_id)
                     .map(|clip| clip.clip_id.as_str()),
@@ -1623,6 +1691,12 @@ impl Composition {
                     .map(|clip| clip.track_id.as_str())
             })
             .or_else(|| {
+                self.graphic_clips
+                    .iter()
+                    .find(|clip| clip.clip_id == clip_id)
+                    .map(|clip| clip.track_id.as_str())
+            })
+            .or_else(|| {
                 self.audio_clips
                     .iter()
                     .find(|clip| clip.clip_id == clip_id)
@@ -1653,6 +1727,11 @@ impl Composition {
             )
             .chain(
                 self.text_clips
+                    .iter()
+                    .map(|clip| clip.start_us.saturating_add(clip.duration_us)),
+            )
+            .chain(
+                self.graphic_clips
                     .iter()
                     .map(|clip| clip.start_us.saturating_add(clip.duration_us)),
             )
@@ -1695,6 +1774,14 @@ impl Composition {
                                     })
                                     .or_else(|| {
                                         self.text_clips
+                                            .iter()
+                                            .find(|clip| clip.clip_id == clip_id)
+                                            .map(|clip| {
+                                                clip.start_us.saturating_add(clip.duration_us)
+                                            })
+                                    })
+                                    .or_else(|| {
+                                        self.graphic_clips
                                             .iter()
                                             .find(|clip| clip.clip_id == clip_id)
                                             .map(|clip| {
@@ -1892,6 +1979,7 @@ impl Composition {
             || self.video_clips.len()
                 + self.image_clips.len()
                 + self.text_clips.len()
+                + self.graphic_clips.len()
                 + self.quiz_clips.len()
                 + self.audio_clips.len()
                 + sequencer_item_count
@@ -2139,65 +2227,32 @@ impl Composition {
                 return Err("La position du texte doit rester dans l’image.".into());
             }
             if let Some(style) = &clip.box_style {
-                if style.width_percent.is_some_and(|value| {
-                    !value.is_finite() || !(0.0..=100.0).contains(&value) || value == 0.0
-                }) || style.height_percent.is_some_and(|value| {
-                    !value.is_finite() || !(0.0..=100.0).contains(&value) || value == 0.0
-                }) {
-                    return Err("Les dimensions du cadre texte doivent être comprises entre 0 et 100 % et être positives.".into());
-                }
-                if style
-                    .border_width_px
-                    .is_some_and(|value| !value.is_finite() || !(0.0..=64.0).contains(&value))
-                    || style
-                        .corner_radius_px
-                        .is_some_and(|value| !value.is_finite() || !(0.0..=512.0).contains(&value))
-                    || style
-                        .padding_x_px
-                        .is_some_and(|value| !value.is_finite() || !(0.0..=512.0).contains(&value))
-                    || style
-                        .padding_y_px
-                        .is_some_and(|value| !value.is_finite() || !(0.0..=512.0).contains(&value))
-                {
-                    return Err(
-                        "Le cadre texte contient une bordure, un rayon ou un retrait invalide."
-                            .into(),
-                    );
-                }
-                for color in [
-                    style.background_color_hex.as_deref(),
-                    style.border_color_hex.as_deref(),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    if parse_color(color).is_none() {
-                        return Err(
-                            "Les couleurs du cadre texte doivent utiliser le format #RRGGBB."
-                                .into(),
-                        );
-                    }
-                }
-                if style
-                    .procedural_flag_pattern
-                    .as_deref()
-                    .is_some_and(|pattern| !matches!(pattern, "ghana" | "senegal" | "nigeria"))
-                {
-                    return Err(
-                        "Le motif du drapeau du cadre texte n’est pas pris en charge.".into(),
-                    );
-                }
-                if style
-                    .procedural_pattern
-                    .as_deref()
-                    .is_some_and(|pattern| !is_supported_procedural_motion_pattern(pattern))
-                {
-                    return Err(
-                        "Le motif procédural motion du cadre texte n’est pas pris en charge."
-                            .into(),
-                    );
-                }
+                validate_clip_box_style(style)?;
             }
+        }
+        for clip in &self.graphic_clips {
+            check_clip_id(&mut clip_ids, &clip.clip_id)?;
+            check_track(&track_ids, &clip.track_id)?;
+            if clip.start_us < 0
+                || clip.duration_us <= 0
+                || clip.start_us.saturating_add(clip.duration_us) > MAX_COMPOSITION_DURATION_US
+            {
+                return Err("Les bornes de durée du calque graphique sont invalides.".into());
+            }
+            if clip.label.trim().is_empty() || clip.label.len() > 120 {
+                return Err("Le libellé d’un calque graphique doit contenir de 1 à 120 caractères.".into());
+            }
+            if parse_color(&clip.color_hex).is_none() {
+                return Err("La couleur du calque graphique doit utiliser le format #RRGGBB.".into());
+            }
+            if !clip.x_percent.is_finite()
+                || !clip.y_percent.is_finite()
+                || !(0.0..=100.0).contains(&clip.x_percent)
+                || !(0.0..=100.0).contains(&clip.y_percent)
+            {
+                return Err("La position du calque graphique doit rester dans l’image.".into());
+            }
+            validate_clip_box_style(&clip.box_style)?;
         }
         for clip in &self.quiz_clips {
             if !CompositionAspectRatio::supports_quiz_layout(self.width, self.height) {
@@ -2918,6 +2973,63 @@ fn now_ms() -> i64 {
         .unwrap_or_default()
         .as_millis()
         .min(i64::MAX as u128) as i64
+}
+
+fn validate_clip_box_style(style: &TextClipBoxStyle) -> Result<(), String> {
+    if style.width_percent.is_some_and(|value| {
+        !value.is_finite() || !(0.0..=100.0).contains(&value) || value == 0.0
+    }) || style.height_percent.is_some_and(|value| {
+        !value.is_finite() || !(0.0..=100.0).contains(&value) || value == 0.0
+    }) {
+        return Err("Les dimensions du cadre doivent être comprises entre 0 et 100 % et être positives.".into());
+    }
+    if style
+        .border_width_px
+        .is_some_and(|value| !value.is_finite() || !(0.0..=64.0).contains(&value))
+        || style
+            .corner_radius_px
+            .is_some_and(|value| !value.is_finite() || !(0.0..=512.0).contains(&value))
+        || style
+            .padding_x_px
+            .is_some_and(|value| !value.is_finite() || !(0.0..=512.0).contains(&value))
+        || style
+            .padding_y_px
+            .is_some_and(|value| !value.is_finite() || !(0.0..=512.0).contains(&value))
+    {
+        return Err("Le cadre contient une bordure, un rayon ou un retrait invalide.".into());
+    }
+    for color in [
+        style.background_color_hex.as_deref(),
+        style.border_color_hex.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if parse_color(color).is_none() {
+            return Err("Les couleurs du cadre doivent utiliser le format #RRGGBB.".into());
+        }
+    }
+    if style
+        .procedural_flag_pattern
+        .as_deref()
+        .is_some_and(|pattern| !matches!(pattern, "ghana" | "senegal" | "nigeria"))
+    {
+        return Err("Le motif du drapeau du cadre n’est pas pris en charge.".into());
+    }
+    if style
+        .procedural_pattern
+        .as_deref()
+        .is_some_and(|pattern| !is_supported_procedural_motion_pattern(pattern))
+    {
+        return Err("Le motif procédural motion du cadre n’est pas pris en charge.".into());
+    }
+    if let Some(rig) = &style.vector_rig {
+        super::vector_rig::validate_vector_rig(rig)?;
+    }
+    if let Some(widget) = &style.html_widget {
+        super::vector_rig::validate_html_widget(widget)?;
+    }
+    Ok(())
 }
 
 fn check_clip_id(ids: &mut HashSet<String>, id: &str) -> Result<(), String> {

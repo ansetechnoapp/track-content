@@ -12,7 +12,7 @@ use super::{
 use crate::editing_studio::{
     BackgroundStyle, FrameStyle, MAX_TEXT_AUDIO_PASSAGES, OutlineStyle, PassageReviewState,
     ReviewIssue, ReviewRecord, ScriptTimelineItemKind, ScriptTimelineProjection, ShadowStyle,
-    TextAccent, TextAnimation, TextAnimationKey, TextAnimationProperty, TextAnimationTarget,
+    TextAccent, TextAnimationProperty, TextAnimationTarget,
     TextAudioEdit, TextDecoration, TextDecorationKind, TextPassage, TextRecipe, TextRole,
     TextToken, TextTreatment, TimingSource, TrackContentRole, Workspace as StudioWorkspace,
     track_content_role,
@@ -3242,16 +3242,6 @@ fn text_motion_section(
                     TextAnimationTarget::Group => editor_ui.text_audio_selected_group.clone(),
                     TextAnimationTarget::Block => None,
                 };
-                let fps = workspace.composition.active.as_ref().unwrap().fps_num as f64
-                    / workspace
-                        .composition
-                        .active
-                        .as_ref()
-                        .unwrap()
-                        .fps_den
-                        .max(1) as f64;
-                let clip_frames =
-                    ((clip.duration_us as f64 / 1_000_000.0 * fps).round() as u32).max(2);
                 let mut targets = vec![(target, target_id)];
                 if let Some(passage) = selected_passage(workspace, editor_ui) {
                     match recipe {
@@ -3290,170 +3280,17 @@ fn text_motion_section(
                         _ => {}
                     }
                 }
-                let intro = duration.min((clip_frames / 3).max(1));
-                let outro = clip_frames
-                    .saturating_sub(intro)
-                    .max(intro.saturating_add(1));
-                let mut animations = Vec::with_capacity(targets.len());
-                for (target, target_id) in targets {
-                    let mut keys = Vec::new();
-                    let push = |keys: &mut Vec<TextAnimationKey>,
-                                property,
-                                frame,
-                                value,
-                                interpolation: &str| {
-                        keys.push(TextAnimationKey {
-                            property,
-                            frame,
-                            value,
-                            interpolation: interpolation.into(),
-                        });
-                    };
-                    match recipe {
-                        TextRecipe::Fade => {
-                            push(
-                                &mut keys,
-                                TextAnimationProperty::Opacity,
-                                0,
-                                0.0,
-                                "cubic_bezier",
-                            );
-                            push(
-                                &mut keys,
-                                TextAnimationProperty::Opacity,
-                                intro,
-                                1.0,
-                                "cubic_bezier",
-                            );
-                            if outro < clip_frames {
-                                push(
-                                    &mut keys,
-                                    TextAnimationProperty::Opacity,
-                                    outro,
-                                    1.0,
-                                    "hold",
-                                );
-                            }
-                            push(
-                                &mut keys,
-                                TextAnimationProperty::Opacity,
-                                clip_frames,
-                                0.0,
-                                "cubic_bezier",
-                            );
-                        }
-                        TextRecipe::Slide => {
-                            push(
-                                &mut keys,
-                                TextAnimationProperty::PositionY,
-                                0,
-                                -90.0,
-                                "cubic_bezier",
-                            );
-                            push(
-                                &mut keys,
-                                TextAnimationProperty::PositionY,
-                                intro,
-                                0.0,
-                                "cubic_bezier",
-                            );
-                            if outro < clip_frames {
-                                push(
-                                    &mut keys,
-                                    TextAnimationProperty::PositionY,
-                                    outro,
-                                    0.0,
-                                    "hold",
-                                );
-                            }
-                            push(
-                                &mut keys,
-                                TextAnimationProperty::PositionY,
-                                clip_frames,
-                                90.0,
-                                "cubic_bezier",
-                            );
-                        }
-                        TextRecipe::WordEmphasis => {
-                            for property in
-                                [TextAnimationProperty::ScaleX, TextAnimationProperty::ScaleY]
-                            {
-                                push(&mut keys, property, 0, 1.0, "cubic_bezier");
-                                let peak = (intro / 3).max(1);
-                                let recover = intro.max(peak.saturating_add(1));
-                                push(&mut keys, property, peak, 1.12, "cubic_bezier");
-                                push(&mut keys, property, recover, 1.0, "cubic_bezier");
-                                if recover < clip_frames {
-                                    push(&mut keys, property, clip_frames, 1.0, "hold");
-                                }
-                            }
-                        }
-                        TextRecipe::WordReveal
-                        | TextRecipe::GroupReveal
-                        | TextRecipe::FrameReveal => {
-                            push(
-                                &mut keys,
-                                TextAnimationProperty::RevealProgress,
-                                0,
-                                0.0,
-                                "cubic_bezier",
-                            );
-                            push(
-                                &mut keys,
-                                TextAnimationProperty::RevealProgress,
-                                intro,
-                                1.0,
-                                "cubic_bezier",
-                            );
-                            if outro < clip_frames {
-                                push(
-                                    &mut keys,
-                                    TextAnimationProperty::RevealProgress,
-                                    outro,
-                                    1.0,
-                                    "hold",
-                                );
-                            }
-                            push(
-                                &mut keys,
-                                TextAnimationProperty::RevealProgress,
-                                clip_frames,
-                                0.0,
-                                "cubic_bezier",
-                            );
-                        }
-                    }
-                    animations.push(TextAnimation {
-                        animation_id: uuid::Uuid::new_v4().to_string(),
-                        clip_id: clip.clip_id.clone(),
-                        target,
-                        target_id,
-                        recipe: Some(recipe),
-                        keys,
-                    });
-                }
-                let mut operations = Vec::new();
-                if recipe == TextRecipe::FrameReveal {
-                    let mut treatment = workspace
-                        .composition
-                        .active
-                        .as_ref()
-                        .unwrap()
-                        .text_audio
-                        .treatments
-                        .iter()
-                        .find(|item| item.clip_id == clip.clip_id)
-                        .cloned()
-                        .unwrap_or_else(|| TextTreatment::neutral_for_clip(&clip.clip_id));
-                    treatment.frame.get_or_insert(FrameStyle {
-                        color_hex: "#FFFFFF".into(),
-                        width_px: 2.0,
-                        padding_px: 18.0,
-                        radius_px: 10.0,
-                    });
-                    operations.push(TextAudioEdit::SetTreatment { treatment });
-                }
-                operations.push(TextAudioEdit::SetAnimations { animations });
+                let Some(composition) = workspace.composition.active.clone() else {
+                    return;
+                };
+                let operations = crate::editing_studio::build_recipe_edits(
+                    &composition,
+                    &clip.clip_id,
+                    clip.duration_us,
+                    duration,
+                    targets,
+                    recipe,
+                );
                 apply_edits(workspace, operations);
             }
         }
@@ -5326,6 +5163,8 @@ pub(super) fn apply_edits(workspace: &mut StudioWorkspace, operations: Vec<TextA
                         | TextAudioEdit::SetPassageSourceTrack { .. }
                         | TextAudioEdit::GenerateClipsFromManualScript { .. }
                         | TextAudioEdit::ClearTextTrack { .. }
+                        | TextAudioEdit::RemoveTreatment { .. }
+                        | TextAudioEdit::RemoveAnimation { .. }
                 )
             ) {
                 workspace.composition.snapshot_undo();

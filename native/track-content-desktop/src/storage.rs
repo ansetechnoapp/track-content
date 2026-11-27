@@ -8,10 +8,28 @@ use std::path::{Path, PathBuf};
 mod browser_media;
 mod project_revisions;
 
-const CURRENT_SCHEMA_VERSION: i64 = 16;
+const CURRENT_SCHEMA_VERSION: i64 = 17;
 
 pub struct Database {
     pub(crate) connection: Connection,
+}
+
+/// Fingerprint and probe values cached for one local media file. The cache is
+/// keyed by the normalized path plus `(byte_len, modified_key)`, so a reopen
+/// neither re-reads the bytes nor re-runs FFprobe while the source is unchanged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CachedLocalMediaProbe {
+    pub canonical_path: String,
+    pub byte_len: u64,
+    pub modified_key: String,
+    pub extension: String,
+    pub kind: String,
+    pub media_sha256: String,
+    pub duration_us: i64,
+    pub width: u32,
+    pub height: u32,
+    pub fps_num: u32,
+    pub fps_den: u32,
 }
 
 fn migrate_with_temporary_cleanup(
@@ -1083,6 +1101,31 @@ impl Database {
                 )
                 .map_err(|error| {
                     format!("Impossible de préparer les curseurs stables du Studio : {error}")
+                })?;
+        }
+        if current_schema_version < 17 {
+            connection
+                .execute_batch(
+                    "BEGIN IMMEDIATE;
+                     CREATE TABLE IF NOT EXISTS local_media_probe_cache (
+                       canonical_path TEXT PRIMARY KEY,
+                       byte_len INTEGER NOT NULL CHECK(byte_len > 0),
+                       modified_key TEXT NOT NULL,
+                       extension TEXT NOT NULL,
+                       kind TEXT NOT NULL CHECK(kind IN ('image', 'video', 'reference')),
+                       media_sha256 TEXT NOT NULL CHECK(length(media_sha256) = 64),
+                       duration_us INTEGER NOT NULL CHECK(duration_us >= 0),
+                       width INTEGER NOT NULL CHECK(width >= 0),
+                       height INTEGER NOT NULL CHECK(height >= 0),
+                       fps_num INTEGER NOT NULL CHECK(fps_num >= 0),
+                       fps_den INTEGER NOT NULL CHECK(fps_den > 0),
+                       updated_at_ms INTEGER NOT NULL
+                     );
+                     PRAGMA user_version = 17;
+                     COMMIT;",
+                )
+                .map_err(|error| {
+                    format!("Impossible de préparer le cache local des sondes médias : {error}")
                 })?;
         }
 
@@ -3547,6 +3590,140 @@ impl Database {
         ).map_err(|error| format!("Impossible d'enregistrer le paramètre {key} : {error}"))?;
         Ok(())
     }
+
+    /// Returns the cached probe only when the normalized path, the byte length
+    /// and the modification key still match the entry written last time.
+    pub fn get_local_media_probe_cache(
+        &self,
+        canonical_path: &str,
+        byte_len: u64,
+        modified_key: &str,
+    ) -> Result<Option<CachedLocalMediaProbe>, String> {
+        let Ok(byte_len_sql) = i64::try_from(byte_len) else {
+            return Ok(None);
+        };
+        let row = self
+            .connection
+            .query_row(
+                "SELECT extension, kind, media_sha256, duration_us, width, height, fps_num, fps_den
+                   FROM local_media_probe_cache
+                  WHERE canonical_path = ?1 AND byte_len = ?2 AND modified_key = ?3",
+                params![canonical_path, byte_len_sql, modified_key],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, i64>(4)?,
+                        row.get::<_, i64>(5)?,
+                        row.get::<_, i64>(6)?,
+                        row.get::<_, i64>(7)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|error| {
+                format!("Impossible de lire le cache local des sondes médias : {error}")
+            })?;
+        let Some((
+            extension,
+            kind,
+            media_sha256,
+            duration_us,
+            width,
+            height,
+            fps_num,
+            fps_den,
+        )) = row
+        else {
+            return Ok(None);
+        };
+        // A value that cannot be represented as `u32` is treated as a miss so the
+        // media is re-inspected instead of surfacing a corrupt cache entry.
+        let (Ok(width), Ok(height), Ok(fps_num), Ok(fps_den)) = (
+            u32::try_from(width),
+            u32::try_from(height),
+            u32::try_from(fps_num),
+            u32::try_from(fps_den),
+        ) else {
+            return Ok(None);
+        };
+        Ok(Some(CachedLocalMediaProbe {
+            canonical_path: canonical_path.to_owned(),
+            byte_len,
+            modified_key: modified_key.to_owned(),
+            extension,
+            kind,
+            media_sha256,
+            duration_us,
+            width,
+            height,
+            fps_num,
+            fps_den,
+        }))
+    }
+
+    pub fn upsert_local_media_probe_cache(
+        &self,
+        entry: &CachedLocalMediaProbe,
+        updated_at_ms: i64,
+    ) -> Result<(), String> {
+        if entry.canonical_path.trim().is_empty() {
+            return Err("La clé du cache média est vide.".to_owned());
+        }
+        if entry.media_sha256.len() != 64
+            || !entry
+                .media_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err("L’empreinte média du cache doit être un SHA-256 hexadécimal.".into());
+        }
+        let byte_len = i64::try_from(entry.byte_len)
+            .map_err(|_| "La taille du média dépasse la capacité du cache local.".to_owned())?;
+        let width = i64::from(entry.width);
+        let height = i64::from(entry.height);
+        let fps_num = i64::from(entry.fps_num);
+        let fps_den = i64::from(entry.fps_den.max(1));
+        self.connection
+            .execute(
+                "INSERT INTO local_media_probe_cache (
+                   canonical_path, byte_len, modified_key, extension, kind, media_sha256,
+                   duration_us, width, height, fps_num, fps_den, updated_at_ms
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                 ON CONFLICT(canonical_path) DO UPDATE SET
+                   byte_len = excluded.byte_len,
+                   modified_key = excluded.modified_key,
+                   extension = excluded.extension,
+                   kind = excluded.kind,
+                   media_sha256 = excluded.media_sha256,
+                   duration_us = excluded.duration_us,
+                   width = excluded.width,
+                   height = excluded.height,
+                   fps_num = excluded.fps_num,
+                   fps_den = excluded.fps_den,
+                   updated_at_ms = excluded.updated_at_ms",
+                params![
+                    entry.canonical_path,
+                    byte_len,
+                    entry.modified_key,
+                    entry.extension,
+                    entry.kind,
+                    entry.media_sha256,
+                    entry.duration_us,
+                    width,
+                    height,
+                    fps_num,
+                    fps_den,
+                    updated_at_ms
+                ],
+            )
+            .map_err(|error| {
+                format!("Impossible d’enregistrer la sonde média dans le cache local : {error}")
+            })?;
+        Ok(())
+    }
 }
 
 fn parse_record_json(raw: &str, field: &str, record_id: &str) -> Result<Value, String> {
@@ -4064,7 +4241,7 @@ fn design_frame_duration_migration_preserves_legacy_rows_as_unassigned() {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(version, 16);
+        assert_eq!(version, CURRENT_SCHEMA_VERSION);
         assert_eq!(legacy_duration, None);
         let legacy_clip_id: Option<String> = database
             .connection
@@ -4225,7 +4402,7 @@ fn design_frame_duration_migration_preserves_legacy_rows_as_unassigned() {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(version, 16);
+        assert_eq!(version, CURRENT_SCHEMA_VERSION);
         assert_eq!(
             columns,
             vec![
@@ -4246,8 +4423,163 @@ fn design_frame_duration_migration_preserves_legacy_rows_as_unassigned() {
             .connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(reopened_version, 16);
+        assert_eq!(reopened_version, CURRENT_SCHEMA_VERSION);
         drop(reopened);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn local_media_probe_cache_migration_creates_table_and_preserves_existing_rows() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-local-media-cache-schema-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let database_path = root
+            .join("TrackContent")
+            .join("Desktop")
+            .join("track-content.db");
+
+        drop(Database::open_at(&root).unwrap());
+        let connection = Connection::open(&database_path).unwrap();
+        connection
+            .execute_batch(
+                "DROP TABLE local_media_probe_cache;
+                 PRAGMA user_version = 16;
+                 CREATE TABLE migration_sentinel(value TEXT NOT NULL);
+                 INSERT INTO migration_sentinel(value) VALUES ('preserve me');",
+            )
+            .unwrap();
+        drop(connection);
+
+        let database = Database::open_at(&root).unwrap();
+        let version: i64 = database
+            .connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        let columns = {
+            let mut statement = database
+                .connection
+                .prepare("PRAGMA table_info(local_media_probe_cache)")
+                .unwrap();
+            statement
+                .query_map([], |row| row.get::<_, String>(1))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        let sentinel: String = database
+            .connection
+            .query_row("SELECT value FROM migration_sentinel", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(version, 17);
+        assert_eq!(
+            columns,
+            vec![
+                "canonical_path".to_owned(),
+                "byte_len".to_owned(),
+                "modified_key".to_owned(),
+                "extension".to_owned(),
+                "kind".to_owned(),
+                "media_sha256".to_owned(),
+                "duration_us".to_owned(),
+                "width".to_owned(),
+                "height".to_owned(),
+                "fps_num".to_owned(),
+                "fps_den".to_owned(),
+                "updated_at_ms".to_owned(),
+            ]
+        );
+        assert_eq!(sentinel, "preserve me");
+        drop(database);
+
+        let reopened = Database::open_at(&root).unwrap();
+        let reopened_version: i64 = reopened
+            .connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(reopened_version, 17);
+        drop(reopened);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn local_media_probe_cache_hits_only_the_same_size_and_modification_key() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-local-media-cache-probe-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let database = Database::open_at(&root).unwrap();
+        let path = "c:\\medias\\12\\01_sources\\b-roll\\clip.mp4";
+        let entry = CachedLocalMediaProbe {
+            canonical_path: path.to_owned(),
+            byte_len: 42,
+            modified_key: "1700000000:5".to_owned(),
+            extension: "mp4".to_owned(),
+            kind: "video".to_owned(),
+            media_sha256: "a".repeat(64),
+            duration_us: 1_500_000,
+            width: 1920,
+            height: 1080,
+            fps_num: 30,
+            fps_den: 1,
+        };
+
+        assert_eq!(
+            database
+                .get_local_media_probe_cache(path, 42, "1700000000:5")
+                .unwrap(),
+            None
+        );
+        database.upsert_local_media_probe_cache(&entry, 1).unwrap();
+        assert_eq!(
+            database
+                .get_local_media_probe_cache(path, 42, "1700000000:5")
+                .unwrap(),
+            Some(entry.clone())
+        );
+        assert_eq!(
+            database
+                .get_local_media_probe_cache(path, 43, "1700000000:5")
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            database
+                .get_local_media_probe_cache(path, 42, "1700000000:6")
+                .unwrap(),
+            None
+        );
+
+        let updated = CachedLocalMediaProbe {
+            byte_len: 43,
+            modified_key: "1700000009:1".to_owned(),
+            ..entry.clone()
+        };
+        database
+            .upsert_local_media_probe_cache(&updated, 2)
+            .unwrap();
+        assert_eq!(
+            database
+                .get_local_media_probe_cache(path, 42, "1700000000:5")
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            database
+                .get_local_media_probe_cache(path, 43, "1700000009:1")
+                .unwrap(),
+            Some(updated)
+        );
+        let rows: i64 = database
+            .connection
+            .query_row("SELECT count(*) FROM local_media_probe_cache", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(rows, 1);
+        drop(database);
         fs::remove_dir_all(root).unwrap();
     }
 

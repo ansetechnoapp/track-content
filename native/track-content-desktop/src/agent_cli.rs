@@ -14,6 +14,8 @@ mod media_catalog;
 mod motion;
 mod projects;
 mod results;
+mod schemas;
+mod shortcuts;
 mod speech_review;
 
 pub(crate) fn resolve_timeline_media_source(
@@ -62,6 +64,15 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         [command, action, module_id] if command == "agent" && action == "capabilities" => {
             print_agent_capabilities(Some(module_id))
         }
+        [command, action] if command == "agent" && action == "shortcuts" => shortcuts::print(),
+        [command, group, action] if command == "agent" && group == "schema" && action == "list" => {
+            schemas::list()
+        }
+        [command, group, action, identifier]
+            if command == "agent" && group == "schema" && action == "show" =>
+        {
+            schemas::show(identifier)
+        }
         [command, action, project_id, offset, limit]
             if command == "editing-studio" && action == "renders" =>
         {
@@ -108,24 +119,140 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             editing_studio::timeline_edit(request_path)
         }
         [command, group, action, request_path]
+            if command == "editing-studio" && group == "timeline" && action == "sequence" =>
+        {
+            editing_studio::timeline_sequence(request_path)
+        }
+        [command, group, action, request_path]
             if command == "editing-studio" && group == "timeline" && action == "insert-media" =>
         {
             editing_studio::timeline_insert_media(request_path)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "timeline" && action == "import-asset" =>
+        {
+            editing_studio::timeline_import_asset(request_path)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "timeline" && action == "replace-missing-asset" =>
+        {
+            editing_studio::timeline_replace_missing_asset(request_path)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "timeline" && action == "remove-asset" =>
+        {
+            editing_studio::timeline_remove_asset(request_path)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "timeline" && action == "transfer-track" =>
+        {
+            editing_studio::timeline_transfer_track(request_path)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "timeline" && action == "rename" =>
+        {
+            editing_studio::timeline_rename_composition(request_path)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "timeline" && action == "duplicate" =>
+        {
+            editing_studio::timeline_duplicate_composition(request_path)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "timeline" && action == "delete" =>
+        {
+            editing_studio::timeline_delete_composition(request_path)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "timeline" && action == "reorder" =>
+        {
+            editing_studio::timeline_reorder_compositions(request_path)
         }
         [command, group, action, request_path]
             if command == "editing-studio" && group == "quiz" && action == "apply" =>
         {
             editing_studio::quiz_apply(request_path)
         }
+        [command, group, action] if command == "editing-studio" && group == "skills" && action == "list" => {
+            editing_studio::skills_list(None)
+        }
+        [command, group, action, section]
+            if command == "editing-studio" && group == "skills" && action == "list" =>
+        {
+            editing_studio::skills_list(Some(section))
+        }
+        [command, group, action, section, skill_id]
+            if command == "editing-studio" && group == "skills" && action == "show" =>
+        {
+            editing_studio::skills_show(section, skill_id)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "skills" && action == "render-prompt" =>
+        {
+            editing_studio::skills_render_prompt(request_path)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "skills" && action == "edit" =>
+        {
+            editing_studio::skills_edit(request_path)
+        }
+        [command, group, action, section, skill_id, confirm]
+            if command == "editing-studio"
+                && group == "skills"
+                && action == "delete"
+                && confirm == "--confirm" =>
+        {
+            editing_studio::skills_delete(section, skill_id, true)
+        }
+        [command, group, action, section, skill_id]
+            if command == "editing-studio" && group == "skills" && action == "delete" =>
+        {
+            editing_studio::skills_delete(section, skill_id, false)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "recap" && action == "plan" =>
+        {
+            editing_studio::recap_plan(request_path)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "recap" && action == "generate" =>
+        {
+            editing_studio::recap_generate(request_path)
+        }
         [command, group, action]
             if command == "editing-studio" && group == "template" && action == "list" =>
         {
             editing_studio::template_list()
         }
+        [command, group, action]
+            if command == "editing-studio" && group == "template" && action == "search" =>
+        {
+            editing_studio::template_search(None)
+        }
+        [command, group, action, query_or_request]
+            if command == "editing-studio" && group == "template" && action == "search" =>
+        {
+            editing_studio::template_search(Some(query_or_request))
+        }
+        [command, group, action]
+            if command == "editing-studio" && group == "template" && action == "index" =>
+        {
+            editing_studio::template_index()
+        }
+        [command, group, action, template_id]
+            if command == "editing-studio" && group == "template" && action == "show" =>
+        {
+            editing_studio::template_show(template_id)
+        }
         [command, group, action, request_path]
             if command == "editing-studio" && group == "template" && action == "apply" =>
         {
             editing_studio::template_apply(request_path)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "template" && action == "save-custom" =>
+        {
+            editing_studio::template_save_custom(request_path)
         }
         [command, group, action]
             if command == "editing-studio" && group == "text-audio" && action == "capabilities" =>
@@ -179,12 +306,84 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         {
             editing_studio::text_audio_propose(request_path)
         }
+        [command, group, action]
+            if command == "editing-studio"
+                && group == "script-visuals"
+                && action == "capabilities" =>
+        {
+            editing_studio::script_visuals_capabilities()
+        }
+        [command, group, action, project_id]
+            if command == "editing-studio"
+                && group == "script-visuals"
+                && action == "show" =>
+        {
+            editing_studio::script_visuals_show(project_id)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio"
+                && group == "script-visuals"
+                && action == "edit" =>
+        {
+            editing_studio::script_visuals_edit(request_path)
+        }
+        [command, group, action, rest @ ..]
+            if command == "editing-studio"
+                && group == "script-visuals"
+                && action == "transfer" =>
+        {
+            editing_studio::script_visuals_transfer(rest)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio"
+                && group == "script-visuals"
+                && action == "undo-transfer" =>
+        {
+            editing_studio::script_visuals_undo_transfer(request_path)
+        }
+        [command, group, action, project_id, operation_id]
+            if command == "editing-studio"
+                && group == "script-visuals"
+                && action == "resume-transfer" =>
+        {
+            editing_studio::script_visuals_resume_transfer(project_id, operation_id)
+        }
+        [command, group, action, project_id, operation_id]
+            if command == "editing-studio"
+                && group == "script-visuals"
+                && action == "cancel-transfer" =>
+        {
+            editing_studio::script_visuals_cancel_transfer(project_id, operation_id)
+        }
         [command, group, action, request_path]
             if command == "editing-studio"
                 && group == "script-visuals"
                 && action == "import" =>
         {
             editing_studio::script_visuals_import(request_path)
+        }
+        [command, group, action, project_id]
+            if command == "editing-studio" && group == "code-artefacts" && action == "scan" =>
+        {
+            editing_studio::code_artefacts_scan(project_id)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "code-artefacts" && action == "classify" =>
+        {
+            editing_studio::code_artefacts_classify(request_path)
+        }
+        [command, group, action, request_path, confirm]
+            if command == "editing-studio"
+                && group == "code-artefacts"
+                && action == "purge"
+                && confirm == "--confirm" =>
+        {
+            editing_studio::code_artefacts_purge(request_path, true)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "code-artefacts" && action == "purge" =>
+        {
+            editing_studio::code_artefacts_purge(request_path, false)
         }
         [command, group, action, rest @ ..]
             if command == "editing-studio"
@@ -279,6 +478,13 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             if command == "editing-studio" && group == "design" && action == "present" =>
         {
             editing_studio::design_present(request_path)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio"
+                && group == "design"
+                && action == "sync-composition" =>
+        {
+            editing_studio::design_sync_composition(request_path)
         }
         [command, group, action, project_id, revision_id, offset, limit]
             if command == "editing-studio" && group == "design" && action == "comments" =>
@@ -455,6 +661,20 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             if command == "captures" && action == "resolve-source" =>
         {
             capcut::resolve_capture_source(project_id, media_id)
+        }
+        [command, action, project_id, media_id] if command == "captures" && action == "list" => {
+            capcut::list_video_captures(project_id, media_id)
+        }
+        [command, action, request_path] if command == "captures" && action == "extract" => {
+            capcut::extract_video_captures(request_path)
+        }
+        [command, action, project_id, media_id, confirm]
+            if command == "captures" && action == "purge" && confirm == "--confirm" =>
+        {
+            capcut::purge_video_captures(project_id, media_id, true)
+        }
+        [command, action, project_id, media_id] if command == "captures" && action == "purge" => {
+            capcut::purge_video_captures(project_id, media_id, false)
         }
         [command, action, request_path] if command == "captures" && action == "preflight" => {
             capcut::preflight_captures(request_path)
@@ -668,6 +888,8 @@ fn print_agent_capabilities(module_id: Option<&str>) -> Result<(), String> {
             "detail_command": "tool <module-id>",
             "script_plan_command": "scripts plan <request.json>",
             "script_commands": crate::tool_catalog::SCRIPT_COMMANDS,
+            "schema_commands": AGENT_SCHEMA_COMMANDS,
+            "discovery_commands": AGENT_DISCOVERY_COMMANDS,
             "module": capabilities,
         })
     } else {
@@ -680,12 +902,26 @@ fn print_agent_capabilities(module_id: Option<&str>) -> Result<(), String> {
             "detail_command": "tool <module-id>",
             "script_plan_command": "scripts plan <request.json>",
             "script_commands": crate::tool_catalog::SCRIPT_COMMANDS,
+            "schema_commands": AGENT_SCHEMA_COMMANDS,
+            "discovery_commands": AGENT_DISCOVERY_COMMANDS,
             "modules": capabilities,
             "native_features": {"editing_studio": editing_studio::catalog()?, "desktop_live": crate::agent_runtime::contract::capabilities()},
         })
     };
     print_json(&response)
 }
+
+const AGENT_SCHEMA_COMMANDS: &[&str] = &[
+    "agent schema list",
+    "agent schema show <schema-id-or-filename>",
+];
+
+const AGENT_DISCOVERY_COMMANDS: &[&str] = &[
+    "agent capabilities [module-id]",
+    "agent shortcuts",
+    "agent schema list",
+    "desktop capabilities",
+];
 
 fn agent_capabilities_policies() -> serde_json::Value {
     json!({
@@ -802,6 +1038,9 @@ fn print_help() {
          --compact <command>  (emit compact JSON for the command)\n\
          agent context [project-id]\n\
          agent capabilities [module-id]\n\
+         agent schema list\n\
+         agent schema show <schema-id-or-filename>\n\
+         agent shortcuts\n\
          projects sync\n\
          projects sync-apply <request.json>\n\
          projects list\n\
@@ -822,10 +1061,23 @@ fn print_help() {
          editing-studio timeline show <project-id> <composition-id>\n\
          editing-studio timeline create <request.json>\n\
          editing-studio timeline edit <request.json>\n\
+         editing-studio timeline sequence <request.json>\n\
          editing-studio timeline insert-media <request.json>\n\
+         editing-studio timeline import-asset <request.json>\n\
+         editing-studio timeline replace-missing-asset <request.json>\n\
+         editing-studio timeline remove-asset <request.json>\n\
+         editing-studio timeline transfer-track <request.json>\n\
+         editing-studio timeline rename <request.json>\n\
+         editing-studio timeline duplicate <request.json>\n\
+         editing-studio timeline delete <request.json>\n\
+         editing-studio timeline reorder <request.json>\n\
          editing-studio quiz apply <request.json>\n\
+         editing-studio recap plan <request.json>\n\
+         editing-studio recap generate <request.json>\n\
          editing-studio template list\n\
+         editing-studio template show <template-id>\n\
          editing-studio template apply <request.json>\n\
+         editing-studio template save-custom <request.json>\n\
          editing-studio comments <project-id> <version-id> <offset> <limit>\n\
          editing-studio corrections list <project-id> <offset> <limit>\n\
          editing-studio corrections show <project-id> <batch-id>\n\
@@ -836,6 +1088,19 @@ fn print_help() {
          editing-studio design board <project-id>\n\
          editing-studio design require-approved <project-id>\n\
          editing-studio design plan|present <request.json>\n\
+         editing-studio design sync-composition <request.json>\n\
+         editing-studio script-visuals capabilities\n\
+         editing-studio script-visuals show <project-id>\n\
+         editing-studio script-visuals import|edit <request.json>\n\
+         editing-studio script-visuals transfer <request.json> [--confirm]\n\
+         editing-studio script-visuals undo-transfer <request.json>\n\
+         editing-studio script-visuals resume-transfer|cancel-transfer <project-id> <operation-id>\n\
+         editing-studio script-visuals transfer-all <project-id> --track-id <id> [--composition-id <id>] [--confirm]\n\
+         editing-studio skills list [text_motion|video_montage|audio]\n\
+         editing-studio skills show <section> <skill-id>\n\
+         editing-studio skills render-prompt <request.json>\n\
+         editing-studio skills edit <request.json>\n\
+         editing-studio skills delete <section> <skill-id> [--confirm]\n\
          editing-studio design comments <project-id> <revision-id> <offset> <limit>\n\
          editing-studio design events <project-id> <after-event-id> [wait-ms]\n\
          editing-studio design corrections next <project-id> --claim <agent-id>\n\
@@ -862,6 +1127,9 @@ fn print_help() {
          captures sources <project-id>\n\
          captures resolve-source <project-id> <media-id>\n\
          captures preflight <request.json>\n\
+         captures list <project-id> <media-id>\n\
+         captures extract <request.json>\n\
+         captures purge <project-id> <media-id> [--confirm]\n\
          capcut audit <project-id>\n\
          capcut cut-preview <request.json>\n\
          capcut transitions-plan <request.json>\n\

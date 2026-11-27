@@ -1,6 +1,4 @@
-use sha2::{Digest, Sha256};
 use std::{
-    io::Read,
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
@@ -36,6 +34,8 @@ use crate::editing_studio::{
 pub(super) mod candidate_video_preview;
 #[path = "editing_studio_script_visuals_ui/gallery.rs"]
 pub(super) mod gallery;
+#[path = "editing_studio_script_visuals_ui/local_sources.rs"]
+pub(super) mod local_sources;
 #[path = "editing_studio_script_visuals_ui/timeline.rs"]
 pub(super) mod timeline;
 #[path = "editing_studio_script_visuals_ui/timeline_headers.rs"]
@@ -49,10 +49,6 @@ pub(super) mod timeline_tracks;
 
 const WORDS_PER_PAGE: usize = 90;
 const SCRIPT_PREVIEW_HEIGHT: f32 = 220.0;
-const MAX_LOCAL_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
-const MAX_LOCAL_IMAGE_PIXELS: u64 = 24_000_000;
-const MAX_LOCAL_VIDEO_BYTES: u64 = 8 * 1024 * 1024 * 1024;
-const MAX_LOCAL_REFERENCE_BYTES: u64 = 32 * 1024 * 1024;
 const EXTERNAL_REVISION_CONFLICT_ERROR: &str =
     "Une révision externe est disponible; le brouillon local est conservé.";
 
@@ -158,7 +154,7 @@ mod script_visuals_ui_tests {
     #[test]
     fn candidate_import_checks_cancellation_before_touching_the_path() {
         let cancelled = std::sync::atomic::AtomicBool::new(true);
-        let error = build_local_candidate_cancellable(
+        let error = local_sources::build_local_candidate_cancellable(
             Path::new("missing-media.mp4"),
             Vec::new(),
             &cancelled,
@@ -235,7 +231,9 @@ mod script_visuals_ui_tests {
         std::fs::write(&path, encoded.into_inner()).unwrap();
 
         let cancelled = std::sync::atomic::AtomicBool::new(false);
-        let candidate = build_local_candidate_cancellable(&path, Vec::new(), &cancelled).unwrap();
+        let candidate =
+            local_sources::build_local_candidate_cancellable(&path, Vec::new(), &cancelled)
+                .unwrap();
 
         assert_eq!(candidate.media_width, 7);
         assert_eq!(candidate.media_height, 5);
@@ -263,6 +261,7 @@ pub(super) fn script_visuals_ui(
     {
         let state = &mut editor_ui.script_visuals;
         if state.project_id != project_id {
+            local_sources::cancel_scan(state);
             state.gallery.cancel_downloads();
             if let Some(cancelled) = &state.candidate_import_cancel {
                 if !cancelled.swap(true, std::sync::atomic::Ordering::AcqRel) {
@@ -288,6 +287,7 @@ pub(super) fn script_visuals_ui(
             start_load(&project_id, state, ctx);
         }
         poll_io(&project_id, state, ctx);
+        local_sources::poll_scan(&project_id, state, ctx);
         poll_candidate_file_status(state, ctx);
         poll_candidate_preview(state, ctx);
         poll_external_document_identity(&project_id, state, ctx);
@@ -862,36 +862,48 @@ fn render_narrative_inspector(
                             if placement.review_state != ScriptVisualPlacementReviewState::Approved
                                 && ui.button("Valider ce plan").clicked()
                             {
-                                if let Some(current) = document
-                                    .placements
-                                    .iter_mut()
-                                    .find(|current| current.placement_id == placement.placement_id)
+                                if crate::editing_studio::apply_script_visual_edit(
+                                    &mut document,
+                                    &crate::editing_studio::ScriptVisualEdit::SetPlacementReviewState {
+                                        placement_id: placement.placement_id.clone(),
+                                        review_state: ScriptVisualPlacementReviewState::Approved,
+                                    },
+                                    None,
+                                )
+                                .is_ok()
                                 {
-                                    current.review_state = ScriptVisualPlacementReviewState::Approved;
                                     mark_dirty(state);
                                 }
                             }
                             if placement.review_state != ScriptVisualPlacementReviewState::Reserved
                                 && ui.button("Réserver").clicked()
                             {
-                                if let Some(current) = document
-                                    .placements
-                                    .iter_mut()
-                                    .find(|current| current.placement_id == placement.placement_id)
+                                if crate::editing_studio::apply_script_visual_edit(
+                                    &mut document,
+                                    &crate::editing_studio::ScriptVisualEdit::SetPlacementReviewState {
+                                        placement_id: placement.placement_id.clone(),
+                                        review_state: ScriptVisualPlacementReviewState::Reserved,
+                                    },
+                                    None,
+                                )
+                                .is_ok()
                                 {
-                                    current.review_state = ScriptVisualPlacementReviewState::Reserved;
                                     mark_dirty(state);
                                 }
                             }
                             if placement.review_state == ScriptVisualPlacementReviewState::Reserved
                                 && ui.button("Remettre dans les plans actifs").clicked()
                             {
-                                if let Some(current) = document
-                                    .placements
-                                    .iter_mut()
-                                    .find(|current| current.placement_id == placement.placement_id)
+                                if crate::editing_studio::apply_script_visual_edit(
+                                    &mut document,
+                                    &crate::editing_studio::ScriptVisualEdit::SetPlacementReviewState {
+                                        placement_id: placement.placement_id.clone(),
+                                        review_state: ScriptVisualPlacementReviewState::Proposed,
+                                    },
+                                    None,
+                                )
+                                .is_ok()
                                 {
-                                    current.review_state = ScriptVisualPlacementReviewState::Proposed;
                                     mark_dirty(state);
                                 }
                             }
@@ -1790,12 +1802,18 @@ fn render_script_panel(
                         .find(|c| c.composition_id == source_comp_id)
                     {
                         if ui.small_button("🔄 Réaligner les passages").clicked() {
-                            crate::editing_studio::sync_script_visual_document_with_composition(
+                            if crate::editing_studio::apply_script_visual_edit(
                                 &mut document,
-                                composition,
-                            );
-                            mark_dirty(state);
-                            state.notice = Some("Passages et repères synchronisés avec l'atelier Texte.".into());
+                                &crate::editing_studio::ScriptVisualEdit::SyncPassagesWithComposition {
+                                    composition_id: composition.composition_id.clone(),
+                                },
+                                Some(composition),
+                            )
+                            .is_ok()
+                            {
+                                mark_dirty(state);
+                                state.notice = Some("Passages et repères synchronisés avec l'atelier Texte.".into());
+                            }
                         }
                     }
                 });
@@ -2133,6 +2151,7 @@ fn render_passage_inspector(
     let mut changed = false;
     let mut needs_reanchor = false;
     let mut reanchor_to_occurrence: Option<(u32, u32)> = None;
+    let mut confirm_passage_id: Option<String> = None;
     let passage_text = document.passages[index].text.clone();
     let current_script = document.script_text().to_owned();
     let exact_occurrences = exact_phrase_occurrences(&current_script, &passage_text);
@@ -2256,8 +2275,7 @@ fn render_passage_inspector(
                 .button("Confirmer cette plage après vérification")
                 .clicked()
         {
-            passage.timing_needs_review = false;
-            changed = true;
+            confirm_passage_id = Some(passage.passage_id.clone());
         }
         if passage.needs_review && !exact_occurrences.is_empty() {
             ui.label(
@@ -2333,6 +2351,16 @@ fn render_passage_inspector(
                 .color(TEXT_MUTED()),
             );
         });
+    }
+    if let Some(passage_id) = confirm_passage_id
+        && crate::editing_studio::apply_script_visual_edit(
+            document,
+            &crate::editing_studio::ScriptVisualEdit::ConfirmPassageTiming { passage_id },
+            None,
+        )
+        .is_ok()
+    {
+        changed = true;
     }
     if let Some((start, end)) = reanchor_to_occurrence {
         if let Some(reanchored) =
@@ -2967,7 +2995,7 @@ fn decode_candidate_preview(
     if !metadata.is_file() {
         return Err("Le chemin du média ne désigne pas un fichier.".into());
     }
-    if kind == VisualCandidateKind::Image && metadata.len() > MAX_LOCAL_IMAGE_BYTES {
+    if kind == VisualCandidateKind::Image && metadata.len() > local_sources::MAX_LOCAL_IMAGE_BYTES {
         return Err("L’image dépasse la limite d’aperçu de 32 Mio.".into());
     }
     if !hash_file(path)?.eq_ignore_ascii_case(&key.media_sha256) {
@@ -2982,7 +3010,7 @@ fn decode_candidate_preview(
                 .into_dimensions()
                 .map_err(|error| format!("Les dimensions de l’image sont illisibles : {error}"))?;
             if u64::from(dimensions.0).saturating_mul(u64::from(dimensions.1))
-                > MAX_LOCAL_IMAGE_PIXELS
+                > local_sources::MAX_LOCAL_IMAGE_PIXELS
             {
                 return Err("L’image dépasse la limite d’aperçu de 24 millions de pixels.".into());
             }
@@ -4663,49 +4691,7 @@ fn start_load(project_id: &str, state: &mut ScriptVisualsUiState, ctx: &egui::Co
         .spawn(move || {
             let result = (|| {
                 let store = StudioStore::open()?;
-                let mut document = store.load_script_visual_document(&project_id)?;
-                if let Some(doc) = document.as_mut() {
-                    if let Ok(paths) =
-                        crate::project_media_paths::ProjectMediaPaths::for_project_id(&project_id)
-                    {
-                        for category in [
-                            crate::project_media_paths::ProjectMediaCategory::Broll,
-                            crate::project_media_paths::ProjectMediaCategory::Images,
-                        ] {
-                            if let Ok(Some(dir)) = paths.existing_category_directory(category) {
-                                if let Ok(entries) = std::fs::read_dir(dir) {
-                                    for entry in entries.flatten() {
-                                        let path = entry.path();
-                                        if path.is_file() {
-                                            let path_str = path.to_string_lossy().to_string();
-                                            if !doc.candidates.iter().any(|c| {
-                                                c.media_path == path_str
-                                                    || c.title
-                                                        == entry.file_name().to_string_lossy()
-                                            }) {
-                                                let cancelled =
-                                                    std::sync::atomic::AtomicBool::new(false);
-                                                if let Ok(mut local_candidate) =
-                                                    build_local_candidate_cancellable(
-                                                        &path,
-                                                        Vec::new(),
-                                                        &cancelled,
-                                                    )
-                                                {
-                                                    local_candidate.origin =
-                                                        ScriptVisualOrigin::UserSubmitted;
-                                                    local_candidate.provider =
-                                                        "Sources du projet".to_owned();
-                                                    doc.candidates.push(local_candidate);
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                let document = store.load_script_visual_document(&project_id)?;
                 let compositions = store.list_compositions(&project_id)?;
                 let receipts = if let Some(document) = &document {
                     store
@@ -4785,6 +4771,7 @@ fn reload_external_revision(
 ) {
     state.external_revision_pending = false;
     state.external_revision_generation = state.external_revision_generation.wrapping_add(1);
+    local_sources::cancel_scan(state);
     state.loaded = false;
     state.reload_confirmation = false;
     state.error = None;
@@ -4952,15 +4939,19 @@ fn start_candidate_import(
     let spawn = thread::Builder::new()
         .name("studio-script-visuals-candidate".into())
         .spawn(move || {
-            let result = build_local_candidate_cancellable(&path, passage_ids, &worker_cancelled)
-                .and_then(|candidate| {
-                    if expected_kind.is_some_and(|expected| expected != candidate.kind) {
-                        return Err(
-                            "Choisis un média du même type que le fichier à remplacer.".into()
-                        );
-                    }
-                    Ok(candidate)
-                });
+            let database = crate::storage::Database::open().ok();
+            let result = local_sources::build_local_candidate_with_cache(
+                &path,
+                passage_ids,
+                &worker_cancelled,
+                database.as_ref(),
+            )
+            .and_then(|candidate| {
+                if expected_kind.is_some_and(|expected| expected != candidate.kind) {
+                    return Err("Choisis un média du même type que le fichier à remplacer.".into());
+                }
+                Ok(candidate)
+            });
             let _ = tx.send(ScriptVisualCandidateImportMessage {
                 project_id,
                 generation,
@@ -4976,179 +4967,6 @@ fn start_candidate_import(
         ));
     }
     ctx.request_repaint_after(Duration::from_millis(100));
-}
-
-fn build_local_candidate_cancellable(
-    path: &Path,
-    passage_ids: Vec<String>,
-    cancelled: &std::sync::atomic::AtomicBool,
-) -> Result<ScriptVisualCandidate, String> {
-    if cancelled.load(std::sync::atomic::Ordering::Acquire) {
-        return Err("La vérification du média a été annulée.".to_owned());
-    }
-    let path = path
-        .canonicalize()
-        .map_err(|error| format!("Le fichier sélectionné est inaccessible : {error}"))?;
-    if !path.is_file() {
-        return Err("Le fichier sélectionné n’est pas un média local.".into());
-    }
-    let metadata = std::fs::metadata(&path)
-        .map_err(|error| format!("Impossible de lire le média sélectionné : {error}"))?;
-    let extension = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let maximum_bytes = match extension.as_str() {
-        "jpg" | "jpeg" | "png" | "webp" => MAX_LOCAL_IMAGE_BYTES,
-        "mp4" => MAX_LOCAL_VIDEO_BYTES,
-        "svg" => MAX_LOCAL_REFERENCE_BYTES,
-        _ => {
-            return Err(
-                "Formats acceptés ici : MP4 H.264, JPG, PNG, WEBP et SVG de référence.".into(),
-            );
-        }
-    };
-    if metadata.len() == 0 || metadata.len() > maximum_bytes {
-        return Err(format!(
-            "Le média doit peser entre 1 octet et {} Mio.",
-            maximum_bytes / (1024 * 1024)
-        ));
-    }
-    let (media_sha256, image_width, image_height) = match extension.as_str() {
-        "jpg" | "jpeg" | "png" | "webp" => inspect_local_image_cancellable(&path, cancelled)?,
-        _ => (
-            crate::editing_studio::hash_file_cancellable(&path, cancelled)?,
-            0,
-            0,
-        ),
-    };
-    let (kind, duration_us, width, height, fps_num, fps_den, description) = match extension.as_str()
-    {
-        "jpg" | "jpeg" | "png" | "webp" => (
-            VisualCandidateKind::Image,
-            0,
-            image_width,
-            image_height,
-            0,
-            1,
-            String::new(),
-        ),
-        "mp4" => {
-            let (info, _) = crate::editing_studio::inspect_media_cancellable(&path, cancelled)?;
-            (
-                VisualCandidateKind::Video,
-                (info.duration_seconds * 1_000_000.0)
-                    .round()
-                    .clamp(0.0, i64::MAX as f64) as i64,
-                info.width,
-                info.height,
-                info.fps_num,
-                info.fps_den,
-                String::new(),
-            )
-        }
-        "svg" => (
-            VisualCandidateKind::Reference,
-            0,
-            0,
-            0,
-            0,
-            1,
-            "SVG conservé comme référence; transfert vers un clip désactivé dans cette version."
-                .into(),
-        ),
-        _ => unreachable!("extension is restricted above"),
-    };
-    let title = path
-        .file_stem()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or("Média local")
-        .to_owned();
-    Ok(ScriptVisualCandidate {
-        candidate_id: uuid::Uuid::new_v4().to_string(),
-        kind,
-        title,
-        description,
-        rationale: None,
-        origin: ScriptVisualOrigin::UserSubmitted,
-        recommendation_role: ScriptVisualRecommendationRole::default(),
-        display_duration_us: None,
-        query: String::new(),
-        source_url: String::new(),
-        provider: if extension == "svg" {
-            "Fichier local · SVG"
-        } else {
-            "Fichier local"
-        }
-        .to_owned(),
-        creator: String::new(),
-        license: String::new(),
-        credit: String::new(),
-        declared_use: String::new(),
-        media_path: path.to_string_lossy().into_owned(),
-        media_sha256,
-        media_duration_us: duration_us,
-        media_width: width,
-        media_height: height,
-        media_fps_num: fps_num,
-        media_fps_den: fps_den,
-        passage_ids,
-    })
-}
-
-fn inspect_local_image_cancellable(
-    path: &Path,
-    cancelled: &std::sync::atomic::AtomicBool,
-) -> Result<(String, u32, u32), String> {
-    let mut file = std::fs::File::open(path)
-        .map_err(|error| format!("Impossible d’ouvrir l’image sélectionnée : {error}"))?;
-    let metadata = file
-        .metadata()
-        .map_err(|error| format!("Impossible de vérifier l’image sélectionnée : {error}"))?;
-    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_LOCAL_IMAGE_BYTES {
-        return Err("L’image doit être un fichier régulier de 1 octet à 32 Mio.".into());
-    }
-
-    let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    let mut buffer = [0_u8; 64 * 1024];
-    loop {
-        if cancelled.load(std::sync::atomic::Ordering::Acquire) {
-            return Err("La vérification du média a été annulée.".into());
-        }
-        let count = file
-            .read(&mut buffer)
-            .map_err(|error| format!("Impossible de lire l’image sélectionnée : {error}"))?;
-        if count == 0 {
-            break;
-        }
-        if bytes.len().saturating_add(count) as u64 > MAX_LOCAL_IMAGE_BYTES {
-            return Err("L’image dépasse la limite de 32 Mio.".into());
-        }
-        bytes.extend_from_slice(&buffer[..count]);
-    }
-    if bytes.is_empty() {
-        return Err("L’image sélectionnée est vide.".into());
-    }
-
-    let reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
-        .with_guessed_format()
-        .map_err(|error| format!("Le format de l’image est illisible : {error}"))?;
-    let (width, height) = reader
-        .into_dimensions()
-        .map_err(|error| format!("Les dimensions de l’image sont illisibles : {error}"))?;
-    if width == 0
-        || height == 0
-        || u64::from(width).saturating_mul(u64::from(height)) > MAX_LOCAL_IMAGE_PIXELS
-    {
-        return Err("L’image dépasse la limite d’aperçu de 24 millions de pixels.".into());
-    }
-    if cancelled.load(std::sync::atomic::Ordering::Acquire) {
-        return Err("La vérification du média a été annulée.".into());
-    }
-    let media_sha256 = format!("{:x}", Sha256::digest(&bytes));
-    Ok((media_sha256, width, height))
 }
 
 fn candidate_import_result_is_current(
@@ -5363,6 +5181,25 @@ fn poll_io(project_id: &str, state: &mut ScriptVisualsUiState, ctx: &egui::Conte
                     state.loaded = true;
                     state.transfer_journal_refresh_required = false;
                     state.error = None;
+                    // Phase 2: local sources are discovered off the UI thread so
+                    // the document above is already visible and interactive.
+                    let existing_paths = state
+                        .document
+                        .as_ref()
+                        .map(|document| {
+                            document
+                                .candidates
+                                .iter()
+                                .filter(|candidate| !candidate.media_path.is_empty())
+                                .map(|candidate| {
+                                    local_sources::normalize_media_path_for_match(
+                                        &candidate.media_path,
+                                    )
+                                })
+                                .collect::<std::collections::HashSet<_>>()
+                        })
+                        .unwrap_or_default();
+                    local_sources::start_scan(project_id, existing_paths, state, ctx);
                 }
                 Err(error) => state.error = Some(error),
             },

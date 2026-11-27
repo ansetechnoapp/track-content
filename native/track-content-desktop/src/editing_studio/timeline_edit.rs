@@ -4,15 +4,20 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use super::composition::{CompositionClipEffect, CompositionSequence, MAX_CLIPS};
 use super::{
     AnimationProperty, AudioClip, AudioClipKind, CanvasBackgroundMode, ClipVisualVariation,
-    Composition, CompositionAspectRatio,
+    Composition, CompositionAspectRatio, CompositionRenderEngine,
     CompositionAsset, CompositionAssetKind, CompositionClipEffectKind, CompositionKeyframe,
-    ImageClip, KeyframeInterpolation, MAX_COMPOSITION_DURATION_US, MAX_COMPOSITION_TRACKS,
-    MediaFitMode, TextClip, TextRole, TextTreatment, VideoClip,
-    animation::{prune_keyframes_for_clip, split_keyframes},
-    frame_to_us, scale_video_time_us, us_to_frame, validate_video_playback_rate,
+    GraphicClip, ImageClip, KeyframeInterpolation, MAX_COMPOSITION_DURATION_US, MAX_COMPOSITION_TRACKS,
+    MediaFitMode, TextAlignment, TextClip, TextClipBoxStyle, TextPresetKind, TextRole,
+    TextTreatment, VideoClip, animation::{prune_keyframes_for_clip, split_keyframes},
+    build_preset_clip_and_treatment, frame_to_us, scale_video_time_us, us_to_frame,
+    validate_video_playback_rate,
 };
 use super::image_sequencer::{
-    ImageSequencerInstance, SequencerPacingMode, recalculate_sequencer_timing,
+    ImageSequencerInstance, SequencerCropMode, SequencerLayout, SequencerPacingMode,
+    SequencerSlot, recalculate_sequencer_timing,
+};
+use super::image_sequencer::{
+    DEFAULT_SEQUENCER_CADENCE_US, MAX_SEQUENCER_CADENCE_US, MIN_SEQUENCER_CADENCE_US,
 };
 
 pub const VIDEO_AB_BLOCK_DURATION_US: i64 = 3_000_000;
@@ -28,7 +33,8 @@ pub struct VideoAbAssemblyResult {
     pub duration_us: i64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum VideoAbPattern {
     Regular,
     Asymmetric,
@@ -41,11 +47,51 @@ impl Default for VideoAbPattern {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackPasteTimingInput {
+    PreserveOriginalTimecodes,
+    AtPlayhead,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum VideoAbAudioMode {
     Mute,
     KeepAudioA,
     Alternate,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ImageSequencerSlotEdit {
+    AddSlot {
+        asset_id: String,
+        #[serde(default)]
+        index: Option<usize>,
+        #[serde(default)]
+        duration_us: Option<i64>,
+        #[serde(default)]
+        label: Option<String>,
+    },
+    RemoveSlot {
+        slot_id: String,
+    },
+    ReorderSlot {
+        slot_id: String,
+        index: usize,
+    },
+    SetSlot {
+        slot_id: String,
+        #[serde(default)]
+        asset_id: Option<String>,
+        #[serde(default)]
+        duration_us: Option<i64>,
+        #[serde(default)]
+        label: Option<String>,
+        #[serde(default)]
+        crop_mode: Option<SequencerCropMode>,
+    },
 }
 
 impl Default for VideoAbAudioMode {
@@ -149,6 +195,62 @@ pub enum TimelineEdit {
         right_slot_id: String,
         /// Absolute timeline timecode of the shared boundary.
         boundary_us: i64,
+    },
+    AddImageSequencer {
+        #[serde(default)]
+        instance_id: Option<String>,
+        track_id: String,
+        start_us: i64,
+        asset_ids: Vec<String>,
+        #[serde(default)]
+        layout: Option<SequencerLayout>,
+        #[serde(default)]
+        pacing_mode: Option<SequencerPacingMode>,
+        #[serde(default)]
+        cadence_us: Option<i64>,
+        #[serde(default)]
+        motion_style: Option<String>,
+        #[serde(default)]
+        transition_style: Option<String>,
+        #[serde(default)]
+        effect_style: Option<String>,
+        #[serde(default)]
+        accent_color: Option<String>,
+    },
+    UpdateImageSequencer {
+        instance_id: String,
+        #[serde(default)]
+        layout: Option<SequencerLayout>,
+        #[serde(default)]
+        pacing_mode: Option<SequencerPacingMode>,
+        #[serde(default)]
+        cadence_us: Option<i64>,
+        #[serde(default)]
+        motion_style: Option<String>,
+        #[serde(default)]
+        transition_style: Option<String>,
+        #[serde(default)]
+        effect_style: Option<String>,
+        #[serde(default)]
+        accent_color: Option<String>,
+        #[serde(default)]
+        is_collapsed: Option<bool>,
+    },
+    EditImageSequencerSlots {
+        instance_id: String,
+        operation: ImageSequencerSlotEdit,
+    },
+    AssembleVideoAb {
+        clip_a_id: String,
+        clip_b_id: String,
+        #[serde(default)]
+        pattern: Option<VideoAbPattern>,
+        #[serde(default)]
+        duration_a_us: Option<i64>,
+        #[serde(default)]
+        duration_b_us: Option<i64>,
+        #[serde(default)]
+        audio_mode: Option<VideoAbAudioMode>,
     },
     Delete {
         clip_id: String,
@@ -279,6 +381,192 @@ pub enum TimelineEdit {
         property: AnimationProperty,
         frame: u32,
     },
+    /// Selects the render engine persisted with the composition.
+    SetRenderEngine {
+        render_engine: CompositionRenderEngine,
+    },
+    /// Adds a text clip with optional preset styling and explicit overrides.
+    AddTextClip {
+        #[serde(default)]
+        clip_id: Option<String>,
+        track_id: String,
+        start_us: i64,
+        duration_us: i64,
+        text: String,
+        #[serde(default)]
+        preset: Option<TextPresetKind>,
+        #[serde(default)]
+        font_size_px: Option<f32>,
+        #[serde(default)]
+        color_hex: Option<String>,
+        #[serde(default)]
+        x_percent: Option<f32>,
+        #[serde(default)]
+        y_percent: Option<f32>,
+        #[serde(default)]
+        alignment: Option<TextAlignment>,
+        #[serde(default)]
+        bold: Option<bool>,
+        #[serde(default)]
+        box_style: Option<TextClipBoxStyle>,
+    },
+    /// Updates text properties; omitted fields keep their stored value and an
+    /// explicit `null` `box_style` removes the card.
+    UpdateTextClip {
+        clip_id: String,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        font_size_px: Option<f32>,
+        #[serde(default)]
+        color_hex: Option<String>,
+        #[serde(default)]
+        x_percent: Option<f32>,
+        #[serde(default)]
+        y_percent: Option<f32>,
+        #[serde(default)]
+        alignment: Option<TextAlignment>,
+        #[serde(default)]
+        bold: Option<bool>,
+        /// Missing keeps the stored card, `null` removes it, an object replaces it.
+        #[serde(default, deserialize_with = "deserialize_present_nullable")]
+        box_style: Option<Option<TextClipBoxStyle>>,
+    },
+    /// Adds an independently editable graphic layer.
+    AddGraphicClip {
+        #[serde(default)]
+        clip_id: Option<String>,
+        track_id: String,
+        start_us: i64,
+        duration_us: i64,
+        label: String,
+        color_hex: String,
+        x_percent: f32,
+        y_percent: f32,
+        box_style: TextClipBoxStyle,
+    },
+    /// Updates the editable presentation properties of a graphic layer.
+    UpdateGraphicClip {
+        clip_id: String,
+        #[serde(default)]
+        label: Option<String>,
+        #[serde(default)]
+        color_hex: Option<String>,
+        #[serde(default)]
+        x_percent: Option<f32>,
+        #[serde(default)]
+        y_percent: Option<f32>,
+        #[serde(default)]
+        box_style: Option<TextClipBoxStyle>,
+    },
+    /// Updates audio clip settings; omitted fields keep their stored value.
+    SetAudioClip {
+        clip_id: String,
+        #[serde(default)]
+        kind: Option<AudioClipKind>,
+        #[serde(default)]
+        gain: Option<f32>,
+        #[serde(default)]
+        fade_in_us: Option<i64>,
+        #[serde(default)]
+        fade_out_us: Option<i64>,
+        #[serde(default)]
+        narration_text: Option<String>,
+    },
+    /// Copies one clip with its presentation settings and keyframes.
+    DuplicateClip {
+        clip_id: String,
+        #[serde(default)]
+        new_clip_id: Option<String>,
+        #[serde(default)]
+        start_us: Option<i64>,
+        #[serde(default)]
+        track_id: Option<String>,
+    },
+    /// Links the listed clips so they move together (`Ctrl+G`).
+    LinkClipGroup { clip_ids: Vec<String> },
+    /// Detaches the listed clips from their linked group or template (`Ctrl+Shift+G`).
+    UnlinkClipGroup { clip_ids: Vec<String> },
+    SetFrameRate {
+        fps_num: u32,
+        fps_den: u32,
+    },
+    SetDimensions {
+        width: u32,
+        height: u32,
+    },
+    SetCreativeCostProfile {
+        cost_profile: super::CreativeCostProfile,
+    },
+    UpdateImageClip {
+        clip_id: String,
+        #[serde(default)]
+        start_us: Option<i64>,
+        #[serde(default)]
+        duration_us: Option<i64>,
+        #[serde(default, deserialize_with = "deserialize_present_nullable")]
+        design_frame_id: Option<Option<String>>,
+        #[serde(default, deserialize_with = "deserialize_present_nullable")]
+        scene_id: Option<Option<String>>,
+        #[serde(default)]
+        auto_timing: Option<bool>,
+    },
+    TrimDesignClipRipple {
+        clip_id: String,
+        duration_us: i64,
+    },
+    TrimDesignClipRollStart {
+        clip_id: String,
+        start_us: i64,
+    },
+    RemoveAsset {
+        asset_id: String,
+        #[serde(default)]
+        remove_referencing_clips: bool,
+    },
+    DuplicateTrack {
+        track_id: String,
+        #[serde(default)]
+        new_track_id: Option<String>,
+        #[serde(default)]
+        insert_after_track_id: Option<String>,
+        #[serde(default)]
+        paste_timing: Option<TrackPasteTimingInput>,
+        #[serde(default)]
+        playhead_us: Option<i64>,
+    },
+    CopyTrackToTrack {
+        source_track_id: String,
+        target_track_id: String,
+        #[serde(default)]
+        paste_timing: Option<TrackPasteTimingInput>,
+        #[serde(default)]
+        playhead_us: Option<i64>,
+    },
+    /// Plie ou déplie les lignes de timeline d’un gabarit posé.
+    SetTemplateInstanceCollapsed {
+        instance_id: String,
+        collapsed: bool,
+    },
+    /// Affiche un composant du gabarit et masque ses voisins.
+    IsolateTemplateComponent {
+        instance_id: String,
+        component_track: String,
+    },
+    /// Retire un composant et ses calques du gabarit posé.
+    RemoveTemplateComponent {
+        instance_id: String,
+        component_track: String,
+    },
+    /// Détache un composant en calques libres, sans changer leur minutage.
+    ExtractTemplateComponent {
+        instance_id: String,
+        component_track: String,
+    },
+    /// Retire tous les calques d’un gabarit posé et ses pistes devenues vides.
+    RemoveTemplateInstance {
+        instance_id: String,
+    },
 }
 
 /// An atomic edit to a composition's explicit narrative ordering.
@@ -339,7 +627,14 @@ fn timeline_edit_clip_id(edit: &TimelineEdit) -> Option<&str> {
         | TimelineEdit::ReplaceClipAsset { clip_id, .. }
         | TimelineEdit::SetClipTrack { clip_id, .. }
         | TimelineEdit::SetKeyframe { clip_id, .. }
-        | TimelineEdit::RemoveKeyframe { clip_id, .. } => Some(clip_id),
+        | TimelineEdit::RemoveKeyframe { clip_id, .. }
+        | TimelineEdit::UpdateTextClip { clip_id, .. }
+        | TimelineEdit::UpdateGraphicClip { clip_id, .. }
+        | TimelineEdit::SetAudioClip { clip_id, .. }
+        | TimelineEdit::UpdateImageClip { clip_id, .. }
+        | TimelineEdit::TrimDesignClipRipple { clip_id, .. }
+        | TimelineEdit::TrimDesignClipRollStart { clip_id, .. }
+        | TimelineEdit::DuplicateClip { clip_id, .. } => Some(clip_id),
         _ => None,
     }
 }
@@ -886,6 +1181,155 @@ impl Composition {
     /// Returns the new clip ID for a split, the existing clip ID for a retained
     /// selection, or `None` after deletion.
     pub fn apply_timeline_edit(&mut self, edit: &TimelineEdit) -> Result<Option<String>, String> {
+        match edit {
+            TimelineEdit::AddImageSequencer {
+                instance_id,
+                track_id,
+                start_us,
+                asset_ids,
+                layout,
+                pacing_mode,
+                cadence_us,
+                motion_style,
+                transition_style,
+                effect_style,
+                accent_color,
+            } => {
+                let instance_id = self.add_image_sequencer_from_timeline(
+                    instance_id.as_deref(),
+                    track_id,
+                    *start_us,
+                    asset_ids,
+                    *layout,
+                    *pacing_mode,
+                    *cadence_us,
+                    motion_style.as_deref(),
+                    transition_style.as_deref(),
+                    effect_style.as_deref(),
+                    accent_color.as_deref(),
+                )?;
+                return Ok(Some(instance_id));
+            }
+            TimelineEdit::UpdateImageSequencer { .. }
+            | TimelineEdit::EditImageSequencerSlots { .. } => {
+                let instance_id = self.update_image_sequencer_from_timeline(edit)?;
+                return Ok(Some(instance_id));
+            }
+            TimelineEdit::AssembleVideoAb {
+                clip_a_id,
+                clip_b_id,
+                pattern,
+                duration_a_us,
+                duration_b_us,
+                audio_mode,
+            } => {
+                let result = self.assemble_video_ab_with_options(
+                    clip_a_id,
+                    clip_b_id,
+                    VideoAbOptions {
+                        pattern: pattern.unwrap_or_default(),
+                        duration_a_us: duration_a_us.unwrap_or(VIDEO_AB_BLOCK_DURATION_US),
+                        duration_b_us: duration_b_us.unwrap_or(VIDEO_AB_BLOCK_DURATION_US),
+                        audio_mode: audio_mode.unwrap_or_default(),
+                    },
+                )?;
+                return Ok(Some(result.first_clip_id));
+            }
+            TimelineEdit::SetFrameRate { fps_num, fps_den } => {
+                self.apply_set_frame_rate(*fps_num, *fps_den)?;
+                return Ok(None);
+            }
+            TimelineEdit::SetDimensions { width, height } => {
+                self.apply_set_dimensions(*width, *height)?;
+                return Ok(None);
+            }
+            TimelineEdit::SetCreativeCostProfile { cost_profile } => {
+                let mut candidate = self.clone();
+                candidate.text_audio.creative.cost_profile = *cost_profile;
+                candidate.validate()?;
+                *self = candidate;
+                return Ok(None);
+            }
+            TimelineEdit::UpdateImageClip { .. } => {
+                return self.apply_update_image_clip(edit);
+            }
+            TimelineEdit::TrimDesignClipRipple { clip_id, duration_us } => {
+                self.trim_design_clip_ripple(clip_id, *duration_us)?;
+                return Ok(Some(clip_id.clone()));
+            }
+            TimelineEdit::TrimDesignClipRollStart { clip_id, start_us } => {
+                self.trim_design_clip_roll_start(clip_id, *start_us)?;
+                return Ok(Some(clip_id.clone()));
+            }
+            TimelineEdit::RemoveAsset {
+                asset_id,
+                remove_referencing_clips,
+            } => {
+                self.remove_asset_cascade(asset_id, *remove_referencing_clips)?;
+                return Ok(None);
+            }
+            TimelineEdit::DuplicateTrack {
+                track_id,
+                new_track_id,
+                insert_after_track_id,
+                paste_timing,
+                playhead_us,
+            } => {
+                return self.duplicate_track_as_edit(
+                    track_id,
+                    new_track_id.as_deref(),
+                    insert_after_track_id.as_deref(),
+                    *paste_timing,
+                    *playhead_us,
+                );
+            }
+            TimelineEdit::CopyTrackToTrack {
+                source_track_id,
+                target_track_id,
+                paste_timing,
+                playhead_us,
+            } => {
+                return self.copy_track_to_existing_track(
+                    source_track_id,
+                    target_track_id,
+                    *paste_timing,
+                    *playhead_us,
+                );
+            }
+            TimelineEdit::SetTemplateInstanceCollapsed {
+                instance_id,
+                collapsed,
+            } => {
+                self.set_template_instance_collapsed(instance_id, *collapsed)?;
+                return Ok(None);
+            }
+            TimelineEdit::IsolateTemplateComponent {
+                instance_id,
+                component_track,
+            } => {
+                self.isolate_template_component(instance_id, component_track)?;
+                return Ok(None);
+            }
+            TimelineEdit::RemoveTemplateComponent {
+                instance_id,
+                component_track,
+            } => {
+                self.remove_template_component(instance_id, component_track)?;
+                return Ok(None);
+            }
+            TimelineEdit::ExtractTemplateComponent {
+                instance_id,
+                component_track,
+            } => {
+                self.extract_template_component(instance_id, component_track)?;
+                return Ok(None);
+            }
+            TimelineEdit::RemoveTemplateInstance { instance_id } => {
+                self.remove_template_instance(instance_id)?;
+                return Ok(None);
+            }
+            _ => {}
+        }
         // Existing ripple operations do not move macro sequencers. Refuse them until
         // they can update every affected container in the same transaction.
         if !self.image_sequencers.is_empty()
@@ -1031,7 +1475,11 @@ impl Composition {
             | TimelineEdit::ReplaceClipAsset { clip_id, .. }
             | TimelineEdit::SetClipTrack { clip_id, .. }
             | TimelineEdit::SetKeyframe { clip_id, .. }
-            | TimelineEdit::RemoveKeyframe { clip_id, .. } => Some(clip_id.as_str()),
+            | TimelineEdit::RemoveKeyframe { clip_id, .. }
+            | TimelineEdit::UpdateTextClip { clip_id, .. }
+            | TimelineEdit::UpdateGraphicClip { clip_id, .. }
+            | TimelineEdit::SetAudioClip { clip_id, .. }
+            | TimelineEdit::DuplicateClip { clip_id, .. } => Some(clip_id.as_str()),
             _ => None,
         };
         // A track lock blocks clip transformations, not an explicit delete.
@@ -1089,6 +1537,12 @@ impl Composition {
                 | TimelineEdit::SetClipsEnabled { .. }
                 | TimelineEdit::ExtractVideoAudio { .. }
                 | TimelineEdit::ReplaceClipAsset { .. }
+                | TimelineEdit::SetRenderEngine { .. }
+                | TimelineEdit::UpdateTextClip { .. }
+                | TimelineEdit::UpdateGraphicClip { .. }
+                | TimelineEdit::SetAudioClip { .. }
+                | TimelineEdit::LinkClipGroup { .. }
+                | TimelineEdit::UnlinkClipGroup { .. }
         );
         let linked_clip_ids = self
             .text_audio
@@ -1198,6 +1652,21 @@ impl Composition {
                 }
                 TimelineEdit::MoveImageSequencerBoundary { .. } => {
                     return Err("La frontière du séquenceur n’a pas été routée correctement.".into());
+                }
+                TimelineEdit::AddImageSequencer { .. }
+                | TimelineEdit::UpdateImageSequencer { .. }
+                | TimelineEdit::EditImageSequencerSlots { .. }
+                | TimelineEdit::AssembleVideoAb { .. }
+                | TimelineEdit::SetFrameRate { .. }
+                | TimelineEdit::SetDimensions { .. }
+                | TimelineEdit::SetCreativeCostProfile { .. }
+                | TimelineEdit::UpdateImageClip { .. }
+                | TimelineEdit::TrimDesignClipRipple { .. }
+                | TimelineEdit::TrimDesignClipRollStart { .. }
+                | TimelineEdit::RemoveAsset { .. }
+                | TimelineEdit::DuplicateTrack { .. }
+                | TimelineEdit::CopyTrackToTrack { .. } => {
+                    return Err("Cette opération a échappé à son routage spécialisé.".into());
                 }
                 TimelineEdit::SetPlaybackRate {
                     clip_id,
@@ -1487,6 +1956,156 @@ impl Composition {
                     remove_keyframe(&mut candidate, clip_id, *property, *frame)?;
                     None
                 }
+                TimelineEdit::SetRenderEngine { render_engine } => {
+                    candidate.render_engine = *render_engine;
+                    None
+                }
+                TimelineEdit::AddTextClip {
+                    clip_id,
+                    track_id,
+                    start_us,
+                    duration_us,
+                    text,
+                    preset,
+                    font_size_px,
+                    color_hex,
+                    x_percent,
+                    y_percent,
+                    alignment,
+                    bold,
+                    box_style,
+                } => Some(add_text_clip(
+                    &mut candidate,
+                    clip_id.as_deref(),
+                    track_id,
+                    *start_us,
+                    *duration_us,
+                    text,
+                    preset.unwrap_or_default(),
+                    *font_size_px,
+                    color_hex.as_deref(),
+                    *x_percent,
+                    *y_percent,
+                    *alignment,
+                    *bold,
+                    box_style.clone(),
+                )?),
+                TimelineEdit::UpdateTextClip {
+                    clip_id,
+                    text,
+                    font_size_px,
+                    color_hex,
+                    x_percent,
+                    y_percent,
+                    alignment,
+                    bold,
+                    box_style,
+                } => {
+                    update_text_clip(
+                        &mut candidate,
+                        clip_id,
+                        text.as_deref(),
+                        *font_size_px,
+                        color_hex.as_deref(),
+                        *x_percent,
+                        *y_percent,
+                        *alignment,
+                        *bold,
+                        box_style.clone(),
+                    )?;
+                    Some(clip_id.clone())
+                }
+                TimelineEdit::AddGraphicClip {
+                    clip_id,
+                    track_id,
+                    start_us,
+                    duration_us,
+                    label,
+                    color_hex,
+                    x_percent,
+                    y_percent,
+                    box_style,
+                } => Some(add_graphic_clip(
+                    &mut candidate,
+                    clip_id.as_deref(),
+                    track_id,
+                    *start_us,
+                    *duration_us,
+                    label,
+                    color_hex,
+                    *x_percent,
+                    *y_percent,
+                    box_style.clone(),
+                )?),
+                TimelineEdit::UpdateGraphicClip {
+                    clip_id,
+                    label,
+                    color_hex,
+                    x_percent,
+                    y_percent,
+                    box_style,
+                } => {
+                    update_graphic_clip(
+                        &mut candidate,
+                        clip_id,
+                        label.as_deref(),
+                        color_hex.as_deref(),
+                        *x_percent,
+                        *y_percent,
+                        box_style.clone(),
+                    )?;
+                    Some(clip_id.clone())
+                }
+                TimelineEdit::SetAudioClip {
+                    clip_id,
+                    kind,
+                    gain,
+                    fade_in_us,
+                    fade_out_us,
+                    narration_text,
+                } => {
+                    set_audio_clip(
+                        &mut candidate,
+                        clip_id,
+                        *kind,
+                        *gain,
+                        *fade_in_us,
+                        *fade_out_us,
+                        narration_text.as_deref(),
+                    )?;
+                    Some(clip_id.clone())
+                }
+                TimelineEdit::DuplicateClip {
+                    clip_id,
+                    new_clip_id,
+                    start_us,
+                    track_id,
+                } => Some(duplicate_clip(
+                    &mut candidate,
+                    clip_id,
+                    new_clip_id.as_deref(),
+                    *start_us,
+                    track_id.as_deref(),
+                )?),
+                TimelineEdit::LinkClipGroup { clip_ids } => {
+                    candidate.link_clip_group(clip_ids.clone())?;
+                    None
+                }
+                TimelineEdit::UnlinkClipGroup { clip_ids } => {
+                    unlink_clip_group(&mut candidate, clip_ids)?;
+                    None
+                }
+                // Les mutations de gabarit ont leur propre chemin atomique et
+                // n'empruntent jamais la propagation des séquences.
+                TimelineEdit::SetTemplateInstanceCollapsed { .. }
+                | TimelineEdit::IsolateTemplateComponent { .. }
+                | TimelineEdit::RemoveTemplateComponent { .. }
+                | TimelineEdit::ExtractTemplateComponent { .. }
+                | TimelineEdit::RemoveTemplateInstance { .. } => {
+                    return Err(
+                        "Cette mutation de gabarit passe par son propre chemin.".into(),
+                    );
+                }
             };
 
         let changed_linked_clip_ids = original_bounds
@@ -1511,6 +2130,214 @@ impl Composition {
         }
         *self = candidate;
         Ok(selection)
+    }
+
+    fn add_image_sequencer_from_timeline(
+        &mut self,
+        requested_instance_id: Option<&str>,
+        track_id: &str,
+        start_us: i64,
+        asset_ids: &[String],
+        layout: Option<SequencerLayout>,
+        pacing_mode: Option<SequencerPacingMode>,
+        cadence_us: Option<i64>,
+        motion_style: Option<&str>,
+        transition_style: Option<&str>,
+        effect_style: Option<&str>,
+        accent_color: Option<&str>,
+    ) -> Result<String, String> {
+        if asset_ids.is_empty() || asset_ids.len() > MAX_CLIPS {
+            return Err(format!("asset_ids doit contenir de 1 à {MAX_CLIPS} images."));
+        }
+        if start_us < 0 || start_us > MAX_COMPOSITION_DURATION_US {
+            return Err("Le départ du séquenceur est hors des limites de la composition.".into());
+        }
+        let cadence_us = cadence_us.unwrap_or(DEFAULT_SEQUENCER_CADENCE_US);
+        if !(MIN_SEQUENCER_CADENCE_US..=MAX_SEQUENCER_CADENCE_US).contains(&cadence_us) {
+            return Err("La cadence du séquenceur doit être comprise entre 0,25 et 3 secondes.".into());
+        }
+        let instance_id = match requested_instance_id {
+            Some(id) if !id.trim().is_empty() => id.to_owned(),
+            Some(_) => return Err("instance_id ne peut pas être vide.".into()),
+            None => uuid::Uuid::new_v4().to_string(),
+        };
+
+        let mut candidate = self.clone();
+        let track = candidate
+            .tracks
+            .iter()
+            .find(|track| track.track_id == track_id)
+            .ok_or("La piste du séquenceur n’existe pas dans cette composition.")?;
+        if track.locked {
+            return Err("La piste du séquenceur est verrouillée.".into());
+        }
+        for asset_id in asset_ids {
+            let asset = candidate
+                .asset(asset_id)
+                .ok_or_else(|| format!("L’image {asset_id} n’est pas importée dans la composition."))?;
+            if asset.kind != CompositionAssetKind::Image {
+                return Err(format!("Le média {asset_id} n’est pas une image."));
+            }
+        }
+        let duration_us = cadence_us
+            .checked_mul(asset_ids.len() as i64)
+            .ok_or("La durée du séquenceur dépasse les limites temporelles.")?;
+        if start_us
+            .checked_add(duration_us)
+            .is_none_or(|end_us| end_us > MAX_COMPOSITION_DURATION_US)
+        {
+            return Err("La plage du séquenceur dépasse les limites de la composition.".into());
+        }
+        let slots = asset_ids
+            .iter()
+            .enumerate()
+            .map(|(index, asset_id)| {
+                SequencerSlot::new(
+                    uuid::Uuid::new_v4().to_string(),
+                    index,
+                    Some(asset_id.clone()),
+                    cadence_us,
+                )
+            })
+            .collect();
+        let mut instance = ImageSequencerInstance::new(
+            instance_id.clone(),
+            track_id,
+            start_us,
+            duration_us,
+            slots,
+        );
+        instance.layout = layout.unwrap_or_default();
+        instance.pacing_mode = pacing_mode.unwrap_or_default();
+        instance.cadence_us = cadence_us;
+        if let Some(style) = motion_style {
+            instance.motion_style = style.to_owned();
+        }
+        if let Some(style) = transition_style {
+            instance.transition_style = style.to_owned();
+        }
+        if let Some(style) = effect_style {
+            instance.effect_style = style.to_owned();
+        }
+        if let Some(color) = accent_color {
+            instance.accent_color = color.to_owned();
+        }
+        let cues = sequencer_timing_cues(&candidate, instance.pacing_mode);
+        recalculate_sequencer_timing(&mut instance, &cues)?;
+        candidate.add_image_sequencer(instance)?;
+        candidate.validate_render_support()?;
+        *self = candidate;
+        Ok(instance_id)
+    }
+
+    fn update_image_sequencer_from_timeline(
+        &mut self,
+        edit: &TimelineEdit,
+    ) -> Result<String, String> {
+        let mut candidate = self.clone();
+        let (instance_id, should_recalculate) = match edit {
+            TimelineEdit::UpdateImageSequencer {
+                instance_id,
+                layout,
+                pacing_mode,
+                cadence_us,
+                motion_style,
+                transition_style,
+                effect_style,
+                accent_color,
+                is_collapsed,
+            } => {
+                if layout.is_none()
+                    && pacing_mode.is_none()
+                    && cadence_us.is_none()
+                    && motion_style.is_none()
+                    && transition_style.is_none()
+                    && effect_style.is_none()
+                    && accent_color.is_none()
+                    && is_collapsed.is_none()
+                {
+                    return Err("UpdateImageSequencer doit fournir au moins un champ.".into());
+                }
+                if cadence_us.is_some_and(|value| {
+                    !(MIN_SEQUENCER_CADENCE_US..=MAX_SEQUENCER_CADENCE_US).contains(&value)
+                }) {
+                    return Err("La cadence du séquenceur doit être comprise entre 0,25 et 3 secondes.".into());
+                }
+                let track_id = candidate
+                    .image_sequencers
+                    .iter()
+                    .find(|instance| instance.instance_id == *instance_id)
+                    .ok_or("Le séquenceur ciblé n’existe pas dans cette composition.")?
+                    .track_id
+                    .clone();
+                if candidate.track_is_locked(&track_id) {
+                    return Err("La piste du séquenceur est verrouillée.".into());
+                }
+                let instance = candidate
+                    .image_sequencers
+                    .iter_mut()
+                    .find(|instance| instance.instance_id == *instance_id)
+                    .ok_or("Le séquenceur ciblé n’existe pas dans cette composition.")?;
+                if let Some(value) = layout { instance.layout = *value; }
+                if let Some(value) = pacing_mode { instance.pacing_mode = *value; }
+                if let Some(value) = cadence_us { instance.cadence_us = *value; }
+                if let Some(value) = motion_style { instance.motion_style = value.clone(); }
+                if let Some(value) = transition_style { instance.transition_style = value.clone(); }
+                if let Some(value) = effect_style { instance.effect_style = value.clone(); }
+                if let Some(value) = accent_color { instance.accent_color = value.clone(); }
+                if let Some(value) = is_collapsed { instance.is_collapsed = *value; }
+                if (pacing_mode.is_some() || cadence_us.is_some())
+                    && instance.pacing_mode == SequencerPacingMode::FixedCadence
+                {
+                    let manual_duration_us = instance.slots.iter().try_fold(0_i64, |sum, slot| {
+                        if slot.manual_timing {
+                            sum.checked_add(slot.duration_us)
+                                .ok_or("La durée manuelle cumulée dépasse les limites temporelles.")
+                        } else {
+                            Ok(sum)
+                        }
+                    })?;
+                    let automatic_count = instance.slots.iter().filter(|slot| !slot.manual_timing).count();
+                    let automatic_duration_us = instance
+                        .cadence_us
+                        .checked_mul(automatic_count as i64)
+                        .ok_or("La nouvelle durée du séquenceur dépasse les limites temporelles.")?;
+                    instance.duration_us = manual_duration_us
+                        .checked_add(automatic_duration_us)
+                        .ok_or("La nouvelle durée du séquenceur dépasse les limites temporelles.")?;
+                }
+                (instance_id.clone(), pacing_mode.is_some() || cadence_us.is_some())
+            }
+            TimelineEdit::EditImageSequencerSlots { instance_id, operation } => {
+                let index = candidate
+                    .image_sequencers
+                    .iter()
+                    .position(|instance| instance.instance_id == *instance_id)
+                    .ok_or("Le séquenceur ciblé n’existe pas dans cette composition.")?;
+                let track_id = candidate.image_sequencers[index].track_id.clone();
+                if candidate.track_is_locked(&track_id) {
+                    return Err("La piste du séquenceur est verrouillée.".into());
+                }
+                apply_image_sequencer_slot_edit(&mut candidate, index, operation)?;
+                (instance_id.clone(), true)
+            }
+            _ => return Err("Cette opération ne modifie pas la configuration du séquenceur.".into()),
+        };
+
+        let index = candidate
+            .image_sequencers
+            .iter()
+            .position(|instance| instance.instance_id == instance_id)
+            .ok_or("Le séquenceur ciblé n’existe pas dans cette composition.")?;
+        if should_recalculate {
+            let mode = candidate.image_sequencers[index].pacing_mode;
+            let cues = sequencer_timing_cues(&candidate, mode);
+            recalculate_sequencer_timing(&mut candidate.image_sequencers[index], &cues)?;
+        }
+        candidate.validate()?;
+        candidate.validate_render_support()?;
+        *self = candidate;
+        Ok(instance_id)
     }
 
     fn apply_image_sequencer_timeline_edit(
@@ -1838,6 +2665,155 @@ impl Composition {
         }
         Ok((clip_id, adjusted_start_us, adjusted))
     }
+}
+
+fn sequencer_timing_cues(
+    composition: &Composition,
+    pacing_mode: SequencerPacingMode,
+) -> Vec<i64> {
+    if pacing_mode == SequencerPacingMode::MarkerSync {
+        composition
+            .timeline_markers
+            .iter()
+            .map(|marker| marker.time_us)
+            .collect()
+    } else {
+        // Voice pauses are derived from local media and remain an explicit
+        // analysis step; the pure timeline edit falls back to equal timing.
+        Vec::new()
+    }
+}
+
+fn apply_image_sequencer_slot_edit(
+    composition: &mut Composition,
+    instance_index: usize,
+    operation: &ImageSequencerSlotEdit,
+) -> Result<(), String> {
+    let mut instance = composition
+        .image_sequencers
+        .get(instance_index)
+        .cloned()
+        .ok_or("Le séquenceur ciblé n’existe pas dans cette composition.")?;
+
+    match operation {
+        ImageSequencerSlotEdit::AddSlot {
+            asset_id,
+            index,
+            duration_us,
+            label,
+        } => {
+            ensure_sequencer_image_asset(composition, asset_id)?;
+            let insert_at = index.unwrap_or(instance.slots.len());
+            if insert_at > instance.slots.len() {
+                return Err("L’index du nouveau slot doit être compris entre 0 et le nombre de slots.".into());
+            }
+            let duration = duration_us.unwrap_or(instance.cadence_us);
+            if duration <= 0 || duration > MAX_COMPOSITION_DURATION_US {
+                return Err("La durée du slot doit être positive et tenir dans les limites de composition.".into());
+            }
+            let mut slot = SequencerSlot::new(
+                uuid::Uuid::new_v4().to_string(),
+                insert_at,
+                Some(asset_id.clone()),
+                duration,
+            );
+            slot.manual_timing = duration_us.is_some();
+            if let Some(label) = label {
+                slot.custom_label = label.clone();
+            }
+            instance.slots.insert(insert_at, slot);
+        }
+        ImageSequencerSlotEdit::RemoveSlot { slot_id } => {
+            if instance.slots.len() <= 1 {
+                return Err("Un séquenceur doit conserver au moins un slot.".into());
+            }
+            let index = instance
+                .slots
+                .iter()
+                .position(|slot| slot.slot_id == *slot_id)
+                .ok_or("Le slot ciblé n’existe pas dans ce séquenceur.")?;
+            instance.slots.remove(index);
+        }
+        ImageSequencerSlotEdit::ReorderSlot { slot_id, index } => {
+            if *index >= instance.slots.len() {
+                return Err("L’index de réordonnancement doit désigner une position existante.".into());
+            }
+            let previous = instance
+                .slots
+                .iter()
+                .position(|slot| slot.slot_id == *slot_id)
+                .ok_or("Le slot ciblé n’existe pas dans ce séquenceur.")?;
+            let slot = instance.slots.remove(previous);
+            instance.slots.insert(*index, slot);
+        }
+        ImageSequencerSlotEdit::SetSlot {
+            slot_id,
+            asset_id,
+            duration_us,
+            label,
+            crop_mode,
+        } => {
+            if asset_id.is_none()
+                && duration_us.is_none()
+                && label.is_none()
+                && crop_mode.is_none()
+            {
+                return Err("SetSlot doit fournir au moins un champ à modifier.".into());
+            }
+            if let Some(asset_id) = asset_id {
+                ensure_sequencer_image_asset(composition, asset_id)?;
+            }
+            let slot = instance
+                .slots
+                .iter_mut()
+                .find(|slot| slot.slot_id == *slot_id)
+                .ok_or("Le slot ciblé n’existe pas dans ce séquenceur.")?;
+            if let Some(asset_id) = asset_id {
+                slot.asset_id = Some(asset_id.clone());
+            }
+            if let Some(duration_us) = duration_us {
+                if *duration_us <= 0 || *duration_us > MAX_COMPOSITION_DURATION_US {
+                    return Err("La durée du slot doit être positive et tenir dans les limites de composition.".into());
+                }
+                slot.duration_us = *duration_us;
+                slot.manual_timing = true;
+            }
+            if let Some(label) = label {
+                slot.custom_label = label.clone();
+            }
+            if let Some(crop_mode) = crop_mode {
+                slot.crop_mode = *crop_mode;
+            }
+        }
+    }
+
+    for (index, slot) in instance.slots.iter_mut().enumerate() {
+        slot.index = index;
+    }
+    instance.duration_us = instance.slots.iter().try_fold(0_i64, |sum, slot| {
+        sum.checked_add(slot.duration_us)
+            .ok_or("La durée des slots dépasse les limites temporelles.")
+    })?;
+    if instance.duration_us <= 0
+        || instance
+            .start_us
+            .checked_add(instance.duration_us)
+            .is_none_or(|end_us| end_us > MAX_COMPOSITION_DURATION_US)
+    {
+        return Err("La nouvelle plage du séquenceur dépasse les limites de la composition.".into());
+    }
+    composition.image_sequencers[instance_index] = instance;
+    Ok(())
+}
+
+fn ensure_sequencer_image_asset(composition: &Composition, asset_id: &str) -> Result<(), String> {
+    let asset = composition
+        .asset(asset_id)
+        .ok_or_else(|| format!("L’image {asset_id} n’est pas importée dans la composition."))?;
+    if asset.kind != CompositionAssetKind::Image {
+        return Err(format!("Le média {asset_id} n’est pas une image."));
+    }
+    Ok(())
 }
 
 pub fn nearest_unblocked_range_start(
@@ -2565,6 +3541,14 @@ fn set_clip_start_us(
         return Ok(());
     }
     if let Some(clip) = composition
+        .graphic_clips
+        .iter_mut()
+        .find(|clip| clip.clip_id == clip_id)
+    {
+        clip.start_us = start_us;
+        return Ok(());
+    }
+    if let Some(clip) = composition
         .quiz_clips
         .iter_mut()
         .find(|clip| clip.clip_id == clip_id)
@@ -2644,6 +3628,20 @@ fn clip_timeline_signature(
         .or_else(|| {
             composition
                 .quiz_clips
+                .iter()
+                .find(|clip| clip.clip_id == clip_id)
+                .map(|clip| {
+                    (
+                        clip.start_us,
+                        clip.start_us.saturating_add(clip.duration_us),
+                        None,
+                        None,
+                    )
+                })
+        })
+        .or_else(|| {
+            composition
+                .graphic_clips
                 .iter()
                 .find(|clip| clip.clip_id == clip_id)
                 .map(|clip| {
@@ -3017,6 +4015,13 @@ fn ensure_clip_track_unlocked(composition: &Composition, clip_id: &str) -> Resul
             })
             .or_else(|| {
                 composition
+                    .graphic_clips
+                    .iter()
+                    .find(|clip| clip.clip_id == member_id)
+                    .map(|clip| clip.track_id.as_str())
+            })
+            .or_else(|| {
+                composition
                     .quiz_clips
                     .iter()
                     .find(|clip| clip.clip_id == member_id)
@@ -3088,6 +4093,11 @@ fn delete_track(composition: &mut Composition, track_id: &str) -> Result<(), Str
             deleted_clip_ids.push(clip.clip_id.clone());
         }
     }
+    for clip in &composition.graphic_clips {
+        if clip.track_id == track_id {
+            deleted_clip_ids.push(clip.clip_id.clone());
+        }
+    }
     for clip in &composition.quiz_clips {
         if clip.track_id == track_id {
             deleted_clip_ids.push(clip.clip_id.clone());
@@ -3105,6 +4115,9 @@ fn delete_track(composition: &mut Composition, track_id: &str) -> Result<(), Str
         .retain(|clip| clip.track_id != track_id);
     composition
         .text_clips
+        .retain(|clip| clip.track_id != track_id);
+    composition
+        .graphic_clips
         .retain(|clip| clip.track_id != track_id);
     composition
         .quiz_clips
@@ -3152,6 +4165,12 @@ fn set_clip_track(
         clip.track_id = track_id.to_owned();
     } else if let Some(clip) = composition
         .text_clips
+        .iter_mut()
+        .find(|clip| clip.clip_id == clip_id)
+    {
+        clip.track_id = track_id.to_owned();
+    } else if let Some(clip) = composition
+        .graphic_clips
         .iter_mut()
         .find(|clip| clip.clip_id == clip_id)
     {
@@ -3353,6 +4372,27 @@ fn split_clip(composition: &mut Composition, clip_id: &str, at_us: i64) -> Resul
         return Ok(second.clip_id);
     }
 
+    if let Some(index) = composition
+        .graphic_clips
+        .iter()
+        .position(|clip| clip.clip_id == clip_id)
+    {
+        let first = composition.graphic_clips[index].clone();
+        let offset = at_us.saturating_sub(first.start_us);
+        if offset <= 0 || offset >= first.duration_us {
+            return Err("Le point de coupe doit se trouver à l’intérieur du clip.".into());
+        }
+        let mut second = first.clone();
+        second.clip_id = uuid::Uuid::new_v4().to_string();
+        second.start_us = at_us;
+        second.duration_us = first.duration_us - offset;
+        split_keyframes(composition, clip_id, &second.clip_id, offset);
+        composition.graphic_clips[index].duration_us = offset;
+        composition.graphic_clips.push(second.clone());
+        composition.attach_split_clip_to_linked_group(clip_id, &second.clip_id);
+        return Ok(second.clip_id);
+    }
+
     Err("Le clip à couper est absent de cette composition.".into())
 }
 
@@ -3445,6 +4485,16 @@ fn trim_media_clip(
         return Ok(());
     }
     if let Some(clip) = composition
+        .graphic_clips
+        .iter_mut()
+        .find(|clip| clip.clip_id == clip_id)
+    {
+        let _ = source_in_us;
+        clip.duration_us = duration_us;
+        prune_keyframes_for_clip(composition, clip_id);
+        return Ok(());
+    }
+    if let Some(clip) = composition
         .audio_clips
         .iter_mut()
         .find(|clip| clip.clip_id == clip_id)
@@ -3486,6 +4536,17 @@ fn set_media_bounds(
     }
     if let Some(clip) = composition
         .image_clips
+        .iter_mut()
+        .find(|clip| clip.clip_id == clip_id)
+    {
+        let _ = source_in_us;
+        clip.start_us = start_us;
+        clip.duration_us = duration_us;
+        prune_keyframes_for_clip(composition, clip_id);
+        return Ok(());
+    }
+    if let Some(clip) = composition
+        .graphic_clips
         .iter_mut()
         .find(|clip| clip.clip_id == clip_id)
     {
@@ -3545,6 +4606,14 @@ fn move_clip(composition: &mut Composition, clip_id: &str, start_us: i64) -> Res
     }
     if let Some(clip) = composition
         .text_clips
+        .iter_mut()
+        .find(|clip| clip.clip_id == clip_id)
+    {
+        clip.start_us = start_us;
+        return Ok(());
+    }
+    if let Some(clip) = composition
+        .graphic_clips
         .iter_mut()
         .find(|clip| clip.clip_id == clip_id)
     {
@@ -3681,6 +4750,8 @@ fn track_has_clip_ending_after(composition: &Composition, track_id: &str, time_u
         clip.track_id == track_id && clip.start_us.saturating_add(clip.duration_us) > time_us
     }) || composition.quiz_clips.iter().any(|clip| {
         clip.track_id == track_id && clip.start_us.saturating_add(clip.duration_us) > time_us
+    }) || composition.graphic_clips.iter().any(|clip| {
+        clip.track_id == track_id && clip.start_us.saturating_add(clip.duration_us) > time_us
     })
 }
 
@@ -3723,6 +4794,13 @@ fn delete_clip_with_scope(
         .or_else(|| {
             composition
                 .quiz_clips
+                .iter()
+                .find(|clip| clip.clip_id == clip_id)
+                .map(|clip| (clip.start_us, clip.duration_us))
+        })
+        .or_else(|| {
+            composition
+                .graphic_clips
                 .iter()
                 .find(|clip| clip.clip_id == clip_id)
                 .map(|clip| (clip.start_us, clip.duration_us))
@@ -3776,6 +4854,14 @@ fn delete_clip_with_scope(
             end_us,
             ripple_track_id,
         );
+        ripple_delete_graphic(
+            &mut composition.graphic_clips,
+            clip_id,
+            start_us,
+            end_us,
+            &mut keyframe_plan,
+            ripple_track_id,
+        );
         for (original_id, suffix_id, _, _) in &keyframe_plan.splits {
             composition.attach_split_clip_to_linked_group(original_id, suffix_id);
             copy_visual_framing(composition, original_id, suffix_id);
@@ -3815,6 +4901,9 @@ fn delete_clip_with_scope(
     composition
         .quiz_clips
         .retain(|clip| clip.clip_id != clip_id);
+    composition
+        .graphic_clips
+        .retain(|clip| clip.clip_id != clip_id);
     composition.video_playback_rates.remove(clip_id);
     prune_video_playback_rates(composition);
     composition.keyframes.retain(|key| key.clip_id != clip_id);
@@ -3850,6 +4939,12 @@ fn prune_keyframes_for_existing_clips(composition: &mut Composition, deleted_cli
         .chain(
             composition
                 .audio_clips
+                .iter()
+                .map(|clip| clip.clip_id.clone()),
+        )
+        .chain(
+            composition
+                .graphic_clips
                 .iter()
                 .map(|clip| clip.clip_id.clone()),
         )
@@ -4270,9 +5365,601 @@ fn ripple_text_pieces(
     }
 }
 
+fn ripple_delete_graphic(
+    clips: &mut Vec<GraphicClip>,
+    deleted_clip_id: &str,
+    interval_start_us: i64,
+    interval_end_us: i64,
+    keyframe_plan: &mut KeyframeRipplePlan,
+    ripple_track_id: Option<&str>,
+) {
+    let original = std::mem::take(clips);
+    for clip in original {
+        if clip.clip_id == deleted_clip_id {
+            continue;
+        }
+        if ripple_track_id.is_some_and(|track_id| clip.track_id.as_str() != track_id) {
+            clips.push(clip);
+            continue;
+        }
+        let mut pieces = ripple_graphic_pieces(clip, interval_start_us, interval_end_us, keyframe_plan);
+        clips.append(&mut pieces);
+    }
+}
+
+fn ripple_graphic_pieces(
+    clip: GraphicClip,
+    interval_start_us: i64,
+    interval_end_us: i64,
+    keyframe_plan: &mut KeyframeRipplePlan,
+) -> Vec<GraphicClip> {
+    let clip_end_us = clip.start_us.saturating_add(clip.duration_us);
+    if clip_end_us <= interval_start_us {
+        return vec![clip];
+    }
+    if clip.start_us >= interval_end_us {
+        let mut shifted = clip;
+        shifted.start_us = shifted
+            .start_us
+            .saturating_sub(interval_end_us - interval_start_us);
+        return vec![shifted];
+    }
+
+    let has_prefix = clip.start_us < interval_start_us;
+    let has_suffix = clip_end_us > interval_end_us;
+    match (has_prefix, has_suffix) {
+        (false, false) => Vec::new(),
+        (true, false) => {
+            let mut prefix = clip;
+            prefix.duration_us = interval_start_us - prefix.start_us;
+            vec![prefix]
+        }
+        (false, true) => {
+            keyframe_plan.rebases.push((
+                clip.clip_id.clone(),
+                interval_end_us.saturating_sub(clip.start_us),
+            ));
+            let mut suffix = clip;
+            suffix.start_us = interval_start_us;
+            suffix.duration_us = clip_end_us - interval_end_us;
+            vec![suffix]
+        }
+        (true, true) => {
+            let split_offset_us = interval_start_us.saturating_sub(clip.start_us);
+            let mut prefix = clip.clone();
+            prefix.duration_us = interval_start_us - prefix.start_us;
+            let mut suffix = clip;
+            let suffix_id = uuid::Uuid::new_v4().to_string();
+            suffix.clip_id = suffix_id.clone();
+            suffix.start_us = interval_start_us;
+            suffix.duration_us = clip_end_us - interval_end_us;
+            keyframe_plan.splits.push((
+                prefix.clip_id.clone(),
+                suffix_id,
+                split_offset_us,
+                interval_end_us.saturating_sub(interval_start_us),
+            ));
+            vec![prefix, suffix]
+        }
+    }
+}
+
 fn clamp_audio_fades(clip: &mut AudioClip) {
     clip.fade_in_us = clip.fade_in_us.clamp(0, clip.duration_us.max(0));
     clip.fade_out_us = clip.fade_out_us.clamp(0, clip.duration_us.max(0));
+}
+
+/// Distinguishes a missing field (`None`) from an explicit `null` (`Some(None)`).
+fn deserialize_present_nullable<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+fn ensure_track_available_for_new_clip(
+    composition: &Composition,
+    track_id: &str,
+) -> Result<(), String> {
+    if !composition
+        .tracks
+        .iter()
+        .any(|track| track.track_id == track_id)
+    {
+        return Err("La piste de destination n’existe pas dans cette composition.".into());
+    }
+    if composition.track_is_locked(track_id) {
+        return Err("La piste de destination est verrouillée.".into());
+    }
+    Ok(())
+}
+
+fn resolve_new_clip_id(
+    composition: &Composition,
+    requested_id: Option<&str>,
+) -> Result<String, String> {
+    let clip_id = requested_id
+        .map(str::to_owned)
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    if clip_id.trim().is_empty() || clip_id.len() > 160 {
+        return Err("L’identifiant du nouveau clip est invalide.".into());
+    }
+    if composition.clip_exists(&clip_id) {
+        return Err("L’identifiant du nouveau clip est déjà utilisé.".into());
+    }
+    Ok(clip_id)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_text_clip(
+    composition: &mut Composition,
+    requested_clip_id: Option<&str>,
+    track_id: &str,
+    start_us: i64,
+    duration_us: i64,
+    text: &str,
+    preset: TextPresetKind,
+    font_size_px: Option<f32>,
+    color_hex: Option<&str>,
+    x_percent: Option<f32>,
+    y_percent: Option<f32>,
+    alignment: Option<TextAlignment>,
+    bold: Option<bool>,
+    box_style: Option<TextClipBoxStyle>,
+) -> Result<String, String> {
+    ensure_track_available_for_new_clip(composition, track_id)?;
+    if start_us < 0
+        || duration_us <= 0
+        || start_us.saturating_add(duration_us) > MAX_COMPOSITION_DURATION_US
+    {
+        return Err("Les bornes de durée du texte sont invalides.".into());
+    }
+    let clip_id = resolve_new_clip_id(composition, requested_clip_id)?;
+    let (mut clip, treatment) = build_preset_clip_and_treatment(
+        clip_id.clone(),
+        track_id.to_owned(),
+        start_us,
+        duration_us,
+        preset,
+    );
+    clip.text = text.to_owned();
+    if let Some(font_size_px) = font_size_px {
+        clip.font_size_px = font_size_px;
+    }
+    if let Some(color_hex) = color_hex {
+        clip.color_hex = color_hex.to_owned();
+    }
+    if let Some(x_percent) = x_percent {
+        clip.x_percent = x_percent;
+    }
+    if let Some(y_percent) = y_percent {
+        clip.y_percent = y_percent;
+    }
+    if let Some(alignment) = alignment {
+        clip.alignment = alignment;
+    }
+    if let Some(bold) = bold {
+        clip.bold = bold;
+    }
+    if let Some(box_style) = box_style {
+        clip.box_style = Some(box_style);
+    }
+    composition.text_clips.push(clip);
+    if let Some(treatment) = treatment {
+        composition
+            .text_audio
+            .treatments
+            .retain(|existing| existing.clip_id != clip_id);
+        composition.text_audio.treatments.push(treatment);
+    }
+    Ok(clip_id)
+}
+
+fn add_graphic_clip(
+    composition: &mut Composition,
+    requested_clip_id: Option<&str>,
+    track_id: &str,
+    start_us: i64,
+    duration_us: i64,
+    label: &str,
+    color_hex: &str,
+    x_percent: f32,
+    y_percent: f32,
+    box_style: TextClipBoxStyle,
+) -> Result<String, String> {
+    ensure_track_available_for_new_clip(composition, track_id)?;
+    if start_us < 0
+        || duration_us <= 0
+        || start_us.saturating_add(duration_us) > MAX_COMPOSITION_DURATION_US
+    {
+        return Err("Les bornes de durée du calque graphique sont invalides.".into());
+    }
+    let clip_id = resolve_new_clip_id(composition, requested_clip_id)?;
+    composition.graphic_clips.push(GraphicClip {
+        clip_id: clip_id.clone(),
+        track_id: track_id.to_owned(),
+        start_us,
+        duration_us,
+        label: label.to_owned(),
+        color_hex: color_hex.to_owned(),
+        x_percent,
+        y_percent,
+        box_style,
+    });
+    Ok(clip_id)
+}
+
+fn update_graphic_clip(
+    composition: &mut Composition,
+    clip_id: &str,
+    label: Option<&str>,
+    color_hex: Option<&str>,
+    x_percent: Option<f32>,
+    y_percent: Option<f32>,
+    box_style: Option<TextClipBoxStyle>,
+) -> Result<(), String> {
+    if label.is_none()
+        && color_hex.is_none()
+        && x_percent.is_none()
+        && y_percent.is_none()
+        && box_style.is_none()
+    {
+        return Err("Au moins un champ du calque graphique doit être fourni.".into());
+    }
+    let clip = composition
+        .graphic_clips
+        .iter_mut()
+        .find(|clip| clip.clip_id == clip_id)
+        .ok_or("Le calque graphique indiqué n’existe pas dans cette composition.")?;
+    if let Some(label) = label {
+        clip.label = label.to_owned();
+    }
+    if let Some(color_hex) = color_hex {
+        clip.color_hex = color_hex.to_owned();
+    }
+    if let Some(x_percent) = x_percent {
+        clip.x_percent = x_percent;
+    }
+    if let Some(y_percent) = y_percent {
+        clip.y_percent = y_percent;
+    }
+    if let Some(box_style) = box_style {
+        clip.box_style = box_style;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_text_clip(
+    composition: &mut Composition,
+    clip_id: &str,
+    text: Option<&str>,
+    font_size_px: Option<f32>,
+    color_hex: Option<&str>,
+    x_percent: Option<f32>,
+    y_percent: Option<f32>,
+    alignment: Option<TextAlignment>,
+    bold: Option<bool>,
+    box_style: Option<Option<TextClipBoxStyle>>,
+) -> Result<(), String> {
+    if text.is_none()
+        && font_size_px.is_none()
+        && color_hex.is_none()
+        && x_percent.is_none()
+        && y_percent.is_none()
+        && alignment.is_none()
+        && bold.is_none()
+        && box_style.is_none()
+    {
+        return Err("Au moins un champ du clip texte doit être fourni.".into());
+    }
+    if let Some(text) = text
+        && text.len() > 20_000
+    {
+        return Err("Un texte de montage ne peut pas dépasser 20 000 caractères.".into());
+    }
+    if let Some(font_size_px) = font_size_px
+        && (!font_size_px.is_finite() || !(8.0..=512.0).contains(&font_size_px))
+    {
+        return Err("La taille du texte doit être comprise entre 8 et 512 px.".into());
+    }
+    for value in [x_percent, y_percent].into_iter().flatten() {
+        if !value.is_finite() || !(0.0..=100.0).contains(&value) {
+            return Err("La position du texte doit rester dans l’image.".into());
+        }
+    }
+    let clip = composition
+        .text_clips
+        .iter_mut()
+        .find(|clip| clip.clip_id == clip_id)
+        .ok_or("Le clip texte indiqué n’existe pas dans cette composition.")?;
+    if let Some(text) = text {
+        clip.text = text.to_owned();
+    }
+    if let Some(font_size_px) = font_size_px {
+        clip.font_size_px = font_size_px;
+    }
+    if let Some(color_hex) = color_hex {
+        clip.color_hex = color_hex.to_owned();
+    }
+    if let Some(x_percent) = x_percent {
+        clip.x_percent = x_percent;
+    }
+    if let Some(y_percent) = y_percent {
+        clip.y_percent = y_percent;
+    }
+    if let Some(alignment) = alignment {
+        clip.alignment = alignment;
+    }
+    if let Some(bold) = bold {
+        clip.bold = bold;
+    }
+    if let Some(box_style) = box_style {
+        clip.box_style = box_style;
+    }
+    Ok(())
+}
+
+fn set_audio_clip(
+    composition: &mut Composition,
+    clip_id: &str,
+    kind: Option<AudioClipKind>,
+    gain: Option<f32>,
+    fade_in_us: Option<i64>,
+    fade_out_us: Option<i64>,
+    narration_text: Option<&str>,
+) -> Result<(), String> {
+    if kind.is_none()
+        && gain.is_none()
+        && fade_in_us.is_none()
+        && fade_out_us.is_none()
+        && narration_text.is_none()
+    {
+        return Err("Au moins un champ du clip audio doit être fourni.".into());
+    }
+    if let Some(gain) = gain
+        && (!gain.is_finite() || !(0.0..=4.0).contains(&gain))
+    {
+        return Err("Le gain audio doit être compris entre 0 et 4.".into());
+    }
+    let clip = composition
+        .audio_clips
+        .iter_mut()
+        .find(|clip| clip.clip_id == clip_id)
+        .ok_or("Le clip audio indiqué n’existe pas dans cette composition.")?;
+    if let Some(kind) = kind {
+        clip.kind = kind;
+    }
+    if let Some(gain) = gain {
+        clip.gain = gain;
+    }
+    if let Some(fade_in_us) = fade_in_us {
+        clip.fade_in_us = fade_in_us;
+    }
+    if let Some(fade_out_us) = fade_out_us {
+        clip.fade_out_us = fade_out_us;
+    }
+    if let Some(narration_text) = narration_text {
+        clip.narration_text = narration_text.to_owned();
+    }
+    if clip.fade_in_us < 0
+        || clip.fade_out_us < 0
+        || clip.fade_in_us > clip.duration_us
+        || clip.fade_out_us > clip.duration_us
+    {
+        return Err("La durée des fondus audio dépasse celle du clip.".into());
+    }
+    Ok(())
+}
+
+fn duplicate_clip(
+    composition: &mut Composition,
+    source_id: &str,
+    requested_clip_id: Option<&str>,
+    requested_start_us: Option<i64>,
+    requested_track_id: Option<&str>,
+) -> Result<String, String> {
+    let (source_start_us, duration_us, source_track_id) = composition
+        .clip_timing_on_track(source_id)
+        .ok_or("Le clip à dupliquer n’existe pas dans cette composition.")?;
+    let target_track_id = requested_track_id.unwrap_or(source_track_id).to_owned();
+    ensure_track_available_for_new_clip(composition, &target_track_id)?;
+    let start_us = requested_start_us.unwrap_or_else(|| source_start_us.saturating_add(duration_us));
+    if start_us < 0 || start_us.saturating_add(duration_us) > MAX_COMPOSITION_DURATION_US {
+        return Err("Les bornes de durée du clip dupliqué sont invalides.".into());
+    }
+    let clip_id = resolve_new_clip_id(composition, requested_clip_id)?;
+
+    let mut duplicated = false;
+    if let Some(mut clip) = composition
+        .video_clips
+        .iter()
+        .find(|clip| clip.clip_id == source_id)
+        .cloned()
+    {
+        if let Some(rate) = composition.video_playback_rates.get(source_id).copied() {
+            composition.video_playback_rates.insert(clip_id.clone(), rate);
+        }
+        if let Some(mode) = composition.video_fit_modes.get(source_id).copied() {
+            composition.video_fit_modes.insert(clip_id.clone(), mode);
+        }
+        if composition.source_audio_muted_clip_ids.contains(source_id) {
+            composition
+                .source_audio_muted_clip_ids
+                .insert(clip_id.clone());
+        }
+        clip.clip_id = clip_id.clone();
+        clip.track_id = target_track_id.clone();
+        clip.start_us = start_us;
+        composition.video_clips.push(clip);
+        duplicated = true;
+    }
+    let image = composition
+        .image_clips
+        .iter()
+        .find(|clip| clip.clip_id == source_id)
+        .cloned();
+    if !duplicated && let Some(mut clip) = image {
+        clip.clip_id = clip_id.clone();
+        clip.track_id = target_track_id.clone();
+        clip.start_us = start_us;
+        // Une frame de conception ne peut rester liée qu’à un seul clip.
+        clip.design_frame_id = None;
+        composition.image_clips.push(clip);
+        duplicated = true;
+    }
+    let text = composition
+        .text_clips
+        .iter()
+        .find(|clip| clip.clip_id == source_id)
+        .cloned();
+    if !duplicated && let Some(mut clip) = text {
+        clip.clip_id = clip_id.clone();
+        clip.track_id = target_track_id.clone();
+        clip.start_us = start_us;
+        let treatment = composition
+            .text_audio
+            .treatments
+            .iter()
+            .find(|treatment| treatment.clip_id == source_id)
+            .cloned();
+        if let Some(mut treatment) = treatment {
+            treatment.clip_id = clip_id.clone();
+            composition.text_audio.treatments.push(treatment);
+        }
+        composition.text_clips.push(clip);
+        duplicated = true;
+    }
+    let quiz = composition
+        .quiz_clips
+        .iter()
+        .find(|clip| clip.clip_id == source_id)
+        .cloned();
+    if !duplicated && let Some(mut clip) = quiz {
+        clip.clip_id = clip_id.clone();
+        clip.track_id = target_track_id.clone();
+        clip.start_us = start_us;
+        composition.quiz_clips.push(clip);
+        duplicated = true;
+    }
+    let audio = composition
+        .audio_clips
+        .iter()
+        .find(|clip| clip.clip_id == source_id)
+        .cloned();
+    if !duplicated && let Some(mut clip) = audio {
+        clip.clip_id = clip_id.clone();
+        clip.track_id = target_track_id.clone();
+        clip.start_us = start_us;
+        composition.audio_clips.push(clip);
+        duplicated = true;
+    }
+    let graphic = composition
+        .graphic_clips
+        .iter()
+        .find(|clip| clip.clip_id == source_id)
+        .cloned();
+    if !duplicated && let Some(mut clip) = graphic {
+        clip.clip_id = clip_id.clone();
+        clip.track_id = target_track_id.clone();
+        clip.start_us = start_us;
+        composition.graphic_clips.push(clip);
+        duplicated = true;
+    }
+    if !duplicated {
+        return Err(
+            "Seuls les clips vidéo, image, texte, graphique, quiz et audio peuvent être dupliqués."
+                .into(),
+        );
+    }
+
+    if let Some(mode) = composition.visual_fit_modes.get(source_id).copied() {
+        composition.visual_fit_modes.insert(clip_id.clone(), mode);
+    }
+    if let Some(mode) = composition.canvas_background_modes.get(source_id).copied() {
+        composition
+            .canvas_background_modes
+            .insert(clip_id.clone(), mode);
+    }
+    if let Some(color) = composition.canvas_background_colors.get(source_id).cloned() {
+        composition
+            .canvas_background_colors
+            .insert(clip_id.clone(), color);
+    }
+    if let Some(effects) = composition.clip_effects.get(source_id).cloned() {
+        composition.clip_effects.insert(clip_id.clone(), effects);
+    }
+    if let Some(variations) = composition
+        .clip_visual_variations
+        .get(source_id)
+        .copied()
+    {
+        composition
+            .clip_visual_variations
+            .insert(clip_id.clone(), variations);
+    }
+    if composition.disabled_clip_ids.contains(source_id) {
+        composition.disabled_clip_ids.insert(clip_id.clone());
+    }
+    let copied_keyframes = composition
+        .keyframes
+        .iter()
+        .filter(|keyframe| keyframe.clip_id == source_id)
+        .cloned()
+        .collect::<Vec<_>>();
+    for mut keyframe in copied_keyframes {
+        keyframe.keyframe_id = uuid::Uuid::new_v4().to_string();
+        keyframe.clip_id = clip_id.clone();
+        composition.keyframes.push(keyframe);
+    }
+    Ok(clip_id)
+}
+
+fn unlink_clip_group(composition: &mut Composition, clip_ids: &[String]) -> Result<(), String> {
+    if clip_ids.is_empty() {
+        return Err("Sélectionne au moins un clip à séparer.".into());
+    }
+    let mut seen = HashSet::with_capacity(clip_ids.len());
+    for clip_id in clip_ids {
+        if !seen.insert(clip_id.as_str()) {
+            return Err("La sélection contient plusieurs fois le même clip.".into());
+        }
+        if !composition.clip_exists(clip_id) {
+            return Err("Un des clips sélectionnés n’existe plus dans ce montage.".into());
+        }
+    }
+    let template_instances = composition
+        .template_instances
+        .iter()
+        .filter(|instance| {
+            clip_ids.iter().any(|clip_id| {
+                instance.master_clip_id == *clip_id
+                    || instance.member_clip_ids.iter().any(|id| id == clip_id)
+            })
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    let detached = !template_instances.is_empty();
+    for instance in &template_instances {
+        composition
+            .template_instances
+            .retain(|entry| entry.instance_id != instance.instance_id);
+        for group in &mut composition.linked_clip_groups {
+            group.retain(|clip_id| !instance.member_clip_ids.contains(clip_id));
+        }
+    }
+    if detached {
+        composition.normalize_linked_clip_groups();
+    }
+    let unlinked = clip_ids
+        .iter()
+        .filter(|clip_id| composition.unlink_clip(clip_id))
+        .count();
+    if !detached && unlinked == 0 {
+        return Err("Aucun de ces clips n’appartient à un groupe lié.".into());
+    }
+    Ok(())
 }
 
 pub(super) fn validate_video_sequence(clips: &[VideoClip]) -> Result<(), String> {
@@ -8064,4 +9751,42 @@ mod tests {
             500_000
         );
     }
+
+    #[test]
+    fn assemble_video_ab_timeline_edit_applies_and_validates_atomically() {
+        let mut composition = video_ab_composition(6_000_000, 6_000_000);
+        let edit: TimelineEdit = serde_json::from_value(serde_json::json!({
+            "action": "assemble_video_ab",
+            "clip_a_id": "video-a",
+            "clip_b_id": "video-b",
+            "pattern": "regular",
+            "duration_a_us": 3_000_000_i64,
+            "duration_b_us": 3_000_000_i64,
+            "audio_mode": "keep_audio_a"
+        }))
+        .unwrap();
+
+        let first_id = composition.apply_timeline_edit(&edit).unwrap();
+        assert!(first_id.is_some());
+        assert_eq!(composition.video_clips.len(), 4);
+        assert!(composition.validate().is_ok());
+
+        let snapshot_before_fail = composition.clone();
+        let bad_edit: TimelineEdit = serde_json::from_value(serde_json::json!({
+            "action": "assemble_video_ab",
+            "clip_a_id": "video-a",
+            "clip_b_id": "video-a"
+        }))
+        .unwrap();
+        assert!(composition.apply_timeline_edit(&bad_edit).is_err());
+        assert_eq!(composition, snapshot_before_fail);
+    }
 }
+
+#[cfg(test)]
+#[path = "timeline_edit_lot2_tests.rs"]
+mod lot2_tests;
+
+#[cfg(test)]
+#[path = "timeline_edit_lot3_tests.rs"]
+mod lot3_tests;

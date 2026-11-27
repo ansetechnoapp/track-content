@@ -232,3 +232,10 @@ project/**/.track-content-preview.lock
 **/.mypy_cache/
 **/.ruff_cache/
 **/coverage/
+
+# Hub partagé des templates, skills, pêle-mêles WebP et index SQLite FTS5
+/templates-hub/boards/
+/templates-hub/packs/
+/templates-hub/*.db
+/templates-hub/*.db-*
+/templates-hub/cdn-quota-ledger.json

@@ -838,6 +838,9 @@ pub fn available_native_commands(module_id: &str) -> &'static [&'static str] {
             "captures sources <project-id>",
             "captures resolve-source <project-id> <media-id>",
             "captures preflight <request.json>",
+            "captures list <project-id> <media-id>",
+            "captures extract <request.json>",
+            "captures purge <project-id> <media-id> [--confirm]",
         ],
         "capcut" => &[
             "capcut audit <project-id>",
@@ -1121,7 +1124,10 @@ mod tests {
             &[
                 "captures sources <project-id>",
                 "captures resolve-source <project-id> <media-id>",
-                "captures preflight <request.json>"
+                "captures preflight <request.json>",
+                "captures list <project-id> <media-id>",
+                "captures extract <request.json>",
+                "captures purge <project-id> <media-id> [--confirm]",
             ]
         );
         assert_eq!(available_native_commands("speech").len(), 3);

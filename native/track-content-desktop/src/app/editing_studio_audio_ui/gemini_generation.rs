@@ -1,8 +1,8 @@
 use super::super::editing_studio_theme::*;
 use super::{
     super::editing_studio_ui::gemini_voiceover_bridge::{
-        GeminiVoiceoverAction as Action, GeminiVoiceoverPurpose as Purpose,
-        GeminiVoiceoverStatus as Status,
+        GeminiVoiceoverAction as Action, GeminiVoiceoverBridgeState as BridgeState,
+        GeminiVoiceoverPurpose as Purpose, GeminiVoiceoverStatus as Status,
     },
     super::{app_state::EditingStudioUiState, egui},
     gemini_preview::GeminiPreview,
@@ -18,7 +18,57 @@ pub(in crate::app) struct GeminiPanelState {
     narration_approved: bool,
 }
 
+pub(crate) fn request_action(state: &mut BridgeState, action: Action) {
+    state.action = Some(action);
+}
+
+/// The single shared approval path used by the panel and the live command.
+pub(crate) fn approve_test_result(
+    state: &mut BridgeState,
+    panel: &mut GeminiPanelState,
+) -> Result<(), String> {
+    if state.status != Status::ReadyToInsert
+        || state.result_purpose != Some(Purpose::Test)
+        || state.result_path.is_none()
+    {
+        return Err("Aucun essai Gemini prêt à être validé.".into());
+    }
+    state.approved_result_signature = state.result_signature.clone();
+    state.approved_result_purpose = Some(Purpose::Test);
+    panel.test_approved = true;
+    Ok(())
+}
+
+pub(crate) fn approve_narration_result(
+    state: &mut BridgeState,
+    panel: &mut GeminiPanelState,
+) -> Result<(), String> {
+    if state.status != Status::ReadyToInsert
+        || state.result_purpose != Some(Purpose::Narration)
+        || state.result_path.is_none()
+    {
+        return Err("Aucune narration Gemini prête à être validée.".into());
+    }
+    state.approved_result_signature = state.result_signature.clone();
+    state.approved_result_purpose = Some(Purpose::Narration);
+    panel.narration_approved = true;
+    Ok(())
+}
+
 impl GeminiPanelState {
+    pub(in crate::app) fn clear_approvals(&mut self) {
+        self.test_approved = false;
+        self.narration_approved = false;
+    }
+
+    pub(in crate::app) fn narration_is_approved(&self) -> bool {
+        self.narration_approved
+    }
+
+    pub(in crate::app) fn test_is_approved(&self) -> bool {
+        self.test_approved
+    }
+
     pub(in crate::app) fn suspend_preview(&mut self) {
         if self.preview_path.is_some() {
             self.preview.clear();
@@ -158,7 +208,7 @@ pub(super) fn render_content(
         panel.preview_path = None;
         state.approved_result_signature.clear();
         state.approved_result_purpose = None;
-        state.action = Some(Action::Reset);
+        request_action(state, Action::Reset);
     }
     ui.colored_label(
         WARNING(),
@@ -181,7 +231,7 @@ pub(super) fn render_content(
         {
             panel.test_approved = false;
             panel.narration_approved = false;
-            state.action = Some(Action::GenerateTest);
+            request_action(state, Action::GenerateTest);
         }
         if candidate_mode
             && ui
@@ -197,7 +247,7 @@ pub(super) fn render_content(
                 .clicked()
         {
             panel.narration_approved = false;
-            state.action = Some(Action::GenerateNarration);
+            request_action(state, Action::GenerateNarration);
         }
         if !candidate_mode
             && state.result_purpose == Some(Purpose::Test)
@@ -206,9 +256,7 @@ pub(super) fn render_content(
             && !busy
         {
             if ui.button("Valider l’essai").clicked() {
-                panel.test_approved = true;
-                state.approved_result_signature = state.result_signature.clone();
-                state.approved_result_purpose = Some(Purpose::Test);
+                let _ = approve_test_result(state, panel);
             }
         }
         if !candidate_mode
@@ -222,7 +270,7 @@ pub(super) fn render_content(
                 )
                 .clicked()
         {
-            state.action = Some(Action::GenerateNarration);
+            request_action(state, Action::GenerateNarration);
         }
         let can_approve = state.status == Status::ReadyToInsert
             && state.result_purpose == Some(Purpose::Narration)
@@ -232,9 +280,7 @@ pub(super) fn render_content(
             && !changed
             && state.result_path.is_some();
         if !candidate_mode && can_approve && !panel.narration_approved && ui.button("Valider la narration").clicked() {
-            state.approved_result_signature = state.result_signature.clone();
-            state.approved_result_purpose = Some(Purpose::Narration);
-            panel.narration_approved = true;
+            let _ = approve_narration_result(state, panel);
         }
         let can_insert = panel.narration_approved
             && state.approved_result_purpose == Some(Purpose::Narration)
@@ -252,7 +298,7 @@ pub(super) fn render_content(
             )
             .clicked()
         {
-            state.action = Some(Action::Insert);
+            request_action(state, Action::Insert);
         }
     });
 }

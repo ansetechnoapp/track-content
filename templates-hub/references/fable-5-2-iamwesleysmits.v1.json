@@ -1,0 +1,13 @@
+{
+  "$schema": "../../native/track-content-desktop/resources/editing-studio/template-reference.v1.schema.json",
+  "id": "fable-5-2-iamwesleysmits",
+  "version": 1,
+  "creator": "@iamwesleysmits",
+  "platform": "X",
+  "discoveryPageUrl": "https://skillry.dev/ai-videos/fable5-2/iamwesleysmits-599912",
+  "originalPostUrl": "https://x.com/iamwesleysmits/status/2120230414568599912",
+  "sourceVideoUrl": "https://media.skillry.dev/fable-5-2/iamwesleysmits-599912/video.098948ba5b.w1920.mp4",
+  "durationUs": 47550000,
+  "rightsStatus": "unverified",
+  "intendedUse": "visual_analysis_only"
+}

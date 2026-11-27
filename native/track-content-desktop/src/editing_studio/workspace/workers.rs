@@ -232,6 +232,18 @@ impl Workspace {
         self.poll_player();
     }
 
+    /// Starts the background Design → Composition synchronization on demand,
+    /// e.g. from the live `studio_design_review` control.
+    pub fn start_design_composition_sync(
+        &mut self,
+        ctx: &egui::Context,
+        design_timeline_trim_active: bool,
+    ) {
+        let mut sync = std::mem::take(&mut self.design_composition_sync);
+        sync.start(self, ctx, design_timeline_trim_active);
+        self.design_composition_sync = sync;
+    }
+
     fn poll_design_composition_sync(
         &mut self,
         ctx: &egui::Context,

@@ -13,13 +13,28 @@
     "timeout_ms": {"type": "integer", "minimum": 1000, "maximum": 60000, "default": 15000},
     "command": {
       "oneOf": [
-        {"type":"object","additionalProperties":false,"required":["action","project_id"],"properties":{"action":{"const":"studio_reveal"},"project_id":{"$ref":"#/$defs/id"},"view":{"enum":["design","frame","video","timeline"],"default":"design"}}},
-        {"type":"object","additionalProperties":false,"required":["action","project_id","composition_id"],"properties":{"action":{"const":"studio_timeline"},"project_id":{"$ref":"#/$defs/id"},"composition_id":{"$ref":"#/$defs/id"},"clip_id":{"anyOf":[{"$ref":"#/$defs/id"},{"type":"null"}]},"playhead_us":{"anyOf":[{"type":"integer","minimum":0,"maximum":21600000000},{"type":"null"}]},"zoom":{"anyOf":[{"type":"number","minimum":0.1,"maximum":1000000},{"type":"null"}]},"start_seconds":{"anyOf":[{"type":"number","minimum":0,"maximum":21600},{"type":"null"}]}}},
+        {"type":"object","additionalProperties":false,"required":["action","project_id"],"properties":{"action":{"const":"studio_reveal"},"project_id":{"$ref":"#/$defs/id"},"view":{"enum":["design","frame","video","montage_video","comparison","comparaison","references","timeline","text","text_audio","text_audio_workbench","audio","audio_workbench","audio_workshop","script_visuals","rhythm","code_artefacts"],"default":"design"}}},
+        {"type":"object","additionalProperties":false,"required":["action","project_id","operation"],"properties":{"action":{"const":"studio_audio_tts"},"project_id":{"$ref":"#/$defs/id"},"operation":{"$ref":"#/$defs/studioAudioTtsOperation"}}},
+        {"type":"object","additionalProperties":false,"required":["action","project_id","review"],"properties":{"action":{"const":"studio_review_control"},"project_id":{"$ref":"#/$defs/id"},"review":{"$ref":"#/$defs/studioReviewOperation"}}},
+        {"type":"object","additionalProperties":false,"required":["action","preferences"],"properties":{"action":{"const":"shell_preferences"},"preferences":{"$ref":"#/$defs/shellPreferences"}}},
+        {"type":"object","additionalProperties":false,"required":["action","operation"],"properties":{"action":{"const":"work_panel_control"},"operation":{"$ref":"#/$defs/workPanelOperation"}}},
+        {"type":"object","additionalProperties":false,"required":["action","project_id"],"anyOf":[{"required":["composition_panel"],"properties":{"composition_panel":{"not":{"type":"null"}}}},{"required":["rhythm_tool"],"properties":{"rhythm_tool":{"not":{"type":"null"}}}},{"required":["workspace_panel_open"],"properties":{"workspace_panel_open":{"not":{"type":"null"}}}},{"required":["inspector_panel_open"],"properties":{"inspector_panel_open":{"not":{"type":"null"}}}},{"required":["view_visibility"],"properties":{"view_visibility":{"not":{"type":"null"}}}},{"required":["design_board_columns"],"properties":{"design_board_columns":{"not":{"type":"null"}}}}],"properties":{"action":{"const":"studio_panels"},"project_id":{"$ref":"#/$defs/id"},"composition_panel":{"anyOf":[{"enum":["sequences","media","skills","effects","quiz","template"]},{"type":"null"}]},"rhythm_tool":{"anyOf":[{"enum":["broll","recap","sequencer"]},{"type":"null"}]},"workspace_panel_open":{"type":["boolean","null"]},"inspector_panel_open":{"type":["boolean","null"]},"view_visibility":{"anyOf":[{"type":"array","minItems":1,"maxItems":10,"uniqueItems":true,"items":{"type":"object","additionalProperties":false,"required":["view","visible"],"properties":{"view":{"enum":["montage_video","comparison","design","frame","video","timeline","text_audio_workbench","audio_workbench","script_visuals","rhythm","code_artefacts"]},"visible":{"type":"boolean"}}}},{"type":"null"}]},"design_board_columns":{"anyOf":[{"type":"integer","minimum":1,"maximum":6},{"type":"null"}]}}},
+        {"type":"object","additionalProperties":false,"required":["action","project_id","composition_id"],"properties":{"action":{"const":"studio_timeline"},"project_id":{"$ref":"#/$defs/id"},"composition_id":{"$ref":"#/$defs/id"},"clip_id":{"anyOf":[{"$ref":"#/$defs/id"},{"type":"null"}]},"playhead_us":{"anyOf":[{"type":"integer","minimum":0,"maximum":21600000000},{"type":"null"}]},"zoom":{"anyOf":[{"type":"number","minimum":0.1,"maximum":1000000},{"type":"null"}]},"start_seconds":{"anyOf":[{"type":"number","minimum":0,"maximum":21600},{"type":"null"}]},"selected_clip_ids":{"anyOf":[{"type":"array","items":{"$ref":"#/$defs/id"},"maxItems":256},{"type":"null"}]},"selected_track_id":{"anyOf":[{"$ref":"#/$defs/id"},{"const":""},{"type":"null"}]},"snap_enabled":{"type":["boolean","null"]},"main_track_magnet_enabled":{"type":["boolean","null"]},"work_area":{"anyOf":[{"$ref":"#/$defs/work_area"},{"type":"null"}]}}},
+        {"type":"object","additionalProperties":false,"required":["action","project_id","composition_id","live_action"],"properties":{"action":{"const":"studio_timeline_action"},"project_id":{"$ref":"#/$defs/id"},"composition_id":{"$ref":"#/$defs/id"},"live_action":{"$ref":"#/$defs/timeline_live_action"}}},
+        {"type":"object","additionalProperties":false,"required":["action","project_id","operation"],"properties":{"action":{"const":"studio_chronology"},"project_id":{"$ref":"#/$defs/id"},"operation":{"$ref":"#/$defs/studioChronologyOperation"}}},
+        {"type":"object","additionalProperties":false,"required":["action","project_id","operation"],"properties":{"action":{"const":"studio_render_control"},"project_id":{"$ref":"#/$defs/id"},"operation":{"$ref":"#/$defs/studioRenderOperation"}}},
+        {"type":"object","additionalProperties":false,"required":["action","project_id","operation"],"properties":{"action":{"const":"studio_silence_control"},"project_id":{"$ref":"#/$defs/id"},"operation":{"$ref":"#/$defs/studioSilenceOperation"}}},
+        {"type":"object","additionalProperties":false,"required":["action","project_id","operation"],"properties":{"action":{"const":"studio_speech_control"},"project_id":{"$ref":"#/$defs/id"},"operation":{"$ref":"#/$defs/studioSpeechOperation"}}},
+        {"type":"object","additionalProperties":false,"required":["action","project_id","operation"],"properties":{"action":{"const":"studio_video_capture_control"},"project_id":{"$ref":"#/$defs/id"},"operation":{"$ref":"#/$defs/studioVideoCaptureOperation"}}},
+        {"type":"object","additionalProperties":false,"required":["action","project_id","operation"],"properties":{"action":{"const":"studio_script_visuals_control"},"project_id":{"$ref":"#/$defs/id"},"operation":{"$ref":"#/$defs/studioScriptVisualsOperation"}}},
+        {"type":"object","additionalProperties":false,"required":["action","project_id","operation"],"properties":{"action":{"const":"studio_skills_control"},"project_id":{"$ref":"#/$defs/id"},"operation":{"$ref":"#/$defs/studioSkillsOperation"}}},
+        {"type":"object","additionalProperties":false,"required":["action","project_id","operation"],"properties":{"action":{"const":"studio_capcut_control"},"project_id":{"$ref":"#/$defs/id"},"operation":{"$ref":"#/$defs/studioCapcutOperation"}}},
+        {"type":"object","additionalProperties":false,"required":["action","operation"],"properties":{"action":{"const":"browser_control"},"operation":{"$ref":"#/$defs/browserControlOperation"}}},
         {"type":"object","additionalProperties":false,"required":["action","project_id","lease_id","owner_run_id"],"properties":{"action":{"const":"canvas_renderer_acquire"},"project_id":{"$ref":"#/$defs/id"},"lease_id":{"$ref":"#/$defs/id"},"owner_run_id":{"$ref":"#/$defs/id"}}},
         {"type":"object","additionalProperties":false,"required":["action","project_id","lease_id","owner_run_id"],"properties":{"action":{"const":"canvas_renderer_release"},"project_id":{"$ref":"#/$defs/id"},"lease_id":{"$ref":"#/$defs/id"},"owner_run_id":{"$ref":"#/$defs/id"}}},
         {"type":"object","additionalProperties":false,"required":["action","project_id","lease_id","owner_run_id","url"],"properties":{"action":{"const":"canvas_renderer_authorize"},"project_id":{"$ref":"#/$defs/id"},"lease_id":{"$ref":"#/$defs/id"},"owner_run_id":{"$ref":"#/$defs/id"},"url":{"type":"string","pattern":"^http://127\\.0\\.0\\.1:[0-9]+/\\?"}}},
         {"type":"object","additionalProperties":false,"required":["action","project_id","lease_id","owner_run_id"],"properties":{"action":{"const":"canvas_renderer_quarantine"},"project_id":{"$ref":"#/$defs/id"},"lease_id":{"$ref":"#/$defs/id"},"owner_run_id":{"$ref":"#/$defs/id"}}},
-        {"type": "object", "additionalProperties": false, "required": ["action", "destination"], "properties": {"action": {"const": "navigate"}, "destination": {"$ref": "#/$defs/id"}}},
+        {"type": "object", "additionalProperties": false, "required": ["action", "destination"], "properties": {"action": {"const": "navigate"}, "destination": {"enum": ["home","history","sites","browser","scripts","agent-scripts","settings","editing-studio","hyperframes-studio","motion","module:motion","production","projects","import","dossier","project-media","tools"]}}},
         {"type": "object", "additionalProperties": false, "required": ["action", "project_id"], "properties": {"action": {"const": "select_project"}, "project_id": {"$ref": "#/$defs/id"}}},
         {"type": "object", "additionalProperties": false, "required": ["action", "tab"], "properties": {"action": {"const": "panel"}, "tab": {"$ref": "#/$defs/id"}}},
         {"type": "object", "additionalProperties": false, "required": ["action", "url"], "properties": {"action": {"const": "browser_navigate"}, "url": {"type": "string", "pattern": "^https?://"}}},
@@ -36,12 +51,285 @@
     "id": {"type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[A-Za-z0-9._:-]+$"},
     "coordinate":{"type":"number","minimum":0,"maximum":20000},
     "delta":{"type":"number","minimum":-10000,"maximum":10000},
+    "studioVoice": {"type":"string","enum":["male","female","denise","ariane","charline"]},
+    "studioAudioTtsOperation": {
+      "oneOf": [
+        {"type":"object","additionalProperties":false,"required":["action","text","purpose","voice","language","profile"],"properties":{"action":{"const":"open"},"text":{"type":"string","minLength":1,"maxLength":1500,"pattern":"\\S"},"purpose":{"const":"audition"},"voice":{"$ref":"#/$defs/studioVoice"},"language":{"enum":["auto","fr","en","es","it","de","pt"]},"profile":{"enum":["natural","warm","clear","dynamic"]}}},
+        {"type":"object","additionalProperties":false,"required":["action","text","purpose","voice","language","profile"],"properties":{"action":{"const":"generate"},"text":{"type":"string","minLength":1,"maxLength":1500,"pattern":"\\S"},"purpose":{"const":"audition"},"voice":{"$ref":"#/$defs/studioVoice"},"language":{"enum":["auto","fr","en","es","it","de","pt"]},"profile":{"enum":["natural","warm","clear","dynamic"]}}},
+        {"type":"object","additionalProperties":false,"required":["action","text","purpose","voice","language","profile"],"properties":{"action":{"const":"open"},"text":{"type":"string","minLength":1,"maxLength":20000,"pattern":"\\S"},"purpose":{"const":"narration"},"voice":{"$ref":"#/$defs/studioVoice"},"language":{"enum":["auto","fr","en","es","it","de","pt"]},"profile":{"enum":["natural","warm","clear","dynamic"]}}},
+        {"type":"object","additionalProperties":false,"required":["action","text","purpose","voice","language","profile"],"properties":{"action":{"const":"generate"},"text":{"type":"string","minLength":1,"maxLength":20000,"pattern":"\\S"},"purpose":{"const":"narration"},"voice":{"$ref":"#/$defs/studioVoice"},"language":{"enum":["auto","fr","en","es","it","de","pt"]},"profile":{"enum":["natural","warm","clear","dynamic"]}}},
+        {"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"const":"approve"}}},
+        {"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"const":"insert"}}},
+        {"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"const":"close"}}},
+        {"type":"object","additionalProperties":false,"required":["action","text","voice"],"properties":{"action":{"const":"open_gemini"},"text":{"type":"string","minLength":1,"maxLength":20000,"pattern":"\\S"},"voice":{"allOf":[{"$ref":"#/$defs/id"},{"type":"string","maxLength":80}]},"style":{"type":"string","maxLength":500,"default":""},"model":{"type":"string","maxLength":80,"default":""},"max_chars_per_chunk":{"anyOf":[{"type":"integer","minimum":500,"maximum":12000},{"type":"null"}]}}},
+        {"type":"object","additionalProperties":false,"required":["action","text","purpose","voice","authorization"],"properties":{"action":{"const":"generate_gemini"},"text":{"type":"string","minLength":1,"maxLength":1500,"pattern":"\\S"},"purpose":{"const":"audition"},"voice":{"allOf":[{"$ref":"#/$defs/id"},{"type":"string","maxLength":80}]},"style":{"type":"string","maxLength":500,"default":""},"model":{"type":"string","maxLength":80,"default":""},"max_chars_per_chunk":{"anyOf":[{"type":"integer","minimum":500,"maximum":12000},{"type":"null"}]},"authorization":{"const":"demande-explicite"}}},
+        {"type":"object","additionalProperties":false,"required":["action","text","purpose","voice","authorization"],"properties":{"action":{"const":"generate_gemini"},"text":{"type":"string","minLength":1,"maxLength":20000,"pattern":"\\S"},"purpose":{"const":"narration"},"voice":{"allOf":[{"$ref":"#/$defs/id"},{"type":"string","maxLength":80}]},"style":{"type":"string","maxLength":500,"default":""},"model":{"type":"string","maxLength":80,"default":""},"max_chars_per_chunk":{"anyOf":[{"type":"integer","minimum":500,"maximum":12000},{"type":"null"}]},"authorization":{"const":"demande-explicite"}}},
+        {"type":"object","additionalProperties":false,"required":["action","purpose"],"properties":{"action":{"const":"approve_gemini"},"purpose":{"enum":["audition","narration"]}}},
+        {"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"const":"insert_gemini"}}},
+        {"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"const":"reset_gemini"}}},
+        {"type":"object","additionalProperties":false,"required":["action","clip_id"],"properties":{"action":{"const":"regenerate_candidate"},"clip_id":{"$ref":"#/$defs/id"},"text":{"anyOf":[{"type":"string","minLength":1,"maxLength":20000,"pattern":"\\S"},{"type":"null"}]},"edge_rate":{"anyOf":[{"type":"integer","minimum":-50,"maximum":100},{"type":"null"}]}}},
+        {"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"const":"refresh_project_results"}}},
+        {"type":"object","additionalProperties":false,"required":["action","request_id","composition_id","review_status"],"properties":{"action":{"const":"review_project_result"},"request_id":{"$ref":"#/$defs/id"},"composition_id":{"$ref":"#/$defs/id"},"review_status":{"enum":["pending","approved","rejected"]}}}
+      ],
+      "allOf": [
+        {"if":{"required":["language"],"properties":{"language":{"enum":["en","es","it","de","pt"]}}},"then":{"properties":{"voice":{"enum":["male","female"]}}}}
+      ]
+    },
+    "studioReviewOperation": {
+      "oneOf": [
+        {"type":"object","required":["review"],"properties":{"review":{"const":"comparison"}},"$ref":"#/$defs/studioComparisonReview"},
+        {"type":"object","required":["review"],"properties":{"review":{"const":"video"}},"$ref":"#/$defs/studioVideoReview"},
+        {"type":"object","required":["review"],"properties":{"review":{"const":"design"}},"$ref":"#/$defs/studioDesignReview"}
+      ]
+    },
+    "studioComparisonReview": {
+      "type":"object",
+      "additionalProperties":false,
+      "anyOf":[
+        {"required":["transport"],"properties":{"transport":{"not":{"type":"null"}}}},
+        {"required":["step_frames"],"properties":{"step_frames":{"not":{"type":"null"}}}},
+        {"required":["slot"],"properties":{"slot":{"not":{"type":"null"}}}},
+        {"required":["linked"],"properties":{"linked":{"not":{"type":"null"}}}},
+        {"required":["montage_linked"],"properties":{"montage_linked":{"not":{"type":"null"}}}},
+        {"required":["visible_count"],"properties":{"visible_count":{"not":{"type":"null"}}}},
+        {"required":["focused_slot"]},
+        {"required":["refresh_catalog"],"properties":{"refresh_catalog":{"not":{"type":"null"}}}},
+        {"required":["source_id"],"properties":{"source_id":{"not":{"type":"null"}}}},
+        {"required":["clear_slot"],"properties":{"clear_slot":{"not":{"type":"null"}}}},
+        {"required":["solo_audio"],"properties":{"solo_audio":{"not":{"type":"null"}}}},
+        {"required":["mute_montage_on_example_audio"],"properties":{"mute_montage_on_example_audio":{"not":{"type":"null"}}}},
+        {"required":["seek_us"],"properties":{"seek_us":{"not":{"type":"null"}}}},
+        {"required":["loop_in_us"]},
+        {"required":["loop_out_us"]},
+        {"required":["loop_enabled"],"properties":{"loop_enabled":{"not":{"type":"null"}}}}
+      ],
+      "properties":{
+        "review":{"const":"comparison"},
+        "transport":{"anyOf":[{"enum":["play_pause","pause","step"]},{"type":"null"}]},
+        "step_frames":{"anyOf":[{"type":"integer","minimum":-1000,"maximum":1000},{"type":"null"}]},
+        "slot":{"anyOf":[{"type":"integer","minimum":1,"maximum":4},{"type":"null"}]},
+        "linked":{"type":["boolean","null"]},
+        "montage_linked":{"type":["boolean","null"]},
+        "visible_count":{"anyOf":[{"type":"integer","minimum":1,"maximum":4},{"type":"null"}]},
+        "focused_slot":{"anyOf":[{"type":"integer","minimum":1,"maximum":4},{"type":"null"}]},
+        "refresh_catalog":{"type":["boolean","null"]},
+        "source_id":{"anyOf":[{"$ref":"#/$defs/id"},{"type":"null"}]},
+        "clear_slot":{"type":["boolean","null"]},
+        "solo_audio":{"type":["boolean","null"]},
+        "mute_montage_on_example_audio":{"type":["boolean","null"]},
+        "seek_us":{"anyOf":[{"type":"integer","minimum":0,"maximum":21600000000},{"type":"null"}]},
+        "loop_in_us":{"anyOf":[{"type":"integer","minimum":0,"maximum":21600000000},{"type":"null"}]},
+        "loop_out_us":{"anyOf":[{"type":"integer","minimum":0,"maximum":21600000000},{"type":"null"}]},
+        "loop_enabled":{"type":["boolean","null"]}
+      },
+      "allOf":[
+        {"if":{"required":["step_frames"],"properties":{"step_frames":{"not":{"type":"null"}}}},"then":{"required":["transport"],"properties":{"transport":{"const":"step"},"step_frames":{"type":"integer","minimum":-1000,"maximum":1000,"not":{"const":0}}}}},
+        {"if":{"required":["transport"],"properties":{"transport":{"const":"step"}}},"then":{"required":["step_frames"],"properties":{"step_frames":{"type":"integer","minimum":-1000,"maximum":1000,"not":{"const":0}}}}},
+        {"if":{"required":["linked"],"properties":{"linked":{"not":{"type":"null"}}}},"then":{"required":["slot"],"properties":{"slot":{"type":"integer","minimum":1,"maximum":4}}}},
+        {"if":{"anyOf":[{"required":["source_id"]},{"required":["clear_slot"]},{"required":["solo_audio"]},{"required":["seek_us"]},{"required":["loop_in_us"]},{"required":["loop_out_us"]},{"required":["loop_enabled"]}]},"then":{"required":["slot"]}},
+        {"if":{"required":["clear_slot"],"properties":{"clear_slot":{"const":true}}},"then":{"not":{"anyOf":[{"required":["linked"],"properties":{"linked":{"not":{"type":"null"}}}},{"required":["solo_audio"],"properties":{"solo_audio":{"not":{"type":"null"}}}},{"required":["seek_us"],"properties":{"seek_us":{"not":{"type":"null"}}}},{"required":["loop_in_us"]},{"required":["loop_out_us"]},{"required":["loop_enabled"],"properties":{"loop_enabled":{"not":{"type":"null"}}}}]}}}
+      ]
+    },
+    "studioVideoReview": {
+      "type":"object",
+      "additionalProperties":false,
+      "anyOf":[
+        {"required":["transport"],"properties":{"transport":{"not":{"type":"null"}}}},
+        {"required":["step_frames"],"properties":{"step_frames":{"not":{"type":"null"}}}},
+        {"required":["render_id"],"properties":{"render_id":{"not":{"type":"null"}}}},
+        {"required":["version_id"],"properties":{"version_id":{"not":{"type":"null"}}}}
+      ],
+      "properties":{
+        "review":{"const":"video"},
+        "transport":{"anyOf":[{"enum":["play_pause","pause","step","first","last"]},{"type":"null"}]},
+        "step_frames":{"anyOf":[{"type":"integer","minimum":-1000,"maximum":1000},{"type":"null"}]},
+        "render_id":{"anyOf":[{"$ref":"#/$defs/id"},{"type":"null"}]},
+        "version_id":{"anyOf":[{"$ref":"#/$defs/id"},{"type":"null"}]}
+      },
+      "allOf":[
+        {"not":{"required":["render_id","version_id"],"properties":{"render_id":{"not":{"type":"null"}},"version_id":{"not":{"type":"null"}}}}},
+        {"not":{"required":["render_id","transport"],"properties":{"render_id":{"not":{"type":"null"}},"transport":{"not":{"type":"null"}}}}},
+        {"if":{"required":["step_frames"],"properties":{"step_frames":{"not":{"type":"null"}}}},"then":{"required":["transport"],"properties":{"transport":{"const":"step"},"step_frames":{"type":"integer","minimum":-1000,"maximum":1000,"not":{"const":0}}}}},
+        {"if":{"required":["transport"],"properties":{"transport":{"const":"step"}}},"then":{"required":["step_frames"],"properties":{"step_frames":{"type":"integer","minimum":-1000,"maximum":1000,"not":{"const":0}}}}}
+      ]
+    },
+    "studioDesignReview": {
+      "type":"object",
+      "additionalProperties":false,
+      "anyOf":[
+        {"required":["revision_id"],"properties":{"revision_id":{"not":{"type":"null"}}}},
+        {"required":["anchor_mode"],"properties":{"anchor_mode":{"not":{"type":"null"}}}},
+        {"required":["zoom"],"properties":{"zoom":{"not":{"type":"null"}}}},
+        {"required":["fit"],"properties":{"fit":{"not":{"type":"null"}}}},
+        {"required":["compare"],"properties":{"compare":{"not":{"type":"null"}}}},
+        {"required":["pan"],"properties":{"pan":{"not":{"type":"null"}}}},
+        {"required":["sync_composition"],"properties":{"sync_composition":{"not":{"type":"null"}}}}
+      ],
+      "properties":{
+        "review":{"const":"design"},
+        "revision_id":{"anyOf":[{"$ref":"#/$defs/id"},{"type":"null"}]},
+        "anchor_mode":{"anyOf":[{"enum":["none","general","point","region"]},{"type":"null"}]},
+        "zoom":{"anyOf":[{"type":"number","minimum":0.4,"maximum":5.0},{"type":"null"}]},
+        "fit":{"type":["boolean","null"]},
+        "compare":{"type":["boolean","null"]},
+        "pan":{"anyOf":[{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number","minimum":-10000,"maximum":10000}},{"type":"null"}]},
+        "sync_composition":{"type":["boolean","null"]}
+      },
+      "allOf":[
+        {"not":{"required":["fit","zoom"],"properties":{"fit":{"const":true},"zoom":{"not":{"type":"null"}}}}},
+        {"not":{"required":["fit","pan"],"properties":{"fit":{"const":true},"pan":{"not":{"type":"null"}}}}}
+      ]
+    },
+    "studioVideoCaptureOperation": {
+      "oneOf": [
+        {"type":"object","additionalProperties":false,"required":["action","video_path"],"properties":{"action":{"const":"select_video"},"video_path":{"type":"string","minLength":1,"maxLength":4096}}},
+        {"type":"object","additionalProperties":false,"required":["action","mode"],"properties":{"action":{"const":"set_mode"},"mode":{"enum":["intelligent","every_second"]}}},
+        {"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"const":"extract"}}},
+        {"type":"object","additionalProperties":false,"required":["action","index"],"properties":{"action":{"const":"select_frame"},"index":{"type":"integer","minimum":0,"maximum":100000}}},
+        {"type":"object","additionalProperties":false,"required":["action","delta"],"properties":{"action":{"const":"step_frame"},"delta":{"type":"integer","minimum":-1000,"maximum":1000}}},
+        {"type":"object","additionalProperties":false,"required":["action","confirm"],"properties":{"action":{"const":"purge"},"confirm":{"type":"boolean"}}}
+      ]
+    },
+    "studioScriptVisualsOperation": {
+      "oneOf": [
+        {"type":"object","additionalProperties":false,"required":["action"],"anyOf":[{"required":["placement_id"]},{"required":["candidate_id"]},{"required":["passage_id"]}],"properties":{"action":{"const":"select"},"placement_id":{"anyOf":[{"$ref":"#/$defs/id"},{"type":"null"}]},"candidate_id":{"anyOf":[{"$ref":"#/$defs/id"},{"type":"null"}]},"passage_id":{"anyOf":[{"$ref":"#/$defs/id"},{"type":"null"}]}}},
+        {"type":"object","additionalProperties":false,"required":["action","confirm_discard_dirty"],"properties":{"action":{"const":"reload_document"},"confirm_discard_dirty":{"type":"boolean"}}},
+        {"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"const":"save_draft"}}}
+      ]
+    },
     "inputEvent":{"oneOf":[
       {"type":"object","additionalProperties":false,"required":["type","x","y"],"properties":{"type":{"const":"click"},"x":{"$ref":"#/$defs/coordinate"},"y":{"$ref":"#/$defs/coordinate"}}},
       {"type":"object","additionalProperties":false,"required":["type","x","y","phase"],"properties":{"type":{"const":"pointer"},"x":{"$ref":"#/$defs/coordinate"},"y":{"$ref":"#/$defs/coordinate"},"phase":{"enum":["move","down","up"]}}},
       {"type":"object","additionalProperties":false,"required":["type","text"],"properties":{"type":{"const":"text"},"text":{"type":"string","minLength":1,"maxLength":32768}}},
       {"type":"object","additionalProperties":false,"required":["type","key"],"properties":{"type":{"const":"key"},"key":{"$ref":"#/$defs/id"},"modifiers":{"type":"object","additionalProperties":false,"properties":{"ctrl":{"type":"boolean"},"shift":{"type":"boolean"},"alt":{"type":"boolean"}}}}},
       {"type":"object","additionalProperties":false,"required":["type","x","y","delta_x","delta_y"],"properties":{"type":{"const":"scroll"},"x":{"$ref":"#/$defs/coordinate"},"y":{"$ref":"#/$defs/coordinate"},"delta_x":{"$ref":"#/$defs/delta"},"delta_y":{"$ref":"#/$defs/delta"}}}
-    ]}
+    ]},
+    "work_area":{"oneOf":[
+      {"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"const":"clear"}}},
+      {"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"const":"mark_selected_clip"}}},
+      {"type":"object","additionalProperties":false,"required":["action","time_us"],"properties":{"action":{"const":"set_in"},"time_us":{"type":"integer","minimum":0,"maximum":21600000000}}},
+      {"type":"object","additionalProperties":false,"required":["action","time_us"],"properties":{"action":{"const":"set_out"},"time_us":{"type":"integer","minimum":0,"maximum":21600000000}}},
+      {"type":"object","additionalProperties":false,"required":["action","in_us","out_us","track_ids"],"properties":{"action":{"const":"set"},"in_us":{"type":"integer","minimum":0,"maximum":21600000000},"out_us":{"type":"integer","minimum":0,"maximum":21600000000},"track_ids":{"type":"array","items":{"$ref":"#/$defs/id"}}}},
+      {"type":"object","additionalProperties":false,"required":["action","track_ids"],"properties":{"action":{"const":"set_tracks"},"track_ids":{"type":"array","items":{"$ref":"#/$defs/id"}}}}
+    ]},
+    "shellPreferences":{
+      "type":"object",
+      "additionalProperties":false,
+      "anyOf":[
+        {"required":["ui_appearance"]},
+        {"required":["ui_density"]},
+        {"required":["browser_restore_tabs"]},
+        {"required":["panel_visible"]},
+        {"required":["panel_dock"]},
+        {"required":["panel_expanded"]},
+        {"required":["editing_studio_compact_layout"]},
+        {"required":["reset_layout"],"properties":{"reset_layout":{"const":true}}}
+      ],
+      "allOf":[
+        {"not":{"required":["ui_appearance","ui_density"]}},
+        {"not":{"required":["ui_appearance","browser_restore_tabs"]}},
+        {"not":{"required":["ui_density","browser_restore_tabs"]}},
+        {"if":{"required":["reset_layout"],"properties":{"reset_layout":{"const":true}}},"then":{"not":{"anyOf":[{"required":["ui_appearance"]},{"required":["ui_density"]},{"required":["browser_restore_tabs"]},{"required":["panel_visible"]},{"required":["panel_dock"]},{"required":["panel_expanded"]},{"required":["editing_studio_compact_layout"]}]}}},
+        {"if":{"required":["panel_visible","panel_expanded"],"properties":{"panel_visible":{"const":false},"panel_expanded":{"const":true}}},"then":false}
+      ],
+      "properties":{
+        "ui_appearance":{"enum":["light","dark","auto"]},
+        "ui_density":{"enum":["standard","compact"]},
+        "browser_restore_tabs":{"type":"boolean"},
+        "panel_visible":{"type":"boolean"},
+        "panel_dock":{"enum":["right","bottom"]},
+        "panel_expanded":{"type":"boolean"},
+        "editing_studio_compact_layout":{"type":"boolean"},
+        "reset_layout":{"type":"boolean","default":false}
+      }
+    },
+    "workPanelOperation":{"oneOf":[
+      {"type":"object","additionalProperties":false,"required":["action","tab"],"properties":{"action":{"const":"close_tab"},"tab":{"enum":["terminal","journal","ports","browser","artifact-preview","media-viewer","dossier"]}}},
+      {"type":"object","additionalProperties":false,"required":["action","folder_id"],"properties":{"action":{"const":"open_dossier"},"folder_id":{"$ref":"#/$defs/id"},"active_document":{"anyOf":[{"$ref":"#/$defs/dossierDocument"},{"type":"null"}]}}},
+      {"type":"object","additionalProperties":false,"required":["action","active_document"],"properties":{"action":{"const":"select_document"},"active_document":{"$ref":"#/$defs/dossierDocument"}}},
+      {"type":"object","additionalProperties":false,"required":["action","path"],"properties":{"action":{"const":"open_media"},"path":{"type":"string","minLength":1,"maxLength":4096,"pattern":"^(?:[A-Za-z]:[\\\\/]|\\\\\\\\|/)"}}},
+      {"type":"object","additionalProperties":false,"required":["action","artifact_id"],"properties":{"action":{"const":"open_artifact_preview"},"artifact_id":{"$ref":"#/$defs/id"}}},
+      {"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"const":"close_media"}}}
+    ]},
+    "dossierDocument":{"anyOf":[
+      {"enum":["Info.md","plan.md","Prompts.md","users.md"]},
+      {"type":"string","maxLength":167,"pattern":"^prompt:(?:(?:[^./\\\\:][^/\\\\:]*|\\.[^./\\\\:][^/\\\\:]*|\\.\\.[^/\\\\:]+)|Scenes/(?:[^./\\\\:][^/\\\\:]*|\\.[^./\\\\:][^/\\\\:]*|\\.\\.[^/\\\\:]+))$"}
+    ]},
+    "studioRenderOperation": {
+      "oneOf": [
+        {"type":"object","additionalProperties":false,"required":["action","composition_id","expected_revision"],"properties":{"action":{"const":"start_full_export"},"composition_id":{"$ref":"#/$defs/id"},"expected_revision":{"type":"integer","minimum":0}}},
+        {"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"const":"cancel_export"}}},
+        {"type":"object","additionalProperties":false,"required":["action","composition_id","expected_revision"],"dependentRequired":{"in_us":["out_us"],"out_us":["in_us"]},"properties":{"action":{"const":"start_work_area_subrender"},"composition_id":{"$ref":"#/$defs/id"},"expected_revision":{"type":"integer","minimum":0},"in_us":{"type":"integer","minimum":0,"maximum":21600000000},"out_us":{"type":"integer","minimum":0,"maximum":21600000000}}},
+        {"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"const":"stop_subrender"}}}
+      ]
+    },
+    "studioSilenceOperation": {
+      "oneOf": [
+        {"type":"object","additionalProperties":false,"required":["action","composition_id","clip_id"],"properties":{"action":{"const":"analyze"},"composition_id":{"$ref":"#/$defs/id"},"clip_id":{"$ref":"#/$defs/id"},"threshold_db":{"type":"number","minimum":-60,"maximum":-6},"minimum_silence_seconds":{"type":"number","minimum":0.2,"maximum":5},"edge_padding_seconds":{"type":"number","minimum":0,"maximum":0.5}}},
+        {"type":"object","additionalProperties":false,"required":["action","index","included"],"properties":{"action":{"const":"set_range_included"},"index":{"type":"integer","minimum":0,"maximum":100000},"included":{"type":"boolean"}}},
+        {"type":"object","additionalProperties":false,"required":["action","included"],"properties":{"action":{"const":"set_all_ranges_included"},"included":{"type":"boolean"}}},
+        {"type":"object","additionalProperties":false,"required":["action","composition_id","expected_revision"],"properties":{"action":{"const":"apply"},"composition_id":{"$ref":"#/$defs/id"},"expected_revision":{"type":"integer","minimum":0},"confirm_full_clip_removal":{"type":"boolean","default":false}}},
+        {"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"const":"cancel"}}}
+      ]
+    },
+    "studioSpeechOperation": {
+      "oneOf": [
+        {"type":"object","additionalProperties":false,"required":["action","composition_id","clip_id"],"properties":{"action":{"const":"analyze"},"composition_id":{"$ref":"#/$defs/id"},"clip_id":{"$ref":"#/$defs/id"},"sensitivity":{"enum":["prudent","normal","agressif"]}}},
+        {"type":"object","additionalProperties":false,"required":["action","segment_index","category"],"properties":{"action":{"const":"set_category"},"segment_index":{"type":"integer","minimum":0,"maximum":100000},"category":{"enum":["spoken_visible","spoken_hidden","non_spoken"]}}},
+        {"type":"object","additionalProperties":false,"required":["action","composition_id","expected_revision"],"properties":{"action":{"const":"apply"},"composition_id":{"$ref":"#/$defs/id"},"expected_revision":{"type":"integer","minimum":0}}},
+        {"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"const":"cancel"}}},
+        {"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"const":"reset"}}}
+      ]
+    },
+    "studioChronologyOperation": {
+      "oneOf": [
+        {"type":"object","additionalProperties":false,"required":["action","composition_id"],"properties":{"action":{"const":"select"},"composition_id":{"$ref":"#/$defs/id"}}},
+        {"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"const":"create"}}},
+        {"type":"object","additionalProperties":false,"required":["action","composition_id","name"],"properties":{"action":{"const":"rename"},"composition_id":{"$ref":"#/$defs/id"},"name":{"type":"string","minLength":1,"maxLength":80,"pattern":"\\S"}}},
+        {"type":"object","additionalProperties":false,"required":["action","composition_id"],"properties":{"action":{"const":"duplicate"},"composition_id":{"$ref":"#/$defs/id"}}},
+        {"type":"object","additionalProperties":false,"required":["action","composition_id"],"properties":{"action":{"const":"set_primary"},"composition_id":{"$ref":"#/$defs/id"}}},
+        {"type":"object","additionalProperties":false,"required":["action","composition_id","expected_revision"],"properties":{"action":{"const":"delete"},"composition_id":{"$ref":"#/$defs/id"},"expected_revision":{"type":"integer","minimum":0}}}
+      ]
+    },
+    "timeline_live_action":{"oneOf":[
+      {"enum":["undo","redo","play","pause","toggle_play","copy_selected","cut_selected","paste_at_playhead","duplicate_selected","copy_attributes","paste_attributes","group_selected","ungroup_selected","create_compound_sequence","validate_voiceover_candidate","delete_left_of_playhead","delete_right_of_playhead","seek_start","seek_end"]},
+      {"type":"object","additionalProperties":false,"required":["delete_selected"],"properties":{"delete_selected":{"type":"object","additionalProperties":false,"required":["ripple"],"properties":{"ripple":{"type":"boolean"}}}}},
+      {"type":"object","additionalProperties":false,"required":["step_frames"],"properties":{"step_frames":{"type":"object","additionalProperties":false,"required":["frames"],"properties":{"frames":{"type":"integer","minimum":-10000,"maximum":10000,"not":{"const":0}}}}}},
+      {"type":"object","additionalProperties":false,"required":["step_seconds"],"properties":{"step_seconds":{"type":"object","additionalProperties":false,"required":["seconds"],"properties":{"seconds":{"type":"number","minimum":-3600,"maximum":3600,"not":{"const":0}}}}}}
+    ]},
+    "skillSection":{"enum":["text_motion","video_montage","audio"]},
+    "skillInput":{"type":"object","additionalProperties":false,"required":["name_fr","category_fr","summary_fr","intent_fr","use_when_fr","prompt_template_fr"],"properties":{"name_fr":{"type":"string","minLength":1,"maxLength":20000,"pattern":"\\S"},"category_fr":{"type":"string","minLength":1,"maxLength":20000,"pattern":"\\S"},"summary_fr":{"type":"string","minLength":1,"maxLength":20000,"pattern":"\\S"},"intent_fr":{"type":"string","minLength":1,"maxLength":20000,"pattern":"\\S"},"use_when_fr":{"type":"string","minLength":1,"maxLength":20000,"pattern":"\\S"},"prompt_template_fr":{"type":"string","minLength":1,"maxLength":20000,"pattern":"\\S"},"markdown_guide":{"type":"string","maxLength":60000,"default":""}}},
+    "studioSkillsOperation": {
+      "oneOf": [
+        {"type":"object","additionalProperties":false,"required":["action","section","skill_id"],"properties":{"action":{"const":"open_guide"},"section":{"$ref":"#/$defs/skillSection"},"skill_id":{"$ref":"#/$defs/id"}}},
+        {"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"const":"close_guide"}}},
+        {"type":"object","additionalProperties":false,"required":["action","section","skill_id","deleted"],"properties":{"action":{"const":"set_soft_deleted"},"section":{"$ref":"#/$defs/skillSection"},"skill_id":{"$ref":"#/$defs/id"},"deleted":{"type":"boolean"}}},
+        {"type":"object","additionalProperties":false,"required":["action","section"],"properties":{"action":{"const":"restore_all"},"section":{"$ref":"#/$defs/skillSection"}}},
+        {"type":"object","additionalProperties":false,"required":["action","section","skill"],"properties":{"action":{"const":"create"},"section":{"$ref":"#/$defs/skillSection"},"skill":{"$ref":"#/$defs/skillInput"}}},
+        {"type":"object","additionalProperties":false,"required":["action","section","id","skill"],"properties":{"action":{"const":"update"},"section":{"$ref":"#/$defs/skillSection"},"id":{"$ref":"#/$defs/id"},"skill":{"$ref":"#/$defs/skillInput"}}},
+        {"type":"object","additionalProperties":false,"required":["action","section","id","confirm"],"properties":{"action":{"const":"hard_delete"},"section":{"$ref":"#/$defs/skillSection"},"id":{"$ref":"#/$defs/id"},"confirm":{"const":true}}}
+      ]
+    },
+    "studioCapcutOperation": {
+      "oneOf": [
+        {"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"const":"run_preflight"}}},
+        {"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"const":"import_captions"}}},
+        {"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"const":"retry_conversion"}}},
+        {"type":"object","additionalProperties":false,"required":["action","open"],"properties":{"action":{"const":"set_transition_workspace"},"open":{"type":"boolean"}}}
+      ]
+    },
+    "browserControlOperation": {
+      "oneOf": [
+        {"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"const":"new_tab"}}},
+        {"type":"object","additionalProperties":false,"required":["action","page_id"],"properties":{"action":{"const":"activate_tab"},"page_id":{"$ref":"#/$defs/id"}}},
+        {"type":"object","additionalProperties":false,"required":["action","page_id"],"properties":{"action":{"const":"close_tab"},"page_id":{"$ref":"#/$defs/id"}}},
+        {"type":"object","additionalProperties":false,"required":["action","direction"],"properties":{"action":{"const":"navigation"},"direction":{"enum":["back","forward","reload"]}}},
+        {"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"const":"focus_address"}}},
+        {"type":"object","additionalProperties":false,"required":["action","name"],"properties":{"action":{"const":"create_session"},"name":{"type":"string","minLength":1,"maxLength":48,"pattern":"\\S"}}},
+        {"type":"object","additionalProperties":false,"required":["action","session_id","name"],"properties":{"action":{"const":"rename_session"},"session_id":{"$ref":"#/$defs/id"},"name":{"type":"string","minLength":1,"maxLength":48,"pattern":"\\S"}}},
+        {"type":"object","additionalProperties":false,"required":["action","session_id"],"properties":{"action":{"const":"switch_session"},"session_id":{"$ref":"#/$defs/id"}}},
+        {"type":"object","additionalProperties":false,"required":["action","request_id"],"properties":{"action":{"const":"ensure_bookmark_folder"},"request_id":{"$ref":"#/$defs/id"}}}
+      ]
+    }
   }
 }

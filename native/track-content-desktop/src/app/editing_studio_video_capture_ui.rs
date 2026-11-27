@@ -4,10 +4,6 @@ use eframe::egui;
 
 use crate::editing_studio::{
     DesignAnchor, DesignAnchorTool, VideoCaptureMode, Workspace as StudioWorkspace,
-    video_capture::{
-        calculate_cache_size, capture_cache_dir, extract_video_frames, load_cached_frames,
-        purge_cache,
-    },
 };
 
 use super::editing_studio_theme::*;
@@ -77,13 +73,16 @@ pub(super) fn video_capture_board_ui(
         let (first_name, first_path) = &videos[0];
         workspace.video_capture.selected_video_path = Some(first_path.clone());
         workspace.video_capture.selected_video_name = Some(first_name.clone());
-        if let Ok(dir) = capture_cache_dir(&workspace.project_id, first_path) {
-            workspace.video_capture.total_cache_bytes = calculate_cache_size(&dir);
-            if let Ok(cached) = load_cached_frames(&dir) {
-                workspace.video_capture.frames = cached;
-                if !workspace.video_capture.frames.is_empty() {
-                    workspace.video_capture.selected_frame_index = Some(0);
-                }
+        if let Ok(summary) =
+            crate::editing_studio::video_capture::list_project_video_captures(
+                &workspace.project_id,
+                first_path,
+            )
+        {
+            workspace.video_capture.total_cache_bytes = summary.total_cache_bytes;
+            workspace.video_capture.frames = summary.frames;
+            if !workspace.video_capture.frames.is_empty() {
+                workspace.video_capture.selected_frame_index = Some(0);
             }
         }
     }
@@ -115,17 +114,16 @@ pub(super) fn video_capture_board_ui(
                     if ui.selectable_label(is_selected, name).clicked() {
                         workspace.video_capture.selected_video_name = Some(name.clone());
                         workspace.video_capture.selected_video_path = Some(path.clone());
-                        if let Ok(dir) = capture_cache_dir(&workspace.project_id, path) {
-                            workspace.video_capture.total_cache_bytes = calculate_cache_size(&dir);
-                            if let Ok(cached) = load_cached_frames(&dir) {
-                                workspace.video_capture.frames = cached;
-                                workspace.video_capture.selected_frame_index =
-                                    if workspace.video_capture.frames.is_empty() {
-                                        None
-                                    } else {
-                                        Some(0)
-                                    };
-                            }
+                        if let Ok(summary) =
+                            crate::editing_studio::video_capture::list_project_video_captures(
+                                &workspace.project_id,
+                                path,
+                            )
+                        {
+                            workspace.video_capture.total_cache_bytes = summary.total_cache_bytes;
+                            workspace.video_capture.frames = summary.frames;
+                            workspace.video_capture.selected_frame_index =
+                                (!workspace.video_capture.frames.is_empty()).then_some(0);
                         }
                     }
                 }
@@ -164,19 +162,17 @@ pub(super) fn video_capture_board_ui(
                 workspace.video_capture.error = None;
                 workspace.video_capture.status = Some("Extraction des captures en cours…".into());
 
-                match extract_video_frames(
+                match crate::editing_studio::video_capture::extract_project_video_frames(
                     &workspace.project_id,
                     &video_path,
                     workspace.video_capture.mode,
                 ) {
-                    Ok(frames) => {
+                    Ok(summary) => {
                         workspace.video_capture.is_extracting = false;
-                        if let Ok(dir) = capture_cache_dir(&workspace.project_id, &video_path) {
-                            workspace.video_capture.total_cache_bytes = calculate_cache_size(&dir);
-                        }
+                        workspace.video_capture.total_cache_bytes = summary.total_cache_bytes;
                         workspace.video_capture.status =
-                            Some(format!("{} captures extraites avec succès.", frames.len()));
-                        workspace.video_capture.frames = frames;
+                            Some(format!("{} captures extraites avec succès.", summary.frames.len()));
+                        workspace.video_capture.frames = summary.frames;
                         if !workspace.video_capture.frames.is_empty() {
                             workspace.video_capture.selected_frame_index = Some(0);
                         }
@@ -217,18 +213,28 @@ pub(super) fn video_capture_board_ui(
         );
         if purge_btn.clicked() {
             if let Some(video_path) = &workspace.video_capture.selected_video_path {
-                if let Ok(dir) = capture_cache_dir(&workspace.project_id, video_path) {
-                    let kept_hashes: Vec<String> = workspace
-                        .video_capture
-                        .frames
-                        .iter()
-                        .filter(|f| f.has_comment)
-                        .map(|f| f.sha256.clone())
-                        .collect();
-                    let _ = purge_cache(&dir, &kept_hashes);
-                    workspace.video_capture.total_cache_bytes = calculate_cache_size(&dir);
-                    if let Ok(reloaded) = load_cached_frames(&dir) {
-                        workspace.video_capture.frames = reloaded;
+                let kept_hashes: Vec<String> = workspace
+                    .video_capture
+                    .frames
+                    .iter()
+                    .filter(|f| f.has_comment)
+                    .map(|f| f.sha256.clone())
+                    .collect();
+                if let Ok(summary) =
+                    crate::editing_studio::video_capture::purge_project_video_captures(
+                        &workspace.project_id,
+                        video_path,
+                        &kept_hashes,
+                    )
+                {
+                    workspace.video_capture.total_cache_bytes = summary.remaining_cache_bytes;
+                    if let Ok(reloaded) =
+                        crate::editing_studio::video_capture::list_project_video_captures(
+                            &workspace.project_id,
+                            video_path,
+                        )
+                    {
+                        workspace.video_capture.frames = reloaded.frames;
                         workspace.video_capture.selected_frame_index =
                             if workspace.video_capture.frames.is_empty() {
                                 None

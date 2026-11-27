@@ -423,6 +423,31 @@ impl StudioStore {
         project_id: &str,
         composition_id: &str,
     ) -> Result<(), String> {
+        self.delete_composition_inner(project_id, composition_id, None, false)
+    }
+
+    pub(crate) fn delete_composition_checked(
+        &mut self,
+        project_id: &str,
+        composition_id: &str,
+        expected_revision: u64,
+        require_not_last: bool,
+    ) -> Result<(), String> {
+        self.delete_composition_inner(
+            project_id,
+            composition_id,
+            Some(expected_revision),
+            require_not_last,
+        )
+    }
+
+    fn delete_composition_inner(
+        &mut self,
+        project_id: &str,
+        composition_id: &str,
+        expected_revision: Option<u64>,
+        require_not_last: bool,
+    ) -> Result<(), String> {
         let project = self.active_project(project_id)?;
         if project.archived {
             return Err(
@@ -436,19 +461,43 @@ impl StudioStore {
             .map_err(|error| {
                 format!("Impossible de verrouiller la suppression de la composition : {error}")
             })?;
-        let existing_payload: Option<String> = tx
+        let existing: Option<(i64, String)> = tx
             .query_row(
-                "SELECT payload_json FROM studio_compositions WHERE composition_id = ?1 AND project_id = ?2",
+                "SELECT revision, payload_json FROM studio_compositions WHERE composition_id = ?1 AND project_id = ?2",
                 params![composition_id, project_id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
             .map_err(|error| {
                 format!("Impossible de vérifier la composition à supprimer : {error}")
             })?;
-        let Some(previous_payload) = existing_payload else {
+        let Some((stored_revision, previous_payload)) = existing else {
             return Err("La chronologie à supprimer est introuvable.".into());
         };
+        if let Some(expected_revision) = expected_revision
+            && u64::try_from(stored_revision).ok() != Some(expected_revision)
+        {
+            return Err(format!(
+                "Révision périmée : attendue {expected_revision}, actuelle {stored_revision}. Recharge la composition avant de réessayer."
+            ));
+        }
+        if require_not_last {
+            let remaining: i64 = tx
+                .query_row(
+                    "SELECT COUNT(*) FROM studio_compositions WHERE project_id = ?1",
+                    [project_id],
+                    |row| row.get(0),
+                )
+                .map_err(|error| {
+                    format!("Impossible de compter les chronologies du projet : {error}")
+                })?;
+            if remaining <= 1 {
+                return Err(
+                    "Impossible de supprimer la dernière chronologie du projet; conserve au moins un montage."
+                        .into(),
+                );
+            }
+        }
         if let Ok(previous) = serde_json::from_str::<Composition>(&previous_payload) {
             let mut cleared = previous;
             cleared.image_clips.clear();
@@ -670,5 +719,63 @@ mod tests {
             )
             .unwrap();
         assert_eq!(unlinked, (None, None));
+    }
+
+    #[test]
+    fn delete_composition_checked_enforces_revision_and_last_composition_inside_tx() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-composition-store-delete-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let project_dir = root.join("project").join("00000001");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        std::fs::write(
+            project_dir.join("Info.md"),
+            "# Fixture\n\n- Identifiant local du dossier : `00000001`\n- Titre exact du projet : Fixture\n- Identifiant Studio (`projectId`) : `studio-fixture`\n- Identifiant CapCut (`draftId`) :\n- État de la liaison : non vérifiée\n- Statut du projet : actif\n",
+        )
+        .unwrap();
+        let canonical_project_root = root.join("project").canonicalize().unwrap();
+        let database_path = root.join("studio-test.sqlite");
+        let connection = Connection::open(&database_path).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE project_registry(folder_id TEXT,project_id TEXT,title TEXT,draft_id TEXT,archived INTEGER,link_status TEXT,observed_capcut_title TEXT,link_issue TEXT);
+                 INSERT INTO project_registry VALUES('fixture','studio-fixture','Fixture',NULL,0,'missing',NULL,NULL);
+                 CREATE TABLE app_settings(setting_key TEXT PRIMARY KEY,value_json TEXT NOT NULL,updated_at_ms INTEGER NOT NULL);
+                 CREATE TABLE studio_compositions(composition_id TEXT PRIMARY KEY,project_id TEXT,revision INTEGER,payload_json TEXT,created_at_ms INTEGER,updated_at_ms INTEGER);
+                 CREATE TABLE studio_design_frames(frame_id TEXT PRIMARY KEY,project_id TEXT NOT NULL,clip_id TEXT,duration_us INTEGER);",
+            )
+            .unwrap();
+        let mut store = StudioStore {
+            database: crate::storage::Database { connection },
+            desktop_root: root.clone(),
+            canonical_project_root: Some(canonical_project_root),
+        };
+        let first = store
+            .save_composition(&Composition::blank("studio-fixture", "Principale"))
+            .unwrap();
+        assert!(
+            store
+                .delete_composition_checked("studio-fixture", &first.composition_id, first.revision, true)
+                .is_err()
+        );
+        let second = store
+            .save_composition(&Composition::blank("studio-fixture", "Variante"))
+            .unwrap();
+        assert!(
+            store
+                .delete_composition_checked(
+                    "studio-fixture",
+                    &second.composition_id,
+                    second.revision + 1,
+                    true,
+                )
+                .is_err()
+        );
+        store
+            .delete_composition_checked("studio-fixture", &second.composition_id, second.revision, true)
+            .unwrap();
+        assert_eq!(store.list_compositions("studio-fixture").unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

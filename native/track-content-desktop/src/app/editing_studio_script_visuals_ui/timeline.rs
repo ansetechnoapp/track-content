@@ -1,8 +1,7 @@
 use super::egui;
 use crate::editing_studio::{
     ScriptVisualDocument, ScriptVisualPlacement, ScriptVisualPlacementReviewState,
-    ScriptVisualRecommendationRole, VisualTimingBasis, Workspace as StudioWorkspace,
-    snap_script_visual_time_to_frame,
+    VisualTimingBasis, Workspace as StudioWorkspace, snap_script_visual_time_to_frame,
 };
 
 use super::super::app_state::{ScriptVisualTimelineDragMode, ScriptVisualTimelineDragState};
@@ -304,46 +303,29 @@ pub(super) fn replace_placement_candidate(
     placement_id: &str,
     candidate_id: &str,
 ) {
-    let Some(index) = document
+    let original_end_us = document
         .placements
         .iter()
-        .position(|placement| placement.placement_id == placement_id)
-    else {
-        return;
-    };
-    let Some(replacement) = document.candidate(candidate_id).cloned() else {
-        return;
-    };
-    let old_id = document.placements[index].candidate_id.clone();
-    if old_id == candidate_id {
-        return;
-    }
-    let original_end_us = document.placements[index].end_us;
-    if let Some(old) = document
-        .candidates
-        .iter_mut()
-        .find(|candidate| candidate.candidate_id == old_id)
+        .find(|placement| placement.placement_id == placement_id)
+        .map(|placement| placement.end_us);
+    if crate::editing_studio::apply_script_visual_edit(
+        document,
+        &crate::editing_studio::ScriptVisualEdit::ReplacePlacementCandidate {
+            placement_id: placement_id.to_owned(),
+            candidate_id: candidate_id.to_owned(),
+        },
+        None,
+    )
+    .is_err()
     {
-        old.recommendation_role = ScriptVisualRecommendationRole::Alternative;
+        return;
     }
-    let placement = &mut document.placements[index];
-    placement.candidate_id = candidate_id.to_owned();
-    placement.source_in_us = 0;
-    if !replacement.passage_ids.is_empty() {
-        placement.passage_ids = replacement.passage_ids.clone();
-    }
-    if replacement.kind == crate::editing_studio::VisualCandidateKind::Video {
-        let available = replacement
-            .media_duration_us
-            .saturating_sub(placement.source_in_us)
-            .max(1);
-        placement.end_us = placement
-            .end_us
-            .min(placement.start_us.saturating_add(available));
-    }
-    let shortened = placement.end_us < original_end_us;
-    placement.review_state = ScriptVisualPlacementReviewState::Proposed;
-    placement.timing_needs_review = true;
+    let shortened = document
+        .placements
+        .iter()
+        .find(|placement| placement.placement_id == placement_id)
+        .and_then(|placement| original_end_us.map(|orig| placement.end_us < orig))
+        .unwrap_or(false);
     state.selected_placement_id = Some(placement_id.to_owned());
     state.selected_candidate_id = Some(candidate_id.to_owned());
     state.notice = Some(if shortened {
@@ -363,35 +345,25 @@ pub(super) fn add_candidate_to_passage(
     end_us: i64,
     workspace: &mut StudioWorkspace,
 ) {
-    if document
-        .placements
-        .iter()
-        .any(|placement| placement.candidate_id == candidate_id)
+    if crate::editing_studio::apply_script_visual_edit(
+        document,
+        &crate::editing_studio::ScriptVisualEdit::CreatePlacementFromPassage {
+            candidate_id: candidate_id.to_owned(),
+            passage_id: passage_id.to_owned(),
+            start_us: Some(start_us),
+            end_us: Some(end_us),
+        },
+        None,
+    )
+    .is_err()
     {
         return;
     }
-    let placement = ScriptVisualPlacement {
-        placement_id: uuid::Uuid::new_v4().to_string(),
-        candidate_id: candidate_id.to_owned(),
-        review_state: ScriptVisualPlacementReviewState::Proposed,
-        passage_ids: vec![passage_id.to_owned()],
-        start_us,
-        end_us: document
-            .candidate(candidate_id)
-            .filter(|candidate| candidate.kind == crate::editing_studio::VisualCandidateKind::Video)
-            .map(|candidate| end_us.min(start_us.saturating_add(candidate.media_duration_us)))
-            .unwrap_or(end_us),
-        timing_basis: VisualTimingBasis::Estimated,
-        source_in_us: 0,
-        timing_needs_review: true,
-    };
-    if placement.end_us <= placement.start_us {
-        return;
+    if let Some(placement) = document.placements.last() {
+        state.selected_placement_id = Some(placement.placement_id.clone());
     }
-    state.selected_placement_id = Some(placement.placement_id.clone());
     state.selected_candidate_id = Some(candidate_id.to_owned());
     seek_playhead(workspace, start_us);
-    document.placements.push(placement);
     super::mark_dirty(state);
 }
 

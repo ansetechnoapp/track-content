@@ -562,6 +562,20 @@ impl GalleryState {
     }
 }
 
+/// Discreet progress hint for the background local-source discovery. It must
+/// never block the gallery: scanning sources stay out of `busy_state`.
+fn render_local_scan_indicator(ui: &mut egui::Ui, state: &ScriptVisualsUiState) {
+    if !state.local_scan_running {
+        return;
+    }
+    ui.spinner();
+    ui.label(
+        egui::RichText::new("Analyse des sources locales…")
+            .small()
+            .color(TEXT_MUTED()),
+    );
+}
+
 pub(super) fn render(
     ui: &mut egui::Ui,
     state: &mut ScriptVisualsUiState,
@@ -584,6 +598,7 @@ pub(super) fn render(
                     .small()
                     .color(TEXT_MUTED()),
             );
+            render_local_scan_indicator(ui, state);
         });
         ui.horizontal_wrapped(|ui| render_gallery_filters(ui, state, document));
     } else {
@@ -594,6 +609,7 @@ pub(super) fn render(
                     .small()
                     .color(TEXT_MUTED()),
             );
+            render_local_scan_indicator(ui, state);
             render_gallery_filters(ui, state, document);
         });
     }

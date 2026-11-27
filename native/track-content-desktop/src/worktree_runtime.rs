@@ -505,6 +505,31 @@ pub fn resource_scheduler_dir() -> Result<PathBuf, String> {
     Ok(primary.join("work/resource-scheduler"))
 }
 
+pub fn templates_hub_dir() -> Result<PathBuf, String> {
+    let primary = primary_root()?;
+    let configured = setting_in(&primary, "TRACK_CONTENT_TEMPLATES_ROOT", true);
+    let hub = match configured {
+        Some(value) if !value.trim().is_empty() => {
+            let path = PathBuf::from(value.trim());
+            if !path.is_absolute() {
+                return Err(
+                    "TRACK_CONTENT_TEMPLATES_ROOT doit être un chemin absolu partagé.".to_owned(),
+                );
+            }
+            path
+        }
+        _ => primary.join("templates-hub"),
+    };
+    for forbidden in ["project", "work", "analysis", "public"] {
+        if hub.starts_with(primary.join(forbidden)) {
+            return Err(format!(
+                "TRACK_CONTENT_TEMPLATES_ROOT ne peut pas résider dans {forbidden}/."
+            ));
+        }
+    }
+    Ok(hub)
+}
+
 pub fn hyperframes_port_offset() -> Result<u16, String> {
     validate_worktree_profiles()?;
     match setting("TRACK_HYPERFRAMES_PORT_OFFSET") {

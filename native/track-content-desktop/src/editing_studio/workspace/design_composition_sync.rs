@@ -217,7 +217,7 @@ impl DesignCompositionSyncState {
 }
 
 impl super::Workspace {
-    fn composition_can_accept_sync(&self, design_timeline_trim_active: bool) -> bool {
+    pub(crate) fn composition_can_accept_sync(&self, design_timeline_trim_active: bool) -> bool {
         !self.composition.read_only()
             && !self.composition.loading
             && !self.composition.saving
@@ -280,7 +280,7 @@ fn clip_belongs_to_scene(
         || linked_clip_ids.contains(&clip.clip_id.as_str())
 }
 
-fn synchronize_board(
+pub(crate) fn synchronize_board(
     mut composition: Composition,
     board: &DesignBoard,
 ) -> Result<Option<Composition>, String> {
@@ -391,6 +391,40 @@ fn synchronize_board(
         Ok(None)
     } else {
         Ok(Some(composition))
+    }
+}
+
+/// Deterministic, revision-checked Design → Composition synchronization shared
+/// by the CLI and the live command. Returns the saved composition and whether
+/// anything changed (an unchanged board is idempotent).
+pub fn sync_composition_with_design_board(
+    store: &mut crate::editing_studio::StudioStore,
+    project_id: &str,
+    composition_id: &str,
+    expected_revision: u64,
+) -> Result<(Composition, bool), String> {
+    store.active_project(project_id)?;
+    let composition = store
+        .list_compositions(project_id)?
+        .into_iter()
+        .find(|composition| composition.composition_id == composition_id)
+        .ok_or("Le montage demandé n’existe pas dans ce projet.")?;
+    if composition.revision != expected_revision {
+        return Err(format!(
+            "Révision périmée : attendue {expected_revision}, actuelle {}.",
+            composition.revision
+        ));
+    }
+    let board = crate::editing_studio::DesignStore::open()?.board(project_id)?;
+    if board.project_id != project_id {
+        return Err("La planche design appartient à un autre projet.".into());
+    }
+    match synchronize_board(composition.clone(), &board)? {
+        Some(updated) => {
+            let saved = store.save_composition(&updated)?;
+            Ok((saved, true))
+        }
+        None => Ok((composition, false)),
     }
 }
 

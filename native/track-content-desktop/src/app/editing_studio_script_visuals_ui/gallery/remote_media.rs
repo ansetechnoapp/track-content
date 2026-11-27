@@ -321,7 +321,7 @@ pub(super) fn download_full_media(
             validate_image_bytes(&image_bytes, mime)?;
             check_request_cancelled(Some(cancelled))?;
         }
-        let inspected = super::super::build_local_candidate_cancellable(
+        let inspected = super::super::local_sources::build_local_candidate_cancellable(
             &staged_path,
             candidate.passage_ids.clone(),
             cancelled,

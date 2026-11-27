@@ -701,7 +701,11 @@ impl TrackContentApp {
                 crate::layout::EDITING_STUDIO_COMPACT_NO_RIGHT_DOCK_THRESHOLD
             }
         };
-        let compact = editing_studio && ctx.viewport_rect().width() < compact_threshold;
+        let compact = self
+            .shell
+            .layout_preferences
+            .editing_studio_compact_layout
+            .unwrap_or(editing_studio && ctx.viewport_rect().width() < compact_threshold);
         if compact && !self.shell.editing_studio_compact_layout && self.shell.project_panel_open {
             self.shell.project_panel_open = false;
             self.shell
@@ -814,6 +818,7 @@ impl TrackContentApp {
         self.workspaces.panel.set_visible(visible);
         if !visible {
             self.workspaces.panel.expanded = false;
+            self.shell.layout_preferences.panel_expanded = false;
         }
         self.mark_layout_preferences_dirty();
         ctx.request_repaint();
@@ -843,6 +848,7 @@ impl TrackContentApp {
         self.workspaces
             .panel
             .toggle_dock(&mut self.shell.layout_preferences, dock);
+        self.shell.layout_preferences.panel_expanded = self.workspaces.panel.expanded;
         self.mark_layout_preferences_dirty();
         ctx.request_repaint();
     }
@@ -863,6 +869,8 @@ impl TrackContentApp {
         } else {
             return;
         }
+        self.shell.layout_preferences.panel_expanded = self.workspaces.panel.expanded;
+        self.mark_layout_preferences_dirty();
         ctx.request_repaint();
     }
 
@@ -934,12 +942,18 @@ impl TrackContentApp {
         ctx.request_repaint();
     }
 
-    pub(super) fn reset_layout_preferences(&mut self) {
+    pub(super) fn reset_layout_preferences(&mut self, ctx: &egui::Context) {
         self.shell.layout_preferences = crate::layout::LayoutPreferences::default();
         self.workspaces.panel.expanded = false;
         self.workspaces.panel.terminal.set_visible(false);
         self.workspaces.panel.browser_open = true;
         self.workspaces.panel.select(RightPanelTab::Browser);
+        #[cfg(windows)]
+        self.update_project_panel_responsive_state(ctx);
+        #[cfg(not(windows))]
+        {
+            self.shell.editing_studio_compact_layout = false;
+        }
         self.mark_layout_preferences_dirty();
     }
 
@@ -2204,7 +2218,7 @@ impl TrackContentApp {
                 self.workspaces.panel.activate(RightPanelTab::Dossier);
                 self.workspaces.panel.set_visible(true);
                 self.shell.layout_preferences.panel_visible = true;
-                self.work_panel_open_dossier(&folder_id, false);
+                let _ = self.work_panel_open_dossier(&folder_id, false, None);
                 self.mark_layout_preferences_dirty();
                 false
             }

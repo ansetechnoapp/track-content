@@ -47,6 +47,8 @@ Cette projection porte les identités de `project/` : dossier, `projectId`, titr
 
 Pour une vue courte du catalogue, appeler `agent capabilities`; chaque module renvoie son statut, son besoin de `project_id` et le nombre de commandes natives et de scripts qui lui sont associés. Puis appeler `agent capabilities <module-id>` pour les identifiants de scripts et les commandes natives de ce module. Le contrat JSON dédié est [`../schemas/agent-capabilities.v1.schema.json`](../schemas/agent-capabilities.v1.schema.json). La réponse porte aussi les règles d’accès local, de projet explicite et d’approbation. Les six `script_commands` sont les commandes du gestionnaire partagé.
 
+Pour découvrir un contrat sans parcourir les sources, `agent schema list` renvoie chaque schéma embarqué (`id`, `filename`, `path`, `title`, `description`) et `agent schema show <schema-id-or-filename>` imprime son contenu JSON complet. L’identifiant est le nom de fichier sans `.schema.json` (par exemple `agent-capabilities.v1`). Un schéma ajouté sous `native/track-content-desktop/schemas/` doit être déclaré dans `src/agent_cli/schemas.rs`; un test compare le dossier et l’index. `agent shortcuts` renvoie la carte réelle des raccourcis clavier par contexte (`global_studio`, `montage_timeline`, `text_audio`, `audio_workbench`, `audio_tts_modal`, `broll_assembly`, `script_visuals`, `design_review`, `video_review`, `dossier`, `studio_modals`, `panel_resize`) avec `keys`, `guard`, `effect` et `equivalent_command` lorsqu’une commande CLI existe. `agent capabilities` cite ces deux commandes dans `schema_commands` et `discovery_commands`.
+
 Utiliser `tool <module-id>` lorsque l’action demande le détail métier : réglages, précontrôles, sorties et historique recensés. `available_script_ids` et `available_native_commands` décrivent les chemins catalogués; ils ne prouvent pas un parcours complet ni l’autorisation d’exécuter une écriture. Le statut `execution_status` décrit l’intégration déclarée, pas un précontrôle dynamique de l’état local. Pour les scripts, lire la décision de `scripts plan <request.json>` pour cette demande précise; les écritures et rendus protégés gardent leur reçu d’approbation Desktop.
 
 Pour un script précis, consulter `scripts list` et `scripts plan <request.json>` afin d’obtenir son entrée, ses préconditions et la décision d’approbation. Le fait qu’un `script_id` soit listé ne rend pas un rendu ou une écriture exécutable par `scripts run`.
@@ -161,6 +163,42 @@ Pour ralentir ou accélérer une vidéo, ajoute une opération `set_playback_rat
 }
 ```
 
+`timeline edit` documente toutes les variantes `TimelineEdit` réellement implémentées, pas seulement les découpes : `remove_ranges` (avec `expected_asset_hashes` pour un clip vidéo, comme `split`), `delete_with_track_ripple`, `add_marker`/`delete_marker`, `move_image_sequencer_boundary`, `set_framing_mode`, `set_canvas_background_color`, `add_clip_effect` et ses réglages, `set_clip_variation`, `set_clips_enabled`, `extract_video_audio`, `replace_clip_asset`, `set_track_state` et les opérations de piste existantes. Le catalogue `agent capabilities editing-studio` donne leurs champs exacts et leurs bornes; `agent schema list` ne remplace pas ce catalogue, qui décrit les actions et pas seulement le JSON.
+
+Le lot 2 ajoute les variantes `set_render_engine` (`pixi_webcodecs` ou `hyperframes`, validé par `Composition::validate`), `add_text_clip` (avec `preset` optionnel parmi `default`, `main_title`, `subtitle`, `accent_badge`, `framed_callout`, `highlight_yellow` et des remplacements explicites), `update_text_clip` (au moins un champ; `"box_style": null` retire la carte), `set_audio_clip` (`kind`, `gain` 0–4, fondus bornés à la durée du clip, `narration_text`), `duplicate_clip` (vidéo, image, texte, quiz et audio, avec vitesse, cadrages, fonds de canevas, effets, variations, sourdine de source, clips désactivés et clés recopiées sous de nouveaux IDs; `start_us` omis place la copie après la source) et `link_clip_group` / `unlink_clip_group` (`clip_ids`). Un doublon d’image perd sa liaison de frame de conception, qui ne peut appartenir qu’à un seul clip.
+
+Le lot 3 ajoute `add_image_sequencer`, `update_image_sequencer` et `edit_image_sequencer_slots` dans le même tableau `operations`. La création accepte les IDs d’images déjà importées dans la composition et une piste existante déverrouillée; la cadence est bornée de 250 000 à 3 000 000 µs, puis le modèle valide la composition et le support de rendu. La mise à jour exige au moins un champ et recalcule les durées si le mode ou la cadence change. Les opérations imbriquées de slots sont `add_slot`, `remove_slot`, `reorder_slot` et `set_slot`; leurs index sont zéro-indexés et un séquenceur conserve toujours au moins un slot.
+
+`assemble_video_ab` appelle l’assembleur A/B du Studio avec `pattern` (`regular`, `asymmetric`, `crescendo`), `duration_a_us`, `duration_b_us` et `audio_mode` (`mute`, `keep_audio_a`, `alternate`). A et B doivent être deux clips vidéo contigus, voisins dans la même séquence narrative et placés sur une piste visible déverrouillée. Ces quatre nouvelles actions restent dans l’édition révisionnée existante : une erreur laisse la composition intacte.
+
+```json
+{
+  "project_id": "project-id",
+  "composition_id": "composition-id",
+  "expected_revision": 13,
+  "operations": [
+    {"action":"add_image_sequencer","instance_id":"sequencer-1","track_id":"track-1","start_us":0,"asset_ids":["image-1","image-2"],"layout":"full_bleed","pacing_mode":"fixed_cadence","cadence_us":500000},
+    {"action":"edit_image_sequencer_slots","instance_id":"sequencer-1","operation":{"action":"add_slot","asset_id":"image-3","index":1,"duration_us":750000,"label":"Détail"}}
+  ]
+}
+```
+
+Les chronologies se gèrent par quatre commandes bornées, chacune avec `project_id` exact : `editing-studio timeline rename <request.json>` (`composition_id`, `expected_revision`, `name` de 1 à 200 caractères), `timeline duplicate` (`expected_revision`, `name` optionnel, sinon « (copie) »; nouvel ID, révision 0, ordre d’affichage conservé à la fin), `timeline delete` (`expected_revision`; refuse la dernière chronologie du projet) et `timeline reorder` (`composition_ids` qui doit lister chaque chronologie du projet exactement une fois, sans doublon). Une révision périmée est refusée avant toute écriture; relire `timeline list` et reconstruire la requête.
+
+Les séquences narratives s’éditent par `editing-studio timeline sequence <request.json>` avec `project_id`, `composition_id`, `expected_revision` et `sequence_operations` (`create`, `add_clip`, `reorder_clip`, `move_clip`). Le même lot peut aussi être transmis dans `timeline edit` via le champ optionnel `sequence_operations`, appliqué après `operations` et enregistré dans la même transaction. `operations` et `sequence_operations` refusent tous deux les champs inconnus; au moins l’un des deux tableaux doit être non vide.
+
+```json
+{
+  "project_id": "project-id",
+  "composition_id": "composition-id",
+  "expected_revision": 12,
+  "sequence_operations": [
+    {"action":"create","sequence_id":"seq-main","name":"Fil principal"},
+    {"action":"add_clip","sequence_id":"seq-main","clip_id":"clip-id"}
+  ]
+}
+```
+
 Le même manifeste de clés et la même évaluation Bézier alimentent l’aperçu natif et l’export du Studio. Les clips vidéo actifs de calques distincts sont composités simultanément dans l’ordre des calques; deux clips vidéo ne peuvent pas se chevaucher sur le même calque. Les clips image et texte peuvent se superposer. Les clés animées portent sur les propriétés visuelles des clips; l’animation du volume audio reste hors de cette tranche.
 
 ### Atelier **Texte & audio**
@@ -174,6 +212,30 @@ Le catalogue créatif général décrit des directions et des démos; celles-ci 
 Pour un texte autonome sans passage, `apply_motion_template` accepte un texte et un minutage explicite; l’agent peut aussi créer ou modifier les clips via `add_text_clip` / `update_text_clip`, puis régler le traitement et les animations.
 
 `editing-studio text-audio capabilities` renvoie le contrat versionné, le catalogue des opérations, leurs limites, les six recettes, le catalogue des trois modèles de texte animé, son guide Markdown et des exemples JSON. Lire d’abord ces deux champs pour choisir un modèle et construire `apply_motion_template`. Lire ensuite `editing-studio timeline list <project-id>` puis `timeline show <project-id> <composition-id>` pour choisir la composition et relever sa révision. `text-audio show <project-id> <composition-id> [offset limit [script-offset script-limit]]` retourne le script, ses passages, les groupes et mots, les minutages, les liens vers les clips, les traitements, les animations, le son, les notes de revue et le curseur commun. Les listes utilisent `offset` et `limit`; le script est renvoyé par tranches indépendantes, avec 12 000 caractères par défaut et 50 000 au maximum. `script_page` indique le décalage en points de code Unicode, le total et `has_more`; relancer avec le prochain décalage pour lire le texte complet sans couper un accent ou un emoji.
+
+`editing-studio template show <template-id>` décrit un gabarit natif avant `template apply` : paramètres et valeurs par défaut, durée et plages, pistes composants, clips de la recette et aperçu temporel dérivé. Il renvoie aussi `linked_skill.markdown` et `linked_skill.rules` quand le skill est disponible, puis `linked_skill_verification` avec l’état `verified`, `mismatch`, `unpinned`, `missing`, `unavailable` ou `not_linked`. Pour un manifeste épinglé, `expected` reprend `skillVersion`/`skillSha256` et `actual` expose la version, l’empreinte et la source réellement chargées. `skillSha256` couvre le Markdown UTF-8 et le JSON des règles canonisé, avec des longueurs préfixées; les espaces et l’ordre des clés JSON ne changent donc pas le digest. Un état `mismatch` reste accompagné du contenu chargé pour permettre l’inspection, mais ne doit pas être traité comme une version vérifiée. La commande est en lecture seule.
+
+`editing-studio template save-custom <request.json>` enregistre une sélection de calques texte comme gabarit motion personnel. La requête contient `project_id`, `composition_id`, `expected_revision`, `clip_ids` (au moins un, sans doublon), `template_id`, `name` et optionnellement `overwrite` (`false` par défaut, pour éviter d’écraser silencieusement un gabarit existant). Elle vérifie la révision, refuse tout identifiant qui n’est pas un calque texte existant, une sélection vide, plus de quatre pistes de briques ou une étendue supérieure à 30 secondes, puis écrit le manifeste avec le même constructeur que le Studio (`build_motion_template_manifest`) et synchronise l’index du catalogue. Le gabarit créé se relit avec `template show`. L’application des modèles de texte animé sur une composition est déjà exposée par `editing-studio text-audio edit` avec l’opération `apply_motion_template`; elle utilise la même révision attendue et ne nécessite pas une seconde commande d’application.
+
+Le récapitulatif de timeline s’inspecte avec `editing-studio recap plan <request.json>` puis s’insère avec `editing-studio recap generate <request.json>`. La requête contient `project_id`, `composition_id`, `expected_revision` et `config`: `scope` vaut `"all_visible_tracks"`, `"selected_clips_only"` ou `{"specific_track":{"track_id":"track-1"}}`; `style` vaut `flash_zapping`, `filmstrip_slide`, `grid_mosaic` ou `investigation_cards`; `duration_us` vaut 2, 3 ou 5 millions; `include_sfx` est booléen; `placement` vaut `playhead` ou `composition_start`. Pour `playhead`, fournir aussi `playhead_us`. `selected_clip_ids` est facultatif hors sélection; pour `selected_clips_only`, il doit référencer des clips vidéo ou image existants sur des pistes visibles (3 à 512 sources, IDs uniques).
+
+```json
+{
+  "project_id": "project-id",
+  "composition_id": "composition-id",
+  "expected_revision": 13,
+  "config": {
+    "scope": "all_visible_tracks",
+    "style": "filmstrip_slide",
+    "duration_us": 3000000,
+    "include_sfx": true,
+    "placement": "playhead"
+  },
+  "playhead_us": 12500000
+}
+```
+
+`recap plan` est en lecture seule et retourne les sources, les plans, le point d’insertion et une estimation de la composition dérivée. `recap generate` vérifie la même révision avant et après le rendu, importe le MP4 et l’ajoute une seule fois à la piste `Teaser`; une plage occupée, une piste masquée/verrouillée ou une révision modifiée annule l’insertion et nettoie la copie importée.
 
 Le résultat `show` inclut `script_sync.mode` : `timeline_sources`, `legacy_passage_source` ou `manual`. En mode `timeline_sources`, Script assemble chronologiquement les `TextClip.text` et les `AudioClip.narration_text` non vides des clips `Voiceover`, toutes pistes confondues. `set_script` met à jour la source correspondante sans modifier son clip, sa piste ou son timecode; les changements effectués dans la timeline mettent à jour la projection. `set_script_timeline_sync` active ce mode et déconnecte la source legacy sans toucher aux `TextPassage` déjà présents. `set_passage_source_track` reste une opération CLI legacy; l’interface **Texte** ne l’emploie pas.
 
@@ -202,7 +264,43 @@ Chaque lot est validé en mémoire puis sauvegardé avec contrôle de révision 
 
 La composition contrôlée n’a pas de script, passage d’atelier ni effet sonore distinct; elle est restée propre à la révision 54 et n’a subi aucune mutation CLI. Les diagnostics `check` y renvoient zéro erreur et zéro avertissement, avec `audio_measurement: null` parce qu’aucun export complet de cette révision n’existe. Le rapport du preview de 6 s mesure `-70 LUFS`, sans true peak exploitable; cela ne vaut ni niveau global de la composition, ni diagnostic artistique, ni validation de mix. Le scénario regroupant animation mot à mot, cadre ancré et effet synchronisé n’a pas encore été exercé de bout en bout sur une fixture isolée. Les tests ciblés couvrent séparément ces opérations et traitements.
 
+### Voix, parole et révision spécialisées dans le Studio
+
+Le canal live remplace les anciens paramètres implicites `audio_tts*` par `studio_audio_tts`. Le contrat exact est embarqué dans [`desktop-command.v1.schema.json`](../schemas/desktop-command.v1.schema.json) et les nouvelles actions apparaissent dans `desktop capabilities`. Le projet doit avoir été révélé exactement dans le Studio ; les commandes refusent un autre projet actif et les préconditions non satisfaites sans appliquer une transition partielle.
+
+```powershell
+node $Control call '.\tts-open.json'
+node $Control status
+```
+
+Exemple de fichier pour ouvrir une audition Edge TTS :
+
+```json
+{
+  "command": {
+    "action": "studio_audio_tts",
+    "project_id": "project-id-exact",
+    "operation": {
+      "action": "open",
+      "text": "Écoutez cette proposition.",
+      "purpose": "audition",
+      "voice": "denise",
+      "language": "fr",
+      "profile": "natural"
+    }
+  }
+}
+```
+
+`purpose` vaut `audition` (1 à 1 500 caractères) ou `narration` (1 à 20 000), `language` vaut `auto`, `fr`, `en`, `es`, `it`, `de` ou `pt`, et `profile` vaut `natural`, `warm`, `clear` ou `dynamic`. `voice`, `language` et `profile` sont toujours explicites. `voice` est une clé exacte en minuscules du catalogue partagé : `male`, `female`, `denise`, `ariane` ou `charline`; `denise`, `ariane` et `charline` sont réservées à `fr`/`auto`, tandis que `male` et `female` existent dans les six langues. Les identifiants Edge complets ne sont pas des valeurs de requête. Les voix interdites restent refusées, y compris leurs alias : `02`/Henri/`fr-FR-HenriNeural`, `05`/`fr-FR-EloiseNeural`, `07`/`fr-CH-FabriceNeural` et `09`/`fr-BE-GerardNeural`. Ne jamais les sélectionner, les proposer à l’audition ni les synthétiser.
+
+Les opérations sont séparées : `open` prépare l’audition ou la narration, `generate` lance la synthèse avec les mêmes champs explicites, `approve` valide uniquement un résultat prêt et `insert` insère uniquement une narration du même projet dont le texte et les paramètres de demande correspondent encore. `close` ferme la modale et son aperçu. La génération n’approuve jamais automatiquement le résultat. Après une transition différée, lire `state.studio.audio_tts` et `state.studio.composition_speech` dans `desktop status` : ils exposent le statut, l’aperçu écouté, l’approbation, le clip inséré, l’activité de parole, la progression, le clip lié et les erreurs, sans permettre leur modification.
+
+`studio_review_control` pilote les revues sans écrire de commentaire ni valider une révision. La comparaison utilise `{"review":"comparison","slot":1,"linked":true,"transport":"play_pause"}`; un slot doit être chargé pour être lié et au moins une cible armée pour lancer ou reprendre la lecture ; `pause` reste toujours disponible. `step` exige `step_frames` non nul entre −1000 et 1000. La vidéo utilise `{"review":"video","version_id":"version-id","transport":"first"}` ou le même contrat avec `transport:"step"` et `step_frames`; `render_id` et `version_id` sont exclusifs et le transport exige une version sélectionnée; changer de rendu et demander son transport dans la même commande est refusé, car le rafraîchissement des versions est asynchrone. Le design utilise `{"review":"design","revision_id":"revision-id","anchor_mode":"general","zoom":1.5}`; la sélection de frame refuse un brouillon sale ou une sauvegarde/chargement en cours, réaligne la composition et réinitialise l’état de revue comme l’interface, sans persister de brouillon. `fit:true` ne peut pas être combiné à `zoom`. Lire les sections `comparison`, `video_review` et `design_review` du statut pour connaître les slots, rendus, versions, révision, ancre et zoom réellement chargés.
+
 ### Importer les recommandations de **Visuels du script**
+
+`editing-studio script-visuals show <project-id>` fournit une lecture seule du document canonique : script et empreinte, révision, passages, candidats, placements et source. Chaque placement porte `transferred`, `operation_pending` ou `not_transferred`, avec les reçus et opérations de transfert associés. Utiliser cette commande avant un import ou un transfert pour conserver les IDs exacts et ne pas déduire un état depuis la GUI.
 
 Un agent peut déposer un lot additif de propositions dans le document canonique d’un projet avec `editing-studio script-visuals import <request.json>`. L’import exige un document existant et sa révision exacte; il ne lit jamais la sélection de projet de la GUI. Le schéma fermé v1 se trouve dans [`schemas/script-visual-agent-import.v1.schema.json`](../schemas/script-visual-agent-import.v1.schema.json), et le catalogue natif du Studio décrit les limites et les règles de la commande.
 
@@ -225,6 +323,44 @@ track-content-desktop.exe editing-studio script-visuals transfer-all '<project-i
 
 Seule la seconde forme peut muter le montage. Les placements éligibles sont transférés séquentiellement; le JSON renvoie un reçu par réussite et un résultat par placement en cas d’échec partiel. Le CLI recharge la composition avant chaque transfert et revérifie les empreintes, les droits déclarés, l’approbation, les bornes minutées, la révision du document, la piste visible et déverrouillée, et les collisions de clips.
 
+### Curation et transfert unitaire de **Visuels du script**
+
+`editing-studio script-visuals capabilities` publie le catalogue fermé des opérations `ScriptVisualEdit`. `editing-studio script-visuals edit <request.json>` applique un lot atomique de 1 à 64 opérations sur un document existant : `schema_version: 1`, `project_id`, `expected_revision` et `operations`. Une opération invalide annule tout le lot et la révision n’est pas enregistrée. Les opérations couvrent l’état de revue d’un placement (`set_placement_review_state`), le remplacement de candidat, la création depuis un passage, le minutage et sa confirmation, les bornes d’un placement, la suppression (refusée si un reçu de transfert actif existe), la réalignement des passages (`sync_passages_with_composition`) et l’actualisation du repère voix (`refresh_voice_reference`).
+
+`editing-studio script-visuals transfer <request.json>` est un dry-run par défaut pour **un** placement (`project_id`, `composition_id`, `track_id`, `placement_id`); ajouter `--confirm` pour exécuter le transfert révisionné. `undo-transfer <request.json>` annule un transfert immédiat vérifié, `resume-transfer <project-id> <operation-id>` reprend une opération préparée ou réconcilie une opération déjà envoyée, et `cancel-transfer <project-id> <operation-id>` annule une opération préparée.
+
+```powershell
+track-content-desktop.exe editing-studio script-visuals edit '.\script-visual-edit.json'
+track-content-desktop.exe editing-studio script-visuals transfer '.\script-visual-transfer.json'
+track-content-desktop.exe editing-studio script-visuals transfer '.\script-visual-transfer.json' --confirm
+```
+
+### Synchroniser la planche Design vers un montage
+
+`editing-studio design sync-composition <request.json>` applique la synchronisation déterministe Design → `track-v1` avec `schema_version: 1`, `project_id`, `composition_id` et `expected_revision`. Une révision périmée est refusée sans écriture; une planche déjà à jour renvoie `synced: false`. La sortie contient `board_revision`, `previous_revision`, `saved_revision` et la composition enregistrée.
+
+### Captures vidéo éphémères
+
+`captures list <project-id> <media-id>` lit le cache existant sans extraction. `captures extract <request.json>` (`schema_version: 1`, `project_id`, `media_id`, `mode` `intelligent`/`every_second`) résout la source CapCut vérifiée du projet, extrait les frames et renvoie leur liste avec `sha256` et `has_comment`. `captures purge <project-id> <media-id>` est un dry-run (`purgeable_count`, `kept_commented_count`, `bytes_reclaimable`); `--confirm` supprime les frames non commentées.
+
+### Cycle de vie des **Code Artefacts**
+
+`editing-studio code-artefacts scan <project-id>` est en lecture seule. Il retourne les artefacts du projet avec rôle créatif, statut du cycle de vie, possibilité de purge, SHA-256, taille, verrous de rendu et avertissements. Un scan ne prouve pas qu’un artefact est supprimable : la décision revérifie la composition active, les fichiers et l’état live au moment d’une mutation.
+
+`editing-studio code-artefacts classify <request.json>` enregistre le rôle créatif avec l’opérateur `agent_cli` après avoir vérifié que les compositions persistées sont lisibles. La requête fermée contient uniquement `project_id`, `relative_path` et `creative_role`. Les rôles JSON sont `a_roll`, `b_roll`, `typography`, `audio_narration`, `tooling_utility`, `template_reusable` et `discarded_draft`; les libellés UI à tirets ne sont pas les valeurs de requête.
+
+```json
+{
+  "project_id": "project-id-exact",
+  "relative_path": "medias/folder-id/02_generations/brouillon.png",
+  "creative_role": "discarded_draft"
+}
+```
+
+`editing-studio code-artefacts purge <request.json> --confirm` exige littéralement le drapeau `--confirm`; sans lui, la requête n’est pas lue et rien n’est supprimé. En plus des trois champs de classification, `expected_sha256` (64 caractères hexadécimaux minuscules) et `expected_size_bytes` sont facultatifs mais recommandés pour lier la suppression au fichier inspecté. Le chemin est relatif au projet, avec des séparateurs `/`; les chemins absolus, antislashs, composants `.`/`..` et segments non normaux sont refusés.
+
+La purge échoue fermée si les compositions persistées ou l’état Desktop ne peuvent pas être vérifiés, si aucune session Desktop fraîche du projet n’existe, si un rendu est actif, si une timeline correspondante n’est pas chargée ou est sale, en chargement, en échec, en sauvegarde ou en import, si un verrou de rendu existe, ou si l’artefact est référencé par une piste de composition active. Elle protège en outre `medias/<folderId>/01_sources/`, les `02_generations/` validées et les fichiers de recettes de sources reconnus, quelle que soit leur taille; une purge de dossier est refusée s’il contient directement ou indirectement une de ces recettes. L’empreinte et la taille attendues sont comparées au scan initial puis recontrôlées sur le dernier scan immédiatement avant la suppression. Le journal enregistre l’intention, l’opérateur, le rôle créatif, l’empreinte, les octets libérés et le succès ou l’échec; un artefact actif n’est jamais supprimé physiquement.
+
 ## Import métier D1
 
 L’import D1 migre les identités, révisions métier, historique et liaisons présents dans une base SQLite D1 vers la base Desktop du profil courant. Sa portée est globale : il n’accepte pas de filtre par projet. Il lit le fichier source en lecture seule et n’écrit pas dans `project/` ni dans CapCut.
@@ -237,6 +373,12 @@ L’import D1 migre les identités, révisions métier, historique et liaisons p
 Lire l’aperçu JSON avant de décider. `source_fingerprint` est le SHA-256 de l’état inspecté; la commande d’application relit la source et refuse si son empreinte a changé. `--confirm` est obligatoire. L’application passe par l’importateur transactionnel partagé avec Desktop, conserve les conflits selon ses règles, inscrit un reçu idempotent et renvoie un rapport JSON. En cas de changement de source, relancer l’aperçu puis confirmer avec la nouvelle empreinte. La commande ne lance pas l’import à elle seule : seule la seconde ligne avec l’empreinte vérifiée et `--confirm` écrit dans Desktop.
 
 L’import métier D1 est distinct des documents de production : Desktop lit ceux-ci directement depuis le registre canonique `project/`, sans créer une copie. L’application d’un import documentaire depuis cette source est désactivée. L’import des exports navigateur reste séparé et ne possède pas cette commande d’application CLI.
+
+## Surfaces et aperçus en lecture seule
+
+Pour la fenêtre ouverte, `navigate` accepte uniquement les destinations déclarées par `desktop-command.v1` : les écrans natifs, les alias `history`/`sites` vers l’Accueil, `scripts`/`agent-scripts`, `motion`/`module:motion`, `dossier` et `project-media`. La galerie `project-media` s’ouvre sur Projets pour le projet actif non archivé; `state.work_panel.project_media_gallery` permet d’en suivre le chargement sans lire les fichiers. `tools` produit un refus explicite et les anciennes destinations génériques `module:<id>`/`reference:<id>` ne sont pas routées.
+
+`work_panel_control` avec `open_artifact_preview` accepte l’`artifact_id` exact d’un artefact du projet actif. La vidéo s’ouvre dans l’onglet `artifact-preview`; image, audio et texte utilisent les aperçus intégrés de l’Accueil, avec les contrôles de fichier, SHA-256 et limites de décodage existants. `MediaViewer` reste réservé à `open_media`/`close_media`. L’instantané `state.work_panel.artifact_preview` expose l’identité et l’état des aperçus, jamais leur contenu ou leurs octets. Consulter le [contrat live](agent-first/live-control.md#contrat-de-commande-et-reprise) pour les champs exacts et les reçus.
 
 ## Approbations et limites
 

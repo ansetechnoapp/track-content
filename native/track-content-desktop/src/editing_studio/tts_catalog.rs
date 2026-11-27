@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-pub const FORBIDDEN_VOICE_KEYS: &[&str] = &["henri"];
+pub const FORBIDDEN_VOICE_KEYS: &[&str] = &["02", "05", "07", "09", "henri"];
 pub const FORBIDDEN_VOICE_IDS: &[&str] = &[
     "fr-FR-HenriNeural",
     "fr-FR-EloiseNeural",

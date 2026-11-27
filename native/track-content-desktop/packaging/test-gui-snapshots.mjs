@@ -318,6 +318,9 @@ const additionalEnv = {
   } : {}),
   TRACK_GUI_BROLL_TIMELINE_EMPTY_FIXTURE: studioFixture === "broll-empty" ? "1" : "0",
   ...(studioFixture === "motion-templates" ? { TRACK_GUI_STUDIO_MOTION_FIXTURE: "1" } : {}),
+  ...(studioFixture === "motion-templates" && ["graphic", "playbook"].includes(process.env.TRACK_GUI_STUDIO_FABLE_GRID)
+    ? { TRACK_GUI_STUDIO_FABLE_GRID: process.env.TRACK_GUI_STUDIO_FABLE_GRID }
+    : {}),
   ...(studioFixture === "chronologies" ? { TRACK_GUI_STUDIO_CHRONOLOGY_FIXTURE: "1" } : {}),
   ...(["1", "text", "captions"].includes(process.env.TRACK_GUI_STUDIO_TEXT_PANEL_FIXTURE)
     ? { TRACK_GUI_STUDIO_TEXT_PANEL_FIXTURE: process.env.TRACK_GUI_STUDIO_TEXT_PANEL_FIXTURE }

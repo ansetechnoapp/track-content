@@ -18,6 +18,9 @@ mod track_clipboard;
 use clip_clipboard::{ClipClipboardPayload, CopiedClipAttributes, SceneSplitWorkerMessage};
 pub use recap_clip::{PreparedRecapClip, RECAP_TRACK_NAME, RecapClipReceipt, import_recap_media};
 pub use track_clipboard::{TrackPasteTiming, TrackTransferMode, TrackTransferTarget};
+pub(crate) use track_clipboard::{
+    Destination, apply_track_payload, capture_track,
+};
 
 use super::timeline_tools::{RecordingEvent, TimelineToolsState};
 use super::work_area::WorkAreaRange;
@@ -29,11 +32,11 @@ use crate::editing_studio::composition::{
 use crate::editing_studio::image_sequencer::ImageSequencerInstance;
 use crate::editing_studio::peak_profile::{self, PeakProfile};
 use crate::editing_studio::{
-    AudioClip, AudioClipKind, BackgroundStyle, BrollAssemblyReceipt, CanvasBackgroundMode,
-    Composition, CompositionAspectRatio, CompositionAsset, CompositionAssetKind, FrameStyle,
-    ImageClip, MediaFitMode, OutlineStyle, PreparedBrollAssembly, QuizClip, ReviewedSpeechInterval,
-    ShadowStyle, SpeechClassificationTracks, StudioStore, TextAlignment, TextClip,
-    TextClipBoxStyle, TextRole, TextTreatment, TimelineEdit, VideoClip, VideoScalingMode,
+    AudioClip, AudioClipKind, BrollAssemblyReceipt, CanvasBackgroundMode,
+    Composition, CompositionAspectRatio, CompositionAsset, CompositionAssetKind,
+    ImageClip, MediaFitMode, PreparedBrollAssembly, QuizClip, ReviewedSpeechInterval,
+    SpeechClassificationTracks, StudioStore, TextAlignment, TextClip,
+    TextClipBoxStyle, TimelineEdit, VideoClip, VideoScalingMode,
     import_composition_asset,
 };
 
@@ -46,8 +49,6 @@ const CHRONOLOGY_REORDER_PENDING_MESSAGE: &str =
     "Attends la fin de la suppression avant de réordonner les chronologies.";
 const CHRONOLOGY_ORDER_SAVE_PENDING_MESSAGE: &str =
     "Attends l’enregistrement de l’ordre des chronologies avant de le modifier à nouveau.";
-#[allow(dead_code)]
-const MIN_DESIGN_CLIP_DURATION_US: i64 = 10_000;
 const DEFAULT_IMAGE_DURATION_US: i64 = 5_000_000;
 const MEDIA_PATH_CHECK_TIMEOUT: Duration = Duration::from_secs(8);
 const MEDIA_PATH_CHECK_RETRY_DELAY: Duration = Duration::from_secs(60);
@@ -64,159 +65,7 @@ pub enum TrackContentRole {
     Mixed,
 }
 
-/// Styles de texte posables depuis l'onglet Texte ; rendus par les seuls
-/// `TextClip` + `TextTreatment` déjà supportés par le moteur.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TextPresetKind {
-    #[default]
-    Default,
-    MainTitle,
-    Subtitle,
-    AccentBadge,
-    FramedCallout,
-    HighlightYellow,
-}
-
-pub fn build_preset_clip_and_treatment(
-    clip_id: String,
-    track_id: String,
-    start_us: i64,
-    duration_us: i64,
-    preset: TextPresetKind,
-) -> (TextClip, Option<TextTreatment>) {
-    let base_clip = TextClip {
-        clip_id: clip_id.clone(),
-        track_id,
-        start_us,
-        duration_us,
-        text: "Votre texte".into(),
-        font_size_px: 72.0,
-        color_hex: "#FFFFFF".into(),
-        x_percent: 50.0,
-        y_percent: 50.0,
-        alignment: TextAlignment::Center,
-        bold: true,
-        box_style: None,
-    };
-    if preset == TextPresetKind::Default {
-        return (base_clip, None);
-    }
-    let mut treatment = TextTreatment::neutral_for_clip(clip_id);
-    let clip = match preset {
-        TextPresetKind::Default => unreachable!("handled above"),
-        TextPresetKind::MainTitle => {
-            treatment.font_weight = 800;
-            treatment.line_height = 1.05;
-            treatment.letter_spacing_px = 1.5;
-            treatment.max_width_percent = 88.0;
-            treatment.outline = Some(OutlineStyle {
-                color_hex: "#101719".into(),
-                width_px: 3.0,
-            });
-            treatment.shadow = Some(ShadowStyle {
-                color_hex: "#000000".into(),
-                blur_px: 12.0,
-                offset_x_px: 4.0,
-                offset_y_px: 6.0,
-            });
-            TextClip {
-                text: "TITRE PRINCIPAL".into(),
-                font_size_px: 88.0,
-                y_percent: 46.0,
-                ..base_clip
-            }
-        }
-        TextPresetKind::Subtitle => {
-            treatment.role = TextRole::Subtitle;
-            treatment.font_weight = 600;
-            treatment.line_height = 1.15;
-            treatment.letter_spacing_px = 0.5;
-            treatment.max_width_percent = 90.0;
-            treatment.shadow = None;
-            treatment.background = Some(BackgroundStyle {
-                color_hex: "#101719CC".into(),
-                padding_x_px: 16.0,
-                padding_y_px: 8.0,
-                radius_px: 8.0,
-            });
-            TextClip {
-                text: "Sous-titre".into(),
-                font_size_px: 46.0,
-                y_percent: 84.0,
-                ..base_clip
-            }
-        }
-        TextPresetKind::AccentBadge => {
-            treatment.font_weight = 800;
-            treatment.line_height = 1.0;
-            treatment.letter_spacing_px = 2.0;
-            treatment.max_width_percent = 70.0;
-            treatment.shadow = None;
-            treatment.background = Some(BackgroundStyle {
-                color_hex: "#00C1CD".into(),
-                padding_x_px: 20.0,
-                padding_y_px: 10.0,
-                // 256 px est le rayon maximal accepté par la validation : Pixi le réduit
-                // à la moitié du petit côté, ce qui donne la pilule CapCut.
-                radius_px: 256.0,
-            });
-            TextClip {
-                text: "POINT CLÉ".into(),
-                font_size_px: 50.0,
-                color_hex: "#0F1418".into(),
-                y_percent: 20.0,
-                ..base_clip
-            }
-        }
-        TextPresetKind::FramedCallout => {
-            treatment.font_weight = 700;
-            treatment.line_height = 1.12;
-            treatment.letter_spacing_px = 0.8;
-            treatment.max_width_percent = 72.0;
-            treatment.shadow = None;
-            treatment.background = Some(BackgroundStyle {
-                color_hex: "#12181EE0".into(),
-                padding_x_px: 22.0,
-                padding_y_px: 12.0,
-                radius_px: 12.0,
-            });
-            treatment.frame = Some(FrameStyle {
-                color_hex: "#00C1CD".into(),
-                width_px: 2.0,
-                padding_px: 22.0,
-                radius_px: 12.0,
-            });
-            TextClip {
-                text: "À retenir".into(),
-                font_size_px: 54.0,
-                ..base_clip
-            }
-        }
-        TextPresetKind::HighlightYellow => {
-            treatment.font_weight = 900;
-            treatment.line_height = 1.05;
-            treatment.letter_spacing_px = 1.0;
-            treatment.max_width_percent = 80.0;
-            treatment.outline = Some(OutlineStyle {
-                color_hex: "#0D1117".into(),
-                width_px: 5.0,
-            });
-            treatment.shadow = Some(ShadowStyle {
-                color_hex: "#000000".into(),
-                blur_px: 10.0,
-                offset_x_px: 3.0,
-                offset_y_px: 4.0,
-            });
-            TextClip {
-                text: "MOT CLÉ".into(),
-                font_size_px: 68.0,
-                color_hex: "#FFD34E".into(),
-                ..base_clip
-            }
-        }
-    };
-    (clip, Some(treatment))
-}
+pub use crate::editing_studio::text_presets::{TextPresetKind, build_preset_clip_and_treatment};
 
 pub struct CompositionEditorState {
     pub project_id: String,
@@ -575,6 +424,10 @@ impl Default for CompositionEditorState {
 impl CompositionEditorState {
     pub fn loaded_for(&self, project_id: &str) -> bool {
         !project_id.trim().is_empty() && self.loaded_project_id == project_id
+    }
+
+    pub fn loaded(&self) -> bool {
+        !self.loaded_project_id.is_empty()
     }
 
     pub fn read_only(&self) -> bool {
@@ -2196,54 +2049,16 @@ impl CompositionEditorState {
             self.error = Some("La source a changé; le retrait est annulé.".into());
             return false;
         }
-        let clip_ids = asset_clip_ids(&updated, &source.asset_id);
-        let locked_tracks = updated
-            .tracks
-            .iter()
-            .filter(|track| track.locked)
-            .map(|track| track.track_id.clone())
-            .collect::<HashSet<_>>();
-        for track in &mut updated.tracks {
-            if locked_tracks.contains(&track.track_id) {
-                track.locked = false;
-            }
-        }
-        for clip_id in &clip_ids {
-            if let Err(error) = updated.apply_timeline_edit(&TimelineEdit::Delete {
-                clip_id: clip_id.clone(),
-                ripple: false,
-            }) {
-                self.error = Some(format!(
-                    "Impossible de retirer les clips liés à cette source : {error}"
-                ));
-                return false;
-            }
-        }
-        for track in &mut updated.tracks {
-            if locked_tracks.contains(&track.track_id) {
-                track.locked = true;
-            }
-        }
-        let cleared_sequencer_slots = match updated
-            .clear_image_sequencer_asset_references(&source.asset_id)
-        {
-            Ok(cleared) => cleared,
-            Err(error) => {
-                self.error = Some(format!(
-                    "Impossible de retirer les références du séquenceur à cette source : {error}"
-                ));
-                return false;
-            }
-        };
-        updated
-            .assets
-            .retain(|current| current.asset_id != source.asset_id);
-        if let Err(error) = updated.validate() {
-            self.error = Some(format!(
-                "La source ne peut pas être retirée sans invalider le montage : {error}"
-            ));
-            return false;
-        }
+        let (removed_clip_count, cleared_sequencer_slots) =
+            match updated.remove_asset_cascade(&source.asset_id, true) {
+                Ok(counts) => counts,
+                Err(error) => {
+                    self.error = Some(format!(
+                        "La source ne peut pas être retirée sans invalider le montage : {error}"
+                    ));
+                    return false;
+                }
+            };
 
         self.snapshot_undo();
         self.active = Some(updated);
@@ -2260,7 +2075,7 @@ impl CompositionEditorState {
         self.mark_changed();
         self.notice = Some(format!(
             "Source retirée avec {} clip(s) et {} emplacement(s) de séquenceur libéré(s). Le fichier reste sur le disque; Annuler restaure le montage.",
-            clip_ids.len(),
+            removed_clip_count,
             cleared_sequencer_slots
         ));
         true
@@ -2541,6 +2356,10 @@ impl CompositionEditorState {
             && !self.project_id.trim().is_empty()
     }
 
+    pub fn chronology_creation_pending(&self) -> bool {
+        self.pending_new_chronology_after_save
+    }
+
     pub fn create_new_chronology(&mut self) -> Option<String> {
         if self.read_only() {
             self.reject_read_only_edit();
@@ -2637,6 +2456,17 @@ impl CompositionEditorState {
         if !self.can_create_chronology() {
             return None;
         }
+        if self.dirty
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|active| active.composition_id == composition_id)
+        {
+            self.error = Some(
+                "Enregistre les modifications de cette chronologie avant de la dupliquer.".into(),
+            );
+            return None;
+        }
         let source = self
             .active
             .as_ref()
@@ -2711,6 +2541,22 @@ impl CompositionEditorState {
     }
 
     pub fn delete_chronology(&mut self, composition_id: &str) -> bool {
+        self.delete_chronology_inner(composition_id, None)
+    }
+
+    pub fn delete_chronology_checked(
+        &mut self,
+        composition_id: &str,
+        expected_revision: u64,
+    ) -> bool {
+        self.delete_chronology_inner(composition_id, Some(expected_revision))
+    }
+
+    fn delete_chronology_inner(
+        &mut self,
+        composition_id: &str,
+        expected_revision: Option<u64>,
+    ) -> bool {
         if self.read_only() {
             self.reject_read_only_edit();
             return false;
@@ -2753,6 +2599,13 @@ impl CompositionEditorState {
         self.sync_rx = None;
         self.sync_at = Instant::now();
         let removed = self.compositions.remove(index);
+        if expected_revision.is_some_and(|expected| expected != removed.revision) {
+            self.compositions.insert(index, removed);
+            self.error = Some(
+                "La chronologie a été modifiée ailleurs. Recharge-la avant de la supprimer.".into(),
+            );
+            return false;
+        }
         if removed.revision > 0 && !self.project_id.trim().is_empty() {
             let project_id = self.project_id.clone();
             let composition_id = removed.composition_id.clone();
@@ -2762,7 +2615,15 @@ impl CompositionEditorState {
                 .name("studio-composition-delete".into())
                 .spawn(move || {
                     let result = StudioStore::open().and_then(|mut store| {
-                        store.delete_composition(&project_id, &composition_id)
+                        match expected_revision {
+                            Some(expected_revision) => store.delete_composition_checked(
+                                &project_id,
+                                &composition_id,
+                                expected_revision,
+                                true,
+                            ),
+                            None => store.delete_composition(&project_id, &composition_id),
+                        }
                     });
                     let _ = tx.send(result);
                 })
@@ -2823,15 +2684,19 @@ impl CompositionEditorState {
                 Some("Le nom de la chronologie doit contenir de 1 à 80 caractères.".into());
             return false;
         }
+        let is_active = self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.composition_id == target_id);
         let Some(mut target) = self
-            .compositions
-            .iter()
-            .find(|composition| composition.composition_id == target_id)
+            .active
+            .as_ref()
+            .filter(|active| active.composition_id == target_id)
             .cloned()
             .or_else(|| {
-                self.active
-                    .as_ref()
-                    .filter(|active| active.composition_id == target_id)
+                self.compositions
+                    .iter()
+                    .find(|composition| composition.composition_id == target_id)
                     .cloned()
             })
         else {
@@ -2839,11 +2704,7 @@ impl CompositionEditorState {
             return false;
         };
         target.name = name;
-        if self
-            .active
-            .as_ref()
-            .is_some_and(|active| active.composition_id == target_id)
-        {
+        if is_active {
             self.active = Some(target.clone());
             self.mark_changed();
         } else if self
@@ -2870,6 +2731,49 @@ impl CompositionEditorState {
         }
         self.cancel_chronology_rename();
         true
+    }
+
+    pub fn rename_chronology(
+        &mut self,
+        composition_id: &str,
+        new_name: &str,
+    ) -> Result<String, String> {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return Err(
+                self.error
+                    .take()
+                    .unwrap_or_else(|| "Montage en lecture seule.".into()),
+            );
+        }
+        let trimmed = new_name.trim().to_owned();
+        if trimmed.is_empty() || trimmed.chars().count() > 80 {
+            return Err(
+                "Le nom de la chronologie doit contenir de 1 à 80 caractères.".into(),
+            );
+        }
+        let exists = self
+            .compositions
+            .iter()
+            .any(|composition| composition.composition_id == composition_id)
+            || self
+                .active
+                .as_ref()
+                .is_some_and(|composition| composition.composition_id == composition_id);
+        if !exists {
+            return Err("La chronologie demandée est absente de ce projet.".into());
+        }
+        self.chronology_rename_target = Some(composition_id.to_owned());
+        self.chronology_rename_draft = trimmed.clone();
+        if !self.finish_chronology_rename() {
+            let message = self
+                .error
+                .take()
+                .unwrap_or_else(|| "Impossible de renommer cette chronologie.".into());
+            self.cancel_chronology_rename();
+            return Err(message);
+        }
+        Ok(trimmed)
     }
 
     fn start_chronology_save(&mut self, composition: Composition) {
@@ -3714,6 +3618,18 @@ impl CompositionEditorState {
         self.apply_edits(&[edit])
     }
 
+    /// Moves one graphic layer inside the canvas as one undoable edit.
+    pub fn update_graphic_clip_position(&mut self, clip_id: &str, x_percent: f32, y_percent: f32) {
+        let _ = self.apply_edit(TimelineEdit::UpdateGraphicClip {
+            clip_id: clip_id.to_owned(),
+            label: None,
+            color_hex: None,
+            x_percent: Some(x_percent),
+            y_percent: Some(y_percent),
+            box_style: None,
+        });
+    }
+
     /// Adds the reviewed three-track speech classification as one undoable
     /// composition change. The selected source clip remains untouched.
     pub fn apply_speech_classification(
@@ -3816,12 +3732,15 @@ impl CompositionEditorState {
                             | TimelineEdit::DeleteTrack { .. }
                             | TimelineEdit::SetTrackState { .. }
                             | TimelineEdit::SetAspectRatio { .. }
+                            | TimelineEdit::SetRenderEngine { .. }
                             | TimelineEdit::SetFitMode { .. }
                             | TimelineEdit::SetFramingMode { .. }
                             | TimelineEdit::SetClipVariation { .. }
                             | TimelineEdit::SetClipsEnabled { .. }
                             | TimelineEdit::AddMarker { .. }
                             | TimelineEdit::DeleteMarker { .. }
+                            | TimelineEdit::LinkClipGroup { .. }
+                            | TimelineEdit::UnlinkClipGroup { .. }
                     ) =>
                 {
                     selected = id
@@ -4725,8 +4644,16 @@ impl CompositionEditorState {
         self.timeline_tools.toggle_snap()
     }
 
+    pub fn set_snap_enabled(&mut self, enabled: bool) -> bool {
+        self.timeline_tools.set_snap_enabled(enabled)
+    }
+
     pub fn main_track_magnet_enabled(&self) -> bool {
         self.timeline_tools.main_track_magnet_enabled()
+    }
+
+    pub fn set_main_track_magnet_enabled(&mut self, enabled: bool) -> bool {
+        self.timeline_tools.set_main_track_magnet_enabled(enabled)
     }
 
     pub fn selected_clip_is_on_main_track(&self) -> bool {
@@ -5241,59 +5168,11 @@ impl CompositionEditorState {
         let Some(mut updated) = self.active.clone() else {
             return false;
         };
-        let Some(target_index) = updated.image_clips.iter().position(|clip| {
-            clip.clip_id == clip_id && clip.track_id == "track-v1" && clip.design_frame_id.is_some()
-        }) else {
-            self.error = Some("La frame sélectionnée n’est plus présente sur V1.".into());
-            return false;
-        };
-        if updated.track_is_locked("track-v1") {
-            self.error = Some("La piste V1 est verrouillée.".into());
-            return false;
-        }
-
-        let target = &updated.image_clips[target_index];
-        let original_start_us = target.start_us;
-        let original_duration_us = target.duration_us;
-        let original_end_us = original_start_us.saturating_add(original_duration_us);
-        let target_scene_id = target.scene_id.clone();
-        let latest_v1_end_us = updated
-            .image_clips
-            .iter()
-            .filter(|clip| clip.track_id == "track-v1")
-            .map(|clip| clip.start_us.saturating_add(clip.duration_us))
-            .max()
-            .unwrap_or(original_end_us);
-        let positive_ripple_limit_us =
-            crate::editing_studio::MAX_COMPOSITION_DURATION_US.saturating_sub(latest_v1_end_us);
-        let maximum_duration_us = original_duration_us
-            .saturating_add(positive_ripple_limit_us)
-            .max(MIN_DESIGN_CLIP_DURATION_US);
-        let next_duration_us =
-            requested_duration_us.clamp(MIN_DESIGN_CLIP_DURATION_US, maximum_duration_us);
-        let delta_us = next_duration_us.saturating_sub(original_duration_us);
-        if delta_us == 0 {
-            return false;
-        }
-
-        updated.image_clips[target_index].duration_us = next_duration_us;
-        updated.image_clips[target_index].auto_timing = false;
-        for clip in &mut updated.image_clips {
-            if clip.clip_id == clip_id || clip.track_id != "track-v1" {
-                continue;
-            }
-            if clip.start_us >= original_end_us {
-                clip.start_us = clip.start_us.saturating_add(delta_us);
-            }
-            if target_scene_id
-                .as_deref()
-                .is_some_and(|scene_id| clip.scene_id.as_deref() == Some(scene_id))
-            {
-                clip.auto_timing = false;
-            }
-        }
-        if let Err(error) = updated.validate() {
+        if let Err(error) = updated.trim_design_clip_ripple(clip_id, requested_duration_us) {
             self.error = Some(error);
+            return false;
+        }
+        if self.active.as_ref() == Some(&updated) {
             return false;
         }
 
@@ -5319,67 +5198,11 @@ impl CompositionEditorState {
         let Some(mut updated) = self.active.clone() else {
             return false;
         };
-        let Some(target_index) = updated.image_clips.iter().position(|clip| {
-            clip.clip_id == clip_id && clip.track_id == "track-v1" && clip.design_frame_id.is_some()
-        }) else {
-            self.error = Some("La frame sélectionnée n’est plus présente sur V1.".into());
-            return false;
-        };
-        if updated.track_is_locked("track-v1") {
-            self.error = Some("La piste V1 est verrouillée.".into());
-            return false;
-        }
-
-        let target = &updated.image_clips[target_index];
-        let original_start_us = target.start_us;
-        let original_duration_us = target.duration_us;
-        let target_scene_id = target.scene_id.clone();
-        let previous_index = updated
-            .image_clips
-            .iter()
-            .enumerate()
-            .filter(|(index, clip)| {
-                *index != target_index
-                    && clip.track_id == "track-v1"
-                    && clip.start_us.saturating_add(clip.duration_us) == original_start_us
-            })
-            .map(|(index, _)| index)
-            .next();
-        let mut minimum_delta_us = -original_start_us;
-        let mut maximum_delta_us = original_duration_us - MIN_DESIGN_CLIP_DURATION_US;
-        if let Some(previous_index) = previous_index {
-            minimum_delta_us = minimum_delta_us.max(
-                MIN_DESIGN_CLIP_DURATION_US
-                    .saturating_sub(updated.image_clips[previous_index].duration_us),
-            );
-        } else {
-            maximum_delta_us = maximum_delta_us.min(0);
-        }
-        let delta_us = requested_start_us
-            .saturating_sub(original_start_us)
-            .clamp(minimum_delta_us, maximum_delta_us);
-        if delta_us == 0 {
-            return false;
-        }
-
-        updated.image_clips[target_index].start_us = original_start_us.saturating_add(delta_us);
-        updated.image_clips[target_index].duration_us = original_duration_us - delta_us;
-        if let Some(previous_index) = previous_index {
-            updated.image_clips[previous_index].duration_us = updated.image_clips[previous_index]
-                .duration_us
-                .saturating_add(delta_us);
-        }
-        for clip in &mut updated.image_clips {
-            if clip.clip_id == clip_id
-                || target_scene_id
-                    .as_deref()
-                    .is_some_and(|scene_id| clip.scene_id.as_deref() == Some(scene_id))
-            {
-                clip.auto_timing = false;
-            }
-        }
-        if let Err(error) = updated.validate() {
+        if let Err(error) = updated.trim_design_clip_roll_start(clip_id, requested_start_us) {
             self.error = Some(error);
+            return false;
+        }
+        if self.active.as_ref() == Some(&updated) {
             return false;
         }
 
@@ -8404,29 +8227,6 @@ fn asset_matches_identity(asset: &CompositionAsset, source: &ReplacementSourceId
         && asset.kind == source.kind
 }
 
-fn asset_clip_ids(composition: &Composition, asset_id: &str) -> Vec<String> {
-    composition
-        .video_clips
-        .iter()
-        .filter(|clip| clip.asset_id == asset_id)
-        .map(|clip| clip.clip_id.clone())
-        .chain(
-            composition
-                .image_clips
-                .iter()
-                .filter(|clip| clip.asset_id == asset_id)
-                .map(|clip| clip.clip_id.clone()),
-        )
-        .chain(
-            composition
-                .audio_clips
-                .iter()
-                .filter(|clip| clip.asset_id == asset_id)
-                .map(|clip| clip.clip_id.clone()),
-        )
-        .collect()
-}
-
 #[cfg(test)]
 fn video_insert_start(clips: &[VideoClip], requested_us: i64, duration_us: i64) -> Option<i64> {
     nearest_video_start(clips, requested_us, duration_us)
@@ -9283,6 +9083,15 @@ mod tests {
         assert_eq!(restored.image_clips[1].duration_us, 2_000_000);
         assert_eq!(restored.image_clips[2].start_us, 4_000_000);
         assert_eq!(restored.image_clips[3].start_us, 6_000_000);
+
+        assert!(editor.can_redo());
+        let before_noop = editor.active.clone();
+        assert!(!editor.trim_design_clip_with_ripple("frame-clip-1", 2_000_000));
+        assert_eq!(editor.active, before_noop);
+        assert!(editor.can_redo());
+        assert!(!editor.trim_design_clip_start_with_roll("frame-clip-1", 2_000_000));
+        assert_eq!(editor.active, before_noop);
+        assert!(editor.can_redo());
 
         assert!(editor.trim_design_clip_start_with_roll("frame-clip-1", 2_300_000));
         let updated = editor.active.as_ref().unwrap();
@@ -12471,5 +12280,41 @@ mod tests {
             1,
             "la piste verrouillée garde son seul calque d'origine"
         );
+    }
+
+    #[test]
+    fn rename_chronology_preserves_unsaved_active_edits() {
+        let mut editor = CompositionEditorState::default();
+        let initial = Composition::blank("project-a", "Montage 1");
+        let composition_id = initial.composition_id.clone();
+        editor.compositions = vec![initial.clone()];
+        editor.active = Some(initial);
+
+        let mut modified = editor.active.clone().unwrap();
+        modified.text_clips.push(TextClip {
+            clip_id: "unsaved-text".into(),
+            track_id: "track-1".into(),
+            start_us: 0,
+            duration_us: 1_500_000,
+            text: "Brouillon".into(),
+            font_size_px: 32.0,
+            color_hex: "#FFFFFF".into(),
+            alignment: TextAlignment::Center,
+            x_percent: 50.0,
+            y_percent: 50.0,
+            bold: false,
+            box_style: None,
+        });
+        editor.active = Some(modified);
+
+        let renamed = editor
+            .rename_chronology(&composition_id, "Montage renommé")
+            .unwrap();
+        assert_eq!(renamed, "Montage renommé");
+        let active = editor.active.as_ref().unwrap();
+        assert_eq!(active.name, "Montage renommé");
+        assert_eq!(active.text_clips.len(), 1);
+        assert_eq!(active.text_clips[0].clip_id, "unsaved-text");
+        assert_eq!(editor.compositions[0].name, "Montage renommé");
     }
 }

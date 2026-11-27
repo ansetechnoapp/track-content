@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Track Content skills edit request v1",
+  "description": "Catalogue, corbeille et suppression définitive des skills du Studio partagés avec le profil local.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "action", "section"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "action": {
+      "enum": ["create", "update", "soft_delete", "restore", "restore_all", "hard_delete"]
+    },
+    "section": { "enum": ["text_motion", "video_montage", "audio"] },
+    "skill_id": { "$ref": "#/$defs/id" },
+    "skill": { "$ref": "#/$defs/skillInput" },
+    "confirm": {
+      "type": "boolean",
+      "default": false,
+      "description": "Obligatoire à true pour action: hard_delete."
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "action": { "const": "create" } } },
+      "then": { "required": ["skill"] }
+    },
+    {
+      "if": { "properties": { "action": { "enum": ["update"] } } },
+      "then": { "required": ["skill_id", "skill"] }
+    },
+    {
+      "if": { "properties": { "action": { "enum": ["soft_delete", "restore"] } } },
+      "then": { "required": ["skill_id"] }
+    },
+    {
+      "if": { "properties": { "action": { "const": "hard_delete" } } },
+      "then": {
+        "required": ["skill_id", "confirm"],
+        "properties": { "confirm": { "const": true } }
+      }
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "^[A-Za-z0-9._:-]+$"
+    },
+    "skillInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name_fr",
+        "category_fr",
+        "summary_fr",
+        "intent_fr",
+        "use_when_fr",
+        "prompt_template_fr"
+      ],
+      "properties": {
+        "name_fr": { "type": "string", "minLength": 1, "maxLength": 20000, "pattern": "\\S" },
+        "category_fr": { "type": "string", "minLength": 1, "maxLength": 20000, "pattern": "\\S" },
+        "summary_fr": { "type": "string", "minLength": 1, "maxLength": 20000, "pattern": "\\S" },
+        "intent_fr": { "type": "string", "minLength": 1, "maxLength": 20000, "pattern": "\\S" },
+        "use_when_fr": { "type": "string", "minLength": 1, "maxLength": 20000, "pattern": "\\S" },
+        "prompt_template_fr": { "type": "string", "minLength": 1, "maxLength": 20000, "pattern": "\\S" },
+        "markdown_guide": { "type": "string", "maxLength": 60000, "default": "" }
+      }
+    }
+  }
+}

@@ -832,6 +832,7 @@ fn render_delete_confirmation(
                         timeline_verified,
                         local_render_active,
                         "user_ui",
+                        None,
                         false,
                     );
                     match result {

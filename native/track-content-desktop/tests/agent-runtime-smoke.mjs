@@ -149,8 +149,10 @@ try {
         cefProcessesForRoot(initialSnapshot, child.pid).length === 0);
       report.initial_native_snapshot = initialSnapshot;
       const nativeCapture = await waitFor('native GUI snapshot file', async () => {
-        try { return await readFile(path.join(output, 'window.png')); }
-        catch (error) { if (error.code === 'ENOENT') return undefined; throw error; }
+        try {
+          const bytes = await readFile(path.join(output, 'window.png'));
+          return bytes.length > 1000 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? bytes : undefined;
+        } catch (error) { if (error.code === 'ENOENT') return undefined; throw error; }
       }, 10_000);
       check('native GUI screenshot was captured before the agent scenario', nativeCapture.length > 1000);
       report.native_gui_capture_sha256 = createHash('sha256').update(nativeCapture).digest('hex');

@@ -1469,6 +1469,7 @@ fn speed_tab_index(kind: TimelineClipKind) -> usize {
         TimelineClipKind::Audio
         | TimelineClipKind::Image
         | TimelineClipKind::Text
+        | TimelineClipKind::Graphic
         | TimelineClipKind::Quiz
         | TimelineClipKind::Sequencer => 1,
     }

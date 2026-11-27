@@ -1,11 +1,11 @@
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
 
 use super::app_state::{EditingStudioUiState, SkillEditorDraft, SkillManagerModal};
 use super::editing_studio_theme::*;
 use crate::editing_studio::{
-    MotionSkillItem, SkillCatalogsState, SkillSection, load_skill_catalogs, save_skill_catalogs,
+    MotionSkillItem, SkillInput, SkillSection, hard_delete_skill,
+    load_skill_catalogs, motion_skill_from_input, new_skill_id, save_skill_catalogs,
 };
 
 pub(super) fn ensure_skill_catalogs_loaded(editor_ui: &mut EditingStudioUiState) {
@@ -71,9 +71,7 @@ pub(super) fn persist_soft_delete_set(
     section: SkillSection,
     deleted: &std::collections::BTreeSet<String>,
 ) -> Result<(), String> {
-    let value = serde_json::to_value(deleted)
-        .map_err(|error| format!("Impossible d'enregistrer la corbeille des skills : {error}"))?;
-    crate::storage::Database::open()?.set_setting_value(section.soft_deleted_setting_key(), &value)
+    crate::editing_studio::save_soft_deleted(section, deleted)
 }
 
 pub(super) fn render_skill_soft_delete_error(
@@ -257,11 +255,10 @@ pub(super) fn render_skill_manager_modal(
                     Err(message) => error = Some(message),
                 }
             } else if hard_delete {
-                let mut updated = editor_ui.skill_catalogs.clone();
-                updated.permanently_delete(section, base, &skill_id);
-                match save_skill_catalogs(&updated) {
+                match hard_delete_skill(section, &skill_id) {
                     Ok(()) => {
-                        editor_ui.skill_catalogs = updated;
+                        editor_ui.skill_catalogs =
+                            load_skill_catalogs().unwrap_or_else(|_| editor_ui.skill_catalogs.clone());
                         editor_ui.skill_soft_delete_error = None;
                         clear_skill_transient_state(editor_ui, section, &skill_id);
                         set_notice(
@@ -334,80 +331,29 @@ fn save_draft(
     let id = original_id
         .map(str::to_owned)
         .unwrap_or_else(|| new_skill_id(&draft.name_fr, &editor_ui.skill_catalogs, base));
-    let skill = MotionSkillItem {
-        id: id.clone(),
-        name_fr: draft.name_fr.trim().to_owned(),
-        category_fr: draft.category_fr.trim().to_owned(),
-        summary_fr: draft.summary_fr.trim().to_owned(),
-        intent_fr: draft.intent_fr.trim().to_owned(),
-        use_when_fr: draft.use_when_fr.trim().to_owned(),
-        prompt_template_fr: draft.prompt_template_fr.trim().to_owned(),
-        markdown_guide: draft.markdown_guide.trim().to_owned(),
-        json_filename: if draft.json_filename.is_empty() {
-            format!("{id}.json")
-        } else {
-            draft.json_filename.clone()
-        },
-        md_filename: if draft.md_filename.is_empty() {
-            format!("{id}.md")
-        } else {
-            draft.md_filename.clone()
-        },
-        is_user_managed: true,
+    let input = SkillInput {
+        name_fr: draft.name_fr.clone(),
+        category_fr: draft.category_fr.clone(),
+        summary_fr: draft.summary_fr.clone(),
+        intent_fr: draft.intent_fr.clone(),
+        use_when_fr: draft.use_when_fr.clone(),
+        prompt_template_fr: draft.prompt_template_fr.clone(),
+        markdown_guide: draft.markdown_guide.clone(),
     };
+    crate::editing_studio::validate_skill_input(&input)?;
+    let mut skill = motion_skill_from_input(id.clone(), &input);
+    if !draft.json_filename.is_empty() {
+        skill.json_filename = draft.json_filename.clone();
+    }
+    if !draft.md_filename.is_empty() {
+        skill.md_filename = draft.md_filename.clone();
+    }
 
     let mut updated = editor_ui.skill_catalogs.clone();
     updated.upsert(section, base, skill);
     save_skill_catalogs(&updated)?;
     editor_ui.skill_catalogs = updated;
     Ok(draft.name_fr.trim().to_owned())
-}
-
-fn new_skill_id(name: &str, state: &SkillCatalogsState, base: &[MotionSkillItem]) -> String {
-    let slug = name
-        .chars()
-        .filter_map(|character| {
-            if character.is_ascii_alphanumeric() {
-                Some(character.to_ascii_lowercase())
-            } else if character.is_whitespace() || character == '-' || character == '_' {
-                Some('_')
-            } else {
-                None
-            }
-        })
-        .collect::<String>()
-        .split('_')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("_");
-    let slug: String = slug.chars().take(48).collect();
-    let slug = if slug.is_empty() { "skill" } else { &slug };
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or_default();
-    let mut id = format!("custom_{slug}_{timestamp:x}");
-    let occupied = |candidate: &str| {
-        base.iter().any(|skill| skill.id == candidate)
-            || [
-                SkillSection::TextMotion,
-                SkillSection::VideoMontage,
-                SkillSection::Audio,
-            ]
-            .iter()
-            .any(|section| {
-                let data = state.section(*section);
-                data.custom.contains_key(candidate)
-                    || data.overrides.contains_key(candidate)
-                    || data.permanently_deleted.contains(candidate)
-            })
-    };
-    let mut suffix = 1_u32;
-    while occupied(&id) {
-        id = format!("custom_{slug}_{timestamp:x}_{suffix}");
-        suffix += 1;
-    }
-    id
 }
 
 fn soft_deleted(

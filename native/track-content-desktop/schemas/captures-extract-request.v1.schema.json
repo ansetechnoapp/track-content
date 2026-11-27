@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/captures-extract-request.v1.schema.json",
+  "title": "Video Captures Extraction Request v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "project_id", "media_id", "mode"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "project_id": {"type": "string", "minLength": 1, "maxLength": 200},
+    "media_id": {"type": "string", "minLength": 1, "maxLength": 200},
+    "mode": {"enum": ["intelligent", "every_second"]}
+  }
+}

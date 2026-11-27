@@ -281,7 +281,8 @@ export function validateUnsupportedFeatures(composition) {
     fail("La révision de la composition est invalide.");
   }
   if (composition.quiz_clips === undefined) composition.quiz_clips = [];
-  for (const key of ["assets", "tracks", "image_clips", "video_clips", "text_clips", "quiz_clips", "audio_clips", "keyframes"]) {
+  if (composition.graphic_clips === undefined) composition.graphic_clips = [];
+  for (const key of ["assets", "tracks", "image_clips", "video_clips", "text_clips", "graphic_clips", "quiz_clips", "audio_clips", "keyframes"]) {
     if (!Array.isArray(composition[key])) fail("La liste " + key + " du manifeste est invalide.");
   }
   const width = Number(composition.width), height = Number(composition.height);
@@ -298,7 +299,7 @@ export function validateUnsupportedFeatures(composition) {
     composition.video_clips,
   );
   if (composition.image_clips.length + composition.video_clips.length
-    + composition.text_clips.length + composition.quiz_clips.length + composition.audio_clips.length > 10_000) {
+    + composition.text_clips.length + composition.graphic_clips.length + composition.quiz_clips.length + composition.audio_clips.length > 10_000) {
     fail("La composition dépasse la limite de 10 000 clips.");
   }
   const textAudio = composition.text_audio ?? {};
@@ -308,7 +309,7 @@ export function validateUnsupportedFeatures(composition) {
   }
   const motionElements = textAudio.motion_elements ?? [];
   if (composition.image_clips.length + composition.video_clips.length
-    + composition.text_clips.length + composition.quiz_clips.length === 0
+    + composition.text_clips.length + composition.graphic_clips.length + composition.quiz_clips.length === 0
     && motionElements.length === 0
     && sequencerLayers.length === 0) {
     fail("La composition ne contient aucun élément visuel à rendre.");
@@ -481,7 +482,7 @@ function motionAnchorRange(composition, anchor) {
   let endUs;
   if (anchor.kind === "clip") {
     const clipId = String(anchor.clip_id || "");
-    const clip = [...composition.video_clips, ...composition.image_clips, ...composition.text_clips, ...composition.quiz_clips, ...composition.audio_clips]
+    const clip = [...composition.video_clips, ...composition.image_clips, ...composition.text_clips, ...composition.graphic_clips, ...composition.quiz_clips, ...composition.audio_clips]
       .find((item) => item.clip_id === clipId);
     if (!clip) fail("Un élément créatif référence un clip absent.");
     startUs = Number(clip.start_us);
@@ -832,12 +833,82 @@ async function prepare(args, desktop) {
           paddingYPx: boxStyle.padding_y_px,
           proceduralFlagPattern: boxStyle.procedural_flag_pattern,
           proceduralPattern: boxStyle.procedural_pattern,
+          vectorRig: boxStyle.vector_rig ?? boxStyle.vectorRig ?? null,
+          htmlWidget: boxStyle.html_widget ?? boxStyle.htmlWidget ?? null,
         } : null,
         treatment: treatments.get(clipId) || null,
         decorations: decorationsByClip.get(clipId) || [],
         animations: clipAnimations,
         keyframes: keyframesByClip.get(clipId) || [],
         tokens: clipTokens,
+      });
+    }
+  }
+
+  for (const [index, clip] of composition.graphic_clips.entries()) {
+    const clipId = String(clip.clip_id || "");
+    if (!clipId || allClipIds.has(clipId)) fail("Les identifiants de clip doivent être uniques.");
+    allClipIds.add(clipId);
+    const timing = clipDuration(clip, "d’un clip graphique");
+    const track = trackFor(clip.track_id);
+    const label = String(clip.label || "");
+    const xPercent = Number(clip.x_percent);
+    const yPercent = Number(clip.y_percent);
+    const color = String(clip.color_hex || "");
+    const boxStyle = clip.box_style;
+    if (!Number.isFinite(xPercent) || xPercent < 0 || xPercent > 100
+      || !Number.isFinite(yPercent) || yPercent < 0 || yPercent > 100
+      || !/^#[0-9a-f]{6}$/iu.test(color)
+      || label.length > 2_000
+      || !boxStyle || typeof boxStyle !== "object" || Array.isArray(boxStyle)) {
+      fail("Le style d’un clip graphique est invalide ou dépasse les limites HyperFrames.");
+    }
+    const widthPercent = boxStyle.width_percent === undefined || boxStyle.width_percent === null
+      ? null : Number(boxStyle.width_percent);
+    const heightPercent = boxStyle.height_percent === undefined || boxStyle.height_percent === null
+      ? null : Number(boxStyle.height_percent);
+    const borderWidthPx = boxStyle.border_width_px === undefined || boxStyle.border_width_px === null
+      ? null : Number(boxStyle.border_width_px);
+    const cornerRadiusPx = boxStyle.corner_radius_px === undefined || boxStyle.corner_radius_px === null
+      ? null : Number(boxStyle.corner_radius_px);
+    if ((widthPercent !== null && (!Number.isFinite(widthPercent) || widthPercent <= 0 || widthPercent > 100))
+      || (heightPercent !== null && (!Number.isFinite(heightPercent) || heightPercent <= 0 || heightPercent > 100))
+      || (borderWidthPx !== null && (!Number.isFinite(borderWidthPx) || borderWidthPx < 0 || borderWidthPx > 64))
+      || (cornerRadiusPx !== null && (!Number.isFinite(cornerRadiusPx) || cornerRadiusPx < 0 || cornerRadiusPx > 512))
+      || (boxStyle.background_color_hex && !/^#[0-9a-f]{6}$/iu.test(String(boxStyle.background_color_hex)))
+      || (boxStyle.border_color_hex && !/^#[0-9a-f]{6}$/iu.test(String(boxStyle.border_color_hex)))
+      || (boxStyle.procedural_flag_pattern && !["ghana", "senegal", "nigeria"].includes(String(boxStyle.procedural_flag_pattern)))
+      || (boxStyle.procedural_pattern && !MOTION_PATTERNS.includes(String(boxStyle.procedural_pattern)))) {
+      fail("Le style de cadre, le motif de drapeau ou le motif motion du clip graphique est invalide.");
+    }
+    if (!nativeOverlaysRenderedNatively) {
+      layers.push({
+        kind: "graphic",
+        clipId,
+        label,
+        startUs: timing.startUs,
+        endUs: timing.endUs,
+        trackIndex: track.index,
+        visible: track.visible && !disabledClipIds.has(clipId),
+        order: index,
+        color,
+        xPercent,
+        yPercent,
+        boxStyle: {
+          widthPercent: boxStyle.width_percent,
+          heightPercent: boxStyle.height_percent,
+          backgroundColor: boxStyle.background_color_hex,
+          borderColor: boxStyle.border_color_hex,
+          borderWidthPx: boxStyle.border_width_px,
+          cornerRadiusPx: boxStyle.corner_radius_px,
+          paddingXPx: boxStyle.padding_x_px,
+          paddingYPx: boxStyle.padding_y_px,
+          proceduralFlagPattern: boxStyle.procedural_flag_pattern,
+          proceduralPattern: boxStyle.procedural_pattern,
+          vectorRig: boxStyle.vector_rig ?? boxStyle.vectorRig ?? null,
+          htmlWidget: boxStyle.html_widget ?? boxStyle.htmlWidget ?? null,
+        },
+        keyframes: keyframesByClip.get(clipId) || [],
       });
     }
   }
@@ -1070,7 +1141,7 @@ async function startAssetServer(prepared) {
 async function createTemporaryProject(prepared, server) {
   const outputDirectory = path.dirname(prepared.paths.output);
   await mkdir(outputDirectory, { recursive: true });
-  const tempRoot = await mkdtemp(path.join(outputDirectory, ".studio-hyperframes-" + prepared.compositionId + "-"));
+  const tempRoot = await mkdtemp(path.join(outputDirectory, ".hf-" + prepared.compositionId.slice(0, 8) + "-"));
   const project = path.join(tempRoot, "project");
   await mkdir(project);
   await mkdir(path.join(project, "assets"));
@@ -1224,6 +1295,7 @@ async function muxAndVerify(prepared, runtime, runtimeVersions, signal, ownedFil
   const renderArgs = [
     runtime.engineEntry,
     "render",
+    "--fps", prepared.fpsNum + "/" + prepared.fpsDen,
     "--quality", prepared.isPreview ? "draft" : "standard",
     "--workers", "1",
     "--format", "webm",
@@ -1238,6 +1310,24 @@ async function muxAndVerify(prepared, runtime, runtimeVersions, signal, ownedFil
   const intermediateInfo = await stat(rawIntermediate);
   if (!intermediateInfo.isFile() || !intermediateInfo.size || intermediateInfo.size > MAX_RENDER_BYTES) {
     fail("HyperFrames n’a pas produit un flux WebM local valide.");
+  }
+  const intermediateProbe = await probe(runtime, rawIntermediate, signal);
+  const intermediateVideo = (intermediateProbe.streams || []).find((stream) => stream.codec_type === "video");
+  const intermediateFrameRate = intermediateVideo
+    ? parseRate(intermediateVideo.avg_frame_rate) || parseRate(intermediateVideo.r_frame_rate)
+    : null;
+  const intermediateFrameCount = Number(intermediateVideo?.nb_read_frames);
+  if (!intermediateVideo
+    || !Number.isFinite(intermediateFrameRate)
+    || Math.abs(intermediateFrameRate - prepared.fps) > 0.0001
+    || !Number.isSafeInteger(intermediateFrameCount)
+    || intermediateFrameCount !== prepared.frameCount) {
+    fail("La cadence du WebM intermédiaire HyperFrames ne correspond pas à la composition (" + JSON.stringify({
+      frameRate: intermediateVideo?.avg_frame_rate || intermediateVideo?.r_frame_rate || "inconnue",
+      frames: intermediateVideo?.nb_read_frames || "inconnu",
+      expectedRate: prepared.fpsNum + "/" + prepared.fpsDen,
+      expectedFrames: prepared.frameCount,
+    }) + ").");
   }
   emit("progress", { runId: prepared.runId, progress: "FFmpeg encode le flux H.264 Annex B…" });
   await runProcess(runtime.ffmpeg, [
@@ -1449,13 +1539,15 @@ async function muxAndVerify(prepared, runtime, runtimeVersions, signal, ownedFil
     intermediateWebm: {
       sizeBytes: intermediateInfo.size,
       sha256: await hashFile(rawIntermediate),
+      frameRate: { numerator: prepared.fpsNum, denominator: prepared.fpsDen },
+      frameCount: intermediateFrameCount,
     },
     ffprobeVersion: runtimeVersions.ffprobe,
     startedAt: prepared.startedAt,
     completedAt: new Date().toISOString(),
     status: "completed",
     supportedFeatures: [
-      "schema 8 to 11", "images", "video clips at native speed", "per-clip video effects", "per-video-clip variations and source-audio muting", "text", "text treatments", "text decorations",
+      "schema 8 to 11", "images", "video clips at native speed", "graphic clips and VectorRig", "per-clip video effects", "per-video-clip variations and source-audio muting", "text", "text treatments", "text decorations",
       "motion elements", "composition keyframes", "audio clips", "audio gain and fades", "audio envelopes",
       "audio ducking", "token timing", "visible and muted tracks", "preview frame extraction",
     ],

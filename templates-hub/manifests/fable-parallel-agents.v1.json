@@ -1,0 +1,299 @@
+{
+  "id": "fable-parallel-agents",
+  "version": 1,
+  "category": "motion",
+  "kind": "scene",
+  "skillId": "fable-kinetic-tech",
+  "name": "Fable Parallel Agents & Progress Bars",
+  "description": "Fenêtre système inspirée de 'threads on every machine' avec barres de progression parallèles (`VectorRig.Bars` mode progress) et tâches éditables.",
+  "durationSecondsDefault": 4,
+  "durationSecondsRange": [
+    2,
+    8
+  ],
+  "supportedAspectRatios": [
+    "9:16",
+    "16:9"
+  ],
+  "toneTags": [
+    "agents",
+    "parallel",
+    "progress",
+    "trends"
+  ],
+  "intentTags": [
+    "workflow",
+    "threads",
+    "automation",
+    "benchmark"
+  ],
+  "beatMarkers": [
+    {
+      "id": "header_in",
+      "label": "Kicker Trends",
+      "offsetUs": 0
+    },
+    {
+      "id": "bars_fill",
+      "label": "Remplissage parallèle",
+      "offsetUs": 300000
+    },
+    {
+      "id": "footer_in",
+      "label": "Résumé bas",
+      "offsetUs": 1500000
+    }
+  ],
+  "boardSha256": "cb07446740393b664bf51b784c162601780094640506fc6c4128f5a8dacb2337",
+  "reference": { "id": "fable-5-2-iamwesleysmits", "version": 1 },
+  "parameters": [
+    {
+      "key": "eyebrow",
+      "type": "text",
+      "label": "Surtitre",
+      "default": "WHAT ENGINEERS ARE DOING IN 2026",
+      "required": false,
+      "targetClipRole": "eyebrow_top",
+      "maxChars": 48
+    },
+    {
+      "key": "kicker",
+      "type": "text",
+      "label": "Kicker",
+      "default": "TRENDS · 2/3",
+      "required": true,
+      "targetClipRole": "scene_kicker",
+      "maxChars": 28
+    },
+    {
+      "key": "titre",
+      "type": "text",
+      "label": "Titre",
+      "default": "threads on every machine",
+      "required": true,
+      "targetClipRole": "scene_title",
+      "maxChars": 48
+    },
+    {
+      "key": "machine",
+      "type": "text",
+      "label": "Hôte terminal",
+      "default": "macbook · online · 3 threads",
+      "required": false,
+      "maxChars": 40
+    },
+    {
+      "key": "taskSummary",
+      "type": "text",
+      "label": "Liste tâches",
+      "default": "• fix checkout bug   • refactor auth   • write e2e tests",
+      "required": true,
+      "targetClipRole": "task_rows",
+      "maxChars": 96
+    },
+    {
+      "key": "couleurAccent",
+      "type": "color_hex",
+      "label": "Couleur barres",
+      "default": "#5B2EFF",
+      "required": false
+    }
+  ],
+  "timelineRecipe": {
+    "tracks": [
+      {
+        "name": "V_Fond",
+        "kind": "video"
+      },
+      {
+        "name": "V_Titre",
+        "kind": "video"
+      },
+      {
+        "name": "V_Bars",
+        "kind": "video"
+      },
+      {
+        "name": "V_Tasks",
+        "kind": "video"
+      }
+    ],
+    "clips": [
+      {
+        "role": "dark_canvas",
+        "kind": "text",
+        "track": "V_Fond",
+        "offsetUs": 0,
+        "durationUs": 4000000,
+        "textTemplate": "",
+        "style": {
+          "fontSizePx": 18,
+          "colorHex": "#FFFFFF",
+          "xPercent": 50,
+          "yPercent": 50,
+          "boxStyle": {
+            "widthPercent": 100,
+            "heightPercent": 100,
+            "backgroundColorHex": "#0A0C10"
+          }
+        }
+      },
+      {
+        "role": "eyebrow_top",
+        "kind": "text",
+        "track": "V_Titre",
+        "offsetUs": 0,
+        "durationUs": 4000000,
+        "parameterKey": "eyebrow",
+        "style": {
+          "fontSizePx": 18,
+          "lineHeight": 22,
+          "colorHex": "#A1A1AA",
+          "xPercent": 50,
+          "yPercent": 7,
+          "align": "center",
+          "uppercase": true,
+          "fontFamily": "JetBrains Mono",
+          "boxStyle": {
+            "widthPercent": 88
+          }
+        }
+      },
+      {
+        "role": "scene_kicker",
+        "kind": "text",
+        "track": "V_Titre",
+        "offsetUs": 0,
+        "durationUs": 4000000,
+        "parameterKey": "kicker",
+        "style": {
+          "fontSizePx": 20,
+          "lineHeight": 24,
+          "colorHex": "#C6FF33",
+          "xPercent": 50,
+          "yPercent": 13,
+          "align": "left",
+          "uppercase": true,
+          "fontFamily": "JetBrains Mono",
+          "boxStyle": {
+            "widthPercent": 86
+          }
+        }
+      },
+      {
+        "role": "scene_title",
+        "kind": "text",
+        "track": "V_Titre",
+        "offsetUs": 80000,
+        "durationUs": 3920000,
+        "parameterKey": "titre",
+        "style": {
+          "fontSizePx": 48,
+          "lineHeight": 54,
+          "colorHex": "#FFFFFF",
+          "xPercent": 50,
+          "yPercent": 20,
+          "align": "left",
+          "bold": true,
+          "autoShrinkMinPx": 26,
+          "boxStyle": {
+            "widthPercent": 86
+          }
+        }
+      },
+      {
+        "role": "parallel_bars_panel",
+        "kind": "text",
+        "track": "V_Bars",
+        "offsetUs": 200000,
+        "durationUs": 3800000,
+        "textTemplate": " {{machine}}",
+        "style": {
+          "fontSizePx": 18,
+          "lineHeight": 24,
+          "colorHex": "#9CA3AF",
+          "xPercent": 50,
+          "yPercent": 52,
+          "align": "left",
+          "fontFamily": "JetBrains Mono",
+          "boxStyle": {
+            "widthPercent": 80,
+            "heightPercent": 42,
+            "backgroundColorHex": "#11141D",
+            "borderColorHex": "#272E40",
+            "borderWidthPx": 2,
+            "cornerRadiusPx": 14,
+            "paddingXPx": 20,
+            "paddingYPx": 16,
+            "vectorRig": {
+              "version": 1,
+              "elements": [
+                {
+                  "kind": "bars",
+                  "x": 8,
+                  "y": 24,
+                  "w": 84,
+                  "h": 62,
+                  "count": 3,
+                  "gap": 8,
+                  "orientation": "horizontal",
+                  "mode": "progress",
+                  "fill": "accent",
+                  "track_fill": "#1E2534",
+                  "rx": 4,
+                  "values": [
+                    0.92,
+                    0.74,
+                    0.58
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "aspectRatioStyles": {
+          "9:16": {
+            "xPercent": 50,
+            "yPercent": 48,
+            "boxStyle": {
+              "widthPercent": 88,
+              "heightPercent": 38
+            }
+          },
+          "16:9": {
+            "xPercent": 50,
+            "yPercent": 52,
+            "boxStyle": {
+              "widthPercent": 76,
+              "heightPercent": 42
+            }
+          }
+        }
+      },
+      {
+        "role": "task_rows",
+        "kind": "text",
+        "track": "V_Tasks",
+        "offsetUs": 450000,
+        "durationUs": 3550000,
+        "parameterKey": "taskSummary",
+        "style": {
+          "fontSizePx": 24,
+          "lineHeight": 32,
+          "colorHex": "#E4E4E7",
+          "xPercent": 50,
+          "yPercent": 82,
+          "align": "center",
+          "fontFamily": "JetBrains Mono",
+          "autoShrinkMinPx": 14,
+          "boxStyle": {
+            "widthPercent": 84
+          }
+        }
+      }
+    ]
+  },
+  "boardUrls": [
+    "https://ik.imagekit.io/lzhljqklj/track-content-boards/cb07446740393b664bf51b784c162601780094640506fc6c4128f5a8dacb2337.webp"
+  ]
+}

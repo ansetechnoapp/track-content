@@ -1,47 +1,16 @@
 use super::*;
-use std::collections::BTreeMap;
 
 use crate::editing_studio::{
-    TemplateManifest, TemplateParameter, TemplateParameterKind, TemplateRecipeBoxStyle,
-    TemplateRecipeClip, TemplateRecipeClipKind, TemplateRecipeStyle, TemplateRecipeTrack,
-    TemplateRecipeTrackKind, TemplateTimelineRecipe, all_manifests, apply_template,
-    apply_template_component, find_any_manifest, save_custom_manifest,
+    MOTION_CATEGORY, TemplateManifest, all_manifests, apply_template,
+    apply_template_component, build_motion_template_manifest, find_any_manifest,
+    save_custom_manifest,
 };
 
-const MOTION_CATEGORY: &str = "motion";
 const TITLE_CATEGORY: &str = "title";
 
 /// Scènes réutilisables du panneau Templates : gabarits motion et cartes de titre.
 fn is_scene_category(category: &str) -> bool {
     matches!(category, MOTION_CATEGORY | TITLE_CATEGORY)
-}
-const MOTION_MINIMUM_SECONDS: u32 = 5;
-const MOTION_MAXIMUM_SECONDS: u32 = 30;
-/// `V_Fond` garde la première des cinq pistes sémantiques d’un gabarit motion.
-const MOTION_MAXIMUM_COMPONENT_TRACKS: usize = 4;
-const BACKDROP_TRACK_NAME: &str = "V_Fond";
-const BACKDROP_ROLE: &str = "fond";
-const BACKDROP_DEFAULT_COLOR: &str = "#101216";
-const BACKDROP_PROCEDURAL_PATTERN: &str = "paper_grain_backdrop";
-
-fn motion_slug(value: &str) -> String {
-    let mut slug = String::new();
-    let mut pending_separator = false;
-    for ch in value.trim().to_lowercase().chars() {
-        if ch.is_ascii_lowercase() || ch.is_ascii_digit() {
-            if pending_separator && !slug.is_empty() {
-                slug.push('-');
-            }
-            pending_separator = false;
-            slug.push(ch);
-        } else if !slug.is_empty() {
-            pending_separator = true;
-        }
-    }
-    while slug.ends_with('-') {
-        slug.pop();
-    }
-    slug
 }
 
 /// Les gabarits motion restent des calques natifs : le studio ne plie que leurs lignes de timeline.
@@ -284,27 +253,16 @@ impl CompositionEditorState {
             self.reject_read_only_edit();
             return false;
         }
-        let Some(composition) = self.active.as_ref() else {
+        let Some(mut candidate) = self.active.clone() else {
             return false;
         };
-        let Some(instance) = composition
-            .template_instances
-            .iter()
-            .find(|instance| instance.instance_id == instance_id)
-            .cloned()
-        else {
-            self.error = Some("Le gabarit sélectionné n’existe plus.".into());
+        if let Err(error) = candidate.remove_template_instance(instance_id) {
+            self.error = Some(error);
             return false;
-        };
+        }
+        self.snapshot_undo();
+        self.active = Some(candidate);
         self.selected_clip_id = None;
-        self.selected_clip_ids = instance.member_clip_ids.iter().cloned().collect();
-        if !self.remove_selected_with_ripple(false) {
-            return false;
-        }
-        if let Some(composition) = self.active.as_mut() {
-            composition.template_instances.retain(|entry| entry.instance_id != instance_id);
-            composition.prune_empty_template_tracks();
-        }
         self.selected_clip_ids.clear();
         self.notice = Some("Gabarit retiré du montage.".into());
         true
@@ -320,63 +278,25 @@ impl CompositionEditorState {
             self.reject_read_only_edit();
             return false;
         }
-        let changes = match self.active.as_ref() {
-            None => return false,
-            Some(composition) => {
-                let Some(instance) = composition
-                    .template_instances
-                    .iter()
-                    .find(|instance| instance.instance_id == instance_id)
-                else {
-                    self.error = Some("Le gabarit sélectionné n’existe plus.".into());
-                    return false;
-                };
-                if !instance.track_ids.contains_key(component_track_name) {
-                    self.error = Some("Cette piste ne provient pas du gabarit sélectionné.".into());
-                    return false;
-                }
-                let mut changes = Vec::new();
-                for (name, track_id) in &instance.track_ids {
-                    let Some(track) = composition
-                        .tracks
-                        .iter()
-                        .find(|track| &track.track_id == track_id)
-                    else {
-                        continue;
-                    };
-                    let desired = name == component_track_name;
-                    if track.visible == desired {
-                        continue;
-                    }
-                    if track.locked {
-                        self.error = Some("La piste du gabarit est verrouillée.".into());
-                        return false;
-                    }
-                    changes.push((track_id.clone(), desired));
-                }
-                changes
-            }
-        };
-        if changes.is_empty() {
+        let Some(mut candidate) = self.active.clone() else {
             return false;
-        }
-        self.snapshot_undo();
-        if let Some(composition) = self.active.as_mut() {
-            for (track_id, desired) in &changes {
-                if let Some(track) = composition
-                    .tracks
-                    .iter_mut()
-                    .find(|track| &track.track_id == track_id)
-                {
-                    track.visible = *desired;
-                }
+        };
+        match candidate.isolate_template_component(instance_id, component_track_name) {
+            Ok(true) => {
+                self.snapshot_undo();
+                self.active = Some(candidate);
+                self.mark_changed();
+                self.notice = Some(format!(
+                    "Composant « {component_track_name} » isolé dans le gabarit."
+                ));
+                true
+            }
+            Ok(false) => false,
+            Err(error) => {
+                self.error = Some(error);
+                false
             }
         }
-        self.mark_changed();
-        self.notice = Some(format!(
-            "Composant « {component_track_name} » isolé dans le gabarit."
-        ));
-        true
     }
 
     /// Retire un seul composant du gabarit : ses calques, sa piste et ses métadonnées.
@@ -389,108 +309,14 @@ impl CompositionEditorState {
             self.reject_read_only_edit();
             return false;
         }
-        let removed_ids = match self.active.as_ref() {
-            None => return false,
-            Some(composition) => {
-                let Some(instance) = composition
-                    .template_instances
-                    .iter()
-                    .find(|instance| instance.instance_id == instance_id)
-                else {
-                    self.error = Some("Le gabarit sélectionné n’existe plus.".into());
-                    return false;
-                };
-                let Some(track_id) = instance.track_ids.get(component_track_name).cloned() else {
-                    self.error = Some("Cette piste ne provient pas du gabarit sélectionné.".into());
-                    return false;
-                };
-                if composition.track_is_locked(&track_id) {
-                    self.error = Some("La piste du gabarit est verrouillée.".into());
-                    return false;
-                }
-                let on_track = |clip_id: &str| {
-                    composition.text_clips.iter().any(|clip| {
-                        clip.clip_id == clip_id && clip.track_id == track_id
-                    }) || composition.image_clips.iter().any(|clip| {
-                        clip.clip_id == clip_id && clip.track_id == track_id
-                    }) || composition.video_clips.iter().any(|clip| {
-                        clip.clip_id == clip_id && clip.track_id == track_id
-                    }) || composition.audio_clips.iter().any(|clip| {
-                        clip.clip_id == clip_id && clip.track_id == track_id
-                    })
-                };
-                instance
-                    .member_clip_ids
-                    .iter()
-                    .filter(|clip_id| on_track(clip_id))
-                    .cloned()
-                    .collect::<Vec<_>>()
-            }
-        };
-        if removed_ids.is_empty() {
-            self.error = Some("Cette piste ne provient pas du gabarit sélectionné.".into());
-            return false;
-        }
-        self.selected_clip_id = removed_ids.first().cloned();
-        self.selected_clip_ids = removed_ids.iter().cloned().collect();
-        if !self.remove_selected_with_ripple(false) {
-            return false;
-        }
-        let removed: std::collections::HashSet<String> = removed_ids.into_iter().collect();
         let Some(mut candidate) = self.active.clone() else {
             return false;
         };
-        {
-            let composition = &mut candidate;
-            let live_keyframes: std::collections::HashSet<String> = composition
-                .keyframes
-                .iter()
-                .map(|keyframe| keyframe.keyframe_id.clone())
-                .collect();
-            let mut drop_instance = false;
-            if let Some(instance) = composition
-                .template_instances
-                .iter_mut()
-                .find(|instance| instance.instance_id == instance_id)
-            {
-                instance.track_ids.remove(component_track_name);
-                for clip_ids in instance.role_clip_ids.values_mut() {
-                    clip_ids.retain(|clip_id| !removed.contains(clip_id));
-                }
-                instance.role_clip_ids.retain(|_, clip_ids| !clip_ids.is_empty());
-                let mapped = instance
-                    .role_clip_ids
-                    .values()
-                    .flatten()
-                    .cloned()
-                    .collect::<std::collections::HashSet<_>>();
-                instance.member_clip_ids.retain(|clip_id| mapped.contains(clip_id));
-                if !instance
-                    .member_clip_ids
-                    .contains(&instance.master_clip_id)
-                {
-                    instance.master_clip_id =
-                        instance.member_clip_ids.first().cloned().unwrap_or_default();
-                }
-                instance
-                    .generated_keyframe_ids
-                    .retain(|keyframe_id| live_keyframes.contains(keyframe_id));
-                drop_instance = instance.member_clip_ids.len() < 2;
-            }
-            if drop_instance {
-                composition
-                    .template_instances
-                    .retain(|instance| instance.instance_id != instance_id);
-            }
-            composition.prune_empty_template_tracks();
-            composition.normalize_linked_clip_groups();
-        }
-        // Les métadonnées ont été réécrites hors du chemin d’édition classique : le document
-        // complet doit rester valide avant d’être publié, comme le fait toute autre mutation.
-        if let Err(error) = candidate.validate() {
+        if let Err(error) = candidate.remove_template_component(instance_id, component_track_name) {
             self.error = Some(error);
             return false;
         }
+        self.snapshot_undo();
         self.active = Some(candidate);
         self.selected_clip_id = None;
         self.selected_clip_ids.clear();
@@ -506,251 +332,26 @@ impl CompositionEditorState {
             self.reject_read_only_edit();
             return false;
         }
-        if self.active.is_none() {
-            self.error = Some(
-                "Aucun montage actif : impossible d’enregistrer un gabarit.".into(),
-            );
-            return false;
-        }
-        let slug = motion_slug(template_id);
-        if slug.len() < 3 {
-            self.error = Some(
-                "Le nom du gabarit doit contenir au moins trois lettres ou chiffres non accentués."
-                    .into(),
-            );
-            return false;
-        }
-        let Some(composition) = self.active.as_ref() else {
+        let Some(composition) = self.active.clone() else {
+            self.error =
+                Some("Aucun montage actif : impossible d’enregistrer un gabarit.".into());
             return false;
         };
         let mut selected = self.selected_clip_ids.clone();
         if let Some(clip_id) = self.selected_clip_id.as_ref() {
             selected.insert(clip_id.clone());
         }
-        let mut clips = composition
-            .text_clips
-            .iter()
-            .filter(|clip| selected.contains(&clip.clip_id))
-            .collect::<Vec<_>>();
-        let non_text_selected = selected.len() - clips.len();
-        if non_text_selected > 0 {
-            self.error = Some(format!(
-                "Un gabarit motion se compose uniquement de calques texte : {non_text_selected} \
-                 calque(s) média à retirer de la sélection."
-            ));
-            return false;
-        }
-        if clips.is_empty() {
-            self.error = Some(
-                "Un gabarit motion se construit à partir d’au moins un calque texte sélectionné."
-                    .into(),
-            );
-            return false;
-        }
-        clips.sort_by_key(|clip| (clip.start_us, clip.clip_id.as_str()));
-        let component_track_count = clips
-            .iter()
-            .map(|clip| clip.track_id.as_str())
-            .collect::<std::collections::HashSet<_>>()
-            .len();
-        if component_track_count > MOTION_MAXIMUM_COMPONENT_TRACKS {
-            self.error = Some(format!(
-                "Un gabarit motion garde {MOTION_MAXIMUM_COMPONENT_TRACKS} pistes de briques au plus : \
-                 la sélection en occupe {component_track_count}."
-            ));
-            return false;
-        }
-        let origin_us = clips.first().map(|clip| clip.start_us).unwrap_or(0);
-        let end_us = clips
-            .iter()
-            .map(|clip| clip.start_us.saturating_add(clip.duration_us))
-            .max()
-            .unwrap_or(0);
-        let span_us = (end_us - origin_us).max(1);
-        let default_seconds = ((span_us + 999_999) / 1_000_000).clamp(
-            i64::from(MOTION_MINIMUM_SECONDS),
-            i64::from(MOTION_MAXIMUM_SECONDS),
-        ) as u32;
-        if span_us > i64::from(MOTION_MAXIMUM_SECONDS) * 1_000_000 {
-            self.error = Some(format!(
-                "La sélection dépasse {} secondes : un gabarit motion reste sous cette limite.",
-                MOTION_MAXIMUM_SECONDS
-            ));
-            return false;
-        }
-
-        // Le fond est toujours généré : c’est lui que le mode « overlay transparent » retire.
-        let mut tracks = vec![TemplateRecipeTrack {
-            name: BACKDROP_TRACK_NAME.to_owned(),
-            kind: TemplateRecipeTrackKind::Video,
-        }];
-        let mut parameters = vec![TemplateParameter {
-            key: "backgroundColor".to_owned(),
-            kind: TemplateParameterKind::ColorHex,
-            label: "Fond".to_owned(),
-            default: serde_json::Value::String(BACKDROP_DEFAULT_COLOR.to_owned()),
-            required: false,
-            target_clip_role: Some(BACKDROP_ROLE.to_owned()),
-            max_chars: None,
-            min_items: None,
-            max_items: None,
-            minimum: None,
-            maximum: None,
-        }];
-        let mut recipe_clips = vec![TemplateRecipeClip {
-            role: BACKDROP_ROLE.to_owned(),
-            kind: TemplateRecipeClipKind::Text,
-            track: BACKDROP_TRACK_NAME.to_owned(),
-            offset_us: 0,
-            duration_us: i64::from(default_seconds) * 1_000_000,
-            text_template: String::new(),
-            parameter_key: None,
-            list_index: None,
-            source_in_us: 0,
-            audio_kind: None,
-            style: TemplateRecipeStyle {
-                font_size_px: Some(8.0),
-                line_height: None,
-                color_hex: Some("#FFFFFF".to_owned()),
-                color_parameter: None,
-                x_percent: Some(50.0),
-                y_percent: Some(50.0),
-                align: Some(crate::editing_studio::TextAlignment::Center),
-                font_weight: None,
-                bold: None,
-                box_style: Some(TemplateRecipeBoxStyle {
-                    width_percent: Some(100.0),
-                    height_percent: Some(100.0),
-                    background_color_parameter: Some("backgroundColor".to_owned()),
-                    procedural_pattern: Some(BACKDROP_PROCEDURAL_PATTERN.to_owned()),
-                    ..TemplateRecipeBoxStyle::default()
-                }),
-            },
-            aspect_ratio_styles: BTreeMap::new(),
-            keyframes: Vec::new(),
-        }];
-        let mut track_names = BTreeMap::<String, String>::new();
-        for (index, clip) in clips.iter().enumerate() {
-            let track_name = track_names.get(&clip.track_id).cloned().unwrap_or_else(|| {
-                let generated = format!("Piste {}", tracks.len());
-                tracks.push(TemplateRecipeTrack {
-                    name: generated.clone(),
-                    kind: TemplateRecipeTrackKind::Video,
-                });
-                track_names.insert(clip.track_id.clone(), generated.clone());
-                generated
-            });
-            let role = format!("calque-{}", index + 1);
-            let key = format!("calque{}", index + 1);
-            let color_key = format!("couleur{}", index + 1);
-            let color_is_reusable =
-                crate::editing_studio::composition::parse_color(&clip.color_hex).is_some();
-            // Un calque purement graphique (cadre, particules) n’a pas de texte à exposer.
-            let text_is_editable = !clip.text.trim().is_empty();
-            if text_is_editable {
-                let text_label = clip.text.trim().chars().take(48).collect::<String>();
-                parameters.push(TemplateParameter {
-                    key: key.clone(),
-                    kind: TemplateParameterKind::Text,
-                    label: text_label,
-                    default: serde_json::Value::String(clip.text.clone()),
-                    required: false,
-                    target_clip_role: Some(role.clone()),
-                    max_chars: Some(clip.text.chars().count().max(400)),
-                    min_items: None,
-                    max_items: None,
-                    minimum: None,
-                    maximum: None,
-                });
-            }
-            if color_is_reusable {
-                parameters.push(TemplateParameter {
-                    key: color_key.clone(),
-                    kind: TemplateParameterKind::ColorHex,
-                    label: format!("Couleur du calque {}", index + 1),
-                    default: serde_json::Value::String(clip.color_hex.clone()),
-                    required: false,
-                    target_clip_role: Some(role.clone()),
-                    max_chars: None,
-                    min_items: None,
-                    max_items: None,
-                    minimum: None,
-                    maximum: None,
-                });
-            }
-            let box_style = clip.box_style.as_ref().map(|style| TemplateRecipeBoxStyle {
-                width_percent: style.width_percent,
-                height_percent: style.height_percent,
-                background_color_hex: style.background_color_hex.clone(),
-                background_color_parameter: None,
-                border_color_hex: style.border_color_hex.clone(),
-                border_color_parameter: None,
-                border_width_px: style.border_width_px,
-                corner_radius_px: style.corner_radius_px,
-                padding_x_px: style.padding_x_px,
-                padding_y_px: style.padding_y_px,
-                procedural_flag_pattern_parameter: None,
-                procedural_pattern: style.procedural_pattern.clone(),
-                procedural_pattern_parameter: None,
-            });
-            recipe_clips.push(TemplateRecipeClip {
-                role,
-                kind: TemplateRecipeClipKind::Text,
-                track: track_name,
-                offset_us: clip.start_us - origin_us,
-                duration_us: clip.duration_us,
-                text_template: if text_is_editable {
-                    format!("{{{{{key}}}}}")
-                } else {
-                    String::new()
-                },
-                parameter_key: None,
-                list_index: None,
-                source_in_us: 0,
-                audio_kind: None,
-                style: TemplateRecipeStyle {
-                    font_size_px: Some(clip.font_size_px),
-                    line_height: None,
-                    color_hex: Some(clip.color_hex.clone()),
-                    color_parameter: color_is_reusable.then(|| color_key.clone()),
-                    x_percent: Some(clip.x_percent),
-                    y_percent: Some(clip.y_percent),
-                    align: Some(clip.alignment),
-                    font_weight: None,
-                    bold: Some(clip.bold),
-                    box_style,
-                },
-                aspect_ratio_styles: BTreeMap::new(),
-                keyframes: Vec::new(),
-            });
-        }
-
-        let manifest = TemplateManifest {
-            schema: None,
-            id: slug.clone(),
-            version: 1,
-            category: MOTION_CATEGORY.to_owned(),
-            name: if name.trim().is_empty() {
-                slug.clone()
-            } else {
-                name.trim().to_owned()
-            },
-            description: format!(
-                "Gabarit motion personnel de {} calques texte, créé dans le Studio de montage.",
-                clips.len()
-            ),
-            duration_seconds_default: default_seconds,
-            duration_seconds_range: [MOTION_MINIMUM_SECONDS, MOTION_MAXIMUM_SECONDS],
-            supported_aspect_ratios: vec!["16:9".into(), "9:16".into()],
-            parameters,
-            timeline_recipe: TemplateTimelineRecipe {
-                tracks,
-                clips: recipe_clips,
-            },
-        };
+        let manifest =
+            match build_motion_template_manifest(&composition, &selected, template_id, name) {
+                Ok(manifest) => manifest,
+                Err(error) => {
+                    self.error = Some(error);
+                    return false;
+                }
+            };
         match save_custom_manifest(&manifest) {
             Ok(path) => {
-                self.snapshot_undo_coalesced(&format!("template-save:{slug}"));
+                self.snapshot_undo_coalesced(&format!("template-save:{}", manifest.id));
                 self.mark_changed();
                 self.notice = Some(format!(
                     "Gabarit « {} » enregistré : {}.",
@@ -770,6 +371,9 @@ impl CompositionEditorState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editing_studio::motion_template_builder::{
+        BACKDROP_PROCEDURAL_PATTERN, BACKDROP_ROLE, MOTION_MAXIMUM_COMPONENT_TRACKS, motion_slug,
+    };
     use crate::editing_studio::{
         Composition, CompositionAspectRatio, CompositionSequence, CompositionTrack,
         TemplateInstanceMetadata, TextAlignment, TextClip, TextClipBoxStyle, custom_templates_dir,
@@ -803,6 +407,7 @@ mod tests {
                 padding_y_px: Some(12.0),
                 procedural_flag_pattern: None,
                 procedural_pattern: Some("angled_neon_badge".to_owned()),
+                ..TextClipBoxStyle::default()
             }),
         }
     }

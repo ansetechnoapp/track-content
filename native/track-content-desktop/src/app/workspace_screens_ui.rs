@@ -53,38 +53,75 @@ impl TrackContentApp {
         }
     }
 
-    fn save_ui_density(&mut self, density: crate::ui_theme::Density) {
-        if density == self.shell.ui_density {
-            return;
-        }
-        self.start_settings_io(SettingsIoAction::Density(density));
+    /// True while the settings worker owns the single profile-preference write.
+    pub(super) fn settings_write_in_flight(&self) -> bool {
+        self.shell.settings_io.active.is_some()
     }
 
-    fn save_ui_appearance(&mut self, appearance: crate::ui_theme::Appearance, ctx: &egui::Context) {
-        if appearance == self.shell.ui_appearance || self.shell.settings_io.active.is_some() {
-            return;
+    pub(super) fn save_ui_density(&mut self, density: crate::ui_theme::Density) {
+        let _ = self.try_save_ui_density(density);
+    }
+
+    pub(super) fn try_save_ui_density(
+        &mut self,
+        density: crate::ui_theme::Density,
+    ) -> Result<(), String> {
+        if density == self.shell.ui_density {
+            return Ok(());
+        }
+        self.try_start_settings_io(SettingsIoAction::Density(density))
+    }
+
+    pub(super) fn save_ui_appearance(
+        &mut self,
+        appearance: crate::ui_theme::Appearance,
+        ctx: &egui::Context,
+    ) {
+        let _ = self.try_save_ui_appearance(appearance, ctx);
+    }
+
+    pub(super) fn try_save_ui_appearance(
+        &mut self,
+        appearance: crate::ui_theme::Appearance,
+        ctx: &egui::Context,
+    ) -> Result<(), String> {
+        if appearance == self.shell.ui_appearance {
+            return Ok(());
+        }
+        if self.shell.settings_io.active.is_some() {
+            return Err("Une autre préférence est en cours d’enregistrement.".into());
         }
         let previous = self.shell.ui_appearance;
         self.shell.ui_appearance = appearance;
         appearance.apply(ctx);
         crate::ui_theme::configure(ctx, self.shell.ui_density);
-        self.start_settings_io(SettingsIoAction::Appearance {
+        let result = self.try_start_settings_io(SettingsIoAction::Appearance {
             selected: appearance,
             previous,
         });
-        ctx.request_repaint();
-    }
-
-    fn save_browser_restore_tabs(&mut self, enabled: bool) {
-        if enabled == self.shell.browser_restore_tabs {
-            return;
+        if result.is_err() {
+            self.shell.ui_appearance = previous;
+            previous.apply(ctx);
+            crate::ui_theme::configure(ctx, self.shell.ui_density);
         }
-        self.start_settings_io(SettingsIoAction::RestoreBrowserTabs(enabled));
+        ctx.request_repaint();
+        result
     }
 
-    fn start_settings_io(&mut self, action: SettingsIoAction) {
+    pub(super) fn save_browser_restore_tabs(&mut self, enabled: bool) {
+        let _ = self.try_save_browser_restore_tabs(enabled);
+    }
+
+    pub(super) fn try_save_browser_restore_tabs(&mut self, enabled: bool) -> Result<(), String> {
+        if enabled == self.shell.browser_restore_tabs {
+            return Ok(());
+        }
+        self.try_start_settings_io(SettingsIoAction::RestoreBrowserTabs(enabled))
+    }
+
+    fn try_start_settings_io(&mut self, action: SettingsIoAction) -> Result<(), String> {
         if self.shell.settings_io.active.is_some() {
-            return;
+            return Err("Une autre préférence est en cours d’enregistrement.".into());
         }
         let (sender, receiver) = mpsc::channel();
         let worker_action = action.clone();
@@ -149,9 +186,10 @@ impl TrackContentApp {
                         _ => "Enregistrement de la préférence sur ce profil Desktop…".to_owned(),
                     },
                 );
+                Ok(())
             }
             Err(error) => {
-                self.shell.settings_feedback = Some(match &action {
+                let message = match &action {
                     SettingsIoAction::RollbackBrowserTabs { cause, .. } => format!(
                         "Le réglage du Navigateur n’a pas été appliqué ({cause}); la restauration de la préférence précédente n’a pas pu démarrer : {error}"
                     ),
@@ -167,7 +205,9 @@ impl TrackContentApp {
                     _ => format!(
                         "L’enregistrement de la préférence n’a pas pu démarrer; le réglage précédent reste actif : {error}"
                     ),
-                });
+                };
+                self.shell.settings_feedback = Some(message.clone());
+                Err(message)
             }
         }
     }
@@ -238,10 +278,16 @@ impl TrackContentApp {
                         });
                     }
                     Err(error) => {
-                        self.start_settings_io(SettingsIoAction::RollbackBrowserTabs {
-                            previous: self.shell.browser_restore_tabs,
-                            cause: error,
-                        });
+                        if let Err(rollback_error) = self.try_start_settings_io(
+                            SettingsIoAction::RollbackBrowserTabs {
+                                previous: self.shell.browser_restore_tabs,
+                                cause: error.clone(),
+                            },
+                        ) {
+                            self.shell.settings_feedback = Some(format!(
+                                "Le réglage du Navigateur est resté inchangé; sa mise à jour a échoué ({error}) et la restauration de la préférence précédente n’a pas pu démarrer : {rollback_error}"
+                            ));
+                        }
                     }
                 }
             }
@@ -257,6 +303,9 @@ impl TrackContentApp {
             }
             (SettingsIoAction::Appearance { previous, .. }, Err(error)) => {
                 self.shell.ui_appearance = previous;
+                previous.apply(ctx);
+                crate::ui_theme::configure(ctx, self.shell.ui_density);
+                ctx.request_repaint();
                 self.shell.settings_feedback = Some(format!(
                     "La préférence de thème n’a pas pu être enregistrée; l’apparence précédente est rétablie : {error}"
                 ));
@@ -446,7 +495,7 @@ impl TrackContentApp {
             self.save_browser_restore_tabs(restore_browser_tabs);
         }
         if reset_layout {
-            self.reset_layout_preferences();
+            self.reset_layout_preferences(ui.ctx());
         } else if panel_visible != self.shell.layout_preferences.panel_visible
             || panel_dock != self.shell.layout_preferences.panel_dock
         {
@@ -545,9 +594,11 @@ impl TrackContentApp {
                                 )
                                 .clicked()
                             {
-                                self.start_settings_io(SettingsIoAction::OpenDataDirectory(
-                                    data_directory.clone(),
-                                ));
+                                if let Err(error) = self.try_start_settings_io(
+                                    SettingsIoAction::OpenDataDirectory(data_directory.clone()),
+                                ) {
+                                    self.shell.settings_feedback = Some(error);
+                                }
                             }
                         });
                     }

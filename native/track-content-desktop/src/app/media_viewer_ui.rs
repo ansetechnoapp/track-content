@@ -437,25 +437,25 @@ impl TrackContentApp {
         self.start_media_viewer_image_load(path, io_context, ctx);
     }
 
-    fn poll_media_viewer_io(&mut self, ctx: &egui::Context) {
+    pub(super) fn poll_media_viewer_project_context(&mut self, ctx: &egui::Context) {
         if self.media_viewer.io.project_id != self.shell.project_id {
             let had_pending = self.media_viewer.io.dialog_rx.is_some()
                 || self.media_viewer.io.image_rx.is_some()
                 || self.media_viewer.io.video_context.is_some();
-            self.cancel_media_viewer_duration_probe();
+            let had_loaded_media = self.media_viewer.open
+                || self.media_viewer.path.is_some()
+                || self.media_viewer.image_texture.is_some()
+                || self.media_viewer.player.external_video_path.is_some();
+            self.close_media_viewer(ctx);
             self.media_viewer.io.project_id = self.shell.project_id.clone();
-            self.media_viewer.io.generation = self.media_viewer.io.generation.wrapping_add(1);
-            self.media_viewer.io.dialog_rx = None;
-            self.media_viewer.io.dialog_context = None;
-            self.media_viewer.io.image_rx = None;
-            self.media_viewer.io.image_context = None;
-            self.media_viewer.io.retry_image = None;
-            if had_pending {
+            if had_pending || had_loaded_media {
                 self.media_viewer.error =
                     Some("La lecture a été écartée parce que le projet actif a changé.".to_owned());
             }
         }
+    }
 
+    fn poll_media_viewer_io(&mut self, ctx: &egui::Context) {
         let dialog_result = self
             .media_viewer
             .io
@@ -561,6 +561,10 @@ impl TrackContentApp {
         }
         ctx.request_repaint();
     }
+}
+
+pub(super) fn media_viewer_supports_path(path: &Path) -> bool {
+    is_image_path(path) || is_video_path(path)
 }
 
 fn is_image_path(path: &Path) -> bool {
@@ -696,7 +700,18 @@ fn probe_video_duration(
 
 #[cfg(test)]
 mod media_viewer_context_tests {
-    use super::{MediaViewerIoContext, media_viewer_context_is_current};
+    use super::{MediaViewerIoContext, media_viewer_context_is_current, media_viewer_supports_path};
+    use std::path::Path;
+
+    #[test]
+    fn viewer_accepts_only_supported_image_and_video_extensions() {
+        for path in ["source.PNG", "photo.jpeg", "clip.mp4", "movie.WEBM"] {
+            assert!(media_viewer_supports_path(Path::new(path)), "{path}");
+        }
+        for path in ["notes.md", "source.svg", "audio.mp3", "clip.exe"] {
+            assert!(!media_viewer_supports_path(Path::new(path)), "{path}");
+        }
+    }
 
     #[test]
     fn old_request_stays_stale_when_the_same_project_becomes_active_again() {

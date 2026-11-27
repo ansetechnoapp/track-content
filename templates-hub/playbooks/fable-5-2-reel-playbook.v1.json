@@ -1,0 +1,67 @@
+{
+  "id": "fable-5-2-reel-playbook",
+  "version": 1,
+  "title": "Fable · Le prompt prend forme",
+  "description": "Pilote condensé de 28 s, sept scènes consécutives de 4 s. La référence dure 47,55 s. Cette version raccourcie conserve son arc, de l'accroche à la signature.",
+  "skillId": "fable-kinetic-tech",
+  "skillVersion": "1.3.0",
+  "skillSha256": "99dc55be141c61060a40354dba790b560266b6daea2e6b6abe3b8a7b36fc91eb",
+  "boardSha256": "cb07446740393b664bf51b784c162601780094640506fc6c4128f5a8dacb2337",
+  "reference": { "id": "fable-5-2-iamwesleysmits", "version": 1 },
+  "targetDurationSeconds": 28,
+  "aspectRatios": [
+    "9:16",
+    "16:9"
+  ],
+  "beats": [
+    {
+      "order": 1,
+      "templateId": "fable-hook-split",
+      "templateVersion": 1,
+      "durationSeconds": 4,
+      "intent": "Poser la promesse dans un split acide et clair, puis ouvrir le récit par une question."
+    },
+    {
+      "order": 2,
+      "templateId": "fable-html-window-card",
+      "templateVersion": 1,
+      "durationSeconds": 4,
+      "intent": "Traduire l'accroche en invite de code dans une fenêtre native, puis faire apparaître le mot héro avant la preuve CSS."
+    },
+    {
+      "order": 3,
+      "templateId": "fable-css-wave-card",
+      "templateVersion": 1,
+      "durationSeconds": 4,
+      "intent": "Faire traverser l’onde dans la grille CSS pour prolonger le mot héros par une démonstration."
+    },
+    {
+      "order": 4,
+      "templateId": "fable-backend-pipeline",
+      "templateVersion": 1,
+      "durationSeconds": 4,
+      "intent": "Relier le rendu frontend à son pipeline backend et faire ressortir une métrique utile."
+    },
+    {
+      "order": 5,
+      "templateId": "fable-parallel-agents",
+      "templateVersion": 1,
+      "durationSeconds": 4,
+      "intent": "Montrer plusieurs agents avançant ensemble sur leurs barres de progression."
+    },
+    {
+      "order": 6,
+      "templateId": "fable-mascot-waveform",
+      "templateVersion": 1,
+      "durationSeconds": 4,
+      "intent": "Humaniser le système avec une mascotte qui porte une courte punchline."
+    },
+    {
+      "order": 7,
+      "templateId": "fable-stacked-outro",
+      "templateVersion": 1,
+      "durationSeconds": 4,
+      "intent": "Rassembler la promesse et refermer sur la signature, sans lancer une nouvelle idée."
+    }
+  ]
+}

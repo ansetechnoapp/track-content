@@ -10,7 +10,7 @@ use super::editing_studio_skill_manager_ui::{
 };
 use super::editing_studio_theme::*;
 use crate::editing_studio::{
-    Composition, MotionSkillItem, SkillSection, TextPassage, Workspace as StudioWorkspace,
+    Composition, MotionSkillItem, SkillSection, Workspace as StudioWorkspace,
     audio_skills_catalog, motion_skills_catalog, video_montage_skills_catalog,
 };
 
@@ -82,23 +82,7 @@ fn persist_soft_deleted_update(
     true
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub(super) enum SkillTargetContext<'a> {
-    Passage(&'a TextPassage),
-    Clip {
-        clip_id: String,
-        name: String,
-        kind: &'static str,
-        start_us: i64,
-        duration_us: i64,
-    },
-    MultipleClips {
-        count: usize,
-        start_us: i64,
-        end_us: i64,
-    },
-    None,
-}
+pub(super) use crate::editing_studio::SkillTargetContext;
 
 pub(super) fn resolve_text_audio_skill_target_context<'a>(
     workspace: &StudioWorkspace,
@@ -130,67 +114,11 @@ pub(super) fn resolve_video_montage_skill_target_context<'a>(
     workspace: &StudioWorkspace,
     composition: &'a Composition,
 ) -> SkillTargetContext<'a> {
-    if let Some(clip_id) = workspace.composition.selected_clip_id.as_deref() {
-        if let Some(clip) = composition
-            .video_clips
-            .iter()
-            .find(|c| c.clip_id == clip_id)
-        {
-            let name = composition
-                .asset(&clip.asset_id)
-                .map_or_else(|| "Vidéo".to_owned(), |a| a.name.clone());
-            return SkillTargetContext::Clip {
-                clip_id: clip.clip_id.clone(),
-                name,
-                kind: "Vidéo",
-                start_us: clip.start_us,
-                duration_us: clip.duration_us,
-            };
-        }
-
-        if let Some(clip) = composition
-            .image_clips
-            .iter()
-            .find(|c| c.clip_id == clip_id)
-        {
-            let name = composition
-                .asset(&clip.asset_id)
-                .map_or_else(|| "Image".to_owned(), |a| a.name.clone());
-            return SkillTargetContext::Clip {
-                clip_id: clip.clip_id.clone(),
-                name,
-                kind: "Image",
-                start_us: clip.start_us,
-                duration_us: clip.duration_us,
-            };
-        }
-
-        if let Some(clip) = composition.text_clips.iter().find(|c| c.clip_id == clip_id) {
-            return SkillTargetContext::Clip {
-                clip_id: clip.clip_id.clone(),
-                name: clip.text.clone(),
-                kind: "Titre",
-                start_us: clip.start_us,
-                duration_us: clip.duration_us,
-            };
-        }
-
-        if let Some(clip) = composition
-            .audio_clips
-            .iter()
-            .find(|c| c.clip_id == clip_id)
-        {
-            let name = composition
-                .asset(&clip.asset_id)
-                .map_or_else(|| "Audio".to_owned(), |a| a.name.clone());
-            return SkillTargetContext::Clip {
-                clip_id: clip.clip_id.clone(),
-                name,
-                kind: "Audio",
-                start_us: clip.start_us,
-                duration_us: clip.duration_us,
-            };
-        }
+    if let Some(clip_id) = workspace.composition.selected_clip_id.as_deref()
+        && let Some(target) =
+            crate::editing_studio::clip_skill_target_context(composition, clip_id)
+    {
+        return target;
     }
 
     if workspace.composition.selected_clip_ids.len() > 1 {
@@ -309,95 +237,13 @@ pub(super) fn build_text_motion_skill_copy_prompt(
     workspace: &StudioWorkspace,
     composition: &Composition,
 ) -> String {
-    let mut prompt = match target {
-        SkillTargetContext::Passage(passage) => {
-            let start_s = passage.start_us as f64 / 1_000_000.0;
-            let end_s = passage.end_us as f64 / 1_000_000.0;
-            let dur_s = (passage.end_us.saturating_sub(passage.start_us)) as f64 / 1_000_000.0;
-            let raw_clip_ids = passage
-                .source_clip_ids
-                .iter()
-                .chain(passage.linked_clip_ids.iter())
-                .cloned()
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .collect::<Vec<_>>();
-            let raw_clips_line = if raw_clip_ids.is_empty() {
-                "aucun clip brut lié".to_owned()
-            } else {
-                raw_clip_ids
-                    .iter()
-                    .map(|id| format!("`{id}`"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            };
-            format!(
-                "### Demande d'application de Skill Motion Design Typographique\n\
-                 - **Projet** : `{}`\n\
-                 - **Composition** : `{}` (révision `{}`)\n\
-                 - **Skill demandé** : {} (`{}`)\n\
-                 - **Catégorie** : {}\n\
-                 - **Fiche de référence** : `native/track-content-desktop/resources/editing-studio/skills/{}`\n\
-                 - **Fichier paramètres** : `native/track-content-desktop/resources/editing-studio/skills/{}`\n\
-                 - **Passage cible** : \"{}\" (id: `{}`)\n\
-                 - **Clip(s) brut(s) du passage à remplacer** : {}\n\
-                 - **Minutage du passage** : {:.2} s → {:.2} s (durée : {:.2} s)\n\n\
-                 **Instructions pour l'agent** :\n\
-                 1. Consulter la fiche `native/track-content-desktop/resources/editing-studio/skills/{}` pour respecter la chorégraphie et l'intention visuelle.\n\
-                 2. Préserver les sous-titres et textes déjà approuvés. Examiner les clips du passage ({}) et retirer ou transformer un clip seulement si l'utilisateur a demandé son remplacement ou si un doublon du même contenu est confirmé.\n\
-                 3. Produire une proposition principale éditable. Ajouter une seconde variante uniquement si l'utilisateur la demande ou si deux options apportent une comparaison utile et peu coûteuse.",
-                workspace.project_id,
-                composition.composition_id,
-                composition.revision,
-                skill.name_fr,
-                skill.id,
-                skill.category_fr,
-                skill.md_filename,
-                skill.json_filename,
-                passage.text,
-                passage.passage_id,
-                raw_clips_line,
-                start_s,
-                end_s,
-                dur_s,
-                skill.md_filename,
-                raw_clips_line,
-            )
-        }
-        _ => {
-            let playhead_s = workspace.composition.playhead_us.max(0) as f64 / 1_000_000.0;
-            let total_s = composition.duration_us() as f64 / 1_000_000.0;
-            format!(
-                "### Demande d'application de Skill Motion Design Typographique\n\
-                 - **Projet** : `{}`\n\
-                 - **Composition** : `{}` (révision `{}`)\n\
-                 - **Skill demandé** : {} (`{}`)\n\
-                 - **Catégorie** : {}\n\
-                 - **Fiche de référence** : `native/track-content-desktop/resources/editing-studio/skills/{}`\n\
-                 - **Fichier paramètres** : `native/track-content-desktop/resources/editing-studio/skills/{}`\n\
-                 - **Position curseur** : {:.2} s (durée totale : {:.2} s)\n\n\
-                 **Instructions pour l'agent** :\n\
-                 1. Consulter la fiche `native/track-content-desktop/resources/editing-studio/skills/{}` pour la chorégraphie.\n\
-                 2. Choisir le passage ou segment adéquat autour du curseur ({:.2} s) et appliquer le skill.\n\
-                 3. Préserver les sous-titres et textes déjà approuvés. Retirer ou transformer un clip seulement si l'utilisateur a demandé son remplacement ou si un doublon du même contenu est confirmé.\n\
-                 4. Produire une proposition principale éditable; ajouter une seconde variante seulement si elle est demandée ou utile à une comparaison concrète.",
-                workspace.project_id,
-                composition.composition_id,
-                composition.revision,
-                skill.name_fr,
-                skill.id,
-                skill.category_fr,
-                skill.md_filename,
-                skill.json_filename,
-                playhead_s,
-                total_s,
-                skill.md_filename,
-                playhead_s,
-            )
-        }
-    };
-    append_user_managed_skill_definition(&mut prompt, skill);
-    prompt
+    crate::editing_studio::text_motion_skill_copy_prompt(
+        skill,
+        target,
+        &workspace.project_id,
+        workspace.composition.playhead_us,
+        composition,
+    )
 }
 
 pub(super) fn build_video_montage_skill_copy_prompt(
@@ -406,126 +252,13 @@ pub(super) fn build_video_montage_skill_copy_prompt(
     workspace: &StudioWorkspace,
     composition: &Composition,
 ) -> String {
-    let mut prompt = match target {
-        SkillTargetContext::Clip {
-            clip_id,
-            name,
-            kind,
-            start_us,
-            duration_us,
-        } => {
-            let start_s = *start_us as f64 / 1_000_000.0;
-            let end_s = (*start_us + *duration_us) as f64 / 1_000_000.0;
-            let dur_s = *duration_us as f64 / 1_000_000.0;
-            format!(
-                "### Demande d'application de Skill de Montage Vidéo\n\
-                 - **Projet** : `{}`\n\
-                 - **Composition** : `{}` (révision `{}`)\n\
-                 - **Skill demandé** : {} (`{}`)\n\
-                 - **Catégorie** : {}\n\
-                 - **Fiche technique** : `native/track-content-desktop/resources/editing-studio/video-skills/{}`\n\
-                 - **Fichier paramètres** : `native/track-content-desktop/resources/editing-studio/video-skills/{}`\n\
-                 - **Clip cible** : \"{}\" ({}, id: `{}`)\n\
-                 - **Minutage du plan** : {:.2} s → {:.2} s (durée : {:.2} s)\n\n\
-                 **Directives pour l'agent** :\n\
-                 1. Consulter la fiche technique `native/track-content-desktop/resources/editing-studio/video-skills/{}` pour appliquer précisément la méthode de montage.\n\
-                 2. {}\n\
-                 3. **Respect des pistes existantes** : préserver l'intégrité des autres pistes et ne pas modifier les éléments verrouillés.\n\
-                 4. Produire une proposition de montage principale. Ajouter une autre proposition uniquement sur demande ou si elle apporte une comparaison utile.\n\
-                 5. Contrôler le rendu à la cadence déclarée par la composition.",
-                workspace.project_id,
-                composition.composition_id,
-                composition.revision,
-                skill.name_fr,
-                skill.id,
-                skill.category_fr,
-                skill.md_filename,
-                skill.json_filename,
-                name,
-                kind,
-                clip_id,
-                start_s,
-                end_s,
-                dur_s,
-                skill.md_filename,
-                skill.prompt_template_fr,
-            )
-        }
-        SkillTargetContext::MultipleClips {
-            count,
-            start_us,
-            end_us,
-        } => {
-            let start_s = *start_us as f64 / 1_000_000.0;
-            let end_s = *end_us as f64 / 1_000_000.0;
-            let dur_s = (*end_us - *start_us) as f64 / 1_000_000.0;
-            format!(
-                "### Demande d'application de Skill de Montage Vidéo\n\
-                 - **Projet** : `{}`\n\
-                 - **Composition** : `{}` (révision `{}`)\n\
-                 - **Skill demandé** : {} (`{}`)\n\
-                 - **Catégorie** : {}\n\
-                 - **Fiche technique** : `native/track-content-desktop/resources/editing-studio/video-skills/{}`\n\
-                 - **Fichier paramètres** : `native/track-content-desktop/resources/editing-studio/video-skills/{}`\n\
-                 - **Sélection cible** : {} clips ({:.2} s → {:.2} s, durée : {:.2} s)\n\n\
-                 **Directives pour l'agent** :\n\
-                 1. Consulter la fiche technique `native/track-content-desktop/resources/editing-studio/video-skills/{}` pour la méthode.\n\
-                 2. {}\n\
-                 3. **Respect des pistes existantes** : préserver l'intégrité des autres pistes et ne pas modifier les éléments verrouillés.\n\
-                 4. Produire une proposition de montage principale. Ajouter une autre proposition uniquement sur demande ou si elle apporte une comparaison utile.\n\
-                 5. Contrôler le rendu à la cadence déclarée par la composition.",
-                workspace.project_id,
-                composition.composition_id,
-                composition.revision,
-                skill.name_fr,
-                skill.id,
-                skill.category_fr,
-                skill.md_filename,
-                skill.json_filename,
-                count,
-                start_s,
-                end_s,
-                dur_s,
-                skill.md_filename,
-                skill.prompt_template_fr,
-            )
-        }
-        _ => {
-            let playhead_s = workspace.composition.playhead_us.max(0) as f64 / 1_000_000.0;
-            let total_s = composition.duration_us() as f64 / 1_000_000.0;
-            format!(
-                "### Demande d'application de Skill de Montage Vidéo\n\
-                 - **Projet** : `{}`\n\
-                 - **Composition** : `{}` (révision `{}`)\n\
-                 - **Skill demandé** : {} (`{}`)\n\
-                 - **Catégorie** : {}\n\
-                 - **Fiche technique** : `native/track-content-desktop/resources/editing-studio/video-skills/{}`\n\
-                 - **Fichier paramètres** : `native/track-content-desktop/resources/editing-studio/video-skills/{}`\n\
-                 - **Position curseur** : {:.2} s (durée totale : {:.2} s)\n\n\
-                 **Directives pour l'agent** :\n\
-                 1. Consulter la fiche technique `native/track-content-desktop/resources/editing-studio/video-skills/{}` pour la méthode.\n\
-                 2. Identifier les plans utiles autour du curseur ({:.2} s) et appliquer le skill.\n\
-                 3. {}\n\
-                 4. Produire une proposition de montage principale. Ajouter une autre proposition uniquement sur demande ou si elle apporte une comparaison utile.\n\
-                 5. Contrôler le rendu à la cadence déclarée par la composition.",
-                workspace.project_id,
-                composition.composition_id,
-                composition.revision,
-                skill.name_fr,
-                skill.id,
-                skill.category_fr,
-                skill.md_filename,
-                skill.json_filename,
-                playhead_s,
-                total_s,
-                skill.md_filename,
-                playhead_s,
-                skill.prompt_template_fr,
-            )
-        }
-    };
-    append_user_managed_skill_definition(&mut prompt, skill);
-    prompt
+    crate::editing_studio::video_montage_skill_copy_prompt(
+        skill,
+        target,
+        &workspace.project_id,
+        workspace.composition.playhead_us,
+        composition,
+    )
 }
 
 pub(super) fn build_audio_skill_copy_prompt(
@@ -534,202 +267,13 @@ pub(super) fn build_audio_skill_copy_prompt(
     workspace: &StudioWorkspace,
     composition: &Composition,
 ) -> String {
-    let mut prompt = match target {
-        SkillTargetContext::Clip {
-            clip_id,
-            name,
-            kind,
-            start_us,
-            duration_us,
-        } => {
-            let start_s = *start_us as f64 / 1_000_000.0;
-            let end_s = (*start_us + *duration_us) as f64 / 1_000_000.0;
-            let dur_s = *duration_us as f64 / 1_000_000.0;
-            format!(
-                "### Demande d'application de Skill Audio & Voix\n\
-                 - **Projet** : `{}`\n\
-                 - **Composition** : `{}` (révision `{}`)\n\
-                 - **Skill demandé** : {} (`{}`)\n\
-                 - **Catégorie** : {}\n\
-                 - **Fiche technique** : `native/track-content-desktop/resources/editing-studio/audio-skills/{}`\n\
-                 - **Fichier paramètres** : `native/track-content-desktop/resources/editing-studio/audio-skills/{}`\n\
-                 - **Clip audio cible** : \"{}\" ({}, id: `{}`)\n\
-                 - **Minutage** : {:.2} s → {:.2} s (durée : {:.2} s)\n\n\
-                 **Directives pour l'agent** :\n\
-                 1. Consulter la fiche technique `native/track-content-desktop/resources/editing-studio/audio-skills/{}` pour la méthode audio.\n\
-                 2. {}\n\
-                 3. Synchroniser avec précision le résultat audio dans les pistes de la composition et vérifier au lecteur vidéo du Studio.",
-                workspace.project_id,
-                composition.composition_id,
-                composition.revision,
-                skill.name_fr,
-                skill.id,
-                skill.category_fr,
-                skill.md_filename,
-                skill.json_filename,
-                name,
-                kind,
-                clip_id,
-                start_s,
-                end_s,
-                dur_s,
-                skill.md_filename,
-                skill.prompt_template_fr,
-            )
-        }
-        SkillTargetContext::MultipleClips {
-            count,
-            start_us,
-            end_us,
-        } => {
-            let start_s = *start_us as f64 / 1_000_000.0;
-            let end_s = *end_us as f64 / 1_000_000.0;
-            let dur_s = (*end_us - *start_us) as f64 / 1_000_000.0;
-            format!(
-                "### Demande d'application de Skill Audio & Voix\n\
-                 - **Projet** : `{}`\n\
-                 - **Composition** : `{}` (révision `{}`)\n\
-                 - **Skill demandé** : {} (`{}`)\n\
-                 - **Catégorie** : {}\n\
-                 - **Fiche technique** : `native/track-content-desktop/resources/editing-studio/audio-skills/{}`\n\
-                 - **Fichier paramètres** : `native/track-content-desktop/resources/editing-studio/audio-skills/{}`\n\
-                 - **Sélection cible** : {} clips audio ({:.2} s → {:.2} s, durée : {:.2} s)\n\n\
-                 **Directives pour l'agent** :\n\
-                 1. Consulter la fiche technique `native/track-content-desktop/resources/editing-studio/audio-skills/{}` pour la méthode.\n\
-                 2. {}\n\
-                 3. **Respect des pistes audio** : préserver le mixage des pistes non concernées.\n\
-                 4. Vérifier l'équilibre sonore dans le lecteur vidéo du Studio.",
-                workspace.project_id,
-                composition.composition_id,
-                composition.revision,
-                skill.name_fr,
-                skill.id,
-                skill.category_fr,
-                skill.md_filename,
-                skill.json_filename,
-                count,
-                start_s,
-                end_s,
-                dur_s,
-                skill.md_filename,
-                skill.prompt_template_fr,
-            )
-        }
-        SkillTargetContext::Passage(passage) => {
-            let start_s = passage.start_us as f64 / 1_000_000.0;
-            let end_s = passage.end_us as f64 / 1_000_000.0;
-            let dur_s = (passage.end_us.saturating_sub(passage.start_us)) as f64 / 1_000_000.0;
-            format!(
-                "### Demande d'application de Skill Audio & Voix\n\
-                 - **Projet** : `{}`\n\
-                 - **Composition** : `{}` (révision `{}`)\n\
-                 - **Skill demandé** : {} (`{}`)\n\
-                 - **Catégorie** : {}\n\
-                 - **Fiche technique** : `native/track-content-desktop/resources/editing-studio/audio-skills/{}`\n\
-                 - **Fichier paramètres** : `native/track-content-desktop/resources/editing-studio/audio-skills/{}`\n\
-                 - **Passage script cible** : \"{}\" (id: `{}`)\n\
-                 - **Minutage du passage** : {:.2} s → {:.2} s (durée : {:.2} s)\n\n\
-                 **Directives pour l'agent** :\n\
-                 1. Consulter la fiche technique `native/track-content-desktop/resources/editing-studio/audio-skills/{}`.\n\
-                 2. {}\n\
-                 3. Caler l'enregistrement ou le traitement audio exactement sur les repères temporels de ce passage.\n\
-                 4. Contrôler le rendu au lecteur vidéo du Studio.",
-                workspace.project_id,
-                composition.composition_id,
-                composition.revision,
-                skill.name_fr,
-                skill.id,
-                skill.category_fr,
-                skill.md_filename,
-                skill.json_filename,
-                passage.text,
-                passage.passage_id,
-                start_s,
-                end_s,
-                dur_s,
-                skill.md_filename,
-                skill.prompt_template_fr,
-            )
-        }
-        _ => {
-            let playhead_s = workspace.composition.playhead_us.max(0) as f64 / 1_000_000.0;
-            let total_s = composition.duration_us() as f64 / 1_000_000.0;
-            format!(
-                "### Demande d'application de Skill Audio & Voix\n\
-                 - **Projet** : `{}`\n\
-                 - **Composition** : `{}` (révision `{}`)\n\
-                 - **Skill demandé** : {} (`{}`)\n\
-                 - **Catégorie** : {}\n\
-                 - **Fiche technique** : `native/track-content-desktop/resources/editing-studio/audio-skills/{}`\n\
-                 - **Fichier paramètres** : `native/track-content-desktop/resources/editing-studio/audio-skills/{}`\n\
-                 - **Position curseur** : {:.2} s (durée totale : {:.2} s)\n\n\
-                 **Directives pour l'agent** :\n\
-                 1. Consulter la fiche technique `native/track-content-desktop/resources/editing-studio/audio-skills/{}`.\n\
-                 2. Identifier les sources audio utiles autour du curseur ({:.2} s) et appliquer le skill.\n\
-                 3. {}\n\
-                 4. Vérifier la synchronisation et le mixage dans le lecteur du Studio.",
-                workspace.project_id,
-                composition.composition_id,
-                composition.revision,
-                skill.name_fr,
-                skill.id,
-                skill.category_fr,
-                skill.md_filename,
-                skill.json_filename,
-                playhead_s,
-                total_s,
-                skill.md_filename,
-                playhead_s,
-                skill.prompt_template_fr,
-            )
-        }
-    };
-    prompt.push_str(
-        "\n\n**Intégrité sonore** : préserver la dynamique; ne pas imposer un niveau de loudness ou de True Peak pour une modification de clip. Pour un mix complet, mesurer et suivre la cible de livraison si elle est connue.",
-    );
-    append_user_managed_skill_definition(&mut prompt, skill);
-    prompt
-}
-
-fn append_user_managed_skill_definition(prompt: &mut String, skill: &MotionSkillItem) {
-    if !skill.is_user_managed {
-        return;
-    }
-
-    for directory in ["skills", "video-skills", "audio-skills"] {
-        let guide_path = format!(
-            "`native/track-content-desktop/resources/editing-studio/{directory}/{}`",
-            skill.md_filename
-        );
-        let parameters_path = format!(
-            "`native/track-content-desktop/resources/editing-studio/{directory}/{}`",
-            skill.json_filename
-        );
-        *prompt = prompt.replace(&guide_path, "contenu ci-dessous");
-        *prompt = prompt.replace(&parameters_path, "paramètres ci-dessous");
-    }
-    *prompt = prompt.replace(
-        "Consulter la fiche contenu ci-dessous",
-        "Consulter le contenu ci-dessous",
-    );
-    *prompt = prompt.replace(
-        "Consulter la fiche technique contenu ci-dessous",
-        "Consulter la fiche technique ci-dessous",
-    );
-
-    prompt.push_str("\n\n### Définition enregistrée dans Track Content\n");
-    prompt.push_str("La définition affichée ci-dessous est la version enregistrée pour ce profil local. Utilise-la pour cette demande.\n\n");
-    prompt.push_str("**Résumé**\n");
-    prompt.push_str(&skill.summary_fr);
-    prompt.push_str("\n\n**Quand l'utiliser**\n");
-    prompt.push_str(&skill.use_when_fr);
-    prompt.push_str("\n\n");
-    prompt.push_str("**Intention**\n");
-    prompt.push_str(&skill.intent_fr);
-    prompt.push_str("\n\n**Consigne**\n");
-    prompt.push_str(&skill.prompt_template_fr);
-    prompt.push_str("\n\n**Guide technique**\n");
-    prompt.push_str(&skill.markdown_guide);
+    crate::editing_studio::audio_skill_copy_prompt(
+        skill,
+        target,
+        &workspace.project_id,
+        workspace.composition.playhead_us,
+        composition,
+    )
 }
 
 const SKILL_TITLE_MAX_CHARS: usize = 16;
@@ -2466,7 +2010,7 @@ mod tests {
             "Fiche : `native/track-content-desktop/resources/editing-studio/audio-skills/{}`\nParamètres : `native/track-content-desktop/resources/editing-studio/audio-skills/{}`",
             skill.md_filename, skill.json_filename
         );
-        append_user_managed_skill_definition(&mut prompt, &skill);
+        crate::editing_studio::append_user_managed_skill_definition(&mut prompt, &skill);
 
         assert!(prompt.contains("Intention modifiée"));
         assert!(prompt.contains("Résumé édité"));

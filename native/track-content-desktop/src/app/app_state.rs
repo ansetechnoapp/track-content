@@ -493,6 +493,20 @@ pub(super) struct ScriptVisualsLoadMessage {
     >,
 }
 
+/// One message of the background local-media discovery for the Visuels
+/// workspace. Candidates are delivered incrementally so the view never waits
+/// for FFprobe or file hashing before it becomes usable.
+pub(super) struct ScriptVisualLocalScanMessage {
+    pub(super) project_id: String,
+    pub(super) generation: u64,
+    pub(super) event: ScriptVisualLocalScanEvent,
+}
+
+pub(super) enum ScriptVisualLocalScanEvent {
+    Candidate(crate::editing_studio::ScriptVisualCandidate),
+    Finished,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ScriptVisualTransferTargetKey {
     pub(super) placement_id: String,
@@ -610,6 +624,10 @@ pub(super) struct ScriptVisualsUiState {
     pub(super) loaded: bool,
     pub(super) loading: bool,
     pub(super) load_rx: Option<Receiver<ScriptVisualsLoadMessage>>,
+    pub(super) local_scan_rx: Option<Receiver<ScriptVisualLocalScanMessage>>,
+    pub(super) local_scan_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub(super) local_scan_generation: u64,
+    pub(super) local_scan_running: bool,
     pub(super) save_rx:
         Option<Receiver<Result<crate::editing_studio::ScriptVisualDocument, String>>>,
     pub(super) candidate_import_rx: Option<Receiver<ScriptVisualCandidateImportMessage>>,
@@ -693,6 +711,10 @@ impl Default for ScriptVisualsUiState {
             loaded: false,
             loading: false,
             load_rx: None,
+            local_scan_rx: None,
+            local_scan_cancel: None,
+            local_scan_generation: 0,
+            local_scan_running: false,
             save_rx: None,
             candidate_import_rx: None,
             candidate_import_cancel: None,
@@ -821,6 +843,10 @@ impl From<&crate::editing_studio::MotionSkillItem> for SkillEditorDraft {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum DesignBoardColumns {
     One,
+    Two,
+    Three,
+    Four,
+    Five,
     #[default]
     Six,
     Twelve,
@@ -861,6 +887,10 @@ impl DesignBoardColumns {
     pub(super) fn count(self) -> usize {
         match self {
             Self::One => 1,
+            Self::Two => 2,
+            Self::Three => 3,
+            Self::Four => 4,
+            Self::Five => 5,
             Self::Six => 6,
             Self::Twelve => 12,
         }
@@ -2272,9 +2302,14 @@ impl TrackContentApp {
                 match database.setting_value(crate::layout::LAYOUT_SETTING_KEY) {
                     Ok(Some(value)) => {
                         match serde_json::from_value::<crate::layout::LayoutPreferences>(value) {
-                            Ok(preferences) if matches!(preferences.schema_version, 1 | 2 | 3) => {
-                                let migration_required = preferences.schema_version != 3;
-                                app.shell.layout_preferences = preferences.normalized();
+                            Ok(preferences) if matches!(preferences.schema_version, 1 | 2 | 3 | 4) => {
+                                let migration_required = preferences.schema_version != 4;
+                                let preferences = preferences.normalized();
+                                app.workspaces.panel.expanded = preferences.panel_expanded;
+                                app.workspaces
+                                    .panel
+                                    .set_visible(preferences.panel_visible);
+                                app.shell.layout_preferences = preferences;
                                 app.shell.layout_preferences_dirty = migration_required;
                             }
                             Ok(_) => {
@@ -2359,11 +2394,6 @@ impl TrackContentApp {
         {
             app.shell.settings_feedback = Some(error);
         }
-        let startup_panel_layout_changed = app.shell.layout_preferences.panel_visible
-            || app.shell.layout_preferences.panel_dock != crate::layout::DockPosition::Right;
-        app.shell.layout_preferences.panel_visible = false;
-        app.shell.layout_preferences.panel_dock = crate::layout::DockPosition::Right;
-        app.shell.layout_preferences_dirty |= startup_panel_layout_changed;
         match crate::script_bridge::ScriptBridge::start() {
             Ok(bridge) => {
                 app.scripts.bridge = Some(bridge);
@@ -3154,6 +3184,9 @@ impl TrackContentApp {
                     editor_ui.composition_panel = EditingStudioCompositionPanel::Template;
                     editor_ui.composition_compact_pane =
                         EditingStudioCompactCompositionPane::Template;
+                    if let Ok(proof) = std::env::var("TRACK_GUI_STUDIO_FABLE_GRID") {
+                        super::editing_studio_template_ui::configure_grid_diagnostic(workspace, editor_ui, &proof)?;
+                    }
                 }
                 #[cfg(feature = "gui-diagnostics")]
                 if surface == "editing-studio-montage-video"

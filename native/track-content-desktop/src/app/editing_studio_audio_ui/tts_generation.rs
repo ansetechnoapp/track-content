@@ -433,47 +433,56 @@ pub(super) fn render_voice_generator_tab_content(
         ui.data_mut(|d| d.insert_temp(tab_ids, super::sources::AudioLeftTab::Sources));
     }
     if let Some(purpose) = generate_purpose {
-        close_tts_audio_preview(editor_ui, true);
-        editor_ui.audio_tts_purpose = purpose.to_owned();
-        editor_ui.audio_tts_result_purpose = purpose.to_owned();
-        editor_ui.audio_tts_project_id = workspace.project_id.clone();
-        editor_ui.audio_tts_composition_id = if candidate_mode {
-            workspace
-                .composition
-                .active
-                .as_ref()
-                .filter(|composition| composition.project_id == workspace.project_id)
-                .map_or_else(String::new, |composition| {
-                    composition.composition_id.clone()
-                })
-        } else {
-            String::new()
-        };
-        editor_ui.audio_tts_project_result = None;
-        editor_ui.audio_tts_request_text = if purpose == "audition" {
-            editor_ui.resolved_audio_tts_test_excerpt()
-        } else {
-            editor_ui.audio_tts_text.clone()
-        };
-        editor_ui.audio_tts_request_path = None;
-        editor_ui.audio_tts_request_id = None;
-        editor_ui.audio_tts_request_sha256.clear();
-        editor_ui.audio_tts_status = AudioTtsStatus::Preflight;
-        editor_ui.audio_tts_error = None;
-        editor_ui.audio_tts_notice = None;
-        editor_ui.audio_tts_result_path = None;
-        editor_ui.audio_tts_result_duration_us = None;
-        editor_ui.audio_tts_result_text = None;
-        editor_ui.audio_tts_result_request_id = None;
-        editor_ui.audio_tts_variants.clear();
-        editor_ui.audio_tts_result_approved = false;
-        editor_ui.audio_tts_inserted_clip_id = None;
-        editor_ui.audio_tts_preview_source_path = None;
-        editor_ui.audio_tts_prepare_requested = true;
+        start_edge_tts_generation(workspace, editor_ui, purpose, candidate_mode);
     }
     if should_insert {
         editor_ui.audio_tts_insert_requested = true;
     }
+}
+
+pub(in crate::app) fn start_edge_tts_generation(
+    workspace: &StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+    purpose: &str,
+    candidate_mode: bool,
+) {
+    close_tts_audio_preview(editor_ui, true);
+    editor_ui.audio_tts_purpose = purpose.to_owned();
+    editor_ui.audio_tts_result_purpose = purpose.to_owned();
+    editor_ui.audio_tts_project_id = workspace.project_id.clone();
+    editor_ui.audio_tts_composition_id = if candidate_mode {
+        workspace
+            .composition
+            .active
+            .as_ref()
+            .filter(|composition| composition.project_id == workspace.project_id)
+            .map_or_else(String::new, |composition| {
+                composition.composition_id.clone()
+            })
+    } else {
+        String::new()
+    };
+    editor_ui.audio_tts_project_result = None;
+    editor_ui.audio_tts_request_text = if purpose == "audition" {
+        editor_ui.resolved_audio_tts_test_excerpt()
+    } else {
+        editor_ui.audio_tts_text.clone()
+    };
+    editor_ui.audio_tts_request_path = None;
+    editor_ui.audio_tts_request_id = None;
+    editor_ui.audio_tts_request_sha256.clear();
+    editor_ui.audio_tts_status = AudioTtsStatus::Preflight;
+    editor_ui.audio_tts_error = None;
+    editor_ui.audio_tts_notice = None;
+    editor_ui.audio_tts_result_path = None;
+    editor_ui.audio_tts_result_duration_us = None;
+    editor_ui.audio_tts_result_text = None;
+    editor_ui.audio_tts_result_request_id = None;
+    editor_ui.audio_tts_variants.clear();
+    editor_ui.audio_tts_result_approved = false;
+    editor_ui.audio_tts_inserted_clip_id = None;
+    editor_ui.audio_tts_preview_source_path = None;
+    editor_ui.audio_tts_prepare_requested = true;
 }
 
 #[allow(dead_code)]

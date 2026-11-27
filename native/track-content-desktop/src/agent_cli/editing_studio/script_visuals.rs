@@ -2,13 +2,14 @@ use super::read_json;
 use crate::agent_cli::print_json;
 use crate::editing_studio::{
     Composition, CompositionAssetKind, CompositionAssetMediaMetadata, ScriptVisualCandidate,
-    ScriptVisualOrigin, ScriptVisualPassage, ScriptVisualPlacement,
+    ScriptVisualEdit, ScriptVisualOrigin, ScriptVisualPassage, ScriptVisualPlacement,
     ScriptVisualPlacementReviewState, ScriptVisualRecommendationRole,
     ScriptVisualTransferOperationStatus, ScriptVisualTransferRequest, ScriptVisualWordCue,
-    StudioStore, VisualCandidateKind, VisualDecision, VisualTimingBasis, char_slice,
-    composition_frame_rate, inspect_composition_asset_media, script_sha256,
+    StudioStore, VisualCandidateKind, VisualDecision, VisualTimingBasis, apply_script_visual_edits,
+    cancel_script_visual_transfer_operation, char_slice, composition_frame_rate,
+    inspect_composition_asset_media, resume_script_visual_transfer_operation, script_sha256,
     snap_script_visual_time_to_frame, transfer_script_visual_placement_with_store,
-    validate_script_visual_transfer_request,
+    undo_script_visual_transfer, validate_script_visual_transfer_request,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,7 +30,14 @@ const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_VIDEO_BYTES: u64 = 512 * 1024 * 1024;
 
 pub const COMMANDS: &[&str] = &[
+    "editing-studio script-visuals capabilities",
+    "editing-studio script-visuals show <project-id>",
     "editing-studio script-visuals import <request.json>",
+    "editing-studio script-visuals edit <request.json>",
+    "editing-studio script-visuals transfer <request.json> [--confirm]",
+    "editing-studio script-visuals undo-transfer <request.json>",
+    "editing-studio script-visuals resume-transfer <project-id> <operation-id>",
+    "editing-studio script-visuals cancel-transfer <project-id> <operation-id>",
     "editing-studio script-visuals transfer-all <project-id> --track-id <id> [--composition-id <id>] [--confirm]",
 ];
 
@@ -145,6 +153,12 @@ pub fn capabilities() -> Value {
     json!({
         "schema_version": SCHEMA_VERSION,
         "commands": COMMANDS,
+        "show": {
+            "command": "editing-studio script-visuals show <project-id>",
+            "read_only": true,
+            "requires_active_project": true,
+            "includes": ["passages", "candidates", "placements", "transfer_status", "receipts", "transfer_operations"]
+        },
         "import": {
             "request_schema": "schemas/script-visual-agent-import.v1.schema.json",
             "max_request_bytes": MAX_IMPORT_BYTES,
@@ -162,8 +176,97 @@ pub fn capabilities() -> Value {
             "local_media": "absolute file path within medias/<folderId>; regular file; SHA-256 must match; image <= 32 MiB, video <= 512 MiB",
             "transfer_all": "dry-run by default; --confirm transfers eligible placements sequentially, with per-placement receipts and partial-failure reporting",
             "composition_transfer": "not performed"
+        },
+        "edit": {
+            "command": "editing-studio script-visuals edit <request.json>",
+            "max_operations": 64,
+            "expected_revision_required": true,
+            "atomic_batch": true,
+            "operations": [
+                {"op":"set_placement_review_state","fields":["placement_id","review_state"],"review_state_values":["proposed","approved","reserved"]},
+                {"op":"replace_placement_candidate","fields":["placement_id","candidate_id"],"previous_candidate_becomes":"alternative"},
+                {"op":"create_placement_from_passage","fields":["candidate_id","passage_id","start_us","end_us"],"defaults_to_passage_bounds":true},
+                {"op":"set_passage_timing","fields":["passage_id","start_us","end_us","confirm_timing"]},
+                {"op":"confirm_passage_timing","fields":["passage_id"]},
+                {"op":"set_placement_bounds","fields":["placement_id","start_us","end_us","source_in_us"]},
+                {"op":"delete_placement","fields":["placement_id"],"refuses_active_transfer_receipt":true},
+                {"op":"sync_passages_with_composition","fields":["composition_id"]},
+                {"op":"refresh_voice_reference","fields":["composition_id","voice_clip_id"]}
+            ]
+        },
+        "transfer": {
+            "command": "editing-studio script-visuals transfer <request.json> [--confirm]",
+            "dry_run_by_default": true,
+            "applies_to": "one placement",
+            "undo": "editing-studio script-visuals undo-transfer <request.json>",
+            "resume": "editing-studio script-visuals resume-transfer <project-id> <operation-id>",
+            "cancel": "editing-studio script-visuals cancel-transfer <project-id> <operation-id>"
         }
     })
+}
+
+pub fn show(project_id: &str) -> Result<(), String> {
+    let mut store = StudioStore::open()?;
+    print_json(&show_with_store(&mut store, project_id)?)
+}
+
+fn show_with_store(store: &mut StudioStore, project_id: &str) -> Result<Value, String> {
+    let project = store.active_project(project_id)?;
+    let document = store
+        .load_script_visual_document(project_id)?
+        .ok_or("Aucun document Visuels du script n’existe pour ce projet.")?;
+    let receipts =
+        store.list_script_visual_transfer_receipts(project_id, &document.document_id)?;
+    let operations =
+        store.list_script_visual_transfer_operations(project_id, &document.document_id)?;
+    let placements = document
+        .placements
+        .iter()
+        .map(|placement| {
+            let receipt = receipts
+                .iter()
+                .find(|receipt| receipt.placement_id == placement.placement_id);
+            let operation = operations.iter().find(|operation| {
+                operation.placement_id == placement.placement_id
+                    && matches!(
+                        operation.status,
+                        ScriptVisualTransferOperationStatus::Prepared
+                            | ScriptVisualTransferOperationStatus::Reconcile
+                            | ScriptVisualTransferOperationStatus::Committed
+                    )
+            });
+            let status = if receipt.is_some() {
+                "transferred"
+            } else if operation.is_some() {
+                "operation_pending"
+            } else {
+                "not_transferred"
+            };
+            json!({
+                "placement": placement,
+                "transfer_status": status,
+                "receipt": receipt,
+                "operation_id": operation.map(|operation| &operation.operation_id),
+                "operation_status": operation.map(|operation| operation.status.label()),
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({
+        "schema_version": SCHEMA_VERSION,
+        "read_only": true,
+        "project_id": project.project_id,
+        "project_title": project.title,
+        "document_id": document.document_id,
+        "document_revision": document.revision,
+        "script_sha256": document.source.as_ref().map(|source| &source.script_sha256),
+        "source": document.source,
+        "draft_text": document.draft_text,
+        "passages": document.passages,
+        "candidates": document.candidates,
+        "placements": placements,
+        "transfer_receipts": receipts,
+        "transfer_operations": operations,
+    }))
 }
 
 pub fn import(request_path: &str) -> Result<(), String> {
@@ -703,6 +806,196 @@ fn transfer_one_from_current_state(
     let request = make_transfer_request(&document, composition, &options.track_id, placement)?;
     validate_script_visual_transfer_request(store, &request)?;
     transfer_script_visual_placement_with_store(store, &request, None)
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct EditRequest {
+    schema_version: u32,
+    project_id: String,
+    expected_revision: u64,
+    operations: Vec<ScriptVisualEdit>,
+}
+
+fn validate_edit_header(request: &EditRequest) -> Result<(), String> {
+    if request.schema_version != SCHEMA_VERSION {
+        return Err(format!("schema_version doit être {SCHEMA_VERSION}."));
+    }
+    if request.project_id.trim().is_empty() || request.project_id.len() > 200 {
+        return Err("project_id doit être un identifiant de projet canonique non vide.".into());
+    }
+    if request.expected_revision == 0 {
+        return Err("expected_revision doit être une révision positive du document.".into());
+    }
+    if request.operations.is_empty() || request.operations.len() > 64 {
+        return Err("Le lot doit contenir de 1 à 64 opérations.".into());
+    }
+    Ok(())
+}
+
+pub fn edit(request_path: &str) -> Result<(), String> {
+    let request: EditRequest = read_json(request_path, MAX_IMPORT_BYTES)?;
+    validate_edit_header(&request)?;
+    let mut store = StudioStore::open()?;
+    let document = apply_script_visual_edits(
+        &mut store,
+        &request.project_id,
+        request.expected_revision,
+        &request.operations,
+    )?;
+    print_json(&json!({
+        "schema_version": SCHEMA_VERSION,
+        "project_id": request.project_id,
+        "document_id": document.document_id,
+        "previous_revision": request.expected_revision,
+        "saved_revision": document.revision,
+        "operations_applied": request.operations.len(),
+        "document": document,
+    }))
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SingleTransferRequest {
+    schema_version: u32,
+    project_id: String,
+    composition_id: String,
+    track_id: String,
+    placement_id: String,
+}
+
+pub fn transfer(args: &[String]) -> Result<(), String> {
+    let request_path = args
+        .first()
+        .filter(|value| !value.trim().is_empty() && !value.starts_with("--"))
+        .ok_or("Usage: editing-studio script-visuals transfer <request.json> [--confirm]")?;
+    let confirm = match &args[1..] {
+        [] => false,
+        [flag] if flag == "--confirm" => true,
+        _ => return Err("Usage: editing-studio script-visuals transfer <request.json> [--confirm]".into()),
+    };
+    let request: SingleTransferRequest = read_json(request_path, MAX_IMPORT_BYTES)?;
+    if request.schema_version != SCHEMA_VERSION {
+        return Err(format!("schema_version doit être {SCHEMA_VERSION}."));
+    }
+    if request.project_id.trim().is_empty()
+        || request.composition_id.trim().is_empty()
+        || request.track_id.trim().is_empty()
+        || request.placement_id.trim().is_empty()
+    {
+        return Err("project_id, composition_id, track_id et placement_id sont obligatoires.".into());
+    }
+    let mut store = StudioStore::open()?;
+    let document = store
+        .load_script_visual_document(&request.project_id)?
+        .ok_or("Aucun document Visuels du script n’existe pour ce projet.")?;
+    let composition = store
+        .list_compositions(&request.project_id)?
+        .into_iter()
+        .find(|composition| composition.composition_id == request.composition_id)
+        .ok_or("Le montage de destination n’existe pas dans ce projet.")?;
+    let placement = document
+        .placements
+        .iter()
+        .find(|placement| placement.placement_id == request.placement_id)
+        .ok_or("Le placement demandé n’existe pas.")?;
+    let transfer_request = make_transfer_request(&document, &composition, &request.track_id, placement)?;
+    validate_script_visual_transfer_request(&store, &transfer_request)?;
+    if !confirm {
+        return print_json(&json!({
+            "schema_version": SCHEMA_VERSION,
+            "project_id": request.project_id,
+            "document_id": document.document_id,
+            "placement_id": request.placement_id,
+            "dry_run": true,
+            "eligible": true,
+            "request": transfer_request,
+        }));
+    }
+    let receipt = transfer_script_visual_placement_with_store(&mut store, &transfer_request, None)?;
+    print_json(&json!({
+        "schema_version": SCHEMA_VERSION,
+        "project_id": request.project_id,
+        "document_id": document.document_id,
+        "placement_id": request.placement_id,
+        "dry_run": false,
+        "transferred": true,
+        "receipt": receipt,
+    }))
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UndoTransferRequest {
+    schema_version: u32,
+    project_id: String,
+    document_id: String,
+    placement_id: String,
+}
+
+pub fn undo_transfer(request_path: &str) -> Result<(), String> {
+    let request: UndoTransferRequest = read_json(request_path, MAX_IMPORT_BYTES)?;
+    if request.schema_version != SCHEMA_VERSION {
+        return Err(format!("schema_version doit être {SCHEMA_VERSION}."));
+    }
+    if request.project_id.trim().is_empty()
+        || request.document_id.trim().is_empty()
+        || request.placement_id.trim().is_empty()
+    {
+        return Err("project_id, document_id et placement_id sont obligatoires.".into());
+    }
+    let _ = StudioStore::open()?.active_project(&request.project_id)?;
+    let clip_id = undo_script_visual_transfer(
+        &request.project_id,
+        &request.document_id,
+        &request.placement_id,
+    )?;
+    print_json(&json!({
+        "schema_version": SCHEMA_VERSION,
+        "project_id": request.project_id,
+        "document_id": request.document_id,
+        "placement_id": request.placement_id,
+        "undone": true,
+        "removed_clip_id": clip_id,
+    }))
+}
+
+pub fn resume_transfer(project_id: &str, operation_id: &str) -> Result<(), String> {
+    let store = StudioStore::open()?;
+    let _ = store.active_project(project_id)?;
+    let operation = store
+        .load_script_visual_transfer_operation(operation_id)?
+        .ok_or("L’opération de transfert demandée n’existe pas.")?;
+    if operation.project_id != project_id {
+        return Err("L’opération de transfert n’appartient pas à ce projet.".into());
+    }
+    drop(store);
+    let receipt = resume_script_visual_transfer_operation(operation_id)?;
+    print_json(&json!({
+        "schema_version": SCHEMA_VERSION,
+        "project_id": project_id,
+        "operation_id": operation_id,
+        "receipt": receipt,
+    }))
+}
+
+pub fn cancel_transfer(project_id: &str, operation_id: &str) -> Result<(), String> {
+    let store = StudioStore::open()?;
+    let _ = store.active_project(project_id)?;
+    let operation = store
+        .load_script_visual_transfer_operation(operation_id)?
+        .ok_or("L’opération de transfert demandée n’existe pas.")?;
+    if operation.project_id != project_id {
+        return Err("L’opération de transfert n’appartient pas à ce projet.".into());
+    }
+    drop(store);
+    let operation = cancel_script_visual_transfer_operation(operation_id)?;
+    print_json(&json!({
+        "schema_version": SCHEMA_VERSION,
+        "project_id": project_id,
+        "operation_id": operation_id,
+        "operation": operation,
+    }))
 }
 
 fn canonical_request_id(request_id: &str) -> Result<String, String> {
@@ -1412,6 +1705,30 @@ mod tests {
             composition_id: None,
             confirm,
         }
+    }
+
+    #[test]
+    fn script_visuals_show_exposes_passages_candidates_placements_and_transfer_state() {
+        let mut fixture = transfer_fixture();
+        let store = fixture.store.as_mut().unwrap();
+        let before = store
+            .load_script_visual_document(&fixture.project_id)
+            .unwrap()
+            .unwrap()
+            .revision;
+        let shown = show_with_store(store, &fixture.project_id).unwrap();
+        assert_eq!(shown["read_only"], true);
+        assert_eq!(shown["passages"].as_array().unwrap().len(), 0);
+        assert_eq!(shown["candidates"].as_array().unwrap().len(), 3);
+        assert_eq!(shown["placements"].as_array().unwrap().len(), 3);
+        assert_eq!(shown["placements"][0]["transfer_status"], "not_transferred");
+        assert_eq!(shown["transfer_receipts"].as_array().unwrap().len(), 0);
+        let after = store
+            .load_script_visual_document(&fixture.project_id)
+            .unwrap()
+            .unwrap()
+            .revision;
+        assert_eq!(before, after);
     }
 
     #[test]

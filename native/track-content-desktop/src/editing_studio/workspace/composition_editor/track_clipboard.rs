@@ -36,7 +36,7 @@ pub enum TrackTransferTarget {
 }
 
 /// Ce que la capture n'a pas pu conserver à l'identique.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct TrackCopyReport {
     pub clip_count: usize,
     pub dropped_cross_track_links: usize,
@@ -98,6 +98,14 @@ impl TrackClipboardPayload {
         &self.track_name
     }
 
+    pub(crate) fn visible(&self) -> bool {
+        self.visible
+    }
+
+    pub(crate) fn muted(&self) -> bool {
+        self.muted
+    }
+
     pub(crate) fn report(&self) -> TrackCopyReport {
         self.report
     }
@@ -112,8 +120,11 @@ impl TrackClipboardPayload {
     }
 }
 
-enum Destination<'a> {
-    NewTrack { insert_after: Option<&'a str> },
+pub(crate) enum Destination<'a> {
+    NewTrack {
+        insert_after: Option<&'a str>,
+        requested_track_id: Option<&'a str>,
+    },
     Existing(&'a str),
 }
 
@@ -296,7 +307,7 @@ fn remap_item(item: &mut ClipboardClipItem, remap: &HashMap<String, String>) {
 }
 
 /// Reconstruit la piste capturée dans `candidate` ; retourne la piste cible et les nouveaux clips.
-fn apply_track_payload(
+pub(crate) fn apply_track_payload(
     candidate: &mut Composition,
     payload: &TrackClipboardPayload,
     destination: Destination<'_>,
@@ -304,13 +315,28 @@ fn apply_track_payload(
     playhead_us: i64,
 ) -> Result<(String, Vec<String>), String> {
     let (track_id, is_existing) = match destination {
-        Destination::NewTrack { insert_after } => {
+        Destination::NewTrack {
+            insert_after,
+            requested_track_id,
+        } => {
             if candidate.tracks.len() >= MAX_COMPOSITION_TRACKS {
                 return Err(format!(
                     "Le montage a atteint sa limite de {MAX_COMPOSITION_TRACKS} pistes."
                 ));
             }
-            let track_id = format!("track-{}", uuid::Uuid::new_v4());
+            let track_id = match requested_track_id {
+                Some(track_id) => {
+                    let track_id = track_id.trim();
+                    if track_id.is_empty()
+                        || track_id.chars().count() > 160
+                        || candidate.track_index(track_id).is_some()
+                    {
+                        return Err("Identifiant de piste invalide ou déjà utilisé.".into());
+                    }
+                    track_id.to_owned()
+                }
+                None => format!("track-{}", uuid::Uuid::new_v4()),
+            };
             let track = CompositionTrack {
                 track_id: track_id.clone(),
                 name: unique_track_name(&candidate.tracks, &payload.track_name),
@@ -337,14 +363,35 @@ fn apply_track_payload(
 
     let mut remap: HashMap<String, String> = HashMap::new();
     for asset in &payload.assets {
+        if let Some(known) = candidate
+            .assets
+            .iter()
+            .find(|known| known.asset_id == asset.asset_id)
+        {
+            let same_content = known.kind == asset.kind
+                && if known.sha256.is_empty() && asset.sha256.is_empty() {
+                    known.path == asset.path
+                } else {
+                    !known.sha256.is_empty()
+                        && !asset.sha256.is_empty()
+                        && known.sha256.eq_ignore_ascii_case(&asset.sha256)
+                };
+            if !same_content {
+                return Err(format!(
+                    "Conflit de média : l’identifiant {} existe déjà avec un contenu différent dans la chronologie cible.",
+                    asset.asset_id
+                ));
+            }
+            remap.insert(asset.asset_id.clone(), known.asset_id.clone());
+            continue;
+        }
         let existing = candidate
             .assets
             .iter()
             .find(|known| {
-                known.asset_id == asset.asset_id
-                    || (!asset.sha256.is_empty()
-                        && known.sha256 == asset.sha256
-                        && known.kind == asset.kind)
+                !asset.sha256.is_empty()
+                    && known.sha256.eq_ignore_ascii_case(&asset.sha256)
+                    && known.kind == asset.kind
             })
             .map(|known| known.asset_id.clone());
         match existing {
@@ -476,6 +523,7 @@ impl CompositionEditorState {
             &payload,
             Destination::NewTrack {
                 insert_after: after.as_deref(),
+                requested_track_id: None,
             },
             timing,
         )
@@ -514,6 +562,7 @@ impl CompositionEditorState {
             &payload,
             Destination::NewTrack {
                 insert_after: Some(track_id),
+                requested_track_id: None,
             },
             TrackPasteTiming::PreserveOriginalTimecodes,
         )
@@ -626,7 +675,10 @@ impl CompositionEditorState {
                 if let Err(error) = apply_track_payload(
                     &mut destination,
                     &payload,
-                    Destination::NewTrack { insert_after: None },
+                    Destination::NewTrack {
+                        insert_after: None,
+                        requested_track_id: None,
+                    },
                     TrackPasteTiming::PreserveOriginalTimecodes,
                     0,
                 ) {
@@ -810,7 +862,10 @@ use crate::editing_studio::{CompositionTrack, MAX_COMPOSITION_TRACKS};
         let (new_track, ids) = apply_track_payload(
             &mut candidate,
             &payload,
-            Destination::NewTrack { insert_after: Some(&track) },
+            Destination::NewTrack {
+                insert_after: Some(&track),
+                requested_track_id: None,
+            },
             TrackPasteTiming::PreserveOriginalTimecodes,
             0,
         )
@@ -845,7 +900,10 @@ use crate::editing_studio::{CompositionTrack, MAX_COMPOSITION_TRACKS};
         let (new_track, _) = apply_track_payload(
             &mut candidate,
             &payload,
-            Destination::NewTrack { insert_after: None },
+            Destination::NewTrack {
+                insert_after: None,
+                requested_track_id: None,
+            },
             TrackPasteTiming::AtPlayhead,
             10_000_000,
         )
@@ -911,7 +969,10 @@ use crate::editing_studio::{CompositionTrack, MAX_COMPOSITION_TRACKS};
         assert!(apply_track_payload(
             &mut full,
             &payload,
-            Destination::NewTrack { insert_after: None },
+            Destination::NewTrack {
+                insert_after: None,
+                requested_track_id: None,
+            },
             TrackPasteTiming::PreserveOriginalTimecodes,
             0,
         )

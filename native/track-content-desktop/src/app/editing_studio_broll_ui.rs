@@ -49,6 +49,13 @@ pub(super) struct BrollAssemblyUiState {
     preview_error: Option<String>,
 }
 
+impl BrollAssemblyUiState {
+    /// Feedback surfaced to `desktop status` without exposing the whole UI state.
+    pub(super) fn agent_feedback(&self) -> (Option<&str>, Option<&str>) {
+        (self.error.as_deref(), self.notice.as_deref())
+    }
+}
+
 impl Default for BrollAssemblyUiState {
     fn default() -> Self {
         Self {

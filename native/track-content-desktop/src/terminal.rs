@@ -1081,6 +1081,16 @@ struct TerminalTab {
     session: Session,
 }
 
+/// Plain terminal state exposed to the agent status snapshot.
+pub(crate) struct AgentTerminalSession {
+    pub id: u64,
+    pub shell: String,
+    pub running: bool,
+    pub stopping: bool,
+    pub managed: bool,
+    pub active: bool,
+}
+
 pub struct Workspace {
     open: bool,
     tabs: Vec<TerminalTab>,
@@ -1111,6 +1121,25 @@ impl Workspace {
 
     pub fn has_focus(&self) -> bool {
         self.active_session().is_some_and(|session| session.focused)
+    }
+
+    /// Read-only view of terminal tabs for `desktop status`; never starts or stops a session.
+    pub(crate) fn agent_snapshot(&self) -> (bool, Option<u64>, Vec<AgentTerminalSession>) {
+        (
+            self.open,
+            self.active_id,
+            self.tabs
+                .iter()
+                .map(|tab| AgentTerminalSession {
+                    id: tab.id,
+                    shell: tab.session.shell.label.clone(),
+                    running: tab.session.running,
+                    stopping: tab.session.stopping,
+                    managed: tab.session.managed,
+                    active: self.active_id == Some(tab.id),
+                })
+                .collect(),
+        )
     }
 
     #[cfg(test)]

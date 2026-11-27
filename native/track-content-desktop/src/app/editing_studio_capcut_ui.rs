@@ -43,6 +43,9 @@ pub(super) struct CapcutCaptionUiState {
     pub(super) pending_action: Option<CapcutCaptionAction>,
     pub(super) notice: Option<String>,
     pub(super) transition_workspace_open: bool,
+    /// Agent-requested read-only preflight; the panel starts it once its plan
+    /// is loaded, without ever triggering the combined import.
+    pub(super) agent_preflight_queued: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -254,6 +257,18 @@ impl super::TrackContentApp {
             return;
         }
         match flow {
+            CapcutCaptionFlow::AwaitingPreflightPlan { combined: false } => {
+                if state.agent_preflight_queued
+                    && !state.script_plan_pending
+                    && plan_matches(state, "capcut.caption-conversion-preflight")
+                {
+                    self.workspaces
+                        .editing_studio_ui
+                        .capcut_caption
+                        .agent_preflight_queued = false;
+                    self.run_capcut_caption_preflight(false);
+                }
+            }
             CapcutCaptionFlow::AwaitingPreflightRun { combined } => {
                 if state.result_error.is_some() {
                     self.workspaces.editing_studio_ui.capcut_caption.flow = CapcutCaptionFlow::Idle;
@@ -376,7 +391,7 @@ impl super::TrackContentApp {
         }
     }
 
-    fn request_capcut_caption_plan(&mut self, apply: bool, combined: bool) {
+    pub(super) fn request_capcut_caption_plan(&mut self, apply: bool, combined: bool) {
         let state = &self.workspaces.editing_studio_ui.capcut_caption;
         let script_id = if apply {
             "capcut.caption-conversion-apply"
@@ -550,7 +565,7 @@ impl super::TrackContentApp {
         }
     }
 
-    fn import_capcut_caption_receipt(&mut self, _ctx: &egui::Context) {
+    pub(super) fn import_capcut_caption_receipt(&mut self, _ctx: &egui::Context) {
         let state = &self.workspaces.editing_studio_ui.capcut_caption;
         let receipt = current_preflight(state).cloned();
         let valid_context = state.active_project_id == self.shell.project_id
@@ -592,13 +607,28 @@ impl super::TrackContentApp {
         }
     }
 
-    fn capcut_caption_composition_ready(&self) -> bool {
+    pub(super) fn capcut_caption_composition_ready(&self) -> bool {
         let composition = &self.workspaces.editing_studio.composition;
         !composition.loading
             && !composition.saving
             && !composition.media_import_pending()
             && !composition.read_only()
             && composition.active.is_some()
+    }
+}
+
+impl super::TrackContentApp {
+    pub(super) fn capcut_caption_preflight_is_ready(&self) -> bool {
+        let state = &self.workspaces.editing_studio_ui.capcut_caption;
+        current_preflight(state).is_some_and(preflight_ready)
+    }
+
+    pub(super) fn capcut_caption_is_already_converted(&self) -> bool {
+        state_is_already_converted(&self.workspaces.editing_studio_ui.capcut_caption)
+    }
+
+    pub(super) fn capcut_caption_has_active_run(&self) -> bool {
+        active_caption_run(&self.workspaces.editing_studio_ui.capcut_caption)
     }
 }
 
@@ -757,7 +787,11 @@ pub(super) fn panel_contents(
             if state.script_plan_pending {
                 ui.small("Préparation du précontrôle…");
             } else if plan_matches(state, "capcut.caption-conversion-preflight") {
-                if combined {
+                if state.agent_preflight_queued {
+                    state.agent_preflight_queued = false;
+                    state.pending_action = Some(CapcutCaptionAction::RunPreflight { combined: false });
+                    ui.small("Le précontrôle lecture seule demandé par l’agent démarre.");
+                } else if combined {
                     state.pending_action = Some(CapcutCaptionAction::RunPreflight { combined: true });
                     ui.small("Le précontrôle lecture seule démarre pour la migration complète.");
                 } else if ui.button("Lancer le précontrôle CapCut").clicked() {
