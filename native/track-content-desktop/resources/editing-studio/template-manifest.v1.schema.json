@@ -4,7 +4,7 @@
   "title": "Track Content Template Manifest v1",
   "type": "object",
   "additionalProperties": false,
-  "required": ["id", "version", "category", "name", "description", "durationSecondsDefault", "durationSecondsRange", "supportedAspectRatios", "parameters", "timelineRecipe"],
+  "required": ["id", "version", "category", "name", "description", "supportedAspectRatios", "parameters", "timelineRecipe"],
   "properties": {
     "$schema": { "type": "string" },
     "id": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[a-z0-9][a-z0-9-]*$" },
@@ -14,6 +14,11 @@
     "description": { "type": "string", "minLength": 1 },
     "durationSecondsDefault": { "type": "integer", "minimum": 1 },
     "durationSecondsRange": { "type": "array", "prefixItems": [{ "type": "integer", "minimum": 1 }, { "type": "integer", "minimum": 1 }], "minItems": 2, "maxItems": 2 },
+    "durationUsDefault": { "type": "integer", "minimum": 100000, "maximum": 21600000000 },
+    "durationUsRange": { "type": "array", "prefixItems": [{ "type": "integer", "minimum": 100000 }, { "type": "integer", "minimum": 100000 }], "minItems": 2, "maxItems": 2 },
+    "fontFallbacks": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 120 }, "maxItems": 8 },
+    "taxonomyVersion": { "type": "integer", "minimum": 1 },
+    "maturity": { "enum": ["draft", "scaffold", "verified", "deprecated"] },
     "supportedAspectRatios": { "type": "array", "items": { "enum": ["9:16", "16:9"] }, "minItems": 1 },
     "kind": { "enum": ["scene", "brick", "playbook"] },
     "skillId": { "type": "string", "minLength": 1, "maxLength": 120 },
@@ -52,6 +57,10 @@
     "parameters": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/parameter" } },
     "timelineRecipe": { "$ref": "#/$defs/timelineRecipe" }
   },
+  "anyOf": [
+    { "required": ["durationSecondsDefault", "durationSecondsRange"] },
+    { "required": ["durationUsDefault", "durationUsRange"] }
+  ],
   "allOf": [
     {
       "if": {
@@ -81,7 +90,7 @@
       "required": ["key", "type", "label"],
       "properties": {
         "key": { "type": "string", "minLength": 1 },
-        "type": { "enum": ["text", "string_list", "integer", "asset_id", "color_hex"] },
+        "type": { "enum": ["text", "string_list", "integer", "number", "boolean", "enum", "asset_id", "color_hex"] },
         "label": { "type": "string", "minLength": 1 },
         "default": {},
         "required": { "type": "boolean" },
@@ -90,7 +99,11 @@
         "minItems": { "type": "integer", "minimum": 0 },
         "maxItems": { "type": "integer", "minimum": 1 },
         "minimum": { "type": "integer" },
-        "maximum": { "type": "integer" }
+        "maximum": { "type": "integer" },
+        "minNumber": { "type": "number" },
+        "maxNumber": { "type": "number" },
+        "options": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1, "maxItems": 32 },
+        "optionalMediaFallback": { "enum": ["omit_clip", "placeholder_box"] }
       }
     },
     "timelineRecipe": {
@@ -119,6 +132,7 @@
         "track": { "type": "string", "minLength": 1 },
         "offsetUs": { "type": "integer", "minimum": 0 },
         "durationUs": { "type": "integer", "minimum": 1 },
+        "timingAnchor": { "enum": ["proportional", "from_start", "from_end", "stretch"] },
         "textTemplate": { "type": "string" },
         "parameterKey": { "type": "string" },
         "listIndex": { "type": "integer", "minimum": 0 },
@@ -191,6 +205,19 @@
         },
         "proceduralPatternParameter": { "type": "string", "minLength": 1 },
         "vectorRig": { "type": "object" },
+        "codeMotion": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["engine", "entrySource", "runtimeVersion", "runtimeSha256"],
+          "properties": {
+            "engine": { "enum": ["html_css_animated", "motion_local", "three_local"] },
+            "entrySource": { "type": "string", "minLength": 1, "maxLength": 65536 },
+            "runtimeVersion": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "runtimeSha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" },
+            "deterministicSeed": { "type": "integer", "minimum": 0 },
+            "badgeLabel": { "type": "string", "minLength": 1, "maxLength": 120 }
+          }
+        },
         "htmlWidget": {
           "type": "object",
           "additionalProperties": false,
@@ -210,6 +237,7 @@
       "properties": {
         "property": { "enum": ["position_x", "position_y", "scale_x", "scale_y", "rotation_degrees", "opacity"] },
         "offsetUs": { "type": "integer", "minimum": 0 },
+        "timingAnchor": { "enum": ["proportional", "from_start", "from_end"] },
         "value": { "type": "number" },
         "interpolation": {
           "oneOf": [

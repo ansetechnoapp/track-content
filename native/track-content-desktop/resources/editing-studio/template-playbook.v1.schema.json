@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/template-playbook.v1.schema.json",
+  "title": "Track Content Template Playbook v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "version", "title", "description", "aspectRatios", "beats"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "version": { "type": "integer", "minimum": 1 },
+    "title": { "type": "string", "minLength": 1 },
+    "description": { "type": "string", "minLength": 1 },
+    "skillId": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "skillVersion": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "skillSha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" },
+    "boardSha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" },
+    "reference": { "$ref": "#/$defs/referenceLink" },
+    "targetDurationSeconds": { "type": "integer", "minimum": 1 },
+    "targetDurationUs": { "type": "integer", "minimum": 100000, "maximum": 21600000000 },
+    "aspectRatios": { "type": "array", "minItems": 1, "items": { "enum": ["9:16", "16:9"] } },
+    "showBeatTitleBadges": { "type": "boolean" },
+    "beats": { "type": "array", "minItems": 1, "maxItems": 64, "items": { "$ref": "#/$defs/beat" } }
+  },
+  "anyOf": [
+    { "required": ["targetDurationSeconds"] },
+    { "required": ["targetDurationUs"] }
+  ],
+  "allOf": [
+    {
+      "if": {
+        "anyOf": [
+          { "required": ["skillVersion"] },
+          { "required": ["skillSha256"] }
+        ]
+      },
+      "then": {
+        "required": ["skillId", "skillVersion", "skillSha256"]
+      }
+    }
+  ],
+  "$defs": {
+    "referenceLink": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[a-z0-9][a-z0-9-]*$" },
+        "version": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "beat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["order", "templateId", "templateVersion", "intent"],
+      "properties": {
+        "order": { "type": "integer", "minimum": 1 },
+        "templateId": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "templateVersion": { "type": "integer", "minimum": 1 },
+        "durationSeconds": { "type": "integer", "minimum": 1 },
+        "durationUs": { "type": "integer", "minimum": 100000, "maximum": 21600000000 },
+        "overlapUs": { "type": "integer", "minimum": 0, "maximum": 21600000000 },
+        "intent": { "type": "string" }
+      },
+      "anyOf": [
+        { "required": ["durationSeconds"] },
+        { "required": ["durationUs"] }
+      ]
+    }
+  }
+}

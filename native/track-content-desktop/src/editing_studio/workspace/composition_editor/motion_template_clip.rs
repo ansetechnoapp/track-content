@@ -943,7 +943,7 @@ mod tests {
                 .iter()
                 .map(|track| track.name.as_str())
                 .collect::<Vec<_>>(),
-            vec!["V_Fond", "Piste 1", "Piste 2"],
+            vec!["G_Fond", "Piste 1", "Piste 2"],
             "le fond généré ouvre la recette et les calques gardent leur ordre"
         );
         let backdrop = &manifest.timeline_recipe.clips[0];
@@ -1008,7 +1008,8 @@ mod tests {
             reopened.error
         );
         let placed = reopened.active.as_ref().unwrap();
-        assert_eq!(placed.text_clips.len(), 3);
+        assert_eq!(placed.text_clips.len(), 2);
+        assert_eq!(placed.graphic_clips.len(), 1);
         let texts = placed
             .text_clips
             .iter()
@@ -1018,8 +1019,8 @@ mod tests {
         assert!(texts.contains(&"Titre 2"), "{texts:?}");
         assert_eq!(placed.template_instances[0].template_id, slug);
         assert_eq!(
-            placed.template_instances[0].track_ids["V_Fond"],
-            placed.text_clips[0].track_id
+            placed.template_instances[0].track_ids["G_Fond"],
+            placed.graphic_clips[0].track_id
         );
     }
 

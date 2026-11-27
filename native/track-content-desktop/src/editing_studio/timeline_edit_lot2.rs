@@ -361,6 +361,7 @@ mod tests {
                     ("V_Puce".to_owned(), "track-brick".to_owned()),
                 ]),
                 parameters: BTreeMap::new(),
+                parameter_kinds: BTreeMap::new(),
                 start_us: 0,
                 duration_us: 2_000_000,
                 is_collapsed: false,

@@ -4,6 +4,7 @@
 //! recherche instantanée (< 5 ms), pagination agent-first et rattachement Skill + Pêle-mêle
 //! sans saturer le thread UI egui ni la fenêtre de contexte des agents.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -13,9 +14,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::{TemplateManifest, load_template_catalog};
+use super::{TemplateCatalog, TemplateManifest, load_template_catalog};
 
-pub const TEMPLATE_CATALOG_DB_VERSION: u32 = 1;
+pub const TEMPLATE_CATALOG_DB_VERSION: u32 = 3;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TemplateCatalogHit {
@@ -27,13 +28,17 @@ pub struct TemplateCatalogHit {
     pub description: String,
     pub duration_seconds_default: u32,
     pub duration_seconds_range: [u32; 2],
+    pub duration_us_default: i64,
+    pub duration_us_range: [i64; 2],
     pub supported_aspect_ratios: Vec<String>,
     pub skill_id: Option<String>,
+    pub skill_sha256: Option<String>,
     pub tone_tags: Vec<String>,
     pub intent_tags: Vec<String>,
     pub board_sha256: Option<String>,
     pub board_urls: Vec<String>,
     pub board_local_path: Option<String>,
+    pub has_media_slots: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -97,10 +102,21 @@ fn open_catalog_db_at(path: &Path) -> Result<Connection, String> {
             "Version future de templates_catalog.db ({user_version}) non prise en charge."
         ));
     }
-    conn.execute_batch(
-        "PRAGMA journal_mode = WAL;
-         PRAGMA synchronous = NORMAL;
-         CREATE TABLE IF NOT EXISTS templates (
+    conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
+        .map_err(|error| format!("Configuration SQLite templates échouée : {error}"))?;
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|error| format!("Transaction SQLite templates échouée : {error}"))?;
+    if user_version < TEMPLATE_CATALOG_DB_VERSION {
+        tx.execute_batch(
+            "DROP TABLE IF EXISTS templates_fts;
+             DROP TABLE IF EXISTS templates;
+             DROP TABLE IF EXISTS skills;",
+        )
+        .map_err(|error| format!("Migration du catalogue templates v{user_version} échouée : {error}"))?;
+    }
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS templates (
              id TEXT PRIMARY KEY,
              version INTEGER NOT NULL,
              kind TEXT NOT NULL,
@@ -110,12 +126,19 @@ fn open_catalog_db_at(path: &Path) -> Result<Connection, String> {
              duration_default INTEGER NOT NULL,
              duration_min INTEGER NOT NULL,
              duration_max INTEGER NOT NULL,
+             duration_us_default INTEGER NOT NULL,
+             duration_us_min INTEGER NOT NULL,
+             duration_us_max INTEGER NOT NULL,
              supported_ratios_json TEXT NOT NULL,
              tone_tags_json TEXT NOT NULL,
              intent_tags_json TEXT NOT NULL,
              skill_id TEXT,
+             skill_sha256 TEXT,
              board_sha256 TEXT,
              board_urls_json TEXT NOT NULL,
+             manifest_sha256 TEXT NOT NULL,
+             has_media_slots INTEGER NOT NULL,
+             is_playbook_member INTEGER NOT NULL DEFAULT 0,
              updated_at_ms INTEGER NOT NULL
          );
          CREATE VIRTUAL TABLE IF NOT EXISTS templates_fts USING fts5(
@@ -132,16 +155,23 @@ fn open_catalog_db_at(path: &Path) -> Result<Connection, String> {
              summary TEXT NOT NULL,
              markdown TEXT NOT NULL,
              rules_json TEXT NOT NULL,
+             sha256 TEXT NOT NULL,
              updated_at_ms INTEGER NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS catalog_meta (
+             key TEXT PRIMARY KEY,
+             value TEXT NOT NULL
          );",
     )
     .map_err(|error| format!("Initialisation du schéma templates_catalog.db échouée : {error}"))?;
     if user_version < TEMPLATE_CATALOG_DB_VERSION {
-        conn.execute_batch(&format!(
+        tx.execute_batch(&format!(
             "PRAGMA user_version = {TEMPLATE_CATALOG_DB_VERSION};"
         ))
         .map_err(|error| format!("Mise à jour version templates_catalog.db échouée : {error}"))?;
     }
+    tx.commit()
+        .map_err(|error| format!("Validation du schéma templates_catalog.db échouée : {error}"))?;
     Ok(conn)
 }
 
@@ -170,6 +200,26 @@ fn linked_skill_sha256(markdown: &str, rules: &Value) -> String {
     hasher.update((rules_bytes.len() as u64).to_be_bytes());
     hasher.update(&rules_bytes);
     format!("{:x}", hasher.finalize())
+}
+
+fn canonical_manifest_sha256(manifest: &TemplateManifest) -> Result<String, String> {
+    let bytes = serde_json::to_vec(manifest)
+        .map_err(|error| format!("Sérialisation canonique du manifeste impossible : {error}"))?;
+    let mut hasher = Sha256::new();
+    hasher.update(b"track-content-template-manifest-v2\0");
+    hasher.update(&bytes);
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn manifest_has_media_slots(manifest: &TemplateManifest) -> bool {
+    manifest.timeline_recipe.clips.iter().any(|clip| {
+        matches!(
+            clip.kind,
+            super::template_manifest::TemplateRecipeClipKind::Image
+                | super::template_manifest::TemplateRecipeClipKind::Video
+                | super::template_manifest::TemplateRecipeClipKind::Audio
+        )
+    })
 }
 
 fn read_skill_from_hub_dir(hub_dir: &Path, skill_id: &str) -> Option<TemplateLinkedSkill> {
@@ -229,7 +279,7 @@ pub fn load_linked_skill(skill_id: &str) -> Result<Option<TemplateLinkedSkill>, 
     if let Some(skill) = read_skill_from_hub_dir(&hub, skill_id) {
         return Ok(Some(skill));
     }
-    let db_path = hub.join("templates_catalog.db");
+    let db_path = templates_catalog_db_path()?;
     if !db_path.is_file() {
         return Ok(None);
     }
@@ -263,15 +313,18 @@ pub fn load_linked_skill(skill_id: &str) -> Result<Option<TemplateLinkedSkill>, 
 
 pub fn sync_catalog_index() -> Result<usize, String> {
     let hub = crate::worktree_runtime::templates_hub_dir()?;
-    let db_path = hub.join("templates_catalog.db");
-    let manifests = load_template_catalog()?.visible_manifests();
-    sync_manifests_into_db(&db_path, &hub, &manifests)
+    let db_path = templates_catalog_db_path()?;
+    let catalog = load_template_catalog()?;
+    let count = sync_manifests_into_db(&db_path, &hub, &catalog.manifests, &catalog.playbook_members)?;
+    write_catalog_source_stamp(&db_path, &hub)?;
+    Ok(count)
 }
 
 pub fn sync_manifests_into_db(
     db_path: &Path,
     hub_dir: &Path,
     manifests: &[TemplateManifest],
+    playbook_members: &std::collections::HashSet<String>,
 ) -> Result<usize, String> {
     let mut conn = open_catalog_db_at(db_path)?;
     let tx = conn
@@ -281,8 +334,11 @@ pub fn sync_manifests_into_db(
         .map_err(|error| format!("Nettoyage index templates échoué : {error}"))?;
     tx.execute("DELETE FROM templates_fts", [])
         .map_err(|error| format!("Nettoyage FTS5 templates échoué : {error}"))?;
+    tx.execute("DELETE FROM skills", [])
+        .map_err(|error| format!("Nettoyage des skills liés échoué : {error}"))?;
 
     let skills_dir = hub_dir.join("skills");
+    let mut linked_skills = HashMap::new();
     if let Ok(entries) = fs::read_dir(&skills_dir) {
         let ts = now_ms();
         for entry in entries.flatten() {
@@ -294,11 +350,20 @@ pub fn sync_manifests_into_db(
                 let rules_json =
                     serde_json::to_string(&skill.rules).unwrap_or_else(|_| "{}".into());
                 tx.execute(
-                    "INSERT OR REPLACE INTO skills (skill_id, title, summary, markdown, rules_json, updated_at_ms)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![skill.skill_id, skill.title, skill.summary, skill.markdown, rules_json, ts],
+                    "INSERT OR REPLACE INTO skills (skill_id, title, summary, markdown, rules_json, sha256, updated_at_ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        skill.skill_id,
+                        skill.title,
+                        skill.summary,
+                        skill.markdown,
+                        rules_json,
+                        skill.sha256,
+                        ts
+                    ],
                 )
                 .map_err(|error| format!("Indexation skill échouée : {error}"))?;
+                linked_skills.insert(skill.skill_id.clone(), skill);
             }
         }
     }
@@ -316,20 +381,29 @@ pub fn sync_manifests_into_db(
             searchable_intents.push(beat.label.clone());
         }
         let board_urls_json = serde_json::to_string(&manifest.board_urls).unwrap_or_default();
-        let skill_summary = manifest
+        let manifest_sha256 = canonical_manifest_sha256(manifest)?;
+        let linked_skill = manifest
             .skill_id
             .as_deref()
-            .and_then(|id| read_skill_from_hub_dir(hub_dir, id))
-            .map(|skill| skill.summary)
+            .and_then(|id| linked_skills.get(id));
+        let skill_sha256 = linked_skill
+            .map(|skill| skill.sha256.clone())
+            .or_else(|| manifest.skill_sha256.clone());
+        let skill_summary = linked_skill
+            .map(|skill| skill.summary.clone())
             .unwrap_or_default();
+        let has_media_slots = manifest_has_media_slots(manifest);
+        let is_playbook_member = playbook_members.contains(&manifest.id);
 
         tx.execute(
             "INSERT INTO templates (
                 id, version, kind, category, name, description,
                 duration_default, duration_min, duration_max,
+                duration_us_default, duration_us_min, duration_us_max,
                 supported_ratios_json, tone_tags_json, intent_tags_json,
-                skill_id, board_sha256, board_urls_json, updated_at_ms
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                skill_id, skill_sha256, board_sha256, board_urls_json,
+                manifest_sha256, has_media_slots, is_playbook_member, updated_at_ms
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
             params![
                 manifest.id,
                 manifest.version,
@@ -340,12 +414,19 @@ pub fn sync_manifests_into_db(
                 manifest.duration_seconds_default,
                 manifest.duration_seconds_range[0],
                 manifest.duration_seconds_range[1],
+                manifest.default_duration_us(),
+                manifest.duration_range_us()[0],
+                manifest.duration_range_us()[1],
                 ratios_json,
                 tone_json,
                 intent_json,
                 manifest.skill_id,
+                skill_sha256,
                 manifest.board_sha256,
                 board_urls_json,
+                manifest_sha256,
+                has_media_slots,
+                is_playbook_member,
                 ts,
             ],
         )
@@ -370,14 +451,169 @@ pub fn sync_manifests_into_db(
     Ok(manifests.len())
 }
 
-fn build_fts_query(raw: &str) -> Option<String> {
-    let tokens = raw
-        .split(|ch: char| !ch.is_alphanumeric() && ch != '-' && ch != '_')
+fn fts_tokens(raw: &str) -> Vec<String> {
+    raw.split(|ch: char| !ch.is_alphanumeric() && ch != '-' && ch != '_')
         .map(str::trim)
         .filter(|token| !token.is_empty())
         .map(|token| format!("\"{}\"*", token.replace('"', "")))
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+fn build_fts_query(raw: &str) -> Option<String> {
+    let tokens = fts_tokens(raw);
     (!tokens.is_empty()).then(|| tokens.join(" AND "))
+}
+
+fn build_fts_or_query(raw: &str) -> Option<String> {
+    let tokens = fts_tokens(raw);
+    (!tokens.is_empty()).then(|| tokens.join(" OR "))
+}
+
+fn expected_fingerprints(
+    hub_dir: &Path,
+    manifests: &[TemplateManifest],
+) -> Result<HashMap<String, (u32, String, Option<String>)>, String> {
+    let mut expected = HashMap::with_capacity(manifests.len());
+    for manifest in manifests {
+        let skill_sha256 = manifest
+            .skill_id
+            .as_deref()
+            .and_then(|id| read_skill_from_hub_dir(hub_dir, id))
+            .map(|skill| skill.sha256)
+            .or_else(|| manifest.skill_sha256.clone());
+        expected.insert(
+            manifest.id.clone(),
+            (
+                manifest.version,
+                canonical_manifest_sha256(manifest)?,
+                skill_sha256,
+            ),
+        );
+    }
+    Ok(expected)
+}
+
+fn indexed_fingerprints(
+    path: &Path,
+) -> Result<HashMap<String, (u32, String, Option<String>)>, String> {
+    let conn = open_catalog_db_at(path)?;
+    let mut statement = conn
+        .prepare("SELECT id, version, manifest_sha256, skill_sha256 FROM templates")
+        .map_err(|error| format!("Lecture des empreintes templates impossible : {error}"))?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                (
+                    row.get::<_, u32>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ),
+            ))
+        })
+        .map_err(|error| format!("Lecture des empreintes templates impossible : {error}"))?;
+    rows.collect::<Result<HashMap<_, _>, _>>()
+        .map_err(|error| format!("Collecte des empreintes templates impossible : {error}"))
+}
+
+fn ensure_manifests_indexed_at(
+    db_path: &Path,
+    hub_dir: &Path,
+    manifests: &[TemplateManifest],
+    playbook_members: &std::collections::HashSet<String>,
+) -> Result<bool, String> {
+    let expected = expected_fingerprints(hub_dir, manifests)?;
+    let current = if db_path.is_file() {
+        Some(indexed_fingerprints(db_path)?)
+    } else {
+        None
+    };
+    if current.as_ref() == Some(&expected) {
+        return Ok(false);
+    }
+    sync_manifests_into_db(db_path, hub_dir, manifests, playbook_members)?;
+    Ok(true)
+}
+
+fn stamp_directory(hasher: &mut Sha256, dir: &Path, prefix: &str, depth: usize) {
+    if depth > 5 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .collect::<Vec<_>>();
+    paths.sort();
+    for path in paths {
+        let relative = path
+            .strip_prefix(dir)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if path.is_dir() {
+            stamp_directory(hasher, &path, &format!("{prefix}/{relative}"), depth + 1);
+            continue;
+        }
+        let Ok(metadata) = path.metadata() else {
+            continue;
+        };
+        let modified = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |duration| duration.as_nanos());
+        hasher.update(format!("{prefix}/{relative}\0{}\0{modified}\0", metadata.len()).as_bytes());
+    }
+}
+
+fn catalog_source_stamp(hub_dir: &Path) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"track-content-template-catalog-source-v2\0");
+    for directory in ["manifests", "bricks", "playbooks", "skills"] {
+        stamp_directory(&mut hasher, &hub_dir.join(directory), directory, 0);
+    }
+    if let Some(custom_dir) = super::template_manifest::custom_templates_dir() {
+        stamp_directory(&mut hasher, &custom_dir, "custom-templates", 0);
+    }
+    format!("{:x}", hasher.finalize())
+}
+
+fn write_catalog_source_stamp(db_path: &Path, hub_dir: &Path) -> Result<(), String> {
+    let conn = open_catalog_db_at(db_path)?;
+    conn.execute(
+        "INSERT OR REPLACE INTO catalog_meta (key, value) VALUES ('source_stamp', ?1)",
+        params![catalog_source_stamp(hub_dir)],
+    )
+    .map_err(|error| format!("Écriture de l’empreinte source du catalogue échouée : {error}"))?;
+    Ok(())
+}
+
+pub(crate) fn refresh_catalog_if_needed(force: bool) -> Result<Option<TemplateCatalog>, String> {
+    let hub = crate::worktree_runtime::templates_hub_dir()?;
+    let db_path = templates_catalog_db_path()?;
+    if !force && db_path.is_file() {
+        let conn = open_catalog_db_at(&db_path)?;
+        let stored_stamp = conn
+            .query_row(
+                "SELECT value FROM catalog_meta WHERE key = 'source_stamp'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|error| {
+                format!("Lecture de l’empreinte source du catalogue échouée : {error}")
+            })?;
+        if stored_stamp.as_deref() == Some(catalog_source_stamp(&hub).as_str()) {
+            return Ok(None);
+        }
+    }
+    let catalog = load_template_catalog()?;
+    ensure_manifests_indexed_at(&db_path, &hub, &catalog.manifests, &catalog.playbook_members)?;
+    write_catalog_source_stamp(&db_path, &hub)?;
+    Ok(Some(catalog))
 }
 
 pub fn search_catalog(
@@ -387,30 +623,9 @@ pub fn search_catalog(
     offset: usize,
     limit: usize,
 ) -> Result<TemplateSearchResponse, String> {
-    let hub = crate::worktree_runtime::templates_hub_dir()?;
-    let db_path = hub.join("templates_catalog.db");
-    let manifests = load_template_catalog()?.visible_manifests();
-    let expected_ids = manifests
-        .iter()
-        .map(|manifest| manifest.id.clone())
-        .collect::<std::collections::HashSet<_>>();
-    // Réindexe aussi si le nombre reste identique mais que les membres visibles changent.
-    let needs_sync = !db_path.is_file()
-        || indexed_template_ids(&db_path).is_none_or(|indexed_ids| indexed_ids != expected_ids);
-    if needs_sync {
-        sync_manifests_into_db(&db_path, &hub, &manifests)?;
-    }
+    refresh_catalog_if_needed(false)?;
+    let db_path = templates_catalog_db_path()?;
     search_catalog_at(&db_path, query, kind, ratio, offset, limit)
-}
-
-fn indexed_template_ids(path: &Path) -> Option<std::collections::HashSet<String>> {
-    let conn = open_catalog_db_at(path).ok()?;
-    let mut statement = conn.prepare("SELECT id FROM templates").ok()?;
-    let rows = statement
-        .query_map([], |row| row.get::<_, String>(0))
-        .ok()?;
-    rows.collect::<Result<std::collections::HashSet<_>, _>>()
-        .ok()
 }
 
 pub fn search_catalog_at(
@@ -423,84 +638,100 @@ pub fn search_catalog_at(
 ) -> Result<TemplateSearchResponse, String> {
     let conn = open_catalog_db_at(db_path)?;
     let clamped_limit = limit.clamp(1, 50);
-    let fts_match = query.and_then(build_fts_query);
-
-    let mut rows_out = Vec::new();
-    let sql = if fts_match.is_some() {
-        "SELECT t.id, t.version, t.kind, t.category, t.name, t.description,
-                t.duration_default, t.duration_min, t.duration_max,
-                t.supported_ratios_json, t.tone_tags_json, t.intent_tags_json,
-                t.skill_id, t.board_sha256, t.board_urls_json
-         FROM templates t
-         JOIN templates_fts f ON t.id = f.id
-         WHERE templates_fts MATCH ?1
-         ORDER BY bm25(templates_fts), t.name ASC"
-    } else {
-        "SELECT id, version, kind, category, name, description,
-                duration_default, duration_min, duration_max,
-                supported_ratios_json, tone_tags_json, intent_tags_json,
-                skill_id, board_sha256, board_urls_json
-         FROM templates
-         ORDER BY name ASC"
+    let collect_hits = |fts_match: Option<&str>| -> Result<Vec<TemplateCatalogHit>, String> {
+        let sql = if fts_match.is_some() {
+            "SELECT t.id, t.version, t.kind, t.category, t.name, t.description,
+                    t.duration_default, t.duration_min, t.duration_max,
+                    t.duration_us_default, t.duration_us_min, t.duration_us_max,
+                    t.supported_ratios_json, t.tone_tags_json, t.intent_tags_json,
+                    t.skill_id, t.skill_sha256, t.board_sha256, t.board_urls_json,
+                    t.has_media_slots
+             FROM templates t
+             JOIN templates_fts f ON t.id = f.id
+             WHERE templates_fts MATCH ?1
+             ORDER BY bm25(templates_fts), t.name ASC"
+        } else {
+            "SELECT id, version, kind, category, name, description,
+                    duration_default, duration_min, duration_max,
+                    duration_us_default, duration_us_min, duration_us_max,
+                    supported_ratios_json, tone_tags_json, intent_tags_json,
+                    skill_id, skill_sha256, board_sha256, board_urls_json,
+                    has_media_slots
+             FROM templates
+             WHERE is_playbook_member = 0
+             ORDER BY name ASC"
+        };
+        let mut stmt = conn
+            .prepare(sql)
+            .map_err(|error| format!("Préparation recherche templates échouée : {error}"))?;
+        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<TemplateCatalogHit> {
+            let ratios_raw: String = row.get(12)?;
+            let tone_raw: String = row.get(13)?;
+            let intent_raw: String = row.get(14)?;
+            let board_sha256: Option<String> = row.get(17)?;
+            let board_urls_raw: String = row.get(18)?;
+            let board_local_path = board_sha256
+                .as_deref()
+                .and_then(local_board_path_for_sha256)
+                .map(|path| path.to_string_lossy().into_owned());
+            Ok(TemplateCatalogHit {
+                id: row.get(0)?,
+                version: row.get(1)?,
+                kind: row.get(2)?,
+                category: row.get(3)?,
+                name: row.get(4)?,
+                description: row.get(5)?,
+                duration_seconds_default: row.get(6)?,
+                duration_seconds_range: [row.get(7)?, row.get(8)?],
+                duration_us_default: row.get(9)?,
+                duration_us_range: [row.get(10)?, row.get(11)?],
+                supported_aspect_ratios: serde_json::from_str(&ratios_raw).unwrap_or_default(),
+                skill_id: row.get(15)?,
+                skill_sha256: row.get(16)?,
+                tone_tags: serde_json::from_str(&tone_raw).unwrap_or_default(),
+                intent_tags: serde_json::from_str(&intent_raw).unwrap_or_default(),
+                board_sha256,
+                board_urls: serde_json::from_str(&board_urls_raw).unwrap_or_default(),
+                board_local_path,
+                has_media_slots: row.get::<_, i64>(19)? != 0,
+            })
+        };
+        let iter = if let Some(fts_match) = fts_match {
+            stmt.query_map(params![fts_match], map_row)
+        } else {
+            stmt.query_map([], map_row)
+        }
+        .map_err(|error| format!("Exécution recherche templates échouée : {error}"))?;
+        let mut hits = Vec::new();
+        for hit in iter {
+            let hit =
+                hit.map_err(|error| format!("Lecture résultat templates échouée : {error}"))?;
+            if let Some(expected_kind) = kind.filter(|value| !value.trim().is_empty())
+                && hit.kind != expected_kind
+            {
+                continue;
+            }
+            if let Some(expected_ratio) = ratio.filter(|value| !value.trim().is_empty())
+                && !hit
+                    .supported_aspect_ratios
+                    .iter()
+                    .any(|value| value == expected_ratio)
+            {
+                continue;
+            }
+            hits.push(hit);
+        }
+        Ok(hits)
     };
 
-    let mut stmt = conn
-        .prepare(sql)
-        .map_err(|error| format!("Préparation recherche templates échouée : {error}"))?;
-    let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<TemplateCatalogHit> {
-        let ratios_raw: String = row.get(9)?;
-        let tone_raw: String = row.get(10)?;
-        let intent_raw: String = row.get(11)?;
-        let board_sha256: Option<String> = row.get(13)?;
-        let board_urls_raw: String = row.get(14)?;
-        let board_local_path = board_sha256
-            .as_deref()
-            .and_then(local_board_path_for_sha256)
-            .map(|p| p.to_string_lossy().into_owned());
-        Ok(TemplateCatalogHit {
-            id: row.get(0)?,
-            version: row.get(1)?,
-            kind: row.get(2)?,
-            category: row.get(3)?,
-            name: row.get(4)?,
-            description: row.get(5)?,
-            duration_seconds_default: row.get(6)?,
-            duration_seconds_range: [row.get(7)?, row.get(8)?],
-            supported_aspect_ratios: serde_json::from_str(&ratios_raw).unwrap_or_default(),
-            tone_tags: serde_json::from_str(&tone_raw).unwrap_or_default(),
-            intent_tags: serde_json::from_str(&intent_raw).unwrap_or_default(),
-            skill_id: row.get(12)?,
-            board_sha256,
-            board_urls: serde_json::from_str(&board_urls_raw).unwrap_or_default(),
-            board_local_path,
-        })
-    };
-
-    let iter = if let Some(fts) = fts_match.as_deref() {
-        stmt.query_map(params![fts], map_row)
-    } else {
-        stmt.query_map([], map_row)
+    let strict_query = query.and_then(build_fts_query);
+    let mut rows_out = collect_hits(strict_query.as_deref())?;
+    if rows_out.is_empty()
+        && query.is_some_and(|raw| fts_tokens(raw).len() >= 2)
+        && let Some(or_query) = query.and_then(build_fts_or_query)
+    {
+        rows_out = collect_hits(Some(&or_query))?;
     }
-    .map_err(|error| format!("Exécution recherche templates échouée : {error}"))?;
-
-    for hit in iter {
-        let hit = hit.map_err(|error| format!("Lecture résultat templates échouée : {error}"))?;
-        if let Some(expected_kind) = kind.filter(|k| !k.trim().is_empty())
-            && hit.kind != expected_kind
-        {
-            continue;
-        }
-        if let Some(expected_ratio) = ratio.filter(|r| !r.trim().is_empty())
-            && !hit
-                .supported_aspect_ratios
-                .iter()
-                .any(|r| r == expected_ratio)
-        {
-            continue;
-        }
-        rows_out.push(hit);
-    }
-
     let total = rows_out.len();
     let page_items = rows_out
         .into_iter()
@@ -538,6 +769,122 @@ mod tests {
     }
 
     #[test]
+    fn migration_from_schema_v1_rebuilds_cleanly_to_v2() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("track-content-tpl-v1-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("templates_catalog.db");
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE templates (id TEXT PRIMARY KEY);
+             CREATE TABLE skills (skill_id TEXT PRIMARY KEY);
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+        drop(conn);
+
+        let conn = open_catalog_db_at(&db_path).unwrap();
+        let version: u32 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, TEMPLATE_CATALOG_DB_VERSION);
+        let mut statement = conn.prepare("PRAGMA table_info(templates)").unwrap();
+        let columns = statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert!(columns.contains(&"manifest_sha256".to_owned()));
+        assert!(columns.contains(&"duration_us_default".to_owned()));
+        drop(statement);
+        drop(conn);
+        fs::remove_dir_all(temp_dir).unwrap();
+    }
+
+    #[test]
+    fn sync_detects_version_bump_and_skill_edit_for_same_template_id() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("track-content-tpl-sync-{}", uuid::Uuid::new_v4()));
+        let hub_dir = temp_dir.join("hub");
+        fs::create_dir_all(hub_dir.join("skills")).unwrap();
+        let skill_path = hub_dir.join("skills").join("linked.md");
+        fs::write(&skill_path, "# Linked skill\nVersion originale").unwrap();
+        fs::write(
+            hub_dir.join("skills").join("linked.rules.json"),
+            r#"{ "version":"1", "summary":"Original" }"#,
+        )
+        .unwrap();
+        let db_path = hub_dir.join("templates_catalog.db");
+        let mut manifest = bundled_manifests().unwrap().remove(0);
+        manifest.skill_id = Some("linked".into());
+        let empty_members = std::collections::HashSet::new();
+        assert!(
+            ensure_manifests_indexed_at(&db_path, &hub_dir, std::slice::from_ref(&manifest), &empty_members)
+                .unwrap()
+        );
+        let first = indexed_fingerprints(&db_path).unwrap();
+
+        manifest.version += 1;
+        assert!(
+            ensure_manifests_indexed_at(&db_path, &hub_dir, std::slice::from_ref(&manifest), &empty_members)
+                .unwrap()
+        );
+        let second = indexed_fingerprints(&db_path).unwrap();
+        assert_ne!(first[&manifest.id].0, second[&manifest.id].0);
+
+        fs::write(&skill_path, "# Linked skill\nVersion modifiée").unwrap();
+        assert!(
+            ensure_manifests_indexed_at(&db_path, &hub_dir, std::slice::from_ref(&manifest), &empty_members)
+                .unwrap()
+        );
+        let third = indexed_fingerprints(&db_path).unwrap();
+        assert_ne!(second[&manifest.id].2, third[&manifest.id].2);
+
+        fs::write(
+            hub_dir.join("skills").join("linked.rules.json"),
+            r#"{ "summary":"Original", "version":"1" }"#,
+        )
+        .unwrap();
+        assert!(
+            !ensure_manifests_indexed_at(&db_path, &hub_dir, std::slice::from_ref(&manifest), &empty_members)
+                .unwrap()
+        );
+        fs::remove_dir_all(temp_dir).unwrap();
+    }
+
+    #[test]
+    fn fts5_falls_back_to_or_query_when_strict_and_returns_empty() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("track-content-tpl-or-{}", uuid::Uuid::new_v4()));
+        let hub_dir = temp_dir.join("hub");
+        fs::create_dir_all(&hub_dir).unwrap();
+        let db_path = hub_dir.join("templates_catalog.db");
+        let mut manifests = bundled_manifests().unwrap();
+        let mut alpha = manifests.remove(0);
+        alpha.id = "or-alpha".into();
+        alpha.name = "Alpha unique".into();
+        alpha.description = "Premier résultat".into();
+        let mut beta = manifests.remove(0);
+        beta.id = "or-beta".into();
+        beta.name = "Beta unique".into();
+        beta.description = "Second résultat".into();
+        let empty_members = std::collections::HashSet::new();
+        sync_manifests_into_db(&db_path, &hub_dir, &[alpha, beta], &empty_members).unwrap();
+
+        assert_eq!(
+            build_fts_query("alpha beta").as_deref(),
+            Some("\"alpha\"* AND \"beta\"*")
+        );
+        assert_eq!(
+            build_fts_or_query("alpha beta").as_deref(),
+            Some("\"alpha\"* OR \"beta\"*")
+        );
+        let fallback = search_catalog_at(&db_path, Some("alpha beta"), None, None, 0, 10).unwrap();
+        assert_eq!(fallback.total, 2);
+        fs::remove_dir_all(temp_dir).unwrap();
+    }
+
+    #[test]
     fn fts5_indexes_and_searches_thousands_style_templates_with_pagination() {
         let temp_dir =
             std::env::temp_dir().join(format!("track-content-tpl-fts-{}", uuid::Uuid::new_v4()));
@@ -557,7 +904,8 @@ mod tests {
             first.intent_tags = vec!["migration".into(), "benchmark".into()];
         }
 
-        let indexed = sync_manifests_into_db(&db_path, &hub_dir, &manifests).unwrap();
+        let empty_members = std::collections::HashSet::new();
+        let indexed = sync_manifests_into_db(&db_path, &hub_dir, &manifests, &empty_members).unwrap();
         assert_eq!(indexed, manifests.len());
 
         let hit = search_catalog_at(&db_path, Some("nervous"), None, Some("16:9"), 0, 5).unwrap();

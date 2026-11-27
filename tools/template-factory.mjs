@@ -20,8 +20,9 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { ensureTemplatesHubLayout } from "./templates-hub-paths.mjs";
-import { generateAugmentedBoard, resolveFfmpegTools } from "./template-board-generator.mjs";
+import { ensureTemplatesHubLayout, TEMPLATES_HUB_LOCK_NAME } from "./templates-hub-paths.mjs";
+import { generateBoardSet, resolveFfmpegTools } from "./template-board-generator.mjs";
+import { templateTaxonomy } from "./template-taxonomy.mjs";
 import { uploadBoardToPool } from "./cdn-storage-pool.mjs";
 import { hashSourceVideo, storeTemplateReference, templateSchemaReference } from "./template-reference-store.mjs";
 import { probeVideo } from "./video-media-probe.mjs";
@@ -29,7 +30,7 @@ import { withResourceLease } from "./resource-scheduler.mjs";
 import { initializeWorktreeRuntime } from "./worktree-runtime.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
-const RESOURCES = { profile: "light", memoryMiB: 512, cpuThreads: 1, locks: [] };
+const RESOURCES = { profile: "light", memoryMiB: 512, cpuThreads: 1, locks: [TEMPLATES_HUB_LOCK_NAME] };
 
 export function parseFactoryArgs(argv) {
   let source = "";
@@ -45,13 +46,19 @@ export function parseFactoryArgs(argv) {
   let rightsStatus = "unverified";
   let sceneThreshold = 0.28;
   let syncCdn = false;
+  let coldBackup = false;
+  let mode = "reference_only";
+  let narrativeRole = "hook";
+  let motionEnergy = "kinetic";
+  let mediaMode = "graphic-only";
   let rows = 4;
 
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     if ([
       "--slug", "--title", "--skill", "--scene-threshold", "--rows", "--reference-id", "--creator",
-      "--platform", "--discovery-url", "--post-url", "--source-video-url", "--rights-status",
+      "--platform", "--discovery-url", "--post-url", "--source-video-url", "--rights-status", "--mode",
+      "--narrative-role", "--motion-energy", "--media-mode",
     ].includes(token)) {
       const value = argv[i + 1];
       i += 1;
@@ -73,6 +80,17 @@ export function parseFactoryArgs(argv) {
       else if (token === "--post-url") originalPostUrl = value;
       else if (token === "--source-video-url") sourceVideoUrl = value;
       else if (token === "--rights-status") rightsStatus = value;
+      else if (token === "--mode") {
+        if (!["reference_only", "scaffold"].includes(value)) throw new Error("L’option --mode attend reference_only ou scaffold.");
+        mode = value;
+      }
+      else if (token === "--narrative-role") narrativeRole = value;
+      else if (token === "--motion-energy") motionEnergy = value;
+      else if (token === "--media-mode") mediaMode = value;
+      continue;
+    }
+    if (token === "--cold-backup") {
+      coldBackup = true;
       continue;
     }
     if (token === "--sync-cdn") {
@@ -101,7 +119,8 @@ export function parseFactoryArgs(argv) {
   if (!isUrl && !path.isAbsolute(source)) source = path.resolve(ROOT, source);
   return {
     source, isUrl, slug, title, skillId, referenceId, creator, platform, discoveryPageUrl,
-    originalPostUrl, sourceVideoUrl, rightsStatus, sceneThreshold, syncCdn, rows,
+    originalPostUrl, sourceVideoUrl, rightsStatus, sceneThreshold, syncCdn, coldBackup, mode,
+    narrativeRole, motionEnergy, mediaMode, rows,
   };
 }
 
@@ -164,60 +183,66 @@ function detectAllSceneCuts(ffmpeg, videoPath, durationSeconds, threshold) {
   return times;
 }
 
-function samplePaletteHex(ffmpeg, videoPath, timestamps) {
+export function samplePaletteHex(ffmpeg, videoPath, timestamps, { run = runProcess } = {}) {
   const picks = timestamps.slice(0, 6);
-  const bgVotes = [];
-  const accentVotes = [];
+  const buckets = new Map();
   for (const ts of picks) {
-    const raw = runProcess(ffmpeg, [
+    const raw = run(ffmpeg, [
       "-hide_banner", "-loglevel", "error", "-ss", String(ts), "-i", videoPath,
-      "-frames:v", "1", "-vf", "scale=16:16", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+      "-frames:v", "1", "-vf", "scale=96:96:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
     ]).stdout;
-    const buckets = new Map();
     for (let i = 0; i + 2 < raw.length; i += 3) {
-      const r = raw[i], g = raw[i + 1], b = raw[i + 2];
-      const key = [r, g, b].map((c) => Math.round(c / 24) * 24).join(",");
-      const max = Math.max(r, g, b), min = Math.min(r, g, b);
+      const rgb = [raw[i], raw[i + 1], raw[i + 2]];
+      const max = Math.max(...rgb), min = Math.min(...rgb);
       const chroma = max === 0 ? 0 : (max - min) / max;
-      const entry = buckets.get(key) || { rgb: [r, g, b], weight: 0, chroma };
+      const key = rgb.map((channel) => Math.round(channel / 16) * 16).join(",");
+      const entry = buckets.get(key) || { rgb, weight: 0, chroma };
       entry.weight += 1;
       buckets.set(key, entry);
     }
-    const sorted = [...buckets.values()].sort((a, b) => b.weight - a.weight);
-    if (sorted[0]) bgVotes.push(sorted[0].rgb);
-    const bright = sorted.filter((e) => e.chroma > 0.35).sort((a, b) => b.chroma * b.weight - a.chroma * a.weight)[0];
-    if (bright) accentVotes.push(bright.rgb);
   }
-  const toHex = ([r, g, b]) => "#" + [r, g, b].map((c) => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, "0")).join("").toUpperCase();
-  const bg = bgVotes[0] ? toHex(bgVotes[0]) : "#101216";
-  const accent = accentVotes[0] ? toHex(accentVotes[0]) : "#C6FF33";
-  const secondary = accentVotes[1] ? toHex(accentVotes[1]) : "#F2F4F7";
-  return { background: bg, accent, secondary };
+  const luminance = ([r, g, b]) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  const sorted = [...buckets.values()].sort((left, right) => right.weight - left.weight);
+  const backgroundEntry = sorted.find((entry) => entry.chroma < 0.25) || sorted[0];
+  const background = backgroundEntry?.rgb || [16, 18, 22];
+  const accentEntry = sorted
+    .filter((entry) => entry.chroma >= 0.4 && Math.abs(luminance(entry.rgb) - luminance(background)) >= 0.25)
+    .sort((left, right) => (right.chroma * Math.sqrt(right.weight)) - (left.chroma * Math.sqrt(left.weight)))[0];
+  const accent = accentEntry?.rgb || [198, 255, 51];
+  const secondary = luminance(background) < 0.5 ? [242, 244, 247] : [17, 24, 39];
+  const toHex = (rgb) => "#" + rgb.map((channel) => Math.max(0, Math.min(255, Math.round(channel))).toString(16).padStart(2, "0")).join("").toUpperCase();
+  return { background: toHex(background), accent: toHex(accent), secondary: toHex(secondary) };
 }
 
-function chunkIntoScenes(durationSeconds, sceneTimes) {
+export function chunkIntoScenes(durationSeconds, sceneTimes) {
   const points = [0, ...sceneTimes, durationSeconds];
   const segments = [];
   let start = 0;
   for (let i = 1; i < points.length; i += 1) {
     const end = points[i];
-    if (end - start >= 4.0 || i === points.length - 1) {
-      const clampedDur = Math.max(5, Math.min(30, Math.round(end - start)));
+    if (end - start >= 1 || i === points.length - 1) {
+      const durationUs = Math.max(500_000, Math.min(30_000_000, Math.round((end - start) * 1_000_000)));
       segments.push({
         index: segments.length + 1,
-        startSeconds: Number(start.toFixed(3)),
-        durationSeconds: clampedDur,
+        startSeconds: Number(start.toFixed(6)),
+        durationSeconds: durationUs / 1_000_000,
+        durationUs,
       });
       start = end;
     }
   }
   if (!segments.length) {
-    segments.push({ index: 1, startSeconds: 0, durationSeconds: Math.max(5, Math.min(30, Math.round(durationSeconds))) });
+    const durationUs = Math.max(500_000, Math.min(30_000_000, Math.round(durationSeconds * 1_000_000)));
+    segments.push({ index: 1, startSeconds: 0, durationSeconds: durationUs / 1_000_000, durationUs });
   }
   return segments;
 }
 
 export async function runTemplateFactory(options) {
+  return withResourceLease(RESOURCES, () => runTemplateFactoryUnlocked(options));
+}
+
+async function runTemplateFactoryUnlocked(options) {
   const layout = await ensureTemplatesHubLayout();
   const { ffmpeg, ffprobe } = resolveFfmpegTools();
   const slug = sanitizeSlug(options.slug || path.basename(options.source, path.extname(options.source)));
@@ -237,23 +262,33 @@ export async function runTemplateFactory(options) {
     const probe = probeVideo(localVideo, { ffprobe });
     const sourceIdentity = await hashSourceVideo(localVideo);
     const sceneTimes = detectAllSceneCuts(ffmpeg, localVideo, probe.durationSeconds, options.sceneThreshold);
-    const palette = samplePaletteHex(ffmpeg, localVideo, sceneTimes.length ? sceneTimes : [0.5, probe.durationSeconds * 0.5]);
-    const board = await generateAugmentedBoard(localVideo, {
+    const samplingTimes = sceneTimes.length
+      ? sceneTimes
+      : Array.from({ length: Math.max(1, Math.floor(probe.durationSeconds)) }, (_, index) => Math.min(index + 0.5, probe.durationSeconds * 0.5));
+    const palette = samplePaletteHex(ffmpeg, localVideo, samplingTimes);
+    const boardSet = await generateBoardSet(localVideo, {
       columns: 4,
       rows: options.rows,
       sceneTimes,
     });
+    const board = boardSet.primaryBoard;
 
-    let cdnSync = {
+    const boardSyncs = [];
+    if (options.syncCdn || options.coldBackup) {
+      for (const entry of boardSet.boards) {
+        boardSyncs.push(await uploadBoardToPool(entry.path, {
+          sha256: entry.sha256,
+          coldBackup: Boolean(options.coldBackup),
+        }));
+      }
+    }
+    const cdnSync = boardSyncs[0] || {
       synced: false,
       provider: "local_only",
       urls: [],
       reason: "Synchronisation CDN non demandée.",
     };
-    if (options.syncCdn) {
-      cdnSync = await uploadBoardToPool(board.path, { sha256: board.sha256 });
-    }
-    const boardUrls = cdnSync.urls || [];
+    const boardUrls = boardSyncs.flatMap((entry) => entry.urls || []).slice(0, 12);
     const reference = await storeTemplateReference(layout, {
       referenceId: options.referenceId,
       sourceSha256: sourceIdentity.sha256,
@@ -267,8 +302,36 @@ export async function runTemplateFactory(options) {
       rightsStatus: options.rightsStatus || "unverified",
     });
 
+    const taxonomy = templateTaxonomy({
+      narrativeRole: options.narrativeRole,
+      motionEnergy: options.motionEnergy,
+      mediaMode: options.mediaMode,
+    });
+    const boards = boardSet.boards.map((entry, index) => ({
+      ...entry,
+      urls: boardSyncs[index]?.urls || [],
+      cdnProvider: boardSyncs[index]?.provider || "local_only",
+      cdnSynced: Boolean(boardSyncs[index]?.synced),
+      coldBackup: boardSyncs[index]?.coldBackup || null,
+    }));
     const segments = chunkIntoScenes(probe.durationSeconds, sceneTimes);
-    const ratio = probe.height > probe.width ? "9:16" : "16:9";
+    if (options.mode === "reference_only") {
+      return {
+        mode: "reference_only",
+        slug,
+        referenceId: reference.id,
+        referenceVersion: reference.version,
+        referencePath: reference.path,
+        sourceVideoSha256: sourceIdentity.sha256,
+        sourceVideoBytes: sourceIdentity.bytes,
+        boards,
+        palette,
+        taxonomy,
+        detectedCuts: sceneTimes,
+        suggestedBeats: segments,
+        nextStep: "Inspecter la planche puis rédiger un TemplateManifest typé",
+      };
+    }
     let templateVersion = await nextManifestVersion(layout.manifestsDir, slug);
     const manifest = {
       $schema: templateSchemaReference(layout.manifestsDir, "manifest"),
@@ -276,14 +339,18 @@ export async function runTemplateFactory(options) {
       version: templateVersion,
       kind: "scene",
       category: "motion",
+      maturity: "scaffold",
       name: title,
       description: `Template extrait d’une vidéo de référence (${probe.durationSeconds.toFixed(1)} s, ${sceneTimes.length + 1} plans détectés).`,
-      durationSecondsDefault: segments[0].durationSeconds,
-      durationSecondsRange: [5, 30],
+      durationSecondsDefault: Math.max(1, Math.round(segments[0].durationUs / 1_000_000)),
+      durationSecondsRange: [1, 30],
+      durationUsDefault: segments[0].durationUs,
+      durationUsRange: [500_000, 30_000_000],
+      taxonomyVersion: taxonomy.taxonomyVersion,
       supportedAspectRatios: ["16:9", "9:16"],
       skillId,
-      toneTags: ["web-extracted", ratio === "9:16" ? "vertical-reel" : "landscape"],
-      intentTags: ["hook", "kinetic", "modular"],
+      toneTags: ["web-extracted", taxonomy.motionEnergy],
+      intentTags: [taxonomy.narrativeRole, taxonomy.mediaMode, "modular"],
       beatMarkers: sceneTimes.slice(0, 16).map((t, idx) => ({
         id: `beat-${idx + 1}`,
         label: `Coupe ${idx + 1} (${t.toFixed(2)}s)`,
@@ -299,7 +366,8 @@ export async function runTemplateFactory(options) {
         { key: "backgroundColor", type: "color_hex", label: "Fond", default: palette.background, targetClipRole: "background" },
         { key: "accentColor", type: "color_hex", label: "Accent", default: palette.accent, targetClipRole: "badge" },
         { key: "secondaryColor", type: "color_hex", label: "Secondaire", default: palette.secondary, targetClipRole: "headline" },
-        { key: "durationSeconds", type: "integer", label: "Durée globale", default: segments[0].durationSeconds, minimum: 5, maximum: 30, targetClipRole: "timeline_duration" },
+        { key: "durationSeconds", type: "integer", label: "Durée globale (secondes, compatibilité)", default: Math.max(1, Math.round(segments[0].durationUs / 1_000_000)), minimum: 1, maximum: 30, targetClipRole: "timeline_duration" },
+        { key: "durationUs", type: "integer", label: "Durée globale exacte (microsecondes)", default: segments[0].durationUs, minimum: 500_000, maximum: 30_000_000, targetClipRole: "timeline_duration" },
       ],
       timelineRecipe: {
         tracks: [
@@ -314,7 +382,7 @@ export async function runTemplateFactory(options) {
             kind: "graphic",
             track: "V_Fond",
             offsetUs: 0,
-            durationUs: segments[0].durationSeconds * 1_000_000,
+            durationUs: segments[0].durationUs,
             style: {
               boxStyle: {
                 widthPercent: 100,
@@ -335,7 +403,7 @@ export async function runTemplateFactory(options) {
             kind: "text",
             track: "V_Titre",
             offsetUs: 0,
-            durationUs: segments[0].durationSeconds * 1_000_000,
+            durationUs: segments[0].durationUs,
             parameterKey: "kicker",
             textTemplate: "{{kicker}}",
             style: {
@@ -349,7 +417,7 @@ export async function runTemplateFactory(options) {
               boxStyle: { widthPercent: 80 },
             },
             keyframes: [
-              { property: "opacity", offsetUs: 0, value: 0, interpolation: "snappy" },
+              { property: "opacity", offsetUs: 0, timingAnchor: "from_start", value: 0, interpolation: "snappy" },
               { property: "opacity", offsetUs: 220000, value: 1 },
             ],
           },
@@ -358,7 +426,7 @@ export async function runTemplateFactory(options) {
             kind: "text",
             track: "V_Titre",
             offsetUs: 120000,
-            durationUs: Math.max(1_000_000, segments[0].durationSeconds * 1_000_000 - 120000),
+            durationUs: Math.max(1, segments[0].durationUs - 120000),
             parameterKey: "headline",
             textTemplate: "{{headline}}",
             style: {
@@ -375,9 +443,9 @@ export async function runTemplateFactory(options) {
               "9:16": { fontSizePx: 52, xPercent: 8, boxStyle: { widthPercent: 84 } },
             },
             keyframes: [
-              { property: "position_y", offsetUs: 0, value: 24, interpolation: "snappy" },
+              { property: "position_y", offsetUs: 0, timingAnchor: "from_start", value: 24, interpolation: "snappy" },
               { property: "position_y", offsetUs: 280000, value: 0 },
-              { property: "opacity", offsetUs: 0, value: 0 },
+              { property: "opacity", offsetUs: 0, timingAnchor: "from_start", value: 0 },
               { property: "opacity", offsetUs: 220000, value: 1 },
             ],
           },
@@ -386,7 +454,7 @@ export async function runTemplateFactory(options) {
             kind: "text",
             track: "V_Badge",
             offsetUs: 300000,
-            durationUs: Math.max(1_000_000, segments[0].durationSeconds * 1_000_000 - 300000),
+            durationUs: Math.max(1, segments[0].durationUs - 300000),
             parameterKey: "badge",
             textTemplate: "{{badge}}",
             style: {
@@ -410,9 +478,9 @@ export async function runTemplateFactory(options) {
               "9:16": { fontSizePx: 22, boxStyle: { widthPercent: 64, heightPercent: 7 } },
             },
             keyframes: [
-              { property: "scale_x", offsetUs: 0, value: 0.85, interpolation: "spring_overshoot" },
+              { property: "scale_x", offsetUs: 0, timingAnchor: "from_start", value: 0.85, interpolation: "spring_overshoot" },
               { property: "scale_x", offsetUs: 280000, value: 1 },
-              { property: "scale_y", offsetUs: 0, value: 0.85, interpolation: "spring_overshoot" },
+              { property: "scale_y", offsetUs: 0, timingAnchor: "from_start", value: 0.85, interpolation: "spring_overshoot" },
               { property: "scale_y", offsetUs: 280000, value: 1 },
             ],
           },
@@ -427,6 +495,7 @@ export async function runTemplateFactory(options) {
       sceneTimes,
       segments,
       palette,
+      taxonomy,
       reference,
       sourceIdentity,
     });
@@ -446,6 +515,7 @@ export async function runTemplateFactory(options) {
     }
 
     return {
+      mode: "scaffold",
       slug,
       version: templateVersion,
       manifestPath,
@@ -462,6 +532,8 @@ export async function runTemplateFactory(options) {
       boardSha256: board.sha256,
       boardBytes: board.bytes,
       boardUrls,
+      boards,
+      taxonomy,
       cdnProvider: cdnSync.provider || "local_only",
       cdnSynced: Boolean(cdnSync.synced),
       cdnReason: cdnSync.reason || null,
@@ -484,6 +556,7 @@ export async function ensureTemplateSkill(layout, {
   sceneTimes,
   segments,
   palette,
+  taxonomy = templateTaxonomy(),
   reference,
   sourceIdentity,
 }) {
@@ -504,6 +577,7 @@ export async function ensureTemplateSkill(layout, {
     summary: `Extrait de ${probe.durationSeconds.toFixed(1)}s (${sceneTimes.length + 1} plans), palette ${palette.background}/${palette.accent}.`,
     averageBeatSeconds: sceneTimes.length ? Number((probe.durationSeconds / sceneTimes.length).toFixed(2)) : probe.durationSeconds,
     palette,
+    taxonomy,
     avoidList: ["Dépasser 8 mots sur un écran split/hook", "Garder la palette source si elle contredit le ton du projet", "Insérer la vidéo source dans le template", "Traiter une forme graphique comme un clip texte"],
   }, null, 2) + "\n";
 

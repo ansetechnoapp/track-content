@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 
 use super::{CompositionAspectRatio, TextAlignment};
@@ -11,8 +11,32 @@ pub enum TemplateParameterKind {
     Text,
     StringList,
     Integer,
+    Number,
+    Boolean,
+    Enum,
     AssetId,
     ColorHex,
+}
+
+/// Comportement d'un slot média dont la valeur reste absente.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TemplateMediaFallback {
+    /// Le clip correspondant n'est simplement pas créé.
+    #[default]
+    OmitClip,
+    /// Un cadre de réserve est posé pour préserver la mise en page.
+    PlaceholderBox,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TemplateTimingAnchor {
+    #[default]
+    Proportional,
+    FromStart,
+    FromEnd,
+    Stretch,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -38,6 +62,14 @@ pub struct TemplateParameter {
     pub minimum: Option<i64>,
     #[serde(default)]
     pub maximum: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_number: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_number: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optional_media_fallback: Option<TemplateMediaFallback>,
 }
 
 fn required_by_default() -> bool {
@@ -75,13 +107,21 @@ pub struct TemplateManifest {
     pub category: String,
     pub name: String,
     pub description: String,
+    #[serde(default)]
     pub duration_seconds_default: u32,
+    #[serde(default)]
     pub duration_seconds_range: [u32; 2],
     /// Optional frame-accurate duration contract. When absent, legacy seconds fields remain authoritative.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_us_default: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_us_range: Option<[i64; 2]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub font_fallbacks: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taxonomy_version: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maturity: Option<String>,
     pub supported_aspect_ratios: Vec<String>,
     #[serde(default)]
     pub kind: Option<String>,
@@ -127,6 +167,52 @@ impl TemplateManifest {
             ]
         })
     }
+
+    pub fn declared_fonts(&self) -> Vec<String> {
+        let mut fonts = BTreeSet::new();
+        fonts.extend(
+            self.font_fallbacks
+                .iter()
+                .map(|font| font.trim().to_owned())
+                .filter(|font| !font.is_empty()),
+        );
+        for clip in &self.timeline_recipe.clips {
+            fonts.extend(
+                clip.style
+                    .font_family
+                    .iter()
+                    .chain(
+                        clip.aspect_ratio_styles
+                            .values()
+                            .filter_map(|style| style.font_family.as_ref()),
+                    )
+                    .map(|font| font.trim().to_owned())
+                    .filter(|font| !font.is_empty()),
+            );
+        }
+        fonts.into_iter().collect()
+    }
+}
+
+fn rounded_duration_seconds(duration_us: i64) -> u32 {
+    ((duration_us + 500_000) / 1_000_000).max(1) as u32
+}
+
+pub(crate) fn normalized_manifest(
+    mut manifest: TemplateManifest,
+) -> Result<TemplateManifest, String> {
+    validate_manifest(&manifest)?;
+    if manifest.duration_us_default.is_some() {
+        manifest.duration_seconds_default =
+            rounded_duration_seconds(manifest.default_duration_us());
+        let [minimum_us, maximum_us] = manifest.duration_range_us();
+        let minimum_seconds = rounded_duration_seconds(minimum_us);
+        manifest.duration_seconds_range = [
+            minimum_seconds,
+            minimum_seconds.max(rounded_duration_seconds(maximum_us)),
+        ];
+    }
+    Ok(manifest)
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -178,6 +264,8 @@ pub struct TemplateRecipeClip {
     pub track: String,
     pub offset_us: i64,
     pub duration_us: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing_anchor: Option<TemplateTimingAnchor>,
     #[serde(default)]
     pub text_template: String,
     #[serde(default)]
@@ -316,6 +404,8 @@ pub struct TemplateRecipeBoxStyle {
     pub vector_rig: Option<super::vector_rig::VectorRigSpec>,
     /// Widget HTML/CSS paramétré optionnel.
     pub html_widget: Option<super::vector_rig::HtmlWidgetSpec>,
+    /// Animation riche déclarative (`CodeMotionSpec`) rendue hors Rust.
+    pub code_motion: Option<super::code_motion::CodeMotionSpec>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -324,6 +414,8 @@ pub struct TemplateRecipeKeyframe {
     pub property: String,
     pub offset_us: i64,
     pub value: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing_anchor: Option<TemplateTimingAnchor>,
     #[serde(default)]
     pub interpolation: Option<TemplateKeyframeInterpolation>,
 }
@@ -376,7 +468,9 @@ pub fn bundled_manifests() -> Result<Vec<TemplateManifest>, String> {
         let manifest: TemplateManifest = serde_json::from_str(source).map_err(|error| {
             format!("Le manifeste de template intégré {expected_id} est invalide : {error}")
         })?;
-        validate_manifest(&manifest)?;
+        let manifest = normalized_manifest(manifest).map_err(|error| {
+            format!("Le manifeste de template intégré {expected_id} est invalide : {error}")
+        })?;
         if manifest.id != *expected_id || !ids.insert(manifest.id.clone()) {
             return Err("Les manifestes intégrés doivent avoir des identifiants uniques.".into());
         }
@@ -445,10 +539,13 @@ fn collect_manifests_recursive(
         let Ok(source) = std::fs::read_to_string(&path) else {
             continue;
         };
-        let Ok(manifest) = serde_json::from_str::<TemplateManifest>(&source) else {
+        let manifest = serde_json::from_str::<TemplateManifest>(&source)
+            .ok()
+            .and_then(|manifest| normalized_manifest(manifest).ok());
+        let Some(manifest) = manifest else {
             continue;
         };
-        if validate_manifest(&manifest).is_err() || bundled_ids.contains(&manifest.id) {
+        if bundled_ids.contains(&manifest.id) {
             continue;
         }
         if let Some(current) = manifests
@@ -507,10 +604,11 @@ pub(crate) struct TemplateCatalog {
 }
 
 impl TemplateCatalog {
-    pub(crate) fn visible_manifests(self) -> Vec<TemplateManifest> {
+    pub(crate) fn visible_manifests(&self) -> Vec<TemplateManifest> {
         self.manifests
-            .into_iter()
+            .iter()
             .filter(|manifest| !self.playbook_members.contains(&manifest.id))
+            .cloned()
             .collect()
     }
 }
@@ -543,8 +641,73 @@ pub fn find_any_manifest(template_id: &str) -> Result<TemplateManifest, String> 
         .ok_or_else(|| format!("Aucun template ne porte l’identifiant « {template_id} »."))
 }
 
+fn find_manifest_version_in_dir(
+    dir: &std::path::Path,
+    template_id: &str,
+    version: u32,
+    depth: usize,
+) -> Option<TemplateManifest> {
+    if depth > 4 {
+        return None;
+    }
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(manifest) =
+                find_manifest_version_in_dir(&path, template_id, version, depth + 1)
+            {
+                return Some(manifest);
+            }
+            continue;
+        }
+        if !path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(".json"))
+        {
+            continue;
+        }
+        let Ok(source) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        let Some(manifest) = serde_json::from_str::<TemplateManifest>(&source)
+            .ok()
+            .and_then(|manifest| normalized_manifest(manifest).ok())
+        else {
+            continue;
+        };
+        if manifest.id == template_id && manifest.version == version {
+            return Some(manifest);
+        }
+    }
+    None
+}
+
+pub(crate) fn find_manifest_version(template_id: &str, version: u32) -> Option<TemplateManifest> {
+    bundled_manifests()
+        .ok()?
+        .into_iter()
+        .find(|manifest| manifest.id == template_id && manifest.version == version)
+        .or_else(|| {
+            custom_templates_dir()
+                .and_then(|dir| find_manifest_version_in_dir(&dir, template_id, version, 0))
+        })
+        .or_else(|| {
+            templates_hub_manifests_dirs()
+                .into_iter()
+                .find_map(|dir| find_manifest_version_in_dir(&dir, template_id, version, 0))
+        })
+        .or_else(|| {
+            all_manifests()
+                .ok()?
+                .into_iter()
+                .find(|manifest| manifest.id == template_id && manifest.version == version)
+        })
+}
+
 pub fn save_custom_manifest(manifest: &TemplateManifest) -> Result<PathBuf, String> {
-    validate_manifest(manifest)?;
+    let manifest = normalized_manifest(manifest.clone())?;
     if find_manifest(&manifest.id).is_ok() {
         return Err(format!(
             "L’identifiant « {} » appartient déjà à un template intégré.",
@@ -557,7 +720,7 @@ pub fn save_custom_manifest(manifest: &TemplateManifest) -> Result<PathBuf, Stri
     let file_name = format!("{}.v{}.json", manifest.id, manifest.version);
     let destination = dir.join(&file_name);
     let staging = dir.join(format!("{file_name}.staging"));
-    let serialized = serde_json::to_string_pretty(manifest)
+    let serialized = serde_json::to_string_pretty(&manifest)
         .map_err(|error| format!("Le manifeste ne peut pas être sérialisé : {error}"))?;
     std::fs::write(&staging, format!("{serialized}\n"))
         .map_err(|error| format!("Impossible d’écrire le template : {error}"))?;
@@ -625,13 +788,14 @@ pub fn validate_manifest(manifest: &TemplateManifest) -> Result<(), String> {
     {
         return Err("L’en-tête du manifeste ou sa recette est incomplet.".into());
     }
-    let [minimum_duration, maximum_duration] = manifest.duration_seconds_range;
-    if minimum_duration == 0
-        || minimum_duration > manifest.duration_seconds_default
-        || manifest.duration_seconds_default > maximum_duration
-        || u64::from(maximum_duration) * 1_000_000 > super::MAX_COMPOSITION_DURATION_US as u64
+    if manifest.taxonomy_version == Some(0)
+        || manifest.font_fallbacks.len() > 8
+        || manifest
+            .font_fallbacks
+            .iter()
+            .any(|font| font.trim().is_empty() || font.len() > 120)
     {
-        return Err("La plage de durée du manifeste est invalide.".into());
+        return Err("La taxonomie ou la liste de polices de secours est invalide.".into());
     }
     if manifest.duration_us_default.is_some() != manifest.duration_us_range.is_some() {
         return Err(
@@ -639,9 +803,20 @@ pub fn validate_manifest(manifest: &TemplateManifest) -> Result<(), String> {
                 .into(),
         );
     }
+    if manifest.duration_us_default.is_none() {
+        let [minimum_duration, maximum_duration] = manifest.duration_seconds_range;
+        if minimum_duration == 0
+            || minimum_duration > manifest.duration_seconds_default
+            || manifest.duration_seconds_default > maximum_duration
+            || u64::from(maximum_duration) * 1_000_000 > super::MAX_COMPOSITION_DURATION_US as u64
+        {
+            return Err("La plage de durée du manifeste est invalide.".into());
+        }
+    }
     let default_duration_us = manifest.default_duration_us();
     let [minimum_duration_us, maximum_duration_us] = manifest.duration_range_us();
-    if minimum_duration_us <= 0
+    if !(100_000..=super::MAX_COMPOSITION_DURATION_US).contains(&default_duration_us)
+        || !(100_000..=super::MAX_COMPOSITION_DURATION_US).contains(&minimum_duration_us)
         || minimum_duration_us > default_duration_us
         || default_duration_us > maximum_duration_us
         || maximum_duration_us > super::MAX_COMPOSITION_DURATION_US
@@ -840,6 +1015,12 @@ pub fn validate_manifest(manifest: &TemplateManifest) -> Result<(), String> {
             ));
         }
         for keyframe in &clip.keyframes {
+            if keyframe.timing_anchor == Some(TemplateTimingAnchor::Stretch) {
+                return Err(format!(
+                    "Une image clé du rôle « {} » ne peut pas utiliser l’ancrage stretch.",
+                    clip.role
+                ));
+            }
             if keyframe.offset_us < 0
                 || keyframe.offset_us >= clip.duration_us
                 || !keyframe.value.is_finite()
@@ -1030,8 +1211,10 @@ fn validate_recipe_style(
             ));
         }
         if let Some(pattern) = box_style.procedural_pattern.as_ref()
-            && (clip.kind != TemplateRecipeClipKind::Text
-                || !super::composition::is_supported_procedural_motion_pattern(pattern))
+            && (!matches!(
+                clip.kind,
+                TemplateRecipeClipKind::Text | TemplateRecipeClipKind::Graphic
+            ) || !super::composition::is_supported_procedural_motion_pattern(pattern))
         {
             return Err(format!(
                 "Le motif motion du rôle « {} » n’est pas pris en charge.",
@@ -1054,6 +1237,9 @@ fn validate_recipe_style(
         }
         if let Some(widget) = &box_style.html_widget {
             super::vector_rig::validate_html_widget(widget)?;
+        }
+        if let Some(code_motion) = &box_style.code_motion {
+            super::code_motion::validate_code_motion(code_motion)?;
         }
     }
     Ok(())
@@ -1116,7 +1302,10 @@ fn manifest_list_token(template: &str) -> Option<(String, usize)> {
     Some((key.to_owned(), index))
 }
 
-fn validate_parameter_value(parameter: &TemplateParameter, value: &Value) -> Result<(), String> {
+pub(crate) fn validate_parameter_value(
+    parameter: &TemplateParameter,
+    value: &Value,
+) -> Result<(), String> {
     let invalid = || {
         format!(
             "La valeur du paramètre « {} » ne respecte pas son type ou ses limites.",
@@ -1128,7 +1317,7 @@ fn validate_parameter_value(parameter: &TemplateParameter, value: &Value) -> Res
             let Some(text) = value.as_str() else {
                 return Err(invalid());
             };
-            if text.trim().is_empty()
+            if (parameter.required && text.trim().is_empty())
                 || parameter
                     .max_chars
                     .is_some_and(|max| text.chars().count() > max)
@@ -1160,6 +1349,36 @@ fn validate_parameter_value(parameter: &TemplateParameter, value: &Value) -> Res
             };
             if parameter.minimum.is_some_and(|min| number < min)
                 || parameter.maximum.is_some_and(|max| number > max)
+            {
+                return Err(invalid());
+            }
+        }
+        TemplateParameterKind::Number => {
+            let Some(number) = value.as_f64() else {
+                return Err(invalid());
+            };
+            if !number.is_finite()
+                || parameter.min_number.is_some_and(|min| number < min)
+                || parameter.max_number.is_some_and(|max| number > max)
+                || parameter.minimum.is_some_and(|min| number < min as f64)
+                || parameter.maximum.is_some_and(|max| number > max as f64)
+            {
+                return Err(invalid());
+            }
+        }
+        TemplateParameterKind::Boolean => {
+            if !value.is_boolean() {
+                return Err(invalid());
+            }
+        }
+        TemplateParameterKind::Enum => {
+            let Some(choice) = value.as_str() else {
+                return Err(invalid());
+            };
+            if !parameter
+                .options
+                .as_ref()
+                .is_some_and(|opts| opts.iter().any(|opt| opt == choice))
             {
                 return Err(invalid());
             }
@@ -1203,7 +1422,9 @@ pub fn parameter_object(values: &BTreeMap<String, Value>) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{bundled_manifests, find_manifest, validate_manifest};
+    use super::{
+        TemplateManifest, bundled_manifests, find_manifest, normalized_manifest, validate_manifest,
+    };
 
     #[test]
     fn linked_skill_pin_is_optional_but_requires_version_and_valid_digest() {
@@ -1225,6 +1446,39 @@ mod tests {
             validate_manifest(&manifest).is_err(),
             "digest must be SHA-256 hex"
         );
+    }
+
+    #[test]
+    fn manifest_accepts_subsecond_and_microsecond_duration_contract() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../templates-hub/manifests/fable-css-wave-card.v3.json");
+        let mut value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("durationSecondsDefault");
+        object.remove("durationSecondsRange");
+        object.insert("durationUsDefault".into(), serde_json::json!(1_600_000));
+        object.insert(
+            "durationUsRange".into(),
+            serde_json::json!([500_000, 8_000_000]),
+        );
+        let manifest: TemplateManifest = serde_json::from_value(value).unwrap();
+        validate_manifest(&manifest).unwrap();
+        let normalized = normalized_manifest(manifest).unwrap();
+        assert_eq!(normalized.default_duration_us(), 1_600_000);
+        assert_eq!(normalized.duration_seconds_default, 2);
+        assert_eq!(normalized.duration_seconds_range, [1, 8]);
+    }
+
+    #[test]
+    fn fable_css_wave_card_v3_validates_against_schema_and_rust_rules() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../templates-hub/manifests/fable-css-wave-card.v3.json");
+        let manifest: TemplateManifest =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        validate_manifest(&manifest).unwrap();
+        assert_eq!(manifest.default_duration_us(), 1_600_000);
+        assert_eq!(manifest.duration_range_us(), [1_000_000, 8_000_000]);
     }
 
     #[test]

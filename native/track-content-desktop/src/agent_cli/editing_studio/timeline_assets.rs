@@ -125,8 +125,8 @@ pub fn import_asset(request_path: &str) -> Result<(), String> {
         &asset_id,
         &request.source_path,
     );
-    let waveform_path = (request.kind == CompositionAssetKind::Audio)
-        .then(|| waveform_path_for_asset(&media_path));
+    let waveform_path =
+        (request.kind == CompositionAssetKind::Audio).then(|| waveform_path_for_asset(&media_path));
     let _import_lock = ImportedAssetLock::acquire(&media_path)?;
     let mut rollback = ImportedAssetRollback::prepare(media_path, waveform_path)?;
     let asset = import_composition_asset_with_id_from_store(
@@ -142,7 +142,9 @@ pub fn import_asset(request_path: &str) -> Result<(), String> {
     let result: Result<Value, String> = (|| {
         verify_imported_asset_hash(&asset, request.expected_sha256.as_deref())?;
         if composition.asset(&asset_id).is_some() {
-            return Err("L’identifiant du média importé existe déjà dans cette composition.".into());
+            return Err(
+                "L’identifiant du média importé existe déjà dans cette composition.".into(),
+            );
         }
         composition.assets.push(asset.clone());
         composition.validate()?;
@@ -179,7 +181,11 @@ pub fn replace_missing_asset(request_path: &str) -> Result<(), String> {
         .cloned()
         .ok_or_else(|| "Le média à remplacer n’existe pas dans cette composition.".to_owned())?;
     validate_expected_sha256(request.expected_sha256.as_deref(), &request.source_path)?;
-    validate_asset_path_components(&request.project_id, &request.composition_id, &request.asset_id)?;
+    validate_asset_path_components(
+        &request.project_id,
+        &request.composition_id,
+        &request.asset_id,
+    )?;
 
     let media_path = imported_asset_path(
         &store,
@@ -205,7 +211,9 @@ pub fn replace_missing_asset(request_path: &str) -> Result<(), String> {
 
     let result: Result<Value, String> = (|| {
         if replacement.kind != existing.kind {
-            return Err("Le média de remplacement doit conserver le type du média existant.".into());
+            return Err(
+                "Le média de remplacement doit conserver le type du média existant.".into(),
+            );
         }
         verify_imported_asset_hash(&replacement, request.expected_sha256.as_deref())?;
         let index = composition
@@ -278,68 +286,67 @@ pub fn transfer_track(request_path: &str) -> Result<(), String> {
     };
     let playhead_us = request.playhead_us.unwrap_or(0);
 
-    let (target, target_id, created_track_id, created_clip_ids) =
-        if request.create_new_chronology {
-            let name = validate_composition_name(
-                request
-                    .new_chronology_name
-                    .as_deref()
-                    .unwrap_or("Nouvelle chronologie"),
-            )?;
-            let mut target = Composition::blank(&request.project_id, &name);
-            target.width = source.width;
-            target.height = source.height;
-            target.aspect_ratio = source.aspect_ratio;
-            target.fps_num = source.fps_num;
-            target.fps_den = source.fps_den;
-            target.render_engine = source.render_engine;
-            target.assets = source.assets.clone();
-            let first_track_id = target
-                .tracks
-                .first()
-                .map(|track| track.track_id.clone())
-                .ok_or_else(|| "La nouvelle chronologie ne possède aucune piste cible.".to_owned())?;
-            let (created_track_id, created_clip_ids) = apply_track_payload(
-                &mut target,
-                &payload,
-                Destination::Existing(&first_track_id),
-                timing,
-                playhead_us,
-            )?;
-            if let Some(track) = target.tracks.first_mut() {
-                track.name = payload.track_name().to_owned();
-                track.visible = payload.visible();
-                track.muted = payload.muted();
-            }
-            let target_id = target.composition_id.clone();
-            (target, target_id, created_track_id, created_clip_ids)
-        } else {
-            let target_id = request
-                .target_composition_id
+    let (target, target_id, created_track_id, created_clip_ids) = if request.create_new_chronology {
+        let name = validate_composition_name(
+            request
+                .new_chronology_name
                 .as_deref()
-                .ok_or_else(|| "La chronologie cible est absente de la requête.".to_owned())?;
-            let expected_revision = request
-                .expected_target_revision
-                .ok_or_else(|| "La révision attendue de la chronologie cible est absente.".to_owned())?;
-            let mut target = find_composition(&store, &request.project_id, target_id)?;
-            require_composition_revision(&target, expected_revision)?;
-            let (created_track_id, created_clip_ids) = apply_track_payload(
-                &mut target,
-                &payload,
-                Destination::NewTrack {
-                    insert_after: None,
-                    requested_track_id: None,
-                },
-                timing,
-                playhead_us,
-            )?;
-            (
-                target,
-                target_id.to_owned(),
-                created_track_id,
-                created_clip_ids,
-            )
-        };
+                .unwrap_or("Nouvelle chronologie"),
+        )?;
+        let mut target = Composition::blank(&request.project_id, &name);
+        target.width = source.width;
+        target.height = source.height;
+        target.aspect_ratio = source.aspect_ratio;
+        target.fps_num = source.fps_num;
+        target.fps_den = source.fps_den;
+        target.render_engine = source.render_engine;
+        target.assets = source.assets.clone();
+        let first_track_id = target
+            .tracks
+            .first()
+            .map(|track| track.track_id.clone())
+            .ok_or_else(|| "La nouvelle chronologie ne possède aucune piste cible.".to_owned())?;
+        let (created_track_id, created_clip_ids) = apply_track_payload(
+            &mut target,
+            &payload,
+            Destination::Existing(&first_track_id),
+            timing,
+            playhead_us,
+        )?;
+        if let Some(track) = target.tracks.first_mut() {
+            track.name = payload.track_name().to_owned();
+            track.visible = payload.visible();
+            track.muted = payload.muted();
+        }
+        let target_id = target.composition_id.clone();
+        (target, target_id, created_track_id, created_clip_ids)
+    } else {
+        let target_id = request
+            .target_composition_id
+            .as_deref()
+            .ok_or_else(|| "La chronologie cible est absente de la requête.".to_owned())?;
+        let expected_revision = request.expected_target_revision.ok_or_else(|| {
+            "La révision attendue de la chronologie cible est absente.".to_owned()
+        })?;
+        let mut target = find_composition(&store, &request.project_id, target_id)?;
+        require_composition_revision(&target, expected_revision)?;
+        let (created_track_id, created_clip_ids) = apply_track_payload(
+            &mut target,
+            &payload,
+            Destination::NewTrack {
+                insert_after: None,
+                requested_track_id: None,
+            },
+            timing,
+            playhead_us,
+        )?;
+        (
+            target,
+            target_id.to_owned(),
+            created_track_id,
+            created_clip_ids,
+        )
+    };
 
     let saved_target = store.save_composition(&target)?;
     let source_saved_revision = if let Some(updated_source) = source_after_move {
@@ -412,7 +419,10 @@ fn imported_asset_path(
         .join(format!("{asset_id}.{extension}"))
 }
 
-fn require_missing_replacement_targets(existing_path: &str, media_path: &Path) -> Result<(), String> {
+fn require_missing_replacement_targets(
+    existing_path: &str,
+    media_path: &Path,
+) -> Result<(), String> {
     if Path::new(existing_path).exists() {
         return Err(
             "Le média à remplacer existe encore ; replace-missing-asset est réservé aux médias absents."
@@ -421,7 +431,8 @@ fn require_missing_replacement_targets(existing_path: &str, media_path: &Path) -
     }
     if media_path.exists() {
         return Err(
-            "La destination d’import contient déjà un média ; remplace uniquement un média absent.".into(),
+            "La destination d’import contient déjà un média ; remplace uniquement un média absent."
+                .into(),
         );
     }
     Ok(())
@@ -449,12 +460,17 @@ fn validate_expected_sha256(expected: Option<&str>, source_path: &Path) -> Resul
     validate_sha256_format(expected)?;
     let actual = hash_file(source_path)?;
     if !actual.eq_ignore_ascii_case(expected) {
-        return Err("L’empreinte SHA-256 du média source ne correspond pas à expected_sha256.".into());
+        return Err(
+            "L’empreinte SHA-256 du média source ne correspond pas à expected_sha256.".into(),
+        );
     }
     Ok(())
 }
 
-fn verify_imported_asset_hash(asset: &CompositionAsset, expected: Option<&str>) -> Result<(), String> {
+fn verify_imported_asset_hash(
+    asset: &CompositionAsset,
+    expected: Option<&str>,
+) -> Result<(), String> {
     let Some(expected) = expected else {
         return Ok(());
     };
@@ -571,7 +587,9 @@ impl ImportedAssetLock {
             .create(true)
             .truncate(false)
             .open(&path)
-            .map_err(|error| format!("Impossible d’ouvrir le verrou d’import du média : {error}"))?;
+            .map_err(|error| {
+                format!("Impossible d’ouvrir le verrou d’import du média : {error}")
+            })?;
         match file.try_lock() {
             Ok(()) => Ok(Self { _file: file }),
             Err(std::fs::TryLockError::WouldBlock) => Err(format!(
@@ -598,22 +616,21 @@ struct ImportedAssetRollback {
 impl ImportedAssetRollback {
     fn prepare(media_path: PathBuf, waveform_path: Option<PathBuf>) -> Result<Self, String> {
         let media_existed = media_path.is_file();
-        let waveform_backup = if let Some(path) = waveform_path.as_ref().filter(|path| path.is_file())
-        {
-            let file_name = path
-                .file_name()
-                .and_then(|value| value.to_str())
-                .unwrap_or("waveform");
-            let backup = path.with_file_name(format!(
-                ".{file_name}.{}.backup",
-                uuid::Uuid::new_v4()
-            ));
-            fs::rename(path, &backup)
-                .map_err(|error| format!("Impossible de préserver la forme d’onde existante : {error}"))?;
-            Some(backup)
-        } else {
-            None
-        };
+        let waveform_backup =
+            if let Some(path) = waveform_path.as_ref().filter(|path| path.is_file()) {
+                let file_name = path
+                    .file_name()
+                    .and_then(|value| value.to_str())
+                    .unwrap_or("waveform");
+                let backup =
+                    path.with_file_name(format!(".{file_name}.{}.backup", uuid::Uuid::new_v4()));
+                fs::rename(path, &backup).map_err(|error| {
+                    format!("Impossible de préserver la forme d’onde existante : {error}")
+                })?;
+                Some(backup)
+            } else {
+                None
+            };
         Ok(Self {
             media_path,
             media_existed,
@@ -748,7 +765,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(transfer.mode, TransferMode::Move);
-        assert_eq!(transfer.paste_timing, Some(TrackPasteTimingInput::AtPlayhead));
+        assert_eq!(
+            transfer.paste_timing,
+            Some(TrackPasteTimingInput::AtPlayhead)
+        );
 
         assert!(serde_json::from_str::<ImportAssetRequest>(
             r#"{"project_id":"p","composition_id":"c","expected_revision":1,"source_path":"image.png","kind":"image","unknown":true}"#,
@@ -897,10 +917,8 @@ mod tests {
 
     #[test]
     fn import_lock_is_exclusive_and_persists_after_drop() {
-        let root = std::env::temp_dir().join(format!(
-            "track-content-cli-lock-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("track-content-cli-lock-{}", uuid::Uuid::new_v4()));
         let media_path = root.join("asset-a.png");
         let lock_path = root.join(".asset-a.import.lock");
         let lock = ImportedAssetLock::acquire(&media_path).unwrap();
@@ -944,8 +962,9 @@ mod tests {
             auto_timing: false,
         });
         source.linked_clip_groups = vec![vec!["image-a".into(), "image-b".into()]];
-        source.template_instances.push(
-            crate::editing_studio::TemplateInstanceMetadata {
+        source
+            .template_instances
+            .push(crate::editing_studio::TemplateInstanceMetadata {
                 instance_id: "template-a".into(),
                 template_id: "template-fixture".into(),
                 template_version: 1,
@@ -958,16 +977,13 @@ mod tests {
                 )]),
                 generated_keyframe_ids: Vec::new(),
                 tracks_generated_keyframes: false,
-                track_ids: std::collections::BTreeMap::from([(
-                    "visual".into(),
-                    "track-v1".into(),
-                )]),
+                track_ids: std::collections::BTreeMap::from([("visual".into(), "track-v1".into())]),
                 parameters: std::collections::BTreeMap::new(),
+                parameter_kinds: std::collections::BTreeMap::new(),
                 start_us: 0,
                 duration_us: 4_000_000,
                 is_collapsed: true,
-            },
-        );
+            });
         source.validate().unwrap();
 
         let updated = source_without_track(&source, "track-v1").unwrap();
@@ -996,11 +1012,8 @@ mod tests {
         let referenced_path = root.join("referenced.mp3");
         let destination_path = root.join("asset-a.wav");
 
-        require_missing_replacement_targets(
-            &referenced_path.to_string_lossy(),
-            &destination_path,
-        )
-        .unwrap();
+        require_missing_replacement_targets(&referenced_path.to_string_lossy(), &destination_path)
+            .unwrap();
         fs::write(&referenced_path, b"still present").unwrap();
         assert!(
             require_missing_replacement_targets(

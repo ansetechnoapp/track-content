@@ -8,17 +8,20 @@
 use std::collections::{BTreeMap, HashSet};
 
 use super::{
-    Composition, TemplateManifest, TemplateParameter, TemplateParameterKind,
-    TemplateRecipeBoxStyle, TemplateRecipeClip, TemplateRecipeClipKind, TemplateRecipeStyle,
-    TemplateRecipeTrack, TemplateRecipeTrackKind, TemplateTimelineRecipe,
+    Composition, GraphicClip, TemplateManifest, TemplateParameter, TemplateParameterKind,
+    TemplateRecipeBoxStyle, TemplateRecipeClip, TemplateRecipeClipKind, TemplateRecipeKeyframe,
+    TemplateRecipeStyle, TemplateRecipeTrack, TemplateRecipeTrackKind, TemplateTimelineRecipe,
+    TextClip,
+    animation::{AnimationProperty, KeyframeInterpolation, frame_to_us},
+    template_manifest::TemplateKeyframeInterpolation,
 };
 
 pub(crate) const MOTION_CATEGORY: &str = "motion";
 pub(crate) const MOTION_MINIMUM_SECONDS: u32 = 5;
 pub(crate) const MOTION_MAXIMUM_SECONDS: u32 = 30;
-/// `V_Fond` garde la première des cinq pistes sémantiques d'un gabarit motion.
+/// `G_Fond` garde la première des cinq pistes sémantiques d'un gabarit motion.
 pub(crate) const MOTION_MAXIMUM_COMPONENT_TRACKS: usize = 4;
-pub(crate) const BACKDROP_TRACK_NAME: &str = "V_Fond";
+pub(crate) const BACKDROP_TRACK_NAME: &str = "G_Fond";
 pub(crate) const BACKDROP_ROLE: &str = "fond";
 pub(crate) const BACKDROP_DEFAULT_COLOR: &str = "#101216";
 pub(crate) const BACKDROP_PROCEDURAL_PATTERN: &str = "paper_grain_backdrop";
@@ -44,8 +47,90 @@ pub(crate) fn motion_slug(value: &str) -> String {
     slug
 }
 
-/// Builds the reusable gabarit of a selection of text layers. Every selected ID
-/// must be an existing `TextClip`; media, quiz or unknown IDs are refused.
+enum SelectedMotionLayer<'a> {
+    Text(&'a TextClip),
+    Graphic(&'a GraphicClip),
+}
+
+impl SelectedMotionLayer<'_> {
+    fn clip_id(&self) -> &str {
+        match self {
+            Self::Text(c) => &c.clip_id,
+            Self::Graphic(c) => &c.clip_id,
+        }
+    }
+    fn track_id(&self) -> &str {
+        match self {
+            Self::Text(c) => &c.track_id,
+            Self::Graphic(c) => &c.track_id,
+        }
+    }
+    fn start_us(&self) -> i64 {
+        match self {
+            Self::Text(c) => c.start_us,
+            Self::Graphic(c) => c.start_us,
+        }
+    }
+    fn duration_us(&self) -> i64 {
+        match self {
+            Self::Text(c) => c.duration_us,
+            Self::Graphic(c) => c.duration_us,
+        }
+    }
+    fn color_hex(&self) -> &str {
+        match self {
+            Self::Text(c) => &c.color_hex,
+            Self::Graphic(c) => &c.color_hex,
+        }
+    }
+}
+
+fn export_clip_keyframes(
+    composition: &Composition,
+    clip_id: &str,
+    duration_us: i64,
+) -> Vec<TemplateRecipeKeyframe> {
+    let max_offset = duration_us.saturating_sub(1).max(0);
+    let mut result = composition
+        .keyframes
+        .iter()
+        .filter(|kf| kf.clip_id == clip_id)
+        .map(|kf| {
+            let property = match kf.property {
+                AnimationProperty::PositionX => "position_x",
+                AnimationProperty::PositionY => "position_y",
+                AnimationProperty::ScaleX => "scale_x",
+                AnimationProperty::ScaleY => "scale_y",
+                AnimationProperty::RotationDegrees => "rotation_degrees",
+                AnimationProperty::Opacity => "opacity",
+            };
+            let interpolation = match kf.interpolation {
+                KeyframeInterpolation::Linear => Some(TemplateKeyframeInterpolation::Preset("linear".into())),
+                KeyframeInterpolation::Hold => Some(TemplateKeyframeInterpolation::Preset("hold".into())),
+                KeyframeInterpolation::CubicBezier { x1, y1, x2, y2 } => {
+                    Some(TemplateKeyframeInterpolation::CubicBezier {
+                        kind: "cubic_bezier".into(),
+                        x1,
+                        y1,
+                        x2,
+                        y2,
+                    })
+                }
+            };
+            TemplateRecipeKeyframe {
+                property: property.into(),
+                offset_us: frame_to_us(composition, kf.frame).clamp(0, max_offset),
+                value: kf.value,
+                timing_anchor: None,
+                interpolation,
+            }
+        })
+        .collect::<Vec<_>>();
+    result.sort_by_key(|kf| kf.offset_us);
+    result
+}
+
+/// Builds the reusable gabarit of a selection of text and graphic layers. Media, quiz or unknown IDs are refused.
 pub(crate) fn build_motion_template_manifest(
     composition: &Composition,
     selected: &HashSet<String>,
@@ -63,24 +148,36 @@ pub(crate) fn build_motion_template_manifest(
         .text_clips
         .iter()
         .filter(|clip| selected.contains(&clip.clip_id))
+        .map(SelectedMotionLayer::Text)
+        .chain(
+            composition
+                .graphic_clips
+                .iter()
+                .filter(|clip| selected.contains(&clip.clip_id))
+                .map(SelectedMotionLayer::Graphic),
+        )
         .collect::<Vec<_>>();
-    let non_text_selected = selected.len().saturating_sub(clips.len());
-    if non_text_selected > 0 {
+    let unsupported_selected = selected.len().saturating_sub(clips.len());
+    if unsupported_selected > 0 {
         return Err(format!(
-            "Un gabarit motion se compose uniquement de calques texte : {non_text_selected} \
+            "Un gabarit motion se compose uniquement de calques texte ou graphiques : {unsupported_selected} \
              calque(s) média à retirer de la sélection."
         ));
     }
     if clips.is_empty() {
         return Err(
-            "Un gabarit motion se construit à partir d'au moins un calque texte sélectionné."
+            "Un gabarit motion se construit à partir d'au moins un calque texte ou graphique sélectionné."
                 .into(),
         );
     }
-    clips.sort_by_key(|clip| (clip.start_us, clip.clip_id.as_str()));
+    clips.sort_by(|a, b| {
+        a.start_us()
+            .cmp(&b.start_us())
+            .then_with(|| a.clip_id().cmp(b.clip_id()))
+    });
     let component_track_count = clips
         .iter()
-        .map(|clip| clip.track_id.as_str())
+        .map(|clip| clip.track_id())
         .collect::<HashSet<_>>()
         .len();
     if component_track_count > MOTION_MAXIMUM_COMPONENT_TRACKS {
@@ -89,10 +186,10 @@ pub(crate) fn build_motion_template_manifest(
              la sélection en occupe {component_track_count}."
         ));
     }
-    let origin_us = clips.first().map(|clip| clip.start_us).unwrap_or(0);
+    let origin_us = clips.first().map(|clip| clip.start_us()).unwrap_or(0);
     let end_us = clips
         .iter()
-        .map(|clip| clip.start_us.saturating_add(clip.duration_us))
+        .map(|clip| clip.start_us().saturating_add(clip.duration_us()))
         .max()
         .unwrap_or(0);
     let span_us = (end_us - origin_us).max(1);
@@ -106,7 +203,7 @@ pub(crate) fn build_motion_template_manifest(
         i64::from(MOTION_MAXIMUM_SECONDS),
     ) as u32;
 
-    // Le fond est toujours généré : c'est lui que le mode « overlay transparent » retire.
+    // Le fond est un vrai GraphicClip : c'est lui que le mode « overlay transparent » retire.
     let mut tracks = vec![TemplateRecipeTrack {
         name: BACKDROP_TRACK_NAME.to_owned(),
         kind: TemplateRecipeTrackKind::Video,
@@ -123,11 +220,15 @@ pub(crate) fn build_motion_template_manifest(
         max_items: None,
         minimum: None,
         maximum: None,
+        min_number: None,
+        max_number: None,
+        options: None,
+        optional_media_fallback: None,
     }];
     let mut recipe_clips = vec![TemplateRecipeClip {
         role: BACKDROP_ROLE.to_owned(),
         label: Some("Fond de scène".to_owned()),
-        kind: TemplateRecipeClipKind::Text,
+        kind: TemplateRecipeClipKind::Graphic,
         track: BACKDROP_TRACK_NAME.to_owned(),
         offset_us: 0,
         duration_us: i64::from(default_seconds) * 1_000_000,
@@ -137,13 +238,13 @@ pub(crate) fn build_motion_template_manifest(
         source_in_us: 0,
         audio_kind: None,
         style: TemplateRecipeStyle {
-            font_size_px: Some(8.0),
+            font_size_px: None,
             line_height: None,
             color_hex: Some("#FFFFFF".to_owned()),
             color_parameter: None,
             x_percent: Some(50.0),
             y_percent: Some(50.0),
-            align: Some(super::TextAlignment::Center),
+            align: None,
             font_weight: None,
             bold: None,
             box_style: Some(TemplateRecipeBoxStyle {
@@ -157,56 +258,46 @@ pub(crate) fn build_motion_template_manifest(
         },
         aspect_ratio_styles: BTreeMap::new(),
         keyframes: Vec::new(),
+        timing_anchor: None,
     }];
     let mut track_names = BTreeMap::<String, String>::new();
-    for (index, clip) in clips.iter().enumerate() {
-        let track_name = track_names.get(&clip.track_id).cloned().unwrap_or_else(|| {
+    for (index, layer) in clips.iter().enumerate() {
+        let track_name = track_names.get(layer.track_id()).cloned().unwrap_or_else(|| {
             let generated = format!("Piste {}", tracks.len());
             tracks.push(TemplateRecipeTrack {
                 name: generated.clone(),
                 kind: TemplateRecipeTrackKind::Video,
             });
-            track_names.insert(clip.track_id.clone(), generated.clone());
+            track_names.insert(layer.track_id().to_owned(), generated.clone());
             generated
         });
         let role = format!("calque-{}", index + 1);
         let key = format!("calque{}", index + 1);
         let color_key = format!("couleur{}", index + 1);
-        let color_is_reusable = super::composition::parse_color(&clip.color_hex).is_some();
-        // Un calque purement graphique (cadre, particules) n'a pas de texte à exposer.
-        let text_is_editable = !clip.text.trim().is_empty();
-        if text_is_editable {
-            let text_label = clip.text.trim().chars().take(48).collect::<String>();
-            parameters.push(TemplateParameter {
-                key: key.clone(),
-                kind: TemplateParameterKind::Text,
-                label: text_label,
-                default: serde_json::Value::String(clip.text.clone()),
-                required: false,
-                target_clip_role: Some(role.clone()),
-                max_chars: Some(clip.text.chars().count().max(400)),
-                min_items: None,
-                max_items: None,
-                minimum: None,
-                maximum: None,
-            });
-        }
-        if color_is_reusable {
-            parameters.push(TemplateParameter {
-                key: color_key.clone(),
-                kind: TemplateParameterKind::ColorHex,
-                label: format!("Couleur du calque {}", index + 1),
-                default: serde_json::Value::String(clip.color_hex.clone()),
-                required: false,
-                target_clip_role: Some(role.clone()),
-                max_chars: None,
-                min_items: None,
-                max_items: None,
-                minimum: None,
-                maximum: None,
-            });
-        }
-        let box_style = clip.box_style.as_ref().map(|style| TemplateRecipeBoxStyle {
+        let color_is_reusable = super::composition::parse_color(layer.color_hex()).is_some();
+        let push_color_param = |parameters: &mut Vec<TemplateParameter>| {
+            if color_is_reusable {
+                parameters.push(TemplateParameter {
+                    key: color_key.clone(),
+                    kind: TemplateParameterKind::ColorHex,
+                    label: format!("Couleur du calque {}", index + 1),
+                    default: serde_json::Value::String(layer.color_hex().to_owned()),
+                    required: false,
+                    target_clip_role: Some(role.clone()),
+                    max_chars: None,
+                    min_items: None,
+                    max_items: None,
+                    minimum: None,
+                    maximum: None,
+                    min_number: None,
+                    max_number: None,
+                    options: None,
+                    optional_media_fallback: None,
+                });
+            }
+        };
+        let keyframes = export_clip_keyframes(composition, layer.clip_id(), layer.duration_us());
+        let map_box = |style: &super::TextClipBoxStyle| TemplateRecipeBoxStyle {
             width_percent: style.width_percent,
             height_percent: style.height_percent,
             background_color_hex: style.background_color_hex.clone(),
@@ -222,39 +313,102 @@ pub(crate) fn build_motion_template_manifest(
             procedural_pattern_parameter: None,
             vector_rig: style.vector_rig.clone(),
             html_widget: style.html_widget.clone(),
-        });
-        recipe_clips.push(TemplateRecipeClip {
-            role,
-            label: None,
-            kind: TemplateRecipeClipKind::Text,
-            track: track_name,
-            offset_us: clip.start_us - origin_us,
-            duration_us: clip.duration_us,
-            text_template: if text_is_editable {
-                format!("{{{{{key}}}}}")
-            } else {
-                String::new()
-            },
-            parameter_key: None,
-            list_index: None,
-            source_in_us: 0,
-            audio_kind: None,
-            style: TemplateRecipeStyle {
-                font_size_px: Some(clip.font_size_px),
-                line_height: None,
-                color_hex: Some(clip.color_hex.clone()),
-                color_parameter: color_is_reusable.then(|| color_key.clone()),
-                x_percent: Some(clip.x_percent),
-                y_percent: Some(clip.y_percent),
-                align: Some(clip.alignment),
-                font_weight: None,
-                bold: Some(clip.bold),
-                box_style,
-                ..TemplateRecipeStyle::default()
-            },
-            aspect_ratio_styles: BTreeMap::new(),
-            keyframes: Vec::new(),
-        });
+            code_motion: style.code_motion.clone(),
+        };
+        match layer {
+            SelectedMotionLayer::Text(clip) => {
+                let text_is_editable = !clip.text.trim().is_empty();
+                if text_is_editable {
+                    let text_label = clip.text.trim().chars().take(48).collect::<String>();
+                    parameters.push(TemplateParameter {
+                        key: key.clone(),
+                        kind: TemplateParameterKind::Text,
+                        label: text_label,
+                        default: serde_json::Value::String(clip.text.clone()),
+                        required: false,
+                        target_clip_role: Some(role.clone()),
+                        max_chars: Some(clip.text.chars().count().max(400)),
+                        min_items: None,
+                        max_items: None,
+                        minimum: None,
+                        maximum: None,
+                        min_number: None,
+                        max_number: None,
+                        options: None,
+                        optional_media_fallback: None,
+                    });
+                }
+                push_color_param(&mut parameters);
+                let treatment = composition
+                    .text_audio
+                    .treatments
+                    .iter()
+                    .find(|t| t.clip_id == clip.clip_id);
+                recipe_clips.push(TemplateRecipeClip {
+                    role,
+                    label: None,
+                    kind: TemplateRecipeClipKind::Text,
+                    track: track_name,
+                    offset_us: clip.start_us - origin_us,
+                    duration_us: clip.duration_us,
+                    text_template: if text_is_editable {
+                        format!("{{{{{key}}}}}")
+                    } else {
+                        String::new()
+                    },
+                    parameter_key: None,
+                    list_index: None,
+                    source_in_us: 0,
+                    audio_kind: None,
+                    style: TemplateRecipeStyle {
+                        font_size_px: Some(clip.font_size_px),
+                        line_height: treatment
+                            .map(|t| (t.line_height * clip.font_size_px).clamp(8.0, 1024.0)),
+                        color_hex: Some(clip.color_hex.clone()),
+                        color_parameter: color_is_reusable.then(|| color_key.clone()),
+                        x_percent: Some(clip.x_percent),
+                        y_percent: Some(clip.y_percent),
+                        align: Some(clip.alignment),
+                        font_weight: None,
+                        bold: Some(clip.bold),
+                        font_family: treatment.and_then(|t| t.font_family.clone()),
+                        letter_spacing_px: treatment.map(|t| t.letter_spacing_px),
+                        box_style: clip.box_style.as_ref().map(map_box),
+                        ..TemplateRecipeStyle::default()
+                    },
+                    aspect_ratio_styles: BTreeMap::new(),
+                    keyframes,
+                    timing_anchor: None,
+                });
+            }
+            SelectedMotionLayer::Graphic(clip) => {
+                push_color_param(&mut parameters);
+                recipe_clips.push(TemplateRecipeClip {
+                    role,
+                    label: (!clip.label.trim().is_empty()).then(|| clip.label.clone()),
+                    kind: TemplateRecipeClipKind::Graphic,
+                    track: track_name,
+                    offset_us: clip.start_us - origin_us,
+                    duration_us: clip.duration_us,
+                    text_template: String::new(),
+                    parameter_key: None,
+                    list_index: None,
+                    source_in_us: 0,
+                    audio_kind: None,
+                    style: TemplateRecipeStyle {
+                        color_hex: Some(clip.color_hex.clone()),
+                        color_parameter: color_is_reusable.then(|| color_key.clone()),
+                        x_percent: Some(clip.x_percent),
+                        y_percent: Some(clip.y_percent),
+                        box_style: Some(map_box(&clip.box_style)),
+                        ..TemplateRecipeStyle::default()
+                    },
+                    aspect_ratio_styles: BTreeMap::new(),
+                    keyframes,
+                    timing_anchor: None,
+                });
+            }
+        }
     }
 
     Ok(TemplateManifest {
@@ -268,7 +422,7 @@ pub(crate) fn build_motion_template_manifest(
             name.trim().to_owned()
         },
         description: format!(
-            "Gabarit motion personnel de {} calques texte, créé dans le Studio de montage.",
+            "Gabarit motion personnel de {} calque(s), créé dans le Studio de montage.",
             clips.len()
         ),
         duration_seconds_default: default_seconds,
@@ -343,7 +497,7 @@ mod tests {
         let error =
             build_motion_template_manifest(&composition, &HashSet::new(), "mon-gabarit", "")
                 .unwrap_err();
-        assert!(error.contains("au moins un calque texte"));
+        assert!(error.contains("au moins un calque texte ou graphique"));
         let error = build_motion_template_manifest(
             &composition,
             &selection(&["calque-1", "rush-inconnu"]),
@@ -351,7 +505,42 @@ mod tests {
             "",
         )
         .unwrap_err();
-        assert!(error.contains("uniquement de calques texte"));
+        assert!(error.contains("uniquement de calques texte ou graphiques"));
+    }
+
+    #[test]
+    fn graphic_layers_and_keyframes_are_preserved_with_graphic_backdrop() {
+        let mut comp = fixture();
+        comp.graphic_clips.push(GraphicClip {
+            clip_id: "gfx-1".into(),
+            track_id: "track-g1".into(),
+            start_us: 1_000_000,
+            duration_us: 2_000_000,
+            label: "Cadre".into(),
+            color_hex: "#C7FF3F".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            box_style: super::super::TextClipBoxStyle::default(),
+            placeholder_label: None,
+        });
+        comp.keyframes.push(super::super::CompositionKeyframe {
+            keyframe_id: "kf-1".into(),
+            clip_id: "calque-1".into(),
+            property: AnimationProperty::Opacity,
+            frame: 0,
+            value: 0.0,
+            interpolation: KeyframeInterpolation::Linear,
+        });
+        let manifest = build_motion_template_manifest(
+            &comp,
+            &selection(&["calque-1", "gfx-1"]),
+            "mix-gfx",
+            "Mixte",
+        )
+        .expect("mixed selection should build");
+        assert_eq!(manifest.timeline_recipe.clips[0].kind, TemplateRecipeClipKind::Graphic);
+        assert!(manifest.timeline_recipe.clips.iter().any(|c| c.kind == TemplateRecipeClipKind::Graphic && c.role != BACKDROP_ROLE));
+        assert!(manifest.timeline_recipe.clips.iter().any(|c| !c.keyframes.is_empty()));
     }
 
     #[test]

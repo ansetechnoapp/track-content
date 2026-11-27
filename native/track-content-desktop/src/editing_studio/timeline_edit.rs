@@ -5684,6 +5684,7 @@ fn add_graphic_clip(
         x_percent,
         y_percent,
         box_style,
+        placeholder_label: None,
     });
     Ok(clip_id)
 }

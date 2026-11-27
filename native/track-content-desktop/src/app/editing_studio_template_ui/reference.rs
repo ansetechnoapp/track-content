@@ -69,7 +69,16 @@ fn show_source_reference(ui: &mut egui::Ui, manifest: &TemplateManifest) {
                     ui.weak("Source enregistrée comme appartenant au domaine public.");
                 }
                 TemplateReferenceRightsStatus::Restricted => {
-                    ui.weak("Réutilisation de la source restreinte.");
+                    egui::Frame::new()
+                        .fill(egui::Color32::from_rgb(69, 26, 32))
+                        .inner_margin(8.0)
+                        .corner_radius(4.0)
+                        .show(ui, |ui| {
+                            ui.colored_label(
+                                egui::Color32::from_rgb(254, 202, 202),
+                                "Source restreinte — ne pas copier de médias ni de marque",
+                            );
+                        });
                 }
             }
             if reference.intended_use == TemplateReferenceIntendedUse::VisualAnalysisOnly {
@@ -105,6 +114,13 @@ fn show_source_reference(ui: &mut egui::Ui, manifest: &TemplateManifest) {
         Err(error) => {
             ui.weak(error);
         }
+    }
+    let fonts = manifest.declared_fonts();
+    if !fonts.is_empty() {
+        ui.weak(format!(
+            "Polices déclarées : {} · droits et disponibilité à vérifier.",
+            fonts.join(", ")
+        ));
     }
     ui.add_space(4.0);
 }

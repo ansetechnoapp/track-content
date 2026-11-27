@@ -3,17 +3,19 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde_json::{Map, Value, json};
 
 use super::animation::{
-    AnimationProperty, CompositionKeyframe, KeyframeInterpolation, us_to_frame,
+    AnimationProperty, CompositionKeyframe, KeyframeInterpolation, max_keyframe_frame, us_to_frame,
 };
 use super::composition::{
     AudioClip, AudioClipKind, Composition, CompositionAspectRatio, CompositionTrack, GraphicClip,
     ImageClip, MediaFitMode, TextAlignment, TextClip, TextClipBoxStyle, VideoClip,
 };
 use super::template_manifest::{
-    TemplateManifest, TemplateParameterKind, TemplateRecipeClip, TemplateRecipeClipKind,
-    TemplateRecipeKeyframe, TemplateRecipeStyle, aspect_ratio_allowed, find_any_manifest,
-    parameter_object, resolve_parameters,
+    TemplateManifest, TemplateMediaFallback, TemplateParameterKind, TemplateRecipeClip,
+    TemplateRecipeClipKind, TemplateRecipeKeyframe, TemplateRecipeStyle, aspect_ratio_allowed,
+    find_any_manifest, find_manifest_version, parameter_object, resolve_parameters,
+    validate_parameter_value,
 };
+use super::template_timing::{map_clip_span, map_keyframe_offset, monotonic_keyframe_frames};
 use super::text_audio::{TextRole, TextTreatment};
 
 pub use super::composition::TemplateInstanceMetadata;
@@ -25,22 +27,60 @@ pub fn apply_template(
     provided_parameters: &Map<String, Value>,
     requested_instance_id: Option<&str>,
 ) -> Result<TemplateInstanceMetadata, String> {
+    apply_template_with_options(
+        composition,
+        template_id,
+        start_us,
+        provided_parameters,
+        requested_instance_id,
+        false,
+    )
+}
+
+pub fn apply_template_with_options(
+    composition: &mut Composition,
+    template_id: &str,
+    start_us: i64,
+    provided_parameters: &Map<String, Value>,
+    requested_instance_id: Option<&str>,
+    allow_version_upgrade: bool,
+) -> Result<TemplateInstanceMetadata, String> {
     let manifest = find_any_manifest(template_id)?;
-    apply_template_manifest(
+    apply_template_manifest_with_options(
         composition,
         manifest,
         start_us,
         provided_parameters,
         requested_instance_id,
+        allow_version_upgrade,
     )
 }
 
+#[cfg(test)]
 pub(super) fn apply_template_manifest(
     composition: &mut Composition,
     manifest: TemplateManifest,
     start_us: i64,
     provided_parameters: &Map<String, Value>,
     requested_instance_id: Option<&str>,
+) -> Result<TemplateInstanceMetadata, String> {
+    apply_template_manifest_with_options(
+        composition,
+        manifest,
+        start_us,
+        provided_parameters,
+        requested_instance_id,
+        false,
+    )
+}
+
+pub(super) fn apply_template_manifest_with_options(
+    composition: &mut Composition,
+    manifest: TemplateManifest,
+    start_us: i64,
+    provided_parameters: &Map<String, Value>,
+    requested_instance_id: Option<&str>,
+    allow_version_upgrade: bool,
 ) -> Result<TemplateInstanceMetadata, String> {
     let mut candidate = composition.clone();
     let metadata = apply_template_inner(
@@ -49,6 +89,7 @@ pub(super) fn apply_template_manifest(
         start_us,
         provided_parameters,
         requested_instance_id,
+        allow_version_upgrade,
     )?;
     candidate.validate()?;
     *composition = candidate;
@@ -61,6 +102,7 @@ fn apply_template_inner(
     start_us: i64,
     provided_parameters: &Map<String, Value>,
     requested_instance_id: Option<&str>,
+    allow_version_upgrade: bool,
 ) -> Result<TemplateInstanceMetadata, String> {
     if start_us < 0 {
         return Err("Le début d’un template doit être positif ou nul.".into());
@@ -93,10 +135,16 @@ fn apply_template_inner(
         return Err("L’instance à mettre à jour n’existe plus dans cette composition.".into());
     }
     if let Some(previous) = &previous {
-        if previous.template_id != manifest.id || previous.template_version != manifest.version {
+        if previous.template_id != manifest.id {
+            return Err("Une mise à jour doit conserver le même manifeste.".into());
+        }
+        if manifest.version < previous.template_version {
             return Err(
-                "Une mise à jour doit conserver le même manifeste et la même version.".into(),
+                "La rétrogradation de version d’une instance n’est pas prise en charge.".into(),
             );
+        }
+        if previous.template_version != manifest.version && !allow_version_upgrade {
+            return Err("Une mise à jour de version nécessite allow_version_upgrade=true.".into());
         }
         if composition.sequences.iter().any(|sequence| {
             sequence
@@ -108,12 +156,36 @@ fn apply_template_inner(
         }
     }
 
+    let previous_manifest = previous.as_ref().and_then(|instance| {
+        find_manifest_version(&instance.template_id, instance.template_version)
+    });
     let mut merged_parameters = previous
         .as_ref()
         .map(|instance| {
             instance
                 .parameters
                 .iter()
+                .filter(|(key, value)| {
+                    manifest.parameters.iter().any(|parameter| {
+                        if parameter.key != **key {
+                            return false;
+                        }
+                        let previous_kind =
+                            instance.parameter_kinds.get(*key).copied().or_else(|| {
+                                previous_manifest
+                                    .as_ref()?
+                                    .parameters
+                                    .iter()
+                                    .find(|previous| previous.key == **key)
+                                    .map(|previous| previous.kind)
+                            });
+                        let compatible_kind = match previous_kind {
+                            Some(kind) => kind == parameter.kind,
+                            None => instance.template_version == manifest.version,
+                        };
+                        compatible_kind && validate_parameter_value(parameter, value).is_ok()
+                    })
+                })
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .collect::<Map<String, Value>>()
         })
@@ -123,10 +195,16 @@ fn apply_template_inner(
     }
     let parameters = resolve_parameters(&manifest, &merged_parameters)?;
     let requested_duration_us = parameters
-        .get("durationSeconds")
+        .get("durationUs")
         .and_then(Value::as_u64)
-        .and_then(|seconds| i64::try_from(seconds).ok())
-        .and_then(|seconds| seconds.checked_mul(1_000_000));
+        .and_then(|duration_us| i64::try_from(duration_us).ok())
+        .or_else(|| {
+            parameters
+                .get("durationSeconds")
+                .and_then(Value::as_u64)
+                .and_then(|seconds| i64::try_from(seconds).ok())
+                .and_then(|seconds| seconds.checked_mul(1_000_000))
+        });
     let duration_us = requested_duration_us.unwrap_or_else(|| manifest.default_duration_us());
     let [minimum_duration_us, maximum_duration_us] = manifest.duration_range_us();
     if !(minimum_duration_us..=maximum_duration_us).contains(&duration_us) {
@@ -142,14 +220,19 @@ fn apply_template_inner(
     // Intervalle réellement occupé par chaque piste de la recette, à l'échelle
     // de la durée demandée. Un playbook qui ne touche une piste que tard permet
     // ainsi de recycler une piste occupée tôt par un autre gabarit.
-    let recipe_scale = duration_us as f64 / manifest.default_duration_us().max(1) as f64;
+    let recipe_total_us = manifest.default_duration_us().max(1);
     let mut track_spans = HashMap::<&str, (i64, i64)>::new();
     for recipe_clip in &manifest.timeline_recipe.clips {
-        let clip_start_us =
-            start_us.saturating_add(((recipe_clip.offset_us as f64) * recipe_scale).round() as i64);
-        let clip_duration_us = ((recipe_clip.duration_us as f64) * recipe_scale).round() as i64;
+        let (relative_start, relative_duration) = map_clip_span(
+            recipe_clip.offset_us,
+            recipe_clip.duration_us,
+            recipe_total_us,
+            duration_us,
+            recipe_clip.timing_anchor.unwrap_or_default(),
+        );
+        let clip_start_us = start_us.saturating_add(relative_start);
         let clip_end_us = clip_start_us
-            .saturating_add(clip_duration_us)
+            .saturating_add(relative_duration)
             .min(span_end_us);
         let span = track_spans
             .entry(recipe_clip.track.as_str())
@@ -157,6 +240,7 @@ fn apply_template_inner(
         span.0 = span.0.min(clip_start_us);
         span.1 = span.1.max(clip_end_us);
     }
+    let mut last_track_index: Option<usize> = None;
     for track_recipe in &manifest.timeline_recipe.tracks {
         let retained_id = previous
             .as_ref()
@@ -187,6 +271,7 @@ fn apply_template_inner(
                 track_start_us,
                 track_end_us,
                 &track_ids,
+                last_track_index,
             )
         });
         let track_id = if let Some(track_id) = existing {
@@ -215,6 +300,9 @@ fn apply_template_inner(
             });
             track_id
         };
+        if let Some(idx) = composition.track_index(&track_id) {
+            last_track_index = Some(last_track_index.map_or(idx, |prev| prev.max(idx)));
+        }
         track_ids.insert(track_recipe.name.clone(), track_id);
     }
 
@@ -228,7 +316,11 @@ fn apply_template_inner(
             .iter()
             .cloned()
             .collect::<HashSet<_>>(),
-        Some(instance) => legacy_generated_keyframe_ids(composition, &manifest, instance)?,
+        Some(instance) => legacy_generated_keyframe_ids(
+            composition,
+            previous_manifest.as_ref().unwrap_or(&manifest),
+            instance,
+        )?,
         None => HashSet::new(),
     };
     let can_preserve_custom_keyframes = previous.is_some();
@@ -241,7 +333,6 @@ fn apply_template_inner(
         .map(|instance| instance.role_clip_ids.clone())
         .unwrap_or_default();
     let mut role_indices = HashMap::<String, usize>::new();
-    let scale = duration_us as f64 / manifest.default_duration_us().max(1) as f64;
     let mut generated = Vec::with_capacity(manifest.timeline_recipe.clips.len());
     for recipe in &manifest.timeline_recipe.clips {
         if let Some(expected_index) = recipe.list_index {
@@ -278,9 +369,13 @@ fn apply_template_inner(
             .and_then(|ids| ids.get(*index).cloned());
         *index += 1;
         let clip_id = reused_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let offset_us = ((recipe.offset_us as f64) * scale).round() as i64;
-        let requested_clip_duration = ((recipe.duration_us as f64) * scale).round() as i64;
-        let clip_duration_us = requested_clip_duration.min(duration_us.saturating_sub(offset_us));
+        let (offset_us, clip_duration_us) = map_clip_span(
+            recipe.offset_us,
+            recipe.duration_us,
+            manifest.default_duration_us(),
+            duration_us,
+            recipe.timing_anchor.unwrap_or_default(),
+        );
         if clip_duration_us <= 0 {
             return Err(format!(
                 "Le rôle « {} » n’a plus de durée après ajustement.",
@@ -301,6 +396,7 @@ fn apply_template_inner(
                 .as_ref()
                 .and_then(|key| parameters.get(key))
                 .is_some_and(Value::is_null)
+            && media_placeholder_label(&manifest, recipe, &parameters).is_none()
         {
             continue;
         }
@@ -313,11 +409,9 @@ fn apply_template_inner(
             track_id,
             clip_start_us,
             clip_duration_us,
-            scale,
             aspect_ratio_key,
         )?;
-        if manifest.kind.as_deref() == Some("playbook")
-            && let Some(previous) = &previous
+        if let Some(previous) = &previous
             && let GeneratedTemplateClip::Text { clip, .. } = &mut generated_clip
             && let Some(edited) = composition
                 .text_clips
@@ -437,6 +531,11 @@ fn apply_template_inner(
         .collect();
     composition.keyframes.extend(generated_keyframes);
     composition.link_clip_group(member_clip_ids.clone())?;
+    let parameter_kinds = manifest
+        .parameters
+        .iter()
+        .map(|parameter| (parameter.key.clone(), parameter.kind))
+        .collect();
     let metadata = TemplateInstanceMetadata {
         instance_id,
         template_id: manifest.id,
@@ -449,6 +548,7 @@ fn apply_template_inner(
         tracks_generated_keyframes: true,
         track_ids,
         parameters,
+        parameter_kinds,
         start_us,
         duration_us,
         is_collapsed: previous
@@ -521,27 +621,34 @@ fn apply_template_component_inner(
     }
     let parameters = resolve_parameters(&manifest, provided_parameters)?;
     let requested_duration_us = parameters
-        .get("durationSeconds")
+        .get("durationUs")
         .and_then(Value::as_u64)
-        .and_then(|seconds| i64::try_from(seconds).ok())
-        .and_then(|seconds| seconds.checked_mul(1_000_000));
+        .and_then(|duration_us| i64::try_from(duration_us).ok())
+        .or_else(|| {
+            parameters
+                .get("durationSeconds")
+                .and_then(Value::as_u64)
+                .and_then(|seconds| i64::try_from(seconds).ok())
+                .and_then(|seconds| seconds.checked_mul(1_000_000))
+        });
     let duration_us = requested_duration_us.unwrap_or_else(|| manifest.default_duration_us());
     let [minimum_duration_us, maximum_duration_us] = manifest.duration_range_us();
     if !(minimum_duration_us..=maximum_duration_us).contains(&duration_us) {
         return Err("La durée demandée est hors des limites du template.".into());
     }
-    let scale = duration_us as f64 / manifest.default_duration_us().max(1) as f64;
     let min_offset_us = recipe_clips
         .iter()
         .map(|clip| clip.offset_us)
         .min()
         .unwrap_or(0);
 
+    let expected_kind = recipe_clips[0].kind;
     let track_id = resolve_brick_track(
         composition,
         &manifest.id,
         component_track_name,
         target_track_id,
+        expected_kind,
         start_us,
         start_us.saturating_add(duration_us),
     )?;
@@ -569,17 +676,24 @@ fn apply_template_component_inner(
                 .as_ref()
                 .and_then(|key| parameters.get(key))
                 .is_some_and(Value::is_null)
+            && media_placeholder_label(&manifest, recipe, &parameters).is_none()
         {
             continue;
         }
-        let rel_offset_us = ((recipe.offset_us - min_offset_us) as f64 * scale).round() as i64;
-        let clip_duration_us = ((recipe.duration_us as f64) * scale)
-            .round()
-            .min((duration_us - rel_offset_us) as f64) as i64;
+        let (relative_offset_us, clip_duration_us) = map_clip_span(
+            recipe.offset_us.saturating_sub(min_offset_us),
+            recipe.duration_us,
+            manifest
+                .default_duration_us()
+                .saturating_sub(min_offset_us)
+                .max(1),
+            duration_us,
+            recipe.timing_anchor.unwrap_or_default(),
+        );
         if clip_duration_us <= 0 {
             continue;
         }
-        let clip_start_us = start_us.saturating_add(rel_offset_us);
+        let clip_start_us = start_us.saturating_add(relative_offset_us);
         if clip_start_us.saturating_add(clip_duration_us) > super::MAX_COMPOSITION_DURATION_US {
             return Err(format!(
                 "Le rôle « {} » dépasse la durée maximale du montage.",
@@ -595,7 +709,6 @@ fn apply_template_component_inner(
             &track_id,
             clip_start_us,
             clip_duration_us,
-            scale,
             aspect_ratio_key,
         )?);
     }
@@ -668,14 +781,17 @@ fn resolve_pooled_template_track(
     start_us: i64,
     end_us: i64,
     already_assigned: &BTreeMap<String, String>,
+    min_track_index: Option<usize>,
 ) -> Option<String> {
     let assigned_ids = already_assigned
         .values()
         .map(String::as_str)
         .collect::<HashSet<_>>();
+    let order_ok = |idx: usize| min_track_index.is_none_or(|min_idx| idx > min_idx);
     // 1. Exact stable track match first (preserves single-template naming & all tests)
-    if let Some(track) = composition.tracks.iter().find(|track| {
-        track.name == stable_name
+    if let Some((_, track)) = composition.tracks.iter().enumerate().find(|(idx, track)| {
+        order_ok(*idx)
+            && track.name == stable_name
             && !track.locked
             && track.visible
             && !assigned_ids.contains(track.track_id.as_str())
@@ -684,7 +800,8 @@ fn resolve_pooled_template_track(
         return Some(track.track_id.clone());
     }
     // 2. Pool across existing template tracks once composition track count grows (>= 14)
-    // so dozens of templates can live in one timeline without hitting MAX_COMPOSITION_TRACKS.
+    // so dozens of templates can live in one timeline without hitting MAX_COMPOSITION_TRACKS,
+    // while keeping strict monotonic Z-order across recipe tracks.
     if composition.tracks.len() < 14 {
         return None;
     }
@@ -693,18 +810,39 @@ fn resolve_pooled_template_track(
     composition
         .tracks
         .iter()
-        .find(|track| {
+        .enumerate()
+        .find(|(idx, track)| {
             let is_template_track =
                 track.name.starts_with("template/") || track.name.starts_with("brique/");
             let role_matches = track.name.ends_with(&expected_suffix);
-            is_template_track
+            order_ok(*idx)
+                && is_template_track
                 && role_matches
                 && !track.locked
                 && track.visible
                 && !assigned_ids.contains(track.track_id.as_str())
                 && track_interval_is_free(composition, &track.track_id, start_us, end_us)
         })
-        .map(|track| track.track_id.clone())
+        .map(|(_, track)| track.track_id.clone())
+}
+
+fn track_matches_clip_kind(
+    composition: &Composition,
+    track_id: &str,
+    expected_kind: TemplateRecipeClipKind,
+) -> bool {
+    let has_text = composition.text_clips.iter().any(|c| c.track_id == track_id);
+    let has_graphic = composition.graphic_clips.iter().any(|c| c.track_id == track_id);
+    let has_image = composition.image_clips.iter().any(|c| c.track_id == track_id);
+    let has_video = composition.video_clips.iter().any(|c| c.track_id == track_id);
+    let has_audio = composition.audio_clips.iter().any(|c| c.track_id == track_id);
+    match expected_kind {
+        TemplateRecipeClipKind::Text => !has_graphic && !has_image && !has_video && !has_audio,
+        TemplateRecipeClipKind::Graphic => !has_text && !has_image && !has_video && !has_audio,
+        TemplateRecipeClipKind::Image => !has_text && !has_graphic && !has_video && !has_audio,
+        TemplateRecipeClipKind::Video => !has_text && !has_graphic && !has_image && !has_audio,
+        TemplateRecipeClipKind::Audio => !has_text && !has_graphic && !has_image && !has_video,
+    }
 }
 
 /// Réutilise la piste demandée, sinon la piste propre à la brique, sinon une piste du pool libre, sinon en crée une.
@@ -713,6 +851,7 @@ fn resolve_brick_track(
     template_id: &str,
     component_track_name: &str,
     target_track_id: Option<&str>,
+    expected_kind: TemplateRecipeClipKind,
     start_us: i64,
     end_us: i64,
 ) -> Result<String, String> {
@@ -732,6 +871,7 @@ fn resolve_brick_track(
         track.name == stable_name
             && !track.locked
             && track.visible
+            && track_matches_clip_kind(composition, &track.track_id, expected_kind)
             && track_interval_is_free(composition, &track.track_id, start_us, end_us)
     }) {
         return Ok(track.track_id.clone());
@@ -745,6 +885,7 @@ fn resolve_brick_track(
                 )
                 && !track.locked
                 && track.visible
+                && track_matches_clip_kind(composition, &track.track_id, expected_kind)
                 && track_interval_is_free(composition, &track.track_id, start_us, end_us)
         }) {
             return Ok(pooled.track_id.clone());
@@ -771,7 +912,6 @@ fn legacy_generated_keyframe_ids(
 ) -> Result<HashSet<String>, String> {
     let mut generated_ids = HashSet::new();
     let mut role_indices = HashMap::<String, usize>::new();
-    let time_scale = instance.duration_us as f64 / manifest.default_duration_us().max(1) as f64;
 
     for recipe in &manifest.timeline_recipe.clips {
         if let Some(expected_index) = recipe.list_index {
@@ -814,11 +954,19 @@ fn legacy_generated_keyframe_ids(
                 .as_ref()
                 .and_then(|key| instance.parameters.get(key))
                 .is_some_and(Value::is_null)
+            && media_placeholder_label(&manifest, recipe, &instance.parameters).is_none()
         {
             continue;
         }
 
-        for expected in compile_keyframes(composition, recipe, &clip_id, time_scale)? {
+        let (_, clip_duration_us) = map_clip_span(
+            recipe.offset_us,
+            recipe.duration_us,
+            manifest.default_duration_us(),
+            instance.duration_us,
+            recipe.timing_anchor.unwrap_or_default(),
+        );
+        for expected in compile_keyframes(composition, recipe, &clip_id, clip_duration_us)? {
             if let Some(existing) = composition.keyframes.iter().find(|keyframe| {
                 !generated_ids.contains(&keyframe.keyframe_id)
                     && keyframe.clip_id == expected.clip_id
@@ -988,6 +1136,72 @@ fn render_recipe_text(
     })
 }
 
+fn media_placeholder_label(
+    manifest: &TemplateManifest,
+    recipe: &TemplateRecipeClip,
+    parameters: &BTreeMap<String, Value>,
+) -> Option<String> {
+    if recipe.kind == TemplateRecipeClipKind::Text {
+        return None;
+    }
+    let key = recipe.parameter_key.as_deref()?;
+    if !parameters.get(key).is_some_and(Value::is_null) {
+        return None;
+    }
+    let definition = manifest
+        .parameters
+        .iter()
+        .find(|parameter| parameter.key == key)?;
+    (definition.optional_media_fallback == Some(TemplateMediaFallback::PlaceholderBox))
+        .then(|| format!("Média à associer : {}", definition.label))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_media_placeholder(
+    recipe: &TemplateRecipeClip,
+    style: &TemplateRecipeStyle,
+    parameters: &BTreeMap<String, Value>,
+    clip_id: String,
+    track_id: &str,
+    start_us: i64,
+    duration_us: i64,
+    label: String,
+    keyframes: Vec<CompositionKeyframe>,
+) -> Result<GeneratedTemplateClip, String> {
+    let mut box_style = style
+        .box_style
+        .as_ref()
+        .map(|style| build_box_style(style, parameters))
+        .transpose()?
+        .unwrap_or_default();
+    if box_style.width_percent.is_none() {
+        box_style.width_percent = Some(40.0);
+    }
+    if box_style.height_percent.is_none() {
+        box_style.height_percent = Some(25.0);
+    }
+    box_style.background_color_hex = Some("#1F2937".into());
+    box_style.border_color_hex = Some("#94A3B8".into());
+    box_style.border_width_px = Some(2.0);
+    box_style.corner_radius_px = Some(8.0);
+    Ok(GeneratedTemplateClip::Graphic {
+        role: recipe.role.clone(),
+        clip: GraphicClip {
+            clip_id,
+            track_id: track_id.to_owned(),
+            start_us,
+            duration_us,
+            label: label.clone(),
+            color_hex: "#E2E8F0".into(),
+            x_percent: style.x_percent.unwrap_or(50.0),
+            y_percent: style.y_percent.unwrap_or(50.0),
+            box_style,
+            placeholder_label: Some(label),
+        },
+        keyframes,
+    })
+}
+
 fn build_recipe_clip(
     composition: &Composition,
     manifest: &TemplateManifest,
@@ -997,11 +1211,23 @@ fn build_recipe_clip(
     track_id: &str,
     start_us: i64,
     duration_us: i64,
-    time_scale: f64,
     aspect_ratio: &str,
 ) -> Result<GeneratedTemplateClip, String> {
-    let mut keyframes = compile_keyframes(composition, recipe, &clip_id, time_scale)?;
+    let mut keyframes = compile_keyframes(composition, recipe, &clip_id, duration_us)?;
     let style = recipe.effective_style_for(aspect_ratio);
+    if let Some(label) = media_placeholder_label(manifest, recipe, parameters) {
+        return build_media_placeholder(
+            recipe,
+            &style,
+            parameters,
+            clip_id,
+            track_id,
+            start_us,
+            duration_us,
+            label,
+            keyframes,
+        );
+    }
     match recipe.kind {
         TemplateRecipeClipKind::Text => {
             let text = render_recipe_text(recipe, &style, parameters)?;
@@ -1073,6 +1299,7 @@ fn build_recipe_clip(
                     x_percent: style.x_percent.unwrap_or(50.0),
                     y_percent: style.y_percent.unwrap_or(50.0),
                     box_style,
+                    placeholder_label: None,
                 },
                 keyframes,
             })
@@ -1401,6 +1628,18 @@ fn build_box_style(
             })
         })
         .transpose()?;
+    let code_motion = style
+        .code_motion
+        .as_ref()
+        .map(|spec| {
+            let mut updated = spec.clone();
+            if updated.entry_source.contains("{{") {
+                updated.entry_source = render_text_template(&updated.entry_source, parameters)?;
+                super::code_motion::validate_code_motion(&updated)?;
+            }
+            Ok::<_, String>(updated)
+        })
+        .transpose()?;
     Ok(TextClipBoxStyle {
         width_percent: style.width_percent,
         height_percent: style.height_percent,
@@ -1414,6 +1653,7 @@ fn build_box_style(
         procedural_pattern,
         vector_rig: style.vector_rig.clone(),
         html_widget,
+        code_motion,
     })
 }
 
@@ -1522,20 +1762,64 @@ fn compile_keyframes(
     composition: &Composition,
     recipe: &TemplateRecipeClip,
     clip_id: &str,
-    time_scale: f64,
+    target_clip_duration_us: i64,
 ) -> Result<Vec<CompositionKeyframe>, String> {
-    recipe
+    let maximum_frame = max_keyframe_frame(composition, target_clip_duration_us);
+    let mut keyframes = recipe
         .keyframes
         .iter()
-        .map(|keyframe| compile_keyframe(composition, keyframe, clip_id, time_scale))
-        .collect()
+        .map(|keyframe| {
+            let offset_us = map_keyframe_offset(
+                keyframe.offset_us,
+                recipe.duration_us,
+                target_clip_duration_us,
+                keyframe.timing_anchor.unwrap_or_default(),
+            );
+            let mut compiled = compile_keyframe(composition, keyframe, clip_id, offset_us)?;
+            compiled.frame = compiled.frame.min(maximum_frame);
+            Ok(Some(compiled))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let mut property_indices: HashMap<AnimationProperty, Vec<usize>> = HashMap::new();
+    for (index, keyframe) in keyframes.iter().enumerate() {
+        let Some(keyframe) = keyframe else {
+            continue;
+        };
+        property_indices
+            .entry(keyframe.property)
+            .or_default()
+            .push(index);
+    }
+    for indices in property_indices.values_mut() {
+        indices.sort_by_key(|index| {
+            keyframes[*index]
+                .as_ref()
+                .map_or((u32::MAX, *index), |keyframe| (keyframe.frame, *index))
+        });
+        let frames = indices
+            .iter()
+            .map(|index| keyframes[*index].as_ref().unwrap().frame)
+            .collect::<Vec<_>>();
+        for (index, frame) in indices
+            .iter()
+            .copied()
+            .zip(monotonic_keyframe_frames(&frames, maximum_frame))
+        {
+            if let (Some(keyframe), Some(frame)) = (&mut keyframes[index], frame) {
+                keyframe.frame = frame;
+            } else {
+                keyframes[index] = None;
+            }
+        }
+    }
+    Ok(keyframes.into_iter().flatten().collect())
 }
 
 fn compile_keyframe(
     composition: &Composition,
     keyframe: &TemplateRecipeKeyframe,
     clip_id: &str,
-    time_scale: f64,
+    offset_us: i64,
 ) -> Result<CompositionKeyframe, String> {
     let property = match keyframe.property.as_str() {
         "position_x" => AnimationProperty::PositionX,
@@ -1590,10 +1874,7 @@ fn compile_keyframe(
         keyframe_id: uuid::Uuid::new_v4().to_string(),
         clip_id: clip_id.to_owned(),
         property,
-        frame: us_to_frame(
-            composition,
-            ((keyframe.offset_us as f64) * time_scale).round() as i64,
-        ),
+        frame: us_to_frame(composition, offset_us),
         value: keyframe.value,
         interpolation,
     })
@@ -1619,7 +1900,8 @@ pub fn template_instance_summary(instance: &TemplateInstanceMetadata) -> Value {
 #[cfg(test)]
 mod tests {
     use super::{
-        GeneratedTemplateClip, apply_template, apply_template_component, build_recipe_clip,
+        GeneratedTemplateClip, apply_template, apply_template_component,
+        apply_template_manifest_with_options, build_recipe_clip, find_any_manifest,
         resolve_pooled_template_track,
     };
     use crate::editing_studio::{
@@ -1734,12 +2016,12 @@ mod tests {
         .unwrap();
 
         assert_eq!(composition.graphic_clips.len(), 3);
-        assert_eq!(composition.text_clips.len(), 4);
+        assert_eq!(composition.text_clips.len(), 6);
         assert!(composition.assets.is_empty());
         assert!(composition.video_clips.is_empty());
         assert!(composition.image_clips.is_empty());
         assert!(composition.audio_clips.is_empty());
-        assert_eq!(instance.member_clip_ids.len(), 7);
+        assert_eq!(instance.member_clip_ids.len(), 9);
 
         let graphic = |role: &str| {
             composition
@@ -1750,11 +2032,11 @@ mod tests {
         };
         let frame = graphic("window_frame");
         assert_eq!(frame.label, "Cadre de fenêtre");
-        assert!(frame.box_style.vector_rig.is_none());
+        assert!(frame.box_style.vector_rig.is_some());
         assert!(frame.box_style.border_color_hex.is_some());
 
         let grid = graphic("wave_grid");
-        assert_eq!(grid.label, "Grille animée 6×6");
+        assert_eq!(grid.label, "Grille animée 7×7");
         assert!(grid.box_style.vector_rig.is_some());
         assert!(grid.box_style.border_color_hex.is_none());
         assert!(grid.box_style.background_color_hex.is_none());
@@ -1776,7 +2058,13 @@ mod tests {
             composition
                 .text_clips
                 .iter()
-                .any(|clip| clip.text.contains("@keyframes wave"))
+                .any(|clip| clip.text == "@keyframes")
+        );
+        assert!(
+            composition
+                .text_clips
+                .iter()
+                .any(|clip| clip.text.contains("wave {"))
         );
 
         let motion_layer = grid.as_motion_layer();
@@ -1826,6 +2114,182 @@ mod tests {
                 .map(|clip| clip.text.as_str()),
             Some("Quelle est la capitale du Bénin ?")
         );
+        composition.validate().unwrap();
+    }
+
+    #[test]
+    fn upgrade_instance_from_v1_to_v2_preserves_compatible_parameters_and_manual_text() {
+        let mut composition = portrait_composition();
+        let mut v1 = find_any_manifest("title-card-basic").unwrap();
+        v1.id = "template-upgrade-contract".into();
+        v1.version = 1;
+        let mut legacy_parameter = v1.parameters[2].clone();
+        legacy_parameter.key = "legacyAccent".into();
+        legacy_parameter.label = "Ancien accent".into();
+        v1.parameters.push(legacy_parameter);
+        let parameters = json!({ "title": "Titre initial" })
+            .as_object()
+            .unwrap()
+            .clone();
+        let first = apply_template_manifest_with_options(
+            &mut composition,
+            v1.clone(),
+            0,
+            &parameters,
+            None,
+            false,
+        )
+        .unwrap();
+        let title_clip_id = first.role_clip_ids["title_text"][0].clone();
+        composition
+            .text_clips
+            .iter_mut()
+            .find(|clip| clip.clip_id == title_clip_id)
+            .unwrap()
+            .text = "Titre modifié à la main".into();
+
+        let mut v2 = v1.clone();
+        v2.version = 2;
+        v2.parameters
+            .retain(|parameter| parameter.key != "legacyAccent");
+        let before_denied_upgrade = composition.clone();
+        assert!(
+            apply_template_manifest_with_options(
+                &mut composition,
+                v2.clone(),
+                0,
+                &Map::new(),
+                Some(&first.instance_id),
+                false,
+            )
+            .is_err()
+        );
+        assert_eq!(composition, before_denied_upgrade);
+
+        let upgraded = apply_template_manifest_with_options(
+            &mut composition,
+            v2,
+            0,
+            &Map::new(),
+            Some(&first.instance_id),
+            true,
+        )
+        .unwrap();
+        assert_eq!(upgraded.template_version, 2);
+        assert_eq!(upgraded.parameters["title"], "Titre initial");
+        assert!(!upgraded.parameters.contains_key("legacyAccent"));
+        assert_eq!(
+            composition
+                .text_clips
+                .iter()
+                .find(|clip| clip.clip_id == title_clip_id)
+                .unwrap()
+                .text,
+            "Titre modifié à la main"
+        );
+        composition.validate().unwrap();
+    }
+
+    #[test]
+    fn downgrade_instance_from_v2_to_v1_is_rejected() {
+        let mut composition = portrait_composition();
+        let mut v1 = find_any_manifest("title-card-basic").unwrap();
+        v1.id = "template-downgrade-contract".into();
+        v1.version = 1;
+        let first = apply_template_manifest_with_options(
+            &mut composition,
+            v1.clone(),
+            0,
+            &Map::new(),
+            None,
+            false,
+        )
+        .unwrap();
+        let mut v2 = v1.clone();
+        v2.version = 2;
+        apply_template_manifest_with_options(
+            &mut composition,
+            v2,
+            0,
+            &Map::new(),
+            Some(&first.instance_id),
+            true,
+        )
+        .unwrap();
+        let before_downgrade = composition.clone();
+        let error = apply_template_manifest_with_options(
+            &mut composition,
+            v1,
+            0,
+            &Map::new(),
+            Some(&first.instance_id),
+            true,
+        )
+        .unwrap_err();
+        assert!(error.contains("rétrogradation"));
+        assert_eq!(composition, before_downgrade);
+    }
+
+    #[test]
+    fn optional_asset_with_placeholder_box_fallback_creates_graphic_placeholder() {
+        use crate::editing_studio::template_manifest::TemplateManifest;
+
+        let manifest: TemplateManifest = serde_json::from_value(json!({
+            "id": "optional-media-placeholder",
+            "version": 1,
+            "category": "Test",
+            "name": "Média optionnel",
+            "description": "Contrat de slot média absent.",
+            "durationSecondsDefault": 2,
+            "durationSecondsRange": [1, 5],
+            "supportedAspectRatios": ["9:16"],
+            "parameters": [{
+                "key": "hero",
+                "type": "asset_id",
+                "label": "Image héros",
+                "required": false,
+                "optionalMediaFallback": "placeholder_box"
+            }],
+            "timelineRecipe": {
+                "tracks": [{"name": "T_Video", "kind": "video"}],
+                "clips": [
+                    {
+                        "role": "title", "kind": "text", "track": "T_Video",
+                        "offsetUs": 0, "durationUs": 2_000_000, "textTemplate": "Titre",
+                        "style": {"colorHex": "#FFFFFF"}
+                    },
+                    {
+                        "role": "hero", "kind": "image", "track": "T_Video",
+                        "offsetUs": 0, "durationUs": 2_000_000, "parameterKey": "hero",
+                        "style": {
+                            "xPercent": 50, "yPercent": 55,
+                            "boxStyle": {"widthPercent": 72, "heightPercent": 38}
+                        }
+                    }
+                ]
+            }
+        }))
+        .unwrap();
+        let mut composition = portrait_composition();
+        let instance = apply_template_manifest_with_options(
+            &mut composition,
+            manifest,
+            0,
+            &json!({ "hero": null }).as_object().unwrap().clone(),
+            None,
+            false,
+        )
+        .unwrap();
+        let clip_id = instance.role_clip_ids["hero"][0].clone();
+        let placeholder = composition
+            .graphic_clips
+            .iter()
+            .find(|clip| clip.clip_id == clip_id)
+            .unwrap();
+        assert_eq!(placeholder.placeholder_label.as_deref(), Some("Média à associer : Image héros"));
+        assert_eq!(placeholder.box_style.width_percent, Some(72.0));
+        assert_eq!(placeholder.box_style.height_percent, Some(38.0));
+        assert_eq!(placeholder.as_motion_layer().text, "Média à associer : Image héros");
         composition.validate().unwrap();
     }
 
@@ -2292,7 +2756,6 @@ mod tests {
             &instance.track_ids["V_Titre"],
             0,
             3_000_000,
-            1.0,
             "9:16",
         );
         assert!(clip.is_ok());
@@ -2320,7 +2783,6 @@ mod tests {
             &instance.track_ids["V_Titre"],
             0,
             3_000_000,
-            1.0,
             "9:16",
         )
         .unwrap();
@@ -2494,6 +2956,7 @@ mod tests {
             0,
             4_000_000,
             &assigned,
+            None,
         );
         assert_ne!(overlapping.as_deref(), Some(early_track_id.as_str()));
 
@@ -2504,6 +2967,7 @@ mod tests {
             8_000_000,
             12_000_000,
             &assigned,
+            None,
         );
         assert_eq!(pooled.as_deref(), Some(early_track_id.as_str()));
     }
@@ -2603,7 +3067,7 @@ mod tests {
             &composition,
             &manifest.timeline_recipe.clips[1].keyframes[0],
             "c1",
-            1.0,
+            1_000_000,
         )
         .unwrap();
         assert!(matches!(

@@ -2,6 +2,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveAgentScriptResources } from "./resource-scheduler.mjs";
 import { HYPERFRAMES_RENDER_RESOURCES } from "./hyperframes-render-resources.mjs";
+import { TEMPLATES_HUB_LOCK_NAME } from "./templates-hub-paths.mjs";
+import { MEDIA_MODES, MOTION_ENERGIES, NARRATIVE_ROLES } from "./template-taxonomy.mjs";
 
 const PROJECT_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 
@@ -1643,7 +1645,7 @@ export const AGENT_SCRIPTS = Object.freeze([
     agentRole: "usine de templates motion et pêle-mêle WebP",
     language: "node",
     risk: "write",
-    resources: { profile: "light", memoryMiB: 512, cpuThreads: 1, locks: [] },
+    resources: { profile: "light", memoryMiB: 512, cpuThreads: 1, locks: [TEMPLATES_HUB_LOCK_NAME] },
     entrypoint: "node tools/template-factory.mjs <url-ou-chemin-mp4> --slug <slug> [--skill <skill-id>] [--reference-id <id>] [--sync-cdn online|local_only]",
     command: {
       executable: process.execPath,
@@ -1654,6 +1656,8 @@ export const AGENT_SCRIPTS = Object.freeze([
         arg("platform", { flag: "--platform" }), arg("discoveryPageUrl", { flag: "--discovery-url" }),
         arg("originalPostUrl", { flag: "--post-url" }), arg("sourceVideoUrl", { flag: "--source-video-url" }),
         arg("rightsStatus", { flag: "--rights-status" }), arg("syncCdn", { flag: "--sync-cdn" }),
+        arg("narrativeRole", { flag: "--narrative-role" }), arg("motionEnergy", { flag: "--motion-energy" }),
+        arg("mediaMode", { flag: "--media-mode" }),
       ],
     },
     inputs: [
@@ -1669,9 +1673,56 @@ export const AGENT_SCRIPTS = Object.freeze([
       input("sourceVideoUrl", "URL HTTPS du MP4 source (si entrée locale)", "text", { required: false, placeholder: "https://…" }),
       input("rightsStatus", "Statut des droits", "choice", { required: false, choices: ["unverified", "licensed", "permission_granted", "public_domain", "restricted"], placeholder: "unverified" }),
       input("syncCdn", "Stockage en ligne du pêle-mêle", "choice", { required: false, choices: ["online", "local_only"], placeholder: "local_only" }),
+      input("narrativeRole", "Rôle narratif normalisé", "choice", { required: false, choices: NARRATIVE_ROLES, placeholder: "hook" }),
+      input("motionEnergy", "Énergie motion normalisée", "choice", { required: false, choices: MOTION_ENERGIES, placeholder: "kinetic" }),
+      input("mediaMode", "Mode média normalisé", "choice", { required: false, choices: MEDIA_MODES, placeholder: "graphic-only" }),
     ],
     steps: [],
     outputs: ["templates-hub/manifests/<slug>.v<version>.json", "templates-hub/references/<id>.v<version>.json", "templates-hub/boards/<shard>/<sha>.webp (ImageKit/Publitio/Cloudinary uniquement si configuré et demandé)", "templates-hub/skills/<skill-id>.md", "Commande d’indexation à lancer ensuite : editing-studio template index"],
+    estimatedDurationSeconds: 120,
+    timeoutSeconds: 900,
+    reversible: true,
+  },
+  {
+    id: "video.reference-ingest",
+    name: "Ingérer une référence sans créer de template générique",
+    type: "task",
+    family: "Motion · templates vidéo",
+    description: "Analyse une vidéo de référence et enregistre provenance, palette, beats et planches paginées sans écrire de manifeste ou de skill générique.",
+    agentRole: "ingestion de références visuelles",
+    language: "node",
+    risk: "write",
+    resources: { profile: "light", memoryMiB: 512, cpuThreads: 1, locks: [TEMPLATES_HUB_LOCK_NAME] },
+    entrypoint: "node tools/template-factory.mjs <url-ou-chemin-mp4> --mode reference_only [--slug <slug>] [--sync-cdn online|local_only]",
+    command: {
+      executable: process.execPath,
+      args: [
+        "tools/template-factory.mjs", arg("source"), "--mode", "reference_only",
+        arg("slug", { flag: "--slug" }), arg("referenceId", { flag: "--reference-id" }),
+        arg("creator", { flag: "--creator" }), arg("platform", { flag: "--platform" }),
+        arg("discoveryPageUrl", { flag: "--discovery-url" }), arg("originalPostUrl", { flag: "--post-url" }),
+        arg("sourceVideoUrl", { flag: "--source-video-url" }), arg("rightsStatus", { flag: "--rights-status" }),
+        arg("syncCdn", { flag: "--sync-cdn" }), arg("narrativeRole", { flag: "--narrative-role" }),
+        arg("motionEnergy", { flag: "--motion-energy" }), arg("mediaMode", { flag: "--media-mode" }),
+      ],
+    },
+    inputs: [
+      input("source", "Vidéo de référence : URL ou chemin MP4", "text", { required: true, placeholder: "https://exemple.tld/ref.mp4 ou scratch/ref.mp4" }),
+      input("slug", "Identifiant de référence (facultatif)", "text", { required: false, placeholder: "fable-hook-split" }),
+      input("referenceId", "Identifiant partagé de provenance", "text", { required: false, placeholder: "source-auteur-reel" }),
+      input("creator", "Créateur de la référence", "text", { required: false, placeholder: "@nom" }),
+      input("platform", "Plateforme d’origine", "text", { required: false, placeholder: "X, YouTube, Pinterest…" }),
+      input("discoveryPageUrl", "Page qui documente la référence", "text", { required: false, placeholder: "https://…" }),
+      input("originalPostUrl", "Publication originale", "text", { required: false, placeholder: "https://…" }),
+      input("sourceVideoUrl", "URL HTTPS du MP4 source", "text", { required: false, placeholder: "https://…" }),
+      input("rightsStatus", "Statut des droits", "choice", { required: false, choices: ["unverified", "licensed", "permission_granted", "public_domain", "restricted"], placeholder: "unverified" }),
+      input("syncCdn", "Stockage en ligne des planches", "choice", { required: false, choices: ["online", "local_only"], placeholder: "local_only" }),
+      input("narrativeRole", "Rôle narratif normalisé", "choice", { required: false, choices: NARRATIVE_ROLES, placeholder: "hook" }),
+      input("motionEnergy", "Énergie motion normalisée", "choice", { required: false, choices: MOTION_ENERGIES, placeholder: "kinetic" }),
+      input("mediaMode", "Mode média normalisé", "choice", { required: false, choices: MEDIA_MODES, placeholder: "graphic-only" }),
+    ],
+    steps: [],
+    outputs: ["templates-hub/references/<id>.v<version>.json", "templates-hub/boards/<shard>/<sha>.webp", "JSON référence, palette, beats et prochaine étape de rédaction"],
     estimatedDurationSeconds: 120,
     timeoutSeconds: 900,
     reversible: true,
@@ -1685,7 +1736,7 @@ export const AGENT_SCRIPTS = Object.freeze([
     agentRole: "générateur de pêle-mêle WebP",
     language: "node",
     risk: "write",
-    resources: { profile: "light", memoryMiB: 384, cpuThreads: 1, locks: [] },
+    resources: { profile: "light", memoryMiB: 384, cpuThreads: 1, locks: [TEMPLATES_HUB_LOCK_NAME] },
     entrypoint: "node tools/template-board-generator.mjs <chemin-video.mp4> [--rows 3|4]",
     command: { executable: process.execPath, args: ["tools/template-board-generator.mjs", arg("source"), "--rows", arg("rows")] },
     inputs: [
@@ -1707,7 +1758,7 @@ export const AGENT_SCRIPTS = Object.freeze([
     agentRole: "synchronisation multi-CDN sans carte bancaire",
     language: "node",
     risk: "write",
-    resources: { profile: "light", memoryMiB: 256, cpuThreads: 1, locks: [] },
+    resources: { profile: "light", memoryMiB: 256, cpuThreads: 1, locks: [TEMPLATES_HUB_LOCK_NAME] },
     entrypoint: "node tools/cdn-storage-pool.mjs <status|sync>",
     command: { executable: process.execPath, args: ["tools/cdn-storage-pool.mjs", arg("action")] },
     inputs: [

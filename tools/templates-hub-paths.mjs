@@ -2,6 +2,8 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { resolvePrimaryWorktreeRoot } from "./worktree-runtime.mjs";
 
+export const TEMPLATES_HUB_LOCK_NAME = "templates-hub-write";
+
 export const TEMPLATES_HUB_SUBDIRS = Object.freeze([
   "manifests",
   "bricks",

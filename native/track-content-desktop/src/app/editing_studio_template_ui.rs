@@ -9,7 +9,7 @@ use super::editing_studio_theme::*;
 use crate::editing_studio::{
     TemplateCatalog, TemplateInstanceMetadata, TemplateManifest, TemplateParameter,
     TemplateParameterKind, Workspace as StudioWorkspace, find_any_manifest,
-    find_backdrop_track_entry, is_backdrop_track_name, load_template_catalog, parse_color,
+    find_backdrop_track_entry, is_backdrop_track_name, parse_color, refresh_catalog_if_needed,
 };
 
 const SCENE_CATEGORIES: [&str; 2] = ["motion", "title"];
@@ -101,12 +101,25 @@ fn cached_template_list(bricks: bool) -> Vec<TemplateManifest> {
     };
     let fresh = guard
         .as_ref()
-        .is_some_and(|(cached_at, _, _)| cached_at.elapsed() < Duration::from_secs(30));
+        .is_some_and(|(cached_at, _, _)| cached_at.elapsed() < Duration::from_secs(300));
     if !fresh {
-        let (scenes, brick_templates) = load_template_catalog()
-            .map(|catalog| template_lists_from_catalog(catalog))
-            .unwrap_or_default();
-        guard.replace((Instant::now(), scenes, brick_templates));
+        match refresh_catalog_if_needed(guard.is_none()) {
+            Ok(Some(catalog)) => {
+                let (scenes, brick_templates) = template_lists_from_catalog(catalog);
+                guard.replace((Instant::now(), scenes, brick_templates));
+            }
+            Ok(None) => {
+                if let Some((cached_at, _, _)) = guard.as_mut() {
+                    *cached_at = Instant::now();
+                }
+            }
+            Err(_) if guard.is_some() => {
+                if let Some((cached_at, _, _)) = guard.as_mut() {
+                    *cached_at = Instant::now();
+                }
+            }
+            Err(_) => {}
+        }
     }
     guard
         .as_ref()
@@ -2095,6 +2108,72 @@ fn render_template_parameter(
                 .changed()
             {
                 parameters.insert(parameter.key.clone(), json!(value));
+                true
+            } else {
+                false
+            }
+        }
+        TemplateParameterKind::Number => {
+            let minimum = parameter
+                .min_number
+                .or_else(|| parameter.minimum.map(|v| v as f64))
+                .unwrap_or(0.0);
+            let maximum = parameter
+                .max_number
+                .or_else(|| parameter.maximum.map(|v| v as f64))
+                .unwrap_or(100.0);
+            let mut value = parameters
+                .get(&parameter.key)
+                .and_then(Value::as_f64)
+                .unwrap_or(minimum);
+            ui.add_space(4.0);
+            ui.label(&parameter.label);
+            if ui
+                .add(egui::Slider::new(&mut value, minimum..=maximum))
+                .changed()
+            {
+                parameters.insert(parameter.key.clone(), json!(value));
+                true
+            } else {
+                false
+            }
+        }
+        TemplateParameterKind::Boolean => {
+            let mut checked = parameters
+                .get(&parameter.key)
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            ui.add_space(4.0);
+            if ui.checkbox(&mut checked, &parameter.label).changed() {
+                parameters.insert(parameter.key.clone(), Value::Bool(checked));
+                true
+            } else {
+                false
+            }
+        }
+        TemplateParameterKind::Enum => {
+            let options = parameter.options.as_deref().unwrap_or(&[]);
+            let current = parameters
+                .get(&parameter.key)
+                .and_then(Value::as_str)
+                .unwrap_or_else(|| options.first().map(String::as_str).unwrap_or(""))
+                .to_owned();
+            let mut selection = current.clone();
+            ui.add_space(4.0);
+            ui.label(&parameter.label);
+            egui::ComboBox::from_id_salt((
+                "motion-template-enum",
+                instance_id,
+                parameter.key.as_str(),
+            ))
+            .selected_text(if selection.is_empty() { "—" } else { &selection })
+            .show_ui(ui, |ui| {
+                for option in options {
+                    ui.selectable_value(&mut selection, option.clone(), option);
+                }
+            });
+            if selection != current {
+                parameters.insert(parameter.key.clone(), Value::String(selection));
                 true
             } else {
                 false

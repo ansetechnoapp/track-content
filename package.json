@@ -32,6 +32,7 @@
     "video:motion-sequence-render": "node tools/agent-script-manager.mjs run video.motion-sequence-render --project-id cli-local",
     "motion:style-extractor": "node tools/motion-style-extractor.mjs",
     "motion:template-factory": "node tools/template-factory.mjs",
+    "motion:reference-ingest": "node tools/template-factory.mjs --mode reference_only",
     "motion:template-board": "node tools/template-board-generator.mjs",
     "motion:cdn-pool": "node tools/cdn-storage-pool.mjs",
     "capcut:caption-preflight": "node tools/capcut-caption-native-runner.mjs --action preflight",

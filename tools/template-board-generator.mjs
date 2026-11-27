@@ -12,10 +12,12 @@ import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { ensureTemplatesHubLayout } from "./templates-hub-paths.mjs";
+import { ensureTemplatesHubLayout, TEMPLATES_HUB_LOCK_NAME } from "./templates-hub-paths.mjs";
 import { probeVideo } from "./video-media-probe.mjs";
+import { withResourceLease } from "./resource-scheduler.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
+const RESOURCES = Object.freeze({ profile: "light", memoryMiB: 384, cpuThreads: 1, locks: [TEMPLATES_HUB_LOCK_NAME] });
 
 export function resolveFfmpegTools() {
   const configured = String(process.env.TRACK_CONTENT_DESKTOP_FFMPEG_PATH || process.env.FFMPEG_PATH || "").trim();
@@ -63,41 +65,48 @@ export function boardShardPath(boardsDir, sha256) {
  * Sélectionne N instants représentatifs répartis sur les coupes détectées et la durée totale.
  */
 export function selectBoardTimestamps(durationSeconds, sceneTimes = [], targetCount = 12) {
-  const count = Math.max(4, Math.min(16, targetCount));
+  const duration = Number(durationSeconds);
+  if (!Number.isFinite(duration) || duration <= 0) throw new Error("La durée de la vidéo doit être positive.");
+  const count = Math.max(4, Math.min(16, Math.floor(targetCount)));
   const picked = [];
-  const minGap = Math.max(0.15, durationSeconds / (count * 2.2));
+  const minGap = Math.max(0.001, duration / (count * 1.5));
   const candidates = [
-    0.15,
-    ...sceneTimes.map((t) => Math.min(Math.max(0.1, t + 0.12), Math.max(0.2, durationSeconds - 0.2))),
+    Math.min(0.05, duration * 0.1),
+    ...sceneTimes.map((t) => Math.min(Math.max(0.1, Number(t) + 0.12), Math.max(0.001, duration - 0.05))),
   ];
-  for (let i = 0; i < count; i += 1) {
-    candidates.push(((i + 0.5) * durationSeconds) / count);
-  }
+  for (let i = 0; i < count; i += 1) candidates.push(((i + 0.5) * duration) / count);
   candidates.sort((a, b) => a - b);
-  for (const t of candidates) {
-    if (t < 0 || t >= durationSeconds) continue;
-    if (!picked.length || t - picked[picked.length - 1] >= minGap) {
-      picked.push(Number(t.toFixed(3)));
-    }
+  for (const candidate of candidates) {
+    const timestamp = Math.min(Math.max(0.001, candidate), duration - 0.001);
+    if (!picked.length || timestamp - picked[picked.length - 1] >= minGap) picked.push(timestamp);
     if (picked.length === count) break;
   }
-  while (picked.length < count) {
-    const next = Number((((picked.length + 0.5) * durationSeconds) / count).toFixed(3));
-    picked.push(Math.min(Math.max(0.05, next), Math.max(0.1, durationSeconds - 0.05)));
+  for (let i = 0; picked.length < count; i += 1) {
+    const timestamp = Math.min(Math.max(0.001, ((i + 0.5) * duration) / count), duration - 0.001);
+    if (!picked.length || timestamp > picked[picked.length - 1]) picked.push(timestamp);
   }
-  return picked.slice(0, count);
+  return picked.slice(0, count).map((timestamp) => Number(timestamp.toFixed(6)));
 }
 
 /**
  * Génère un Pêle-mêle Augmenté WebP (4 colonnes × 3 ou 4 rangées, 1080px de large)
  * et le range dans `<templates-hub>/boards/<aa>/<bb>/<sha256>.webp`.
  */
-export async function generateAugmentedBoard(videoPath, {
+export async function generateAugmentedBoard(videoPath, options = {}) {
+  return withResourceLease(RESOURCES, () => generateAugmentedBoardUnlocked(videoPath, options));
+}
+
+async function generateAugmentedBoardUnlocked(videoPath, {
   columns = 4,
-  rows = 3,
+  rows = 4,
   tileWidth = 270,
   webpQuality = 58,
   sceneTimes = [],
+  timestamps = null,
+  page = 1,
+  pageCount = 1,
+  startSeconds = 0,
+  endSeconds = null,
   tempDir = null,
   hubOptions = {},
 } = {}) {
@@ -107,7 +116,7 @@ export async function generateAugmentedBoard(videoPath, {
   const { ffmpeg, ffprobe } = resolveFfmpegTools();
   const probe = probeVideo(videoPath, { ffprobe });
   const totalSlots = columns * rows;
-  const timestamps = selectBoardTimestamps(probe.durationSeconds, sceneTimes, totalSlots);
+  const selectedTimestamps = timestamps || selectBoardTimestamps(probe.durationSeconds, sceneTimes, totalSlots);
 
   const layout = await ensureTemplatesHubLayout(hubOptions);
   const workDir = tempDir || path.join(layout.boardsDir, `.tmp-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
@@ -118,7 +127,7 @@ export async function generateAugmentedBoard(videoPath, {
     const tileHeight = Math.max(120, Math.round(tileWidth * (probe.height / Math.max(1, probe.width))));
     const evenTileHeight = tileHeight % 2 === 0 ? tileHeight : tileHeight + 1;
 
-    for (const [index, ts] of timestamps.entries()) {
+    for (const [index, ts] of selectedTimestamps.entries()) {
       const tilePath = path.join(workDir, `tile-${String(index).padStart(2, "0")}.png`);
       const label = `${ts.toFixed(1)}s`.replace(":", "\\:");
       const vfWithOverlay = [
@@ -178,11 +187,70 @@ export async function generateAugmentedBoard(videoPath, {
       height: rows * evenTileHeight,
       columns,
       rows,
-      timestamps,
+      timestamps: selectedTimestamps,
+      page,
+      pageCount,
+      startSeconds,
+      endSeconds: endSeconds ?? probe.durationSeconds,
     };
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+export function planBoardWindows(durationSeconds, sceneTimes = [], maxTilesPerBoard = 16, maxPages = 4) {
+  const duration = Number(durationSeconds);
+  if (!Number.isFinite(duration) || duration <= 0) throw new Error("La durée de la vidéo doit être positive.");
+  const tiles = Math.max(4, Math.min(16, Math.floor(maxTilesPerBoard)));
+  const pageCount = Math.max(1, Math.min(4, Math.floor(maxPages), Math.ceil((sceneTimes.length + 2) / tiles)));
+  if (pageCount === 1) {
+    return [{ startSeconds: 0, endSeconds: duration, sceneTimes: [...sceneTimes], timestamps: null }];
+  }
+  const points = [0, ...sceneTimes, duration];
+  const windows = [];
+  for (let page = 0; page < pageCount; page += 1) {
+    const startIndex = Math.round((page * points.length) / pageCount);
+    const endIndex = Math.round(((page + 1) * points.length) / pageCount);
+    const startSeconds = points[startIndex];
+    const endSeconds = page === pageCount - 1 ? duration : points[Math.min(endIndex, points.length - 1)];
+    const localCuts = sceneTimes.filter((time) => time >= startSeconds && time < endSeconds).map((time) => time - startSeconds);
+    windows.push({
+      startSeconds,
+      endSeconds,
+      sceneTimes: localCuts,
+      timestamps: selectBoardTimestamps(endSeconds - startSeconds, localCuts, tiles).map((time) => Number((startSeconds + time).toFixed(6))),
+    });
+  }
+  return windows;
+}
+
+export async function generateBoardSet(videoPath, {
+  columns = 4,
+  rows = 4,
+  maxTilesPerBoard = 16,
+  maxPages = 4,
+  sceneTimes = [],
+  ...options
+} = {}) {
+  return withResourceLease(RESOURCES, async () => {
+    const probe = probeVideo(videoPath, { ...resolveFfmpegTools(), ...(options.probeTools || {}) });
+    const windows = planBoardWindows(probe.durationSeconds, sceneTimes, maxTilesPerBoard, maxPages);
+    const boards = [];
+    for (const [index, window] of windows.entries()) {
+      boards.push(await generateAugmentedBoardUnlocked(videoPath, {
+        ...options,
+        columns,
+        rows,
+        sceneTimes: window.sceneTimes,
+        timestamps: window.timestamps,
+        page: index + 1,
+        pageCount: windows.length,
+        startSeconds: window.startSeconds,
+        endSeconds: window.endSeconds,
+      }));
+    }
+    return { primaryBoard: boards[0], boards };
+  });
 }
 
 function buildXstackLayout(columns, rows, cellW, cellH) {

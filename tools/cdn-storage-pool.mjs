@@ -10,19 +10,22 @@
  * Fonctionne en mode local-first si aucune variable CDN n'est renseignée dans `.env`.
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { readdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { ensureTemplatesHubLayout } from "./templates-hub-paths.mjs";
+import { ensureTemplatesHubLayout, TEMPLATES_HUB_LOCK_NAME } from "./templates-hub-paths.mjs";
 import { initializeWorktreeRuntime } from "./worktree-runtime.mjs";
+import { withResourceLease } from "./resource-scheduler.mjs";
 
 const SHARD_SOFT_CAPS_BYTES = Object.freeze({
   imagekit: Math.round(2.7 * 1024 ** 3),
   publitio: Math.round(4.5 * 1024 ** 3),
   cloudinary: Math.round(800 * 1024 ** 2),
 });
+const RESOURCES = Object.freeze({ profile: "light", memoryMiB: 256, cpuThreads: 1, locks: [TEMPLATES_HUB_LOCK_NAME] });
+const HF_ENDPOINT = "https://huggingface.co";
 
 export function detectConfiguredProviders(env = process.env) {
   const imagekitReady = Boolean(
@@ -58,7 +61,7 @@ async function loadQuotaLedger(hubRoot) {
     return {
       path: ledgerPath,
       data: {
-        schemaVersion: 1,
+        schemaVersion: 2,
         providers: {
           imagekit: { uploadedBytes: 0, filesCount: 0 },
           publitio: { uploadedBytes: 0, filesCount: 0 },
@@ -68,12 +71,17 @@ async function loadQuotaLedger(hubRoot) {
       },
     };
   }
-  const parsed = JSON.parse(await readFile(ledgerPath, "utf8"));
-  return { path: ledgerPath, data: parsed };
+  const data = JSON.parse(await readFile(ledgerPath, "utf8"));
+  data.schemaVersion = 2;
+  data.providers ||= {};
+  data.boards ||= {};
+  return { path: ledgerPath, data };
 }
 
 async function saveQuotaLedger(ledgerPath, data) {
-  await writeFile(ledgerPath, JSON.stringify(data, null, 2) + "\n", "utf8");
+  const temporary = `${ledgerPath}.${randomUUID()}.pending`;
+  await writeFile(temporary, JSON.stringify(data, null, 2) + "\n", { encoding: "utf8", flag: "wx" });
+  await rename(temporary, ledgerPath);
 }
 
 function chooseOrderedProviders(providersStatus, ledgerData) {
@@ -81,11 +89,24 @@ function chooseOrderedProviders(providersStatus, ledgerData) {
   for (const name of ["imagekit", "publitio", "cloudinary"]) {
     if (!providersStatus[name]?.configured) continue;
     const used = Number(ledgerData.providers?.[name]?.uploadedBytes || 0);
-    if (used < providersStatus[name].softCapBytes) {
-      ordered.push(name);
-    }
+    if (used < providersStatus[name].softCapBytes) ordered.push(name);
   }
   return ordered;
+}
+
+export function normalizeImageKitUrl(rawUrl) {
+  const url = new URL(String(rawUrl));
+  url.searchParams.set("tr", "orig-true");
+  return url.toString();
+}
+
+function isImageKitUrl(rawUrl) {
+  try {
+    const hostname = new URL(String(rawUrl)).hostname.toLowerCase();
+    return hostname === "imagekit.io" || hostname.endsWith(".imagekit.io") || hostname.endsWith(".ik.imagekit.io");
+  } catch {
+    return false;
+  }
 }
 
 export async function uploadToImageKit(fileBuffer, fileName, env) {
@@ -107,7 +128,7 @@ export async function uploadToImageKit(fileBuffer, fileName, env) {
   if (!response.ok || !payload.url) {
     throw new Error(`ImageKit upload échoué (${response.status}) : ${payload.message || "réponse invalide"}`);
   }
-  return String(payload.url);
+  return normalizeImageKitUrl(payload.url);
 }
 
 export async function uploadToPublitio(fileBuffer, publicId, env) {
@@ -149,7 +170,6 @@ export async function uploadToCloudinary(fileBuffer, publicId, env) {
   form.append("file", new Blob([fileBuffer], { type: "image/webp" }), `${publicId}.webp`);
   form.append("public_id", `track-content-boards/${publicId}`);
 
-  // Si API key + secret sont présents, signer la requête (évite l'erreur 400 des presets signés par défaut).
   if (apiKey && apiSecret) {
     const timestamp = String(Math.floor(Date.now() / 1000));
     const params = { public_id: `track-content-boards/${publicId}`, timestamp };
@@ -161,7 +181,7 @@ export async function uploadToCloudinary(fileBuffer, publicId, env) {
     const signature = createHash("sha1").update(toSign).digest("hex");
     if (preset) form.append("upload_preset", preset);
     form.append("api_key", apiKey);
-    form.append("timestamp", timestamp);
+    form.append("api_timestamp", timestamp);
     form.append("signature", signature);
   } else {
     form.append("upload_preset", preset);
@@ -175,29 +195,148 @@ export async function uploadToCloudinary(fileBuffer, publicId, env) {
   if (!response.ok || !payload.secure_url) {
     throw new Error(`Cloudinary upload échoué (${response.status}) : ${payload.error?.message || "réponse invalide"}`);
   }
-  // URL brute sans aucune transformation pour préserver les 25 crédits mensuels gratuits.
   return String(payload.secure_url);
 }
 
-export async function uploadBoardToPool(webpPath, { sha256 = null, env = process.env, hubOptions = {} } = {}) {
+export async function verifyRemoteBoardHash(url, bytes, digest, { fetchImpl = fetch } = {}) {
+  const response = await fetchImpl(String(url), { redirect: "follow" });
+  if (!response.ok) throw new Error(`Vérification CDN refusée (${response.status}).`);
+  const remoteBytes = Buffer.from(await response.arrayBuffer());
+  const remoteDigest = createHash("sha256").update(remoteBytes).digest("hex");
+  if (remoteDigest !== String(digest).toLowerCase()) {
+    throw new Error(`Intégrité CDN invalide : SHA-256 ${remoteDigest} au lieu de ${digest}.`);
+  }
+  if (remoteBytes.length !== bytes.length) throw new Error("La taille du WebP distant diffère du fichier local.");
+  const contentType = String(response.headers.get("content-type") || "").toLowerCase();
+  if (contentType && !contentType.startsWith("image/webp")) throw new Error(`Type CDN inattendu : ${contentType}.`);
+}
+
+async function responseJson(response, label) {
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(`${label} refusé (${response.status}) : ${payload.error || payload.message || "réponse invalide"}`);
+  }
+  return payload;
+}
+
+export async function backupBoardToHuggingFace(bytes, digest, env = process.env, { fetchImpl = fetch } = {}) {
+  const token = String(env.HF_TOKEN || "").trim();
+  const repoId = String(env.HF_TEMPLATES_DATASET_REPO || "").trim();
+  if (!token || !/^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(repoId)) {
+    throw new Error("HF_TOKEN et HF_TEMPLATES_DATASET_REPO (owner/repo) sont requis pour la sauvegarde froide.");
+  }
+  const sha256 = String(digest).toLowerCase();
+  if (!/^[0-9a-f]{64}$/u.test(sha256)) throw new Error("Empreinte SHA-256 Hugging Face invalide.");
+  const pathInRepo = `boards/${sha256.slice(0, 2)}/${sha256.slice(2, 4)}/${sha256}.webp`;
+  const headers = { Authorization: `Bearer ${token}` };
+  const preupload = await responseJson(await fetchImpl(`${HF_ENDPOINT}/api/datasets/${repoId}/preupload/main`, {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ files: [{ path: pathInRepo, sample: bytes.subarray(0, 512).toString("base64"), size: bytes.length }] }),
+  }), "Préupload Hugging Face");
+  const file = preupload.files?.find((entry) => entry.path === pathInRepo);
+  if (!file || !["regular", "lfs"].includes(file.uploadMode)) throw new Error("Mode d’upload Hugging Face invalide.");
+  if (file.shouldIgnore) throw new Error("Le dépôt Hugging Face ignore ce chemin via .gitignore.");
+
+  let commitItem;
+  if (file.uploadMode === "regular") {
+    commitItem = { key: "file", value: { path: pathInRepo, encoding: "base64", content: bytes.toString("base64") } };
+  } else {
+    const lfsHeaders = { ...headers, Accept: "application/vnd.git-lfs+json", "Content-Type": "application/vnd.git-lfs+json" };
+    const batch = await responseJson(await fetchImpl(`${HF_ENDPOINT}/datasets/${repoId}.git/info/lfs/objects/batch`, {
+      method: "POST",
+      headers: lfsHeaders,
+      body: JSON.stringify({ operation: "upload", transfers: ["basic"], objects: [{ oid: sha256, size: bytes.length }], hash_algo: "sha256" }),
+    }), "Batch LFS Hugging Face");
+    const object = batch.objects?.find((entry) => entry.oid === sha256);
+    if (!object) throw new Error("Objet LFS Hugging Face absent de la réponse.");
+    if (object.error) throw new Error(`LFS Hugging Face : ${object.error.message || "erreur inconnue"}`);
+    if (object.actions?.upload?.href) {
+      const uploadResponse = await fetchImpl(object.actions.upload.href, { method: "PUT", body: bytes });
+      if (!uploadResponse.ok) throw new Error(`Upload LFS Hugging Face refusé (${uploadResponse.status}).`);
+      if (object.actions.verify?.href) {
+        const verifyResponse = await fetchImpl(object.actions.verify.href, {
+          method: "POST",
+          headers: lfsHeaders,
+          body: JSON.stringify({ oid: sha256, size: bytes.length }),
+        });
+        if (!verifyResponse.ok) throw new Error(`Vérification LFS Hugging Face refusée (${verifyResponse.status}).`);
+      }
+    }
+    commitItem = { key: "lfsFile", value: { path: pathInRepo, algo: "sha256", oid: sha256, size: bytes.length } };
+  }
+
+  const ndjson = [
+    { key: "header", value: { summary: `Backup template board ${sha256}`, description: "Track Content cold backup" } },
+    commitItem,
+  ].map((item) => JSON.stringify(item)).join("\n") + "\n";
+  const commit = await responseJson(await fetchImpl(`${HF_ENDPOINT}/api/datasets/${repoId}/commit/main`, {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/x-ndjson" },
+    body: ndjson,
+  }), "Commit Hugging Face");
+  if (!commit.commitOid) throw new Error("Commit Hugging Face sans commitOid.");
+  return { provider: "huggingface", repoId, path: pathInRepo, commitOid: commit.commitOid };
+}
+
+async function runColdBackup(bytes, digest, env, enabled) {
+  if (!enabled || !detectConfiguredProviders(env).huggingface.configured) return null;
+  try {
+    return { status: "uploaded", ...await backupBoardToHuggingFace(bytes, digest, env) };
+  } catch (error) {
+    return { status: "failed", error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+export async function uploadBoardToPool(webpPath, {
+  sha256 = null,
+  env = process.env,
+  hubOptions = {},
+  verifyHash = true,
+  coldBackup = false,
+} = {}) {
+  return withResourceLease(RESOURCES, () => uploadBoardToPoolUnlocked(webpPath, { sha256, env, hubOptions, verifyHash, coldBackup }));
+}
+
+async function uploadBoardToPoolUnlocked(webpPath, { sha256, env, hubOptions, verifyHash, coldBackup }) {
   const layout = await ensureTemplatesHubLayout(hubOptions);
   const bytes = await readFile(webpPath);
-  const digest = sha256 || createHash("sha256").update(bytes).digest("hex");
+  const digest = (sha256 || createHash("sha256").update(bytes).digest("hex")).toLowerCase();
+  if (!/^[0-9a-f]{64}$/u.test(digest)) throw new Error("Empreinte SHA-256 du pêle-mêle invalide.");
   const { path: ledgerPath, data: ledger } = await loadQuotaLedger(layout.hubRoot);
   const existing = ledger.boards?.[digest];
   if (existing?.urls?.length) {
-    return { sha256: digest, synced: true, provider: existing.provider, urls: existing.urls, cachedInLedger: true };
+    const urls = existing.urls.map((url) => (isImageKitUrl(url) ? normalizeImageKitUrl(url) : url));
+    const changed = urls.some((url, index) => url !== existing.urls[index]);
+    if (changed) {
+      existing.urls = urls;
+      await saveQuotaLedger(ledgerPath, ledger);
+    }
+    const backup = await runColdBackup(bytes, digest, env, coldBackup);
+    if (backup) {
+      existing.coldBackup = backup;
+      await saveQuotaLedger(ledgerPath, ledger);
+    }
+    return { sha256: digest, synced: true, provider: existing.provider, urls, cachedInLedger: true, coldBackup: backup || existing.coldBackup || null };
   }
 
+  const backup = await runColdBackup(bytes, digest, env, coldBackup);
   const providersStatus = detectConfiguredProviders(env);
   const candidates = chooseOrderedProviders(providersStatus, ledger);
   if (!candidates.length) {
+    if (backup) {
+      ledger.boards[digest] = { provider: "local_only", bytes: bytes.length, urls: [], coldBackup: backup, updatedAt: new Date().toISOString() };
+      await saveQuotaLedger(ledgerPath, ledger);
+    }
     return {
       sha256: digest,
       synced: false,
       provider: "local_only",
       urls: [],
-      reason: "Aucun compte CDN (ImageKit/Publitio/Cloudinary) configuré dans .env : pêle-mêle conservé en local.",
+      coldBackup: backup,
+      reason: backup?.status === "uploaded"
+        ? "Aucun CDN configuré ; pêle-mêle local avec sauvegarde froide Hugging Face."
+        : "Aucun compte CDN (ImageKit/Publitio/Cloudinary) configuré dans .env : pêle-mêle conservé en local.",
     };
   }
 
@@ -210,15 +349,15 @@ export async function uploadBoardToPool(webpPath, { sha256 = null, env = process
       if (candidate === "imagekit") url = await uploadToImageKit(bytes, fileName, env);
       else if (candidate === "publitio") url = await uploadToPublitio(bytes, digest, env);
       else url = await uploadToCloudinary(bytes, digest, env);
+      if (verifyHash) await verifyRemoteBoardHash(url, bytes, digest);
       provider = candidate;
       break;
     } catch (error) {
       errors.push(`${candidate}: ${error instanceof Error ? error.message : String(error)}`);
+      url = null;
     }
   }
-  if (!provider || !url) {
-    throw new Error(`Tous les CDN du pool ont échoué : ${errors.join(" | ")}`);
-  }
+  if (!provider || !url) throw new Error(`Tous les CDN du pool ont échoué : ${errors.join(" | ")}`);
 
   ledger.providers[provider] = ledger.providers[provider] || { uploadedBytes: 0, filesCount: 0 };
   ledger.providers[provider].uploadedBytes += bytes.length;
@@ -228,9 +367,10 @@ export async function uploadBoardToPool(webpPath, { sha256 = null, env = process
     bytes: bytes.length,
     urls: [url],
     uploadedAt: new Date().toISOString(),
+    ...(backup ? { coldBackup: backup } : {}),
   };
   await saveQuotaLedger(ledgerPath, ledger);
-  return { sha256: digest, synced: true, provider, urls: [url], cachedInLedger: false };
+  return { sha256: digest, synced: true, provider, urls: [url], cachedInLedger: false, coldBackup: backup };
 }
 
 async function listJsonFilesRecursive(dir, depth = 0) {
@@ -245,29 +385,55 @@ async function listJsonFilesRecursive(dir, depth = 0) {
   return files;
 }
 
-export async function syncAllLocalBoards({ env = process.env, hubOptions = {} } = {}) {
-  const layout = await ensureTemplatesHubLayout(hubOptions);
-  const manifestFiles = [
-    ...await listJsonFilesRecursive(layout.manifestsDir),
-    ...await listJsonFilesRecursive(layout.bricksDir),
-  ];
-  const results = [];
-  for (const file of manifestFiles) {
-    const manifest = JSON.parse(await readFile(file, "utf8"));
-    const sha = String(manifest.boardSha256 || "").toLowerCase();
-    if (!/^[0-9a-f]{64}$/u.test(sha)) continue;
-    const localBoard = path.join(layout.boardsDir, sha.slice(0, 2), sha.slice(2, 4), `${sha}.webp`);
-    if (!existsSync(localBoard)) continue;
-    if (Array.isArray(manifest.boardUrls) && manifest.boardUrls.length > 0) continue;
-
-    const uploaded = await uploadBoardToPool(localBoard, { sha256: sha, env, hubOptions });
-    if (uploaded.synced && uploaded.urls.length) {
-      manifest.boardUrls = uploaded.urls;
-      await writeFile(file, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+export async function syncAllLocalBoards({ env = process.env, hubOptions = {}, coldBackup = false } = {}) {
+  return withResourceLease(RESOURCES, async () => {
+    const layout = await ensureTemplatesHubLayout(hubOptions);
+    const { path: ledgerPath, data: ledger } = await loadQuotaLedger(layout.hubRoot);
+    let ledgerChanged = false;
+    for (const entry of Object.values(ledger.boards)) {
+      if (!Array.isArray(entry.urls)) continue;
+      const normalized = entry.urls.map((url) => (isImageKitUrl(url) ? normalizeImageKitUrl(url) : url));
+      if (normalized.some((url, index) => url !== entry.urls[index])) {
+        entry.urls = normalized;
+        ledgerChanged = true;
+      }
     }
-    results.push({ templateId: manifest.id, ...uploaded });
-  }
-  return results;
+    if (ledgerChanged) await saveQuotaLedger(ledgerPath, ledger);
+
+    const manifestFiles = [
+      ...await listJsonFilesRecursive(layout.manifestsDir),
+      ...await listJsonFilesRecursive(layout.bricksDir),
+    ];
+    const results = [];
+    for (const file of manifestFiles) {
+      const manifest = JSON.parse(await readFile(file, "utf8"));
+      const sha = String(manifest.boardSha256 || "").toLowerCase();
+      if (!/^[0-9a-f]{64}$/u.test(sha)) continue;
+      const localBoard = path.join(layout.boardsDir, sha.slice(0, 2), sha.slice(2, 4), `${sha}.webp`);
+      if (!existsSync(localBoard)) continue;
+      const originalUrls = Array.isArray(manifest.boardUrls) ? manifest.boardUrls : [];
+      const normalizedUrls = originalUrls.map((url) => (isImageKitUrl(url) ? normalizeImageKitUrl(url) : url));
+      let uploaded = null;
+      if (!normalizedUrls.length) uploaded = await uploadBoardToPool(localBoard, { sha256: sha, env, hubOptions, coldBackup });
+      else if (coldBackup) {
+        const bytes = await readFile(localBoard);
+        const backup = await runColdBackup(bytes, sha, env, true);
+        const entry = ledger.boards[sha] ||= { provider: "external", bytes: bytes.length, urls: normalizedUrls };
+        entry.urls = normalizedUrls;
+        if (backup) entry.coldBackup = backup;
+        await saveQuotaLedger(ledgerPath, ledger);
+      }
+      if (normalizedUrls.some((url, index) => url !== originalUrls[index])) {
+        manifest.boardUrls = normalizedUrls;
+        await writeFile(file, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+      } else if (uploaded?.synced && uploaded.urls.length) {
+        manifest.boardUrls = uploaded.urls;
+        await writeFile(file, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+      }
+      results.push({ templateId: manifest.id, ...(uploaded || { sha256: sha, synced: true, urls: normalizedUrls, cachedInLedger: true }) });
+    }
+    return results;
+  });
 }
 
 export async function statusReport({ env = process.env, hubOptions = {} } = {}) {
@@ -285,14 +451,15 @@ export async function statusReport({ env = process.env, hubOptions = {} } = {}) 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   initializeWorktreeRuntime();
   const action = process.argv[2] || "status";
+  const coldBackup = process.argv.includes("--cold-backup") || action === "sync";
   if (action === "status") {
     console.log(JSON.stringify(await statusReport(), null, 2));
   } else if (action === "upload") {
     const target = process.argv[3];
-    if (!target) throw new Error("Utilisation : node tools/cdn-storage-pool.mjs upload <chemin.webp>");
-    console.log(JSON.stringify(await uploadBoardToPool(path.resolve(target)), null, 2));
+    if (!target) throw new Error("Utilisation : node tools/cdn-storage-pool.mjs upload <chemin.webp> [--cold-backup]");
+    console.log(JSON.stringify(await uploadBoardToPool(path.resolve(target), { coldBackup }), null, 2));
   } else if (action === "sync") {
-    console.log(JSON.stringify(await syncAllLocalBoards(), null, 2));
+    console.log(JSON.stringify(await syncAllLocalBoards({ coldBackup }), null, 2));
   } else {
     throw new Error(`Action inconnue : ${action} (attendu : status | upload | sync).`);
   }

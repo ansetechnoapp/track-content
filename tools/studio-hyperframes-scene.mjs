@@ -1,4 +1,9 @@
 import { renderImageSequencerMarkup } from "./studio-hyperframes-image-sequencer.mjs";
+import {
+  codeMotionBridgeScript,
+  codeMotionFrameMarkup,
+  codeMotionRuntimesForLayers,
+} from "./studio-code-motion.mjs";
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/gu, (character) => ({
@@ -791,6 +796,12 @@ export function makeSceneHtml(prepared, assetUrl) {
   const offsetY = (prepared.height - sourceHeight * renderScale) / 2;
   const maxDepthLayers = { light: 2, balanced: 4, cinematic: 8 }[prepared.costProfile];
   if (!maxDepthLayers) throw new Error("Le profil créatif du rendu est invalide.");
+  const codeMotionLayers = prepared.layers.map((layer) => ({
+    ...layer,
+    codeMotion: layer.codeMotion || layer.boxStyle?.codeMotion || null,
+  }));
+  const codeMotionRuntimes = codeMotionRuntimesForLayers(codeMotionLayers);
+  const hasCodeMotion = Object.keys(codeMotionRuntimes).length > 0;
   const kindOrder = { video: 0, image: 1, sequencer: 1.5, graphic: 2, text: 2.1, motion: 3, quiz: 4 };
   const sortedLayers = [...prepared.layers].filter((layer) => layer.visible).sort((left, right) =>
     left.trackIndex - right.trackIndex || kindOrder[left.kind] - kindOrder[right.kind] || left.order - right.order);
@@ -950,6 +961,7 @@ export function makeSceneHtml(prepared, assetUrl) {
         return output;
       }).join("");
       const styles = textStyle(layer, zIndex);
+      const codeMotion = layer.codeMotion || layer.boxStyle?.codeMotion || null;
       const flagPattern = layer.boxStyle?.proceduralFlagPattern;
       const motionPattern = isMotionPattern(layer.boxStyle?.proceduralPattern) ? layer.boxStyle.proceduralPattern : null;
       const vectorRig = layer.boxStyle?.vectorRig || null;
@@ -971,7 +983,7 @@ export function makeSceneHtml(prepared, assetUrl) {
           + (htmlWidget.css_template || htmlWidget.cssTemplate ? "<style>" + String(htmlWidget.css_template || htmlWidget.cssTemplate).replace(/<\/style/giu, "") + "</style>" : "")
           + String(htmlWidget.html_template || htmlWidget.htmlTemplate || "") + "</div>"
         : "";
-      motion = (motionPattern || vectorRig)
+      motion = !codeMotion && (motionPattern || vectorRig)
         ? (() => {
             const accent = color(layer.color, "La couleur du texte");
             return {
@@ -987,9 +999,10 @@ export function makeSceneHtml(prepared, assetUrl) {
         : null;
       html = "<div id=\"" + escapeHtml(layer.clipId) + "\" class=\"clip\" data-start=\"" + timing.start
         + "\" data-duration=\"" + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" style=\""
-        + styles.join(";") + "\">" + motionSvg + widgetMarkup
-        + "<span" + (motionPattern ? " data-motion-text=\"\"" : "") + ">" + body + "</span>" + flagStar + arrow + "</div>";
-      base.words = words;
+        + styles.join(";") + "\">" + (codeMotion ? codeMotionFrameMarkup(layer.clipId)
+          : motionSvg + widgetMarkup + "<span" + (motionPattern ? " data-motion-text=\"\"" : "") + ">" + body + "</span>" + flagStar + arrow)
+        + "</div>";
+      base.words = codeMotion ? [] : words;
     } else if (layer.kind === "graphic") {
       const boxStyle = layer.boxStyle || {};
       const x = number(layer.xPercent, 0, 100, "La position X du graphisme");
@@ -1004,11 +1017,16 @@ export function makeSceneHtml(prepared, assetUrl) {
       const styles = ["position:absolute", "left:" + x + "%", "top:" + y + "%", "transform:translate(-50%,-50%)",
         "width:" + width + "%", "height:" + height + "%", "overflow:hidden", "z-index:" + zIndex];
       if (fill) styles.push("background:" + fill);
-      if (border && borderWidth > 0) styles.push("border:" + borderWidth + "px solid " + border);
+      if (border && borderWidth > 0) styles.push("border:" + borderWidth + "px " + (layer.placeholderLabel ? "dashed " : "solid ") + border);
       if (radius > 0) styles.push("border-radius:" + radius + "px");
+      const placeholder = layer.placeholderLabel
+        ? "<span style=\"position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:6%;text-align:center;color:#e2e8f0;font:600 16px/1.25 sans-serif\">"
+          + escapeHtml(String(layer.placeholderLabel)) + "</span>"
+        : "";
       const motionPattern = isMotionPattern(boxStyle.proceduralPattern) ? boxStyle.proceduralPattern : null;
       const vectorRig = boxStyle.vectorRig || null;
       const htmlWidget = boxStyle.htmlWidget || null;
+      const codeMotion = layer.codeMotion || boxStyle.codeMotion || null;
       const svg = motionPattern || vectorRig
         ? "<svg data-motion-svg=\"\" aria-hidden=\"true\" viewBox=\"0 0 100 100\" preserveAspectRatio=\"none\" style=\"position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible\"></svg>"
         : "";
@@ -1022,8 +1040,8 @@ export function makeSceneHtml(prepared, assetUrl) {
       html = "<div id=\"" + escapeHtml(layer.clipId) + "\" class=\"clip\" role=\"img\" aria-label=\""
         + escapeHtml(layer.label || "Graphisme") + "\" data-start=\"" + timing.start + "\" data-duration=\""
         + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" style=\"" + styles.join(";")
-        + "\">" + svg + widget + "</div>";
-      motion = motionPattern || vectorRig
+        + "\">" + (codeMotion ? codeMotionFrameMarkup(layer.clipId) : svg + widget + placeholder) + "</div>";
+      motion = !codeMotion && (motionPattern || vectorRig)
         ? {
             pattern: motionPattern,
             vectorRig,
@@ -1052,11 +1070,20 @@ export function makeSceneHtml(prepared, assetUrl) {
       base,
       quiz,
       motion,
+      codeMotion: layer.codeMotion || layer.boxStyle?.codeMotion || null,
+      codeMotionParams: {
+        ...(layer.codeMotionParams || {}),
+        ...(layer.kind === "text" ? { text: String(layer.text || "") } : {}),
+        ...(layer.kind === "graphic" ? { label: String(layer.label || "") } : {}),
+        color: String(layer.color || "#ffffff"),
+        backgroundColor: layer.boxStyle?.backgroundColor || null,
+      },
     });
     return extraHtml + html;
   }).join("");
-  const sceneState = JSON.stringify({ compositionId: prepared.compositionId, duration, layers: timelineLayers }).replace(/</gu, "\\u003c");
-  const script = "(function(){const c=" + sceneState + ";let current=0;const nodes=new Map(c.layers.map(x=>[x.id,document.getElementById(x.id)]));"
+  const sceneState = JSON.stringify({ compositionId: prepared.compositionId, duration, runtimes: codeMotionRuntimes, layers: timelineLayers }).replace(/</gu, "\\u003c");
+  const script = (hasCodeMotion ? codeMotionBridgeScript(timelineLayers, codeMotionRuntimes) : "")
+    + "(function(){const c=" + sceneState + ";let current=0;const nodes=new Map(c.layers.map(x=>[x.id,document.getElementById(x.id)]));"
     + "function ease(k,t){if(typeof k==='string')return k==='hold'?0:t;const v=k||{};if(v.kind==='hold')return 0;if(v.kind!=='cubic_bezier')return t;"
     + "const bez=(u,a,b)=>3*(1-u)*(1-u)*u*a+3*(1-u)*u*u*b+u*u*u;let lo=0,hi=1;for(let i=0;i<22;i++){const m=(lo+hi)/2;if(bez(m,v.x1,v.x2)<t)lo=m;else hi=m;}return bez((lo+hi)/2,v.y1,v.y2);}"
     + "function value(keys,frame,fallback){if(!keys||!keys.length)return fallback;if(frame<=keys[0].frame)return keys[0].value;const last=keys[keys.length-1];if(frame>=last.frame)return last.value;"
@@ -1084,7 +1111,9 @@ export function makeSceneHtml(prepared, assetUrl) {
     + "for(const w of b.words||[]){const t=document.getElementById(w.id);if(!t)continue;const active=current>=w.start&&current<w.end;"
     + "if(w.reveal)t.style.opacity=current>=w.start?'1':'0';if(w.emphasize)t.style.transform=active?'scale(1.06)':'scale(1)';"
     + "if(active){for(const d of w.decorations){t.style.color=d.color;if(d.kind==='underline'){t.style.textDecoration='underline';t.style.textDecorationColor=d.color;t.style.textDecorationThickness=d.thickness+'px';}}}"
-    + "else{t.style.removeProperty('color');t.style.removeProperty('text-decoration');t.style.removeProperty('text-decoration-color');t.style.removeProperty('text-decoration-thickness');}}}}"
+    + "else{t.style.removeProperty('color');t.style.removeProperty('text-decoration');t.style.removeProperty('text-decoration-color');t.style.removeProperty('text-decoration-thickness');}}"
+    + "if(x.codeMotion){const local=x.clipProgressStart+current-x.start;if(local>=0&&local<x.clipDurationSeconds){const timeUs=Math.round(local*1000000),durationUs=Math.round(x.clipDurationSeconds*1000000);"
+    + "if(!Number.isSafeInteger(timeUs)||!Number.isSafeInteger(durationUs)||durationUs<=0)throw new Error('Le temps CodeMotion est hors limites.');codeMotionBridge.requestFrame(codeMotionBridge.states.get(x.id),timeUs,durationUs);}}}}"
     + "const tl={duration:function(){return c.duration;},totalDuration:function(){return c.duration;},time:function(v){if(arguments.length){apply(v);return this;}return current;},"
     + "seek:function(v){apply(v);return this;},progress:function(v){if(arguments.length){apply(Number(v)*c.duration);return this;}return c.duration?current/c.duration:0;},play:function(){return this;},pause:function(){return this;},paused:function(){return true;}};"
     + "window.__timelines=window.__timelines||{};window.__timelines[c.compositionId]=tl;apply(0);})();";
@@ -1092,7 +1121,8 @@ export function makeSceneHtml(prepared, assetUrl) {
   const html = "<!doctype html><html lang=\"fr\"><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width="
     + prepared.width + ",height=" + prepared.height + ",initial-scale=1\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none';"
     + "script-src 'self' 'unsafe-inline';style-src 'self' 'unsafe-inline';img-src 'self' data: " + escapeHtml(origin) + ";media-src 'self' "
-    + escapeHtml(origin) + ";font-src 'self' data:;connect-src 'self' " + escapeHtml(origin) + ";object-src 'none';base-uri 'none'\">"
+    + escapeHtml(origin) + ";font-src 'self' data:;connect-src 'self' " + escapeHtml(origin) + ";object-src 'none';base-uri 'none'"
+    + (hasCodeMotion ? ";frame-src 'self' blob:" : "") + "\">"
     + "<style>*{box-sizing:border-box}html,body{margin:0;width:" + prepared.width + "px;height:" + prepared.height
     + "px;overflow:hidden}body{position:relative;background:#080d0f}#root{position:relative;width:" + prepared.width + "px;height:" + prepared.height
     + "px;overflow:hidden;contain:layout paint size}#scene{position:absolute;left:" + offsetX + "px;top:" + offsetY

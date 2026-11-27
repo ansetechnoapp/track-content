@@ -50,7 +50,10 @@
     }
   ],
   "boardSha256": "cb07446740393b664bf51b784c162601780094640506fc6c4128f5a8dacb2337",
-  "reference": { "id": "fable-5-2-iamwesleysmits", "version": 1 },
+  "reference": {
+    "id": "fable-5-2-iamwesleysmits",
+    "version": 1
+  },
   "parameters": [
     {
       "key": "kicker",
@@ -350,6 +353,6 @@
     ]
   },
   "boardUrls": [
-    "https://ik.imagekit.io/lzhljqklj/track-content-boards/cb07446740393b664bf51b784c162601780094640506fc6c4128f5a8dacb2337.webp"
+    "https://ik.imagekit.io/lzhljqklj/track-content-boards/cb07446740393b664bf51b784c162601780094640506fc6c4128f5a8dacb2337.webp?tr=orig-true"
   ]
 }

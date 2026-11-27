@@ -976,12 +976,19 @@ impl NativePlaybackEngine {
             )
             .collect::<Vec<_>>();
         items.sort_by_key(|(track_index, kind, _)| (*track_index, *kind));
+        let code_motion_cache_covers_time = self.cached_motion_covers(time_us);
         for (_, _, item) in items {
             match item {
                 PaintItem::Texture(layer) => paint_preview_layer(&clip_painter, rect, layer),
-                PaintItem::Text(clip) => {
-                    paint_text_clip(&clip_painter, rect, composition, time_us, clip, true)
-                }
+                PaintItem::Text(clip) => paint_text_clip(
+                    &clip_painter,
+                    rect,
+                    composition,
+                    time_us,
+                    clip,
+                    true,
+                    code_motion_cache_covers_time,
+                ),
                 PaintItem::Graphic(clip) => {
                     let motion_layer = clip.as_motion_layer();
                     paint_text_clip(
@@ -991,6 +998,7 @@ impl NativePlaybackEngine {
                         time_us,
                         &motion_layer,
                         false,
+                        code_motion_cache_covers_time,
                     );
                 }
                 PaintItem::Quiz(clip) => quiz_painter::paint_quiz_clip(
@@ -1191,14 +1199,26 @@ impl NativePlaybackEngine {
         self.motion_cache_status = None;
     }
 
+    fn cached_motion_covers(&self, time_us: i64) -> bool {
+        self.active_cached_composition
+            && self.last_frame_ready
+            && self.error.is_none()
+            && self.motion_cache.as_ref().is_some_and(|cache| {
+                cache.ready
+                    && cache.entry.as_ref().is_some_and(|entry| {
+                        let (start_us, end_us) = entry.render_range();
+                        start_us <= time_us && time_us < end_us
+                    })
+            })
+    }
+
     fn start_motion_cache(
         &mut self,
         composition: &Composition,
         edit_revision: u64,
         solo_track_id: Option<&str>,
     ) {
-        let needs_cache = !composition.text_audio.motion_elements.is_empty();
-        if !needs_cache {
+        if !super::motion_cache::composition_needs_motion_cache(composition, solo_track_id) {
             return;
         }
         match MotionCacheEntry::start_for_composition(
@@ -3426,6 +3446,7 @@ fn paint_text_clip(
     time_us: i64,
     clip: &TextClip,
     draw_text: bool,
+    code_motion_cache_covers: bool,
 ) {
     let animation = preview_animation(composition, &clip.clip_id, clip.start_us, time_us);
     let box_style = clip.box_style.as_ref();
@@ -3453,8 +3474,9 @@ fn paint_text_clip(
     // l'échelle du moniteur. Les clips existants gardent l'échelle historique, sinon le
     // lecteur natif des quiz se met à diverger de tout ce qui a été livré jusqu'ici.
     let view_scale = if motion_pattern.is_some()
-        || box_style.is_some_and(|style| style.vector_rig.is_some() || style.html_widget.is_some())
-    {
+        || box_style.is_some_and(|style| {
+            style.vector_rig.is_some() || style.html_widget.is_some() || style.code_motion.is_some()
+        }) {
         (rect.width() / composition.width.max(1) as f32).max(0.0001)
     } else {
         1.0
@@ -3535,7 +3557,18 @@ fn paint_text_clip(
                 content_size.y + style.padding_y_px.unwrap_or(8.0) * view_scale * scale_y * 2.0,
             );
         let box_rect = egui::Rect::from_center_size(anchor, egui::vec2(width, height));
-        if let Some(rig) = style.vector_rig.as_ref() {
+        if style.code_motion.is_some() {
+            if !code_motion_cache_covers && let Some(code_motion) = style.code_motion.as_ref() {
+                vector_rig_painter::paint_code_motion_placeholder(
+                    &animated_painter,
+                    box_rect,
+                    code_motion,
+                    color,
+                    clip.start_us,
+                    clip.start_us.saturating_add(clip.duration_us),
+                );
+            }
+        } else if let Some(rig) = style.vector_rig.as_ref() {
             vector_rig_painter::paint_vector_rig(
                 &animated_painter,
                 box_rect,
@@ -3607,7 +3640,7 @@ fn paint_text_clip(
             );
         }
     }
-    if !draw_text {
+    if !draw_text || box_style.is_some_and(|style| style.code_motion.is_some()) {
         return;
     }
     let Some(galley) = galley else {

@@ -28,6 +28,7 @@ import { makeSceneHtml as makeHyperFramesSceneHtml, MOTION_PATTERNS } from "./st
 import { projectImageSequencers } from "./studio-hyperframes-image-sequencer.mjs";
 import { buildAudioMixPlan } from "./studio-hyperframes-audio.mjs";
 import { summarizeAppliedVideoVariations } from "./studio-video-variations.mjs";
+import { normalizeCodeMotionSpec } from "./studio-code-motion.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const EXPECTED_HYPERFRAMES_VERSION = "0.8.41";
@@ -786,6 +787,8 @@ async function prepare(args, desktop) {
       fail("Le style d’un clip texte est invalide ou dépasse les limites HyperFrames.");
     }
     const boxStyle = clip.box_style ?? null;
+    const rawCodeMotion = boxStyle?.code_motion ?? boxStyle?.codeMotion ?? null;
+    const codeMotion = rawCodeMotion ? normalizeCodeMotionSpec(rawCodeMotion) : null;
     if (boxStyle) {
       const widthPercent = boxStyle.width_percent === undefined || boxStyle.width_percent === null
         ? null : Number(boxStyle.width_percent);
@@ -810,10 +813,11 @@ async function prepare(args, desktop) {
       && clipTokens.length === 0) {
       fail("Les recettes mot/groupe HyperFrames exigent des mots minutés liés au clip texte.");
     }
-    if (!nativeOverlaysRenderedNatively) {
+    if (!nativeOverlaysRenderedNatively || codeMotion) {
       layers.push({
         kind: "text",
         clipId,
+        codeMotion,
         text: String(clip.text || ""),
         startUs: timing.startUs,
         endUs: timing.endUs,
@@ -860,6 +864,8 @@ async function prepare(args, desktop) {
     const yPercent = Number(clip.y_percent);
     const color = String(clip.color_hex || "");
     const boxStyle = clip.box_style;
+    const rawCodeMotion = boxStyle?.code_motion ?? boxStyle?.codeMotion ?? null;
+    const codeMotion = rawCodeMotion ? normalizeCodeMotionSpec(rawCodeMotion) : null;
     if (!Number.isFinite(xPercent) || xPercent < 0 || xPercent > 100
       || !Number.isFinite(yPercent) || yPercent < 0 || yPercent > 100
       || !/^#[0-9a-f]{6}$/iu.test(color)
@@ -885,11 +891,13 @@ async function prepare(args, desktop) {
       || (boxStyle.procedural_pattern && !MOTION_PATTERNS.includes(String(boxStyle.procedural_pattern)))) {
       fail("Le style de cadre, le motif de drapeau ou le motif motion du clip graphique est invalide.");
     }
-    if (!nativeOverlaysRenderedNatively) {
+    if (!nativeOverlaysRenderedNatively || codeMotion) {
       layers.push({
         kind: "graphic",
         clipId,
+        codeMotion,
         label,
+        placeholderLabel: clip.placeholder_label ?? clip.placeholderLabel ?? null,
         startUs: timing.startUs,
         endUs: timing.endUs,
         trackIndex: track.index,
@@ -1055,6 +1063,7 @@ async function prepare(args, desktop) {
     assets,
     usedAssetIds: [...usedAssetIds],
     layers,
+    hasCodeMotion: layers.some((layer) => layer.codeMotion),
     audioSources,
     width: dimensions.width,
     height: dimensions.height,
@@ -1161,7 +1170,7 @@ async function createTemporaryProject(prepared, server) {
   return { tempRoot, project };
 }
 
-export function runtimeEnvironment(runtime, baseEnvironment = process.env) {
+export function runtimeEnvironment(runtime, baseEnvironment = process.env, { codeMotion = false } = {}) {
   return {
     ...baseEnvironment,
     HYPERFRAMES_NO_TELEMETRY: "1",
@@ -1172,6 +1181,7 @@ export function runtimeEnvironment(runtime, baseEnvironment = process.env) {
     FFMPEG_ENCODE_TIMEOUT_MS: baseEnvironment.FFMPEG_ENCODE_TIMEOUT_MS || String(30 * 60 * 1000),
     PRODUCER_ENABLE_CHUNKED_ENCODE: baseEnvironment.PRODUCER_ENABLE_CHUNKED_ENCODE || "true",
     PRODUCER_MAX_WORKERS: "1",
+    PRODUCER_FORCE_SCREENSHOT: codeMotion ? "true" : baseEnvironment.PRODUCER_FORCE_SCREENSHOT,
     HF_DE_PARALLEL_ROUTER: "false",
     OMP_NUM_THREADS: "1",
     MKL_NUM_THREADS: "1",
@@ -1295,7 +1305,7 @@ async function muxAndVerify(prepared, runtime, runtimeVersions, signal, ownedFil
   const rawIntermediate = path.join(tempRoot, "hyperframes.webm");
   const rawTemporary = path.join(tempRoot, "render.h264");
   const mp4Temporary = path.join(tempRoot, "render.mp4");
-  const env = runtimeEnvironment(runtime);
+  const env = runtimeEnvironment(runtime, process.env, { codeMotion: prepared.hasCodeMotion });
   const renderArgs = [
     runtime.engineEntry,
     "render",

@@ -103,6 +103,8 @@ pub struct TemplateInstanceMetadata {
     pub track_ids: BTreeMap<String, String>,
     #[serde(default)]
     pub parameters: BTreeMap<String, serde_json::Value>,
+    #[serde(default)]
+    pub parameter_kinds: BTreeMap<String, super::template_manifest::TemplateParameterKind>,
     pub start_us: i64,
     pub duration_us: i64,
     #[serde(default = "template_instance_collapsed_by_default")]
@@ -409,6 +411,9 @@ pub struct TextClipBoxStyle {
     /// Widget HTML/CSS paramétré optionnel pour les scènes riches HyperFrames.
     #[serde(default)]
     pub html_widget: Option<super::vector_rig::HtmlWidgetSpec>,
+    /// Animation riche déclarative (`CodeMotionSpec`) rendue hors Rust par le moteur déterministe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_motion: Option<super::code_motion::CodeMotionSpec>,
 }
 
 /// A native, independently editable graphic layer. It reuses the established motion drawing
@@ -425,6 +430,8 @@ pub struct GraphicClip {
     pub x_percent: f32,
     pub y_percent: f32,
     pub box_style: TextClipBoxStyle,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder_label: Option<String>,
 }
 
 impl GraphicClip {
@@ -436,8 +443,12 @@ impl GraphicClip {
             track_id: self.track_id.clone(),
             start_us: self.start_us,
             duration_us: self.duration_us,
-            text: String::new(),
-            font_size_px: 8.0,
+            text: self.placeholder_label.clone().unwrap_or_default(),
+            font_size_px: if self.placeholder_label.is_some() {
+                16.0
+            } else {
+                8.0
+            },
             color_hex: self.color_hex.clone(),
             x_percent: self.x_percent,
             y_percent: self.y_percent,
@@ -3058,6 +3069,9 @@ fn validate_clip_box_style(style: &TextClipBoxStyle) -> Result<(), String> {
     if let Some(widget) = &style.html_widget {
         super::vector_rig::validate_html_widget(widget)?;
     }
+    if let Some(code_motion) = &style.code_motion {
+        super::code_motion::validate_code_motion(code_motion)?;
+    }
     Ok(())
 }
 
@@ -3132,7 +3146,26 @@ mod tests {
         AudioClip, AudioClipKind, ClipVisualVariations, Composition, CompositionAspectRatio,
         CompositionAsset, CompositionAssetKind, CompositionSequence, ImageClip, QuizClip,
         TextAlignment, TextClip, VideoClip, composition_canvas_size, composition_frame_rate,
+        validate_clip_box_style,
     };
+    use crate::editing_studio::{CodeMotionEngine, CodeMotionSpec, TextClipBoxStyle};
+
+    #[test]
+    fn clip_box_style_rejects_an_invalid_code_motion_spec() {
+        let style = TextClipBoxStyle {
+            code_motion: Some(CodeMotionSpec {
+                engine: CodeMotionEngine::HtmlCssAnimated,
+                entry_source: String::new(),
+                runtime_version: "html-css-1".into(),
+                runtime_sha256: "0".repeat(64),
+                deterministic_seed: 0,
+                badge_label: None,
+            }),
+            ..TextClipBoxStyle::default()
+        };
+
+        assert!(validate_clip_box_style(&style).is_err());
+    }
 
     #[test]
     fn aspect_ratio_rejects_empty_dimensions_and_produces_even_exact_canvases() {

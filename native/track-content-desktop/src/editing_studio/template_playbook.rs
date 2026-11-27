@@ -11,6 +11,7 @@ use super::template_manifest::{
     TemplateRecipeKeyframe, TemplateRecipeStyle, TemplateRecipeTrack, TemplateRecipeTrackKind,
     TemplateReferenceLink, validate_manifest,
 };
+use super::template_timing::{map_clip_span, map_keyframe_offset};
 use serde_json::Value;
 
 /// Playbooks livrés avec le binaire, indépendants du dossier `templates-hub/` hors Git.
@@ -37,11 +38,30 @@ struct Playbook {
     skill_sha256: Option<String>,
     board_sha256: Option<String>,
     reference: Option<TemplateReferenceLink>,
-    target_duration_seconds: u32,
+    #[serde(default)]
+    target_duration_seconds: Option<u32>,
+    #[serde(default)]
+    target_duration_us: Option<i64>,
     aspect_ratios: Vec<String>,
     #[serde(default)]
     show_beat_title_badges: bool,
     beats: Vec<PlaybookBeat>,
+}
+
+impl Playbook {
+    fn resolved_target_duration_us(&self) -> Result<i64, String> {
+        if let Some(duration_us) = self.target_duration_us {
+            if !(100_000..=super::MAX_COMPOSITION_DURATION_US).contains(&duration_us) {
+                return Err("La durée cible du montage est hors limites.".into());
+            }
+            return Ok(duration_us);
+        }
+        self.target_duration_seconds
+            .map(|seconds| i64::from(seconds) * 1_000_000)
+            .ok_or_else(|| {
+                "Le montage doit déclarer targetDurationUs ou targetDurationSeconds.".into()
+            })
+    }
 }
 
 #[derive(Deserialize)]
@@ -50,8 +70,24 @@ struct PlaybookBeat {
     order: usize,
     template_id: String,
     template_version: u32,
-    duration_seconds: u32,
+    #[serde(default)]
+    duration_seconds: Option<u32>,
+    #[serde(default)]
+    duration_us: Option<i64>,
+    #[serde(default)]
+    overlap_us: Option<i64>,
     intent: String,
+}
+
+impl PlaybookBeat {
+    fn resolved_duration_us(&self) -> Result<i64, String> {
+        if let Some(duration_us) = self.duration_us {
+            return Ok(duration_us);
+        }
+        self.duration_seconds
+            .map(|seconds| i64::from(seconds) * 1_000_000)
+            .ok_or_else(|| "La scène doit déclarer durationUs ou durationSeconds.".into())
+    }
 }
 
 /// Charge et compile les playbooks embarqués. Toute erreur casse le catalogue : un playbook
@@ -147,10 +183,13 @@ fn compile_playbook(
     playbook: &Playbook,
     sources: &HashMap<&str, &TemplateManifest>,
 ) -> Result<TemplateManifest, String> {
-    let max_seconds = (super::MAX_COMPOSITION_DURATION_US / 1_000_000) as u32;
-    if playbook.beats.is_empty() || !(1..=max_seconds).contains(&playbook.target_duration_seconds) {
+    let target_duration_us = playbook.resolved_target_duration_us()?;
+    if playbook.beats.is_empty()
+        || !(100_000..=super::MAX_COMPOSITION_DURATION_US).contains(&target_duration_us)
+    {
         return Err("Le montage doit déclarer des scènes et une durée valide.".into());
     }
+    let target_duration_seconds = ((target_duration_us + 500_000) / 1_000_000).max(1) as u32;
     let mut manifest = TemplateManifest {
         id: playbook.id.clone(),
         version: playbook.version,
@@ -158,8 +197,10 @@ fn compile_playbook(
         description: playbook.description.clone(),
         category: "motion".into(),
         kind: Some("playbook".into()),
-        duration_seconds_default: playbook.target_duration_seconds,
-        duration_seconds_range: [playbook.target_duration_seconds; 2],
+        duration_seconds_default: target_duration_seconds,
+        duration_seconds_range: [target_duration_seconds; 2],
+        duration_us_default: Some(target_duration_us),
+        duration_us_range: Some([target_duration_us, target_duration_us]),
         supported_aspect_ratios: playbook.aspect_ratios.clone(),
         skill_id: playbook.skill_id.clone(),
         skill_version: playbook.skill_version.clone(),
@@ -168,23 +209,35 @@ fn compile_playbook(
         reference: playbook.reference.clone(),
         ..TemplateManifest::default()
     };
-    let mut elapsed_seconds = 0_u32;
-    let mut chapter_badges: Vec<(usize, String, i64, u32)> = Vec::new();
+    let mut elapsed_us = 0_i64;
+    let mut chapter_badges: Vec<(usize, String, i64, i64)> = Vec::new();
     let mut beats = playbook.beats.iter().collect::<Vec<_>>();
     beats.sort_by_key(|beat| beat.order);
     for (index, beat) in beats.into_iter().enumerate() {
         if beat.order != index + 1 {
             return Err("Les numéros de scène du montage doivent se suivre à partir de 1.".into());
         }
-        let source = sources
-            .get(beat.template_id.as_str())
-            .filter(|source| source.version == beat.template_version)
-            .ok_or_else(|| {
-                format!(
+        let source = match sources.get(beat.template_id.as_str()).copied() {
+            Some(current) if current.version == beat.template_version => current.clone(),
+            Some(current) if current.version > beat.template_version => {
+                super::template_manifest::find_manifest_version(
+                    &beat.template_id,
+                    beat.template_version,
+                )
+                .ok_or_else(|| {
+                    format!(
+                        "Scène « {} » v{} indisponible.",
+                        beat.template_id, beat.template_version
+                    )
+                })?
+            }
+            _ => {
+                return Err(format!(
                     "Scène « {} » v{} indisponible.",
                     beat.template_id, beat.template_version
-                )
-            })?;
+                ));
+            }
+        };
         if !matches!(source.category.as_str(), "motion" | "title")
             || playbook
                 .aspect_ratios
@@ -196,36 +249,34 @@ fn compile_playbook(
                 source.id
             ));
         }
-        let [minimum, maximum] = source.duration_seconds_range;
-        if !(minimum..=maximum).contains(&beat.duration_seconds) {
+        let beat_duration_us = beat.resolved_duration_us()?;
+        let overlap_us = beat.overlap_us.unwrap_or(0);
+        if overlap_us < 0 || overlap_us >= beat_duration_us {
+            return Err(format!(
+                "Chevauchement invalide pour la scène « {} ».",
+                source.id
+            ));
+        }
+        let [minimum_us, maximum_us] = source.duration_range_us();
+        if !(minimum_us..=maximum_us).contains(&beat_duration_us) {
             return Err(format!(
                 "Durée de la scène « {} » hors de sa plage.",
                 source.id
             ));
         }
-        let offset_us = i64::from(elapsed_seconds) * 1_000_000;
-        elapsed_seconds = elapsed_seconds
-            .checked_add(beat.duration_seconds)
-            .filter(|elapsed| *elapsed <= playbook.target_duration_seconds)
+        let offset_us = elapsed_us.saturating_sub(overlap_us);
+        let beat_end_us = offset_us
+            .checked_add(beat_duration_us)
+            .filter(|end| *end <= target_duration_us)
             .ok_or("Les scènes dépassent la durée déclarée du montage.")?;
+        elapsed_us = beat_end_us;
 
         if playbook.show_beat_title_badges {
-            chapter_badges.push((
-                beat.order,
-                source.name.clone(),
-                offset_us,
-                beat.duration_seconds,
-            ));
+            chapter_badges.push((beat.order, source.name.clone(), offset_us, beat_duration_us));
         }
 
         let prefix = format!("scene{}_", beat.order);
-        append_scene(
-            &mut manifest,
-            source,
-            &prefix,
-            offset_us,
-            beat.duration_seconds,
-        )?;
+        append_scene(&mut manifest, &source, &prefix, offset_us, beat_duration_us)?;
         manifest.beat_markers.push(TemplateBeatMarker {
             id: format!("scene{}-{}", beat.order, source.id),
             label: if beat.intent.trim().is_empty() {
@@ -256,7 +307,7 @@ fn compile_playbook(
             }
         }
     }
-    if elapsed_seconds != playbook.target_duration_seconds {
+    if elapsed_us != target_duration_us {
         return Err("La somme des scènes doit couvrir la durée déclarée du montage.".into());
     }
     if playbook.show_beat_title_badges && !chapter_badges.is_empty() {
@@ -268,16 +319,16 @@ fn compile_playbook(
 
 /// Ajoute une piste de chapitre au-dessus de toutes les scènes : une pilule `N · Titre`
 /// reste affichée pendant toute la durée du beat correspondant.
-fn append_chapter_badges(manifest: &mut TemplateManifest, badges: &[(usize, String, i64, u32)]) {
+fn append_chapter_badges(manifest: &mut TemplateManifest, badges: &[(usize, String, i64, i64)]) {
     manifest.timeline_recipe.tracks.push(TemplateRecipeTrack {
         name: CHAPTER_BADGE_TRACK.to_owned(),
         kind: TemplateRecipeTrackKind::Video,
     });
-    for (order, title, offset_us, duration_seconds) in badges {
+    for (order, title, offset_us, duration_us) in badges {
         let parameter_key = format!("scene{order}_chapterBadge");
         let role = format!("scene{order}_chapter_badge");
         let badge_text = format!("{order} · {title}");
-        let duration_us = i64::from(*duration_seconds) * 1_000_000;
+        let duration_us = *duration_us;
         manifest.parameters.push(TemplateParameter {
             key: parameter_key.clone(),
             kind: TemplateParameterKind::Text,
@@ -290,6 +341,10 @@ fn append_chapter_badges(manifest: &mut TemplateManifest, badges: &[(usize, Stri
             max_items: None,
             minimum: None,
             maximum: None,
+            min_number: None,
+            max_number: None,
+            options: None,
+            optional_media_fallback: None,
         });
         let style = TemplateRecipeStyle {
             font_size_px: Some(16.0),
@@ -336,12 +391,14 @@ fn append_chapter_badges(manifest: &mut TemplateManifest, badges: &[(usize, Stri
                     offset_us: 0,
                     value: 0.0,
                     interpolation: Some(TemplateKeyframeInterpolation::Preset("ease_out".into())),
+                    timing_anchor: None,
                 },
                 TemplateRecipeKeyframe {
                     property: "opacity".into(),
                     offset_us: 250_000,
                     value: 1.0,
                     interpolation: Some(TemplateKeyframeInterpolation::Preset("ease_out".into())),
+                    timing_anchor: None,
                 },
             ]
         } else {
@@ -362,6 +419,7 @@ fn append_chapter_badges(manifest: &mut TemplateManifest, badges: &[(usize, Stri
             style,
             aspect_ratio_styles,
             keyframes,
+            timing_anchor: None,
         });
     }
 }
@@ -371,7 +429,7 @@ fn append_scene(
     source: &TemplateManifest,
     prefix: &str,
     offset_us: i64,
-    duration_seconds: u32,
+    duration_us: i64,
 ) -> Result<(), String> {
     let mut tracks = HashMap::new();
     for track in &source.timeline_recipe.tracks {
@@ -420,7 +478,7 @@ fn append_scene(
     }
     for mut parameter in source.parameters.iter().cloned() {
         // Le minutage est fixé par le playbook. Seuls les champs modifiables sont exposés.
-        if parameter.key == "durationSeconds" {
+        if parameter.key == "durationSeconds" || parameter.key == "durationUs" {
             continue;
         }
         prefix_string(&mut parameter.key, prefix);
@@ -431,36 +489,48 @@ fn append_scene(
         }
         manifest.parameters.push(parameter);
     }
-    let scene_duration_us = i64::from(duration_seconds) * 1_000_000;
+    let scene_duration_us = duration_us;
     let source_default_duration_us = source.default_duration_us().max(1);
-    let scale = |time: i64| {
-        ((time as f64 * scene_duration_us as f64) / source_default_duration_us as f64).round()
-            as i64
-    };
     for mut clip in source.timeline_recipe.clips.iter().cloned() {
+        let (relative_start, relative_duration) = map_clip_span(
+            clip.offset_us,
+            clip.duration_us,
+            source_default_duration_us,
+            scene_duration_us,
+            clip.timing_anchor.unwrap_or_default(),
+        );
+        let source_clip_duration_us = clip.duration_us;
         prefix_string(&mut clip.role, prefix);
         clip.track = tracks[&(clip.track.as_str(), clip.kind)].clone();
-        let relative_start = scale(clip.offset_us);
-        clip.duration_us = scale(clip.offset_us + clip.duration_us) - relative_start;
         clip.offset_us = offset_us + relative_start;
+        clip.duration_us = relative_duration;
         if let Some(key) = &mut clip.parameter_key {
             prefix_string(key, prefix);
         }
-        clip.text_template = scope_tokens(&clip.text_template, prefix, duration_seconds)?;
+        clip.text_template = scope_tokens(&clip.text_template, prefix, duration_us)?;
         clip.aspect_ratio_styles
             .retain(|ratio, _| manifest.supported_aspect_ratios.contains(ratio));
         for style in std::iter::once(&mut clip.style).chain(clip.aspect_ratio_styles.values_mut()) {
-            scope_style(style, prefix, duration_seconds)?;
+            scope_style(style, prefix, duration_us)?;
         }
         for keyframe in &mut clip.keyframes {
-            keyframe.offset_us = scale(keyframe.offset_us).min(clip.duration_us);
+            keyframe.offset_us = map_keyframe_offset(
+                keyframe.offset_us,
+                source_clip_duration_us,
+                clip.duration_us,
+                keyframe.timing_anchor.unwrap_or_default(),
+            );
         }
         manifest.timeline_recipe.clips.push(clip);
     }
     Ok(())
 }
 
-fn scope_style(style: &mut TemplateRecipeStyle, prefix: &str, seconds: u32) -> Result<(), String> {
+fn scope_style(
+    style: &mut TemplateRecipeStyle,
+    prefix: &str,
+    duration_us: i64,
+) -> Result<(), String> {
     if let Some(key) = &mut style.color_parameter {
         prefix_string(key, prefix);
     }
@@ -477,7 +547,13 @@ fn scope_style(style: &mut TemplateRecipeStyle, prefix: &str, seconds: u32) -> R
             prefix_string(key, prefix);
         }
         if let Some(widget) = &mut box_style.html_widget {
-            widget.html_template = scope_tokens(&widget.html_template, prefix, seconds)?;
+            widget.html_template = scope_tokens(&widget.html_template, prefix, duration_us)?;
+        }
+        if let Some(code_motion) = &mut box_style.code_motion
+            && code_motion.entry_source.contains("{{")
+        {
+            code_motion.entry_source =
+                scope_tokens(&code_motion.entry_source, prefix, duration_us)?;
         }
     }
     Ok(())
@@ -487,7 +563,7 @@ fn prefix_string(value: &mut String, prefix: &str) {
     value.insert_str(0, prefix);
 }
 
-fn scope_tokens(mut input: &str, prefix: &str, seconds: u32) -> Result<String, String> {
+fn scope_tokens(mut input: &str, prefix: &str, duration_us: i64) -> Result<String, String> {
     let mut output = String::with_capacity(input.len());
     while let Some((literal, token_start)) = input.split_once("{{") {
         let (token, rest) = token_start
@@ -495,7 +571,9 @@ fn scope_tokens(mut input: &str, prefix: &str, seconds: u32) -> Result<String, S
             .ok_or("Un paramètre de texte n’est pas fermé.")?;
         output.push_str(literal);
         if token == "durationSeconds" {
-            output.push_str(&seconds.to_string());
+            output.push_str(&(((duration_us + 500_000) / 1_000_000).max(1)).to_string());
+        } else if token == "durationUs" {
+            output.push_str(&duration_us.to_string());
         } else {
             output.push_str("{{");
             output.push_str(prefix);
@@ -527,26 +605,61 @@ mod tests {
         "neural-metric-explainer",
     ];
 
+    #[test]
+    fn playbook_supports_exact_microsecond_beats_like_1_6s() {
+        let path = fable_hub().join("manifests/fable-css-wave-card.v3.json");
+        let source: TemplateManifest =
+            serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        let playbook: Playbook = serde_json::from_value(json!({
+            "id": "microsecond-playbook",
+            "version": 1,
+            "title": "Microsecondes",
+            "description": "Deux beats exacts",
+            "targetDurationUs": 4_000_000,
+            "aspectRatios": ["16:9"],
+            "beats": [
+                { "order": 1, "templateId": source.id, "templateVersion": source.version, "durationUs": 1_600_000, "intent": "hook" },
+                { "order": 2, "templateId": source.id, "templateVersion": source.version, "durationUs": 2_400_000, "intent": "proof" }
+            ]
+        })).unwrap();
+        let sources = HashMap::from([(source.id.as_str(), &source)]);
+        let manifest = compile_playbook(&playbook, &sources).unwrap();
+        assert_eq!(manifest.default_duration_us(), 4_000_000);
+        assert_eq!(manifest.duration_us_range, Some([4_000_000, 4_000_000]));
+        assert_eq!(manifest.beat_markers[0].offset_us, 0);
+        assert_eq!(manifest.beat_markers[1].offset_us, 1_600_000);
+        assert_eq!(
+            scope_tokens("{{durationSeconds}}/{{durationUs}}", "scene1_", 4_000_000).unwrap(),
+            "4/4000000"
+        );
+    }
+
     fn fable_hub() -> std::path::PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates-hub")
     }
 
     fn fable_sources() -> Vec<TemplateManifest> {
-        fs::read_dir(fable_hub().join("manifests"))
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| {
-                path.file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.starts_with("fable-") && name.ends_with(".v1.json"))
-            })
-            .map(|path| {
-                let source = fs::read_to_string(path).unwrap();
-                let manifest = serde_json::from_str(&source).unwrap();
-                validate_manifest(&manifest).unwrap();
-                manifest
-            })
-            .collect()
+        let mut latest = std::collections::BTreeMap::<String, TemplateManifest>::new();
+        for entry in fs::read_dir(fable_hub().join("manifests")).unwrap() {
+            let path = entry.unwrap().path();
+            if !path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("fable-") && name.ends_with(".json"))
+            {
+                continue;
+            }
+            let manifest: TemplateManifest =
+                serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+            validate_manifest(&manifest).unwrap();
+            if latest
+                .get(&manifest.id)
+                .is_none_or(|current| current.version < manifest.version)
+            {
+                latest.insert(manifest.id.clone(), manifest);
+            }
+        }
+        latest.into_values().collect()
     }
 
     #[test]
@@ -574,7 +687,7 @@ mod tests {
             ]
         );
         // Matching component roles share a track across scenes, while kind prefixes keep types separate.
-        assert_eq!(manifest.timeline_recipe.tracks.len(), 23);
+        assert_eq!(manifest.timeline_recipe.tracks.len(), 29);
         let mut component_kind_by_track = HashMap::new();
         for clip in &manifest.timeline_recipe.clips {
             if let Some(existing) = component_kind_by_track.insert(clip.track.as_str(), clip.kind) {

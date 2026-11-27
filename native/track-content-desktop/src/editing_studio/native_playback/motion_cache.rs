@@ -11,9 +11,9 @@ use std::{
 use serde_json::Value;
 
 use super::super::composition_bake::{BakeJob, BakeVocabulary};
-use crate::editing_studio::Composition;
+use crate::editing_studio::{Composition, TextClipBoxStyle};
 
-const MOTION_ENGINE_VERSION: &str = "track-content-motion-cache-v6";
+const MOTION_ENGINE_VERSION: &str = "track-content-motion-cache-v7";
 
 static MOTION_VOCABULARY: BakeVocabulary = BakeVocabulary {
     noun: "motion",
@@ -42,11 +42,11 @@ impl MotionCacheEntry {
         if cancel.load(Ordering::Acquire) {
             return Err("Rendu motion annulé.".to_owned());
         }
-        let (normalized, manifest_bytes) =
-            native_overlay_cache_manifest(composition, solo_track_id)?;
-        if normalized.text_audio.motion_elements.is_empty() {
+        if !composition_needs_motion_cache(composition, solo_track_id) {
             return Ok(None);
         }
+        let (normalized, manifest_bytes) =
+            native_overlay_cache_manifest(composition, solo_track_id)?;
         let Some((motion_start_us, motion_end_us)) = useful_motion_range(&normalized)? else {
             return Ok(None);
         };
@@ -124,6 +124,67 @@ impl MotionCacheEntry {
     }
 }
 
+pub(crate) fn composition_needs_motion_cache(
+    composition: &Composition,
+    solo_track_id: Option<&str>,
+) -> bool {
+    !composition.text_audio.motion_elements.is_empty()
+        || !visible_code_motion_clip_ids(composition, solo_track_id).is_empty()
+}
+
+fn visible_code_motion_clip_ids(
+    composition: &Composition,
+    solo_track_id: Option<&str>,
+) -> HashSet<String> {
+    composition
+        .text_clips
+        .iter()
+        .filter(|clip| {
+            clip.box_style
+                .as_ref()
+                .is_some_and(|style| style.code_motion.is_some())
+                && !composition.clip_is_disabled(&clip.clip_id)
+                && track_visible(composition, &clip.track_id, solo_track_id)
+        })
+        .map(|clip| clip.clip_id.clone())
+        .chain(
+            composition
+                .graphic_clips
+                .iter()
+                .filter(|clip| {
+                    clip.box_style.code_motion.is_some()
+                        && !composition.clip_is_disabled(&clip.clip_id)
+                        && track_visible(composition, &clip.track_id, solo_track_id)
+                })
+                .map(|clip| clip.clip_id.clone()),
+        )
+        .collect()
+}
+
+fn track_visible(composition: &Composition, track_id: &str, solo_track_id: Option<&str>) -> bool {
+    let visible = composition
+        .tracks
+        .iter()
+        .find(|track| track.track_id == track_id)
+        .is_none_or(|track| track.visible);
+    visible && solo_track_id.is_none_or(|solo| solo == track_id)
+}
+
+fn code_motion_cache_style(style: &TextClipBoxStyle) -> TextClipBoxStyle {
+    TextClipBoxStyle {
+        width_percent: style.width_percent,
+        height_percent: style.height_percent,
+        background_color_hex: style.background_color_hex.clone(),
+        border_color_hex: style.border_color_hex.clone(),
+        border_width_px: style.border_width_px,
+        corner_radius_px: style.corner_radius_px,
+        padding_x_px: style.padding_x_px,
+        padding_y_px: style.padding_y_px,
+        code_motion: style.code_motion.clone(),
+        ..TextClipBoxStyle::default()
+    }
+}
+
 fn native_overlay_cache_manifest(
     composition: &Composition,
     solo_track_id: Option<&str>,
@@ -153,6 +214,11 @@ fn native_overlay_cache_manifest(
                 .map(|clip| clip.clip_id.clone()),
         )
         .collect::<HashSet<_>>();
+    let code_motion_clip_ids = visible_code_motion_clip_ids(composition, solo_track_id);
+    let native_only_clip_ids = native_clip_ids
+        .difference(&code_motion_clip_ids)
+        .cloned()
+        .collect::<HashSet<_>>();
     let used_asset_ids = normalized
         .video_clips
         .iter()
@@ -177,6 +243,7 @@ fn native_overlay_cache_manifest(
     // The MP4 cache contains only media and creative motion. Native text and Quiz
     // timing/track identities remain so motion anchors can still resolve, while
     // their editable presentation cannot invalidate or leak into the cache.
+    // Visible CodeMotion keeps its frame style, timing and animation metadata.
     normalized.revision = 0;
     normalized.name = "Motion cache".to_owned();
     normalized.created_at_ms = 0;
@@ -203,24 +270,33 @@ fn native_overlay_cache_manifest(
         .retain(|clip_id, _| !native_clip_ids.contains(clip_id));
     normalized
         .clip_effects
-        .retain(|clip_id, _| !native_clip_ids.contains(clip_id));
+        .retain(|clip_id, _| !native_only_clip_ids.contains(clip_id));
     normalized
         .keyframes
-        .retain(|keyframe| !native_clip_ids.contains(&keyframe.clip_id));
+        .retain(|keyframe| !native_only_clip_ids.contains(&keyframe.clip_id));
     for clip in &mut normalized.text_clips {
         clip.text.clear();
         clip.font_size_px = 1.0;
         clip.color_hex = "#ffffff".to_owned();
         clip.alignment = crate::editing_studio::TextAlignment::Center;
         clip.bold = false;
-        clip.box_style = None;
+        if code_motion_clip_ids.contains(&clip.clip_id) {
+            clip.box_style = clip.box_style.as_ref().map(code_motion_cache_style);
+        } else {
+            clip.box_style = None;
+        }
     }
     for clip in &mut normalized.graphic_clips {
         clip.label.clear();
+        clip.placeholder_label = None;
         clip.color_hex = "#ffffff".to_owned();
-        clip.x_percent = 50.0;
-        clip.y_percent = 50.0;
-        clip.box_style = crate::editing_studio::TextClipBoxStyle::default();
+        if code_motion_clip_ids.contains(&clip.clip_id) {
+            clip.box_style = code_motion_cache_style(&clip.box_style);
+        } else {
+            clip.x_percent = 50.0;
+            clip.y_percent = 50.0;
+            clip.box_style = crate::editing_studio::TextClipBoxStyle::default();
+        }
     }
     for clip in &mut normalized.quiz_clips {
         let duration = (clip.duration_us / 1_000_000).clamp(5, 15) as u32;
@@ -370,6 +446,18 @@ fn useful_motion_range(composition: &Composition) -> Result<Option<(i64, i64)>, 
         }
         ranges.push((start_us, end_us));
     }
+    for clip_id in visible_code_motion_clip_ids(composition, None) {
+        let (start_us, duration_us, _) = composition
+            .clip_timing_on_track(&clip_id)
+            .ok_or_else(|| format!("Le clip CodeMotion « {clip_id} » n’existe plus."))?;
+        let end_us = start_us.saturating_add(duration_us);
+        if start_us < 0 || end_us <= start_us {
+            return Err(format!(
+                "La plage du clip CodeMotion « {clip_id} » est invalide."
+            ));
+        }
+        ranges.push((start_us, end_us));
+    }
 
     Ok(ranges
         .into_iter()
@@ -409,13 +497,262 @@ mod tests {
     use std::sync::atomic::AtomicBool;
 
     use super::{
-        MotionCacheEntry, align_range_to_frames, native_overlay_cache_manifest, useful_motion_range,
+        MotionCacheEntry, align_range_to_frames, composition_needs_motion_cache,
+        native_overlay_cache_manifest, useful_motion_range,
     };
     use crate::editing_studio::{
-        Composition, MotionAnchor, MotionAnchorKind, MotionElement, MotionElementStyle, QuizClip,
-        TextAlignment, TextClip,
+        AnimationProperty, CodeMotionEngine, CodeMotionSpec, Composition, CompositionKeyframe,
+        GraphicClip, KeyframeInterpolation, MotionAnchor, MotionAnchorKind, MotionElement,
+        MotionElementStyle, QuizClip, TextAlignment, TextClip, TextClipBoxStyle,
     };
     use serde_json::Value;
+
+    fn code_motion_style(entry_source: &str) -> TextClipBoxStyle {
+        TextClipBoxStyle {
+            width_percent: Some(72.0),
+            height_percent: Some(40.0),
+            background_color_hex: Some("#102030".into()),
+            border_color_hex: Some("#40c0b0".into()),
+            border_width_px: Some(2.0),
+            corner_radius_px: Some(12.0),
+            padding_x_px: Some(16.0),
+            padding_y_px: Some(8.0),
+            code_motion: Some(CodeMotionSpec {
+                engine: CodeMotionEngine::HtmlCssAnimated,
+                entry_source: entry_source.into(),
+                runtime_version: "html-css-1".into(),
+                runtime_sha256: "ae9565ca307e03c210be8d992319dfa2b073695a52097a14b64580827b12d5ee"
+                    .into(),
+                deterministic_seed: 7,
+                badge_label: Some("Animation locale".into()),
+            }),
+            ..TextClipBoxStyle::default()
+        }
+    }
+
+    fn code_motion_text_clip(composition: &Composition) -> TextClip {
+        TextClip {
+            clip_id: "code-motion".into(),
+            track_id: composition.tracks[0].track_id.clone(),
+            start_us: 1_250_000,
+            duration_us: 2_000_000,
+            text: "Présentation native".into(),
+            font_size_px: 48.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 37.0,
+            y_percent: 42.0,
+            alignment: TextAlignment::Center,
+            bold: true,
+            box_style: Some(code_motion_style(".card { opacity: 0.8; }")),
+        }
+    }
+
+    #[test]
+    fn code_motion_only_composition_starts_a_motion_cache_entry() {
+        let token = uuid::Uuid::new_v4();
+        let mut composition = Composition::blank(
+            &format!("motion-cache-test-{token}"),
+            "CodeMotion seulement",
+        );
+        composition.composition_id = format!("code-motion-{token}");
+        composition.render_engine = crate::editing_studio::CompositionRenderEngine::Hyperframes;
+        let mut clip = code_motion_text_clip(&composition);
+        clip.start_us = 0;
+        clip.duration_us = 3_500_000;
+        composition.text_clips.push(clip);
+
+        let cancel = AtomicBool::new(false);
+        let entry = MotionCacheEntry::for_composition(&composition, 0, None, &cancel).unwrap();
+        let Some(entry) = entry else {
+            panic!("une composition CodeMotion-only doit préparer une entrée de cache");
+        };
+        assert_eq!(entry.render_range(), (0, 3_500_000));
+
+        let cache_dir = entry.output_path().parent().unwrap().to_path_buf();
+        let composition_root = cache_dir.parent().unwrap().parent().unwrap().to_path_buf();
+        let project_root = composition_root
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        drop(entry);
+        let _ = std::fs::remove_dir_all(composition_root);
+        let _ = std::fs::remove_dir_all(project_root);
+    }
+
+    #[test]
+    fn code_motion_ignores_native_presentation_changes() {
+        let mut base = Composition::blank("project", "CodeMotion éditable");
+        base.text_clips.push(code_motion_text_clip(&base));
+        base.text_clips.push(TextClip {
+            clip_id: "native-title".into(),
+            track_id: base.tracks[0].track_id.clone(),
+            start_us: 8_000_000,
+            duration_us: 2_000_000,
+            text: "Titre ordinaire".into(),
+            font_size_px: 40.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+            box_style: None,
+        });
+        base.text_clips[0]
+            .box_style
+            .as_mut()
+            .unwrap()
+            .procedural_flag_pattern = Some("ghana".into());
+        base.keyframes.push(CompositionKeyframe {
+            keyframe_id: "code-opacity-start".into(),
+            clip_id: "code-motion".into(),
+            property: AnimationProperty::Opacity,
+            frame: 0,
+            value: 0.0,
+            interpolation: KeyframeInterpolation::Linear,
+        });
+        base.keyframes.push(CompositionKeyframe {
+            keyframe_id: "code-opacity-end".into(),
+            clip_id: "code-motion".into(),
+            property: AnimationProperty::Opacity,
+            frame: 30,
+            value: 1.0,
+            interpolation: KeyframeInterpolation::Linear,
+        });
+
+        let mut edited = base.clone();
+        edited.text_clips[0].text = "Autre présentation".into();
+        edited.text_clips[0].font_size_px = 96.0;
+        edited.text_clips[0].color_hex = "#00FF00".into();
+        edited.text_clips[0].alignment = TextAlignment::Right;
+        edited.text_clips[0].bold = false;
+        edited.text_clips[0]
+            .box_style
+            .as_mut()
+            .unwrap()
+            .procedural_flag_pattern = Some("senegal".into());
+        edited.text_clips[1].text = "Titre modifié".into();
+
+        let (_, base_manifest) = native_overlay_cache_manifest(&base, None).unwrap();
+        let (_, edited_manifest) = native_overlay_cache_manifest(&edited, None).unwrap();
+        assert_eq!(base_manifest, edited_manifest);
+
+        let manifest: Value = serde_json::from_slice(&base_manifest).unwrap();
+        let clip = &manifest["text_clips"][0];
+        assert_eq!(clip["text"], "");
+        assert_eq!(clip["color_hex"], "#ffffff");
+        assert_eq!(clip["x_percent"], 37.0);
+        assert_eq!(clip["y_percent"], 42.0);
+        assert_eq!(clip["start_us"], 1_250_000);
+        assert_eq!(clip["duration_us"], 2_000_000);
+        assert_eq!(
+            clip["box_style"]["code_motion"]["entrySource"],
+            ".card { opacity: 0.8; }"
+        );
+        assert_eq!(clip["box_style"]["width_percent"], 72.0);
+        assert_eq!(clip["box_style"]["border_color_hex"], "#40c0b0");
+        assert!(clip["box_style"]["procedural_flag_pattern"].is_null());
+        assert_eq!(manifest["keyframes"].as_array().unwrap().len(), 2);
+        assert_eq!(manifest["text_clips"][1]["text"], "");
+    }
+
+    #[test]
+    fn code_motion_source_changes_the_motion_cache_manifest() {
+        let mut base = Composition::blank("project", "Source CodeMotion");
+        base.text_clips.push(code_motion_text_clip(&base));
+        let mut edited = base.clone();
+        edited.text_clips[0]
+            .box_style
+            .as_mut()
+            .unwrap()
+            .code_motion
+            .as_mut()
+            .unwrap()
+            .entry_source = ".card { opacity: 0.25; }".into();
+
+        let (_, base_manifest) = native_overlay_cache_manifest(&base, None).unwrap();
+        let (_, edited_manifest) = native_overlay_cache_manifest(&edited, None).unwrap();
+        assert_ne!(base_manifest, edited_manifest);
+        let manifest: Value = serde_json::from_slice(&edited_manifest).unwrap();
+        assert_eq!(
+            manifest["text_clips"][0]["box_style"]["code_motion"]["entrySource"],
+            ".card { opacity: 0.25; }"
+        );
+    }
+
+    #[test]
+    fn code_motion_range_covers_the_clip_and_ignores_an_unrelated_tail() {
+        let mut composition = Composition::blank("project", "Plage CodeMotion");
+        let track_id = composition.tracks[0].track_id.clone();
+        composition.graphic_clips.push(GraphicClip {
+            clip_id: "code-graphic".into(),
+            track_id: track_id.clone(),
+            start_us: 400_000_000,
+            duration_us: 3_000_000,
+            label: "Graphique animé".into(),
+            placeholder_label: Some("Animation".into()),
+            color_hex: "#FFFFFF".into(),
+            x_percent: 23.0,
+            y_percent: 71.0,
+            box_style: code_motion_style(".card { transform: scale(1); }"),
+        });
+        composition.text_clips.push(TextClip {
+            clip_id: "unrelated-tail".into(),
+            track_id,
+            start_us: 0,
+            duration_us: 942_970_000,
+            text: "Longue présentation".into(),
+            font_size_px: 40.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+            box_style: None,
+        });
+
+        assert!(composition_needs_motion_cache(&composition, None));
+        assert_eq!(
+            useful_motion_range(&composition).unwrap(),
+            Some((400_000_000, 403_000_000))
+        );
+    }
+
+    #[test]
+    fn hidden_disabled_or_non_solo_code_motion_does_not_start_a_cache() {
+        let mut composition = Composition::blank("project", "Visibilité CodeMotion");
+        composition
+            .text_clips
+            .push(code_motion_text_clip(&composition));
+        let other_track_id = composition.add_track().unwrap();
+        let cancel = AtomicBool::new(false);
+
+        assert!(composition_needs_motion_cache(&composition, None));
+        assert!(!composition_needs_motion_cache(
+            &composition,
+            Some(&other_track_id)
+        ));
+        composition.tracks[0].visible = false;
+        assert!(!composition_needs_motion_cache(&composition, None));
+        assert!(
+            MotionCacheEntry::for_composition(&composition, 0, None, &cancel)
+                .unwrap()
+                .is_none()
+        );
+        let (_, manifest) = native_overlay_cache_manifest(&composition, None).unwrap();
+        let manifest: Value = serde_json::from_slice(&manifest).unwrap();
+        assert!(manifest["text_clips"][0]["box_style"].is_null());
+
+        composition.tracks[0].visible = true;
+        composition.disabled_clip_ids.insert("code-motion".into());
+        assert!(!composition_needs_motion_cache(&composition, None));
+        assert!(
+            MotionCacheEntry::for_composition(&composition, 0, None, &cancel)
+                .unwrap()
+                .is_none()
+        );
+    }
 
     #[test]
     fn quiz_only_composition_does_not_start_a_motion_cache() {

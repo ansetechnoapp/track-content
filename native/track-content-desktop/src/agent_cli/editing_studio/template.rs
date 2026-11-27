@@ -4,8 +4,8 @@ use crate::editing_studio::template_catalog_db::{
     sync_catalog_index,
 };
 use crate::editing_studio::{
-    Composition, StudioStore, TemplateInstanceMetadata, TemplateManifest, apply_template,
-    apply_template_component, build_motion_template_manifest, find_any_manifest,
+    Composition, StudioStore, TemplateInstanceMetadata, TemplateManifest, apply_template_component,
+    apply_template_with_options, build_motion_template_manifest, find_any_manifest,
     find_backdrop_track_entry, is_backdrop_track_name, load_template_catalog, save_custom_manifest,
     template_instance_summary,
 };
@@ -22,6 +22,10 @@ struct ApplyRequest {
     start_us: i64,
     #[serde(default)]
     instance_id: Option<String>,
+    #[serde(default)]
+    allow_version_upgrade: Option<bool>,
+    #[serde(default)]
+    expected_skill_sha256: Option<String>,
     #[serde(default)]
     component_track: Option<String>,
     #[serde(default)]
@@ -184,6 +188,65 @@ fn linked_skill_verification(
     })
 }
 
+/// Refuse une application quand l'agent n'a pas lu le skill lié attendu.
+fn validate_expected_skill_sha256(verification: &Value, expected: Option<&str>) -> Result<(), String> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    let status = verification
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("missing");
+    let actual = verification
+        .get("actual")
+        .and_then(|actual| actual.get("sha256"))
+        .and_then(Value::as_str);
+    if status == "verified" && actual.is_some_and(|digest| digest.eq_ignore_ascii_case(expected))
+    {
+        return Ok(());
+    }
+    Err(format!(
+        "Le skill lié ne correspond pas à expected_skill_sha256 (statut « {status} »). Relis `editing-studio template show` avant de relancer l’application."
+    ))
+}
+
+/// Avertissements non bloquants exposés par les commandes `show` et `apply`.
+fn template_warnings(
+    manifest: &TemplateManifest,
+    verification: &Value,
+    expected_skill_sha256: Option<&str>,
+) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let status = verification
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("missing");
+    if !matches!(status, "verified" | "not_linked") {
+        warnings.push(format!(
+            "Skill lié non vérifié (statut « {status} ») : relis le skill avant de valider le rendu."
+        ));
+    }
+    if expected_skill_sha256.is_none() && status != "not_linked" {
+        warnings.push(
+            "expected_skill_sha256 absent : l’agent n’a pas confirmé avoir lu le skill lié."
+                .to_owned(),
+        );
+    }
+    if let Some(warning) =
+        crate::editing_studio::template_reference::reference_rights_warning(manifest)
+    {
+        warnings.push(warning.to_owned());
+    }
+    let fonts = manifest.declared_fonts();
+    if !fonts.is_empty() {
+        warnings.push(format!(
+            "Polices déclarées à vérifier dans le renderer : {}.",
+            fonts.join(", ")
+        ));
+    }
+    warnings
+}
+
 fn template_show_payload(manifest: &TemplateManifest) -> Value {
     let components = manifest
         .timeline_recipe
@@ -225,6 +288,8 @@ fn template_show_payload(manifest: &TemplateManifest) -> Value {
         })
         .collect::<Vec<_>>();
     let (linked_skill, linked_skill_verification) = linked_skill_state(manifest);
+    let warnings = template_warnings(manifest, &linked_skill_verification, None);
+    let fonts = manifest.declared_fonts();
     let reference_source = manifest.reference.as_ref().map(|link| {
         match crate::editing_studio::template_reference::load_reference(link) {
             Ok(Some(reference)) => json!({ "status": "loaded", "record": reference }),
@@ -252,6 +317,8 @@ fn template_show_payload(manifest: &TemplateManifest) -> Value {
         "components": components,
         "linked_skill": linked_skill,
         "linked_skill_verification": linked_skill_verification,
+        "declared_fonts": fonts,
+        "warnings": warnings,
         "reference_source": reference_source,
         "board": {
             "sha256": manifest.board_sha256,
@@ -277,6 +344,17 @@ fn template_show_payload(manifest: &TemplateManifest) -> Value {
 
 pub fn apply(request_path: &str) -> Result<(), String> {
     let request: ApplyRequest = read_json(request_path, MAX_REQUEST_BYTES)?;
+    let manifest = find_any_manifest(&request.template_id)?;
+    let (_, linked_skill_verification) = linked_skill_state(&manifest);
+    validate_expected_skill_sha256(
+        &linked_skill_verification,
+        request.expected_skill_sha256.as_deref(),
+    )?;
+    let warnings = template_warnings(
+        &manifest,
+        &linked_skill_verification,
+        request.expected_skill_sha256.as_deref(),
+    );
     let mut store = StudioStore::open()?;
     let mut composition = store
         .list_compositions(&request.project_id)?
@@ -308,17 +386,21 @@ pub fn apply(request_path: &str) -> Result<(), String> {
             "saved_revision": saved.revision,
             "component_track": component_track,
             "created_clip_ids": created_clip_ids,
+            "linked_skill_verification": linked_skill_verification,
+            "declared_fonts": manifest.declared_fonts(),
+            "warnings": warnings,
             "composition": saved,
         }))?;
         return Ok(());
     }
 
-    let instance = apply_template(
+    let instance = apply_template_with_options(
         &mut composition,
         &request.template_id,
         request.start_us,
         &request.parameters,
         request.instance_id.as_deref(),
+        request.allow_version_upgrade.unwrap_or(false),
     )?;
     if request.transparent_background == Some(true) {
         hide_backdrop_track(&mut composition, &instance)?;
@@ -331,6 +413,9 @@ pub fn apply(request_path: &str) -> Result<(), String> {
         "previous_revision": request.expected_revision,
         "saved_revision": saved.revision,
         "template_instance": template_instance_summary(&instance),
+        "linked_skill_verification": linked_skill_verification,
+        "declared_fonts": manifest.declared_fonts(),
+        "warnings": warnings,
         "composition": saved,
     }))
 }
@@ -486,6 +571,28 @@ mod show_tests {
         assert!(payload["components"].is_array());
         assert!(payload["timeline_preview"]["clips"].is_array());
         assert!(payload["timeline_preview"]["tracks"].is_array());
+    }
+
+    #[test]
+    fn apply_rejects_mismatched_expected_skill_sha256_and_passes_when_exact() {
+        let expected = "A".repeat(64);
+        let verified = json!({
+            "status": "verified",
+            "actual": { "sha256": expected.to_ascii_lowercase() },
+        });
+        validate_expected_skill_sha256(&verified, Some(&expected)).unwrap();
+
+        let mismatch = json!({
+            "status": "verified",
+            "actual": { "sha256": "b".repeat(64) },
+        });
+        assert!(validate_expected_skill_sha256(&mismatch, Some(&expected)).is_err());
+
+        let unverified = json!({
+            "status": "mismatch",
+            "actual": { "sha256": expected.to_ascii_lowercase() },
+        });
+        assert!(validate_expected_skill_sha256(&unverified, Some(&expected)).is_err());
     }
 
     #[test]

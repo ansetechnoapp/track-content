@@ -652,6 +652,55 @@ pub fn paint_vector_rig(
     }
 }
 
+/// Cartouche de secours pour une animation `CodeMotionSpec` dont la frame n'est pas
+/// encore cachée : on n'affiche jamais le code source, seulement son identité et sa plage.
+pub fn paint_code_motion_placeholder(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    spec: &crate::editing_studio::CodeMotionSpec,
+    accent: egui::Color32,
+    start_us: i64,
+    end_us: i64,
+) {
+    if !rect.is_finite() || rect.width() <= 2.0 || rect.height() <= 2.0 {
+        return;
+    }
+    painter.rect_filled(rect, egui::CornerRadius::same(8), fade(DARK_SURFACE, 0.85));
+    painter.rect_stroke(
+        rect,
+        egui::CornerRadius::same(8),
+        egui::Stroke::new(1.5, fade(accent, 0.8)),
+        egui::StrokeKind::Inside,
+    );
+    let label = spec.badge_label.as_deref().unwrap_or("Motion déterministe");
+    let label_size = (rect.height() * 0.14).clamp(11.0, 22.0);
+    painter.text(
+        rect.center() - egui::vec2(0.0, label_size * 0.6),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(label_size),
+        accent,
+    );
+    painter.text(
+        rect.center() + egui::vec2(0.0, label_size * 0.8),
+        egui::Align2::CENTER_CENTER,
+        &spec.runtime_version,
+        egui::FontId::proportional((label_size * 0.7).clamp(9.0, 14.0)),
+        fade(accent, 0.75),
+    );
+    painter.text(
+        rect.center() + egui::vec2(0.0, label_size * 1.6),
+        egui::Align2::CENTER_CENTER,
+        format!(
+            "{:.2} s - {:.2} s",
+            start_us as f64 / 1_000_000.0,
+            end_us as f64 / 1_000_000.0
+        ),
+        egui::FontId::proportional((label_size * 0.65).clamp(8.0, 12.0)),
+        fade(accent, 0.65),
+    );
+}
+
 pub fn paint_html_widget_placeholder(
     painter: &egui::Painter,
     rect: egui::Rect,

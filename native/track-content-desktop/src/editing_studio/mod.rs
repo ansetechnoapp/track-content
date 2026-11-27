@@ -8,6 +8,7 @@ mod code_artifacts;
 mod code_artifacts_cli;
 mod code_artifacts_purge;
 mod code_artifacts_scanner;
+mod code_motion;
 mod composition;
 mod composition_bake;
 mod composition_store;
@@ -29,11 +30,14 @@ mod skill_catalog;
 mod skills_edit;
 mod speech_classification;
 mod store;
+#[allow(unused_imports)]
+pub use code_motion::{CodeMotionEngine, CodeMotionSpec, validate_code_motion};
 pub mod template_catalog_db;
 mod template_macro;
 mod template_manifest;
 mod template_playbook;
 pub(crate) mod template_reference;
+mod template_timing;
 mod text_audio;
 mod text_audio_proposals;
 mod text_motion_templates;
@@ -200,15 +204,19 @@ pub use store::{
     Comment, CommentDraft, CorrectionBatch, CorrectionResult, PresentRequest, Render, StudioStore,
     Version,
 };
+pub(crate) use template_catalog_db::refresh_catalog_if_needed;
 #[allow(unused_imports)]
-pub use template_macro::{apply_template, apply_template_component, template_instance_summary};
+pub use template_macro::{
+    apply_template, apply_template_component, apply_template_with_options,
+    template_instance_summary,
+};
 #[allow(unused_imports)]
 pub use template_manifest::{
     TemplateAudioKind, TemplateManifest, TemplateParameter, TemplateParameterKind,
     TemplateRecipeBoxStyle, TemplateRecipeClip, TemplateRecipeClipKind, TemplateRecipeKeyframe,
     TemplateRecipeStyle, TemplateRecipeTrack, TemplateRecipeTrackKind, TemplateReferenceLink,
-    TemplateTimelineRecipe, all_manifests, bundled_manifests, custom_manifests,
-    custom_templates_dir, find_any_manifest, find_manifest, resolve_parameters,
+    TemplateTimelineRecipe, TemplateTimingAnchor, all_manifests, bundled_manifests,
+    custom_manifests, custom_templates_dir, find_any_manifest, find_manifest, resolve_parameters,
     save_custom_manifest, validate_manifest,
 };
 pub(crate) use template_manifest::{

@@ -4,7 +4,14 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { detectConfiguredProviders, statusReport, uploadBoardToPool } from "../tools/cdn-storage-pool.mjs";
+import {
+  backupBoardToHuggingFace,
+  detectConfiguredProviders,
+  normalizeImageKitUrl,
+  statusReport,
+  syncAllLocalBoards,
+  uploadBoardToPool,
+} from "../tools/cdn-storage-pool.mjs";
 import { makeSceneHtml } from "../tools/studio-hyperframes-scene.mjs";
 import {
   canonicalRulesJson,
@@ -12,11 +19,38 @@ import {
   linkedSkillSha256,
   parseFactoryArgs,
   pinTemplateManifestSkill,
+  samplePaletteHex,
   validLinkedSkillVersion,
 } from "../tools/template-factory.mjs";
-import { boardShardPath, selectBoardTimestamps, sha256Hex } from "../tools/template-board-generator.mjs";
+import { boardShardPath, planBoardWindows, selectBoardTimestamps, sha256Hex } from "../tools/template-board-generator.mjs";
+import { MEDIA_MODES, MOTION_ENERGIES, NARRATIVE_ROLES, templateTaxonomy } from "../tools/template-taxonomy.mjs";
 import { storeTemplateReference, templateSchemaReference } from "../tools/template-reference-store.mjs";
 import { ensureTemplatesHubLayout, getTemplatesHubRoot } from "../tools/templates-hub-paths.mjs";
+
+function validateDurationContract(manifest, schema) {
+  for (const key of schema.required) {
+    if (!(key in manifest)) throw new Error(`Champ requis absent : ${key}`);
+  }
+  if (!schema.anyOf.some((branch) => branch.required.every((key) => key in manifest))) {
+    throw new Error("Aucun contrat de durée Seconds/Us complet.");
+  }
+  for (const key of ["durationSecondsDefault", "durationUsDefault"]) {
+    if (!(key in manifest)) continue;
+    const rule = schema.properties[key];
+    if (!Number.isInteger(manifest[key]) || manifest[key] < rule.minimum || manifest[key] > rule.maximum) {
+      throw new Error(`Durée invalide : ${key}`);
+    }
+  }
+  for (const key of ["durationSecondsRange", "durationUsRange"]) {
+    if (!(key in manifest)) continue;
+    const rule = schema.properties[key];
+    if (!Array.isArray(manifest[key]) || manifest[key].length !== 2) throw new Error(`Plage invalide : ${key}`);
+    manifest[key].forEach((value, index) => {
+      const itemRule = rule.prefixItems[index];
+      if (!Number.isInteger(value) || value < itemRule.minimum) throw new Error(`Durée invalide : ${key}[${index}]`);
+    });
+  }
+}
 
 test("templates-hub-paths resolves outside git-ignored build trees and rejects forbidden subdirs", async () => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), "tc-hub-test-"));
@@ -56,6 +90,11 @@ test("template-board-generator computes deterministic shards and bounded timesta
     assert.ok(timestamps[i] >= timestamps[i - 1], "timestamps should remain non-decreasing");
   }
   assert.ok(timestamps.every((t) => t > 0 && t < 47.55));
+
+  const shortTimestamps = selectBoardTimestamps(1.2, [], 16);
+  assert.equal(shortTimestamps.length, 16);
+  assert.equal(new Set(shortTimestamps).size, 16);
+  assert.ok(shortTimestamps.every((timestamp) => timestamp > 0 && timestamp < 1.2));
 });
 
 test("cdn-storage-pool detects card-free providers cleanly and keeps local-first fallback", async () => {
@@ -118,9 +157,23 @@ test("template-factory parses CLI flags cleanly", () => {
   assert.equal(parsed.skillId, "fable-kinetic-tech");
   assert.equal(parsed.rows, 3);
   assert.equal(parsed.syncCdn, true);
+  assert.equal(parsed.mode, "reference_only");
+  assert.equal(parseFactoryArgs(["source.mp4", "--mode", "scaffold"]).mode, "scaffold");
+  assert.throws(() => parseFactoryArgs(["source.mp4", "--mode", "unknown"]), /reference_only ou scaffold/u);
   assert.throws(() => parseFactoryArgs(["source.mp4", "--slug", "--skill", "fable"]), /attend une valeur/u);
   assert.throws(() => parseFactoryArgs(["source.mp4", "--rows", "2.5"]), /entier compris entre 2 et 4/u);
   assert.throws(() => parseFactoryArgs(["source.mp4", "--scene-threshold", "1.1"]), /comprise entre 0 et 1/u);
+});
+
+test("fable CSS wave v3 satisfies the manifest microsecond duration schema", async () => {
+  const schema = JSON.parse(await readFile(new URL("../native/track-content-desktop/resources/editing-studio/template-manifest.v1.schema.json", import.meta.url), "utf8"));
+  const manifest = JSON.parse(await readFile(new URL("../templates-hub/manifests/fable-css-wave-card.v3.json", import.meta.url), "utf8"));
+  validateDurationContract(manifest, schema);
+  assert.equal(manifest.durationUsDefault, 1_600_000);
+  const usOnly = { ...manifest };
+  delete usOnly.durationSecondsDefault;
+  delete usOnly.durationSecondsRange;
+  validateDurationContract(usOnly, schema);
 });
 
 test("template reference versions metadata, reuses identical evidence, and points to the repository schema", async () => {
@@ -304,4 +357,156 @@ test("HyperFrames makeSceneHtml embeds VectorRig and HtmlWidget layers cleanly w
   assert.match(html, /split_backdrop/u);
   assert.match(html, /VIBE CODING/u);
   assert.doesNotMatch(html, /NaN|Infinity/u);
+});
+
+test("template taxonomy exposes and normalizes the fixed vocabularies", () => {
+  assert.deepEqual(NARRATIVE_ROLES, ["hook", "setup", "proof", "metric", "comparison", "diagram", "quote", "outro", "cta"]);
+  assert.deepEqual(MOTION_ENERGIES, ["kinetic", "snappy", "calm", "editorial", "cinematic"]);
+  assert.deepEqual(MEDIA_MODES, ["text-only", "graphic-only", "needs-image", "needs-broll", "hybrid"]);
+  assert.deepEqual(templateTaxonomy({ narrativeRole: "accroche", motionEnergy: "rapide", mediaMode: "broll" }), {
+    taxonomyVersion: 1,
+    narrativeRole: "hook",
+    motionEnergy: "snappy",
+    mediaMode: "needs-broll",
+  });
+  assert.throws(() => templateTaxonomy({ mediaMode: "video" }), /Mode média inconnu/u);
+});
+
+test("board windows paginate 24 detected cuts into two non-overlapping pages", () => {
+  const cuts = Array.from({ length: 24 }, (_, index) => index + 1);
+  const windows = planBoardWindows(30, cuts, 16, 4);
+  assert.equal(windows.length, 2);
+  assert.equal(windows[0].endSeconds, windows[1].startSeconds);
+  for (const window of windows) {
+    assert.equal(window.timestamps.length, 16);
+    assert.equal(new Set(window.timestamps).size, 16);
+    assert.ok(window.timestamps.every((timestamp) => timestamp >= window.startSeconds && timestamp < window.endSeconds));
+  }
+});
+
+test("HD palette sampling preserves a small neon accent on a dark background", () => {
+  const frame = Buffer.alloc(96 * 96 * 3);
+  for (let index = 0; index < frame.length; index += 3) {
+    frame[index] = 10;
+    frame[index + 1] = 12;
+    frame[index + 2] = 16;
+  }
+  for (let y = 36; y < 60; y += 1) {
+    for (let x = 36; x < 60; x += 1) {
+      const offset = (y * 96 + x) * 3;
+      frame[offset] = 50;
+      frame[offset + 1] = 255;
+      frame[offset + 2] = 80;
+    }
+  }
+  const palette = samplePaletteHex("ffmpeg", "fixture.mp4", [0.5], {
+    run(executable, args) {
+      assert.equal(executable, "ffmpeg");
+      assert.ok(args.includes("scale=96:96:flags=area"));
+      return { stdout: frame };
+    },
+  });
+  assert.equal(palette.background, "#0A0C10");
+  assert.equal(palette.accent, "#32FF50");
+  assert.equal(palette.secondary, "#F2F4F7");
+});
+
+test("ImageKit uploads normalize original delivery and hash mismatch fails over", async (t) => {
+  const bytes = Buffer.from("RIFF-fixed-WEBP");
+  const digest = sha256Hex(bytes);
+  let imageKitVerification = false;
+  t.mock.method(globalThis, "fetch", async (url, options = {}) => {
+    const target = String(url);
+    if (target === "https://upload.imagekit.io/api/v1/files/upload") {
+      return Response.json({ url: "https://ik.imagekit.io/demo/board.webp?tr=w-100" });
+    }
+    if (target.startsWith("https://ik.imagekit.io/")) {
+      imageKitVerification = true;
+      return new Response(Buffer.from("corrupted"), { status: 200, headers: { "content-type": "image/webp" } });
+    }
+    if (target.startsWith("https://api.publit.io/")) {
+      return Response.json({ success: true, url_download: "https://files.publit.io/board.webp" });
+    }
+    if (target === "https://files.publit.io/board.webp") return new Response(bytes, { status: 200, headers: { "content-type": "image/webp" } });
+    throw new Error(`Fetch inattendu : ${target}`);
+  });
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "tc-cdn-failover-test-"));
+  try {
+    const board = path.join(tmp, "board.webp");
+    await writeFile(board, bytes);
+    const result = await uploadBoardToPool(board, {
+      sha256: digest,
+      env: {
+        IMAGEKIT_PRIVATE_KEY: "private",
+        IMAGEKIT_URL_ENDPOINT: "https://ik.imagekit.io/demo",
+        PUBLITIO_API_KEY: "key",
+        PUBLITIO_API_SECRET: "secret",
+      },
+      hubOptions: { env: { TRACK_CONTENT_TEMPLATES_ROOT: tmp }, primaryWorktreeRoot: tmp },
+    });
+    assert.equal(imageKitVerification, true);
+    assert.equal(result.provider, "publitio");
+    assert.deepEqual(result.urls, ["https://files.publit.io/board.webp"]);
+    assert.equal(normalizeImageKitUrl("https://ik.imagekit.io/demo/a.webp?tr=w-100&x=1"), "https://ik.imagekit.io/demo/a.webp?tr=orig-true&x=1");
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("board sync repairs historical ImageKit URLs in manifests and the atomic ledger", async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "tc-cdn-normalize-test-"));
+  try {
+    const layout = await ensureTemplatesHubLayout({ env: { TRACK_CONTENT_TEMPLATES_ROOT: tmp }, primaryWorktreeRoot: tmp });
+    const bytes = Buffer.from("RIFF-ledger-WEBP");
+    const digest = sha256Hex(bytes);
+    const boardPath = boardShardPath(layout.boardsDir, digest);
+    await mkdir(path.dirname(boardPath), { recursive: true });
+    await writeFile(boardPath, bytes);
+    const legacyUrl = "https://ik.imagekit.io/demo/board.webp?tr=w-200";
+    const normalizedUrl = normalizeImageKitUrl(legacyUrl);
+    const manifestPath = path.join(layout.manifestsDir, "fixture.v1.json");
+    await writeFile(manifestPath, JSON.stringify({ id: "fixture", boardSha256: digest, boardUrls: [legacyUrl] }, null, 2));
+    await writeFile(path.join(layout.hubRoot, "cdn-quota-ledger.json"), JSON.stringify({
+      schemaVersion: 1,
+      providers: {},
+      boards: { [digest]: { provider: "imagekit", bytes: bytes.length, urls: [legacyUrl] } },
+    }));
+    await syncAllLocalBoards({ env: {}, hubOptions: { env: { TRACK_CONTENT_TEMPLATES_ROOT: tmp }, primaryWorktreeRoot: tmp }, coldBackup: true });
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+    const ledger = JSON.parse(await readFile(path.join(layout.hubRoot, "cdn-quota-ledger.json"), "utf8"));
+    assert.deepEqual(manifest.boardUrls, [normalizedUrl]);
+    assert.deepEqual(ledger.boards[digest].urls, [normalizedUrl]);
+    assert.equal(ledger.schemaVersion, 2);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("Hugging Face cold backup performs LFS preupload, verification and NDJSON commit", async () => {
+  const bytes = Buffer.from("RIFF-huggingface-WEBP");
+  const digest = sha256Hex(bytes);
+  const calls = [];
+  const fetchImpl = async (url, options = {}) => {
+    const target = String(url);
+    calls.push({ target, method: options.method, body: options.body });
+    if (target.endsWith("/preupload/main")) {
+      return Response.json({ files: [{ path: `boards/${digest.slice(0, 2)}/${digest.slice(2, 4)}/${digest}.webp`, uploadMode: "lfs", shouldIgnore: false }] });
+    }
+    if (target.endsWith("/info/lfs/objects/batch")) {
+      return Response.json({ objects: [{ oid: digest, size: bytes.length, actions: { upload: { href: "https://lfs.example/upload" }, verify: { href: "https://lfs.example/verify" } } }] });
+    }
+    if (target === "https://lfs.example/upload") return new Response(null, { status: 200 });
+    if (target === "https://lfs.example/verify") return Response.json({});
+    if (target.endsWith("/commit/main")) return Response.json({ commitOid: "cold-commit" });
+    throw new Error(`Fetch Hugging Face inattendu : ${target}`);
+  };
+  const result = await backupBoardToHuggingFace(bytes, digest, {
+    HF_TOKEN: "test-token",
+    HF_TEMPLATES_DATASET_REPO: "owner/templates",
+  }, { fetchImpl });
+  assert.equal(result.commitOid, "cold-commit");
+  assert.equal(calls.filter((call) => call.method === "PUT").length, 1);
+  const commit = calls.find((call) => call.target.endsWith("/commit/main"));
+  assert.match(commit.body, /"key":"lfsFile"/u);
+  assert.match(commit.body, new RegExp(digest));
 });

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import vm from "node:vm";
 import { buildAudioMixPlan } from "./studio-hyperframes-audio.mjs";
 import {
   MOTION_PATTERNS,
@@ -17,6 +18,11 @@ import {
   validateVideoFitModes,
   validateUnsupportedFeatures,
 } from "./studio-hyperframes-composition-render.mjs";
+import {
+  buildCodeMotionSandboxHtml,
+  codeMotionRuntimeSource,
+  normalizeCodeMotionSpec,
+} from "./studio-code-motion.mjs";
 
 const urlFor = (assetId) => "http://127.0.0.1:45231/asset/" + encodeURIComponent(assetId) + "?token=local-test";
 
@@ -585,4 +591,149 @@ test("proof_stats and reveal_cta remain blocked without explicit source values",
     };
     assert.throws(() => projectImageSequencers({ assets: [], image_sequencers: [sequence] }), /exige des valeurs|exige un texte/u, layout);
   }
+});
+
+const cssCodeMotion = {
+  engine: "html_css_animated",
+  entrySource: '<div class="card">Motion locale</div><style>.card{opacity:.8;transform:scale(1)}</style>',
+  runtimeVersion: "html-css-1",
+  runtimeSha256: "ae9565ca307e03c210be8d992319dfa2b073695a52097a14b64580827b12d5ee",
+  deterministicSeed: 7,
+  badgeLabel: "Animation locale",
+};
+
+test("CodeMotion validates pinned local runtimes and rejects active or remote source", () => {
+  assert.deepEqual(normalizeCodeMotionSpec(cssCodeMotion), cssCodeMotion);
+  assert.equal(codeMotionRuntimeSource(cssCodeMotion), 'globalThis.TrackContentCodeMotionRuntime = Object.freeze({\n  engine: "html_css_animated",\n  version: "html-css-1",\n});\n');
+  assert.throws(() => normalizeCodeMotionSpec({ ...cssCodeMotion, entrySource: "<script>fetch('https://example.test')</script>" }), /interdite/u);
+  assert.throws(() => normalizeCodeMotionSpec({ ...cssCodeMotion, entrySource: "<script>globalThis.renderAt=()=>{}</script>" }), /script/u);
+  assert.throws(() => normalizeCodeMotionSpec({ ...cssCodeMotion, runtimeSha256: "0".repeat(64) }), /bundle local/u);
+
+  const motionLocal = normalizeCodeMotionSpec({
+    engine: "motion_local",
+    entrySource: "// commentaire\nfunction renderAt(timeUs){TrackContentTimeline.set('.card',{x:timeUs/1000});}",
+    runtimeVersion: "motion-timeline-1",
+    runtimeSha256: "1ea10a4b742dcca3766e1c090e855eb337cd5d3fd04557562a1c44c75964fc7a",
+  });
+  assert.ok(codeMotionRuntimeSource(motionLocal).length > 2_000);
+  assert.doesNotThrow(() => normalizeCodeMotionSpec({ ...cssCodeMotion, entrySource: '<svg><rect fill="url(#grad)"/></svg>' }));
+  assert.throws(() => normalizeCodeMotionSpec({ ...cssCodeMotion, entrySource: 'background:url(https://example.test/a.png)' }), /interdite|SVG locales/u);
+
+  const three = normalizeCodeMotionSpec({
+    engine: "three_local",
+    entrySource: 'import * as THREE from "three";function renderAt(timeUs, durationUs, width, height){const scene=new THREE.Scene();return {dispose(){}};}',
+    runtimeVersion: "three-0.180.0",
+    runtimeSha256: "e2b5ee6bccd38fd6d8a2428546b83c5f2426d84b152ef82be8055556e3b40eb6",
+  });
+  assert.ok(codeMotionRuntimeSource(three).length > 300_000);
+  assert.throws(() => normalizeCodeMotionSpec({ ...three, entrySource: 'import * as THREE from "https://example.test/three.js";function renderAt(){}' }), /import statique local|interdite/u);
+  assert.throws(() => normalizeCodeMotionSpec({ ...three, entrySource: 'import { Scene } from "three";function renderAt(){}' }), /import statique local/u);
+});
+
+test("CodeMotion scene requests sandbox frames after seek and forces screenshot capture", () => {
+  const prepared = {
+    compositionId: "code-motion-scene",
+    width: 540,
+    height: 960,
+    sourceWidth: 540,
+    sourceHeight: 960,
+    renderScale: 1,
+    fps: 30,
+    durationSeconds: 1,
+    costProfile: "balanced",
+    range: { startUs: 0, endUs: 1_000_000 },
+    assets: new Map(),
+    layers: [{
+      kind: "text", clipId: "code-title", text: "Présentation native", codeMotion: cssCodeMotion,
+      codeMotionParams: { text: "Motion locale" }, startUs: 0, endUs: 1_000_000,
+      trackIndex: 0, visible: true, order: 0, fontSize: 48, xPercent: 50, yPercent: 50,
+      color: "#FFFFFF", alignment: "center", animations: [], decorations: [], tokens: [], keyframes: [],
+    }],
+  };
+  const html = makeSceneHtml(prepared, urlFor);
+  assert.match(html, /<iframe data-code-motion-frame="" data-code-motion-layer="code-title" sandbox="allow-scripts"/u);
+  assert.doesNotMatch(html, /allow-same-origin/u);
+  assert.match(html, /frame-src 'self' blob:/u);
+  assert.match(html, /connect-src 'none'/u);
+  assert.match(html, /codeMotionBridge\.requestFrame\(codeMotionBridge\.states\.get\(x\.id\),timeUs,durationUs\)/u);
+  assert.match(html, /durationUs:\s*message\.durationUs/u);
+  assert.match(html, /event\.origin !== "null"/u);
+  assert.match(html, /__hfWaitForSeekCompletion/u);
+  const scene = JSON.parse(html.match(/const c=(\{.*?\});let current=0;/su)[1]);
+  assert.equal(scene.layers[0].codeMotion.entrySource, cssCodeMotion.entrySource);
+  assert.equal(scene.layers[0].base.words.length, 0);
+  for (const script of html.matchAll(/<script>([\s\S]*?)<\/script>/gu)) new Function(script[1]);
+
+  const sandbox = buildCodeMotionSandboxHtml();
+  assert.match(sandbox, /<script>\(function\(\)\{"use strict";/u);
+  assert.match(sandbox, /default-src 'none'/u);
+  assert.match(sandbox, /globalThis\.Date=fixedDate/u);
+  assert.match(sandbox, /globalThis\.requestAnimationFrame=deferIdle/u);
+  assert.doesNotMatch(sandbox, /allow-same-origin/u);
+
+  const runtime = { browser: "browser.exe", ffmpeg: "ffmpeg.exe", ffprobe: "ffprobe.exe", root: "runtime" };
+  assert.equal(runtimeEnvironment(runtime, { PRODUCER_FORCE_SCREENSHOT: "false" }, { codeMotion: true }).PRODUCER_FORCE_SCREENSHOT, "true");
+  assert.equal(runtimeEnvironment(runtime, { PRODUCER_FORCE_SCREENSHOT: "false" }).PRODUCER_FORCE_SCREENSHOT, "false");
+});
+
+test("CodeMotion sandbox keeps its token private and renders deterministic clip time", () => {
+  const messages = [];
+  const listeners = new Map();
+  const stage = { innerHTML: "", style: {}, replaceChildren() { this.innerHTML = ""; } };
+  const parent = { postMessage(message) { messages.push(message); } };
+  const animations = [{ pauseCalled: false, currentTime: -1, pause() { this.pauseCalled = true; } }];
+  const context = {
+    document: {
+      getElementById(id) { return id === "stage" ? stage : null; },
+      getAnimations() { return animations; },
+    },
+    parent,
+    Date,
+    Math,
+    performance: { now() { return 99; } },
+    addEventListener(type, listener) { listeners.set(type, listener); },
+  };
+  const sandbox = buildCodeMotionSandboxHtml();
+  const script = sandbox.match(/<script>([\s\S]*?)<\/script>/u)[1];
+  vm.runInNewContext(script, context);
+  assert.equal(vm.runInNewContext("typeof token", context), "undefined");
+  assert.equal(context.Date.now(), 0);
+  assert.equal(context.performance.now(), 0);
+  let idleCalled = false;
+  context.requestAnimationFrame(() => { idleCalled = true; });
+  assert.equal(idleCalled, false);
+
+  const token = "private-token";
+  const init = {
+    protocol: "track-content-code-motion-v1", type: "init", token, spec: cssCodeMotion,
+    params: { text: "Motion locale" }, runtimeSource: codeMotionRuntimeSource(cssCodeMotion),
+  };
+  const messageCount = messages.length;
+  listeners.get("message")({ source: {}, data: init });
+  assert.equal(messages.length, messageCount);
+  listeners.get("message")({ source: parent, data: init });
+  assert.equal(messages.at(-1).type, "ready");
+  listeners.get("message")({
+    source: parent,
+    data: {
+      protocol: "track-content-code-motion-v1", type: "render", token, requestId: 1,
+      timeUs: 750_000, durationUs: 2_000_000, width: 540, height: 960, seed: 7,
+    },
+  });
+  assert.equal(messages.at(-1).type, "rendered");
+  assert.equal(animations[0].pauseCalled, true);
+  assert.equal(animations[0].currentTime, 750);
+  const firstRandom = context.Math.random();
+  assert.equal(context.TrackContentCodeMotion.timeUs, 750_000);
+  assert.equal(context.TrackContentCodeMotion.durationUs, 2_000_000);
+  assert.equal(context.TrackContentCodeMotion.seed, 7);
+  assert.equal(stage.innerHTML, cssCodeMotion.entrySource);
+  listeners.get("message")({
+    source: parent,
+    data: {
+      protocol: "track-content-code-motion-v1", type: "render", token, requestId: 2,
+      timeUs: 1_250_000, durationUs: 2_000_000, width: 540, height: 960, seed: 7,
+    },
+  });
+  assert.equal(context.Math.random(), firstRandom);
 });

@@ -134,6 +134,21 @@ pub(crate) fn load_reference(
     Ok(Some(reference))
 }
 
+pub(crate) fn reference_rights_warning(manifest: &super::TemplateManifest) -> Option<&'static str> {
+    let reference = load_reference(manifest.reference.as_ref()?).ok()??;
+    match reference.rights_status {
+        TemplateReferenceRightsStatus::Restricted => {
+            Some("Source restreinte — ne pas copier de médias ni de marque")
+        }
+        TemplateReferenceRightsStatus::Unverified => {
+            Some("Droits de la source non vérifiés — référence visuelle uniquement.")
+        }
+        TemplateReferenceRightsStatus::Licensed
+        | TemplateReferenceRightsStatus::PermissionGranted
+        | TemplateReferenceRightsStatus::PublicDomain => None,
+    }
+}
+
 fn is_https_url(value: &str) -> bool {
     url::Url::parse(value)
         .is_ok_and(|parsed| parsed.scheme() == "https" && parsed.host_str().is_some())
