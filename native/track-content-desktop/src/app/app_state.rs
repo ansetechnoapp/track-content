@@ -598,11 +598,12 @@ pub(super) struct ScriptVisualExternalRevisionMessage {
     pub(super) identity: Result<Option<(String, u64)>, String>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(super) enum ScriptVisualsSection {
     #[default]
     Visuals,
     ScriptPassages,
+    Skills,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -701,9 +702,14 @@ pub(super) struct ScriptVisualsUiState {
     pub(super) destination_track_id: String,
     pub(super) timeline_pixels_per_second: f32,
     pub(super) timeline_height: f32,
+    #[allow(dead_code)]
     pub(super) timeline_pip_open: bool,
     pub(super) timeline_snapping: bool,
-    pub(super) timeline_scroll_x: f32,
+    pub(super) timeline_scroll_offset_override: Option<f32>,
+    pub(super) timeline_last_scroll_x: f32,
+    pub(super) undo_stack: Vec<crate::editing_studio::ScriptVisualDocument>,
+    pub(super) redo_stack: Vec<crate::editing_studio::ScriptVisualDocument>,
+    pub(super) timeline_drag_snapshot_pushed: bool,
 }
 
 impl Default for ScriptVisualsUiState {
@@ -786,7 +792,11 @@ impl Default for ScriptVisualsUiState {
             timeline_height: 280.0,
             timeline_pip_open: true,
             timeline_snapping: true,
-            timeline_scroll_x: 0.0,
+            timeline_scroll_offset_override: None,
+            timeline_last_scroll_x: 0.0,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            timeline_drag_snapshot_pushed: false,
         }
     }
 }
@@ -862,7 +872,6 @@ pub(super) enum FrameReviewRightTab {
     VideoCaptures,
 }
 
-#[derive(Default)]
 pub(super) struct TimelineImagesUiState {
     pub(super) project_id: String,
     pub(super) composition_id: String,
@@ -871,6 +880,10 @@ pub(super) struct TimelineImagesUiState {
     pub(super) search_query: String,
     pub(super) sort: crate::editing_studio::TimelineImageSort,
     pub(super) selected_item_key: Option<String>,
+    pub(super) grid_zoom: f32,
+    pub(super) wheel_zoom_mode: bool,
+    pub(super) grid_scroll_offset_y: f32,
+    pub(super) grid_content_height: f32,
     pub(super) marker_draft: String,
     pub(super) show_send_to_board_confirm: bool,
     pub(super) send_to_board_rx: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
@@ -880,9 +893,36 @@ pub(super) struct TimelineImagesUiState {
     pub(super) preview_texture: Option<egui::TextureHandle>,
     pub(super) preview_loading_key: Option<(String, String)>,
     pub(super) preview_error: Option<String>,
-    pub(super) preview_rx: Option<
-        std::sync::mpsc::Receiver<((String, String), Result<egui::ColorImage, String>)>,
-    >,
+    pub(super) preview_rx:
+        Option<std::sync::mpsc::Receiver<((String, String), Result<egui::ColorImage, String>)>>,
+}
+
+impl Default for TimelineImagesUiState {
+    fn default() -> Self {
+        Self {
+            project_id: String::new(),
+            composition_id: String::new(),
+            selected_track_id: None,
+            visible_tracks_only: false,
+            search_query: String::new(),
+            sort: crate::editing_studio::TimelineImageSort::default(),
+            selected_item_key: None,
+            grid_zoom: 1.0,
+            wheel_zoom_mode: false,
+            grid_scroll_offset_y: 0.0,
+            grid_content_height: 0.0,
+            marker_draft: String::new(),
+            show_send_to_board_confirm: false,
+            send_to_board_rx: None,
+            send_to_board_notice: None,
+            send_to_board_error: None,
+            preview_key: None,
+            preview_texture: None,
+            preview_loading_key: None,
+            preview_error: None,
+            preview_rx: None,
+        }
+    }
 }
 
 impl DesignBoardColumns {
@@ -1011,6 +1051,13 @@ pub(super) struct EditingStudioUiState {
     pub(super) audio_skill_copied_notice: Option<String>,
     pub(super) audio_skill_selected_category: Option<String>,
     pub(super) audio_skills_width_override: Option<f32>,
+    pub(super) visual_research_skill_expanded: BTreeSet<String>,
+    pub(super) visual_research_skills_deleted: BTreeSet<String>,
+    pub(super) visual_research_skills_loaded: bool,
+    pub(super) visual_research_skill_last_deleted: Option<String>,
+    pub(super) visual_research_skill_guide_open: Option<String>,
+    pub(super) visual_research_skill_copied_notice: Option<String>,
+    pub(super) visual_research_skill_selected_category: Option<String>,
     pub(super) text_audio_selected_passage: Option<String>,
     pub(super) text_audio_selected_token: Option<String>,
     pub(super) text_audio_selected_group: Option<String>,
@@ -1106,7 +1153,9 @@ pub(super) struct CodeArtefactsUiState {
     pub(super) selected_artifact_id: Option<String>,
     pub(super) scan_snapshot: Option<crate::editing_studio::ProjectCodeArtifactsSnapshot>,
     pub(super) scan_receiver: Option<
-        std::sync::mpsc::Receiver<Result<crate::editing_studio::ProjectCodeArtifactsSnapshot, String>>,
+        std::sync::mpsc::Receiver<
+            Result<crate::editing_studio::ProjectCodeArtifactsSnapshot, String>,
+        >,
     >,
     pub(super) classification_receiver: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     pub(super) purge_receiver: Option<
@@ -2304,13 +2353,13 @@ impl TrackContentApp {
                 match database.setting_value(crate::layout::LAYOUT_SETTING_KEY) {
                     Ok(Some(value)) => {
                         match serde_json::from_value::<crate::layout::LayoutPreferences>(value) {
-                            Ok(preferences) if matches!(preferences.schema_version, 1 | 2 | 3 | 4) => {
+                            Ok(preferences)
+                                if matches!(preferences.schema_version, 1 | 2 | 3 | 4) =>
+                            {
                                 let migration_required = preferences.schema_version != 4;
                                 let preferences = preferences.normalized();
                                 app.workspaces.panel.expanded = preferences.panel_expanded;
-                                app.workspaces
-                                    .panel
-                                    .set_visible(preferences.panel_visible);
+                                app.workspaces.panel.set_visible(preferences.panel_visible);
                                 app.shell.layout_preferences = preferences;
                                 app.shell.layout_preferences_dirty = migration_required;
                             }
@@ -2383,6 +2432,28 @@ impl TrackContentApp {
                     }
                     Err(error) => {
                         eprintln!("Impossible de lire les cartes audio supprimées : {error}");
+                    }
+                }
+                match database.setting_value(
+                    super::editing_studio_skills_ui::VISUAL_RESEARCH_SKILLS_DELETED_KEY,
+                ) {
+                    Ok(Some(value)) => {
+                        if let Ok(deleted) = serde_json::from_value::<BTreeSet<String>>(value) {
+                            app.workspaces
+                                .editing_studio_ui
+                                .visual_research_skills_deleted = deleted;
+                            app.workspaces
+                                .editing_studio_ui
+                                .visual_research_skills_loaded = true;
+                        }
+                    }
+                    Ok(None) => {
+                        app.workspaces
+                            .editing_studio_ui
+                            .visual_research_skills_loaded = true;
+                    }
+                    Err(error) => {
+                        eprintln!("Impossible de lire les cartes visuels supprimées : {error}");
                     }
                 }
             }
@@ -3019,8 +3090,7 @@ impl TrackContentApp {
                     composition.link_clips("mixed-video-clip", "mixed-text")?;
                 }
                 if chronology_fixture {
-                    composition.composition_id =
-                        "c0000000-0000-4000-8000-000000000001".to_owned();
+                    composition.composition_id = "c0000000-0000-4000-8000-000000000001".to_owned();
                     composition.name = "Chronologie 01".to_owned();
                     composition.video_clips.clear();
                     composition.image_clips.clear();
@@ -3030,26 +3100,29 @@ impl TrackContentApp {
                     composition.image_sequencers.clear();
                     composition.sequences.clear();
                 }
-                let diagnostic_reference_source = comparison_fixture.then(|| {
-                    composition
-                        .assets
-                        .iter()
-                        .find(|asset| {
-                            asset.kind == crate::editing_studio::CompositionAssetKind::Video
-                        })
-                        .map(|asset| crate::editing_studio::ReferenceMediaCandidate {
-                            id: asset.asset_id.clone(),
-                            label: asset.name.clone(),
-                            path: std::path::PathBuf::from(&asset.path),
-                            sha256: asset.sha256.clone(),
-                            duration_us: asset.duration_us,
-                            width: asset.width,
-                            height: asset.height,
-                            fps_num: asset.fps_num,
-                            fps_den: asset.fps_den,
-                            origin: crate::editing_studio::ReferenceMediaOrigin::CompositionAssets,
-                        })
-                }).flatten();
+                let diagnostic_reference_source = comparison_fixture
+                    .then(|| {
+                        composition
+                            .assets
+                            .iter()
+                            .find(|asset| {
+                                asset.kind == crate::editing_studio::CompositionAssetKind::Video
+                            })
+                            .map(|asset| crate::editing_studio::ReferenceMediaCandidate {
+                                id: asset.asset_id.clone(),
+                                label: asset.name.clone(),
+                                path: std::path::PathBuf::from(&asset.path),
+                                sha256: asset.sha256.clone(),
+                                duration_us: asset.duration_us,
+                                width: asset.width,
+                                height: asset.height,
+                                fps_num: asset.fps_num,
+                                fps_den: asset.fps_den,
+                                origin:
+                                    crate::editing_studio::ReferenceMediaOrigin::CompositionAssets,
+                            })
+                    })
+                    .flatten();
                 workspace
                     .composition
                     .set_diagnostic_composition(composition)?;
@@ -3063,9 +3136,8 @@ impl TrackContentApp {
                     let chronologies = (1..=12)
                         .map(|index| {
                             let mut chronology = base.clone();
-                            chronology.composition_id = format!(
-                                "c0000000-0000-4000-8000-{index:012}"
-                            );
+                            chronology.composition_id =
+                                format!("c0000000-0000-4000-8000-{index:012}");
                             chronology.name = if index == 12 {
                                 "Version finale — chronologie de validation particulièrement longue"
                                     .to_owned()
@@ -3083,7 +3155,9 @@ impl TrackContentApp {
                     workspace.composition.playhead_us = 0;
                 }
                 if let Some(source) = diagnostic_reference_source {
-                    workspace.reference_players.set_visible_count(comparison_slot_count);
+                    workspace
+                        .reference_players
+                        .set_visible_count(comparison_slot_count);
                     for slot_index in 0..comparison_slot_count {
                         let mut candidate = source.clone();
                         candidate.id = format!("diagnostic-reference-{slot_index}");
@@ -3187,7 +3261,9 @@ impl TrackContentApp {
                     editor_ui.composition_compact_pane =
                         EditingStudioCompactCompositionPane::Template;
                     if let Ok(proof) = std::env::var("TRACK_GUI_STUDIO_FABLE_GRID") {
-                        super::editing_studio_template_ui::configure_grid_diagnostic(workspace, editor_ui, &proof)?;
+                        super::editing_studio_template_ui::configure_grid_diagnostic(
+                            workspace, editor_ui, &proof,
+                        )?;
                     }
                 }
                 #[cfg(feature = "gui-diagnostics")]
@@ -4134,6 +4210,15 @@ impl TrackContentApp {
                 visuals.cached_script_sha256 = crate::editing_studio::script_sha256(script);
                 visuals.word_range_start = 1;
                 visuals.word_range_end = visuals.script_tokens.len().min(7) as u32;
+                if std::env::var("TRACK_GUI_SCRIPT_VISUALS_SECTION").as_deref() == Ok("skills") {
+                    visuals.section = ScriptVisualsSection::Skills;
+                }
+                if let Ok(skill_id) = std::env::var("TRACK_GUI_VISUAL_SKILL_GUIDE") {
+                    let trimmed = skill_id.trim();
+                    if !trimmed.is_empty() {
+                        editor_ui.visual_research_skill_guide_open = Some(trimmed.to_owned());
+                    }
+                }
             }
         }
         app.shell.screen = match surface {
@@ -4183,10 +4268,12 @@ impl TrackContentApp {
                         "description": "Inspecte les paramètres d’une source sans modifier le projet.", "risk": "read", "type": "task", "enabled": true,
                         "inputs": [{ "id": "sourcePath", "label": "Image source", "type": "file", "required": true }],
                         "outputs": ["État des sources"]
-                    })
+                    }),
                 ];
                 app.agent_scripts.selected_script_id = "opentoonz.render".to_owned();
-                app.agent_scripts.inputs.insert("manifestPath".to_owned(), "project/scene.json".to_owned());
+                app.agent_scripts
+                    .inputs
+                    .insert("manifestPath".to_owned(), "project/scene.json".to_owned());
                 app.agent_scripts.plan = Some(serde_json::json!({
                     "script": { "id": "opentoonz.render", "name": "Rendre la scène OpenToonz" },
                     "risk": "write", "requires_human_approval": true,
@@ -4213,12 +4300,14 @@ impl TrackContentApp {
                             "scriptId": "video.tools-check", "status": "failed",
                             "createdAt": "2026-11-24T09:29:00.000Z", "updatedAt": "2026-11-24T09:29:01.000Z",
                             "inputs": {}, "logs": [], "error": "Fixture de démonstration — aucun run réel."
-                        })
+                        }),
                     ];
                     app.agent_scripts.tab = AgentScriptsTab::Historique;
                 } else if surface == "agent-scripts-opentoonz" {
                     app.agent_scripts.selected_script_id = "opentoonz.preflight".to_owned();
-                    app.agent_scripts.inputs.insert("manifestPath".to_owned(), "project/scene.json".to_owned());
+                    app.agent_scripts
+                        .inputs
+                        .insert("manifestPath".to_owned(), "project/scene.json".to_owned());
                     app.agent_scripts.origin = super::agent_scripts::AgentScriptsOrigin::OpenToonz;
                     app.agent_scripts.plan = None;
                     app.agent_scripts.plan_project_id.clear();
@@ -4226,7 +4315,9 @@ impl TrackContentApp {
                     app.agent_scripts.write_confirmed = false;
                 } else if surface == "agent-scripts-vectorize" {
                     app.agent_scripts.selected_script_id = "vectorize.preflight".to_owned();
-                    app.agent_scripts.inputs.insert("sourcePath".to_owned(), "medias/source.png".to_owned());
+                    app.agent_scripts
+                        .inputs
+                        .insert("sourcePath".to_owned(), "medias/source.png".to_owned());
                     app.agent_scripts.origin = super::agent_scripts::AgentScriptsOrigin::Vectorize;
                     app.agent_scripts.plan = None;
                     app.agent_scripts.plan_project_id.clear();
@@ -4246,11 +4337,12 @@ impl TrackContentApp {
                     }));
                     app.agent_scripts.tab = AgentScriptsTab::Console;
                 }
-                app.shell.ui_appearance = if matches!(surface, "agent-scripts-compact" | "agent-scripts-light") {
-                    crate::ui_theme::Appearance::Light
-                } else {
-                    crate::ui_theme::Appearance::Dark
-                };
+                app.shell.ui_appearance =
+                    if matches!(surface, "agent-scripts-compact" | "agent-scripts-light") {
+                        crate::ui_theme::Appearance::Light
+                    } else {
+                        crate::ui_theme::Appearance::Dark
+                    };
                 Screen::AgentScripts
             }
             "home"
@@ -4652,8 +4744,8 @@ impl TrackContentApp {
             );
             editor_ui.view = EditingStudioView::ReferenceComparison;
         }
-        app.diagnostic_studio_view_override = comparison_fixture
-            .then_some(EditingStudioView::ReferenceComparison);
+        app.diagnostic_studio_view_override =
+            comparison_fixture.then_some(EditingStudioView::ReferenceComparison);
         match std::env::var("TRACK_GUI_SNAPSHOT_THEME_OVERRIDE").as_deref() {
             Ok("light") => app.shell.ui_appearance = crate::ui_theme::Appearance::Light,
             Ok("dark") => app.shell.ui_appearance = crate::ui_theme::Appearance::Dark,

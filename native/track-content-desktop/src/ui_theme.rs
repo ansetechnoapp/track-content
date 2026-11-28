@@ -1,6 +1,34 @@
 use eframe::egui;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// Marge périphérique extérieure partagée par la coque et les écrans principaux
+/// (repère Electron / IDE bureau : 12 pt horizontaux, respiration verticale symétrique).
+pub const SHELL_OUTER_MARGIN_X: i8 = 12;
+pub const SHELL_OUTER_MARGIN_TOP: i8 = 10;
+pub const SHELL_OUTER_MARGIN_BOTTOM: i8 = 12;
+/// Sous Windows, le Studio et le Navigateur démarrent directement sous la barre de titre ;
+/// une marge haute plus serrée évite de coller les cartes à la barre sans perdre de hauteur utile.
+pub const STUDIO_OUTER_MARGIN_TOP: i8 = 6;
+pub const STUDIO_OUTER_MARGIN_BOTTOM: i8 = 10;
+
+pub fn shell_workspace_margin() -> egui::Margin {
+    egui::Margin {
+        left: SHELL_OUTER_MARGIN_X,
+        right: SHELL_OUTER_MARGIN_X,
+        top: SHELL_OUTER_MARGIN_TOP,
+        bottom: SHELL_OUTER_MARGIN_BOTTOM,
+    }
+}
+
+pub fn studio_workspace_margin() -> egui::Margin {
+    egui::Margin {
+        left: SHELL_OUTER_MARGIN_X,
+        right: SHELL_OUTER_MARGIN_X,
+        top: STUDIO_OUTER_MARGIN_TOP,
+        bottom: STUDIO_OUTER_MARGIN_BOTTOM,
+    }
+}
+
 static ACTIVE_THEME_IS_DARK: AtomicBool = AtomicBool::new(true);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -342,6 +370,18 @@ mod tests {
         assert_eq!(Appearance::from_setting(None), Appearance::Dark);
         assert_eq!(Appearance::from_setting(Some("auto")), Appearance::Auto);
         assert_eq!(Appearance::from_setting(Some("light")), Appearance::Light);
+    }
+
+    #[test]
+    fn shell_and_studio_outer_margins_are_horizontally_symmetric() {
+        let shell = shell_workspace_margin();
+        let studio = studio_workspace_margin();
+        assert_eq!(shell.left, SHELL_OUTER_MARGIN_X);
+        assert_eq!(shell.right, SHELL_OUTER_MARGIN_X);
+        assert_eq!(studio.left, SHELL_OUTER_MARGIN_X);
+        assert_eq!(studio.right, SHELL_OUTER_MARGIN_X);
+        assert!(shell.top > 0 && shell.bottom > 0);
+        assert!(studio.top > 0 && studio.bottom > 0);
     }
 
     #[test]

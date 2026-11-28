@@ -1,5 +1,13 @@
 # Maquettes de Track Content Desktop
 
+## Studio de montage · Châssis unique de timeline (Option A) — 28 novembre 2026
+
+[Anatomie du châssis unique, maquettes pré-code, captures post-build 1920 × 1028 / 980 × 680 et spécification d'implémentation](studio-unified-timeline-chassis-2026-11-28/README.md) : implémentation Rust et validation visuelle unifiant les trois timelines divergentes (**Texte**, **Audio**, **Visuels**) sur la coque commune des six autres vues (`Montage vidéo`, `Timeline`, `Comparaison`, `Rythme`, `Code & Artefacts`, `Frame sélectionnée`) via le châssis partagé (`editing_studio_timeline_chassis.rs`, `UNIFIED_HEADER_WIDTH = 220/172 px`, règle `MM:SS.mmm`, barre d'outils 3 zones à repli compact, retrait de `Lire`/`PiP` dans **Visuels**). `cargo fmt --check`, `cargo check --tests` et `editing_studio` (`1038/1038`, 1 ignoré) passent ; les 6 captures `gui-diagnostics` post-build confirment le rendu large et compact. Les clics en fenêtre Desktop live et les 631 tests hors filtre restent hors de ce passage.
+
+## Studio de montage · Visuels — Section Skills — 28 novembre 2026
+
+[Maquette pré-code, captures diagnostiques post-build et audit visuel](studio-visuals-skills-2026-11-28/README.md) : ajout du troisième onglet **`Skills`** dans **VUES DU STUDIO → Visuels** exposant huit cartes de skills de recherche Internet/archives (routeur multi-sources, stock vidéo public, Wikimedia/Wikidata, Internet Archive, Musées & NASA, Icônes & SVG, YouTube & Clips, Recherche Web & presse), synchronisation avec le passage actif sur la timeline et modale de guide Markdown. `cargo fmt`, `cargo check --tests`, `skill` (`42/42`), `schema` (`30/30`) et `lot4_skills` (`1/1`) passent ; les captures post-build `1280 × 820` (`85DF13...` et `C6E439...`) confirment la parité visuelle sur profil diagnostique isolé.
+
 ## Studio de montage — Scène pilote Fable — 26 novembre 2026
 
 [Pilote, captures natives diagnostiques et provenance vidéo/planche](fable-grid-components-2026-11-26/README.md) : timeline qui distingue trois composants graphiques de quatre textes éditables, skill lié, fiche source versionnée et planche ImageKit dédupliquée. La nouvelle maquette de provenance attend sa capture post-build. Le rendu vidéo reste à comparer en lecture continue avec la source.

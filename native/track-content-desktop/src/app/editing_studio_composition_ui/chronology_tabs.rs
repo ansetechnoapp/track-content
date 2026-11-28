@@ -8,7 +8,7 @@ enum ChronologyAction {
     Delete,
 }
 
-pub(super) fn chronology_tabs_bar(
+pub(in crate::app) fn chronology_tabs_bar(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     workspace: &mut StudioWorkspace,
@@ -315,7 +315,7 @@ fn chronology_menu(
     action
 }
 
-pub(super) fn chronology_rename_dialog(
+pub(in crate::app) fn chronology_rename_dialog(
     ctx: &egui::Context,
     composition: &mut CompositionEditorState,
 ) {

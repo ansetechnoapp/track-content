@@ -1,7 +1,9 @@
 use super::super::{
     app_state::EditingStudioUiState, editing_studio_text_audio_ui::set_playhead,
-    editing_studio_timeline_cursor::paint_ruler_scrub_indicator,
-    editing_studio_theme::*, egui,
+    editing_studio_theme::*, editing_studio_timeline_chassis::{
+        draw_panel_shell, paint_unified_playhead, paint_unified_ruler_ticks,
+    },
+    editing_studio_timeline_cursor::paint_ruler_scrub_indicator, egui,
 };
 use super::timeline_clips::draw_audio_clips;
 use super::timeline_headers::{HeaderRow, draw_audio_track_header};
@@ -24,7 +26,6 @@ pub(super) const TOOLBAR_HEIGHT: f32 = 32.0;
 pub(super) const RULER_HEIGHT: f32 = 24.0;
 pub(super) const FRAME_REFERENCE_HEIGHT: f32 = 28.0;
 pub(super) const PASSAGE_ROW_HEIGHT: f32 = 32.0;
-pub(super) const HEADER_WIDTH: f32 = 224.0;
 
 /// Hauteurs propres aux trois pistes audio au palier de densité normal : la
 /// voix a besoin de lire la diction et les silences, la musique doit montrer
@@ -46,28 +47,16 @@ pub(super) const AUDIO_ROWS_NATURAL_HEIGHT: f32 =
 /// rangée, scrollbar horizontale comprise : les pistes s'y montrent telles que
 /// conçues, sans écrasement.
 pub(super) const AUDIO_PANEL_DEFAULT_HEIGHT: f32 =
-    TOOLBAR_HEIGHT + RULER_HEIGHT + FRAME_REFERENCE_HEIGHT + AUDIO_ROWS_NATURAL_HEIGHT + 14.0;
+    CHRONOLOGY_BAR_HEIGHT + TOOLBAR_HEIGHT + RULER_HEIGHT + FRAME_REFERENCE_HEIGHT + AUDIO_ROWS_NATURAL_HEIGHT + 14.0;
 
 /// Plancher du panneau : le repère des passages garde sa taille et les trois
 /// pistes audio descendent au leur.
-pub(super) const AUDIO_PANEL_MIN_HEIGHT: f32 = TOOLBAR_HEIGHT
+pub(super) const AUDIO_PANEL_MIN_HEIGHT: f32 = CHRONOLOGY_BAR_HEIGHT
+    + TOOLBAR_HEIGHT
     + RULER_HEIGHT
     + FRAME_REFERENCE_HEIGHT
     + PASSAGE_ROW_HEIGHT
     + AUDIO_MIN_ROW_HEIGHT * 3.0;
-
-/// Distance minimale entre deux libellés de la règle : en dessous, les
-/// secondes se marche sur les mots.
-const MIN_LABEL_SPACING_PX: f32 = 72.0;
-
-/// Paliers de la règle, du plus serré au plus large.
-const RULER_MAJOR_STEPS: [f64; 11] = [
-    0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0,
-];
-
-/// Une graduation majeure est coupée en cinq, ce qui pose quatre sous-graduations
-/// entre deux libellés.
-const RULER_MINOR_SUBDIVISIONS: usize = 5;
 
 pub(super) const ROW_HEIGHT_STEPS: [f32; 3] = [32.0, 42.0, 56.0];
 const ROW_HEIGHT_ID: &str = "audio-row-height";
@@ -103,6 +92,7 @@ pub(super) fn audio_timeline_panel(
     editor_ui: &mut EditingStudioUiState,
     height: f32,
 ) {
+    let header_width = unified_header_width(ui.available_width()).min((ui.available_width() * 0.45).max(0.0));
     let Some(composition) = workspace.composition.active.as_ref() else {
         let panel_height = height.max(
             RULER_HEIGHT + FRAME_REFERENCE_HEIGHT + PASSAGE_ROW_HEIGHT + AUDIO_MIN_ROW_HEIGHT * 3.0,
@@ -114,7 +104,7 @@ pub(super) fn audio_timeline_panel(
         super::super::editing_studio_empty_timeline_ui::paint_empty_timeline(
             ui,
             timeline_rect,
-            HEADER_WIDTH,
+            header_width,
             Some("V1 · Frames"),
             &[
                 super::super::editing_studio_empty_timeline_ui::EmptyTimelineTrack {
@@ -143,49 +133,69 @@ pub(super) fn audio_timeline_panel(
         return;
     };
 
+    let duration_us = composition.duration_us().max(0);
+    let fps = composition.fps_num as f64 / composition.fps_den.max(1) as f64;
+
+    let compact = ui.available_width() < UNIFIED_HEADER_COMPACT_BREAKPOINT;
+    let outer_height = ui.available_height().max(height);
+    let (outer_rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), outer_height),
+        egui::Sense::hover(),
+    );
+    let content_rect = draw_panel_shell(ui, ctx, workspace, outer_rect, compact, true);
+    let mut panel_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("audio-timeline-shell-content")
+            .max_rect(content_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    panel_ui.set_clip_rect(ui.clip_rect().intersect(content_rect));
+
+    let header_width =
+        unified_header_width(content_rect.width()).min((content_rect.width() * 0.45).max(0.0));
+    let canvas_visible_width = (content_rect.width() - header_width).max(1.0);
+    let fit_zoom = if duration_us > 0 {
+        (canvas_visible_width as f64 / (duration_us as f64 / 1_000_000.0 * 80.0).max(1.0)) as f32
+    } else {
+        1.0
+    };
+
+    draw_timeline_toolbar(&mut panel_ui, ctx, workspace, editor_ui, fit_zoom);
+    panel_ui.add_space(4.0);
+
+    let timeline_height = panel_ui
+        .available_height()
+        .max(RULER_HEIGHT + FRAME_REFERENCE_HEIGHT + 4.0 * 16.0);
+    let (timeline_rect, _) = panel_ui.allocate_exact_size(
+        egui::vec2(panel_ui.available_width(), timeline_height),
+        egui::Sense::hover(),
+    );
+
     // ── Zoom ────────────────────────────────────────────────────────────
     let mut zoom = editor_ui
         .text_audio_timeline_zoom
         .unwrap_or(1.0)
         .clamp(ZOOM_MIN, ZOOM_MAX);
-    let duration_us = composition.duration_us().max(0);
 
-    // ── Allocation : barre d'outils puis timeline ───────────────────────
-    let controls_height = TOOLBAR_HEIGHT;
-    let (controls_rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), controls_height),
-        egui::Sense::hover(),
-    );
-    let timeline_height =
-        (height - controls_height).max(RULER_HEIGHT + FRAME_REFERENCE_HEIGHT + 4.0 * 16.0);
-    let (timeline_rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), timeline_height),
-        egui::Sense::hover(),
-    );
-
-    // Fond complet de la timeline pour garantir l'absence de vide noir non rendu
-    ui.painter_at(timeline_rect)
-        .rect_filled(timeline_rect, egui::CornerRadius::ZERO, PANEL());
-
-    let canvas_left = timeline_rect.left() + HEADER_WIDTH;
-    let canvas_width = (timeline_rect.width() - HEADER_WIDTH).max(0.0);
+    let canvas_left = timeline_rect.left() + header_width;
+    let canvas_width = (timeline_rect.width() - header_width).max(0.0);
     let canvas_viewport_rect = egui::Rect::from_min_size(
         egui::pos2(canvas_left, timeline_rect.top()),
         egui::vec2(canvas_width, timeline_rect.height()),
     );
-    let mut canvas_ui = ui.new_child(
+    let mut canvas_ui = panel_ui.new_child(
         egui::UiBuilder::new()
             .id_salt("audio-timeline-canvas-viewport")
             .max_rect(canvas_viewport_rect)
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
-    canvas_ui.set_clip_rect(ui.clip_rect().intersect(canvas_viewport_rect));
+    canvas_ui.set_clip_rect(panel_ui.clip_rect().intersect(canvas_viewport_rect));
 
     let scroll_area_id = canvas_ui.make_persistent_id(egui::Id::new("audio-timeline-horizontal"));
     let current_scroll_x = egui::containers::scroll_area::State::load(ctx, scroll_area_id)
         .map_or(0.0, |state| state.offset.x);
     let mut zoom_scroll_offset = None;
-    if ui.rect_contains_pointer(canvas_viewport_rect) {
+    if panel_ui.rect_contains_pointer(canvas_viewport_rect) {
         let (scroll, zoom_modifier, pointer, zoom_delta) = ctx.input(|input| {
             (
                 input.smooth_scroll_delta,
@@ -227,23 +237,11 @@ pub(super) fn audio_timeline_panel(
             ctx.request_repaint();
         }
     }
-
-    // « Ajuster » : toute la durée dans la largeur visible du canvas.
-    let canvas_visible_width = (timeline_rect.width() - HEADER_WIDTH).max(1.0);
-    let fit_zoom = if duration_us > 0 {
-        (canvas_visible_width as f64 / (duration_us as f64 / 1_000_000.0 * 80.0).max(1.0)) as f32
-    } else {
-        1.0
-    };
-    draw_timeline_toolbar(ui, ctx, controls_rect, workspace, editor_ui, fit_zoom);
-    // Le zoom lu par la règle et les clips est celui que la barre vient d'écrire.
     zoom = editor_ui
         .text_audio_timeline_zoom
         .unwrap_or(zoom)
         .clamp(ZOOM_MIN, ZOOM_MAX);
 
-    // Sans clip temporisé, la règle couvre le viewport au zoom courant au
-    // lieu de disparaître avec la durée nulle de la composition.
     let duration_seconds = if duration_us > 0 {
         duration_us as f64 / 1_000_000.0
     } else {
@@ -253,39 +251,50 @@ pub(super) fn audio_timeline_panel(
     let content_width = (duration_seconds * pixels_per_second as f64) as f32;
     let wide = content_width.max(canvas_width);
     let estimated_scrollbar_height = if content_width > canvas_width {
-        ui.spacing().scroll.allocated_width()
+        panel_ui.spacing().scroll.allocated_width()
     } else {
         0.0
     };
 
-    // Les 4 rangées doivent tenir dans la hauteur visible, scrollbar comprise.
-    let natural_heights = row_heights_at(get_row_height(ui));
+    let natural_heights = row_heights_at(get_row_height(&mut panel_ui));
     let available_rows_height =
         (timeline_height - RULER_HEIGHT - FRAME_REFERENCE_HEIGHT - estimated_scrollbar_height)
             .max(PASSAGE_ROW_HEIGHT + AUDIO_MIN_ROW_HEIGHT * 3.0);
     let row_heights = fit_row_heights(natural_heights, available_rows_height);
 
-    // Ordre vertical : règle, puis V1 · Frames, puis les rangées audio.
     let canvas_top = timeline_rect.top() + RULER_HEIGHT + FRAME_REFERENCE_HEIGHT;
     let row_tops = absolute_row_tops(canvas_top, &row_heights);
 
     // ── Coin supérieur gauche : au-dessus de la règle ───────────────────
     let corner_rect =
-        egui::Rect::from_min_size(timeline_rect.min, egui::vec2(HEADER_WIDTH, RULER_HEIGHT));
-    ui.painter_at(corner_rect)
-        .rect_filled(corner_rect, egui::CornerRadius::ZERO, PANEL_HEADER());
+        egui::Rect::from_min_size(timeline_rect.min, egui::vec2(header_width, RULER_HEIGHT));
+    let corner_painter = panel_ui.painter_at(corner_rect);
+    corner_painter.rect_filled(corner_rect, egui::CornerRadius::ZERO, CANVAS());
+    corner_painter.line_segment(
+        [corner_rect.right_top(), corner_rect.right_bottom()],
+        egui::Stroke::new(1.0, SEPARATOR()),
+    );
+    corner_painter.line_segment(
+        [corner_rect.left_bottom(), corner_rect.right_bottom()],
+        egui::Stroke::new(0.5, SEPARATOR()),
+    );
 
     // ── Piste de référence visuelle, sous la règle ──────────────────────
     let frame_reference_rect = egui::Rect::from_min_size(
         egui::pos2(timeline_rect.left(), timeline_rect.top() + RULER_HEIGHT),
-        egui::vec2(HEADER_WIDTH, FRAME_REFERENCE_HEIGHT),
+        egui::vec2(header_width, FRAME_REFERENCE_HEIGHT),
     );
-    ui.painter_at(frame_reference_rect).rect_filled(
+    let frame_ref_painter = panel_ui.painter_at(frame_reference_rect);
+    frame_ref_painter.rect_filled(
         frame_reference_rect,
         egui::CornerRadius::ZERO,
         PANEL_HEADER(),
     );
-    ui.painter_at(frame_reference_rect).text(
+    frame_ref_painter.line_segment(
+        [frame_reference_rect.right_top(), frame_reference_rect.right_bottom()],
+        egui::Stroke::new(1.0, SEPARATOR()),
+    );
+    frame_ref_painter.text(
         egui::pos2(
             frame_reference_rect.left() + 6.0,
             frame_reference_rect.center().y,
@@ -297,8 +306,6 @@ pub(super) fn audio_timeline_panel(
     );
 
     // ── En-têtes de ligne (colonne gauche) ──────────────────────────────
-    // Les en-têtes commencent sous la règle et la rangée V1, à l'aplomb des
-    // rangées du canvas.
     let row_states = get_row_states(workspace);
     let meter = match workspace.player.meter_readout() {
         AudioMeterReadout::Measured(snapshot) => Some(snapshot),
@@ -308,7 +315,7 @@ pub(super) fn audio_timeline_panel(
     for (index, name) in ROW_LABELS.iter().enumerate() {
         let row_rect = egui::Rect::from_min_size(
             egui::pos2(timeline_rect.left(), row_tops[index]),
-            egui::vec2(HEADER_WIDTH, row_heights[index]),
+            egui::vec2(header_width, row_heights[index]),
         );
         let row = HeaderRow {
             rect: row_rect,
@@ -320,7 +327,11 @@ pub(super) fn audio_timeline_panel(
             locked: row_states[index].locked,
             meter: meter.as_ref(),
         };
-        draw_audio_track_header(ui, ctx, workspace, editor_ui, &row);
+        draw_audio_track_header(&mut panel_ui, ctx, workspace, editor_ui, &row);
+        panel_ui.painter_at(row_rect).line_segment(
+            [row_rect.right_top(), row_rect.right_bottom()],
+            egui::Stroke::new(1.0, SEPARATOR()),
+        );
     }
 
     // ── Zone canvas avec scroll horizontal ──────────────────────────────
@@ -361,6 +372,7 @@ pub(super) fn audio_timeline_panel(
             wide,
             visible_start_sec,
             visible_end_sec,
+            fps,
         );
 
         let frame_row = egui::Rect::from_min_size(
@@ -444,14 +456,15 @@ pub(super) fn audio_timeline_panel(
         // Peinte après toutes les rangées : sans ce ordre, le fond d'une piste
         // ou d'un clip effaçait la tête de lecture.
         if playhead_x >= ruler_rect.left() && playhead_x <= ruler_rect.right() {
-            let full_line_rect = egui::Rect::from_min_max(
-                egui::pos2(playhead_x - 0.75, frame_row.top()),
-                egui::pos2(playhead_x + 0.75, timeline_rect.bottom()),
+            let aligned_x = super::super::editing_studio_composition_ui::align_playhead_x(
+                ctx,
+                playhead_x,
             );
-            ui.painter_at(full_line_rect).rect_filled(
-                full_line_rect,
-                egui::CornerRadius::ZERO,
-                egui::Color32::from_rgba_unmultiplied(ACCENT().r(), ACCENT().g(), ACCENT().b(), 180),
+            paint_unified_playhead(
+                &ui.painter_at(timeline_rect),
+                ruler_rect,
+                timeline_rect.bottom(),
+                aligned_x,
             );
         }
         if let Some(pointer_pos) = ctx
@@ -708,95 +721,22 @@ fn draw_ruler(
     wide: f32,
     visible_start_sec: f64,
     visible_end_sec: f64,
+    fps: f64,
 ) {
-    let painter = ui.painter_at(ruler_rect);
     let full_ruler = egui::Rect::from_min_max(
         ruler_rect.min,
         egui::pos2(ruler_rect.left() + wide, ruler_rect.bottom()),
     );
-    painter.rect_filled(full_ruler, egui::CornerRadius::ZERO, PANEL_HEADER());
-
-    // Le palier retenu garantit un espacement d'au moins MIN_LABEL_SPACING_PX :
-    // à 80 px/s la règle passe d'une graduation par seconde à une par deux
-    // secondes plutôt que d'empiler des libellés illisibles.
-    let major_step_seconds = RULER_MAJOR_STEPS
-        .into_iter()
-        .find(|step| step * pixels_per_second as f64 >= f64::from(MIN_LABEL_SPACING_PX))
-        .unwrap_or(RULER_MAJOR_STEPS[RULER_MAJOR_STEPS.len() - 1]);
-    let minor_step_seconds = major_step_seconds / RULER_MINOR_SUBDIVISIONS as f64;
-
-    // Grille verticale des pistes : le painter de la règle est découpé à sa
-    // propre bande, les lignes longues ont donc besoin du leur.
-    let grid_rect = egui::Rect::from_min_max(
-        egui::pos2(ruler_rect.left(), ruler_rect.bottom()),
-        egui::pos2(ruler_rect.left() + wide, timeline_rect.bottom()),
-    );
-    let grid_painter = ui.painter_at(grid_rect);
-
-    // Culling : seules les graduations du viewport sont peintes, y compris la
-    // majeure qui précède le bord gauche pour que l'échelle reste lisible en
-    // sortie de champ.
-    let last_second = duration_seconds.max(visible_end_sec);
-    let first_major =
-        (visible_start_sec / major_step_seconds).floor().max(0.0) * major_step_seconds;
-    let mut second = first_major;
-    while second <= last_second {
-        let x = ruler_rect.left() + (second * pixels_per_second as f64) as f32;
-        if x >= ruler_rect.left() + wide {
-            break;
-        }
-
-        painter.line_segment(
-            [
-                egui::pos2(x, ruler_rect.bottom() - 9.0),
-                egui::pos2(x, ruler_rect.bottom()),
-            ],
-            egui::Stroke::new(1.0, GRID()),
-        );
-        grid_painter.line_segment(
-            [
-                egui::pos2(x, grid_rect.top()),
-                egui::pos2(x, grid_rect.bottom()),
-            ],
-            egui::Stroke::new(
-                0.5,
-                egui::Color32::from_rgba_unmultiplied(GRID().r(), GRID().g(), GRID().b(), 60),
-            ),
-        );
-        painter.text(
-            egui::pos2(x + 3.0, ruler_rect.top() + 4.0),
-            egui::Align2::LEFT_TOP,
-            format_mm_ss(second, major_step_seconds < 1.0),
-            ui_font(ctx, 10.0),
-            TEXT_MUTED(),
-        );
-
-        // Sous-graduations, sans texte : elles donnent le rythme sans parler.
-        for subdivision in 1..RULER_MINOR_SUBDIVISIONS {
-            let minor_second = second + subdivision as f64 * minor_step_seconds;
-            if minor_second > last_second {
-                break;
-            }
-            let minor_x = ruler_rect.left() + (minor_second * pixels_per_second as f64) as f32;
-            painter.line_segment(
-                [
-                    egui::pos2(minor_x, ruler_rect.bottom() - 4.0),
-                    egui::pos2(minor_x, ruler_rect.bottom()),
-                ],
-                egui::Stroke::new(0.5, GRID()),
-            );
-        }
-
-        second += major_step_seconds;
-    }
-
-    // Ligne supérieure de la règle
-    painter.line_segment(
-        [
-            egui::pos2(ruler_rect.left(), ruler_rect.bottom()),
-            egui::pos2(ruler_rect.left() + wide, ruler_rect.bottom()),
-        ],
-        egui::Stroke::new(0.5, SEPARATOR()),
+    paint_unified_ruler_ticks(
+        ui,
+        ctx,
+        full_ruler,
+        Some(timeline_rect.bottom()),
+        ruler_rect.left(),
+        pixels_per_second as f64,
+        visible_start_sec,
+        duration_seconds.max(visible_end_sec),
+        fps,
     );
 }
 
@@ -810,9 +750,6 @@ fn draw_playhead_handle(
     workspace: &mut StudioWorkspace,
     pixels_per_second: f32,
 ) {
-    // Interaction : clic ou glisser sur la règle pour déplacer le playhead.
-    // Traitée avant tout retour anticipé : la règle reste cliquable même si le
-    // playhead est hors de la zone visible.
     let ruler_id = egui::Id::new("audio-timeline-ruler-drag");
     let ruler_resp = ui.interact(ruler_rect, ruler_id, egui::Sense::click_and_drag());
     if let Some(pointer_pos) = ruler_resp.hover_pos() {
@@ -837,31 +774,6 @@ fn draw_playhead_handle(
             ctx.request_repaint();
         }
     }
-
-    if playhead_x < ruler_rect.left() || playhead_x > ruler_rect.right() {
-        return;
-    }
-
-    let handle_half_w = 4.0;
-    let handle_h = 10.0;
-    let handle_rect = egui::Rect::from_min_max(
-        egui::pos2(playhead_x - handle_half_w, ruler_rect.top()),
-        egui::pos2(playhead_x + handle_half_w, ruler_rect.top() + handle_h),
-    );
-
-    let painter = ui.painter_at(handle_rect);
-
-    // Triangle pointant vers le bas
-    let points = vec![
-        egui::pos2(handle_rect.left(), handle_rect.top()),
-        egui::pos2(handle_rect.right(), handle_rect.top()),
-        egui::pos2(playhead_x, handle_rect.bottom()),
-    ];
-    painter.add(egui::Shape::convex_polygon(
-        points,
-        ACCENT(),
-        egui::Stroke::NONE,
-    ));
 }
 
 // ── Fondus (fade-in / fade-out) ─────────────────────────────────────────────
@@ -1064,6 +976,7 @@ pub(super) fn snap_clip_edge(
 
 // ── Utilitaires ─────────────────────────────────────────────────────────────
 
+#[cfg(test)]
 fn format_mm_ss(total_seconds: f64, with_tenths: bool) -> String {
     if with_tenths {
         let tenths = (total_seconds * 10.0).round() as i64;

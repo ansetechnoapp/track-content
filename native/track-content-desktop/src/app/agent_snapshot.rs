@@ -276,16 +276,19 @@ fn skills_state(editor: &super::app_state::EditingStudioUiState) -> Value {
         "text_motion_deleted": editor.text_motion_skills_deleted,
         "video_montage_deleted": editor.video_montage_skills_deleted,
         "audio_deleted": editor.audio_skills_deleted,
+        "visual_research_deleted": editor.visual_research_skills_deleted,
         "guide_open": {
             "text_motion": editor.text_motion_skill_guide_open,
             "video_montage": editor.video_montage_skill_guide_open,
             "audio": editor.audio_skill_guide_open,
+            "visual_research": editor.visual_research_skill_guide_open,
         },
         "manager_modal_open": editor.skill_manager_modal.is_some(),
         "custom_counts": {
             "text_motion": custom_count(crate::editing_studio::SkillSection::TextMotion),
             "video_montage": custom_count(crate::editing_studio::SkillSection::VideoMontage),
             "audio": custom_count(crate::editing_studio::SkillSection::Audio),
+            "visual_research": custom_count(crate::editing_studio::SkillSection::VisualResearch),
         },
     })
 }

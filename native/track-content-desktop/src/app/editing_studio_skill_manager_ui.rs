@@ -364,6 +364,7 @@ fn soft_deleted(
         SkillSection::TextMotion => &editor_ui.text_motion_skills_deleted,
         SkillSection::VideoMontage => &editor_ui.video_montage_skills_deleted,
         SkillSection::Audio => &editor_ui.audio_skills_deleted,
+        SkillSection::VisualResearch => &editor_ui.visual_research_skills_deleted,
     }
 }
 
@@ -376,6 +377,7 @@ pub(super) fn set_soft_deleted(
         SkillSection::TextMotion => editor_ui.text_motion_skills_deleted = deleted,
         SkillSection::VideoMontage => editor_ui.video_montage_skills_deleted = deleted,
         SkillSection::Audio => editor_ui.audio_skills_deleted = deleted,
+        SkillSection::VisualResearch => editor_ui.visual_research_skills_deleted = deleted,
     }
 }
 
@@ -388,6 +390,7 @@ pub(super) fn set_last_deleted(
         SkillSection::TextMotion => editor_ui.text_motion_skill_last_deleted = id,
         SkillSection::VideoMontage => editor_ui.video_montage_skill_last_deleted = id,
         SkillSection::Audio => editor_ui.audio_skill_last_deleted = id,
+        SkillSection::VisualResearch => editor_ui.visual_research_skill_last_deleted = id,
     }
 }
 
@@ -400,6 +403,7 @@ pub(super) fn set_notice(
         SkillSection::TextMotion => editor_ui.text_motion_skill_copied_notice = Some(message),
         SkillSection::VideoMontage => editor_ui.video_montage_skill_copied_notice = Some(message),
         SkillSection::Audio => editor_ui.audio_skill_copied_notice = Some(message),
+        SkillSection::VisualResearch => editor_ui.visual_research_skill_copied_notice = Some(message),
     }
 }
 
@@ -425,6 +429,12 @@ fn clear_skill_transient_state(
             editor_ui.audio_skill_expanded.remove(id);
             if editor_ui.audio_skill_guide_open.as_deref() == Some(id) {
                 editor_ui.audio_skill_guide_open = None;
+            }
+        }
+        SkillSection::VisualResearch => {
+            editor_ui.visual_research_skill_expanded.remove(id);
+            if editor_ui.visual_research_skill_guide_open.as_deref() == Some(id) {
+                editor_ui.visual_research_skill_guide_open = None;
             }
         }
     }

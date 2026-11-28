@@ -864,6 +864,7 @@ pub(super) fn render_editor_workspace(
     if editor_ui.text_motion_skill_guide_open.is_some()
         || editor_ui.video_montage_skill_guide_open.is_some()
         || editor_ui.audio_skill_guide_open.is_some()
+        || editor_ui.visual_research_skill_guide_open.is_some()
         || editor_ui.audio_voice_generator.open
     {
         reader_rect = None;
@@ -1067,7 +1068,8 @@ pub(super) fn studio_content_width(ui: &egui::Ui, ctx: &egui::Context) -> f32 {
     let available = ui.available_rect_before_wrap();
     let visible_bounds = ui.clip_rect().intersect(ctx.viewport_rect());
     let visible_left = available.left().max(visible_bounds.left());
-    let width_to_visible_right = (visible_bounds.right() - visible_left - 24.0).max(320.0);
+    let visible_right = ui.max_rect().right().min(visible_bounds.right());
+    let width_to_visible_right = (visible_right - visible_left).max(320.0);
     ui.available_width().min(width_to_visible_right)
 }
 
@@ -1075,7 +1077,8 @@ pub(super) fn studio_content_height(ui: &egui::Ui, ctx: &egui::Context) -> f32 {
     let available = ui.available_rect_before_wrap();
     let visible_bounds = ui.clip_rect().intersect(ctx.viewport_rect());
     let visible_top = available.top().max(visible_bounds.top());
-    let height_to_visible_bottom = (visible_bounds.bottom() - visible_top - 8.0).max(160.0);
+    let visible_bottom = ui.max_rect().bottom().min(visible_bounds.bottom());
+    let height_to_visible_bottom = (visible_bottom - visible_top).max(160.0);
     ui.available_height().min(height_to_visible_bottom)
 }
 
@@ -2124,6 +2127,42 @@ mod rhythm_view_navigation_tests {
             }
             _ => {}
         }
+    }
+
+    #[test]
+    fn studio_content_bounds_respect_symmetric_outer_margins() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        let margin = crate::ui_theme::studio_workspace_margin();
+        let mut measured = None;
+
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE.inner_margin(margin))
+                    .show(ctx, |ui| {
+                        let available = ui.available_rect_before_wrap();
+                        let width = super::studio_content_width(ui, ctx);
+                        let height = super::studio_content_height(ui, ctx);
+                        measured = Some((available.left(), width, available.top(), height));
+                    });
+            },
+        );
+
+        let (left, width, top, height) = measured.expect("measured bounds");
+        let expected_left = f32::from(margin.left);
+        let expected_right_margin = f32::from(margin.right);
+        assert_eq!(left, expected_left);
+        assert_eq!(width, screen.width() - expected_left - expected_right_margin);
+        assert_eq!(top, f32::from(margin.top));
+        assert_eq!(
+            height,
+            screen.height() - f32::from(margin.top) - f32::from(margin.bottom)
+        );
     }
 
     #[cfg(windows)]

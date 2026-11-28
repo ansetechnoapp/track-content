@@ -11,7 +11,20 @@ const HOSTS = {
   coverr: ['cdn.coverr.co'],
   blender: ['download.blender.org', 'durian.blender.org'],
   'clip.cafe': ['clip.cafe'],
+  wikimedia: ['upload.wikimedia.org', 'commons.wikimedia.org'],
+  'internet-archive': ['archive.org', '.archive.org'],
+  nasa: ['images-assets.nasa.gov', 'images.nasa.gov'],
+  'met-museum': ['images.metmuseum.org', 'collectionapi.metmuseum.org'],
+  'art-institute-chicago': ['www.artic.edu', 'api.artic.edu'],
 };
+
+function isAllowedHost(provider, hostname) {
+  const allowed = HOSTS[provider] || [];
+  const host = String(hostname || '').toLowerCase();
+  return allowed.some((entry) =>
+    entry.startsWith('.') ? host.endsWith(entry) : host === entry,
+  );
+}
 
 export function confinedPath(root, value) {
   const resolved = path.resolve(root, value);
@@ -29,7 +42,7 @@ export function validateAsset(asset, root, { mediaRoot } = {}) {
   for (const key of ['sourceUrl', 'downloadUrl', 'licenseUrl']) {
     const url = new URL(asset[key]);
     if (url.protocol !== 'https:' || url.username || url.password) throw new Error('URL publique HTTPS requise.');
-    if (key === 'downloadUrl' && !HOSTS[asset.provider].includes(url.hostname)) throw new Error('Hôte de téléchargement non documenté.');
+    if (key === 'downloadUrl' && !isAllowedHost(asset.provider, url.hostname)) throw new Error('Hôte de téléchargement non documenté.');
     if (key === 'downloadUrl' && asset.provider === 'pixabay' && url.hostname === 'pixabay.com') {
       // Pixabay's documented photo API returns observed /get/ URLs on the
       // site host; those URLs redirect to cdn.pixabay.com. Keep this route
@@ -117,12 +130,13 @@ export async function sha256File(file) {
 
 export async function acquireAsset(asset, destination, { maxBytes = 100 * 1024 * 1024 } = {}) {
   const signal = AbortSignal.timeout(120000);
+  const headers = { 'User-Agent': 'TrackContentMediaResearch/1.0 (local production pipeline)' };
   let url = asset.downloadUrl;
   let response;
   for (let attempt = 0; attempt < 5; attempt++) {
     const host = new URL(url).hostname;
-    if (!HOSTS[asset.provider].includes(host)) throw new Error('Redirection hors fournisseur.');
-    response = await fetch(url, { redirect: 'manual', signal });
+    if (!isAllowedHost(asset.provider, host)) throw new Error('Redirection hors fournisseur.');
+    response = await fetch(url, { redirect: 'manual', signal, headers });
     if (![301, 302, 303, 307, 308].includes(response.status)) break;
     const location = response.headers.get('location');
     await response.body?.cancel();

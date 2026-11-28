@@ -1,0 +1,13 @@
+{
+  "id": "search_youtube_transcripts_clips",
+  "name_fr": "YouTube & Clips Référence",
+  "category_fr": "YouTube & Web",
+  "summary_fr": "Recherche sur YouTube et extrait métadonnées et transcriptions minutées (yt-dlp + youtube-transcript-api) sans navigateur externe, avec gestion stricte des droits.",
+  "intent_fr": "Repérer des passages parlés exacts, citations et sources Creative Commons vérifiées (ou extraits Clip.Cafe strictement reference_only).",
+  "use_when_fr": "Besoin d'une réplique précise, d'une transcription minutée FR/EN ou d'un repérage sur vidéo longue.",
+  "files": {
+    "json": "search_youtube_transcripts_clips.json",
+    "md": "search_youtube_transcripts_clips.md"
+  },
+  "prompt_template_fr": "Applique le skill 'YouTube & Clips Référence' : lis .agents/skills/search-youtube-transcripts-clips/SKILL.md et memory/agents/10-recherche-medias-broll.md § YouTube. Utilise .venv-web-research\\Scripts\\python.exe tools/web_research_py.py yt-search / yt-info / yt-transcript (ou CEF intégré en repli). Ne présume jamais qu'une vidéo YouTube est libre de droits ; Clip.Cafe reste strictement reference_only."
+}

@@ -2585,7 +2585,7 @@ mod tests {
             }))
         };
 
-        for section in ["text_motion", "video_montage", "audio"] {
+        for section in ["text_motion", "video_montage", "audio", "visual_research"] {
             skills(json!({"action": "create", "section": section, "skill": skill}))
                 .validate()
                 .unwrap_or_else(|error| panic!("{section}: {error}"));

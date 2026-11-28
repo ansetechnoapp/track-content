@@ -276,7 +276,10 @@ pub(super) fn active_project_sidebar(
             egui::Frame::new()
                 .fill(tokens::SIDEBAR_BG())
                 .stroke(egui::Stroke::new(1.0, tokens::SEPARATOR()))
-                .inner_margin(egui::Margin::symmetric(10, 10)),
+                .inner_margin(egui::Margin::symmetric(
+                    crate::ui_theme::SHELL_OUTER_MARGIN_X,
+                    10,
+                )),
         )
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 2.0);

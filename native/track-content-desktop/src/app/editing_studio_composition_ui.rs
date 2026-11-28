@@ -33,7 +33,7 @@ use crate::editing_studio::{
 #[path = "editing_studio_composition_ui/animation.rs"]
 mod animation;
 #[path = "editing_studio_composition_ui/chronology_tabs.rs"]
-mod chronology_tabs;
+pub(super) mod chronology_tabs;
 #[path = "editing_studio_composition_ui/clip_context_menu.rs"]
 mod clip_context_menu;
 #[path = "editing_studio_composition_ui/flat_ui.rs"]
@@ -51,7 +51,7 @@ mod share_selection;
 #[path = "editing_studio_composition_ui/text_inspector.rs"]
 mod text_inspector;
 #[path = "editing_studio_composition_ui/track_controls.rs"]
-mod track_controls;
+pub(super) mod track_controls;
 #[path = "editing_studio_composition_ui/work_area.rs"]
 mod work_area;
 
@@ -6442,54 +6442,13 @@ pub(crate) fn draw_timeline_panel(
         egui::vec2(ui.available_width(), actual_height),
         egui::Sense::hover(),
     );
-    let panel_painter = ui.painter_at(panel_rect);
-    panel_painter.rect_filled(panel_rect, egui::CornerRadius::ZERO, PANEL());
-    panel_painter.line_segment(
-        [panel_rect.left_top(), panel_rect.right_top()],
-        egui::Stroke::new(1.0, SEPARATOR()),
-    );
-    let margin = if compact { 4.0 } else { 5.0 };
-    let mut content_top = panel_rect.top() + margin;
-    if show_chronology_tabs {
-        let tabs_top = panel_rect.top() + 4.0;
-        panel_painter.rect_filled(
-            egui::Rect::from_min_max(
-                egui::pos2(panel_rect.left(), panel_rect.top() + 1.0),
-                egui::pos2(panel_rect.right(), tabs_top),
-            ),
-            egui::CornerRadius::ZERO,
-            STRIP(),
-        );
-        let tabs_area = egui::Rect::from_min_max(
-            egui::pos2(panel_rect.left(), tabs_top),
-            egui::pos2(panel_rect.right(), panel_rect.bottom()),
-        );
-        let mut tabs_ui = ui.new_child(
-            egui::UiBuilder::new()
-                .id_salt("studio-timeline-chronology-tabs")
-                .max_rect(tabs_area)
-                .layout(egui::Layout::top_down(egui::Align::Min)),
-        );
-        tabs_ui.spacing_mut().item_spacing.y = 0.0;
-        tabs_ui.set_clip_rect(ui.clip_rect().intersect(tabs_area));
-        let bar_rect = chronology_tabs::chronology_tabs_bar(&mut tabs_ui, ctx, workspace);
-        chronology_tabs::chronology_rename_dialog(ctx, &mut workspace.composition);
-        #[cfg(test)]
-        ctx.data_mut(|data| {
-            data.insert_temp(
-                egui::Id::new("studio-timeline-test-chronology-bar-rect"),
-                bar_rect,
-            );
-            data.insert_temp(egui::Id::new("studio-timeline-test-panel-rect"), panel_rect);
-        });
-        content_top = bar_rect.bottom() + margin;
-    }
-    let content_rect = egui::Rect::from_min_max(
-        egui::pos2(panel_rect.left() + margin, content_top),
-        egui::pos2(
-            (panel_rect.right() - margin).max(panel_rect.left() + margin),
-            (panel_rect.bottom() - margin).max(content_top),
-        ),
+    let content_rect = super::editing_studio_timeline_chassis::draw_panel_shell(
+        ui,
+        ctx,
+        workspace,
+        panel_rect,
+        compact,
+        show_chronology_tabs,
     );
     let mut panel_ui = ui.new_child(
         egui::UiBuilder::new()
@@ -6731,7 +6690,7 @@ fn timeline_time_scale(
     workspace: &StudioWorkspace,
     duration_seconds: f64,
 ) -> TimelineTimeScale {
-    let label_width = (rect.width() * 0.085).clamp(148.0, 170.0);
+    let label_width = unified_header_width(rect.width()).min((rect.width() * 0.45).max(0.0));
     let timeline_left = rect.left() + label_width;
     let timeline_right = rect.right() - 2.0;
     let timeline_width = (timeline_right - timeline_left).max(1.0);

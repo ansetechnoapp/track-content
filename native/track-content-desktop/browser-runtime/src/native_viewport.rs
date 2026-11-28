@@ -234,7 +234,17 @@ fn display_inner(
             .map(|value| (value as f64 * dpi as f64 / 96.0).round() as i32);
         let parent_visible = IsWindowVisible(parent) != 0 && IsIconic(parent) == 0;
         place(viewport, x, y, width.max(1), height.max(1))?;
+        let insets = native_metrics::get(chrome);
         if requested_phase == PresentationPhase::Hidden {
+            if let Some(insets) = insets {
+                place(
+                    chrome,
+                    -insets.left,
+                    -insets.top,
+                    width.max(1) + insets.left + insets.right,
+                    height.max(1) + insets.top + insets.bottom,
+                )?;
+            }
             // The host viewport owns clipping. An empty drawing region on
             // Chrome's own HWND can suppress its compositor after restoration.
             mask(viewport)?;
@@ -266,15 +276,7 @@ fn display_inner(
             return Ok(PresentationPhase::Hidden);
         }
 
-        let insets = native_metrics::get(chrome);
         if let Some(insets) = insets.filter(|_| requested_phase == PresentationPhase::Visible) {
-            place(
-                chrome,
-                -insets.left,
-                -insets.top,
-                width.max(1) + insets.left + insets.right,
-                height.max(1) + insets.top + insets.bottom,
-            )?;
             apply_occlusion(
                 viewport,
                 width.max(1),
@@ -291,8 +293,22 @@ fn display_inner(
                 parent_pid,
                 PresentationPhase::Visible,
             )?;
-            ShowWindow(chrome, SW_SHOWNOACTIVATE);
-            ShowWindow(viewport, SW_SHOWNOACTIVATE);
+            if IsWindowVisible(chrome) == 0 {
+                ShowWindow(chrome, SW_SHOWNOACTIVATE);
+            }
+            // Place Chrome after ensuring it is visible inside the (still
+            // possibly hidden) viewport so Chromium's initial show cannot
+            // revert it to its creation bounds.
+            place(
+                chrome,
+                -insets.left,
+                -insets.top,
+                width.max(1) + insets.left + insets.right,
+                height.max(1) + insets.top + insets.bottom,
+            )?;
+            if IsWindowVisible(viewport) == 0 {
+                ShowWindow(viewport, SW_SHOWNOACTIVATE);
+            }
             crate::native_window_guard::resume_transients(chrome);
             return Ok(PresentationPhase::Visible);
         }
@@ -489,7 +505,7 @@ unsafe fn place(window: HWND, x: i32, y: i32, width: i32, height: i32) -> Result
                 y,
                 width,
                 height,
-                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING,
+                SWP_NOZORDER | SWP_NOACTIVATE,
             ) == 0
             {
                 return Err(std::io::Error::last_os_error().to_string());

@@ -1,0 +1,13 @@
+{
+  "id": "search_svg_vectors_icons",
+  "name_fr": "Icônes & Vecteurs SVG",
+  "category_fr": "Vecteurs & SVG",
+  "summary_fr": "Recherche 200 000+ icônes et logos vectoriels sur Iconify API (Material, Tabler, Lucide, Simple Icons, OpenMoji) et les nettoie automatiquement via SVGO.",
+  "intent_fr": "Alimenter les infographies, schémas et animations Niveau 2/3 (VectorRig / GraphicClip / gsap_local) avec des SVG propres et sûrs.",
+  "use_when_fr": "Besoin de pictogrammes, logos technologiques, flèches, symboles d'interface ou schémas vectoriels animables.",
+  "files": {
+    "json": "search_svg_vectors_icons.json",
+    "md": "search_svg_vectors_icons.md"
+  },
+  "prompt_template_fr": "Applique le skill 'Icônes & Vecteurs SVG' : lis .agents/skills/search-svg-vectors-icons/SKILL.md. Cherche via node tools/media-archive-search.mjs --provider iconify --query \"<terme>\" puis télécharge et nettoie via --pick <prefix:name> --output-svg medias/<folderId>/01_sources/images/<nom>.svg (SVGO vérifié sans script ni URL distante). Vérifie la licence (MIT/Apache/CC0 vs CC BY) et intègre dans la composition."
+}

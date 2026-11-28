@@ -23,6 +23,7 @@ fn guide_open(editor: &mut EditingStudioUiState, section: SkillSection) -> &mut 
         SkillSection::TextMotion => &mut editor.text_motion_skill_guide_open,
         SkillSection::VideoMontage => &mut editor.video_montage_skill_guide_open,
         SkillSection::Audio => &mut editor.audio_skill_guide_open,
+        SkillSection::VisualResearch => &mut editor.visual_research_skill_guide_open,
     }
 }
 
@@ -31,6 +32,7 @@ fn soft_deleted(editor: &mut EditingStudioUiState, section: SkillSection) -> &mu
         SkillSection::TextMotion => &mut editor.text_motion_skills_deleted,
         SkillSection::VideoMontage => &mut editor.video_montage_skills_deleted,
         SkillSection::Audio => &mut editor.audio_skills_deleted,
+        SkillSection::VisualResearch => &mut editor.visual_research_skills_deleted,
     }
 }
 
@@ -39,6 +41,7 @@ fn notice(editor: &mut EditingStudioUiState, section: SkillSection, message: Str
         SkillSection::TextMotion => editor.text_motion_skill_copied_notice = Some(message),
         SkillSection::VideoMontage => editor.video_montage_skill_copied_notice = Some(message),
         SkillSection::Audio => editor.audio_skill_copied_notice = Some(message),
+        SkillSection::VisualResearch => editor.visual_research_skill_copied_notice = Some(message),
     }
 }
 
@@ -72,6 +75,7 @@ pub(super) fn apply(
             editor.text_motion_skill_guide_open = None;
             editor.video_montage_skill_guide_open = None;
             editor.audio_skill_guide_open = None;
+            editor.visual_research_skill_guide_open = None;
         }
         StudioSkillsOperation::SetSoftDeleted {
             section,

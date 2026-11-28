@@ -1,0 +1,13 @@
+{
+  "id": "web_media_research_router",
+  "name_fr": "Routeur Recherche Multi-Sources",
+  "category_fr": "Routeur",
+  "summary_fr": "Décompose le script ou le passage en beats concrets, sélectionne le bon canal de recherche (stock, archives, musées, SVG, YouTube, presse) et gèle des fichiers locaux réels avec SHA-256 et placements.",
+  "intent_fr": "Remplacer le B-roll générique par une illustration sémantique vérifiée, diversifiée (4 à 8 actifs/min) et directement intégrée à la timeline.",
+  "use_when_fr": "Pour orchestrer l'illustration complète d'un script ou d'un chapitre en combinant plusieurs sources gratuites sans navigateur externe.",
+  "files": {
+    "json": "web_media_research_router.json",
+    "md": "web_media_research_router.md"
+  },
+  "prompt_template_fr": "Applique le skill 'Routeur Recherche Multi-Sources' : lis d'abord .agents/skills/web-media-research-router/SKILL.md et memory/agents/10-recherche-medias-broll.md. Décompose le passage ou les passages non illustrés en beats concrets (action + sujet + cadrage + ambiance + orientation), choisis la source la mieux adaptée sans utiliser de navigateur externe, télécharge de vrais fichiers locaux dans medias/<folderId>/01_sources/ via pnpm run video:media-research --acquire (zéro fiche idea/reference vide), déduplique avec image-phash et crée les placements exacts dans Visuels et Montage vidéo."
+}

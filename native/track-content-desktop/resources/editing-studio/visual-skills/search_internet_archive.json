@@ -1,0 +1,13 @@
+{
+  "id": "search_internet_archive",
+  "name_fr": "Internet Archive & Prelinger",
+  "category_fr": "Archives & Musées",
+  "summary_fr": "Recherche des films domaine public et archives Prelinger sur Archive.org, puis extrait uniquement des coupes courtes (3-6 s) via FFmpeg HTTP range et PySceneDetect.",
+  "intent_fr": "Apporter de véritables séquences d'archives cinéma/TV domaine public sans télécharger des fichiers entiers de plusieurs centaines de Mo.",
+  "use_when_fr": "Évocation d'époque (1920–1980), industrie ancienne, journaux télévisés rétro, science d'archive.",
+  "files": {
+    "json": "search_internet_archive.json",
+    "md": "search_internet_archive.md"
+  },
+  "prompt_template_fr": "Applique le skill 'Internet Archive & Prelinger' : lis .agents/skills/search-internet-archive/SKILL.md. Cherche via node tools/media-archive-search.mjs --provider internet-archive --collection prelinger --query \"<termes>\", vérifie licenseurl/rights Public Domain, puis extrais uniquement un segment court (3 à 6 s) par FFmpeg HTTP range (-ss <t> -t 4 -c:v libopenh264 -an) vers medias/<folderId>/01_sources/b-roll/."
+}

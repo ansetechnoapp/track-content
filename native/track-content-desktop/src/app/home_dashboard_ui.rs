@@ -21,9 +21,7 @@ fn take_unified_zone_focus(ctx: &egui::Context) -> Option<UnifiedZone> {
 
 impl TrackContentApp {
     pub(super) fn home_screen(&mut self, ui: &mut egui::Ui) {
-        egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(16, 0))
-            .show(ui, |ui| self.home_dashboard_contents(ui));
+        self.home_dashboard_contents(ui);
     }
 
     /// Plan servant à l'Accueil et au compteur Copilote : celui de la session,

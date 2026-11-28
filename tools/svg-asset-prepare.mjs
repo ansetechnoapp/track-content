@@ -27,7 +27,12 @@ export function validateSvgSafety(rawSvg) {
   if (Buffer.byteLength(rawSvg, "utf8") > MAX_SVG_BYTES) {
     fail("Le SVG dépasse la taille maximale de 2 Mio.");
   }
-  const lowered = rawSvg.toLowerCase();
+  // Retirer uniquement les déclarations d'espace de noms XML W3C standards avant de bloquer les URL distantes.
+  const withoutStdXmlns = rawSvg.replace(
+    /\bxmlns(?::[a-zA-Z0-9_-]+)?\s*=\s*["']http:\/\/www\.w3\.org\/(?:2000\/svg|1999\/xlink|XML\/1998\/namespace|2000\/xmlns\/)["']/giu,
+    "",
+  );
+  const lowered = withoutStdXmlns.toLowerCase();
   for (const forbidden of [
     "<script",
     "javascript:",

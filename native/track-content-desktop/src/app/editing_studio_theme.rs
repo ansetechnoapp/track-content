@@ -120,9 +120,21 @@ pub(super) fn darken_color(color: egui::Color32, factor: f32) -> egui::Color32 {
 pub(super) const RADIUS_PANEL: u8 = 6;
 pub(super) const RADIUS_CONTROL: u8 = 7;
 pub(super) const RADIUS_CLIP: u8 = 4;
+pub(super) const CHRONOLOGY_BAR_HEIGHT: f32 = 28.0;
 pub(super) const STRIP_HEIGHT: f32 = 32.0;
 pub(super) const RULER_HEIGHT: f32 = 24.0;
 pub(super) const TIMELINE_ROW_MAX_HEIGHT: f32 = 84.0;
+pub(super) const UNIFIED_HEADER_WIDTH_WIDE: f32 = 220.0;
+pub(super) const UNIFIED_HEADER_WIDTH_COMPACT: f32 = 172.0;
+pub(super) const UNIFIED_HEADER_COMPACT_BREAKPOINT: f32 = 1180.0;
+
+pub(super) fn unified_header_width(available_width: f32) -> f32 {
+    if available_width < UNIFIED_HEADER_COMPACT_BREAKPOINT {
+        UNIFIED_HEADER_WIDTH_COMPACT
+    } else {
+        UNIFIED_HEADER_WIDTH_WIDE
+    }
+}
 
 pub(super) const TEXT_TITLE: f32 = 15.0;
 pub(super) const TEXT_PANEL_TITLE: f32 = 12.5;

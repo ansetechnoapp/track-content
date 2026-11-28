@@ -9,7 +9,7 @@
     "schema_version": { "const": 1 },
     "project_id": { "$ref": "#/$defs/id" },
     "composition_id": { "$ref": "#/$defs/id" },
-    "section": { "enum": ["text_motion", "video_montage", "audio"] },
+    "section": { "enum": ["text_motion", "video_montage", "audio", "visual_research"] },
     "skill_id": { "$ref": "#/$defs/id" },
     "playhead_us": {
       "type": "integer",

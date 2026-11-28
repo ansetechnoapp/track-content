@@ -971,18 +971,23 @@ fn update_view(
             );
         }
 
-        // Attach and show the native tree under an empty drawing region first.
-        // UI Automation can then measure the real Chrome toolbar without any
+        // Attach the native tree under an empty drawing region first when it
+        // has not been hosted yet or is not ready to become visible. UI
+        // Automation can then measure the real Chrome toolbar without any
         // Chromium pixels appearing in the app before placement is complete.
-        let mut phase = crate::native_chrome::display(
-            parent as _,
-            parent_pid,
-            child,
-            bounds,
-            PresentationPhase::Preparing,
-        )?;
-        if requested_phase != PresentationPhase::Visible {
-            return Ok(phase);
+        if requested_phase != PresentationPhase::Visible
+            || crate::native_chrome::viewport(child).is_none()
+        {
+            let phase = crate::native_chrome::display(
+                parent as _,
+                parent_pid,
+                child,
+                bounds,
+                PresentationPhase::Preparing,
+            )?;
+            if requested_phase != PresentationPhase::Visible {
+                return Ok(phase);
+            }
         }
         let profile = STATE.with(|state| {
             state
@@ -993,27 +998,33 @@ fn update_view(
         if let Some(profile) = profile {
             match crate::native_chrome::initialize_bookmark_bar(&profile, &host)? {
                 crate::native_chrome::BookmarkBarPreparation::Ready => {
-                    phase = crate::native_chrome::display(
+                    return crate::native_chrome::display(
                         parent as _,
                         parent_pid,
                         child,
                         bounds,
                         PresentationPhase::Visible,
-                    )?;
+                    );
                 }
                 crate::native_chrome::BookmarkBarPreparation::Pending
                 | crate::native_chrome::BookmarkBarPreparation::Changed => {
-                    phase = crate::native_chrome::display(
+                    return crate::native_chrome::display(
                         parent as _,
                         parent_pid,
                         child,
                         bounds,
                         PresentationPhase::Preparing,
-                    )?;
+                    );
                 }
             }
         }
-        return Ok(phase);
+        return crate::native_chrome::display(
+            parent as _,
+            parent_pid,
+            child,
+            bounds,
+            PresentationPhase::Visible,
+        );
     }
     if let Some(view) = browser_view_get_for_browser(Some(&mut browser))
         && let Some(window) = view.window()

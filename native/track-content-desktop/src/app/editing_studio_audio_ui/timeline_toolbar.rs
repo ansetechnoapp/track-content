@@ -1,7 +1,7 @@
 use super::super::{
     app_state::EditingStudioUiState,
-    editing_studio_rush_ui::{TimelineIcon, timeline_icon_button, timeline_toggle_icon_button},
     editing_studio_theme::*,
+    editing_studio_timeline_chassis::{UnifiedToolbarConfig, UnifiedToolbarEvent, draw_unified_toolbar},
     egui,
 };
 use super::inspector::{set_track_ducking, track_ducking_active};
@@ -10,33 +10,20 @@ use crate::editing_studio::{
     AudioClipKind, AudioMeterReadout, Composition, Workspace as StudioWorkspace,
 };
 
-const BAR_PADDING: f32 = 6.0;
-const ITEM_SPACING: f32 = 6.0;
 const TIMECODE_SIZE: f32 = 12.0;
 const BADGE_WIDTH: f32 = 150.0;
 const BADGE_HEIGHT: f32 = 22.0;
-const ZOOM_TRACK_WIDTH: f32 = 112.0;
-/// Largeur en dessous de laquelle la barre retire le slider de zoom et le
-/// libellé de densité : couper, viser l'aimant et lire la mesure passent avant.
-const ROOMY_WIDTH: f32 = 860.0;
-const TIGHT_WIDTH: f32 = 700.0;
+const ROOMY_WIDTH: f32 = 1_040.0;
+const TIGHT_WIDTH: f32 = 760.0;
 
 pub(super) fn draw_timeline_toolbar(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
-    rect: egui::Rect,
     workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
     fit_zoom: f32,
 ) {
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, egui::CornerRadius::ZERO, STRIP());
-    painter.line_segment(
-        [rect.left_bottom(), rect.right_bottom()],
-        egui::Stroke::new(1.0, SEPARATOR()),
-    );
-
-    let width = rect.width();
+    let width = ui.available_width();
     let playhead_us = workspace.composition.playhead_us.max(0);
     let duration_us = workspace
         .composition
@@ -56,99 +43,6 @@ pub(super) fn draw_timeline_toolbar(
         });
     let ducking_active = track_ducking_active(workspace, AudioClipKind::Music) == Some(true);
 
-    // ── Zone droite : écoute mono et mesure live ────────────────────────
-    let right_zone_width = (width * 0.45).min(260.0);
-    let right_max_rect = egui::Rect::from_min_size(
-        egui::pos2(rect.right() - right_zone_width, rect.top()),
-        egui::vec2(right_zone_width, rect.height()),
-    );
-    let mut right_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(right_max_rect)
-            .layout(egui::Layout::right_to_left(egui::Align::Center)),
-    );
-    right_ui.spacing_mut().item_spacing = egui::vec2(ITEM_SPACING, 0.0);
-    right_ui.add_space(BAR_PADDING);
-
-    let readout = workspace.player.meter_readout();
-    measurement_badge(&mut right_ui, ctx, &readout);
-
-    let mono_enabled = workspace.player.monitor_mono_enabled();
-    if capsule_button(
-        &mut right_ui,
-        "Mono",
-        mono_enabled,
-        "Additionner les deux canaux à l'écoute, comme un téléphone",
-    )
-    .clicked()
-    {
-        workspace.player.set_monitor_mono(!mono_enabled);
-    }
-    let right_used_left = right_ui.min_rect().left();
-
-    // ── Zone gauche : timecode, historique, chronologie, coupe, aimant, auto-ducking
-    let left_max_width = (right_used_left - ITEM_SPACING - rect.left()).max(0.0);
-    let left_max_rect =
-        egui::Rect::from_min_size(rect.min, egui::vec2(left_max_width, rect.height()));
-    let mut left_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(left_max_rect)
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-    );
-    left_ui.set_clip_rect(ui.clip_rect().intersect(left_max_rect));
-    left_ui.spacing_mut().item_spacing = egui::vec2(ITEM_SPACING, 0.0);
-    left_ui.add_space(BAR_PADDING);
-
-    let timecode_font = mono_font(ctx, TIMECODE_SIZE);
-    left_ui.label(
-        egui::RichText::new(format_timecode_us(playhead_us))
-            .font(timecode_font.clone())
-            .color(ACCENT()),
-    );
-    if width >= TIGHT_WIDTH {
-        left_ui.label(
-            egui::RichText::new(format!("/ {}", format_timecode_us(duration_us)))
-                .font(timecode_font)
-                .color(TEXT_MUTED()),
-        );
-    }
-    vertical_separator(&mut left_ui);
-
-    // Annuler (Undo)
-    if timeline_icon_button(
-        &mut left_ui,
-        "audio-timeline-undo",
-        "Annuler (Ctrl+Z)",
-        TimelineIcon::Undo,
-        workspace.composition.can_undo(),
-    ) {
-        workspace.composition.undo();
-        ctx.request_repaint();
-    }
-
-    // Rétablir (Redo)
-    if timeline_icon_button(
-        &mut left_ui,
-        "audio-timeline-redo",
-        "Rétablir (Ctrl+Y)",
-        TimelineIcon::Redo,
-        workspace.composition.can_redo(),
-    ) {
-        workspace.composition.redo();
-        ctx.request_repaint();
-    }
-
-    #[cfg(windows)]
-    if workspace.composition.compositions.len() > 1 {
-        vertical_separator(&mut left_ui);
-        super::super::editing_studio_composition_ui::composition_selector(
-            &mut left_ui,
-            &mut workspace.composition,
-        );
-    }
-
-    vertical_separator(&mut left_ui);
-
     let split_targets = workspace
         .composition
         .active
@@ -156,106 +50,178 @@ pub(super) fn draw_timeline_toolbar(
         .map(|composition| split_target_clip_ids(workspace, composition, playhead_us))
         .unwrap_or_default();
     let can_split = !split_targets.is_empty() && !workspace.composition.proposal_preview_read_only;
-    if timeline_toggle_icon_button(
-        &mut left_ui,
-        "audio-timeline-split",
-        "Couper le clip audio sous le curseur",
-        TimelineIcon::Split,
-        can_split,
-        false,
-        ACCENT(),
-    ) {
-        if let Some(target_id) = split_targets.first() {
-            workspace.composition.select_clip(Some(target_id.clone()));
-            workspace.composition.split_selected();
-            ctx.request_repaint();
-        }
-    }
-
     let snap_enabled = editor_ui.audio_timeline_snap_enabled.unwrap_or(true);
-    if timeline_toggle_icon_button(
-        &mut left_ui,
-        "audio-timeline-snap",
-        "Aimantation : coller le clip au curseur, aux passages et aux clips voisins",
-        TimelineIcon::AutoSnap,
-        true,
-        snap_enabled,
-        ACCENT(),
-    ) {
-        editor_ui.audio_timeline_snap_enabled = Some(!snap_enabled);
-        ctx.request_repaint();
-    }
-
-    if has_music {
-        let label = if width >= ROOMY_WIDTH {
-            "S'efface sous Voix"
-        } else {
-            "Ducking"
-        };
-        if capsule_button(
-            &mut left_ui,
-            label,
-            ducking_active,
-            "Atténuer la musique sous chaque phrase de la voix, sans autre réglage",
-        )
-        .clicked()
-        {
-            set_track_ducking(workspace, AudioClipKind::Music, !ducking_active);
-            ctx.request_repaint();
-        }
-    }
-
-    // ── Zone centrale : zoom et densité, dans la place restante ─────────
-    let center_left = left_ui.min_rect().right() + ITEM_SPACING;
-    let center_right = right_used_left - ITEM_SPACING;
-    let center_width = center_right - center_left;
-    if center_width < 120.0 {
-        return;
-    }
     let mut zoom = editor_ui
         .text_audio_timeline_zoom
         .unwrap_or(1.0)
         .clamp(ZOOM_MIN, ZOOM_MAX);
     let start_zoom = zoom;
-    let center_max_rect = egui::Rect::from_min_max(
-        egui::pos2(center_left, rect.top()),
-        egui::pos2(center_right, rect.bottom()),
+    let can_zoom = workspace.composition.active.is_some();
+    let ffmpeg_executable = super::super::TrackContentApp::ffmpeg_executable();
+    let recording = workspace.composition.recording_active();
+    let mic_enabled = workspace.composition.can_toggle_voiceover_recording()
+        && (recording || ffmpeg_executable.as_ref().is_ok());
+
+    let config = UnifiedToolbarConfig {
+        id_prefix: "audio-timeline",
+        show_add_chronology: true,
+        pointer_active: !workspace.composition.link_pending(),
+        pointer_tooltip: "Outil Sélection actif",
+        can_undo: workspace.composition.can_undo(),
+        can_redo: workspace.composition.can_redo(),
+        can_split,
+        split_tooltip: "Couper le clip audio sous le curseur",
+        can_delete_side: workspace.composition.can_delete_selected_side(),
+        delete_left_tooltip: "Supprimer à gauche du curseur sans déplacer les autres clips",
+        delete_right_tooltip: "Supprimer à droite du curseur sans déplacer les autres clips",
+        can_delete: workspace.composition.can_delete_selected(),
+        delete_tooltip: "Supprimer le clip sélectionné",
+        can_add_marker: workspace.composition.can_add_timeline_marker(),
+        can_ripple_delete: workspace.composition.can_delete_selected(),
+        snap_enabled,
+        snap_tooltip: "Aimantation : coller le clip au curseur, aux passages et aux clips voisins",
+        main_track_magnet_available: workspace.composition.active.is_some(),
+        main_track_magnet_enabled: workspace.composition.main_track_magnet_enabled(),
+        main_track_magnet_tooltip: "Aimant du montage principal",
+        link_enabled: workspace.composition.can_toggle_link_selected(),
+        link_active: workspace.composition.link_pending() || workspace.composition.selected_clip_is_linked(),
+        link_tooltip: "Lier / délier le clip sélectionné",
+        mic_enabled,
+        mic_capturing: workspace.composition.recording_is_capturing(),
+        mic_tooltip: if recording {
+            "Arrêter l’enregistrement et ajouter la voix off au curseur de départ"
+        } else {
+            "Enregistrer une voix off depuis le curseur de lecture"
+        },
+        zoom_enabled: can_zoom,
+        zoom_value: zoom,
+        zoom_min: ZOOM_MIN,
+        zoom_max: ZOOM_MAX,
+        can_fit: can_zoom,
+        fit_tooltip: "Ajuster toute la durée à l’écran",
+        zoom_tooltip: format!("Zoom timeline · {:.1}×", zoom),
+    };
+
+    let events = draw_unified_toolbar(
+        ui,
+        workspace,
+        &mut (),
+        &config,
+        |ui, workspace, _| {
+            ui.separator();
+            let timecode_font = mono_font(ctx, TIMECODE_SIZE);
+            ui.label(
+                egui::RichText::new(format_timecode_us(playhead_us))
+                    .font(timecode_font.clone())
+                    .color(ACCENT()),
+            );
+            if width >= TIGHT_WIDTH {
+                ui.label(
+                    egui::RichText::new(format!("/ {}", format_timecode_us(duration_us)))
+                        .font(timecode_font)
+                        .color(TEXT_MUTED()),
+                );
+            }
+            if has_music {
+                let label = if width >= ROOMY_WIDTH {
+                    "S'efface sous Voix"
+                } else {
+                    "Ducking"
+                };
+                if capsule_button(
+                    ui,
+                    label,
+                    ducking_active,
+                    "Atténuer la musique sous chaque phrase de la voix, sans autre réglage",
+                )
+                .clicked()
+                {
+                    set_track_ducking(workspace, AudioClipKind::Music, !ducking_active);
+                    ctx.request_repaint();
+                }
+            }
+            let mono_enabled = workspace.player.monitor_mono_enabled();
+            if capsule_button(
+                ui,
+                "Mono",
+                mono_enabled,
+                "Additionner les deux canaux à l'écoute, comme un téléphone",
+            )
+            .clicked()
+            {
+                workspace.player.set_monitor_mono(!mono_enabled);
+            }
+            let readout = workspace.player.meter_readout();
+            measurement_badge(ui, ctx, &readout);
+            density_button(ui, ctx);
+        },
+        |_, _, _| {},
     );
-    let mut center_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(center_max_rect)
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-    );
-    center_ui.set_clip_rect(ui.clip_rect().intersect(center_max_rect));
-    center_ui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
-    if small_button(&mut center_ui, "\u{2212}", 22.0, None).clicked() {
-        zoom = (zoom / 1.25).clamp(ZOOM_MIN, ZOOM_MAX);
+
+    for event in events {
+        match event {
+            UnifiedToolbarEvent::Pointer => {
+                workspace.composition.cancel_pending_link();
+            }
+            UnifiedToolbarEvent::Undo => {
+                workspace.composition.undo();
+                ctx.request_repaint();
+            }
+            UnifiedToolbarEvent::Redo => {
+                workspace.composition.redo();
+                ctx.request_repaint();
+            }
+            UnifiedToolbarEvent::Split => {
+                if let Some(target_id) = split_targets.first() {
+                    workspace.composition.select_clip(Some(target_id.clone()));
+                    workspace.composition.split_selected();
+                    ctx.request_repaint();
+                }
+            }
+            UnifiedToolbarEvent::DeleteLeft => {
+                workspace.composition.delete_left_of_playhead();
+            }
+            UnifiedToolbarEvent::DeleteRight => {
+                workspace.composition.delete_right_of_playhead();
+            }
+            UnifiedToolbarEvent::Delete => {
+                workspace.composition.remove_selected();
+            }
+            UnifiedToolbarEvent::AddMarker => {
+                workspace.composition.add_timeline_marker();
+            }
+            UnifiedToolbarEvent::RippleDelete => {
+                workspace.composition.remove_selected_with_ripple(true);
+            }
+            UnifiedToolbarEvent::ToggleSnap => {
+                editor_ui.audio_timeline_snap_enabled = Some(!snap_enabled);
+                ctx.request_repaint();
+            }
+            UnifiedToolbarEvent::ToggleMainTrackMagnet => {
+                let _ = workspace.composition.toggle_main_track_magnet();
+            }
+            UnifiedToolbarEvent::ToggleLink => {
+                workspace.composition.toggle_link_selected();
+            }
+            UnifiedToolbarEvent::ToggleMic => {
+                workspace
+                    .composition
+                    .toggle_voiceover_recording(ffmpeg_executable.clone(), ctx);
+            }
+            UnifiedToolbarEvent::ZoomOut => {
+                zoom = (zoom / 1.25).clamp(ZOOM_MIN, ZOOM_MAX);
+            }
+            UnifiedToolbarEvent::ZoomIn => {
+                zoom = (zoom * 1.25).clamp(ZOOM_MIN, ZOOM_MAX);
+            }
+            UnifiedToolbarEvent::ZoomSet(next) => {
+                zoom = next.clamp(ZOOM_MIN, ZOOM_MAX);
+            }
+            UnifiedToolbarEvent::Fit => {
+                zoom = fit_zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+            }
+        }
     }
-    if width >= ROOMY_WIDTH
-        && center_width >= 310.0
-        && let Some(next_zoom) = zoom_slider(&mut center_ui, ctx, ZOOM_TRACK_WIDTH, zoom)
-    {
-        zoom = next_zoom;
-    }
-    if small_button(&mut center_ui, "+", 22.0, None).clicked() {
-        zoom = (zoom * 1.25).clamp(ZOOM_MIN, ZOOM_MAX);
-    }
-    if small_button(
-        &mut center_ui,
-        "Ajuster",
-        48.0,
-        Some("Cadre toute la durée"),
-    )
-    .clicked()
-    {
-        zoom = fit_zoom.clamp(ZOOM_MIN, ZOOM_MAX);
-    }
-    center_ui.label(
-        egui::RichText::new(format!("{}%", (zoom * 100.0).round()))
-            .size(TEXT_SMALL)
-            .color(TEXT_MUTED()),
-    );
-    density_button(&mut center_ui, ctx);
 
     if zoom != start_zoom {
         editor_ui.text_audio_timeline_zoom = Some(zoom);
@@ -306,17 +272,6 @@ fn split_target_clip_ids(
         .collect()
 }
 
-fn vertical_separator(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(9.0, 18.0), egui::Sense::hover());
-    ui.painter().line_segment(
-        [
-            egui::pos2(rect.center().x, rect.top()),
-            egui::pos2(rect.center().x, rect.bottom()),
-        ],
-        egui::Stroke::new(1.0, SEPARATOR()),
-    );
-}
-
 fn small_button(
     ui: &mut egui::Ui,
     label: &str,
@@ -358,43 +313,13 @@ fn capsule_button(ui: &mut egui::Ui, label: &str, active: bool, tooltip: &str) -
     .on_hover_text(tooltip)
 }
 
-/// Slider de zoom en échelle logarithmique : `ZOOM_MIN` à gauche, `ZOOM_MAX` à
-/// droite, la même sensation de glissement à 0,25× qu'à 8×.
-fn zoom_slider(ui: &mut egui::Ui, ctx: &egui::Context, track_width: f32, zoom: f32) -> Option<f32> {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(track_width, 18.0), egui::Sense::click_and_drag());
-    if !rect.is_positive() {
-        return None;
-    }
-    let painter = ui.painter_at(rect);
-    let track = egui::Rect::from_center_size(
-        egui::pos2(rect.center().x, rect.center().y),
-        egui::vec2(rect.width() - 12.0, 3.0),
-    );
-    let knob_x = track.left() + zoom_to_ratio(zoom) * track.width();
-    painter.rect_filled(track, 1.5, INPUT_BG());
-    painter.circle_filled(
-        egui::pos2(knob_x, rect.center().y),
-        5.0,
-        if response.hovered() || response.dragged() {
-            ACCENT_HOVER()
-        } else {
-            ACCENT()
-        },
-    );
-    if !response.dragged() {
-        return None;
-    }
-    let pointer = ctx.input(|input| input.pointer.interact_pos())?;
-    let ratio = ((pointer.x - track.left()) / track.width()).clamp(0.0, 1.0);
-    Some(ratio_to_zoom(ratio))
-}
-
+#[cfg(test)]
 fn zoom_to_ratio(zoom: f32) -> f32 {
     let span = (ZOOM_MAX / ZOOM_MIN).ln();
     ((zoom / ZOOM_MIN).ln() / span).clamp(0.0, 1.0)
 }
 
+#[cfg(test)]
 fn ratio_to_zoom(ratio: f32) -> f32 {
     let span = (ZOOM_MAX / ZOOM_MIN).ln();
     let zoom = ZOOM_MIN * (span * ratio.clamp(0.0, 1.0)).exp();
@@ -635,26 +560,25 @@ mod tests {
         workspace.composition.compositions = vec![first_renamed, second];
         let mut editor_ui = super::EditingStudioUiState::default();
 
-        let toolbar_rect = super::egui::Rect::from_min_size(
+        let panel_rect = super::egui::Rect::from_min_size(
             super::egui::Pos2::ZERO,
-            super::egui::vec2(1280.0, 32.0),
+            super::egui::vec2(1280.0, 280.0),
         );
         let output = ctx.run(
             super::egui::RawInput {
-                screen_rect: Some(toolbar_rect),
+                screen_rect: Some(panel_rect),
                 ..Default::default()
             },
             |ctx| {
                 super::egui::CentralPanel::default()
                     .frame(super::egui::Frame::NONE)
                     .show(ctx, |ui| {
-                        super::draw_timeline_toolbar(
+                        super::super::timeline::audio_timeline_panel(
                             ui,
                             ctx,
-                            toolbar_rect,
                             &mut workspace,
                             &mut editor_ui,
-                            1.0,
+                            280.0,
                         );
                     });
             },
@@ -683,29 +607,29 @@ mod tests {
             .iter()
             .find(|(text, _)| text.contains("Chronologie 01"))
             .map(|(_, rect)| *rect)
-            .expect("Chronologie 01 selector should appear in Audio timeline toolbar");
-        let fit = text_bounds
-            .iter()
-            .find(|(text, _)| text == "Ajuster")
-            .map(|(_, rect)| *rect)
-            .expect("Ajuster zoom button should appear in Audio timeline toolbar");
+            .expect("Chronologie 01 tab should appear in Audio timeline");
         let mono = text_bounds
             .iter()
             .find(|(text, _)| text == "Mono")
             .map(|(_, rect)| *rect)
-            .expect("Mono button should appear on the right");
+            .expect("Mono button should appear in contextual island");
+        let standard = text_bounds
+            .iter()
+            .find(|(text, _)| text == "Standard")
+            .map(|(_, rect)| *rect)
+            .expect("Standard density button should appear in contextual island");
 
         assert!(
-            chrono.right() < fit.left(),
-            "chronology selector ({:?}) must stay left of zoom controls ({:?})",
+            chrono.bottom() < mono.top(),
+            "chronology tabs ({:?}) must stay above toolbar island ({:?})",
             chrono,
-            fit
+            mono
         );
         assert!(
-            fit.right() < mono.left(),
-            "zoom controls ({:?}) must stay left of Mono ({:?})",
-            fit,
-            mono
+            mono.right() < standard.left(),
+            "Mono ({:?}) must stay left of density button ({:?}) without overlap",
+            mono,
+            standard
         );
     }
 }

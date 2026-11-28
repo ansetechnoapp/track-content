@@ -1,0 +1,44 @@
+---
+name: search-open-museums-science
+description: Rechercher et acquérir des médias CC0 et domaine public depuis les APIs sans clé de la NASA, The Met Museum (v1.1), Art Institute of Chicago et Openverse.
+---
+
+# Recherche Musées Ouverts, NASA & Openverse (CC0 / Domaine Public)
+
+Utiliser ce skill pour obtenir des **visuels scientifiques, spatiaux, artistiques, gravures anciennes et photographies CC0** via des APIs officielles gratuites sans clé.
+
+## Sources couvertes et état vérifié
+
+| Fournisseur | Spécialité | Endpoint vérifié | Licence |
+|---|---|---|---|
+| **NASA Image & Video Library** | Espace, Terre, lancements, télescopes, laboratoires (vidéos MP4 + photos) | `https://images-api.nasa.gov/search` + `asset.json` (réécriture `http://` → `https://`) | Domaine public US (mention NASA recommandée) |
+| **The Met Museum** | 500 000+ œuvres, gravures, manuscrits, objets historiques HD | **`/public/collection/v1.1/search`** *(v1 retirée le 2026-10-01)* + `/public/collection/v1/objects/{id}` | **CC0 1.0** (`isPublicDomain=true`) |
+| **Art Institute of Chicago** | Peintures, croquis, photographies d'art via IIIF | `https://api.artic.edu/api/v1/artworks/search` + IIIF `/full/843,/0/default.jpg` | **CC0 1.0** (`is_public_domain=true`) |
+| **Openverse** | Méta-moteur d'images libres multi-sources | `https://api.openverse.org/v1/images/` via `tools/openverse-image-search.mjs` | Filtré `cc0,pdm` (vérifier page source!) |
+| **Library of Congress** | Archives US (`loc.gov/?fo=json`) | Protégé Cloudflare (HTTP 403 en script direct) → **ouvrir uniquement dans CEF intégré (`chrome_sites`)** | Domaine public / *No known restrictions* |
+
+## Commandes prêtes à l'emploi
+
+### 1. NASA (vidéos & photos)
+```powershell
+node tools/media-archive-search.mjs --provider nasa --query "apollo 11 launch" --kind video --limit 5 --pick nasa-<id> --manifest project/<folderId>/production/nasa.json
+node tools/media-archive-search.mjs --provider nasa --query "earth from space" --kind image --limit 5 --pick nasa-<id> --manifest project/<folderId>/production/nasa-img.json
+pnpm run video:media-research --manifest project/<folderId>/production/nasa.json --local-project-id <folderId> --acquire
+```
+*Note critique :* l'API NASA renvoie souvent des URL `http://images-assets.nasa.gov/...` dans son manifeste ; `media-archive-search.mjs` les bascule automatiquement en `https://` (vérifié HTTP 200).
+
+### 2. The Met Museum & Art Institute of Chicago (CC0)
+```powershell
+node tools/media-archive-search.mjs --provider met-museum --query "astronomy" --limit 6 --pick met-203938 --manifest project/<folderId>/production/met.json
+node tools/media-archive-search.mjs --provider art-institute-chicago --query "landscape" --limit 6 --pick aic-23119 --manifest project/<folderId>/production/aic.json
+pnpm run video:media-research --manifest project/<folderId>/production/met.json --local-project-id <folderId> --acquire
+```
+*Piège connu corrigé :* `/public/collection/v1/search` du Met renvoie HTTP 410 depuis le `2026-10-01` ; utiliser exclusivement **`v1.1/search`** pour la recherche et **`v1/objects/{id}`** pour les détails.
+
+### 3. Openverse (images fixes CC0 / PDM)
+```powershell
+pnpm run video:openverse-search --query "microscope laboratory" --license cc0,pdm --limit 8
+pnpm run video:openverse-search --query "microscope laboratory" --license cc0,pdm --limit 8 --pick <uuid> --manifest project/<folderId>/production/openverse.json
+pnpm run video:media-research --manifest project/<folderId>/production/openverse.json --local-project-id <folderId> --acquire
+```
+*Important (pnpm 10) :* ne pas insérer `--` avant `--query`, cela casse le parseur d'options. Toujours vérifier la page originale (`sourceUrl`) car l'index Openverse ne garantit pas l'exactitude de la licence.

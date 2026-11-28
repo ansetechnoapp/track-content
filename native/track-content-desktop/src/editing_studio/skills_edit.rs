@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use super::{
     Composition, MotionSkillItem, SkillCatalogsState, SkillSection, TextPassage,
     audio_skills_catalog, load_skill_catalogs, motion_skills_catalog, save_skill_catalogs,
-    video_montage_skills_catalog,
+    video_montage_skills_catalog, visual_research_skills_catalog,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -30,6 +30,7 @@ pub(crate) fn base_skills_for_section(section: SkillSection) -> Vec<MotionSkillI
         SkillSection::TextMotion => motion_skills_catalog(),
         SkillSection::VideoMontage => video_montage_skills_catalog(),
         SkillSection::Audio => audio_skills_catalog(),
+        SkillSection::VisualResearch => visual_research_skills_catalog(),
     }
 }
 
@@ -38,7 +39,10 @@ pub(crate) fn parse_section(value: &str) -> Result<SkillSection, String> {
         "text_motion" => Ok(SkillSection::TextMotion),
         "video_montage" => Ok(SkillSection::VideoMontage),
         "audio" => Ok(SkillSection::Audio),
-        _ => Err("Section inconnue : text_motion, video_montage ou audio.".into()),
+        "visual_research" => Ok(SkillSection::VisualResearch),
+        _ => Err(
+            "Section inconnue : text_motion, video_montage, audio ou visual_research.".into(),
+        ),
     }
 }
 
@@ -144,6 +148,7 @@ pub(crate) fn new_skill_id(
                 SkillSection::TextMotion,
                 SkillSection::VideoMontage,
                 SkillSection::Audio,
+                SkillSection::VisualResearch,
             ]
             .iter()
             .any(|section| {
@@ -289,6 +294,15 @@ pub(crate) fn hard_delete_skill(section: SkillSection, id: &str) -> Result<(), S
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SkillTargetContext<'a> {
     Passage(&'a TextPassage),
+    VisualPassage {
+        passage_id: String,
+        text: String,
+        meaning: String,
+        intent: String,
+        start_us: Option<i64>,
+        end_us: Option<i64>,
+        unillustrated_count: usize,
+    },
     Clip {
         clip_id: String,
         name: String,
@@ -391,6 +405,9 @@ pub(crate) fn build_skill_copy_prompt(
         }
         SkillSection::Audio => {
             audio_skill_copy_prompt(skill, target, project_id, playhead_us, composition)
+        }
+        SkillSection::VisualResearch => {
+            visual_research_skill_copy_prompt(skill, target, project_id, playhead_us, composition)
         }
     }
 }
@@ -786,12 +803,119 @@ pub(crate) fn audio_skill_copy_prompt(
     prompt
 }
 
+pub(crate) fn visual_research_skill_copy_prompt(
+    skill: &MotionSkillItem,
+    target: &SkillTargetContext,
+    project_id: &str,
+    playhead_us: i64,
+    composition: &Composition,
+) -> String {
+    let mut prompt = match target {
+        SkillTargetContext::VisualPassage {
+            passage_id,
+            text,
+            meaning,
+            intent,
+            start_us,
+            end_us,
+            unillustrated_count,
+        } => {
+            let timing_line = match (start_us, end_us) {
+                (Some(s), Some(e)) => {
+                    let s_sec = *s as f64 / 1_000_000.0;
+                    let e_sec = *e as f64 / 1_000_000.0;
+                    format!("{s_sec:.2} s → {e_sec:.2} s (durée : {:.2} s)", (e - s) as f64 / 1_000_000.0)
+                }
+                _ => "non minuté (à caler sur la voix repère)".to_owned(),
+            };
+            let context_notes = [
+                (!meaning.trim().is_empty()).then(|| format!("Sens : {}", meaning.trim())),
+                (!intent.trim().is_empty()).then(|| format!("Intention visuelle : {}", intent.trim())),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
+            let notes_line = if context_notes.is_empty() {
+                String::new()
+            } else {
+                format!("\n- **Repères éditoriaux** : {context_notes}")
+            };
+            format!(
+                "### Demande de Recherche Visuelle & Media Skill\n\
+                 - **Projet** : `{}`\n\
+                 - **Composition** : `{}` (révision `{}`)\n\
+                 - **Skill demandé** : {} (`{}`)\n\
+                 - **Catégorie** : {}\n\
+                 - **Fiche Studio** : `native/track-content-desktop/resources/editing-studio/visual-skills/{}`\n\
+                 - **Fichier paramètres** : `native/track-content-desktop/resources/editing-studio/visual-skills/{}`\n\
+                 - **Passage cible** : \"{}\" (id: `{}`)\n\
+                 - **Minutage** : {}{}\n\
+                 - **Passages restants à illustrer** : {}\n\n\
+                 **Directives pour l'agent** :\n\
+                 1. Consulter la fiche Studio `native/track-content-desktop/resources/editing-studio/visual-skills/{}` puis charger le skill agent correspondant sous `.agents/skills/`.\n\
+                 2. {}\n\
+                 3. Respecter le budget zéro et la règle zéro navigateur externe (API/CLI directe ou CEF intégré `chrome_sites` uniquement).\n\
+                 4. Livrer un vrai fichier local dans `medias/<folderId>/01_sources/` avec SHA-256, licence vérifiée et placement exact dans **Visuels** + **Montage vidéo** (aucune fiche `idea` ou `reference` vide).",
+                project_id,
+                composition.composition_id,
+                composition.revision,
+                skill.name_fr,
+                skill.id,
+                skill.category_fr,
+                skill.md_filename,
+                skill.json_filename,
+                text,
+                passage_id,
+                timing_line,
+                notes_line,
+                unillustrated_count,
+                skill.md_filename,
+                skill.prompt_template_fr,
+            )
+        }
+        _ => {
+            let playhead_s = playhead_us.max(0) as f64 / 1_000_000.0;
+            let total_s = composition.duration_us() as f64 / 1_000_000.0;
+            format!(
+                "### Demande de Recherche Visuelle & Media Skill\n\
+                 - **Projet** : `{}`\n\
+                 - **Composition** : `{}` (révision `{}`)\n\
+                 - **Skill demandé** : {} (`{}`)\n\
+                 - **Catégorie** : {}\n\
+                 - **Fiche Studio** : `native/track-content-desktop/resources/editing-studio/visual-skills/{}`\n\
+                 - **Fichier paramètres** : `native/track-content-desktop/resources/editing-studio/visual-skills/{}`\n\
+                 - **Position curseur** : {:.2} s (durée totale : {:.2} s)\n\n\
+                 **Directives pour l'agent** :\n\
+                 1. Consulter la fiche Studio `native/track-content-desktop/resources/editing-studio/visual-skills/{}` puis charger le skill agent correspondant sous `.agents/skills/`.\n\
+                 2. {}\n\
+                 3. Respecter le budget zéro et la règle zéro navigateur externe (API/CLI directe ou CEF intégré `chrome_sites` uniquement).\n\
+                 4. Livrer de vrais fichiers locaux dans `medias/<folderId>/01_sources/` avec SHA-256, licence vérifiée et placements exacts dans **Visuels** + **Montage vidéo**.",
+                project_id,
+                composition.composition_id,
+                composition.revision,
+                skill.name_fr,
+                skill.id,
+                skill.category_fr,
+                skill.md_filename,
+                skill.json_filename,
+                playhead_s,
+                total_s,
+                skill.md_filename,
+                skill.prompt_template_fr,
+            )
+        }
+    };
+    append_user_managed_skill_definition(&mut prompt, skill);
+    prompt
+}
+
 pub(crate) fn append_user_managed_skill_definition(prompt: &mut String, skill: &MotionSkillItem) {
     if !skill.is_user_managed {
         return;
     }
 
-    for directory in ["skills", "video-skills", "audio-skills"] {
+    for directory in ["skills", "video-skills", "audio-skills", "visual-skills"] {
         let guide_path = format!(
             "`native/track-content-desktop/resources/editing-studio/{directory}/{}`",
             skill.md_filename
@@ -866,6 +990,7 @@ mod tests {
             SkillSection::TextMotion,
             SkillSection::VideoMontage,
             SkillSection::Audio,
+            SkillSection::VisualResearch,
         ] {
             assert!(!base_skills_for_section(section).is_empty());
             if section != SkillSection::Audio {
@@ -884,6 +1009,10 @@ mod tests {
             SkillSection::VideoMontage
         );
         assert_eq!(parse_section("audio").unwrap(), SkillSection::Audio);
+        assert_eq!(
+            parse_section("visual_research").unwrap(),
+            SkillSection::VisualResearch
+        );
     }
 
     #[test]
@@ -892,6 +1021,7 @@ mod tests {
             SkillSection::TextMotion,
             SkillSection::VideoMontage,
             SkillSection::Audio,
+            SkillSection::VisualResearch,
         ] {
             let mut catalogs = SkillCatalogsState::default();
             let created = create_skill_in(&mut catalogs, section, &sample_input("Mon skill"))
@@ -946,6 +1076,7 @@ mod tests {
             SkillSection::TextMotion,
             SkillSection::VideoMontage,
             SkillSection::Audio,
+            SkillSection::VisualResearch,
         ] {
             let mut catalogs = SkillCatalogsState::default();
             let mut deleted = BTreeSet::new();

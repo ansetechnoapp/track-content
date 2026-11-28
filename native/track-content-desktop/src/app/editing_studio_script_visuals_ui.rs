@@ -36,18 +36,17 @@ pub(super) mod candidate_video_preview;
 pub(super) mod gallery;
 #[path = "editing_studio_script_visuals_ui/local_sources.rs"]
 pub(super) mod local_sources;
+#[path = "editing_studio_script_visuals_ui/script_sync.rs"]
+mod script_sync;
 #[path = "editing_studio_script_visuals_ui/timeline.rs"]
 pub(super) mod timeline;
 #[path = "editing_studio_script_visuals_ui/timeline_headers.rs"]
 pub(super) mod timeline_headers;
-#[path = "editing_studio_script_visuals_ui/timeline_pip.rs"]
-pub(super) mod timeline_pip;
 #[path = "editing_studio_script_visuals_ui/timeline_toolbar.rs"]
 pub(super) mod timeline_toolbar;
 #[path = "editing_studio_script_visuals_ui/timeline_tracks.rs"]
 pub(super) mod timeline_tracks;
 
-const WORDS_PER_PAGE: usize = 90;
 const SCRIPT_PREVIEW_HEIGHT: f32 = 220.0;
 const EXTERNAL_REVISION_CONFLICT_ERROR: &str =
     "Une révision externe est disponible; le brouillon local est conservé.";
@@ -438,6 +437,7 @@ fn render_script_visuals_body(
         for (section, label) in [
             (ScriptVisualsSection::Visuals, "Visuels"),
             (ScriptVisualsSection::ScriptPassages, "Script & Passages"),
+            (ScriptVisualsSection::Skills, "Skills"),
         ] {
             if ui
                 .selectable_label(state.section == section, label)
@@ -507,29 +507,91 @@ fn render_script_visuals_body(
     });
     let mut reader_rect = None;
     ui.add_enabled_ui(!busy && !transfer_pins_document, |ui| {
+        if !ctx.wants_keyboard_input()
+            && let Some(mut document) = state.document.take()
+        {
+            let (undo_pressed, redo_pressed, split_pressed, delete_pressed) = ctx.input_mut(|i| {
+                let undo = i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z);
+                let redo = i.consume_key(egui::Modifiers::COMMAND, egui::Key::Y)
+                    || i.consume_key(
+                        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                        egui::Key::Z,
+                    );
+                let split = i.consume_key(egui::Modifiers::COMMAND, egui::Key::B);
+                let delete = i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
+                    || i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace);
+                (undo, redo, split, delete)
+            });
+            if undo_pressed && undo_document(state, &mut document) {
+                ctx.request_repaint();
+            } else if redo_pressed && redo_document(state, &mut document) {
+                ctx.request_repaint();
+            } else if split_pressed
+                && timeline_toolbar::split_selected_placement(
+                    &mut document,
+                    state,
+                    workspace.composition.playhead_us.max(0),
+                )
+            {
+                ctx.request_repaint();
+            } else if delete_pressed
+                && timeline_toolbar::delete_selected_placement(&mut document, state)
+            {
+                ctx.request_repaint();
+            }
+            state.document = Some(document);
+        }
+
         let total_height = super::editing_studio_editor_ui::studio_content_height(ui, ctx);
         let available_width = super::editing_studio_editor_ui::studio_content_width(ui, ctx);
         ui.set_max_width(available_width);
         ui.set_max_height(total_height);
+        let splitter_reserve = 8.0 + ui.spacing().item_spacing.y * 2.0;
         let minimum_timeline_height = 190.0;
-        let maximum_timeline_height = (total_height - 240.0).max(minimum_timeline_height);
+        let maximum_timeline_height =
+            (total_height - 200.0 - splitter_reserve).max(minimum_timeline_height);
         let timeline_h = state
             .timeline_height
             .clamp(minimum_timeline_height, maximum_timeline_height);
         state.timeline_height = timeline_h;
-        let top_height = (total_height - timeline_h - 10.0).max(160.0);
+        let top_height = (total_height - timeline_h - splitter_reserve).max(160.0);
+        let (top_rect, _) = ui.allocate_exact_size(
+            egui::vec2(available_width, top_height),
+            egui::Sense::hover(),
+        );
+        let mut top_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(("script-visuals-top-section", state.section))
+                .max_rect(top_rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        top_ui.set_clip_rect(ui.clip_rect().intersect(top_rect));
+
         if state.section == ScriptVisualsSection::ScriptPassages {
-            ui.allocate_ui_with_layout(
-                egui::vec2(available_width, top_height),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| render_script_panel(ui, state, view),
-            );
+            egui::ScrollArea::vertical()
+                .id_salt("script-visuals-script-panel")
+                .auto_shrink([false, false])
+                .max_height(top_height)
+                .show(&mut top_ui, |ui| {
+                    render_script_panel(ui, ctx, state, workspace, view)
+                });
+        } else if state.section == ScriptVisualsSection::Skills {
+            egui::Frame::group(top_ui.style())
+                .fill(PANEL())
+                .stroke(egui::Stroke::new(1.0, SEPARATOR()))
+                .inner_margin(egui::Margin::same(12))
+                .show(&mut top_ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    super::editing_studio_skills_ui::visual_research_skills_panel_contents(
+                        ui, ctx, workspace, editor_ui, state,
+                    );
+                });
         } else {
             let right_width = available_width.min(380.0);
-            let split_spacing = ui.spacing().item_spacing.x * 2.0 + 1.0;
+            let split_spacing = top_ui.spacing().item_spacing.x * 2.0 + 1.0;
             let gallery_width = (available_width - right_width - split_spacing).max(0.0);
 
-            ui.horizontal(|ui| {
+            top_ui.horizontal(|ui| {
                 if gallery_width > 0.0 {
                     ui.allocate_ui_with_layout(
                         egui::vec2(gallery_width, top_height),
@@ -579,10 +641,23 @@ fn render_script_visuals_body(
         }
 
         if let Some(mut document) = state.document.take() {
-            let _ = timeline::render(ui, state, &mut document, workspace, ctx);
+            let _ = timeline::render(
+                ui,
+                state,
+                &mut document,
+                workspace,
+                ctx,
+                maximum_timeline_height,
+            );
             state.document = Some(document);
         }
     });
+    if editor_ui.visual_research_skill_guide_open.is_some() {
+        super::editing_studio_skills_ui::visual_research_skill_guide_modal(
+            ui, ctx, workspace, editor_ui, state,
+        );
+        reader_rect = None;
+    }
     if state.dirty
         && state.error.is_none()
         && state.save_rx.is_none()
@@ -1775,7 +1850,9 @@ fn placement_has_stale_voice_timing(
 
 fn render_script_panel(
     ui: &mut egui::Ui,
+    ctx: &egui::Context,
     state: &mut ScriptVisualsUiState,
+    workspace: &mut StudioWorkspace,
     view: &mut EditingStudioView,
 ) {
     let Some(mut document) = state.document.take() else {
@@ -1866,185 +1943,347 @@ fn render_script_panel(
                 }
             }
             if document.is_source_read_only() {
-                ui.label(egui::RichText::new("Copie source figée · les modifications du montage ne s’appliquent pas automatiquement.").small().color(TEXT_MUTED()));
-                if ui.button("Créer une copie modifiable").clicked() {
-                    document.draft_text = Some(document.script_text().to_owned());
-                    mark_dirty(state);
-                    refresh_word_cache(state, document.script_text());
-                }
-                if ui.button("Actualiser cette copie depuis le montage source").clicked() {
-                    if let Some(source) = state.compositions.iter().find(|composition| {
-                        composition.composition_id == state.selected_source_composition_id
-                    }) {
-                        let next_script_hash = script_sha256(&source.text_audio.script);
-                        let script_changed = script_sha256(document.script_text()) != next_script_hash;
-                        let previous_voice = document.voice_reference.clone();
-                        let next_voice = source.audio_clips.iter().find(|clip| {
-                            clip.clip_id == state.selected_voice_clip_id
-                                && clip.kind == AudioClipKind::Voiceover
-                        }).map(|clip| voice_reference(source, clip));
-                        let voice_changed = voice_timing_changed(
-                            previous_voice.as_ref(),
-                            next_voice.as_ref(),
-                        );
-                        document.source = Some(ScriptVisualSource {
-                            composition_id: source.composition_id.clone(),
-                            composition_revision: source.revision,
-                            script_revision: source.text_audio.script_revision,
-                            script_sha256: next_script_hash,
-                            text: source.text_audio.script.clone(),
-                        });
-                        if script_changed {
-                            for passage in &mut document.passages {
-                                passage.needs_review = true;
-                            }
-                        }
-                        let timing_review_count = if voice_changed {
-                            mark_voice_dependent_timings_for_review(&mut document)
-                        } else {
-                            0
-                        };
-                        document.voice_reference = next_voice;
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new("Copie source figée · les modifications du montage ne s’appliquent pas automatiquement.").small().color(TEXT_MUTED()));
+                    if ui.small_button("Créer une copie modifiable").clicked() {
+                        document.draft_text = Some(document.script_text().to_owned());
                         mark_dirty(state);
-                        state.notice = Some(match (script_changed, timing_review_count > 0) {
-                            (true, true) => format!("Copie source actualisée. Recale les passages modifiés et vérifie les {timing_review_count} plage(s) liées à l’ancienne voix avant transfert."),
-                            (true, false) => "Copie source actualisée. Recale chaque passage marqué avant son transfert.".into(),
-                            (false, true) => format!("Texte inchangé. Vérifie les {timing_review_count} plage(s) liées au changement de voix avant transfert."),
-                            (false, false) => "Copie source actualisée; le texte et la voix repère n’ont pas changé.".into(),
-                        });
                         refresh_word_cache(state, document.script_text());
                     }
-                }
-            } else {
-                let mut script_changed = false;
-                if let Some(script) = document.draft_text.as_mut() {
-                    script_changed = ui
-                        .add_sized(
-                            [ui.available_width(), SCRIPT_PREVIEW_HEIGHT],
-                            egui::TextEdit::multiline(script)
-                                .desired_rows(9)
-                                .hint_text("Colle ici le script à illustrer, ou modifie la copie locale…"),
-                        )
-                        .changed();
-                }
-                if script_changed {
-                    let new_hash = script_sha256(document.script_text());
-                    if !state.cached_script_sha256.is_empty()
-                        && state.cached_script_sha256 != new_hash
-                    {
-                        for passage in &mut document.passages {
-                            passage.needs_review = true;
+                    if ui.small_button("Actualiser cette copie depuis le montage source").clicked() {
+                        if let Some(source) = state.compositions.iter().find(|composition| {
+                            composition.composition_id == state.selected_source_composition_id
+                        }) {
+                            let next_script_hash = script_sha256(&source.text_audio.script);
+                            let script_changed = script_sha256(document.script_text()) != next_script_hash;
+                            let previous_voice = document.voice_reference.clone();
+                            let next_voice = source.audio_clips.iter().find(|clip| {
+                                clip.clip_id == state.selected_voice_clip_id
+                                    && clip.kind == AudioClipKind::Voiceover
+                            }).map(|clip| voice_reference(source, clip));
+                            let voice_changed = voice_timing_changed(
+                                previous_voice.as_ref(),
+                                next_voice.as_ref(),
+                            );
+                            document.source = Some(ScriptVisualSource {
+                                composition_id: source.composition_id.clone(),
+                                composition_revision: source.revision,
+                                script_revision: source.text_audio.script_revision,
+                                script_sha256: next_script_hash,
+                                text: source.text_audio.script.clone(),
+                            });
+                            if script_changed {
+                                for passage in &mut document.passages {
+                                    passage.needs_review = true;
+                                }
+                            }
+                            let timing_review_count = if voice_changed {
+                                mark_voice_dependent_timings_for_review(&mut document)
+                            } else {
+                                0
+                            };
+                            document.voice_reference = next_voice;
+                            mark_dirty(state);
+                            state.notice = Some(match (script_changed, timing_review_count > 0) {
+                                (true, true) => format!("Copie source actualisée. Recale les passages modifiés et vérifie les {timing_review_count} plage(s) liées à l’ancienne voix avant transfert."),
+                                (true, false) => "Copie source actualisée. Recale chaque passage marqué avant son transfert.".into(),
+                                (false, true) => format!("Texte inchangé. Vérifie les {timing_review_count} plage(s) liées au changement de voix avant transfert."),
+                                (false, false) => "Copie source actualisée; le texte et la voix repère n’ont pas changé.".into(),
+                            });
+                            refresh_word_cache(state, document.script_text());
                         }
                     }
-                    mark_dirty(state);
-                    refresh_word_cache(state, document.script_text());
+                });
+            }
+
+            let is_read_only = document.is_source_read_only();
+            let mut script_changed = false;
+            let mut readonly_buffer = if is_read_only {
+                document.script_text().to_owned()
+            } else {
+                String::new()
+            };
+            let text_edit_output = egui::ScrollArea::vertical()
+                .id_salt("script-visuals-script-editor")
+                .max_height(SCRIPT_PREVIEW_HEIGHT)
+                .show(ui, |ui| {
+                    if is_read_only {
+                        let output = egui::TextEdit::multiline(&mut readonly_buffer)
+                            .id_salt("script-visuals-script-input")
+                            .desired_rows(9)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("Aucun script dans la copie source…")
+                            .show(ui);
+                        output
+                    } else if let Some(script) = document.draft_text.as_mut() {
+                        let output = egui::TextEdit::multiline(script)
+                            .id_salt("script-visuals-script-input")
+                            .desired_rows(9)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("Colle ici le script à illustrer, ou modifie la copie locale…")
+                            .show(ui);
+                        script_changed = output.response.changed();
+                        output
+                    } else {
+                        egui::TextEdit::multiline(&mut readonly_buffer)
+                            .id_salt("script-visuals-script-input")
+                            .desired_rows(9)
+                            .desired_width(f32::INFINITY)
+                            .show(ui)
+                    }
+                })
+                .inner;
+
+            if script_changed && !is_read_only {
+                let new_hash = script_sha256(document.script_text());
+                if !state.cached_script_sha256.is_empty()
+                    && state.cached_script_sha256 != new_hash
+                {
+                    for passage in &mut document.passages {
+                        passage.needs_review = true;
+                    }
+                }
+                mark_dirty(state);
+                refresh_word_cache(state, document.script_text());
+            }
+
+            let text_response = text_edit_output.response.clone().on_hover_text(
+                "Clique un mot pour déplacer la tête de lecture sur la timeline. Sélectionne un extrait à la souris pour créer un plan visuel automatiquement synchronisé.",
+            );
+
+            // Descript-style direct word click -> immediate timeline seek.
+            if text_response.clicked()
+                && let Some(pointer) = ctx.input(|input| input.pointer.interact_pos())
+                && text_response.rect.contains(pointer)
+            {
+                let cursor = text_edit_output
+                    .galley
+                    .cursor_from_pos(pointer - text_edit_output.galley_pos);
+                let target = script_sync::resolve_script_char_target(
+                    &document,
+                    &state.script_tokens,
+                    workspace.composition.active.as_ref(),
+                    cursor.index,
+                );
+                if let Some(target) = target {
+                    state.word_range_start = target.word_index_one_based;
+                    state.word_range_end = target.word_index_one_based;
+                    timeline::seek_playhead(workspace, target.time_us);
+                    if let Some(passage_id) = target.passage_id {
+                        if let Some(passage) = document
+                            .passages
+                            .iter()
+                            .find(|p| p.passage_id == passage_id)
+                        {
+                            state.selected_passage_id = Some(passage.passage_id.clone());
+                            state.passage_start_seconds =
+                                passage.start_us.unwrap_or(0) as f64 / 1_000_000.0;
+                            state.passage_end_seconds =
+                                passage.end_us.unwrap_or(3_000_000) as f64 / 1_000_000.0;
+                            if let Some(basis) = passage.timing_basis {
+                                state.passage_timing_basis = basis;
+                            }
+                        }
+                    }
                 }
             }
+
+            // Read live mouse selection / caret from the Script field.
             let script_empty = document.script_text().trim().is_empty();
-            ui.horizontal_wrapped(|ui| {
-                ui.label(format!("{} mots repérés", state.script_tokens.len()));
-                if state.script_tokens.len() > WORDS_PER_PAGE {
-                    let last_start = state.script_tokens.len().saturating_sub(WORDS_PER_PAGE);
-                    if ui.small_button("‹ mots").clicked() {
-                        state.word_range_start = state
-                            .word_range_start
-                            .saturating_sub(WORDS_PER_PAGE as u32)
-                            .max(1);
-                    }
-                    if ui.small_button("mots ›").clicked() {
-                        state.word_range_start = (state.word_range_start as usize
-                            + WORDS_PER_PAGE)
-                            .min(last_start + 1) as u32;
-                    }
-                    ui.label(egui::RichText::new("sélection et regroupement manuels").small().color(TEXT_MUTED()));
-                }
+            let cursor_char_range = text_edit_output.cursor_range.map(|range| {
+                let [min_c, max_c] = range.sorted_cursors();
+                (min_c.index, max_c.index)
             });
+            let drag_selection = cursor_char_range
+                .filter(|(min_c, max_c)| min_c < max_c)
+                .and_then(|(min_c, max_c)| {
+                    script_sync::word_range_for_char_selection(&state.script_tokens, min_c, max_c)
+                });
+            if let Some((start_w, end_w)) = drag_selection {
+                state.word_range_start = start_w;
+                state.word_range_end = end_w;
+            }
+
+            // Compact Descript status & contextual action strip directly below the Script.
+            let active_word = script_sync::active_word_at_playhead(
+                &document,
+                &state.script_tokens,
+                workspace.composition.active.as_ref(),
+                workspace.composition.playhead_us,
+            );
+            ui.add_space(2.0);
             ui.horizontal_wrapped(|ui| {
-                let token_count = state.script_tokens.len().max(1) as u32;
-                ui.label("Début du groupe");
-                ui.add(egui::DragValue::new(&mut state.word_range_start).range(1..=token_count));
-                ui.label("fin comprise");
-                ui.add(egui::DragValue::new(&mut state.word_range_end).range(1..=token_count));
-                if state.word_range_end < state.word_range_start {
-                    state.word_range_end = state.word_range_start;
+                ui.label(
+                    egui::RichText::new(format!("{} mots", state.script_tokens.len()))
+                        .small()
+                        .color(TEXT_MUTED()),
+                );
+                if let Some(active) = &active_word {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "▶ {:.2}s · « {} »",
+                            workspace.composition.playhead_us.max(0) as f64 / 1_000_000.0,
+                            active.text
+                        ))
+                        .small()
+                        .strong()
+                        .color(ACCENT()),
+                    );
                 }
+                ui.label(
+                    egui::RichText::new(if script_empty {
+                        "Ajoute un script pour naviguer et découper tes plans visuels."
+                    } else {
+                        "Clique un mot pour synchroniser la timeline · sélectionne un extrait pour créer un plan visuel."
+                    })
+                    .small()
+                    .color(TEXT_MUTED()),
+                );
             });
-            egui::ScrollArea::vertical()
-                .id_salt("script-visuals-word-explorer")
-                .max_height(108.0)
-                .show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        let start = (state.word_range_start as usize)
-                            .saturating_sub(1)
-                            .min(state.script_tokens.len());
-                        let start = if state.script_tokens.len() > WORDS_PER_PAGE
-                            && start >= WORDS_PER_PAGE
-                        {
-                            start.min(state.script_tokens.len() - WORDS_PER_PAGE)
-                        } else {
-                            0
-                        };
-                        for (index, token) in state
+
+            if let Some((start_w, end_w)) = drag_selection
+                && !script_empty
+            {
+                let preview_text = state
+                    .script_tokens
+                    .get((start_w as usize).saturating_sub(1))
+                    .zip(state.script_tokens.get((end_w as usize).saturating_sub(1)))
+                    .and_then(|(first, last)| {
+                        char_slice(document.script_text(), first.start_char, last.end_char)
+                    })
+                    .unwrap_or_default();
+                let preview_short: String = preview_text.chars().take(48).collect();
+                let ellipsis = if preview_text.chars().count() > 48 { "…" } else { "" };
+                let timing_preview = script_sync::resolve_word_range_timing(
+                    &document,
+                    &state.script_tokens,
+                    workspace.composition.active.as_ref(),
+                    start_w,
+                    end_w,
+                );
+                let timing_badge = timing_preview
+                    .map(|(s, e, _)| format!(" · {:.2}–{:.2}s", s as f64 / 1_000_000.0, e as f64 / 1_000_000.0))
+                    .unwrap_or_default();
+                ui.add_space(2.0);
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .button(
+                            egui::RichText::new("+ Plan visuel sur la sélection")
+                                .color(ACCENT())
+                                .strong(),
+                        )
+                        .clicked()
+                    {
+                        if let Some(passage) = script_sync::build_timed_passage_from_word_range(
+                            &document,
+                            &state.script_tokens,
+                            workspace.composition.active.as_ref(),
+                            start_w,
+                            end_w,
+                        ) {
+                            let start_us = passage.start_us.unwrap_or(0);
+                            let end_us = passage.end_us.unwrap_or(start_us + 3_000_000);
+                            state.selected_passage_id = Some(passage.passage_id.clone());
+                            state.passage_start_seconds = start_us as f64 / 1_000_000.0;
+                            state.passage_end_seconds = end_us as f64 / 1_000_000.0;
+                            if let Some(basis) = passage.timing_basis {
+                                state.passage_timing_basis = basis;
+                            }
+                            push_undo_snapshot(state, &document);
+                            document.passages.push(passage);
+                            document.passages.sort_by_key(|p| (p.start_us.unwrap_or(i64::MAX), p.start_char));
+                            timeline::seek_playhead(workspace, start_us);
+                            mark_dirty(state);
+                        }
+                    }
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "« {preview_short}{ellipsis} » ({} mot{}{timing_badge})",
+                            end_w - start_w + 1,
+                            if end_w > start_w { "s" } else { "" }
+                        ))
+                        .small()
+                        .color(TEXT_MUTED()),
+                    );
+                });
+            } else if let Some((caret_char, max_c)) = cursor_char_range
+                && caret_char == max_c
+                && !script_empty
+            {
+                let splittable_passage_id = document.passages.iter().find_map(|passage| {
+                    if caret_char > passage.start_char && caret_char < passage.end_char {
+                        let covered = state
                             .script_tokens
                             .iter()
-                            .enumerate()
-                            .skip(start)
-                            .take(WORDS_PER_PAGE)
+                            .filter(|t| t.start_char >= passage.start_char && t.end_char <= passage.end_char)
+                            .count();
+                        (covered >= 2).then(|| passage.passage_id.clone())
+                    } else {
+                        None
+                    }
+                });
+                if let Some(passage_id) = splittable_passage_id {
+                    ui.add_space(2.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .small_button("✂ Scinder le passage au curseur")
+                            .on_hover_text("Découpe ce passage en deux plans visuels consécutifs à la position du curseur")
+                            .clicked()
                         {
-                            let selected = (index as u32 + 1) >= state.word_range_start
-                                && (index as u32 + 1) <= state.word_range_end;
-                            if ui
-                                .selectable_label(selected, format!("{} {}", index + 1, token.text))
-                                .clicked()
-                            {
-                                state.word_range_start = index as u32 + 1;
-                                state.word_range_end = index as u32 + 1;
+                            let before_split = document.clone();
+                            if let Some(new_id) = script_sync::split_passage_at_char(
+                                &mut document,
+                                &state.script_tokens,
+                                workspace.composition.active.as_ref(),
+                                &passage_id,
+                                caret_char,
+                            ) {
+                                push_undo_snapshot(state, &before_split);
+                                state.selected_passage_id = Some(new_id.clone());
+                                if let Some(new_passage) = document
+                                    .passages
+                                    .iter()
+                                    .find(|p| p.passage_id == new_id)
+                                {
+                                    let start_us = new_passage.start_us.unwrap_or(0);
+                                    let end_us = new_passage.end_us.unwrap_or(start_us + 3_000_000);
+                                    state.passage_start_seconds = start_us as f64 / 1_000_000.0;
+                                    state.passage_end_seconds = end_us as f64 / 1_000_000.0;
+                                    timeline::seek_playhead(workspace, start_us);
+                                }
+                                mark_dirty(state);
                             }
                         }
                     });
-                });
-            ui.horizontal_wrapped(|ui| {
-                let valid_range = !script_empty
-                    && state.word_range_start > 0
-                    && state.word_range_end >= state.word_range_start
-                    && state.word_range_end as usize <= state.script_tokens.len();
-                if ui
-                    .add_enabled(valid_range, egui::Button::new("Créer ce passage"))
-                    .clicked()
-                {
-                    if let Some(passage) = passage_from_word_range(
-                        &document,
-                        &state.script_tokens,
-                        state.word_range_start,
-                        state.word_range_end,
-                    ) {
-                        state.selected_passage_id = Some(passage.passage_id.clone());
-                        state.passage_start_seconds = 0.0;
-                        state.passage_end_seconds = 3.0;
-                        document.passages.push(passage);
-                        mark_dirty(state);
-                    }
                 }
-                if script_empty {
-                    ui.label(egui::RichText::new("Ajoute un script pour créer des passages.").small().color(TEXT_MUTED()));
-                }
-            });
+            }
 
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 ui.heading("Passages");
-                ui.label(egui::RichText::new("groupes de mots · sens · intention visuelle").small().color(TEXT_MUTED()));
+                ui.label(egui::RichText::new("plans visuels synchronisés · sens · intention").small().color(TEXT_MUTED()));
             });
             if document.passages.is_empty() {
-                ui.label(egui::RichText::new("Aucun passage. Choisis un mot ou une plage de mots, puis crée un groupe.").color(TEXT_MUTED()));
+                ui.label(egui::RichText::new("Aucun passage. Sélectionne une phrase directement dans le script ci-dessus pour créer un plan visuel.").color(TEXT_MUTED()));
             } else {
                 egui::ScrollArea::vertical()
                     .id_salt("script-visuals-passages")
                     .max_height(140.0)
                     .show(ui, |ui| {
+                        let playhead_us = workspace.composition.playhead_us;
                         for passage in &document.passages {
                             let is_selected = state.selected_passage_id.as_deref()
                                 == Some(passage.passage_id.as_str());
+                            let is_playing_now = passage
+                                .start_us
+                                .zip(passage.end_us)
+                                .is_some_and(|(s, e)| playhead_us >= s && playhead_us < e);
+                            let prefix = if is_playing_now { "▶ " } else { "" };
+                            let timing = passage
+                                .start_us
+                                .zip(passage.end_us)
+                                .map(|(s, e)| format!("[{:.1}–{:.1}s] ", s as f64 / 1_000_000.0, e as f64 / 1_000_000.0))
+                                .unwrap_or_default();
                             let text = passage.text.chars().take(64).collect::<String>();
                             let status = if passage.needs_review {
                                 " · script à recaler"
@@ -2053,10 +2292,19 @@ fn render_script_panel(
                             } else {
                                 ""
                             };
-                            if ui.selectable_label(is_selected, format!("{text}{status}")).clicked() {
+                            if ui
+                                .selectable_label(is_selected, format!("{prefix}{timing}{text}{status}"))
+                                .clicked()
+                            {
                                 state.selected_passage_id = Some(passage.passage_id.clone());
                                 state.passage_start_seconds = passage.start_us.unwrap_or(0) as f64 / 1_000_000.0;
                                 state.passage_end_seconds = passage.end_us.unwrap_or(3_000_000) as f64 / 1_000_000.0;
+                                if let Some(basis) = passage.timing_basis {
+                                    state.passage_timing_basis = basis;
+                                }
+                                if let Some(start_us) = passage.start_us {
+                                    timeline::seek_playhead(workspace, start_us);
+                                }
                             }
                         }
                     });
@@ -4686,6 +4934,9 @@ fn start_load(project_id: &str, state: &mut ScriptVisualsUiState, ctx: &egui::Co
     let (tx, rx) = mpsc::channel();
     state.loading = true;
     state.load_rx = Some(rx);
+    state.undo_stack.clear();
+    state.redo_stack.clear();
+    state.timeline_drag_snapshot_pushed = false;
     let spawn = thread::Builder::new()
         .name("studio-script-visuals-load".into())
         .spawn(move || {
@@ -4751,6 +5002,52 @@ fn start_save(project_id: &str, state: &mut ScriptVisualsUiState, ctx: &egui::Co
     }
     let _ = project_id;
     ctx.request_repaint_after(Duration::from_millis(100));
+}
+
+const MAX_UNDO_HISTORY: usize = 50;
+
+pub(super) fn push_undo_snapshot(
+    state: &mut ScriptVisualsUiState,
+    document: &ScriptVisualDocument,
+) {
+    state.undo_stack.push(document.clone());
+    if state.undo_stack.len() > MAX_UNDO_HISTORY {
+        let excess = state.undo_stack.len() - MAX_UNDO_HISTORY;
+        state.undo_stack.drain(0..excess);
+    }
+    state.redo_stack.clear();
+}
+
+pub(super) fn undo_document(
+    state: &mut ScriptVisualsUiState,
+    document: &mut ScriptVisualDocument,
+) -> bool {
+    let Some(previous) = state.undo_stack.pop() else {
+        return false;
+    };
+    state.redo_stack.push(document.clone());
+    *document = previous;
+    state.selected_placement_id =
+        retained_placement_selection(&document.placements, state.selected_placement_id.as_deref());
+    refresh_word_cache(state, document.script_text());
+    mark_dirty(state);
+    true
+}
+
+pub(super) fn redo_document(
+    state: &mut ScriptVisualsUiState,
+    document: &mut ScriptVisualDocument,
+) -> bool {
+    let Some(next) = state.redo_stack.pop() else {
+        return false;
+    };
+    state.undo_stack.push(document.clone());
+    *document = next;
+    state.selected_placement_id =
+        retained_placement_selection(&document.placements, state.selected_placement_id.as_deref());
+    refresh_word_cache(state, document.script_text());
+    mark_dirty(state);
+    true
 }
 
 fn mark_dirty(state: &mut ScriptVisualsUiState) {

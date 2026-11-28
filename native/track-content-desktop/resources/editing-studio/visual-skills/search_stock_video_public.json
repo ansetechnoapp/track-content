@@ -1,0 +1,13 @@
+{
+  "id": "search_stock_video_public",
+  "name_fr": "Stock Vidéo Public (CEF & Sites)",
+  "category_fr": "Stock Vidéo",
+  "summary_fr": "Recherche et télécharge des B-rolls HD/4K libres et sans filigrane sur Pixabay (API Sites ou CEF), Pexels, Mixkit et Coverr, en filtrant annonces et contenus IA.",
+  "intent_fr": "Obtenir des plans d'action contemporains nets et libres de droits pour habiller les scènes modernes et transitions.",
+  "use_when_fr": "Scènes contemporaines (bureau, route, laboratoire, nature, sport, technologie) nécessitant de vraies vidéos HD/4K.",
+  "files": {
+    "json": "search_stock_video_public.json",
+    "md": "search_stock_video_public.md"
+  },
+  "prompt_template_fr": "Applique le skill 'Stock Vidéo Public' : lis .agents/skills/search-stock-video-public/SKILL.md. Vérifie d'abord sites preflight pour Pixabay si disponible, sinon pilote uniquement le navigateur CEF intégré (node native/track-content-desktop/agent-control.mjs broll-search / broll-collect / broll-inspect sur pexels, pixabay, mixkit ou coverr ; jamais de navigateur externe). Écarte Canva/iStock/Envato/Shutterstock/Coverr+, vérifie la licence de la fiche et télécharge le MP4 réel dans medias/<folderId>/01_sources/b-roll/ via video:media-research --acquire."
+}

@@ -11,7 +11,7 @@ Commencer par regarder le rendu à sa taille réelle, puis les détails. Pour ch
 | Tâche | Comprend-on quoi faire, avec quel contexte et où voir le résultat ? | Parcours décrit puis observé si possible |
 | Hiérarchie | Le premier regard va-t-il au travail utile et à l'action pertinente ? | Capture entière, comparaison de compositions |
 | Lisibilité | Lit-on les aides, valeurs et états à l'échelle cible ? | Rendu à taille réelle, contrastes mesurés |
-| Composition | Les axes, espaces et regroupements expriment-ils les relations ? | Capture annotée et valeurs de layout |
+| Composition | Les axes, espaces, marges périphériques extérieures (symétrie gauche/droite sans widget collé à 0–1 pt ni bande morte) et regroupements expriment-ils les relations ? | Capture entière et valeurs de layout |
 | Densité | Le contenu utile tient-il avec les panneaux sans masquer les commandes ? | Fenêtre compacte, dock visible, contenu long |
 | Choix en étroit | Retrouve-t-on les actions et la destination active sans décoder une rangée d'icônes ou parcourir un menu confus ? | Mapping des variantes et scénarios de [navigation compacte](compact-navigation-and-actions.md) |
 | Écrans et échelle | Les règles tiennent-elles aux seuils, en faible hauteur et après changement de DPI/moniteur ? | Matrice et observations définies dans [responsive-and-displays.md](responsive-and-displays.md) |

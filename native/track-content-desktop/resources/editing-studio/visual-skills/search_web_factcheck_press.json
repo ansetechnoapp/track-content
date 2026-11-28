@@ -1,0 +1,13 @@
+{
+  "id": "search_web_factcheck_press",
+  "name_fr": "Recherche Web & Presse",
+  "category_fr": "YouTube & Web",
+  "summary_fr": "Effectue des recherches web sans clé API (ddgs auto/bing + Wikipedia API) et extrait le texte propre d'articles via trafilatura pour vérifier faits, dates et lieux.",
+  "intent_fr": "Vérifier les faits exacts et le contexte documentaire avant de formuler des requêtes visuelles précises ou d'afficher une donnée à l'écran.",
+  "use_when_fr": "Vérification de date, lieu, nom propre, article de presse ou source institutionnelle avant recherche média.",
+  "files": {
+    "json": "search_web_factcheck_press.json",
+    "md": "search_web_factcheck_press.md"
+  },
+  "prompt_template_fr": "Applique le skill 'Recherche Web & Presse' : lis .agents/skills/search-web-factcheck-press/SKILL.md. Utilise .venv-web-research\\Scripts\\python.exe tools/web_research_py.py web-search / web-extract et node tools/media-archive-search.mjs --provider wikipedia. En cas de 403/Cloudflare, bascule vers le navigateur CEF intégré (chrome_sites), jamais vers un navigateur externe."
+}

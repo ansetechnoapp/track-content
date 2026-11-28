@@ -16,6 +16,73 @@ use crate::editing_studio::{
     timeline_image_entries, track_image_summaries,
 };
 
+const GRID_ZOOM_MIN: f32 = 0.55;
+const GRID_ZOOM_MAX: f32 = 2.6;
+const GRID_ZOOM_DEFAULT: f32 = 1.0;
+const GRID_BASE_CARD_WIDTH: f32 = 160.0;
+const GRID_MIN_CARD_WIDTH: f32 = 82.0;
+const GRID_GAP: f32 = 8.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct GridLayoutMetrics {
+    columns: usize,
+    card_width: f32,
+    inner_width: f32,
+    thumb_height: f32,
+}
+
+fn clamp_grid_zoom(zoom: f32) -> f32 {
+    if zoom.is_finite() {
+        zoom.clamp(GRID_ZOOM_MIN, GRID_ZOOM_MAX)
+    } else {
+        GRID_ZOOM_DEFAULT
+    }
+}
+
+fn apply_grid_zoom_factor(current_zoom: f32, factor: f32) -> f32 {
+    clamp_grid_zoom(clamp_grid_zoom(current_zoom) * factor)
+}
+
+fn compute_grid_layout(available_width: f32, grid_zoom: f32) -> GridLayoutMetrics {
+    let zoom = clamp_grid_zoom(grid_zoom);
+    let usable_width = (available_width - 14.0).max(GRID_MIN_CARD_WIDTH);
+    let target_card_w = (GRID_BASE_CARD_WIDTH * zoom).clamp(GRID_MIN_CARD_WIDTH, usable_width);
+    let columns = ((usable_width + GRID_GAP) / (target_card_w + GRID_GAP))
+        .floor()
+        .max(1.0) as usize;
+    let card_width = ((usable_width - GRID_GAP * columns.saturating_sub(1) as f32)
+        / columns as f32)
+        .max(GRID_MIN_CARD_WIDTH);
+    let inner_width = (card_width - 14.0).max(60.0);
+    let thumb_height = (inner_width * 9.0 / 16.0).round().max(42.0);
+    GridLayoutMetrics {
+        columns,
+        card_width,
+        inner_width,
+        thumb_height,
+    }
+}
+
+fn entry_has_badges(entry: &TimelineImageEntry) -> bool {
+    entry.disabled
+        || entry.effect_count > 0
+        || matches!(
+            entry.source,
+            TimelineImageSource::ImageClip {
+                design_frame_id: Some(_)
+            } | TimelineImageSource::SequencerSlot { .. }
+        )
+}
+
+fn estimated_row_height(thumb_height: f32, inner_width: f32, has_badges: bool) -> f32 {
+    let badge_h = if has_badges && inner_width >= 110.0 {
+        18.0
+    } else {
+        0.0
+    };
+    thumb_height + 4.0 + 16.0 + 16.0 + badge_h + 16.0
+}
+
 fn format_us_compact(us: i64) -> String {
     let total_ms = (us.max(0) / 1_000) as u64;
     let minutes = total_ms / 60_000;
@@ -435,6 +502,7 @@ pub(super) fn timeline_images_board_ui(
     });
 
     ui.add_space(3.0);
+    editor_ui.timeline_images.grid_zoom = clamp_grid_zoom(editor_ui.timeline_images.grid_zoom);
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(
             &mut editor_ui.timeline_images.visible_tracks_only,
@@ -443,7 +511,7 @@ pub(super) fn timeline_images_board_ui(
         ui.separator();
         ui.add(
             egui::TextEdit::singleline(&mut editor_ui.timeline_images.search_query)
-                .desired_width(150.0)
+                .desired_width(140.0)
                 .hint_text("Filtrer par nom…"),
         );
         ui.separator();
@@ -457,6 +525,82 @@ pub(super) fn timeline_images_board_ui(
             {
                 editor_ui.timeline_images.sort = mode;
             }
+        }
+        ui.separator();
+        let zoom_controls = ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    editor_ui.timeline_images.grid_zoom > GRID_ZOOM_MIN + 0.01,
+                    egui::Button::new("−").small(),
+                )
+                .on_hover_text("Dézoomer la grille d'images (Ctrl/Maj + molette)")
+                .clicked()
+            {
+                editor_ui.timeline_images.grid_zoom =
+                    apply_grid_zoom_factor(editor_ui.timeline_images.grid_zoom, 1.0 / 1.2);
+            }
+            ui.spacing_mut().slider_width = 74.0;
+            let slider_resp = ui
+                .add(
+                    egui::Slider::new(
+                        &mut editor_ui.timeline_images.grid_zoom,
+                        GRID_ZOOM_MIN..=GRID_ZOOM_MAX,
+                    )
+                    .logarithmic(true)
+                    .show_value(false),
+                )
+                .on_hover_text("Glisser ou utiliser la molette pour zoomer / dézoomer la grille");
+            if ui
+                .add_enabled(
+                    editor_ui.timeline_images.grid_zoom < GRID_ZOOM_MAX - 0.01,
+                    egui::Button::new("＋").small(),
+                )
+                .on_hover_text("Zoomer la grille d'images (Ctrl/Maj + molette)")
+                .clicked()
+            {
+                editor_ui.timeline_images.grid_zoom =
+                    apply_grid_zoom_factor(editor_ui.timeline_images.grid_zoom, 1.2);
+            }
+            let zoom_pct = (editor_ui.timeline_images.grid_zoom * 100.0).round() as u32;
+            let pct_resp = ui
+                .add(
+                    egui::Button::new(format!("{zoom_pct} %"))
+                        .small(),
+                )
+                .on_hover_text("Cliquer pour réinitialiser à 100 % · Molette pour ajuster");
+            if pct_resp.clicked() {
+                editor_ui.timeline_images.grid_zoom = GRID_ZOOM_DEFAULT;
+            }
+            (slider_resp.hovered(), pct_resp.hovered())
+        });
+        let hover_zoom_bar = zoom_controls.response.hovered()
+            || zoom_controls.inner.0
+            || zoom_controls.inner.1;
+        if hover_zoom_bar {
+            let wheel_y = ctx.input(|input| input.raw_scroll_delta.y);
+            if wheel_y.abs() > f32::EPSILON {
+                editor_ui.timeline_images.grid_zoom = apply_grid_zoom_factor(
+                    editor_ui.timeline_images.grid_zoom,
+                    (wheel_y * 0.005).exp(),
+                );
+                ctx.input_mut(|input| {
+                    input.raw_scroll_delta.y = 0.0;
+                    input.smooth_scroll_delta.y = 0.0;
+                });
+                ctx.request_repaint();
+            }
+        }
+        let wheel_toggle = ui
+            .selectable_label(
+                editor_ui.timeline_images.wheel_zoom_mode,
+                "🔍 Molette",
+            )
+            .on_hover_text(
+                "Quand activé, la molette seule dans la grille zoome/dézoome au lieu de défiler (Ctrl/Maj + molette et pincement fonctionnent toujours).",
+            );
+        if wheel_toggle.clicked() {
+            editor_ui.timeline_images.wheel_zoom_mode =
+                !editor_ui.timeline_images.wheel_zoom_mode;
         }
     });
     ui.separator();
@@ -482,19 +626,95 @@ pub(super) fn timeline_images_board_ui(
     )
     .map(|e| e.item_key.clone());
 
-    let card_w = 152.0f32;
-    let thumb_h = (card_w * 9.0 / 16.0).round();
+    let grid_viewport = ui.available_rect_before_wrap();
+    let mut zoom_scroll_override: Option<f32> = None;
+    let (raw_scroll, zoom_modifier, pinch_factor, pointer_pos) = ctx.input(|input| {
+        let touch_pinch = input.multi_touch().map(|touch| touch.zoom_delta);
+        let event_pinch = input.events.iter().fold(1.0_f32, |acc, event| {
+            if let egui::Event::Zoom(factor) = event {
+                acc * *factor
+            } else {
+                acc
+            }
+        });
+        (
+            input.raw_scroll_delta,
+            input.modifiers.ctrl || input.modifiers.shift,
+            touch_pinch.unwrap_or(event_pinch),
+            input.pointer.hover_pos(),
+        )
+    });
+    let pointer_in_grid = pointer_pos.is_some_and(|pos| grid_viewport.contains(pos));
+    let pinch_gesture = pointer_in_grid && (pinch_factor - 1.0).abs() > f32::EPSILON;
+    let scroll_amount = if raw_scroll.y.abs() > f32::EPSILON {
+        raw_scroll.y
+    } else {
+        raw_scroll.x
+    };
+    let wheel_zoom_gesture = pointer_in_grid
+        && (zoom_modifier || editor_ui.timeline_images.wheel_zoom_mode)
+        && scroll_amount.abs() > f32::EPSILON;
+    if pinch_gesture || wheel_zoom_gesture {
+        let old_zoom = editor_ui.timeline_images.grid_zoom;
+        let factor = if wheel_zoom_gesture {
+            (scroll_amount * 0.006).exp()
+        } else {
+            pinch_factor
+        };
+        let new_zoom = apply_grid_zoom_factor(old_zoom, factor);
+        let old_scroll_y = editor_ui.timeline_images.grid_scroll_offset_y;
+        if (new_zoom - old_zoom).abs() > f32::EPSILON {
+            let pointer_rel_y = pointer_pos.map_or(0.0, |pos| {
+                (pos.y - grid_viewport.top()).clamp(0.0, grid_viewport.height())
+            });
+            let old_content_h = editor_ui.timeline_images.grid_content_height;
+            if old_content_h > 1.0 {
+                let anchor_ratio = ((old_scroll_y + pointer_rel_y) / old_content_h).clamp(0.0, 1.0);
+                let new_metrics = compute_grid_layout(grid_viewport.width(), new_zoom);
+                let new_rows = filtered.len().div_ceil(new_metrics.columns);
+                let approx_row_h =
+                    estimated_row_height(new_metrics.thumb_height, new_metrics.inner_width, true)
+                        + GRID_GAP;
+                let estimated_content_h = new_rows as f32 * approx_row_h;
+                zoom_scroll_override =
+                    Some((anchor_ratio * estimated_content_h - pointer_rel_y).max(0.0));
+            } else {
+                zoom_scroll_override = Some(old_scroll_y);
+            }
+            editor_ui.timeline_images.grid_zoom = new_zoom;
+        } else {
+            zoom_scroll_override = Some(old_scroll_y);
+        }
+        ctx.input_mut(|input| {
+            input.raw_scroll_delta = egui::Vec2::ZERO;
+            input.smooth_scroll_delta = egui::Vec2::ZERO;
+        });
+        ctx.request_repaint();
+    }
 
     let mut clicked_entry: Option<TimelineImageEntry> = None;
     let mut open_in_montage: Option<TimelineImageEntry> = None;
 
-    egui::ScrollArea::vertical()
+    let mut scroll_area = egui::ScrollArea::vertical()
         .id_salt(("timeline-images-grid", composition.composition_id.as_str()))
         .auto_shrink([false, false])
-        .max_height(ui.available_height())
-        .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for entry in &filtered {
+        .max_height(ui.available_height());
+    if let Some(offset_y) = zoom_scroll_override {
+        scroll_area = scroll_area.vertical_scroll_offset(offset_y);
+    }
+
+    let scroll_output = scroll_area.show(ui, |ui| {
+        let metrics =
+            compute_grid_layout(ui.available_width(), editor_ui.timeline_images.grid_zoom);
+        ui.spacing_mut().item_spacing = egui::vec2(GRID_GAP, GRID_GAP);
+
+        for chunk in filtered.chunks(metrics.columns) {
+            let row_has_badges = metrics.inner_width >= 110.0 && chunk.iter().any(entry_has_badges);
+            let row_min_h =
+                estimated_row_height(metrics.thumb_height, metrics.inner_width, row_has_badges);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(GRID_GAP, GRID_GAP);
+                for entry in chunk {
                     let is_selected = selected_key.as_deref() == Some(entry.item_key.as_str());
                     workspace.composition.request_image_preview(
                         &entry.asset_id,
@@ -502,135 +722,207 @@ pub(super) fn timeline_images_board_ui(
                         ctx,
                     );
 
-                    egui::Frame::new()
-                        .fill(if is_selected { alpha(ACCENT(), 42) } else { PANEL() })
-                        .stroke(egui::Stroke::new(
-                            if is_selected { 2.0 } else { 1.0 },
-                            if is_selected { ACCENT() } else { SEPARATOR() },
-                        ))
-                        .corner_radius(egui::CornerRadius::same(6))
-                        .inner_margin(egui::Margin::same(6))
-                        .show(ui, |ui| {
-                            ui.set_width(card_w);
-                            let (rect, response) = ui.allocate_exact_size(
-                                egui::vec2(card_w, thumb_h),
-                                egui::Sense::click(),
-                            );
-                            if response.clicked() {
-                                clicked_entry = Some(entry.clone());
-                            }
-                            response.clone().context_menu(|menu| {
-                                if menu.button("Aller à ce timecode").clicked() {
-                                    clicked_entry = Some(entry.clone());
-                                    menu.close();
-                                }
-                                if menu.button("Ouvrir dans Montage vidéo").clicked() {
-                                    open_in_montage = Some(entry.clone());
-                                    menu.close();
-                                }
-                            });
-
-                            ui.painter().rect_filled(rect, egui::CornerRadius::same(3), APP_BG());
-                            if let Some(tex) =
-                                workspace.composition.video_preview_texture(&entry.asset_id)
-                            {
-                                let fit = fit_rect(rect, tex.size_vec2());
-                                ui.painter().image(
-                                    tex.id(),
-                                    fit,
-                                    egui::Rect::from_min_max(
-                                        egui::Pos2::ZERO,
-                                        egui::pos2(1.0, 1.0),
-                                    ),
-                                    TEXTURE_TINT(),
-                                );
-                            } else {
-                                ui.painter().text(
-                                    rect.center(),
-                                    egui::Align2::CENTER_CENTER,
-                                    "…",
-                                    egui::FontId::proportional(14.0),
-                                    TEXT_MUTED(),
-                                );
-                            }
-
-                            ui.add_space(4.0);
-                            let name_label = ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(&entry.asset_name).small().strong(),
-                                )
-                                .truncate(),
-                            );
-                            if name_label.clicked() {
-                                clicked_entry = Some(entry.clone());
-                            }
-                            ui.horizontal(|ui| {
-                                ui.small(
-                                    egui::RichText::new(&entry.track_name).color(ACCENT()),
-                                );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        ui.small(
-                                            egui::RichText::new(format!(
-                                                "{} · {}",
-                                                format_us_compact(entry.start_us),
-                                                format_duration_short(entry.duration_us)
-                                            ))
-                                            .color(TEXT_MUTED()),
-                                        );
-                                    },
-                                );
-                            });
-                            if entry.disabled
-                                || entry.effect_count > 0
-                                || matches!(
-                                    entry.source,
-                                    TimelineImageSource::ImageClip {
-                                        design_frame_id: Some(_)
-                                    } | TimelineImageSource::SequencerSlot { .. }
-                                )
-                            {
-                                ui.horizontal_wrapped(|ui| {
-                                    if entry.disabled {
-                                        ui.small(
-                                            egui::RichText::new("Désactivé").color(WARNING()),
-                                        );
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(metrics.card_width, row_min_h),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            egui::Frame::new()
+                                .fill(if is_selected {
+                                    alpha(ACCENT(), 42)
+                                } else {
+                                    PANEL()
+                                })
+                                .stroke(egui::Stroke::new(
+                                    if is_selected { 2.0 } else { 1.0 },
+                                    if is_selected { ACCENT() } else { SEPARATOR() },
+                                ))
+                                .corner_radius(egui::CornerRadius::same(6))
+                                .inner_margin(egui::Margin::same(6))
+                                .show(ui, |ui| {
+                                    ui.set_width(metrics.inner_width);
+                                    ui.set_max_width(metrics.inner_width);
+                                    ui.set_min_height((row_min_h - 12.0).max(40.0));
+                                    let (rect, response) = ui.allocate_exact_size(
+                                        egui::vec2(metrics.inner_width, metrics.thumb_height),
+                                        egui::Sense::click(),
+                                    );
+                                    if response.clicked() {
+                                        clicked_entry = Some(entry.clone());
                                     }
-                                    if entry.effect_count > 0 {
-                                        ui.small(
-                                            egui::RichText::new(format!(
-                                                "✦ {}",
-                                                entry.effect_count
-                                            ))
-                                            .color(TEXT_MUTED()),
-                                        );
-                                    }
-                                    match &entry.source {
-                                        TimelineImageSource::ImageClip {
-                                            design_frame_id: Some(_),
-                                        } => {
-                                            ui.small(
-                                                egui::RichText::new("Frame").color(ACCENT()),
-                                            );
+                                    response.clone().context_menu(|menu| {
+                                        if menu.button("Aller à ce timecode").clicked() {
+                                            clicked_entry = Some(entry.clone());
+                                            menu.close();
                                         }
-                                        TimelineImageSource::SequencerSlot { slot_index, .. } => {
-                                            ui.small(
-                                                egui::RichText::new(format!(
-                                                    "Seq #{}",
-                                                    slot_index + 1
+                                        if menu.button("Ouvrir dans Montage vidéo").clicked() {
+                                            open_in_montage = Some(entry.clone());
+                                            menu.close();
+                                        }
+                                    });
+
+                                    ui.painter().rect_filled(
+                                        rect,
+                                        egui::CornerRadius::same(3),
+                                        APP_BG(),
+                                    );
+                                    if let Some(tex) =
+                                        workspace.composition.video_preview_texture(&entry.asset_id)
+                                    {
+                                        let fit = fit_rect(rect, tex.size_vec2());
+                                        ui.painter().image(
+                                            tex.id(),
+                                            fit,
+                                            egui::Rect::from_min_max(
+                                                egui::Pos2::ZERO,
+                                                egui::pos2(1.0, 1.0),
+                                            ),
+                                            TEXTURE_TINT(),
+                                        );
+                                    } else {
+                                        ui.painter().text(
+                                            rect.center(),
+                                            egui::Align2::CENTER_CENTER,
+                                            "…",
+                                            egui::FontId::proportional(14.0),
+                                            TEXT_MUTED(),
+                                        );
+                                    }
+
+                                    ui.add_space(4.0);
+                                    let name_label = ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(&entry.asset_name).small().strong(),
+                                        )
+                                        .truncate(),
+                                    );
+                                    if name_label.clicked() {
+                                        clicked_entry = Some(entry.clone());
+                                    }
+
+                                    if metrics.inner_width >= 135.0 {
+                                        let time_text = format!(
+                                            "{} · {}",
+                                            format_us_compact(entry.start_us),
+                                            format_duration_short(entry.duration_us)
+                                        );
+                                        ui.horizontal(|ui| {
+                                            ui.set_width(metrics.inner_width);
+                                            ui.set_max_width(metrics.inner_width);
+                                            let time_w = (metrics.inner_width * 0.52).min(86.0);
+                                            let track_w =
+                                                (metrics.inner_width - time_w - 6.0).max(24.0);
+                                            ui.allocate_ui_with_layout(
+                                                egui::vec2(track_w, 15.0),
+                                                egui::Layout::left_to_right(egui::Align::Center),
+                                                |ui| {
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            egui::RichText::new(&entry.track_name)
+                                                                .small()
+                                                                .color(ACCENT()),
+                                                        )
+                                                        .truncate(),
+                                                    );
+                                                },
+                                            );
+                                            ui.allocate_ui_with_layout(
+                                                egui::vec2(time_w, 15.0),
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            egui::RichText::new(&time_text)
+                                                                .small()
+                                                                .color(TEXT_MUTED()),
+                                                        )
+                                                        .truncate(),
+                                                    );
+                                                },
+                                            );
+                                        });
+                                    } else {
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(format_us_compact(
+                                                    entry.start_us,
                                                 ))
+                                                .small()
                                                 .color(TEXT_MUTED()),
-                                            );
-                                        }
-                                        _ => {}
+                                            )
+                                            .truncate(),
+                                        );
+                                    }
+
+                                    if row_has_badges && entry_has_badges(entry) {
+                                        ui.horizontal(|ui| {
+                                            ui.set_width(metrics.inner_width);
+                                            ui.set_max_width(metrics.inner_width);
+                                            if entry.disabled {
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        egui::RichText::new("Désactivé")
+                                                            .small()
+                                                            .color(WARNING()),
+                                                    )
+                                                    .truncate(),
+                                                );
+                                            }
+                                            if entry.effect_count > 0 {
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        egui::RichText::new(format!(
+                                                            "✦ {}",
+                                                            entry.effect_count
+                                                        ))
+                                                        .small()
+                                                        .color(TEXT_MUTED()),
+                                                    )
+                                                    .truncate(),
+                                                );
+                                            }
+                                            match &entry.source {
+                                                TimelineImageSource::ImageClip {
+                                                    design_frame_id: Some(_),
+                                                } => {
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            egui::RichText::new("Frame")
+                                                                .small()
+                                                                .color(ACCENT()),
+                                                        )
+                                                        .truncate(),
+                                                    );
+                                                }
+                                                TimelineImageSource::SequencerSlot {
+                                                    slot_index,
+                                                    ..
+                                                } => {
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            egui::RichText::new(format!(
+                                                                "Seq #{}",
+                                                                slot_index + 1
+                                                            ))
+                                                            .small()
+                                                            .color(TEXT_MUTED()),
+                                                        )
+                                                        .truncate(),
+                                                    );
+                                                }
+                                                _ => {}
+                                            }
+                                        });
                                     }
                                 });
-                            }
-                        });
+                        },
+                    );
                 }
             });
-        });
+        }
+    });
+
+    editor_ui.timeline_images.grid_scroll_offset_y = scroll_output.state.offset.y;
+    editor_ui.timeline_images.grid_content_height = scroll_output.content_size.y;
 
     if let Some(entry) = clicked_entry {
         editor_ui.timeline_images.selected_item_key = Some(entry.item_key.clone());
@@ -661,7 +953,8 @@ pub(super) fn timeline_image_preview_ui(
 ) -> Option<egui::Rect> {
     sync_and_poll(ctx, workspace, editor_ui);
     let (all, filtered) = current_filtered_entries(workspace, &editor_ui.timeline_images);
-    let selected = resolve_selected_entry(workspace, &editor_ui.timeline_images, &all, &filtered).cloned();
+    let selected =
+        resolve_selected_entry(workspace, &editor_ui.timeline_images, &all, &filtered).cloned();
 
     ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new("IMAGE DE TIMELINE").small().strong());
@@ -725,7 +1018,10 @@ pub(super) fn timeline_image_preview_ui(
             workspace.design.zoom = 1.0;
             workspace.design.pan = egui::Vec2::ZERO;
         }
-        ui.label(format!("{} %", (workspace.design.zoom * 100.0).round() as u32));
+        ui.label(format!(
+            "{} %",
+            (workspace.design.zoom * 100.0).round() as u32
+        ));
         ui.separator();
         ui.label(egui::RichText::new(&entry.asset_name).small());
     });
@@ -781,7 +1077,8 @@ pub(super) fn timeline_image_preview_ui(
     if response.hovered() {
         let scroll = ctx.input(|input| input.raw_scroll_delta.y);
         if scroll.abs() > 0.0 {
-            workspace.design.zoom = (workspace.design.zoom * (1.0 + scroll * 0.001)).clamp(0.4, 5.0);
+            workspace.design.zoom =
+                (workspace.design.zoom * (1.0 + scroll * 0.001)).clamp(0.4, 5.0);
         }
     }
     image_rect
@@ -793,7 +1090,8 @@ pub(super) fn timeline_image_details_ui(
     editor_ui: &mut EditingStudioUiState,
 ) {
     let (all, filtered) = current_filtered_entries(workspace, &editor_ui.timeline_images);
-    let selected = resolve_selected_entry(workspace, &editor_ui.timeline_images, &all, &filtered).cloned();
+    let selected =
+        resolve_selected_entry(workspace, &editor_ui.timeline_images, &all, &filtered).cloned();
 
     ui.heading("Repères & infos");
     let Some(entry) = selected else {
@@ -833,8 +1131,7 @@ pub(super) fn timeline_image_details_ui(
 
     if markers.is_empty() {
         ui.small(
-            egui::RichText::new("Aucun marqueur de timeline sur cette image.")
-                .color(TEXT_MUTED()),
+            egui::RichText::new("Aucun marqueur de timeline sur cette image.").color(TEXT_MUTED()),
         );
     } else {
         for marker in &markers {
@@ -868,4 +1165,226 @@ pub(super) fn timeline_image_details_ui(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::editing_studio::{Composition, CompositionAsset, CompositionAssetKind, ImageClip};
+
+    fn board_test_workspace(image_count: usize) -> StudioWorkspace {
+        let mut workspace = StudioWorkspace::default();
+        workspace.project_id = "projet-zoom-test".into();
+        let mut composition = Composition::blank("projet-zoom-test", "Chronologie 01");
+        let track_id = composition.tracks[0].track_id.clone();
+        for idx in 0..image_count {
+            let asset_id = format!("img-{idx}");
+            composition.assets.push(CompositionAsset {
+                asset_id: asset_id.clone(),
+                kind: CompositionAssetKind::Image,
+                name: format!("pixabay-montagne-{idx:03}.jpg"),
+                path: format!("C:/medias/pixabay-montagne-{idx:03}.jpg"),
+                sha256: format!("sha-{idx}"),
+                duration_us: 0,
+                width: 1280,
+                height: 853,
+                fps_num: 0,
+                fps_den: 1,
+                waveform_path: None,
+            });
+            composition.image_clips.push(ImageClip {
+                clip_id: format!("clip-{idx}"),
+                asset_id,
+                track_id: track_id.clone(),
+                start_us: (idx as i64) * 500_000,
+                duration_us: 500_000,
+                design_frame_id: None,
+                scene_id: None,
+                auto_timing: false,
+            });
+        }
+        workspace.composition.active = Some(composition);
+        workspace
+    }
+
+    fn run_board_frame(
+        ctx: &egui::Context,
+        workspace: &mut StudioWorkspace,
+        editor_ui: &mut EditingStudioUiState,
+        events: Vec<egui::Event>,
+        modifiers: egui::Modifiers,
+    ) {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(880.0, 560.0));
+        let raw_input = egui::RawInput {
+            screen_rect: Some(screen),
+            events,
+            modifiers,
+            ..Default::default()
+        };
+        let _ = ctx.run(raw_input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                timeline_images_board_ui(ui, ctx, workspace, editor_ui);
+            });
+        });
+    }
+
+    #[test]
+    fn grid_layout_zoom_scales_columns_and_card_dimensions() {
+        let normal = compute_grid_layout(860.0, 1.0);
+        let zoomed_in = compute_grid_layout(860.0, 2.0);
+        let zoomed_out = compute_grid_layout(860.0, 0.55);
+
+        assert!(zoomed_in.columns < normal.columns);
+        assert!(zoomed_in.card_width > normal.card_width);
+        assert!(zoomed_out.columns > normal.columns);
+        assert!(zoomed_out.card_width < normal.card_width);
+    }
+
+    #[test]
+    fn grid_zoom_clamps_within_bounds() {
+        assert_eq!(apply_grid_zoom_factor(1.0, 100.0), GRID_ZOOM_MAX);
+        assert_eq!(apply_grid_zoom_factor(1.0, 0.01), GRID_ZOOM_MIN);
+        assert_eq!(clamp_grid_zoom(f32::NAN), GRID_ZOOM_DEFAULT);
+    }
+
+    #[test]
+    fn mouse_wheel_with_ctrl_or_shift_and_pinch_zoom_timeline_images_grid() {
+        let ctx = egui::Context::default();
+        let mut workspace = board_test_workspace(24);
+        let mut editor_ui = EditingStudioUiState::default();
+        let grid_top_pos = egui::pos2(440.0, 96.0);
+        let grid_pos = egui::pos2(440.0, 320.0);
+
+        // Premier passage pour établir la géométrie du panneau.
+        run_board_frame(
+            &ctx,
+            &mut workspace,
+            &mut editor_ui,
+            vec![egui::Event::PointerMoved(grid_pos)],
+            egui::Modifiers::NONE,
+        );
+        assert_eq!(editor_ui.timeline_images.grid_zoom, 1.0);
+
+        // Molette simple (mode défilement par défaut) => défile sans zoomer.
+        run_board_frame(
+            &ctx,
+            &mut workspace,
+            &mut editor_ui,
+            vec![
+                egui::Event::PointerMoved(grid_pos),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -80.0),
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            egui::Modifiers::NONE,
+        );
+        assert_eq!(editor_ui.timeline_images.grid_zoom, 1.0);
+        assert!(
+            editor_ui.timeline_images.grid_scroll_offset_y > 0.0,
+            "plain wheel must keep scrolling the grid vertically"
+        );
+
+        // Réinitialise la position tout en haut pour isoler l'absence de scroll parasite sous Ctrl+molette.
+        editor_ui.timeline_images.grid_scroll_offset_y = 0.0;
+        let mut reset_ctx = egui::Context::default();
+        let mut workspace = board_test_workspace(24);
+        editor_ui = EditingStudioUiState::default();
+        run_board_frame(
+            &reset_ctx,
+            &mut workspace,
+            &mut editor_ui,
+            vec![egui::Event::PointerMoved(grid_top_pos)],
+            egui::Modifiers::NONE,
+        );
+
+        // Ctrl + molette vers le haut => zoom avant sans scroller la liste vers le haut/bas.
+        let ctrl = egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        run_board_frame(
+            &reset_ctx,
+            &mut workspace,
+            &mut editor_ui,
+            vec![
+                egui::Event::PointerMoved(grid_top_pos),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, 80.0),
+                    modifiers: ctrl,
+                },
+            ],
+            ctrl,
+        );
+        let zoomed = editor_ui.timeline_images.grid_zoom;
+        assert!(
+            zoomed > 1.0,
+            "expected Ctrl+wheel up to zoom in, got {zoomed}"
+        );
+        assert!(
+            editor_ui.timeline_images.grid_scroll_offset_y < 15.0,
+            "Ctrl+wheel zoom near top must not scroll the grid significantly, got {}",
+            editor_ui.timeline_images.grid_scroll_offset_y
+        );
+
+        // Maj + molette (delta horizontal comme sous Windows/winit) => dézoom.
+        let shift = egui::Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        run_board_frame(
+            &reset_ctx,
+            &mut workspace,
+            &mut editor_ui,
+            vec![
+                egui::Event::PointerMoved(grid_pos),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(-160.0, 0.0),
+                    modifiers: shift,
+                },
+            ],
+            shift,
+        );
+        let dezoomed = editor_ui.timeline_images.grid_zoom;
+        assert!(
+            dezoomed < zoomed,
+            "expected Shift+wheel down to zoom out from {zoomed}, got {dezoomed}"
+        );
+
+        // Pincement trackpad => zoom avant.
+        run_board_frame(
+            &reset_ctx,
+            &mut workspace,
+            &mut editor_ui,
+            vec![egui::Event::PointerMoved(grid_pos), egui::Event::Zoom(1.35)],
+            egui::Modifiers::NONE,
+        );
+        assert!(editor_ui.timeline_images.grid_zoom > dezoomed);
+
+        // Mode « 🔍 Molette » activé : la molette seule (sans clavier) zoome directement.
+        let before_wheel_mode = editor_ui.timeline_images.grid_zoom;
+        editor_ui.timeline_images.wheel_zoom_mode = true;
+        run_board_frame(
+            &reset_ctx,
+            &mut workspace,
+            &mut editor_ui,
+            vec![
+                egui::Event::PointerMoved(grid_pos),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -90.0),
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            egui::Modifiers::NONE,
+        );
+        assert!(
+            editor_ui.timeline_images.grid_zoom < before_wheel_mode,
+            "expected plain wheel in wheel_zoom_mode to zoom out"
+        );
+        let _ = &mut reset_ctx;
+    }
 }

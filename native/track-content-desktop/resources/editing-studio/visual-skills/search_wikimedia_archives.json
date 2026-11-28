@@ -1,0 +1,13 @@
+{
+  "id": "search_wikimedia_archives",
+  "name_fr": "Wikimedia & Wikidata",
+  "category_fr": "Archives & Musées",
+  "summary_fr": "Interroge Wikimedia Commons et Wikipedia sans clé API pour récupérer photos réelles, portraits historiques, cartes, schémas et vidéos libres filtrés par licence.",
+  "intent_fr": "Ancrer les faits historiques, géographiques ou biographiques avec des documents photographiques et cartes authentiques.",
+  "use_when_fr": "Lieu précis, personnalité, monument, photo d'époque, schéma encyclopédique ou document historique.",
+  "files": {
+    "json": "search_wikimedia_archives.json",
+    "md": "search_wikimedia_archives.md"
+  },
+  "prompt_template_fr": "Applique le skill 'Wikimedia & Wikidata' : lis .agents/skills/search-wikimedia-archives/SKILL.md. Utilise node tools/media-archive-search.mjs --provider wikimedia --query \"<termes en anglais>\" --kind image|video --pick <id> --manifest <manifest.json> pour filtrer strictement les licences CC0/PD/CC-BY/CC-BY-SA, puis télécharge dans medias/<folderId>/01_sources/ via video:media-research --acquire en conservant créateur et crédit."
+}

@@ -1,0 +1,13 @@
+{
+  "id": "search_open_museums_science",
+  "name_fr": "Musées & NASA (CC0)",
+  "category_fr": "Archives & Musées",
+  "summary_fr": "Interroge sans clé API les collections CC0 et domaine public de la NASA, The Met Museum (v1.1), Art Institute of Chicago (IIIF) et Openverse.",
+  "intent_fr": "Fournir des gravures, tableaux anciens, images spatiales, lancements et photos CC0 sans filigrane ni inscription.",
+  "use_when_fr": "Espace, astrophysique, histoire de l'art, gravures anciennes, architecture classique ou recherche CC0 multi-collections.",
+  "files": {
+    "json": "search_open_museums_science.json",
+    "md": "search_open_museums_science.md"
+  },
+  "prompt_template_fr": "Applique le skill 'Musées & NASA (CC0)' : lis .agents/skills/search-open-museums-science/SKILL.md. Interroge node tools/media-archive-search.mjs --provider nasa|met-museum|art-institute-chicago (ou pnpm run video:openverse-search) pour sélectionner un actif CC0/domaine public vérifié, puis télécharge le fichier réel dans medias/<folderId>/01_sources/ via video:media-research --acquire."
+}

@@ -5,6 +5,10 @@ use crate::editing_studio::{
 };
 
 use super::super::app_state::{ScriptVisualTimelineDragMode, ScriptVisualTimelineDragState};
+use super::super::editing_studio_theme::{
+    UNIFIED_HEADER_COMPACT_BREAKPOINT, unified_header_width,
+};
+use super::super::editing_studio_timeline_chassis::draw_panel_shell;
 use super::{ACCENT, PANEL_RAISED, SEPARATOR, ScriptVisualsUiState, TEXT_DISABLED};
 
 #[cfg(test)]
@@ -21,6 +25,7 @@ pub(super) fn render(
     document: &mut ScriptVisualDocument,
     workspace: &mut StudioWorkspace,
     ctx: &egui::Context,
+    max_timeline_height: f32,
 ) -> Option<egui::Rect> {
     let timeline_width = super::super::editing_studio_editor_ui::studio_content_width(ui, ctx);
     // Splitter horizontal.
@@ -30,10 +35,12 @@ pub(super) fn render(
     );
     splitter_resp
         .clone()
-        .on_hover_and_drag_cursor(egui::CursorIcon::ResizeVertical);
+        .on_hover_and_drag_cursor(egui::CursorIcon::ResizeVertical)
+        .on_hover_text("Faire glisser pour redimensionner la timeline");
     if splitter_resp.dragged() {
         let delta = splitter_resp.drag_delta().y;
-        state.timeline_height = (state.timeline_height - delta).clamp(190.0, 480.0);
+        let max_h = max_timeline_height.max(190.0);
+        state.timeline_height = (state.timeline_height - delta).clamp(190.0, max_h);
         ctx.request_repaint();
     }
     let y = splitter_rect.center().y;
@@ -63,16 +70,19 @@ pub(super) fn render(
         egui::Sense::hover(),
     );
     let timeline_rect = timeline_resp.rect;
-
-    let toolbar_height = if timeline_rect.width() < 900.0 {
-        68.0
-    } else {
-        36.0
-    };
-    let toolbar_rect = egui::Rect::from_min_size(
-        timeline_rect.min,
-        egui::vec2(timeline_rect.width(), toolbar_height),
+    let compact = timeline_rect.width() < UNIFIED_HEADER_COMPACT_BREAKPOINT;
+    let content_rect = draw_panel_shell(ui, ctx, workspace, timeline_rect, compact, true);
+    let mut panel_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("script-visuals-unified-timeline-shell")
+            .max_rect(content_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
     );
+    panel_ui.set_clip_rect(ui.clip_rect().intersect(content_rect));
+
+    let headers_w =
+        unified_header_width(content_rect.width()).min((content_rect.width() * 0.45).max(0.0));
+    let canvas_w = (content_rect.width() - headers_w).max(200.0);
     let end_us = timeline_end_us(document)
         .max(
             workspace
@@ -83,44 +93,73 @@ pub(super) fn render(
         )
         .max(10_000_000);
     super::timeline_toolbar::draw_timeline_toolbar(
-        ui,
+        &mut panel_ui,
         ctx,
-        toolbar_rect,
         state,
         document,
         workspace,
         end_us,
+        canvas_w,
     );
+    panel_ui.add_space(4.0);
 
-    let body_rect = egui::Rect::from_min_max(
-        egui::pos2(timeline_rect.left(), toolbar_rect.bottom()),
-        timeline_rect.max,
-    );
-
-    let pip_w = if state.timeline_pip_open {
-        super::timeline_pip::PIP_WIDTH
-    } else {
-        0.0
-    };
-    let headers_w = super::timeline_headers::HEADER_WIDTH;
-    let canvas_w = (body_rect.width() - headers_w - pip_w).max(200.0);
-
+    let body_size = panel_ui.available_size();
+    let (body_rect, _) = panel_ui.allocate_exact_size(body_size, egui::Sense::hover());
     let headers_rect =
         egui::Rect::from_min_size(body_rect.min, egui::vec2(headers_w, body_rect.height()));
     let canvas_rect = egui::Rect::from_min_size(
         egui::pos2(headers_rect.right(), body_rect.top()),
-        egui::vec2(canvas_w, body_rect.height()),
-    );
-    let pip_rect = egui::Rect::from_min_size(
-        egui::pos2(canvas_rect.right(), body_rect.top()),
-        egui::vec2(pip_w, body_rect.height()),
+        egui::vec2((body_rect.width() - headers_w).max(200.0), body_rect.height()),
     );
 
-    super::timeline_headers::draw_track_headers(ui, ctx, headers_rect, document, workspace);
-    super::timeline_tracks::draw_timeline_tracks(ui, ctx, canvas_rect, state, document, workspace);
-    if state.timeline_pip_open {
-        super::timeline_pip::draw_pip_preview(ui, ctx, pip_rect, state, workspace);
-    }
+    let scale = state
+        .timeline_pixels_per_second
+        .clamp(MIN_TIMELINE_PIXELS_PER_SECOND, 360.0);
+    let plot_width = (end_us as f64 / 1_000_000.0 * scale as f64) as f32;
+    let content_width = (plot_width + 20.0).max(canvas_rect.width());
+    let scrollbar_reserve = if content_width > canvas_rect.width() + 1.0 {
+        panel_ui.spacing().scroll.allocated_width().max(12.0)
+    } else {
+        0.0
+    };
+    let available_rows_height = (body_rect.height()
+        - super::timeline_headers::ruler_height()
+        - scrollbar_reserve)
+        .max(0.0);
+    let row_heights = super::timeline_headers::ScriptVisualsRowHeights::fit(available_rows_height);
+
+    let mut headers_ui = panel_ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("script-visuals-unified-headers")
+            .max_rect(headers_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    headers_ui.set_clip_rect(panel_ui.clip_rect().intersect(headers_rect));
+    super::timeline_headers::draw_track_headers(
+        &mut headers_ui,
+        ctx,
+        headers_rect,
+        row_heights,
+        document,
+        workspace,
+    );
+
+    let mut canvas_ui = panel_ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("script-visuals-unified-canvas")
+            .max_rect(canvas_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    canvas_ui.set_clip_rect(panel_ui.clip_rect().intersect(canvas_rect));
+    super::timeline_tracks::draw_timeline_tracks(
+        &mut canvas_ui,
+        ctx,
+        canvas_rect,
+        row_heights,
+        state,
+        document,
+        workspace,
+    );
 
     None
 }
@@ -153,7 +192,11 @@ pub(super) fn apply_drag(
     let max_duration = source_end
         .map(|duration| duration.saturating_sub(drag.original_source_in_us))
         .unwrap_or(i64::MAX);
-    let targets = snap_targets(document, &placement, playhead_us);
+    let targets = if state.timeline_snapping {
+        snap_targets(document, &placement, playhead_us)
+    } else {
+        Vec::new()
+    };
     let mut start = drag.original_start_us;
     let mut end = drag.original_end_us;
     let mut source_in = drag.original_source_in_us;
@@ -161,15 +204,22 @@ pub(super) fn apply_drag(
         ScriptVisualTimelineDragMode::Move => {
             let proposed_start = drag.original_start_us.saturating_add(delta_us);
             let proposed_end = drag.original_end_us.saturating_add(delta_us);
-            let start_adjusted =
-                snap_near_targets(proposed_start, &targets, scale, fps_num, fps_den);
-            let end_adjusted = snap_near_targets(proposed_end, &targets, scale, fps_num, fps_den);
+            let (start_adjusted, start_snapped) =
+                snap_near_targets_with_hit(proposed_start, &targets, scale, fps_num, fps_den);
+            let (end_adjusted, end_snapped) =
+                snap_near_targets_with_hit(proposed_end, &targets, scale, fps_num, fps_den);
             let from_start = start_adjusted.saturating_sub(drag.original_start_us);
             let from_end = end_adjusted.saturating_sub(drag.original_end_us);
-            let shift = if from_start.abs_diff(delta_us) <= from_end.abs_diff(delta_us) {
-                from_start
-            } else {
-                from_end
+            let shift = match (start_snapped, end_snapped) {
+                (true, false) => from_start,
+                (false, true) => from_end,
+                _ => {
+                    if from_start.abs_diff(delta_us) <= from_end.abs_diff(delta_us) {
+                        from_start
+                    } else {
+                        from_end
+                    }
+                }
             };
             let duration = drag.original_end_us.saturating_sub(drag.original_start_us);
             start = drag
@@ -219,8 +269,13 @@ pub(super) fn apply_drag(
     if end <= start {
         return;
     }
-    let updated = &mut document.placements[index];
+    let updated = &document.placements[index];
     if updated.start_us != start || updated.end_us != end || updated.source_in_us != source_in {
+        if !state.timeline_drag_snapshot_pushed {
+            super::push_undo_snapshot(state, document);
+            state.timeline_drag_snapshot_pushed = true;
+        }
+        let updated = &mut document.placements[index];
         updated.start_us = start;
         updated.end_us = end;
         updated.source_in_us = source_in.max(0);
@@ -255,17 +310,30 @@ fn snap_targets(
     targets
 }
 
-fn snap_near_targets(time_us: i64, targets: &[i64], scale: f32, fps_num: u32, fps_den: u32) -> i64 {
+fn snap_near_targets_with_hit(
+    time_us: i64,
+    targets: &[i64],
+    scale: f32,
+    fps_num: u32,
+    fps_den: u32,
+) -> (i64, bool) {
     let frame = snap_script_visual_time_to_frame(time_us.max(0), fps_num, fps_den).max(0);
     let threshold_us = (SNAP_DISTANCE_PX as f64 / scale.max(MIN_TIMELINE_PIXELS_PER_SECOND) as f64
         * 1_000_000.0)
         .round() as i64;
-    targets
+    match targets
         .iter()
         .map(|target| snap_script_visual_time_to_frame((*target).max(0), fps_num, fps_den).max(0))
         .filter(|target| target.abs_diff(frame) <= threshold_us as u64)
         .min_by_key(|target| target.abs_diff(frame))
-        .unwrap_or(frame)
+    {
+        Some(target) => (target, true),
+        None => (frame, false),
+    }
+}
+
+fn snap_near_targets(time_us: i64, targets: &[i64], scale: f32, fps_num: u32, fps_den: u32) -> i64 {
+    snap_near_targets_with_hit(time_us, targets, scale, fps_num, fps_den).0
 }
 
 fn placement_bounds(
@@ -303,6 +371,7 @@ pub(super) fn replace_placement_candidate(
     placement_id: &str,
     candidate_id: &str,
 ) {
+    let before_snapshot = document.clone();
     let original_end_us = document
         .placements
         .iter()
@@ -320,6 +389,7 @@ pub(super) fn replace_placement_candidate(
     {
         return;
     }
+    super::push_undo_snapshot(state, &before_snapshot);
     let shortened = document
         .placements
         .iter()
@@ -345,6 +415,7 @@ pub(super) fn add_candidate_to_passage(
     end_us: i64,
     workspace: &mut StudioWorkspace,
 ) {
+    let before_snapshot = document.clone();
     if crate::editing_studio::apply_script_visual_edit(
         document,
         &crate::editing_studio::ScriptVisualEdit::CreatePlacementFromPassage {
@@ -359,6 +430,7 @@ pub(super) fn add_candidate_to_passage(
     {
         return;
     }
+    super::push_undo_snapshot(state, &before_snapshot);
     if let Some(placement) = document.placements.last() {
         state.selected_placement_id = Some(placement.placement_id.clone());
     }
@@ -720,6 +792,170 @@ mod tests {
         assert_eq!(
             crate::editing_studio::snap_script_visual_time_to_frame(snapped, 30_000, 1_001),
             snapped
+        );
+    }
+
+    #[test]
+    fn disabling_timeline_snapping_ignores_playhead_and_passage_targets() {
+        // Playhead at 2.15s is within 8px of proposed start 2.08s at 72px/s (~111ms threshold).
+        let (mut doc_snap_on, mut state_on) = drag_fixture(VisualCandidateKind::Image, 0);
+        state_on.timeline_snapping = true;
+        apply_drag(
+            &mut doc_snap_on,
+            &mut state_on,
+            &drag(ScriptVisualTimelineDragMode::Move),
+            80_000,
+            72.0,
+            2_150_000,
+        );
+        let (mut doc_snap_off, mut state_off) = drag_fixture(VisualCandidateKind::Image, 0);
+        state_off.timeline_snapping = false;
+        apply_drag(
+            &mut doc_snap_off,
+            &mut state_off,
+            &drag(ScriptVisualTimelineDragMode::Move),
+            80_000,
+            72.0,
+            2_150_000,
+        );
+        assert_eq!(
+            doc_snap_on.placements[0].start_us, 2_166_667,
+            "with snapping enabled, move should snap to playhead frame"
+        );
+        assert_eq!(
+            doc_snap_off.placements[0].start_us, 2_066_667,
+            "with snapping disabled, move should stay near proposed position without magnetic snap"
+        );
+    }
+
+    #[test]
+    fn zoom_tooltip_reports_100_percent_at_default_scale() {
+        assert_eq!(
+            super::super::timeline_toolbar::zoom_percent_tooltip(72.0),
+            "Zoom timeline · 100%"
+        );
+        assert_eq!(
+            super::super::timeline_toolbar::zoom_percent_tooltip(144.0),
+            "Zoom timeline · 200%"
+        );
+    }
+
+    #[test]
+    fn row_heights_fit_inside_default_and_compact_timeline_without_clipping() {
+        let compact = super::super::timeline_headers::ScriptVisualsRowHeights::fit(165.0);
+        assert!(
+            compact.total() <= 165.0 + 1.0,
+            "rows total ({}) must fit inside 165px viewport",
+            compact.total()
+        );
+        assert!(compact.script >= 34.0 && compact.waveform >= 30.0 && compact.visuals >= 46.0);
+
+        let roomy = super::super::timeline_headers::ScriptVisualsRowHeights::fit(260.0);
+        assert_eq!(
+            roomy,
+            super::super::timeline_headers::ScriptVisualsRowHeights::natural()
+        );
+    }
+
+    #[test]
+    fn document_undo_and_redo_cover_split_and_delete_on_visuals_timeline() {
+        let (mut document, mut state) = drag_fixture(VisualCandidateKind::Image, 0);
+        state.selected_placement_id = Some("placement-a".into());
+
+        assert!(super::super::timeline_toolbar::split_selected_placement(
+            &mut document,
+            &mut state,
+            2_500_000
+        ));
+        assert_eq!(document.placements.len(), 2);
+        assert_eq!(state.undo_stack.len(), 1);
+
+        assert!(super::super::undo_document(&mut state, &mut document));
+        assert_eq!(document.placements.len(), 1);
+        assert_eq!(document.placements[0].end_us, 3_000_000);
+        assert_eq!(state.redo_stack.len(), 1);
+
+        assert!(super::super::redo_document(&mut state, &mut document));
+        assert_eq!(document.placements.len(), 2);
+
+        state.selected_placement_id = Some(document.placements[0].placement_id.clone());
+        assert!(super::super::timeline_toolbar::delete_selected_placement(
+            &mut document,
+            &mut state
+        ));
+        assert_eq!(document.placements.len(), 1);
+        assert!(super::super::undo_document(&mut state, &mut document));
+        assert_eq!(document.placements.len(), 2);
+    }
+
+    #[test]
+    fn timeline_horizontal_scroll_stays_stable_without_ping_pong_across_frames() {
+        let ctx = super::egui::Context::default();
+        let mut workspace = StudioWorkspace::default();
+        let mut composition = Composition::blank("project-a", "Chronologie 01");
+        composition.text_clips.push(TextClip {
+            clip_id: "long-clip".into(),
+            track_id: "track-1".into(),
+            start_us: 0,
+            duration_us: 120_000_000,
+            text: "Longue narration".into(),
+            font_size_px: 36.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+            box_style: None,
+        });
+        workspace.composition.active = Some(composition);
+        let (mut document, mut state) = drag_fixture(VisualCandidateKind::Image, 0);
+        state.timeline_pixels_per_second = 72.0;
+        // Simulate a one-shot programmatic scroll to 500px (e.g. after wheel/zoom).
+        state.timeline_scroll_offset_override = Some(500.0);
+
+        let screen = super::egui::Rect::from_min_size(
+            super::egui::Pos2::ZERO,
+            super::egui::vec2(1280.0, 320.0),
+        );
+        let mut observed_offsets = Vec::new();
+        for _ in 0..6 {
+            let _ = ctx.run(
+                super::egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| {
+                    super::egui::CentralPanel::default()
+                        .frame(super::egui::Frame::NONE)
+                        .show(ctx, |ui| {
+                            let _ = super::render(
+                                ui,
+                                &mut state,
+                                &mut document,
+                                &mut workspace,
+                                ctx,
+                                480.0,
+                            );
+                        });
+                },
+            );
+            observed_offsets.push(state.timeline_last_scroll_x);
+        }
+        assert!(
+            state.timeline_scroll_offset_override.is_none(),
+            "one-shot override must be consumed on first frame"
+        );
+        for window in observed_offsets.windows(2) {
+            assert!(
+                (window[0] - window[1]).abs() < 0.5,
+                "horizontal scroll must never oscillate across repaints: {:?}",
+                observed_offsets
+            );
+        }
+        assert!(
+            (observed_offsets[0] - 500.0).abs() < 1.0,
+            "scroll offset should settle at requested 500px, got {:?}",
+            observed_offsets
         );
     }
 }

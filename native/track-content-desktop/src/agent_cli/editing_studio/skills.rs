@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub const COMMANDS: &[&str] = &[
-    "editing-studio skills list [text_motion|video_montage|audio]",
+    "editing-studio skills list [text_motion|video_montage|audio|visual_research]",
     "editing-studio skills show <section> <skill-id>",
     "editing-studio skills render-prompt <request.json>",
     "editing-studio skills edit <request.json>",
@@ -94,6 +94,7 @@ pub fn list(section: Option<&str>) -> Result<(), String> {
             SkillSection::TextMotion,
             SkillSection::VideoMontage,
             SkillSection::Audio,
+            SkillSection::VisualResearch,
         ],
     };
     let mut entries = Vec::new();
@@ -278,6 +279,7 @@ fn section_key(section: SkillSection) -> &'static str {
         SkillSection::TextMotion => "text_motion",
         SkillSection::VideoMontage => "video_montage",
         SkillSection::Audio => "audio",
+        SkillSection::VisualResearch => "visual_research",
     }
 }
 
@@ -320,6 +322,7 @@ mod tests {
             SkillSection::TextMotion,
             SkillSection::VideoMontage,
             SkillSection::Audio,
+            SkillSection::VisualResearch,
         ] {
             assert_eq!(parse_section(section_key(section)).unwrap(), section);
         }

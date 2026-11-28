@@ -59,6 +59,7 @@ mod tts_catalog;
 pub mod vector_rig;
 pub mod video_capture;
 mod video_montage_skills;
+mod visual_research_skills;
 mod workspace;
 
 pub(crate) fn unpack_quiz_clip_in_composition(
@@ -191,7 +192,8 @@ pub(crate) use script_visuals_transfer::{
 };
 pub(crate) use skill_catalog::{
     AUDIO_SKILLS_DELETED_KEY, SkillCatalogsState, SkillSection, TEXT_MOTION_SKILLS_DELETED_KEY,
-    VIDEO_MONTAGE_SKILLS_DELETED_KEY, load_skill_catalogs, save_skill_catalogs,
+    VIDEO_MONTAGE_SKILLS_DELETED_KEY, VISUAL_RESEARCH_SKILLS_DELETED_KEY, load_skill_catalogs,
+    save_skill_catalogs,
 };
 #[allow(unused_imports)]
 pub(crate) use skills_edit::{
@@ -199,7 +201,7 @@ pub(crate) use skills_edit::{
     build_skill_copy_prompt, clip_skill_target_context, create_skill, hard_delete_skill,
     list_skills_section, motion_skill_from_input, new_skill_id, parse_section, restore_all_skills,
     save_soft_deleted, soft_delete_skill, text_motion_skill_copy_prompt, update_skill,
-    validate_skill_input, video_montage_skill_copy_prompt,
+    validate_skill_input, video_montage_skill_copy_prompt, visual_research_skill_copy_prompt,
 };
 pub use speech_classification::{
     ReviewedSpeechInterval, SpeechClassificationTracks, SpeechTrackCategory,
@@ -284,6 +286,7 @@ pub use tts_catalog::{
 #[allow(unused_imports)]
 pub use video_capture::{VideoCaptureFrame, VideoCaptureMode, VideoCaptureState};
 pub(crate) use video_montage_skills::video_montage_skills_catalog;
+pub(crate) use visual_research_skills::visual_research_skills_catalog;
 pub use workspace::TimelineDragMode;
 pub(crate) use workspace::detect_voice_pause_ends;
 pub(crate) use workspace::read_image_preview_scaled;

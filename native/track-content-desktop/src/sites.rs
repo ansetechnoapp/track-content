@@ -1301,6 +1301,7 @@ fn enqueue_validated(database: &mut Database, request: SiteRequest) -> Result<Va
 }
 
 const MEDIA_SEARCH_CACHE_TTL_MS: i64 = 24 * 60 * 60 * 1000;
+const MEDIA_SEARCH_NORMALIZER_VERSION: u64 = 2;
 
 #[derive(Debug, PartialEq, Eq)]
 struct SearchCacheKey {
@@ -1356,6 +1357,21 @@ fn cached_search_job(
             continue;
         };
         if search_cache_key(&stored_request).as_ref() == Some(&wanted_key) {
+            let has_items = job
+                .outputs
+                .as_ref()
+                .and_then(|outputs| outputs.get("items"))
+                .and_then(Value::as_array)
+                .is_some_and(|items| !items.is_empty());
+            let version = job
+                .outputs
+                .as_ref()
+                .and_then(|outputs| outputs.get("normalizer_version"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            if has_items && version < MEDIA_SEARCH_NORMALIZER_VERSION {
+                continue;
+            }
             return Ok(Some(job));
         }
     }
@@ -1770,8 +1786,89 @@ fn search_media(provider_id: &str, params: &SearchParams) -> Result<Value, Strin
         normalize_pixabay(&payload, &params.media_type)
     };
     Ok(
-        json!({"schema_version":1,"provider":provider_id,"media_type":params.media_type,"query":params.query,"page":page,"items":normalized,"count":normalized.len()}),
+        json!({"schema_version":1,"normalizer_version":MEDIA_SEARCH_NORMALIZER_VERSION,"provider":provider_id,"media_type":params.media_type,"query":params.query,"page":page,"items":normalized,"count":normalized.len()}),
     )
+}
+
+fn capitalize_first(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let mut chars = trimmed.chars();
+    match chars.next() {
+        Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+        None => String::new(),
+    }
+}
+
+fn format_tags_title(raw: &str) -> Option<String> {
+    let parts = raw
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>();
+    (!parts.is_empty()).then(|| capitalize_first(&parts.join(", ")))
+}
+
+fn humanize_url_slug(raw_url: &str, id: &str) -> Option<String> {
+    let parsed = url::Url::parse(raw_url).ok()?;
+    let slug = parsed
+        .path_segments()?
+        .filter(|segment| !segment.is_empty())
+        .last()?;
+    let without_id = slug
+        .strip_suffix(&format!("-{id}"))
+        .unwrap_or(slug)
+        .trim_matches('-');
+    if without_id.is_empty()
+        || without_id.eq_ignore_ascii_case(&format!("id-{id}"))
+        || without_id.chars().all(|ch| ch.is_ascii_digit())
+    {
+        return None;
+    }
+    let words = without_id
+        .split(['-', '_'])
+        .map(str::trim)
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>();
+    (!words.is_empty()).then(|| capitalize_first(&words.join(" ")))
+}
+
+fn pick_media_title(
+    primary_text: Option<&str>,
+    source_url: &str,
+    id: &str,
+    fallback: String,
+) -> String {
+    primary_text
+        .and_then(format_tags_title)
+        .or_else(|| humanize_url_slug(source_url, id))
+        .unwrap_or(fallback)
+}
+
+fn pixabay_video_thumbnail(entry: &Value, variants: &Value) -> Option<String> {
+    if let Some(thumbnail) = ["small", "tiny", "medium", "large"]
+        .iter()
+        .find_map(|quality| {
+            variants
+                .get(*quality)
+                .and_then(|variant| variant.get("thumbnail"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|url| url.starts_with("https://"))
+        })
+    {
+        return Some(thumbnail.to_owned());
+    }
+    entry
+        .get("picture_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|picture_id| {
+            !picture_id.is_empty()
+                && picture_id
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+        })
+        .map(|picture_id| format!("https://i.vimeocdn.com/video/{picture_id}_640x360.jpg"))
 }
 
 fn normalize_pexels(payload: &Value, media_type: &str) -> Vec<Value> {
@@ -1779,16 +1876,50 @@ fn normalize_pexels(payload: &Value, media_type: &str) -> Vec<Value> {
         let id = entry.get("id")?.as_i64()?.to_string();
         let source_url = entry.get("url")?.as_str()?;
         if media_type == "photos" {
-            let original = entry.get("src")?.get("original")?.as_str()?;
-            let preview = entry.get("src")?.get("medium").and_then(Value::as_str).unwrap_or(original);
-            Some(json!({"id":id,"media_type":"photos","title":format!("Photo Pexels {id}"),"source_url":source_url,"download_url":original,"download_quality":"original","preview_url":preview,"mime_type":"image/jpeg","creator":entry.get("photographer").and_then(Value::as_str)}))
+            let src = entry.get("src")?;
+            let original = src.get("original")?.as_str()?;
+            let preview = src.get("medium").and_then(Value::as_str).unwrap_or(original);
+            let thumbnail = src.get("small").or_else(|| src.get("medium")).or_else(|| src.get("tiny")).and_then(Value::as_str).unwrap_or(preview);
+            let alt = entry.get("alt").and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty());
+            let title = alt.map(capitalize_first).or_else(|| humanize_url_slug(source_url, &id)).unwrap_or_else(|| format!("Photo Pexels {id}"));
+            Some(json!({
+                "id": id,
+                "media_type": "photos",
+                "title": title,
+                "tags": alt,
+                "source_url": source_url,
+                "download_url": original,
+                "download_quality": "original",
+                "thumbnail_url": thumbnail,
+                "preview_url": preview,
+                "mime_type": "image/jpeg",
+                "width": entry.get("width").and_then(Value::as_u64),
+                "height": entry.get("height").and_then(Value::as_u64),
+                "creator": entry.get("photographer").and_then(Value::as_str),
+            }))
         } else {
             let files = entry.get("video_files")?.as_array()?;
             let selected = files.iter().filter(|file| file.get("file_type").and_then(Value::as_str).is_some_and(|kind| kind.starts_with("video/")))
                 .max_by_key(|file| (quality_rank(file.get("quality").and_then(Value::as_str).unwrap_or("")), file.get("width").and_then(Value::as_u64).unwrap_or_default()))?;
             let url = selected.get("link")?.as_str()?;
             let mime = selected.get("file_type").and_then(Value::as_str).unwrap_or("video/mp4");
-            Some(json!({"id":id,"media_type":"videos","title":format!("Vidéo Pexels {id}"),"source_url":source_url,"download_url":url,"download_quality":"best_available","preview_url":entry.get("image").and_then(Value::as_str),"mime_type":mime,"duration_seconds":entry.get("duration").and_then(Value::as_u64),"creator":entry.get("user").and_then(|user| user.get("name")).and_then(Value::as_str)}))
+            let thumbnail = entry.get("image").and_then(Value::as_str);
+            let title = pick_media_title(None, source_url, &id, format!("Vidéo Pexels {id}"));
+            Some(json!({
+                "id": id,
+                "media_type": "videos",
+                "title": title,
+                "source_url": source_url,
+                "download_url": url,
+                "download_quality": "best_available",
+                "thumbnail_url": thumbnail,
+                "preview_url": thumbnail,
+                "mime_type": mime,
+                "duration_seconds": entry.get("duration").and_then(Value::as_u64),
+                "width": selected.get("width").or_else(|| entry.get("width")).and_then(Value::as_u64),
+                "height": selected.get("height").or_else(|| entry.get("height")).and_then(Value::as_u64),
+                "creator": entry.get("user").and_then(|user| user.get("name")).and_then(Value::as_str),
+            }))
         }
     }).collect()
 }
@@ -1797,15 +1928,54 @@ fn normalize_pixabay(payload: &Value, media_type: &str) -> Vec<Value> {
     payload.get("hits").and_then(Value::as_array).into_iter().flatten().filter_map(|entry| {
         let id = entry.get("id")?.as_u64()?.to_string();
         let source_url = entry.get("pageURL")?.as_str()?;
+        let tags = entry.get("tags").and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty());
         if media_type == "photos" {
             let original = entry.get("largeImageURL")?.as_str()?;
             let preview = entry.get("webformatURL").and_then(Value::as_str).unwrap_or(original);
-            Some(json!({"id":id,"media_type":"photos","title":format!("Image Pixabay {id}"),"source_url":source_url,"download_url":original,"download_quality":"best_available","preview_url":preview,"mime_type":"image/jpeg","creator":entry.get("user").and_then(Value::as_str)}))
+            let thumbnail = entry.get("previewURL").or_else(|| entry.get("webformatURL")).and_then(Value::as_str).unwrap_or(preview);
+            let title = pick_media_title(tags, source_url, &id, format!("Image Pixabay {id}"));
+            Some(json!({
+                "id": id,
+                "media_type": "photos",
+                "title": title,
+                "tags": tags,
+                "source_url": source_url,
+                "download_url": original,
+                "download_quality": "best_available",
+                "thumbnail_url": thumbnail,
+                "preview_url": preview,
+                "mime_type": "image/jpeg",
+                "width": entry.get("imageWidth").and_then(Value::as_u64),
+                "height": entry.get("imageHeight").and_then(Value::as_u64),
+                "creator": entry.get("user").and_then(Value::as_str),
+            }))
         } else {
             let variants = entry.get("videos")?;
-            let best = ["large", "medium", "small", "tiny"].iter().find_map(|quality| variants.get(*quality).and_then(|variant| variant.get("url")).and_then(Value::as_str))?;
+            let selected_variant = ["large", "medium", "small", "tiny"].iter().find_map(|quality| {
+                let variant = variants.get(*quality)?;
+                variant.get("url").and_then(Value::as_str)?;
+                Some(variant)
+            })?;
+            let best = selected_variant.get("url")?.as_str()?;
             let preview = variants.get("small").and_then(|value| value.get("url")).and_then(Value::as_str).unwrap_or(best);
-            Some(json!({"id":id,"media_type":"videos","title":format!("Vidéo Pixabay {id}"),"source_url":source_url,"download_url":best,"download_quality":"best_available","preview_url":preview,"mime_type":"video/mp4","duration_seconds":entry.get("duration").and_then(Value::as_u64),"creator":entry.get("user").and_then(Value::as_str)}))
+            let thumbnail = pixabay_video_thumbnail(entry, variants);
+            let title = pick_media_title(tags, source_url, &id, format!("Vidéo Pixabay {id}"));
+            Some(json!({
+                "id": id,
+                "media_type": "videos",
+                "title": title,
+                "tags": tags,
+                "source_url": source_url,
+                "download_url": best,
+                "download_quality": "best_available",
+                "thumbnail_url": thumbnail,
+                "preview_url": preview,
+                "mime_type": "video/mp4",
+                "duration_seconds": entry.get("duration").and_then(Value::as_u64),
+                "width": selected_variant.get("width").and_then(Value::as_u64),
+                "height": selected_variant.get("height").and_then(Value::as_u64),
+                "creator": entry.get("user").and_then(Value::as_str),
+            }))
         }
     }).collect()
 }
@@ -6683,6 +6853,103 @@ mod tests {
         assert_eq!(cleanup_partial_downloads(&root).unwrap(), 1);
         assert!(!partial.exists());
         assert!(completed.exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn normalize_pixabay_and_pexels_extract_titles_tags_and_image_thumbnails() {
+        let pixabay_videos = super::normalize_pixabay(
+            &json!({"hits":[{
+                "id": 48657,
+                "pageURL": "https://pixabay.com/videos/id-48657/",
+                "tags": "man, portrait, studio",
+                "duration": 24,
+                "user": "thuamvc",
+                "videos": {
+                    "large": {"url": "https://cdn.pixabay.com/video/large.mp4", "width": 1920, "height": 1080},
+                    "small": {"url": "https://cdn.pixabay.com/video/small.mp4", "thumbnail": "https://cdn.pixabay.com/vimeo/48657_640x360.jpg"}
+                }
+            }]}),
+            "videos",
+        );
+        assert_eq!(pixabay_videos.len(), 1);
+        assert_eq!(pixabay_videos[0]["title"], "Man, portrait, studio");
+        assert_eq!(pixabay_videos[0]["tags"], "man, portrait, studio");
+        assert_eq!(
+            pixabay_videos[0]["thumbnail_url"],
+            "https://cdn.pixabay.com/vimeo/48657_640x360.jpg"
+        );
+        assert_eq!(pixabay_videos[0]["width"], 1920);
+
+        let pixabay_picture_id_fallback = super::normalize_pixabay(
+            &json!({"hits":[{
+                "id": 99,
+                "pageURL": "https://pixabay.com/videos/man-walking-99/",
+                "picture_id": "555111",
+                "duration": 10,
+                "user": "author",
+                "videos": {
+                    "medium": {"url": "https://cdn.pixabay.com/video/medium.mp4", "width": 1280, "height": 720}
+                }
+            }]}),
+            "videos",
+        );
+        assert_eq!(pixabay_picture_id_fallback[0]["title"], "Man walking");
+        assert_eq!(
+            pixabay_picture_id_fallback[0]["thumbnail_url"],
+            "https://i.vimeocdn.com/video/555111_640x360.jpg"
+        );
+
+        let pexels_videos = super::normalize_pexels(
+            &json!({"videos":[{
+                "id": 3195394,
+                "url": "https://www.pexels.com/video/a-man-looking-at-a-laptop-3195394/",
+                "image": "https://images.pexels.com/videos/3195394/free-video-3195394.jpg",
+                "duration": 15,
+                "user": {"name": "PexelsCreator"},
+                "video_files": [{"file_type": "video/mp4", "quality": "hd", "width": 1920, "height": 1080, "link": "https://videos.pexels.com/3195394.mp4"}]
+            }]}),
+            "videos",
+        );
+        assert_eq!(pexels_videos[0]["title"], "A man looking at a laptop");
+        assert_eq!(
+            pexels_videos[0]["thumbnail_url"],
+            "https://images.pexels.com/videos/3195394/free-video-3195394.jpg"
+        );
+    }
+
+    #[test]
+    fn stale_search_cache_without_normalizer_version_is_refreshed() {
+        let root = test_root();
+        let mut database = Database::open_at(&root).unwrap();
+        add_project(&database, "project-1");
+        let original_request = request(
+            "pixabay",
+            "media.search",
+            json!({"media_type":"videos","query":"guy","per_page":20,"page":1}),
+        );
+        enqueue_validated(&mut database, original_request.clone()).unwrap();
+        let completed_at_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        database.connection.execute(
+            "UPDATE site_jobs SET status='completed',outputs_json=?1,completed_at_ms=?2,updated_at_ms=?2 WHERE request_id=?3",
+            rusqlite::params![
+                json!({"items":[{"id":"48657","title":"Vidéo Pixabay 48657"}]}).to_string(),
+                completed_at_ms,
+                original_request.request_id
+            ],
+        ).unwrap();
+
+        let retry = SiteRequest {
+            request_id: "req-refresh".into(),
+            ..original_request
+        };
+        let result = enqueue_validated(&mut database, retry).unwrap();
+        assert_eq!(result["existing"], false);
+        assert_ne!(result["job"]["request_id"], "req-1");
+        drop(database);
         let _ = std::fs::remove_dir_all(root);
     }
 }

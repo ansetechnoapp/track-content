@@ -35,12 +35,12 @@ Lire d'abord les thèmes, styles et composants Rust existants. Dans la spécific
 | Famille | Décisions à rendre explicites |
 | --- | --- |
 | Typographie | Rôles titre/section/corps/aide, taille logique, poids, interligne, police réellement chargée et glyphes français |
-| Espacement | Marges de page, groupes, champs et actions; échelle cohérente plutôt que valeurs isolées |
+| Espacement | Marges périphériques de coque symétriques (`ui_theme::SHELL_OUTER_MARGIN_X` = 12 pt gauche/droite, `shell_workspace_margin()` / `studio_workspace_margin()`), marges de page, groupes, champs et actions; échelle cohérente plutôt que valeurs isolées |
 | Couleurs | Fond, surface, texte principal/secondaire, bordure, accent, sélection, focus et statuts |
 | Composants | Hauteurs, zones de clic, rayon, icônes, états normal/survol/focus/actif/désactivé |
 | Contenu long | Retour à la ligne, troncature avec accès au texte complet, défilement et largeur minimale |
 
-Une base d'espacements de 4 unités et une petite échelle typographique peuvent servir de point de départ, à adapter au thème accepté. Les unités logiques egui ne sont pas les pixels du PNG : relever `pixels_per_point`, la taille de fenêtre et le facteur Windows. Ne pas convertir une valeur Fluent Web en points egui sans examiner l'échelle et le rendu.
+Une base d'espacements de 4 unités et une petite échelle typographique peuvent servir de point de départ, à adapter au thème accepté. **Respecter la gouttière périphérique extérieure de la fenêtre** (repère standard des applications Electron / IDE bureau : `12 pt` symétriques à gauche et à droite via `ui_theme::SHELL_OUTER_MARGIN_X`, avec barre de titre, barre d'onglets, sidebar, `CentralPanel` et dock alignés sur le même axe vertical) : aucun contrôle ni panneau ne doit toucher le bord physique à `0–1 pt`, et aucune vue Studio ne doit compenser une marge nulle à gauche par un retrait codé en dur à droite. Distinguer cette marge périphérique extérieure (obligatoire sur *tous* les écrans, y compris les timelines pleine largeur) d'un éventuel conteneur centré à largeur maximale réservé aux pages de lecture ou formulaires. Les unités logiques egui ne sont pas les pixels du PNG : relever `pixels_per_point`, la taille de fenêtre et le facteur Windows. Ne pas convertir une valeur Fluent Web en points egui sans examiner l'échelle et le rendu.
 
 Préférer les icônes du système déjà présent. Une icône ambiguë nécessite un nom accessible et un accès au sens; une info-bulle seule ne remplace pas toujours un libellé visible. Vérifier accents, métriques, alignement optique et lisibilité à la taille réelle, sans supposer qu'une police installée est automatiquement chargée par egui.
 

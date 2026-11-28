@@ -1178,11 +1178,14 @@ impl Component {
             })?;
             self.last_bounds = next;
             self.visible = visible;
-            self.set_presentation_phase(if visible {
-                PresentationPhase::Preparing
-            } else {
+            let next_phase = if !visible {
                 PresentationPhase::Hidden
-            });
+            } else if self.presentation_phase == PresentationPhase::Visible && !reassert {
+                PresentationPhase::Visible
+            } else {
+                PresentationPhase::Preparing
+            };
+            self.set_presentation_phase(next_phase);
             self.presentation_error = None;
             self.presentation_error_reported = false;
             self.last_presentation_request = Instant::now();

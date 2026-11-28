@@ -107,6 +107,8 @@ mod editing_studio_text_panel_ui;
 mod editing_studio_tab_bar;
 #[path = "app/editing_studio_theme.rs"]
 mod editing_studio_theme;
+#[path = "app/editing_studio_timeline_chassis.rs"]
+mod editing_studio_timeline_chassis;
 #[path = "app/editing_studio_timeline_cursor.rs"]
 mod editing_studio_timeline_cursor;
 #[path = "app/editing_studio_ui.rs"]
@@ -2505,8 +2507,17 @@ impl eframe::App for TrackContentApp {
             self.navigation_rail(ctx);
         }
         if self.artifacts.jobs.busy() || self.artifacts.job_status.is_some() {
-            egui::TopBottomPanel::top("artifact-access-status").show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
+            egui::TopBottomPanel::top("artifact-access-status")
+                .frame(
+                    egui::Frame::new()
+                        .fill(ctx.style().visuals.panel_fill)
+                        .inner_margin(egui::Margin::symmetric(
+                            crate::ui_theme::SHELL_OUTER_MARGIN_X,
+                            5,
+                        )),
+                )
+                .show(ctx, |ui| {
+                    ui.horizontal_wrapped(|ui| {
                     if self.artifacts.jobs.busy() {
                         ctx.request_repaint_after(Duration::from_millis(100));
                         ui.spinner();
@@ -2562,11 +2573,12 @@ impl eframe::App for TrackContentApp {
             let workspace_frame = match self.shell.screen {
                 Screen::Browser => egui::Frame::new()
                     .fill(ctx.style().visuals.panel_fill)
-                    .inner_margin(egui::Margin::ZERO),
-                Screen::EditingStudio => egui::Frame::new()
-                    .fill(editing_studio_theme::STUDIO_CANVAS())
-                    .inner_margin(egui::Margin::ZERO),
-                _ => egui::Frame::central_panel(&ctx.style()),
+                    .inner_margin(crate::ui_theme::studio_workspace_margin()),
+                Screen::EditingStudio | Screen::Projects => egui::Frame::new()
+                    .fill(editing_studio_theme::APP_BG())
+                    .inner_margin(crate::ui_theme::studio_workspace_margin()),
+                _ => egui::Frame::central_panel(&ctx.style())
+                    .inner_margin(crate::ui_theme::shell_workspace_margin()),
             };
             egui::CentralPanel::default()
                 .frame(workspace_frame)

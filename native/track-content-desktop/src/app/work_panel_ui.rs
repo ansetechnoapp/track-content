@@ -67,11 +67,20 @@ impl TrackContentApp {
                     .max_width(max_width)
                     .resizable(!self.workspaces.panel.expanded)
                     .show_separator_line(!studio_dock)
-                    .frame(egui::Frame::new().fill(if studio_dock {
-                        super::editing_studio_theme::STUDIO_CANVAS()
-                    } else {
-                        ctx.style().visuals.panel_fill
-                    }))
+                    .frame(
+                        egui::Frame::new()
+                            .fill(if studio_dock {
+                                super::editing_studio_theme::STUDIO_CANVAS()
+                            } else {
+                                ctx.style().visuals.panel_fill
+                            })
+                            .inner_margin(egui::Margin {
+                                left: 10,
+                                right: crate::ui_theme::SHELL_OUTER_MARGIN_X,
+                                top: 8,
+                                bottom: crate::ui_theme::STUDIO_OUTER_MARGIN_BOTTOM,
+                            }),
+                    )
                     .show(ctx, |ui| {
                         ui.take_available_space();
                         self.work_panel_contents(ui, ctx, sites_browser_rect, &mut open_history);
@@ -153,7 +162,16 @@ impl TrackContentApp {
                     .min_height(min_height)
                     .max_height(max_height)
                     .resizable(!expanded)
-                    .frame(egui::Frame::new().fill(ctx.style().visuals.panel_fill))
+                    .frame(
+                        egui::Frame::new()
+                            .fill(ctx.style().visuals.panel_fill)
+                            .inner_margin(egui::Margin {
+                                left: crate::ui_theme::SHELL_OUTER_MARGIN_X,
+                                right: crate::ui_theme::SHELL_OUTER_MARGIN_X,
+                                top: 8,
+                                bottom: crate::ui_theme::STUDIO_OUTER_MARGIN_BOTTOM,
+                            }),
+                    )
                     .show(ctx, |ui| {
                         ui.take_available_space();
                         self.work_panel_contents(ui, ctx, sites_browser_rect, &mut open_history);

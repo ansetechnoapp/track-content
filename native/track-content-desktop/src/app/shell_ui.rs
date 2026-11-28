@@ -1091,7 +1091,7 @@ impl TrackContentApp {
                 ui.style_mut().visuals = crate::ui_theme::application_titlebar_visuals();
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.horizontal(|ui| {
-                    ui.add_space(1.0);
+                    ui.add_space(f32::from(crate::ui_theme::SHELL_OUTER_MARGIN_X));
                     let project_panel_toggle_response =
                         super::project_selector_ui::project_panel_toggle_button(
                             ui,
@@ -1585,7 +1585,10 @@ impl TrackContentApp {
                     .frame(
                         egui::Frame::new()
                             .fill(ctx.style().visuals.window_fill)
-                            .inner_margin(egui::Margin::symmetric(14, 4)),
+                            .inner_margin(egui::Margin::symmetric(
+                                crate::ui_theme::SHELL_OUTER_MARGIN_X,
+                                4,
+                            )),
                     )
                     .show(ctx, |ui| {
                         ui.horizontal(|ui| {
@@ -1675,7 +1678,10 @@ impl TrackContentApp {
                 .frame(
                     egui::Frame::new()
                         .fill(ctx.style().visuals.window_fill)
-                        .inner_margin(egui::Margin::symmetric(14, 2)),
+                        .inner_margin(egui::Margin::symmetric(
+                            crate::ui_theme::SHELL_OUTER_MARGIN_X,
+                            2,
+                        )),
                 )
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {

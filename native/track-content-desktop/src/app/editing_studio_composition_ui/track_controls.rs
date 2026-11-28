@@ -1,7 +1,7 @@
 use super::*;
 use crate::editing_studio::{TrackPasteTiming, TrackTransferMode, TrackTransferTarget};
 
-pub(super) fn interact(
+pub(in crate::app) fn interact(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     workspace: &mut StudioWorkspace,

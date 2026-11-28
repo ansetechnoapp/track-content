@@ -1,10 +1,10 @@
+use super::editing_studio_render_ui::format_timestamp;
 use super::editing_studio_theme::*;
 use eframe::egui;
 
-const RULER_HEIGHT: f32 = 24.0;
 const FRAME_REFERENCE_HEIGHT: f32 = 28.0;
-const MIN_MAJOR_LABEL_SPACING: f32 = 72.0;
-const MAJOR_LABEL_WIDTH: f32 = 36.0;
+const MIN_MAJOR_LABEL_SPACING: f32 = 76.0;
+const MAJOR_LABEL_WIDTH: f32 = 62.0;
 const MAJOR_STEPS_SECONDS: [f32; 9] = [1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0];
 
 pub(super) struct EmptyTimelineTrack<'a> {
@@ -185,12 +185,11 @@ fn paint_ruler(
         if is_major {
             paint_grid_line(&painter, x, ruler_rect.bottom(), timeline_rect.bottom());
             if x + 4.0 + MAJOR_LABEL_WIDTH <= timeline_rect.right() {
-                let total_seconds = second.round() as u64;
                 painter.text(
                     egui::pos2(x + 4.0, ruler_rect.top() + 4.0),
                     egui::Align2::LEFT_TOP,
-                    format!("{:02}:{:02}", total_seconds / 60, total_seconds % 60),
-                    egui::FontId::proportional(10.0),
+                    format_timestamp(f64::from(second)),
+                    mono_font(ui.ctx(), TEXT_MONO),
                     TEXT_MUTED(),
                 );
             }

@@ -297,7 +297,7 @@
       {"type":"object","additionalProperties":false,"required":["step_frames"],"properties":{"step_frames":{"type":"object","additionalProperties":false,"required":["frames"],"properties":{"frames":{"type":"integer","minimum":-10000,"maximum":10000,"not":{"const":0}}}}}},
       {"type":"object","additionalProperties":false,"required":["step_seconds"],"properties":{"step_seconds":{"type":"object","additionalProperties":false,"required":["seconds"],"properties":{"seconds":{"type":"number","minimum":-3600,"maximum":3600,"not":{"const":0}}}}}}
     ]},
-    "skillSection":{"enum":["text_motion","video_montage","audio"]},
+    "skillSection":{"enum":["text_motion","video_montage","audio","visual_research"]},
     "skillInput":{"type":"object","additionalProperties":false,"required":["name_fr","category_fr","summary_fr","intent_fr","use_when_fr","prompt_template_fr"],"properties":{"name_fr":{"type":"string","minLength":1,"maxLength":20000,"pattern":"\\S"},"category_fr":{"type":"string","minLength":1,"maxLength":20000,"pattern":"\\S"},"summary_fr":{"type":"string","minLength":1,"maxLength":20000,"pattern":"\\S"},"intent_fr":{"type":"string","minLength":1,"maxLength":20000,"pattern":"\\S"},"use_when_fr":{"type":"string","minLength":1,"maxLength":20000,"pattern":"\\S"},"prompt_template_fr":{"type":"string","minLength":1,"maxLength":20000,"pattern":"\\S"},"markdown_guide":{"type":"string","maxLength":60000,"default":""}}},
     "studioSkillsOperation": {
       "oneOf": [

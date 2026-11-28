@@ -12,6 +12,7 @@ use super::editing_studio_theme::*;
 use crate::editing_studio::{
     Composition, MotionSkillItem, SkillSection, Workspace as StudioWorkspace,
     audio_skills_catalog, motion_skills_catalog, video_montage_skills_catalog,
+    visual_research_skills_catalog,
 };
 
 pub(crate) const TEXT_MOTION_SKILLS_DELETED_KEY: &str =
@@ -19,6 +20,8 @@ pub(crate) const TEXT_MOTION_SKILLS_DELETED_KEY: &str =
 pub(crate) const VIDEO_MONTAGE_SKILLS_DELETED_KEY: &str =
     crate::editing_studio::VIDEO_MONTAGE_SKILLS_DELETED_KEY;
 pub(crate) const AUDIO_SKILLS_DELETED_KEY: &str = crate::editing_studio::AUDIO_SKILLS_DELETED_KEY;
+pub(crate) const VISUAL_RESEARCH_SKILLS_DELETED_KEY: &str =
+    crate::editing_studio::VISUAL_RESEARCH_SKILLS_DELETED_KEY;
 
 pub(crate) fn load_text_motion_skills_deleted() -> BTreeSet<String> {
     if let Ok(database) = crate::storage::Database::open() {
@@ -53,11 +56,23 @@ pub(crate) fn load_audio_skills_deleted() -> BTreeSet<String> {
     BTreeSet::new()
 }
 
+pub(crate) fn load_visual_research_skills_deleted() -> BTreeSet<String> {
+    if let Ok(database) = crate::storage::Database::open() {
+        if let Ok(Some(val)) = database.setting_value(VISUAL_RESEARCH_SKILLS_DELETED_KEY) {
+            if let Ok(set) = serde_json::from_value::<BTreeSet<String>>(val) {
+                return set;
+            }
+        }
+    }
+    BTreeSet::new()
+}
+
 fn last_deleted_id(editor_ui: &EditingStudioUiState, section: SkillSection) -> Option<&str> {
     match section {
         SkillSection::TextMotion => editor_ui.text_motion_skill_last_deleted.as_deref(),
         SkillSection::VideoMontage => editor_ui.video_montage_skill_last_deleted.as_deref(),
         SkillSection::Audio => editor_ui.audio_skill_last_deleted.as_deref(),
+        SkillSection::VisualResearch => editor_ui.visual_research_skill_last_deleted.as_deref(),
     }
 }
 
@@ -268,6 +283,70 @@ pub(super) fn build_audio_skill_copy_prompt(
     composition: &Composition,
 ) -> String {
     crate::editing_studio::audio_skill_copy_prompt(
+        skill,
+        target,
+        &workspace.project_id,
+        workspace.composition.playhead_us,
+        composition,
+    )
+}
+
+pub(super) fn resolve_visual_research_skill_target_context<'a>(
+    state: &super::app_state::ScriptVisualsUiState,
+) -> SkillTargetContext<'a> {
+    let Some(document) = state.document.as_ref() else {
+        return SkillTargetContext::None;
+    };
+    let unillustrated_count = document
+        .passages
+        .iter()
+        .filter(|passage| passage.start_us.is_some())
+        .filter(|passage| {
+            !document.placements.iter().any(|placement| {
+                placement.review_state
+                    != crate::editing_studio::ScriptVisualPlacementReviewState::Reserved
+                    && placement.passage_ids.contains(&passage.passage_id)
+            })
+        })
+        .count();
+
+    let selected_passage = state
+        .selected_passage_id
+        .as_deref()
+        .and_then(|id| document.passage(id))
+        .or_else(|| {
+            state.selected_placement_id.as_deref().and_then(|pid| {
+                document
+                    .placements
+                    .iter()
+                    .find(|pl| pl.placement_id == pid)
+                    .and_then(|pl| pl.passage_ids.first())
+                    .and_then(|id| document.passage(id))
+            })
+        });
+
+    if let Some(passage) = selected_passage {
+        return SkillTargetContext::VisualPassage {
+            passage_id: passage.passage_id.clone(),
+            text: passage.text.clone(),
+            meaning: passage.meaning.clone(),
+            intent: passage.intent.clone(),
+            start_us: passage.start_us,
+            end_us: passage.end_us,
+            unillustrated_count,
+        };
+    }
+
+    SkillTargetContext::None
+}
+
+pub(super) fn build_visual_research_skill_copy_prompt(
+    skill: &MotionSkillItem,
+    target: &SkillTargetContext,
+    workspace: &StudioWorkspace,
+    composition: &Composition,
+) -> String {
+    crate::editing_studio::visual_research_skill_copy_prompt(
         skill,
         target,
         &workspace.project_id,
@@ -1188,7 +1267,365 @@ pub(super) fn audio_skills_panel_contents(
                 }
             }
         });
-    render_skill_manager_modal(ui, ctx, editor_ui, SkillSection::Audio, &base_skills);
+            render_skill_manager_modal(ui, ctx, editor_ui, SkillSection::Audio, &base_skills);
+}
+
+pub(super) fn visual_research_skills_panel_contents(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+    visuals_state: &super::app_state::ScriptVisualsUiState,
+) {
+    let fallback_composition = Composition::blank(&workspace.project_id, "visuels");
+    let composition = workspace
+        .composition
+        .active
+        .as_ref()
+        .unwrap_or(&fallback_composition);
+
+    if !editor_ui.visual_research_skills_loaded {
+        editor_ui.visual_research_skills_deleted = load_visual_research_skills_deleted();
+        editor_ui.visual_research_skills_loaded = true;
+    }
+    ensure_skill_catalogs_loaded(editor_ui);
+    render_skill_soft_delete_error(ui, editor_ui, SkillSection::VisualResearch);
+
+    let target = resolve_visual_research_skill_target_context(visuals_state);
+    let base_skills = visual_research_skills_catalog();
+    let all_skills = editor_ui
+        .skill_catalogs
+        .merge(SkillSection::VisualResearch, base_skills.clone());
+    let restorable_deleted_ids: Vec<String> = editor_ui
+        .visual_research_skills_deleted
+        .iter()
+        .filter(|deleted_id| all_skills.iter().any(|skill| &skill.id == *deleted_id))
+        .cloned()
+        .collect();
+    let skills: Vec<_> = all_skills
+        .iter()
+        .filter(|s| !editor_ui.visual_research_skills_deleted.contains(&s.id))
+        .cloned()
+        .collect();
+
+    egui::ScrollArea::vertical()
+        .id_salt("visual-research-skills-scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let available_width = (ui.available_width() - 2.0).max(120.0);
+            let num_columns = motion_skills_columns_for_width(available_width);
+
+            ui.add_space(2.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "SKILLS VISUELS & RECHERCHE MÉDIA · {}",
+                        skills.len()
+                    ))
+                    .small()
+                    .strong()
+                    .color(ACCENT()),
+                );
+                if ui
+                    .add_enabled(
+                        editor_ui.skill_catalogs_load_error.is_none(),
+                        egui::Button::new("＋ Ajouter"),
+                    )
+                    .on_hover_text("Créer un skill dans ce catalogue")
+                    .clicked()
+                {
+                    open_skill_create(editor_ui, SkillSection::VisualResearch);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.small(
+                        egui::RichText::new(format!(
+                            "{num_columns} colonne{}",
+                            if num_columns > 1 { "s" } else { "" }
+                        ))
+                        .color(TEXT_MUTED()),
+                    );
+                    if !restorable_deleted_ids.is_empty() {
+                        let deleted_count = restorable_deleted_ids.len();
+                        let restore_btn = ui
+                            .button(
+                                egui::RichText::new(format!("↺ Restaurer ({deleted_count})"))
+                                    .small()
+                                    .color(ACCENT()),
+                            )
+                            .on_hover_text("Restaurer toutes les cartes supprimées (clic droit pour restaurer à l’unité)");
+                        if restore_btn.clicked() {
+                            persist_soft_deleted_update(
+                                editor_ui,
+                                SkillSection::VisualResearch,
+                                BTreeSet::new(),
+                                "Toutes les cartes supprimées ont été restaurées.".into(),
+                            );
+                        }
+                        let mut restore_single_id = None;
+                        restore_btn.context_menu(|ui| {
+                            if ui.button("Tout restaurer").clicked() {
+                                if persist_soft_deleted_update(
+                                    editor_ui,
+                                    SkillSection::VisualResearch,
+                                    BTreeSet::new(),
+                                    "Toutes les cartes supprimées ont été restaurées.".into(),
+                                ) {
+                                    ui.close();
+                                }
+                            }
+                            ui.separator();
+                            for del_id in &restorable_deleted_ids {
+                                let name = all_skills
+                                    .iter()
+                                    .find(|s| &s.id == del_id)
+                                    .map_or_else(|| del_id.as_str(), |s| s.name_fr.as_str());
+                                if ui.button(format!("Restaurer \"{name}\"")).clicked() {
+                                    restore_single_id = Some(del_id.clone());
+                                    ui.close();
+                                }
+                            }
+                        });
+                        if let Some(id) = restore_single_id {
+                            let mut updated = editor_ui.visual_research_skills_deleted.clone();
+                            updated.remove(&id);
+                            let name = all_skills
+                                .iter()
+                                .find(|s| s.id == id)
+                                .map_or_else(|| id.clone(), |s| s.name_fr.clone());
+                            persist_soft_deleted_update(
+                                editor_ui,
+                                SkillSection::VisualResearch,
+                                updated,
+                                format!("Carte \"{name}\" restaurée."),
+                            );
+                        }
+                    }
+                });
+            });
+            if let Some(error) = editor_ui.skill_catalogs_load_error.clone() {
+                ui.horizontal(|ui| {
+                    ui.colored_label(
+                        ERROR(),
+                        format!("Gestion des skills indisponible : {error}"),
+                    );
+                    if ui.small_button("Réessayer").clicked() {
+                        retry_skill_catalogs_load(editor_ui);
+                    }
+                });
+            }
+            ui.small("Choisis une méthode de recherche Internet ou d'archive, puis copie la consigne pour l'agent sur le passage sélectionné.");
+            ui.add_space(6.0);
+
+            egui::Frame::new()
+                .fill(PANEL_RAISED())
+                .stroke(egui::Stroke::new(1.0, SEPARATOR()))
+                .corner_radius(egui::CornerRadius::same(RADIUS_CONTROL))
+                .inner_margin(egui::Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.small(egui::RichText::new("Cible :").strong().color(TEXT()));
+                        match &target {
+                            SkillTargetContext::VisualPassage {
+                                text,
+                                start_us,
+                                end_us,
+                                unillustrated_count,
+                                ..
+                            } => {
+                                let timing = match (start_us, end_us) {
+                                    (Some(s), Some(e)) => format!(
+                                        " ({:.2}s–{:.2}s)",
+                                        *s as f64 / 1_000_000.0,
+                                        *e as f64 / 1_000_000.0
+                                    ),
+                                    _ => " (non minuté)".to_owned(),
+                                };
+                                let excerpt = truncate_skill_title(text, 72);
+                                ui.small(
+                                    egui::RichText::new(format!(
+                                        "\"{excerpt}\"{timing} · {unillustrated_count} à illustrer"
+                                    ))
+                                    .color(ACCENT()),
+                                );
+                            }
+                            _ => {
+                                let unillustrated_count = visuals_state
+                                    .document
+                                    .as_ref()
+                                    .map_or(0, |doc| {
+                                        doc.passages
+                                            .iter()
+                                            .filter(|p| p.start_us.is_some())
+                                            .filter(|p| {
+                                                !doc.placements.iter().any(|pl| {
+                                                    pl.review_state
+                                                        != crate::editing_studio::ScriptVisualPlacementReviewState::Reserved
+                                                        && pl.passage_ids.contains(&p.passage_id)
+                                                })
+                                            })
+                                            .count()
+                                    });
+                                ui.small(
+                                    egui::RichText::new(format!(
+                                        "Aucun passage sélectionné (clique un passage dans Script & Passages ou la timeline · {unillustrated_count} à illustrer)"
+                                    ))
+                                    .color(TEXT_MUTED()),
+                                );
+                            }
+                        }
+                    });
+                });
+            ui.add_space(6.0);
+
+            let mut categories: Vec<String> = Vec::new();
+            for s in &skills {
+                if !categories.contains(&s.category_fr) {
+                    categories.push(s.category_fr.clone());
+                }
+            }
+            if let Some(selected_cat) = &editor_ui.visual_research_skill_selected_category {
+                if !categories.contains(selected_cat) {
+                    editor_ui.visual_research_skill_selected_category = None;
+                }
+            }
+
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+                let all_active = editor_ui.visual_research_skill_selected_category.is_none();
+                if ui
+                    .selectable_label(
+                        all_active,
+                        egui::RichText::new(format!("Tous ({})", skills.len())).small(),
+                    )
+                    .clicked()
+                {
+                    editor_ui.visual_research_skill_selected_category = None;
+                }
+                for cat in &categories {
+                    let count = skills.iter().filter(|s| &s.category_fr == cat).count();
+                    let is_active = editor_ui
+                        .visual_research_skill_selected_category
+                        .as_deref()
+                        == Some(cat.as_str());
+                    if ui
+                        .selectable_label(
+                            is_active,
+                            egui::RichText::new(format!("{cat} ({count})")).small(),
+                        )
+                        .clicked()
+                    {
+                        editor_ui.visual_research_skill_selected_category =
+                            if is_active { None } else { Some(cat.clone()) };
+                    }
+                }
+            });
+            ui.add_space(6.0);
+
+            let mut undo_delete_id = None;
+            let mut dismiss_notice = false;
+            if let Some(notice) = editor_ui.visual_research_skill_copied_notice.clone() {
+                let last_del = editor_ui.visual_research_skill_last_deleted.clone();
+                egui::Frame::new()
+                    .fill(PANEL_RAISED())
+                    .stroke(egui::Stroke::new(1.0, ACCENT()))
+                    .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
+                    .inner_margin(egui::Margin::symmetric(8, 4))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(&notice).small().color(ACCENT()));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("✕").clicked() {
+                                    dismiss_notice = true;
+                                }
+                                if let Some(last_del) = &last_del {
+                                    if editor_ui.visual_research_skills_deleted.contains(last_del) {
+                                        ui.separator();
+                                        if ui
+                                            .button(
+                                                egui::RichText::new("↺ Annuler la suppression")
+                                                    .small()
+                                                    .color(ACCENT()),
+                                            )
+                                            .clicked()
+                                        {
+                                            undo_delete_id = Some(last_del.clone());
+                                        }
+                                    }
+                                }
+                            });
+                        });
+                    });
+                ui.add_space(6.0);
+            }
+            if dismiss_notice {
+                editor_ui.visual_research_skill_copied_notice = None;
+            }
+            if let Some(id) = undo_delete_id {
+                let mut updated = editor_ui.visual_research_skills_deleted.clone();
+                updated.remove(&id);
+                let name = all_skills
+                    .iter()
+                    .find(|s| s.id == id)
+                    .map_or_else(|| id.clone(), |s| s.name_fr.clone());
+                persist_soft_deleted_update(
+                    editor_ui,
+                    SkillSection::VisualResearch,
+                    updated,
+                    format!("Suppression annulée, \"{name}\" est réapparue."),
+                );
+            }
+
+            let gap = 8.0;
+            let total_gaps = gap * (num_columns as f32 - 1.0);
+            let card_width = ((available_width - total_gaps) / num_columns as f32).max(120.0);
+
+            let displayed_skills: Vec<_> = if let Some(cat) =
+                &editor_ui.visual_research_skill_selected_category
+            {
+                skills.iter().filter(|s| &s.category_fr == cat).cloned().collect()
+            } else {
+                skills.clone()
+            };
+
+            if displayed_skills.is_empty() {
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new("Aucun skill disponible dans cette catégorie.")
+                        .small()
+                        .color(TEXT_MUTED()),
+                );
+            } else {
+                for chunk in displayed_skills.chunks(num_columns) {
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        for skill in chunk {
+                            ui.vertical(|ui| {
+                                ui.set_width(card_width);
+                                ui.set_max_width(card_width);
+                                render_visual_research_skill_card(
+                                    ui,
+                                    ctx,
+                                    workspace,
+                                    editor_ui,
+                                    composition,
+                                    &target,
+                                    skill,
+                                    card_width,
+                                );
+                            });
+                        }
+                    });
+                    ui.add_space(gap);
+                }
+            }
+        });
+    render_skill_manager_modal(
+        ui,
+        ctx,
+        editor_ui,
+        SkillSection::VisualResearch,
+        &base_skills,
+    );
 }
 
 pub(super) struct SkillCardLabels<'a> {
@@ -1657,6 +2094,84 @@ pub(super) fn render_audio_skill_card(
     }
 }
 
+pub(super) fn render_visual_research_skill_card(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+    composition: &Composition,
+    target: &SkillTargetContext,
+    skill: &MotionSkillItem,
+    card_width: f32,
+) {
+    let is_guide_open = editor_ui.visual_research_skill_guide_open.as_deref() == Some(&skill.id);
+    let copy_prompt =
+        build_visual_research_skill_copy_prompt(skill, target, workspace, composition);
+    let inner_margin: i8 = 6;
+    let content_width = (card_width - f32::from(inner_margin) * 2.0).max(60.0);
+
+    let SkillCardActions {
+        copy: trigger_copy,
+        guide: trigger_guide_toggle,
+        edit: trigger_edit,
+        delete: trigger_delete,
+    } = egui::Frame::new()
+        .fill(PANEL())
+        .stroke(egui::Stroke::new(
+            1.0,
+            if is_guide_open { ACCENT() } else { SEPARATOR() },
+        ))
+        .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
+        .inner_margin(egui::Margin::same(inner_margin))
+        .show(ui, |ui| {
+            ui.set_width(content_width);
+            ui.set_max_width(content_width);
+            ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
+
+            render_skill_card_content(
+                ui,
+                skill,
+                content_width,
+                is_guide_open,
+                SkillCategoryPresentation::Badge,
+                &SkillCardLabels {
+                    copy_tip: "Copier la consigne complète de recherche visuelle pour l'agent",
+                    guide_tip: "Consulter le guide de recherche visuelle (.md)",
+                    guide_tip_open: "Masquer le guide de recherche visuelle (.md)",
+                    edit_tip: "Modifier ce skill visuel",
+                    delete_tip: "Gérer la suppression de ce skill visuel",
+                    json_dir: "visual-skills",
+                    can_edit: editor_ui.skill_catalogs_load_error.is_none(),
+                },
+            )
+        })
+        .inner;
+
+    if trigger_copy {
+        ctx.copy_text(copy_prompt);
+        editor_ui.visual_research_skill_copied_notice = Some(format!(
+            "Consigne de recherche pour \"{}\" copiée dans le presse-papier !",
+            skill.name_fr
+        ));
+    }
+    if trigger_guide_toggle {
+        if is_guide_open {
+            editor_ui.visual_research_skill_guide_open = None;
+        } else {
+            editor_ui
+                .visual_research_skill_expanded
+                .insert(skill.id.clone());
+            editor_ui.visual_research_skill_guide_open = Some(skill.id.clone());
+        }
+    }
+    if trigger_edit {
+        open_skill_edit(editor_ui, SkillSection::VisualResearch, skill);
+    }
+    if trigger_delete {
+        open_skill_delete(editor_ui, SkillSection::VisualResearch, skill);
+    }
+}
+
 pub(super) fn parse_numbered_markdown_line(line: &str) -> Option<(&str, &str)> {
     let dot_index = line.find(". ")?;
     let prefix = &line[..dot_index];
@@ -1824,6 +2339,40 @@ pub(super) fn audio_skill_guide_modal(
     );
 }
 
+pub(super) fn visual_research_skill_guide_modal(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+    visuals_state: &super::app_state::ScriptVisualsUiState,
+) {
+    let Some(guide_skill_id) = editor_ui.visual_research_skill_guide_open.clone() else {
+        return;
+    };
+    ensure_skill_catalogs_loaded(editor_ui);
+    let all_skills = editor_ui
+        .skill_catalogs
+        .merge(SkillSection::VisualResearch, visual_research_skills_catalog());
+    let Some(skill) = all_skills.into_iter().find(|s| s.id == guide_skill_id) else {
+        editor_ui.visual_research_skill_guide_open = None;
+        return;
+    };
+
+    render_skill_guide_modal_window(
+        ui,
+        ctx,
+        workspace,
+        &skill,
+        "editing-studio-visual-research-skill-guide-modal",
+        |workspace, composition| {
+            let target = resolve_visual_research_skill_target_context(visuals_state);
+            build_visual_research_skill_copy_prompt(&skill, &target, workspace, composition)
+        },
+        &mut editor_ui.visual_research_skill_guide_open,
+        &mut editor_ui.visual_research_skill_copied_notice,
+    );
+}
+
 fn render_skill_guide_modal_window(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -1962,7 +2511,17 @@ fn render_skill_guide_modal_window(
         ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
 
     if copy_requested {
-        if let Some(composition) = workspace.composition.active.as_ref() {
+        let fallback_composition = workspace
+            .composition
+            .active
+            .is_none()
+            .then(|| Composition::blank(&workspace.project_id, "atelier"));
+        if let Some(composition) = workspace
+            .composition
+            .active
+            .as_ref()
+            .or(fallback_composition.as_ref())
+        {
             let prompt = prompt_builder(workspace, composition);
             ctx.copy_text(prompt);
             *copied_notice_state = Some(format!(
@@ -2185,5 +2744,64 @@ mod tests {
                 skill.id
             );
         }
+    }
+
+    #[test]
+    fn visual_research_skills_catalog_and_prompt_generation() {
+        let skills = visual_research_skills_catalog();
+        assert_eq!(skills.len(), 8);
+
+        let router = skills
+            .iter()
+            .find(|s| s.id == "web_media_research_router")
+            .expect("web_media_research_router missing");
+        assert_eq!(router.category_fr, "Routeur");
+
+        let mut visuals_state = super::super::app_state::ScriptVisualsUiState::default();
+        assert!(matches!(
+            resolve_visual_research_skill_target_context(&visuals_state),
+            SkillTargetContext::None
+        ));
+
+        let text = "La lumière traverse la vieille ville";
+        let mut doc = crate::editing_studio::ScriptVisualDocument::new("proj-visuals");
+        doc.passages.push(crate::editing_studio::ScriptVisualPassage {
+            passage_id: "passage-01".into(),
+            start_char: 0,
+            end_char: text.chars().count(),
+            text: text.into(),
+            meaning: "Plan d'ouverture atmosphérique".into(),
+            intent: "Établir le décor historique".into(),
+            script_sha256: crate::editing_studio::script_sha256(text),
+            word_cues: Vec::new(),
+            start_us: Some(1_000_000),
+            end_us: Some(4_500_000),
+            timing_basis: Some(crate::editing_studio::VisualTimingBasis::Manual),
+            decision: crate::editing_studio::VisualDecision::Unresolved,
+            needs_review: false,
+            timing_needs_review: false,
+            linked_text_passage_id: None,
+        });
+        visuals_state.document = Some(doc);
+        visuals_state.selected_passage_id = Some("passage-01".into());
+
+        let target = resolve_visual_research_skill_target_context(&visuals_state);
+        assert!(matches!(
+            target,
+            SkillTargetContext::VisualPassage {
+                ref passage_id,
+                unillustrated_count: 1,
+                ..
+            } if passage_id == "passage-01"
+        ));
+
+        let workspace = StudioWorkspace::default();
+        let composition = Composition::blank("proj-visuals", "Montage principal");
+        let prompt =
+            build_visual_research_skill_copy_prompt(router, &target, &workspace, &composition);
+        assert!(prompt.contains("visual-skills/web_media_research_router.md"));
+        assert!(prompt.contains("La lumière traverse la vieille ville"));
+        assert!(prompt.contains("1.00 s → 4.50 s"));
+        assert!(prompt.contains("Passages restants à illustrer** : 1"));
     }
 }

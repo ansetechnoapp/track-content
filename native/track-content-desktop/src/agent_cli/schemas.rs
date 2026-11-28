@@ -644,6 +644,7 @@ mod tests {
 
         for command in [
             request(serde_json::json!({"action":"studio_skills_control","project_id":"project-a","operation":{"action":"create","section":"audio","skill":skill}})),
+            request(serde_json::json!({"action":"studio_skills_control","project_id":"project-a","operation":{"action":"create","section":"visual_research","skill":skill}})),
             request(serde_json::json!({"action":"studio_skills_control","project_id":"project-a","operation":{"action":"hard_delete","section":"audio","id":"skill-1","confirm":true}})),
             request(serde_json::json!({"action":"studio_capcut_control","project_id":"project-a","operation":{"action":"run_preflight"}})),
             request(serde_json::json!({"action":"studio_capcut_control","project_id":"project-a","operation":{"action":"set_transition_workspace","open":false}})),
@@ -674,7 +675,7 @@ mod tests {
             serde_json::json!({"schema_version":1,"action":"update","section":"text_motion","skill_id":"skill-1","skill":skill}),
             serde_json::json!({"schema_version":1,"action":"soft_delete","section":"audio","skill_id":"skill-1"}),
             serde_json::json!({"schema_version":1,"action":"restore","section":"video_montage","skill_id":"skill-1"}),
-            serde_json::json!({"schema_version":1,"action":"restore_all","section":"audio"}),
+            serde_json::json!({"schema_version":1,"action":"restore_all","section":"visual_research"}),
             serde_json::json!({"schema_version":1,"action":"hard_delete","section":"audio","skill_id":"skill-1","confirm":true}),
         ] {
             assert!(edit.is_valid(&valid), "valid skills edit rejected: {valid}");
@@ -699,6 +700,7 @@ mod tests {
             serde_json::json!({"schema_version":1,"project_id":"project-1","composition_id":"comp-1","section":"audio","skill_id":"skill-1"}),
             serde_json::json!({"schema_version":1,"project_id":"project-1","composition_id":"comp-1","section":"text_motion","skill_id":"skill-1","playhead_us":12000000,"clip_id":"clip-1"}),
             serde_json::json!({"schema_version":1,"project_id":"project-1","composition_id":"comp-1","section":"video_montage","skill_id":"skill-1","clip_id":null}),
+            serde_json::json!({"schema_version":1,"project_id":"project-1","composition_id":"comp-1","section":"visual_research","skill_id":"skill-1"}),
         ] {
             assert!(prompt.is_valid(&valid), "valid prompt request rejected: {valid}");
         }

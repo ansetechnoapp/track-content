@@ -9,6 +9,8 @@ pub(crate) const TEXT_MOTION_SKILLS_DELETED_KEY: &str = "editing_studio_text_mot
 pub(crate) const VIDEO_MONTAGE_SKILLS_DELETED_KEY: &str =
     "editing_studio_video_montage_skills_deleted";
 pub(crate) const AUDIO_SKILLS_DELETED_KEY: &str = "editing_studio_audio_skills_deleted";
+pub(crate) const VISUAL_RESEARCH_SKILLS_DELETED_KEY: &str =
+    "editing_studio_visual_research_skills_deleted";
 const RETIRED_SKILL_IDS: &[&str] = &["voicebooking_voiceover"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -17,6 +19,7 @@ pub(crate) enum SkillSection {
     TextMotion,
     VideoMontage,
     Audio,
+    VisualResearch,
 }
 
 impl SkillSection {
@@ -25,6 +28,7 @@ impl SkillSection {
             Self::TextMotion => TEXT_MOTION_SKILLS_DELETED_KEY,
             Self::VideoMontage => VIDEO_MONTAGE_SKILLS_DELETED_KEY,
             Self::Audio => AUDIO_SKILLS_DELETED_KEY,
+            Self::VisualResearch => VISUAL_RESEARCH_SKILLS_DELETED_KEY,
         }
     }
 
@@ -33,6 +37,7 @@ impl SkillSection {
             Self::TextMotion => "Texte & motion design",
             Self::VideoMontage => "Montage vidéo",
             Self::Audio => "Audio & voix",
+            Self::VisualResearch => "Visuels & recherche média",
         }
     }
 
@@ -67,6 +72,8 @@ pub(crate) struct SkillCatalogsState {
     video_montage: SkillCatalogData,
     #[serde(default)]
     audio: SkillCatalogData,
+    #[serde(default)]
+    visual_research: SkillCatalogData,
 }
 
 impl SkillCatalogsState {
@@ -76,6 +83,7 @@ impl SkillCatalogsState {
             SkillSection::TextMotion,
             SkillSection::VideoMontage,
             SkillSection::Audio,
+            SkillSection::VisualResearch,
         ] {
             let catalog = self.section_mut(section);
             for retired_id in RETIRED_SKILL_IDS {
@@ -102,6 +110,7 @@ impl SkillCatalogsState {
             SkillSection::TextMotion => &self.text_motion,
             SkillSection::VideoMontage => &self.video_montage,
             SkillSection::Audio => &self.audio,
+            SkillSection::VisualResearch => &self.visual_research,
         }
     }
 
@@ -110,6 +119,7 @@ impl SkillCatalogsState {
             SkillSection::TextMotion => &mut self.text_motion,
             SkillSection::VideoMontage => &mut self.video_montage,
             SkillSection::Audio => &mut self.audio,
+            SkillSection::VisualResearch => &mut self.visual_research,
         }
     }
 
@@ -288,6 +298,10 @@ mod tests {
             (
                 SkillSection::Audio,
                 crate::editing_studio::audio_skills_catalog(),
+            ),
+            (
+                SkillSection::VisualResearch,
+                crate::editing_studio::visual_research_skills_catalog(),
             ),
         ];
         let mut owners = BTreeMap::new();
