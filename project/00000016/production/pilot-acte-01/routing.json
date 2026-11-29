@@ -1,0 +1,434 @@
+{
+  "schema_version": 1,
+  "format": "track-content-visual-routing-v1",
+  "project_id": "projet-93c33ff9-7199-4c6b-9bac-4342b2502069",
+  "document_id": "c5a81d4f-df37-471c-a2ff-8f612927a38d",
+  "document_revision": 8,
+  "act_id": "acte-01",
+  "summary": {
+    "beat_count": 20,
+    "total_duration_us": 109290913,
+    "minimum_distinct_assets_required": 8,
+    "max_reuse_per_media": 2,
+    "max_static_image_exposure_us": 6000000,
+    "zero_static_image_policy": true,
+    "by_skill": {
+      "search_stock_video_public": 1,
+      "search_wikimedia_archives": 18,
+      "search_svg_vectors_icons": 1
+    },
+    "by_medium": {
+      "video_clip": 1,
+      "local_image": 18,
+      "motion_graphic": 1
+    }
+  },
+  "beats": [
+    {
+      "index": 1,
+      "passage_id": "16761017-7f04-4dba-b94a-28ef10eb0fc9",
+      "act_id": "acte-01",
+      "act_label": "Prologue : les quatre écarts",
+      "start_us": 411291,
+      "end_us": 5266667,
+      "duration_us": 4855376,
+      "text": "5 septembre 2012. Haute-Savoie. Au bout de la route forestière de la Combe",
+      "visual_role": "broll_action",
+      "target_medium": "video_clip",
+      "skill": "search_stock_video_public",
+      "visual_brief": "Aerial forested valley Haute-Savoie Combe d Ire",
+      "requires_motion_animation": false,
+      "recommended_motion": null,
+      "provider_commands": [
+        "node native/track-content-desktop/agent-control.mjs --orientation horizontal broll-search pexels \"Aerial forested valley Haute-Savoie Combe d Ire\"",
+        "node native/track-content-desktop/agent-control.mjs --resolution 4k broll-search pixabay \"Aerial forested valley Haute-Savoie Combe d Ire\""
+      ],
+      "warnings": []
+    },
+    {
+      "index": 2,
+      "passage_id": "fb98e18c-900c-421a-a5cb-6f6b16415f47",
+      "act_id": "acte-01",
+      "act_label": "Prologue : les quatre écarts",
+      "start_us": 5266667,
+      "end_us": 10690000,
+      "duration_us": 5423333,
+      "text": " d'Ire, au-dessus du lac d'Annecy, le goudron s'arrête. Un parking en cul-de-sac, des graviers,",
+      "visual_role": "archive_proof",
+      "target_medium": "local_image",
+      "skill": "search_wikimedia_archives",
+      "visual_brief": "Haute-Savoie / Chevaline / dossier",
+      "requires_motion_animation": true,
+      "recommended_motion": "keyframes_zoom_pan_plus_transition_or_overlay",
+      "provider_commands": [
+        "node tools/media-archive-search.mjs --provider wikimedia --query \"Haute-Savoie / Chevaline / dossier\" --kind image --limit 8"
+      ],
+      "warnings": []
+    },
+    {
+      "index": 3,
+      "passage_id": "00e55361-c32a-46d8-9d23-7979fc153cce",
+      "act_id": "acte-01",
+      "act_label": "Prologue : les quatre écarts",
+      "start_us": 10690000,
+      "end_us": 15580000,
+      "duration_us": 4890000,
+      "text": " un mur de sapins. Peu avant 16 heures, un cycliste britannique, ancien militaire de la Royal Air",
+      "visual_role": "archive_proof",
+      "target_medium": "local_image",
+      "skill": "search_wikimedia_archives",
+      "visual_brief": "Haute-Savoie / Chevaline / dossier",
+      "requires_motion_animation": true,
+      "recommended_motion": "keyframes_zoom_pan_plus_transition_or_overlay",
+      "provider_commands": [
+        "node tools/media-archive-search.mjs --provider wikimedia --query \"Haute-Savoie / Chevaline / dossier\" --kind image --limit 8"
+      ],
+      "warnings": []
+    },
+    {
+      "index": 4,
+      "passage_id": "b1c50f93-dc24-47b4-99dd-de6e405a1e95",
+      "act_id": "acte-01",
+      "act_label": "Prologue : les quatre écarts",
+      "start_us": 15580000,
+      "end_us": 20430000,
+      "duration_us": 4850000,
+      "text": " Force, y débouche au terme de la montée. Il s'attend au silence de la montagne. Il",
+      "visual_role": "archive_proof",
+      "target_medium": "local_image",
+      "skill": "search_wikimedia_archives",
+      "visual_brief": "Haute-Savoie / Chevaline / dossier",
+      "requires_motion_animation": true,
+      "recommended_motion": "keyframes_zoom_pan_plus_transition_or_overlay",
+      "provider_commands": [
+        "node tools/media-archive-search.mjs --provider wikimedia --query \"Haute-Savoie / Chevaline / dossier\" --kind image --limit 8"
+      ],
+      "warnings": []
+    },
+    {
+      "index": 5,
+      "passage_id": "d2864d23-52bb-44f9-a339-b58c4e17127a",
+      "act_id": "acte-01",
+      "act_label": "Prologue : les quatre écarts",
+      "start_us": 20430000,
+      "end_us": 25596000,
+      "duration_us": 5166000,
+      "text": " découvre un break BMW enfoncé dans le talus, le moteur encore en marche, des vitres brisées.",
+      "visual_role": "archive_proof",
+      "target_medium": "local_image",
+      "skill": "search_wikimedia_archives",
+      "visual_brief": "Haute-Savoie / Chevaline / dossier",
+      "requires_motion_animation": true,
+      "recommended_motion": "keyframes_zoom_pan_plus_transition_or_overlay",
+      "provider_commands": [
+        "node tools/media-archive-search.mjs --provider wikimedia --query \"Haute-Savoie / Chevaline / dossier\" --kind image --limit 8"
+      ],
+      "warnings": []
+    },
+    {
+      "index": 6,
+      "passage_id": "ddb88120-7f3c-4f90-87af-036e27768344",
+      "act_id": "acte-01",
+      "act_label": "Prologue : les quatre écarts",
+      "start_us": 25596000,
+      "end_us": 30500000,
+      "duration_us": 4904000,
+      "text": " Des corps. Quatre personnes sont mortes. Une fillette de sept ans est grièvement blessée. Et",
+      "visual_role": "archive_proof",
+      "target_medium": "local_image",
+      "skill": "search_wikimedia_archives",
+      "visual_brief": "Haute-Savoie / Chevaline / dossier",
+      "requires_motion_animation": true,
+      "recommended_motion": "keyframes_zoom_pan_plus_transition_or_overlay",
+      "provider_commands": [
+        "node tools/media-archive-search.mjs --provider wikimedia --query \"Haute-Savoie / Chevaline / dossier\" --kind image --limit 8"
+      ],
+      "warnings": []
+    },
+    {
+      "index": 7,
+      "passage_id": "b832dad6-dfb6-4506-b314-86972107c605",
+      "act_id": "acte-01",
+      "act_label": "Prologue : les quatre écarts",
+      "start_us": 30500000,
+      "end_us": 34142040,
+      "duration_us": 3642040,
+      "text": " une deuxième, âgée de quatre ans, ne sera retrouvée que plus de huit heures plus tard.",
+      "visual_role": "archive_proof",
+      "target_medium": "local_image",
+      "skill": "search_wikimedia_archives",
+      "visual_brief": "Haute-Savoie / Chevaline / dossier",
+      "requires_motion_animation": true,
+      "recommended_motion": "keyframes_zoom_pan_plus_transition_or_overlay",
+      "provider_commands": [
+        "node tools/media-archive-search.mjs --provider wikimedia --query \"Haute-Savoie / Chevaline / dossier\" --kind image --limit 8"
+      ],
+      "warnings": []
+    },
+    {
+      "index": 8,
+      "passage_id": "53a7699c-7632-4067-b140-f2d3cc11988b",
+      "act_id": "acte-01",
+      "act_label": "Prologue : les quatre écarts",
+      "start_us": 34661123,
+      "end_us": 40160000,
+      "duration_us": 5498877,
+      "text": "On peut facilement raconter cette affaire comme une histoire déjà résolue : un tueur, un mobile, une chronologie",
+      "visual_role": "archive_proof",
+      "target_medium": "local_image",
+      "skill": "search_wikimedia_archives",
+      "visual_brief": "Haute-Savoie / Chevaline / dossier",
+      "requires_motion_animation": true,
+      "recommended_motion": "keyframes_zoom_pan_plus_transition_or_overlay",
+      "provider_commands": [
+        "node tools/media-archive-search.mjs --provider wikimedia --query \"Haute-Savoie / Chevaline / dossier\" --kind image --limit 8"
+      ],
+      "warnings": []
+    },
+    {
+      "index": 9,
+      "passage_id": "f299a418-3913-4227-b18e-c7413cda5b06",
+      "act_id": "acte-01",
+      "act_label": "Prologue : les quatre écarts",
+      "start_us": 40160000,
+      "end_us": 45580000,
+      "duration_us": 5420000,
+      "text": " nette. Mais les sources publiques laissent plusieurs questions ouvertes. On va distinguer les faits rapportés,",
+      "visual_role": "archive_proof",
+      "target_medium": "local_image",
+      "skill": "search_wikimedia_archives",
+      "visual_brief": "Haute-Savoie / Chevaline / dossier",
+      "requires_motion_animation": true,
+      "recommended_motion": "keyframes_zoom_pan_plus_transition_or_overlay",
+      "provider_commands": [
+        "node tools/media-archive-search.mjs --provider wikimedia --query \"Haute-Savoie / Chevaline / dossier\" --kind image --limit 8"
+      ],
+      "warnings": []
+    },
+    {
+      "index": 10,
+      "passage_id": "7732851c-632a-422f-8ca2-43f6490c911d",
+      "act_id": "acte-01",
+      "act_label": "Prologue : les quatre écarts",
+      "start_us": 45580000,
+      "end_us": 51498623,
+      "duration_us": 5918623,
+      "text": " les déductions et ce qui demeure inconnu. Je vous en donne quatre dès maintenant. Gardez-les : ils reviendront.",
+      "visual_role": "archive_proof",
+      "target_medium": "local_image",
+      "skill": "search_wikimedia_archives",
+      "visual_brief": "Haute-Savoie / Chevaline / dossier",
+      "requires_motion_animation": true,
+      "recommended_motion": "keyframes_zoom_pan_plus_transition_or_overlay",
+      "provider_commands": [
+        "node tools/media-archive-search.mjs --provider wikimedia --query \"Haute-Savoie / Chevaline / dossier\" --kind image --limit 8"
+      ],
+      "warnings": []
+    },
+    {
+      "index": 11,
+      "passage_id": "9209c11b-64bd-448a-9469-881a2803fe24",
+      "act_id": "acte-01",
+      "act_label": "Prologue : les quatre écarts",
+      "start_us": 52029914,
+      "end_us": 57500000,
+      "duration_us": 5470086,
+      "text": "Combien de temps a duré la fusillade ? En 2025, la presse rapporte une estimation de 60 à",
+      "visual_role": "archive_proof",
+      "target_medium": "local_image",
+      "skill": "search_wikimedia_archives",
+      "visual_brief": "Haute-Savoie / Chevaline / dossier",
+      "requires_motion_animation": true,
+      "recommended_motion": "keyframes_zoom_pan_plus_transition_or_overlay",
+      "provider_commands": [
+        "node tools/media-archive-search.mjs --provider wikimedia --query \"Haute-Savoie / Chevaline / dossier\" --kind image --limit 8"
+      ],
+      "warnings": []
+    },
+    {
+      "index": 12,
+      "passage_id": "ca034d06-84f0-43be-bc02-0fa92cab3e77",
+      "act_id": "acte-01",
+      "act_label": "Prologue : les quatre écarts",
+      "start_us": 57500000,
+      "end_us": 62980000,
+      "duration_us": 5480000,
+      "text": " 90 secondes pour une série de 21 tirs, à la suite d'une reconstitution et d'observations d'un expert. Ce n'est",
+      "visual_role": "archive_proof",
+      "target_medium": "local_image",
+      "skill": "search_wikimedia_archives",
+      "visual_brief": "Haute-Savoie / Chevaline / dossier",
+      "requires_motion_animation": true,
+      "recommended_motion": "keyframes_zoom_pan_plus_transition_or_overlay",
+      "provider_commands": [
+        "node tools/media-archive-search.mjs --provider wikimedia --query \"Haute-Savoie / Chevaline / dossier\" --kind image --limit 8"
+      ],
+      "warnings": []
+    },
+    {
+      "index": 13,
+      "passage_id": "4625a1c8-bd90-40c1-b688-e44f67889939",
+      "act_id": "acte-01",
+      "act_label": "Prologue : les quatre écarts",
+      "start_us": 62980000,
+      "end_us": 68640000,
+      "duration_us": 5660000,
+      "text": " pas la durée totale entre l'arrivée des victimes et l'appel aux secours. Un article de 2012 rapporte 25 douilles",
+      "visual_role": "archive_proof",
+      "target_medium": "local_image",
+      "skill": "search_wikimedia_archives",
+      "visual_brief": "Haute-Savoie / Chevaline / dossier",
+      "requires_motion_animation": true,
+      "recommended_motion": "keyframes_zoom_pan_plus_transition_or_overlay",
+      "provider_commands": [
+        "node tools/media-archive-search.mjs --provider wikimedia --query \"Haute-Savoie / Chevaline / dossier\" --kind image --limit 8"
+      ],
+      "warnings": []
+    },
+    {
+      "index": 14,
+      "passage_id": "584a6bd8-25dd-44f6-89a2-477b0be17d8a",
+      "act_id": "acte-01",
+      "act_label": "Prologue : les quatre écarts",
+      "start_us": 68640000,
+      "end_us": 74040000,
+      "duration_us": 5400000,
+      "text": " retrouvées. Des articles ultérieurs parlent de 21 tirs ou projectiles. Ces nombres ne désignent pas",
+      "visual_role": "archive_proof",
+      "target_medium": "local_image",
+      "skill": "search_wikimedia_archives",
+      "visual_brief": "Haute-Savoie / Chevaline / dossier",
+      "requires_motion_animation": true,
+      "recommended_motion": "keyframes_zoom_pan_plus_transition_or_overlay",
+      "provider_commands": [
+        "node tools/media-archive-search.mjs --provider wikimedia --query \"Haute-Savoie / Chevaline / dossier\" --kind image --limit 8"
+      ],
+      "warnings": []
+    },
+    {
+      "index": 15,
+      "passage_id": "5e0dfcff-1886-416c-bc45-412995f7740f",
+      "act_id": "acte-01",
+      "act_label": "Prologue : les quatre écarts",
+      "start_us": 74040000,
+      "end_us": 80320000,
+      "duration_us": 6280000,
+      "text": " nécessairement la même chose, et les sources publiques consultées ne réconcilient pas les deux comptes. Une expertise rapportée",
+      "visual_role": "archive_proof",
+      "target_medium": "local_image",
+      "skill": "search_wikimedia_archives",
+      "visual_brief": "Haute-Savoie / Chevaline / dossier",
+      "requires_motion_animation": true,
+      "recommended_motion": "keyframes_zoom_pan_plus_transition_or_overlay",
+      "provider_commands": [
+        "node tools/media-archive-search.mjs --provider wikimedia --query \"Haute-Savoie / Chevaline / dossier\" --kind image --limit 8"
+      ],
+      "warnings": [
+        "Image cible > 6 s : prévoir une coupe, une transition ou une couche GraphicClip/TextClip animée."
+      ]
+    },
+    {
+      "index": 16,
+      "passage_id": "49501d95-7753-4f86-8d17-109afc2e54b7",
+      "act_id": "acte-01",
+      "act_label": "Prologue : les quatre écarts",
+      "start_us": 80320000,
+      "end_us": 86280000,
+      "duration_us": 5960000,
+      "text": " en 2024 oriente vers un pistolet suisse de type Luger P06/29, probablement issu d'une série fabriquée en 1935.",
+      "visual_role": "archive_proof",
+      "target_medium": "local_image",
+      "skill": "search_wikimedia_archives",
+      "visual_brief": "Haute-Savoie / Chevaline / dossier",
+      "requires_motion_animation": true,
+      "recommended_motion": "keyframes_zoom_pan_plus_transition_or_overlay",
+      "provider_commands": [
+        "node tools/media-archive-search.mjs --provider wikimedia --query \"Haute-Savoie / Chevaline / dossier\" --kind image --limit 8"
+      ],
+      "warnings": []
+    },
+    {
+      "index": 17,
+      "passage_id": "dcbc2ecf-45aa-4fdc-9c70-2ff8755c3202",
+      "act_id": "acte-01",
+      "act_label": "Prologue : les quatre écarts",
+      "start_us": 86280000,
+      "end_us": 91980000,
+      "duration_us": 5700000,
+      "text": " Cette information ne suffit pas à reconstituer chaque geste du tireur. Qui a été visé en premier ? En",
+      "visual_role": "archive_proof",
+      "target_medium": "local_image",
+      "skill": "search_wikimedia_archives",
+      "visual_brief": "Haute-Savoie / Chevaline / dossier",
+      "requires_motion_animation": true,
+      "recommended_motion": "keyframes_zoom_pan_plus_transition_or_overlay",
+      "provider_commands": [
+        "node tools/media-archive-search.mjs --provider wikimedia --query \"Haute-Savoie / Chevaline / dossier\" --kind image --limit 8"
+      ],
+      "warnings": []
+    },
+    {
+      "index": 18,
+      "passage_id": "df93d8f7-0ba9-4cb0-b7a9-8f4bc331fcbd",
+      "act_id": "acte-01",
+      "act_label": "Prologue : les quatre écarts",
+      "start_us": 91980000,
+      "end_us": 97480000,
+      "duration_us": 5500000,
+      "text": " 2012, Le Monde rapportait que l'ordre des morts ne pouvait pas être déterminé. En 2026,",
+      "visual_role": "archive_proof",
+      "target_medium": "local_image",
+      "skill": "search_wikimedia_archives",
+      "visual_brief": "Haute-Savoie / Chevaline / dossier",
+      "requires_motion_animation": true,
+      "recommended_motion": "keyframes_zoom_pan_plus_transition_or_overlay",
+      "provider_commands": [
+        "node tools/media-archive-search.mjs --provider wikimedia --query \"Haute-Savoie / Chevaline / dossier\" --kind image --limit 8"
+      ],
+      "warnings": []
+    },
+    {
+      "index": 19,
+      "passage_id": "606ba4b2-7ce7-4cf7-87e0-f704be1049a7",
+      "act_id": "acte-01",
+      "act_label": "Prologue : les quatre écarts",
+      "start_us": 97480000,
+      "end_us": 105336829,
+      "duration_us": 7856829,
+      "text": " Le Parisien écrit que l'examen de la scène ferait penser à Mollier comme première cible. Ce ne sont pas exactement les mêmes questions, et les deux affirmations doivent rester attribuées.",
+      "visual_role": "archive_proof",
+      "target_medium": "local_image",
+      "skill": "search_wikimedia_archives",
+      "visual_brief": "Haute-Savoie / Chevaline / dossier",
+      "requires_motion_animation": true,
+      "recommended_motion": "keyframes_zoom_pan_plus_transition_or_overlay",
+      "provider_commands": [
+        "node tools/media-archive-search.mjs --provider wikimedia --query \"Haute-Savoie / Chevaline / dossier\" --kind image --limit 8"
+      ],
+      "warnings": [
+        "Image cible > 6 s : prévoir une coupe, une transition ou une couche GraphicClip/TextClip animée."
+      ]
+    },
+    {
+      "index": 20,
+      "passage_id": "88e6dc2e-f1a2-41a1-96d9-9b316cc43ae2",
+      "act_id": "acte-01",
+      "act_label": "Prologue : les quatre écarts",
+      "start_us": 105856829,
+      "end_us": 111272578,
+      "duration_us": 5415749,
+      "text": "Quatre indices. Zéro certitude. Commençons par ceux qui sont arrivés sur ce parking.",
+      "visual_role": "schema_motion",
+      "target_medium": "motion_graphic",
+      "skill": "search_svg_vectors_icons",
+      "visual_brief": "Quatre indices zero certitude synthese graphique",
+      "requires_motion_animation": false,
+      "recommended_motion": null,
+      "provider_commands": [
+        "node tools/media-archive-search.mjs --provider iconify --query \"Quatre indices zero certitude synthese graphique\" --kind svg --output-svg medias/00000016/03_travail_scenes/assets_graphiques/icon.svg",
+        "editing-studio motion capabilities"
+      ],
+      "warnings": []
+    }
+  ]
+}

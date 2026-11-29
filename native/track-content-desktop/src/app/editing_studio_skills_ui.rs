@@ -2749,7 +2749,7 @@ mod tests {
     #[test]
     fn visual_research_skills_catalog_and_prompt_generation() {
         let skills = visual_research_skills_catalog();
-        assert_eq!(skills.len(), 8);
+        assert_eq!(skills.len(), 9);
 
         let router = skills
             .iter()
@@ -2772,6 +2772,12 @@ mod tests {
             text: text.into(),
             meaning: "Plan d'ouverture atmosphérique".into(),
             intent: "Établir le décor historique".into(),
+            act_id: String::new(),
+            act_label: String::new(),
+            visual_role: Default::default(),
+            target_medium: Default::default(),
+            recommended_skill: String::new(),
+            visual_brief: String::new(),
             script_sha256: crate::editing_studio::script_sha256(text),
             word_cues: Vec::new(),
             start_us: Some(1_000_000),

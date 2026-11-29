@@ -357,17 +357,128 @@ impl ScriptVisualTransferReceipt {
 }
 
 impl StudioStore {
+    fn first_project_composition_id(&self, project_id: &str) -> Result<Option<String>, String> {
+        self.database
+            .connection
+            .query_row(
+                "SELECT composition_id FROM studio_compositions
+                 WHERE project_id = ?1
+                 ORDER BY created_at_ms ASC, composition_id ASC
+                 LIMIT 1",
+                [project_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|error| format!("Impossible de lire les chronologies du projet : {error}"))
+    }
+
+    fn resolve_document_row_id_for_composition(
+        &self,
+        project_id: &str,
+        composition_id: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        let requested = composition_id.map(str::trim).filter(|id| !id.is_empty());
+        if let Some(cid) = requested {
+            let exact = self
+                .database
+                .connection
+                .query_row(
+                    "SELECT document_id FROM studio_script_visual_documents
+                     WHERE project_id = ?1 AND composition_id = ?2",
+                    params![project_id, cid],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|error| {
+                    format!("Impossible de lire l’identité de Visuels du script : {error}")
+                })?;
+            if exact.is_some() {
+                return Ok(exact);
+            }
+            let first_comp = self.first_project_composition_id(project_id)?;
+            if first_comp.as_deref() == Some(cid) {
+                let legacy = self
+                    .database
+                    .connection
+                    .query_row(
+                        "SELECT document_id FROM studio_script_visual_documents
+                         WHERE project_id = ?1 AND composition_id = ''
+                         LIMIT 1",
+                        [project_id],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()
+                    .map_err(|error| {
+                        format!("Impossible de lire l’identité de Visuels du script : {error}")
+                    })?;
+                if legacy.is_some() {
+                    return Ok(legacy);
+                }
+            }
+            return Ok(None);
+        }
+
+        if let Some(first_comp) = self.first_project_composition_id(project_id)? {
+            let for_first = self
+                .database
+                .connection
+                .query_row(
+                    "SELECT document_id FROM studio_script_visual_documents
+                     WHERE project_id = ?1 AND composition_id = ?2
+                     LIMIT 1",
+                    params![project_id, first_comp],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|error| {
+                    format!("Impossible de lire l’identité de Visuels du script : {error}")
+                })?;
+            if for_first.is_some() {
+                return Ok(for_first);
+            }
+        }
+
+        self.database
+            .connection
+            .query_row(
+                "SELECT document_id FROM studio_script_visual_documents
+                 WHERE project_id = ?1
+                 ORDER BY CASE WHEN composition_id = '' THEN 0 ELSE 1 END, updated_at_ms DESC, document_id ASC
+                 LIMIT 1",
+                [project_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|error| {
+                format!("Impossible de lire l’identité de Visuels du script : {error}")
+            })
+    }
+
     pub fn script_visual_document_identity(
         &self,
         project_id: &str,
     ) -> Result<Option<(String, u64)>, String> {
+        self.script_visual_document_identity_for_composition(project_id, None)
+    }
+
+    pub fn script_visual_document_identity_for_composition(
+        &self,
+        project_id: &str,
+        composition_id: Option<&str>,
+    ) -> Result<Option<(String, u64)>, String> {
         self.active_project(project_id)?;
+        let Some(document_id) =
+            self.resolve_document_row_id_for_composition(project_id, composition_id)?
+        else {
+            return Ok(None);
+        };
         let row = self
             .database
             .connection
             .query_row(
-                "SELECT document_id, revision FROM studio_script_visual_documents WHERE project_id = ?1",
-                [project_id],
+                "SELECT document_id, revision FROM studio_script_visual_documents
+                 WHERE project_id = ?1 AND document_id = ?2",
+                params![project_id, document_id],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
             )
             .optional()
@@ -387,15 +498,87 @@ impl StudioStore {
         &self,
         project_id: &str,
     ) -> Result<Option<ScriptVisualDocument>, String> {
-        self.load_script_visual_document_with_payload_limit(
+        self.load_script_visual_document_for_composition(project_id, None)
+    }
+
+    pub fn load_script_visual_document_for_composition(
+        &self,
+        project_id: &str,
+        composition_id: Option<&str>,
+    ) -> Result<Option<ScriptVisualDocument>, String> {
+        self.active_project(project_id)?;
+        let Some(document_id) =
+            self.resolve_document_row_id_for_composition(project_id, composition_id)?
+        else {
+            return Ok(None);
+        };
+        self.load_script_visual_document_by_id_with_payload_limit(
             project_id,
+            &document_id,
             MAX_SCRIPT_VISUAL_DOCUMENT_BYTES,
         )
+    }
+
+    pub fn load_script_visual_document_by_id(
+        &self,
+        project_id: &str,
+        document_id: &str,
+    ) -> Result<Option<ScriptVisualDocument>, String> {
+        self.load_script_visual_document_by_id_with_payload_limit(
+            project_id,
+            document_id,
+            MAX_SCRIPT_VISUAL_DOCUMENT_BYTES,
+        )
+    }
+
+    pub fn list_script_visual_documents(
+        &self,
+        project_id: &str,
+    ) -> Result<Vec<ScriptVisualDocument>, String> {
+        self.active_project(project_id)?;
+        let mut statement = self
+            .database
+            .connection
+            .prepare(
+                "SELECT document_id FROM studio_script_visual_documents
+                 WHERE project_id = ?1
+                 ORDER BY updated_at_ms DESC, document_id ASC",
+            )
+            .map_err(|error| format!("Impossible de lister les documents Visuels : {error}"))?;
+        let ids = statement
+            .query_map([project_id], |row| row.get::<_, String>(0))
+            .map_err(|error| format!("Impossible de lire la liste des documents Visuels : {error}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| format!("Identifiant Visuels illisible : {error}"))?;
+        let mut docs = Vec::with_capacity(ids.len());
+        for document_id in ids {
+            if let Some(doc) = self.load_script_visual_document_by_id(project_id, &document_id)? {
+                docs.push(doc);
+            }
+        }
+        Ok(docs)
     }
 
     fn load_script_visual_document_with_payload_limit(
         &self,
         project_id: &str,
+        maximum_payload_bytes: usize,
+    ) -> Result<Option<ScriptVisualDocument>, String> {
+        self.active_project(project_id)?;
+        let Some(document_id) = self.resolve_document_row_id_for_composition(project_id, None)? else {
+            return Ok(None);
+        };
+        self.load_script_visual_document_by_id_with_payload_limit(
+            project_id,
+            &document_id,
+            maximum_payload_bytes,
+        )
+    }
+
+    fn load_script_visual_document_by_id_with_payload_limit(
+        &self,
+        project_id: &str,
+        document_id: &str,
         maximum_payload_bytes: usize,
     ) -> Result<Option<ScriptVisualDocument>, String> {
         self.active_project(project_id)?;
@@ -405,22 +588,24 @@ impl StudioStore {
             .database
             .connection
             .query_row(
-                "SELECT length(CAST(payload_json AS BLOB)), revision,
-                        CASE WHEN length(CAST(payload_json AS BLOB)) <= ?2
+                "SELECT composition_id, length(CAST(payload_json AS BLOB)), revision,
+                        CASE WHEN length(CAST(payload_json AS BLOB)) <= ?3
                              THEN payload_json ELSE NULL END
-                 FROM studio_script_visual_documents WHERE project_id = ?1",
-                rusqlite::params![project_id, maximum_payload_bytes],
+                 FROM studio_script_visual_documents
+                 WHERE project_id = ?1 AND document_id = ?2",
+                rusqlite::params![project_id, document_id, maximum_payload_bytes],
                 |row| {
                     Ok((
-                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(0)?,
                         row.get::<_, i64>(1)?,
-                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, Option<String>>(3)?,
                     ))
                 },
             )
             .optional()
             .map_err(|error| format!("Impossible de lire Visuels du script : {error}"))?;
-        let Some((payload_bytes, revision, payload)) = row else {
+        let Some((stored_composition_id, payload_bytes, revision, payload)) = row else {
             return Ok(None);
         };
         let payload_bytes = usize::try_from(payload_bytes)
@@ -433,6 +618,9 @@ impl StudioStore {
             .map_err(|error| format!("Le document Visuels du script est illisible : {error}"))?;
         if document.project_id != project_id {
             return Err("Le document Visuels du script appartient à un autre projet.".into());
+        }
+        if document.composition_id.is_none() && !stored_composition_id.trim().is_empty() {
+            document.composition_id = Some(stored_composition_id);
         }
         document.revision = u64::try_from(revision)
             .map_err(|_| "La révision de Visuels du script est invalide.")?;
@@ -557,14 +745,32 @@ impl StudioStore {
                 return Ok((None, revision, true));
             }
         }
-        let current = transaction
-            .query_row(
-                "SELECT document_id, revision FROM studio_script_visual_documents WHERE project_id = ?1",
-                [&document.project_id],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
-            )
-            .optional()
-            .map_err(|error| format!("Impossible de vérifier la révision du document : {error}"))?;
+        let comp_key = document
+            .composition_id
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("");
+        let current = if document.revision == 0 {
+            transaction
+                .query_row(
+                    "SELECT document_id, revision FROM studio_script_visual_documents
+                     WHERE project_id = ?1 AND composition_id = ?2",
+                    params![&document.project_id, comp_key],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+                )
+                .optional()
+                .map_err(|error| format!("Impossible de vérifier la révision du document : {error}"))?
+        } else {
+            transaction
+                .query_row(
+                    "SELECT document_id, revision FROM studio_script_visual_documents
+                     WHERE project_id = ?1 AND document_id = ?2",
+                    params![&document.project_id, &document.document_id],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+                )
+                .optional()
+                .map_err(|error| format!("Impossible de vérifier la révision du document : {error}"))?
+        };
 
         let next_revision = match current {
             None if document.revision == 0 => 1_i64,
@@ -601,11 +807,12 @@ impl StudioStore {
             transaction
                 .execute(
                     "INSERT INTO studio_script_visual_documents
-                       (project_id, document_id, revision, payload_json, created_at_ms, updated_at_ms)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                       (project_id, document_id, composition_id, revision, payload_json, created_at_ms, updated_at_ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                     params![
                         saved.project_id,
                         saved.document_id,
+                        comp_key,
                         next_revision,
                         payload,
                         saved.created_at_ms,
@@ -617,7 +824,7 @@ impl StudioStore {
             let changed = transaction
                 .execute(
                     "UPDATE studio_script_visual_documents
-                     SET revision = ?3, payload_json = ?4, updated_at_ms = ?5
+                     SET composition_id = ?7, revision = ?3, payload_json = ?4, updated_at_ms = ?5
                      WHERE project_id = ?1 AND document_id = ?2 AND revision = ?6",
                     params![
                         saved.project_id,
@@ -626,7 +833,8 @@ impl StudioStore {
                         payload,
                         saved.updated_at_ms,
                         i64::try_from(document.revision)
-                            .map_err(|_| "La révision de Visuels du script est invalide.")?
+                            .map_err(|_| "La révision de Visuels du script est invalide.")?,
+                        comp_key
                     ],
                 )
                 .map_err(|error| format!("Impossible d’enregistrer les modifications : {error}"))?;
@@ -1192,8 +1400,9 @@ impl StudioStore {
             })?;
         let document = transaction
             .query_row(
-                "SELECT document_id, revision FROM studio_script_visual_documents WHERE project_id = ?1",
-                [&request.project_id],
+                "SELECT document_id, revision FROM studio_script_visual_documents
+                 WHERE project_id = ?1 AND document_id = ?2",
+                params![&request.project_id, &request.document_id],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
             )
             .optional()
@@ -1698,6 +1907,10 @@ mod agent_import_tests {
             media_fps_num: 0,
             media_fps_den: 1,
             passage_ids: Vec::new(),
+            source_skill: String::new(),
+            perceptual_hash: String::new(),
+            ai_generated: false,
+            linked_clip_id: None,
         });
         let request_id = uuid::Uuid::new_v4().to_string();
         let request_hash = "a".repeat(64);
@@ -1781,6 +1994,118 @@ mod agent_import_tests {
             .load_script_visual_document_with_payload_limit("agent-import-fixture", 4)
             .unwrap_err();
         assert!(error.contains("limite autorisée de 4 octets"));
+        drop(store);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn script_visual_documents_are_isolated_per_chronology() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-script-visual-per-chronology-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let mut store = store_with_project(&root);
+        let mut comp_1 = Composition::blank("agent-import-fixture", "Chronologie 01");
+        let comp_2 = Composition::blank("agent-import-fixture", "Chronologie 02");
+        comp_1 = store.save_composition(&comp_1).unwrap();
+        let comp_2 = store.save_composition(&comp_2).unwrap();
+
+        let mut doc_1 = ScriptVisualDocument::new_for_composition(
+            "agent-import-fixture",
+            Some(&comp_1.composition_id),
+        );
+        doc_1.candidates.push(ScriptVisualCandidate {
+            candidate_id: uuid::Uuid::new_v4().to_string(),
+            kind: VisualCandidateKind::Idea,
+            title: "Recherche 1".into(),
+            description: String::new(),
+            rationale: None,
+            origin: ScriptVisualOrigin::Agent,
+            recommendation_role: ScriptVisualRecommendationRole::Recommended,
+            display_duration_us: None,
+            query: String::new(),
+            source_url: String::new(),
+            provider: String::new(),
+            creator: String::new(),
+            license: String::new(),
+            credit: String::new(),
+            declared_use: String::new(),
+            media_path: String::new(),
+            media_sha256: String::new(),
+            media_duration_us: 0,
+            media_width: 0,
+            media_height: 0,
+            media_fps_num: 0,
+            media_fps_den: 1,
+            passage_ids: Vec::new(),
+            source_skill: String::new(),
+            perceptual_hash: String::new(),
+            ai_generated: false,
+            linked_clip_id: None,
+        });
+        let doc_1 = store.save_script_visual_document(&doc_1).unwrap();
+
+        let mut doc_2 = ScriptVisualDocument::new_for_composition(
+            "agent-import-fixture",
+            Some(&comp_2.composition_id),
+        );
+        doc_2.candidates.push(ScriptVisualCandidate {
+            candidate_id: uuid::Uuid::new_v4().to_string(),
+            kind: VisualCandidateKind::Idea,
+            title: "Recherche 2".into(),
+            description: String::new(),
+            rationale: None,
+            origin: ScriptVisualOrigin::Agent,
+            recommendation_role: ScriptVisualRecommendationRole::Recommended,
+            display_duration_us: None,
+            query: String::new(),
+            source_url: String::new(),
+            provider: String::new(),
+            creator: String::new(),
+            license: String::new(),
+            credit: String::new(),
+            declared_use: String::new(),
+            media_path: String::new(),
+            media_sha256: String::new(),
+            media_duration_us: 0,
+            media_width: 0,
+            media_height: 0,
+            media_fps_num: 0,
+            media_fps_den: 1,
+            passage_ids: Vec::new(),
+            source_skill: String::new(),
+            perceptual_hash: String::new(),
+            ai_generated: false,
+            linked_clip_id: None,
+        });
+        let doc_2 = store.save_script_visual_document(&doc_2).unwrap();
+
+        let loaded_1 = store
+            .load_script_visual_document_for_composition(
+                "agent-import-fixture",
+                Some(&comp_1.composition_id),
+            )
+            .unwrap()
+            .unwrap();
+        let loaded_2 = store
+            .load_script_visual_document_for_composition(
+                "agent-import-fixture",
+                Some(&comp_2.composition_id),
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded_1.document_id, doc_1.document_id);
+        assert_eq!(loaded_2.document_id, doc_2.document_id);
+        assert_eq!(loaded_1.candidates[0].title, "Recherche 1");
+        assert_eq!(loaded_2.candidates[0].title, "Recherche 2");
+        assert_eq!(
+            store
+                .list_script_visual_documents("agent-import-fixture")
+                .unwrap()
+                .len(),
+            2
+        );
+
         drop(store);
         let _ = std::fs::remove_dir_all(root);
     }

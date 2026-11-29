@@ -1,3 +1,4 @@
+use super::super::editing_studio_theme::TEXT_MUTED;
 use super::super::editing_studio_timeline_chassis::{
     UnifiedToolbarConfig, UnifiedToolbarEvent, draw_unified_toolbar,
 };
@@ -44,14 +45,34 @@ pub(super) fn draw_timeline_toolbar(
     canvas_width: f32,
 ) {
     let playhead_us = workspace.composition.playhead_us.max(0);
-    let can_split = state.selected_placement_id.as_ref().is_some_and(|id| {
-        document
-            .placements
-            .iter()
-            .find(|placement| &placement.placement_id == id)
-            .is_some_and(|placement| playhead_us > placement.start_us && playhead_us < placement.end_us)
-    });
-    let can_delete = state.selected_placement_id.is_some();
+    let comp_selected = workspace.composition.selected_clip_id.is_some();
+    let can_split_placement = !state.research_track_locked
+        && state.selected_placement_id.as_ref().is_some_and(|id| {
+            document
+                .placements
+                .iter()
+                .find(|placement| &placement.placement_id == id)
+                .is_some_and(|placement| {
+                    playhead_us > placement.start_us && playhead_us < placement.end_us
+                })
+        });
+    let can_split = if comp_selected {
+        workspace.composition.can_split_selected()
+    } else {
+        can_split_placement
+    };
+    let can_delete_comp = workspace.composition.can_delete_selected();
+    let can_delete_placement = !state.research_track_locked && state.selected_placement_id.is_some();
+    let can_delete = if comp_selected {
+        can_delete_comp
+    } else {
+        can_delete_placement
+    };
+    let can_undo = workspace.composition.can_undo() || !state.undo_stack.is_empty();
+    let can_redo = workspace.composition.can_redo() || !state.redo_stack.is_empty();
+    let snap_enabled = state.timeline_snapping;
+    let link_pending = workspace.composition.link_pending();
+    let linked_selection = workspace.composition.selected_clip_is_linked();
     let fit_scale = ((canvas_width - 20.0).max(40.0)
         / (timeline_end_us.max(10_000_000) as f32 / 1_000_000.0))
         .clamp(MIN_SCALE, MAX_SCALE);
@@ -62,34 +83,45 @@ pub(super) fn draw_timeline_toolbar(
     let config = UnifiedToolbarConfig {
         id_prefix: "script-visuals-timeline",
         show_add_chronology: true,
-        pointer_active: state.timeline_drag.is_none(),
+        pointer_active: state.timeline_drag.is_none()
+            && state.script_drag.is_none()
+            && !workspace.composition.timeline_drag_active()
+            && !link_pending,
         pointer_tooltip: "Outil Sélection actif",
-        can_undo: !state.undo_stack.is_empty(),
-        can_redo: !state.redo_stack.is_empty(),
+        can_undo,
+        can_redo,
         can_split,
-        split_tooltip: "Couper le placement sélectionné au curseur (Ctrl+B)",
-        can_delete_side: false,
-        delete_left_tooltip: "Indisponible en mode synchro Visuels",
-        delete_right_tooltip: "Indisponible en mode synchro Visuels",
+        split_tooltip: "Couper l’élément sélectionné au curseur (Ctrl+B)",
+        can_delete_side: comp_selected && workspace.composition.can_delete_selected_side(),
+        delete_left_tooltip: "Supprimer à gauche du curseur",
+        delete_right_tooltip: "Supprimer à droite du curseur",
         can_delete,
-        delete_tooltip: "Supprimer le placement sélectionné (Suppr)",
+        delete_tooltip: "Supprimer l’élément sélectionné (Suppr)",
         can_add_marker: workspace.composition.can_add_timeline_marker(),
-        can_ripple_delete: false,
-        snap_enabled: state.timeline_snapping,
-        snap_tooltip: if state.timeline_snapping {
+        can_ripple_delete: comp_selected && can_delete_comp,
+        snap_enabled,
+        snap_tooltip: if snap_enabled {
             "Aimantation activée · alignement à la grille et aux repères"
         } else {
             "Activer l’aimantation sur la grille et les repères"
         },
-        main_track_magnet_available: false,
-        main_track_magnet_enabled: false,
-        main_track_magnet_tooltip: "Indisponible en mode synchro Visuels",
-        link_enabled: false,
-        link_active: false,
-        link_tooltip: "Indisponible en mode synchro Visuels",
+        main_track_magnet_available: workspace.composition.active.is_some(),
+        main_track_magnet_enabled: workspace.composition.main_track_magnet_enabled(),
+        main_track_magnet_tooltip: if workspace.composition.main_track_magnet_enabled() {
+            "Aimant de raccord activé"
+        } else {
+            "Activer l’aimant de raccord"
+        },
+        link_enabled: comp_selected && workspace.composition.can_toggle_link_selected(),
+        link_active: link_pending || linked_selection,
+        link_tooltip: if linked_selection {
+            "Dissocier les clips liés"
+        } else {
+            "Lier les clips sélectionnés"
+        },
         mic_enabled: false,
         mic_capturing: false,
-        mic_tooltip: "Indisponible en mode synchro Visuels",
+        mic_tooltip: "Enregistrement disponible dans Montage vidéo / Audio",
         zoom_enabled: true,
         zoom_value: state.timeline_pixels_per_second,
         zoom_min: slider_min,
@@ -99,12 +131,31 @@ pub(super) fn draw_timeline_toolbar(
         zoom_tooltip: zoom_percent_tooltip(state.timeline_pixels_per_second),
     };
 
+    let chronology_summary = match workspace.composition.active.as_ref() {
+        Some(active) => {
+            let name = workspace
+                .composition
+                .chronology_display_name(&active.composition_id);
+            let visual_count = active.video_clips.len() + active.image_clips.len();
+            if visual_count == 0 {
+                format!("Montage · {name} · Vide (0 clip visuel)")
+            } else {
+                format!(
+                    "Montage · {name} · {visual_count} clip(s) sur cet onglet · {} piste(s)",
+                    active.tracks.len()
+                )
+            }
+        }
+        None => "Montage · Aucune chronologie active".to_owned(),
+    };
+
     let events = draw_unified_toolbar(
         ui,
         workspace,
         &mut (),
         &config,
         |ui, _, _| {
+            ui.label(egui::RichText::new(&chronology_summary).small().color(TEXT_MUTED()));
             ui.separator();
             super::render_global_transfer_controls(ui, state, document, ctx);
         },
@@ -115,29 +166,79 @@ pub(super) fn draw_timeline_toolbar(
         match event {
             UnifiedToolbarEvent::Pointer => {
                 state.timeline_drag = None;
+                state.script_drag = None;
+                workspace.composition.cancel_pending_link();
             }
             UnifiedToolbarEvent::Undo => {
-                if undo_document(state, document) {
+                let prefer_comp = comp_selected
+                    || (state.undo_stack.is_empty() && workspace.composition.can_undo());
+                if prefer_comp && workspace.composition.can_undo() {
+                    workspace.composition.undo();
+                    ctx.request_repaint();
+                } else if undo_document(state, document) {
+                    ctx.request_repaint();
+                } else if workspace.composition.can_undo() {
+                    workspace.composition.undo();
                     ctx.request_repaint();
                 }
             }
             UnifiedToolbarEvent::Redo => {
-                if redo_document(state, document) {
+                let prefer_comp = comp_selected
+                    || (state.redo_stack.is_empty() && workspace.composition.can_redo());
+                if prefer_comp && workspace.composition.can_redo() {
+                    workspace.composition.redo();
+                    ctx.request_repaint();
+                } else if redo_document(state, document) {
+                    ctx.request_repaint();
+                } else if workspace.composition.can_redo() {
+                    workspace.composition.redo();
                     ctx.request_repaint();
                 }
             }
             UnifiedToolbarEvent::Split => {
-                split_selected_placement(document, state, playhead_us);
+                if comp_selected {
+                    workspace.composition.split_selected();
+                } else if !state.research_track_locked {
+                    split_selected_placement(document, state, playhead_us);
+                }
+            }
+            UnifiedToolbarEvent::DeleteLeft => {
+                if comp_selected {
+                    workspace.composition.delete_left_of_playhead();
+                }
+            }
+            UnifiedToolbarEvent::DeleteRight => {
+                if comp_selected {
+                    workspace.composition.delete_right_of_playhead();
+                }
             }
             UnifiedToolbarEvent::Delete => {
-                delete_selected_placement(document, state);
+                if comp_selected {
+                    workspace.composition.remove_selected();
+                } else if !state.research_track_locked {
+                    delete_selected_placement(document, state);
+                }
+            }
+            UnifiedToolbarEvent::RippleDelete => {
+                if comp_selected {
+                    workspace.composition.remove_selected_with_ripple(true);
+                }
             }
             UnifiedToolbarEvent::AddMarker => {
                 workspace.composition.add_timeline_marker();
             }
             UnifiedToolbarEvent::ToggleSnap => {
                 state.timeline_snapping = !state.timeline_snapping;
+                workspace.composition.set_snap_enabled(state.timeline_snapping);
                 ctx.request_repaint();
+            }
+            UnifiedToolbarEvent::ToggleMainTrackMagnet => {
+                workspace.composition.toggle_main_track_magnet();
+            }
+            UnifiedToolbarEvent::ToggleLink => {
+                if comp_selected {
+                    workspace.composition.toggle_link_selected();
+                }
             }
             UnifiedToolbarEvent::ZoomOut => {
                 let old_scale = state.timeline_pixels_per_second;
@@ -189,12 +290,7 @@ pub(super) fn draw_timeline_toolbar(
                 state.timeline_scroll_offset_override = Some(0.0);
                 ctx.request_repaint();
             }
-            UnifiedToolbarEvent::DeleteLeft
-            | UnifiedToolbarEvent::DeleteRight
-            | UnifiedToolbarEvent::RippleDelete
-            | UnifiedToolbarEvent::ToggleMainTrackMagnet
-            | UnifiedToolbarEvent::ToggleLink
-            | UnifiedToolbarEvent::ToggleMic => {}
+            UnifiedToolbarEvent::ToggleMic => {}
         }
     }
 }

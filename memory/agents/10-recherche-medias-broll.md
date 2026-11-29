@@ -177,7 +177,12 @@ Le B-roll et les médias de recherche ne doivent jamais être traités comme un 
 
 ## Livraison des visuels et intégration dans le montage
 
-Le document **Studio de montage → Visuels** est un sas de catalogage et d'alignement éditorial; **ce n'est pas le livrable final d'une tâche d'illustration ou de réalisation vidéo**. L'utilisateur ne doit jamais être laissé devant une collection de fiches abstraites ou un écran sans lecture possible.
+Le document **Studio de montage → Visuels** est un sas de catalogage et d'alignement éditorial rattaché à une **chronologie (`Composition`)**; **ce n'est pas le livrable final d'une tâche d'illustration ou de réalisation vidéo**. L'utilisateur ne doit jamais être laissé devant une collection de fiches abstraites ou un écran sans lecture possible.
+
+0. **Règle d’isolation par chronologie (Nouvelles recherches dans une autre chronologie) :**
+   - Chaque nouvelle recherche visuelle (2ᵉ, 3ᵉ passe, etc.) doit être présentée dans **une autre chronologie** (chronologie cible dédiée via `--composition-id <id>` ou création d’une nouvelle chronologie via `--new-chronology`), afin de ne jamais écraser ni mélanger les propositions et placements d’une recherche précédente.
+   - Chaque onglet de chronologie dans **Vues du studio → Visuels** conserve sa propre **Galerie visuelle** et sa propre piste **`Visuels · Recherche`**, ainsi que les pistes réelles de son montage.
+   - Pour combiner des résultats d’une chronologie à une autre (et vice versa), utiliser les actions de piste (**Copier la piste**, **Coller…**, **Transférer vers une chronologie…**) disponibles sur les pistes de **Montage vidéo** et de **Vues du studio → Visuels**.
 
 1. **Obligation de fichiers locaux réels (Interdiction des fiches « Idée » ou « Référence » vides) :**
    - Quand l’agent recherche des B-rolls ou des éléments pour réaliser/illustrer une vidéo, il a l'obligation de **télécharger les médias réels** dans le dossier canonique du projet (`medias/<folderId>/01_sources/images` ou `b-roll`).

@@ -10,9 +10,8 @@ use std::{
 
 use super::egui;
 use super::{
-    ACCENT, ACCENT_HOVER, PANEL_RAISED, ROW_SELECTED, SEPARATOR, STATUS_ACCENT_BG,
-    STATUS_SUCCESS, ScriptVisualPreviewKey, ScriptVisualPreviewPixels, ScriptVisualsUiState, TEXT,
-    TEXT_MUTED,
+    ACCENT, ACCENT_HOVER, PANEL_RAISED, ROW_SELECTED, SEPARATOR, STATUS_SUCCESS,
+    ScriptVisualPreviewKey, ScriptVisualPreviewPixels, ScriptVisualsUiState, TEXT, TEXT_MUTED,
 };
 use crate::editing_studio::{
     ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualOrigin,
@@ -33,8 +32,20 @@ const PREVIEW_WORKERS: usize = 3;
 pub(super) enum GalleryFilter {
     #[default]
     All,
+    Media,
+    WebReferences,
     Agent,
     UserSubmitted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CardPlaceholder {
+    RemotePending,
+    RemoteUnavailable,
+    ExternalLink,
+    LocalReferenceFile,
+    LocalMediaPending,
+    LocalMediaUnavailable,
 }
 
 struct PreviewTask {
@@ -269,13 +280,15 @@ impl GalleryState {
         });
     }
 
-    fn start_jobs(&mut self) {
+    fn start_jobs(&mut self, ctx: &egui::Context) {
+        let mut started_any = false;
         while self.jobs.len() + self.remote_jobs.len() < PREVIEW_WORKERS {
             if let Some(task) = self.queue.pop_front() {
                 let (tx, receiver) = mpsc::channel();
                 let worker_key = task.key.clone();
                 let worker_project_id = task.project_id.clone();
                 let worker_generation = task.generation;
+                let repaint = ctx.clone();
                 let spawn = thread::Builder::new()
                     .name("studio-script-visuals-gallery-thumbnail".into())
                     .spawn(move || {
@@ -286,6 +299,7 @@ impl GalleryState {
                             generation: worker_generation,
                             result,
                         });
+                        repaint.request_repaint();
                     });
                 if let Err(error) = spawn {
                     self.errors.push((
@@ -301,6 +315,7 @@ impl GalleryState {
                     generation: task.generation,
                     receiver,
                 });
+                started_any = true;
                 continue;
             }
             let Some(task) = self.remote_queue.pop_front() else {
@@ -311,6 +326,7 @@ impl GalleryState {
             let worker_project_id = task.project_id.clone();
             let worker_generation = task.generation;
             let source_url = task.key.source_url.clone();
+            let repaint = ctx.clone();
             let spawn = thread::Builder::new()
                 .name("studio-script-visuals-remote-thumbnail".into())
                 .spawn(move || {
@@ -321,6 +337,7 @@ impl GalleryState {
                         generation: worker_generation,
                         result,
                     });
+                    repaint.request_repaint();
                 });
             if let Err(error) = spawn {
                 self.remote_errors.push((
@@ -336,6 +353,10 @@ impl GalleryState {
                 generation: task.generation,
                 receiver,
             });
+            started_any = true;
+        }
+        if started_any {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
     }
 
@@ -584,17 +605,30 @@ pub(super) fn render(
     project_id: &str,
     ctx: &egui::Context,
 ) {
-    let preview_aspect_ratio = gallery_aspect_ratio(state);
+    let preview_aspect_ratio = gallery_aspect_ratio(state, workspace);
     let generation = state
         .external_revision_generation
         .wrapping_add(state.candidate_import_generation);
     state.gallery.poll_jobs(project_id, generation, ctx);
+    let mut all_candidates = document.candidates.clone();
+    for shared in &state.project_candidates {
+        if !all_candidates
+            .iter()
+            .any(|existing| existing.candidate_id == shared.candidate_id)
+        {
+            all_candidates.push(shared.clone());
+        }
+    }
+    let displayable_count = all_candidates
+        .iter()
+        .filter(|candidate| is_gallery_displayable(candidate))
+        .count();
     let gallery_width = ui.available_width();
-    if gallery_width < 720.0 {
+    if gallery_width < 840.0 {
         ui.horizontal_wrapped(|ui| {
             ui.heading("Galerie visuelle");
             ui.label(
-                egui::RichText::new(format!("{} propositions", document.candidates.len()))
+                egui::RichText::new(format!("{displayable_count} visuels"))
                     .small()
                     .color(TEXT_MUTED()),
             );
@@ -605,7 +639,7 @@ pub(super) fn render(
         ui.horizontal_wrapped(|ui| {
             ui.heading("Galerie visuelle");
             ui.label(
-                egui::RichText::new(format!("{} propositions", document.candidates.len()))
+                egui::RichText::new(format!("{displayable_count} visuels"))
                     .small()
                     .color(TEXT_MUTED()),
             );
@@ -614,61 +648,37 @@ pub(super) fn render(
         });
     }
     ui.add_space(6.0);
+    render_import_strip(ui, state, document, project_id, ctx);
+    ui.add_space(8.0);
 
     let width = ui.available_width().max(1.0);
     let (columns, card_width) = gallery_grid_layout(width);
     let filter = state.gallery.filter;
     let query = state.gallery.search.trim().to_lowercase();
-    let visible_candidates = document
-        .candidates
-        .iter()
-        .filter(|candidate| origin_filter_matches(candidate.origin, filter))
-        .filter(|candidate| {
-            query.is_empty()
-                || [
-                    candidate.title.as_str(),
-                    candidate.description.as_str(),
-                    candidate.rationale.as_deref().unwrap_or_default(),
-                    candidate.source_url.as_str(),
-                    candidate.provider.as_str(),
-                ]
-                .iter()
-                .any(|field| field.to_lowercase().contains(&query))
-        })
-        .cloned()
-        .collect::<Vec<_>>();
+    let visible_candidates = visible_sorted_candidates(&all_candidates, filter, &query);
 
     egui::ScrollArea::vertical()
         .id_salt("script-visuals-gallery-scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
             if visible_candidates.is_empty() {
-                ui.horizontal(|ui| {
-                    render_import_tile(ui, state, document, project_id, ctx, card_width);
-                    ui.add_space(10.0);
-                    ui.allocate_ui_with_layout(
-                        egui::vec2((width - card_width - 10.0).max(180.0), 182.0),
-                        egui::Layout::top_down(egui::Align::Center),
-                        |ui| {
-                            ui.vertical_centered(|ui| {
-                                ui.label(
-                                    egui::RichText::new(if document.candidates.is_empty() {
-                                        "Aucune proposition pour le moment"
-                                    } else {
-                                        "Aucun visuel avec ces filtres"
-                                    })
-                                    .strong()
-                                    .color(TEXT_MUTED()),
-                                );
-                                ui.label(
-                                    egui::RichText::new(
-                                        "Ajoute un passage de script ou un média à explorer.",
-                                    )
-                                    .small()
-                                    .color(TEXT_MUTED()),
-                                );
-                            });
-                        },
+                ui.add_space(24.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new(if displayable_count == 0 {
+                            "Aucun visuel pour le moment"
+                        } else {
+                            "Aucun visuel avec ces filtres"
+                        })
+                        .strong()
+                        .color(TEXT_MUTED()),
+                    );
+                    ui.label(
+                        egui::RichText::new(
+                            "Ajoute un passage de script ou un média à explorer.",
+                        )
+                        .small()
+                        .color(TEXT_MUTED()),
                     );
                 });
                 return;
@@ -678,10 +688,6 @@ pub(super) fn render(
                 .num_columns(columns)
                 .spacing(egui::vec2(10.0, 10.0))
                 .show(ui, |ui| {
-                    render_import_tile(ui, state, document, project_id, ctx, card_width);
-                    if columns == 1 {
-                        ui.end_row();
-                    }
                     for (index, candidate) in visible_candidates.iter().enumerate() {
                         render_card(
                             ui,
@@ -695,14 +701,13 @@ pub(super) fn render(
                             card_width,
                             preview_aspect_ratio,
                         );
-                        // The import tile occupies the first grid cell too.
-                        if (index + 2) % columns == 0 {
+                        if (index + 1) % columns == 0 {
                             ui.end_row();
                         }
                     }
                 });
         });
-    state.gallery.start_jobs();
+    state.gallery.start_jobs(ctx);
 }
 
 const GALLERY_SCROLLBAR_WIDTH: f32 = 14.0;
@@ -813,111 +818,170 @@ fn render_gallery_filters(
     state: &mut ScriptVisualsUiState,
     document: &ScriptVisualDocument,
 ) {
-    let compact = ui.available_width() < 520.0;
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        let search_width = if compact {
-            (ui.available_width() - 240.0).max(88.0)
-        } else {
-            180.0
-        };
-        ui.add(
-            egui::TextEdit::singleline(&mut state.gallery.search)
-                .desired_width(search_width)
-                .hint_text("Rechercher…"),
-        );
-        for (filter, label) in [
-            (GalleryFilter::UserSubmitted, "Mes médias"),
-            (GalleryFilter::Agent, "Agent"),
-            (GalleryFilter::All, "Tout"),
-        ] {
-            let count = document
-                .candidates
-                .iter()
-                .filter(|candidate| origin_filter_matches(candidate.origin, filter))
-                .count();
-            let label = egui::RichText::new(format!("{label} {count}"));
-            let label = if compact { label.small() } else { label };
-            if ui
-                .selectable_label(state.gallery.filter == filter, label)
-                .clicked()
-            {
-                state.gallery.filter = filter;
+    let available = ui.available_width();
+    let compact = available < 620.0;
+    let filters = [
+        (GalleryFilter::All, "Tout"),
+        (GalleryFilter::Media, "Médias"),
+        (GalleryFilter::WebReferences, "Réf. web"),
+        (GalleryFilter::Agent, "Agent"),
+        (GalleryFilter::UserSubmitted, "Mes médias"),
+    ];
+    if compact {
+        ui.horizontal_wrapped(|ui| {
+            for (filter, label) in filters {
+                let count = document
+                    .candidates
+                    .iter()
+                    .filter(|candidate| filter_matches(candidate, filter))
+                    .count();
+                let text = egui::RichText::new(format!("{label} {count}")).small();
+                if ui
+                    .selectable_label(state.gallery.filter == filter, text)
+                    .clicked()
+                {
+                    state.gallery.filter = filter;
+                }
             }
-        }
-    });
+            ui.add(
+                egui::TextEdit::singleline(&mut state.gallery.search)
+                    .desired_width((available - 16.0).clamp(110.0, 220.0))
+                    .hint_text("Rechercher…"),
+            );
+        });
+    } else {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let search_width = if available < 760.0 { 140.0 } else { 180.0 };
+            ui.add(
+                egui::TextEdit::singleline(&mut state.gallery.search)
+                    .desired_width(search_width)
+                    .hint_text("Rechercher…"),
+            );
+            for (filter, label) in filters.into_iter().rev() {
+                let count = document
+                    .candidates
+                    .iter()
+                    .filter(|candidate| filter_matches(candidate, filter))
+                    .count();
+                let label = egui::RichText::new(format!("{label} {count}"));
+                if ui
+                    .selectable_label(state.gallery.filter == filter, label)
+                    .clicked()
+                {
+                    state.gallery.filter = filter;
+                }
+            }
+        });
+    }
 }
 
-fn render_import_tile(
+/// Bandeau d'import compact au-dessus de la grille : glisser-déposer à gauche,
+/// URL de référence à droite. Il ne consomme plus de cellule de la grille.
+fn render_import_strip(
     ui: &mut egui::Ui,
     state: &mut ScriptVisualsUiState,
     document: &mut ScriptVisualDocument,
     project_id: &str,
     ctx: &egui::Context,
-    width: f32,
 ) {
-    let height = 182.0;
+    let width = ui.available_width().max(1.0);
+    let stacked = width < 500.0;
+    let height = if stacked { 104.0 } else { 62.0 };
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
-    ui.painter()
-        .rect_filled(rect, 6.0, PANEL_RAISED());
+    ui.painter().rect_filled(rect, 6.0, PANEL_RAISED());
     ui.painter().rect_stroke(
         rect,
         6.0,
         egui::Stroke::new(1.0, ACCENT()),
         egui::StrokeKind::Inside,
     );
-    let mut content_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(10.0)));
-    content_ui.vertical_centered(|ui| {
-        ui.label(
-            egui::RichText::new("＋")
-                .size(24.0)
-                .color(ACCENT()),
-        );
-        ui.label("Glisser un fichier");
-        ui.label(
-            egui::RichText::new("ou coller une URL")
-                .small()
-                .color(TEXT_MUTED()),
-        );
+    let layout = if stacked {
+        egui::Layout::top_down(egui::Align::Min)
+    } else {
+        egui::Layout::left_to_right(egui::Align::Center)
+    };
+    let mut content_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(egui::vec2(10.0, 8.0)))
+            .layout(layout),
+    );
+    content_ui.spacing_mut().item_spacing = egui::vec2(8.0, 3.0);
+
+    let mut url_submitted = false;
+    let mut pasted_url = None;
+    let draw_drop_zone = |ui: &mut egui::Ui| {
+        let response = ui
+            .horizontal(|ui| {
+            ui.label(egui::RichText::new("＋").size(20.0).color(ACCENT()));
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.label(egui::RichText::new("Glisser un fichier"));
+                ui.label(
+                    egui::RichText::new("JPG · PNG · WebP · MP4 · SVG en référence")
+                        .small()
+                        .color(TEXT_MUTED()),
+                );
+                });
+            })
+            .response;
+        response.on_hover_text("Wikimedia, Pexels, Pixabay : aperçu local uniquement.");
+    };
+    let draw_url_input = |ui: &mut egui::Ui,
+                          state: &mut ScriptVisualsUiState,
+                          pasted_url: &mut Option<String>,
+                          edit_width: f32| {
         let url_response = ui.add(
             egui::TextEdit::singleline(&mut state.gallery.import_url)
-                .desired_width(width - 28.0)
+                .desired_width(edit_width)
                 .hint_text("https://…"),
         );
-        let pasted_url = if url_response.has_focus() {
-            ctx.input(|input| {
+        if url_response.has_focus() {
+            *pasted_url = ctx.input(|input| {
                 input.events.iter().find_map(|event| match event {
                     egui::Event::Paste(text) => Some(text.clone()),
                     _ => None,
                 })
-            })
-        } else {
-            None
-        };
-        let entered_url = ui.button("Ajouter la référence").clicked();
-        if let Some(pasted) = pasted_url {
-            add_provenance_candidate(state, document, &pasted);
-        } else if entered_url {
-            let raw = state.gallery.import_url.trim().to_owned();
-            add_provenance_candidate(state, document, &raw);
+            });
         }
-        ui.add_space(4.0);
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new("JPG · PNG · WebP · MP4 · SVG en référence")
-                    .small()
-                    .color(TEXT_MUTED()),
-            )
-            .wrap(),
-        );
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new("Wikimedia, Pexels, Pixabay : aperçu local uniquement.")
-                    .small()
-                    .color(TEXT_MUTED()),
-            )
-            .wrap(),
-        );
-    });
+    };
+    let draw_url_row = |ui: &mut egui::Ui,
+                        state: &mut ScriptVisualsUiState,
+                        url_submitted: &mut bool,
+                        pasted_url: &mut Option<String>| {
+        let edit_width = if stacked {
+            (ui.available_width() - 165.0).clamp(110.0, 320.0)
+        } else {
+            (width - 390.0).clamp(110.0, 200.0)
+        };
+        if stacked {
+            draw_url_input(ui, state, pasted_url, edit_width);
+            *url_submitted |= ui.button("Ajouter la référence").clicked();
+        } else {
+            *url_submitted |= ui.button("Ajouter la référence").clicked();
+            draw_url_input(ui, state, pasted_url, edit_width);
+        }
+    };
+
+    if stacked {
+        draw_drop_zone(&mut content_ui);
+        content_ui.horizontal(|ui| {
+            draw_url_row(ui, state, &mut url_submitted, &mut pasted_url);
+        });
+    } else {
+        content_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            draw_url_row(ui, state, &mut url_submitted, &mut pasted_url);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                draw_drop_zone(ui);
+            });
+        });
+    }
+
+    if let Some(pasted) = pasted_url {
+        add_provenance_candidate(state, document, &pasted);
+    } else if url_submitted {
+        let raw = state.gallery.import_url.trim().to_owned();
+        add_provenance_candidate(state, document, &raw);
+    }
 
     let input = ctx.input(|input| {
         (
@@ -977,6 +1041,10 @@ fn add_provenance_candidate(
             media_fps_num: 0,
             media_fps_den: 1,
             passage_ids: state.selected_passage_id.iter().cloned().collect(),
+            source_skill: String::new(),
+            perceptual_hash: String::new(),
+            ai_generated: false,
+            linked_clip_id: None,
         };
         state.selected_candidate_id = Some(candidate.candidate_id.clone());
         document.candidates.push(candidate);
@@ -1032,9 +1100,12 @@ fn render_card(
         egui::StrokeKind::Inside,
     );
     let key = preview_key(candidate);
-    let local_preview = if candidate.kind == VisualCandidateKind::Image
-        || candidate.kind == VisualCandidateKind::Video
-    {
+    let has_local_file = !candidate.media_path.trim().is_empty();
+    let local_preview = if has_local_file
+        && matches!(
+            candidate.kind,
+            VisualCandidateKind::Image | VisualCandidateKind::Video
+        ) {
         let cached = state.gallery.thumbnail(&key);
         if cached.is_none() && card_ui.is_rect_visible(rect) {
             state
@@ -1046,19 +1117,19 @@ fn render_card(
         None
     };
     let remote_key = remote_media::RemoteThumbnailKey::for_candidate(candidate);
-    let remote_reference = candidate.media_path.is_empty()
+    let remote_reference = !has_local_file
         && matches!(
             candidate.kind,
             VisualCandidateKind::Reference | VisualCandidateKind::Idea
         )
         && remote_media::can_inspect_reference(&candidate.source_url);
-    let empty_reference = candidate.media_path.is_empty()
+    let empty_reference = !has_local_file
         && candidate.source_url.trim().is_empty()
         && matches!(
             candidate.kind,
             VisualCandidateKind::Reference | VisualCandidateKind::Idea
         );
-    let external_reference = candidate.media_path.is_empty()
+    let external_reference = !has_local_file
         && !candidate.source_url.trim().is_empty()
         && matches!(
             candidate.kind,
@@ -1090,19 +1161,12 @@ fn render_card(
         .then(|| state.gallery.remote_error_for(&remote_key, generation))
         .flatten()
         .map(str::to_owned);
+    let local_error = state.gallery.error_for(&key, generation).is_some();
     let image_rect = egui::Rect::from_min_size(
         rect.min + egui::vec2(4.0, 4.0),
         egui::vec2(width - 8.0, image_height),
     );
-    painter.rect_filled(
-        image_rect,
-        4.0,
-        if empty_reference || external_reference {
-            STATUS_ACCENT_BG()
-        } else {
-            super::INPUT_BG()
-        },
-    );
+    painter.rect_filled(image_rect, 4.0, super::INPUT_BG());
     if let Some(texture) = preview.as_ref() {
         let texture_size = texture.size_vec2();
         let texture_rect = fit_rect_inside(image_rect, texture_size.x, texture_size.y);
@@ -1112,105 +1176,106 @@ fn render_card(
             egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
             Color32::WHITE,
         );
-    } else {
-        let status = if remote_reference {
-            if state
-                .gallery
-                .remote_error_for(&remote_key, generation)
-                .is_some()
-            {
-                "Vignette indisponible"
-            } else {
-                "En attente d’aperçu"
-            }
-        } else if empty_reference {
-            "Sans URL · sans aperçu"
-        } else if matches!(
-            candidate.kind,
-            VisualCandidateKind::Reference | VisualCandidateKind::Idea
-        ) {
-            "Aperçu non pris en charge"
-        } else if candidate.media_path.is_empty() {
-            candidate.kind.label()
-        } else if state.gallery.error_for(&key, generation).is_some() {
-            "Vignette indisponible"
-        } else {
-            "Préparation de la vignette…"
-        };
-        if empty_reference
-            || matches!(
-                candidate.kind,
-                VisualCandidateKind::Reference | VisualCandidateKind::Idea
-            )
-        {
-            let marker = image_rect.center() - egui::vec2(0.0, 10.0);
+        if candidate.kind == VisualCandidateKind::Video && has_local_file {
+            let badge_rect = egui::Rect::from_min_size(
+                image_rect.min + egui::vec2(6.0, 6.0),
+                egui::vec2(54.0, 18.0),
+            );
             painter.rect_filled(
-                image_rect,
-                egui::CornerRadius::same(6),
-                STATUS_ACCENT_BG(),
-            );
-            painter.rect_stroke(
-                image_rect,
-                egui::CornerRadius::same(6),
-                egui::Stroke::new(1.0, ACCENT()),
-                egui::StrokeKind::Inside,
+                badge_rect,
+                4.0,
+                Color32::from_rgba_unmultiplied(12, 17, 24, 210),
             );
             painter.text(
-                marker,
+                badge_rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "💡",
-                egui::FontId::proportional(22.0),
-                ACCENT(),
-            );
-            painter.text(
-                marker + egui::vec2(0.0, 24.0),
-                egui::Align2::CENTER_CENTER,
-                "Idée visuelle / Schéma",
-                egui::FontId::proportional(11.0),
-                ACCENT(),
-            );
-        } else if remote_preview_pending {
-            let spinner_rect = egui::Rect::from_center_size(
-                image_rect.center() - egui::vec2(0.0, 10.0),
-                egui::vec2(24.0, 24.0),
-            );
-            card_ui.put(spinner_rect, egui::Spinner::new().size(18.0));
-            painter.text(
-                image_rect.center() + egui::vec2(0.0, 18.0),
-                egui::Align2::CENTER_CENTER,
-                status,
-                egui::FontId::proportional(11.0),
-                TEXT_MUTED(),
-            );
-        } else if external_reference && !remote_reference {
-            let marker = image_rect.center() - egui::vec2(0.0, 12.0);
-            painter.circle_stroke(
-                marker,
-                17.0,
-                egui::Stroke::new(1.5, ACCENT()),
-            );
-            painter.text(
-                marker,
-                egui::Align2::CENTER_CENTER,
-                "↗",
-                egui::FontId::proportional(18.0),
-                ACCENT(),
-            );
-            painter.text(
-                marker + egui::vec2(0.0, 30.0),
-                egui::Align2::CENTER_CENTER,
-                status,
+                "▶ Vidéo",
                 egui::FontId::proportional(10.0),
-                TEXT_MUTED(),
+                TEXT(),
             );
-        } else {
-            painter.text(
-                image_rect.center(),
-                egui::Align2::CENTER_CENTER,
-                status,
-                egui::FontId::proportional(12.0),
-                TEXT_MUTED(),
-            );
+        }
+    } else {
+        let placeholder = classify_card_placeholder(
+            candidate,
+            remote_reference,
+            remote_preview_pending,
+            remote_error.is_some(),
+            local_error,
+        );
+        match placeholder {
+            CardPlaceholder::RemotePending | CardPlaceholder::LocalMediaPending => {
+                let spinner_rect = egui::Rect::from_center_size(
+                    image_rect.center() - egui::vec2(0.0, 10.0),
+                    egui::vec2(24.0, 24.0),
+                );
+                card_ui.put(spinner_rect, egui::Spinner::new().size(18.0));
+                let status = if placeholder == CardPlaceholder::RemotePending {
+                    "En attente d’aperçu"
+                } else {
+                    "Préparation de la vignette…"
+                };
+                painter.text(
+                    image_rect.center() + egui::vec2(0.0, 18.0),
+                    egui::Align2::CENTER_CENTER,
+                    status,
+                    egui::FontId::proportional(11.0),
+                    TEXT_MUTED(),
+                );
+            }
+            CardPlaceholder::RemoteUnavailable | CardPlaceholder::ExternalLink => {
+                let marker = image_rect.center() - egui::vec2(0.0, 12.0);
+                let stroke_color = if placeholder == CardPlaceholder::ExternalLink {
+                    ACCENT()
+                } else {
+                    TEXT_MUTED()
+                };
+                painter.circle_stroke(marker, 17.0, egui::Stroke::new(1.5, stroke_color));
+                painter.text(
+                    marker,
+                    egui::Align2::CENTER_CENTER,
+                    "↗",
+                    egui::FontId::proportional(18.0),
+                    stroke_color,
+                );
+                let label = if placeholder == CardPlaceholder::RemoteUnavailable {
+                    "Vignette indisponible"
+                } else {
+                    "Aperçu web non pris en charge"
+                };
+                painter.text(
+                    marker + egui::vec2(0.0, 30.0),
+                    egui::Align2::CENTER_CENTER,
+                    label,
+                    egui::FontId::proportional(10.0),
+                    TEXT_MUTED(),
+                );
+            }
+            CardPlaceholder::LocalReferenceFile => {
+                let marker = image_rect.center() - egui::vec2(0.0, 10.0);
+                painter.text(
+                    marker,
+                    egui::Align2::CENTER_CENTER,
+                    "📄",
+                    egui::FontId::proportional(20.0),
+                    ACCENT(),
+                );
+                painter.text(
+                    marker + egui::vec2(0.0, 22.0),
+                    egui::Align2::CENTER_CENTER,
+                    "Référence locale (SVG)",
+                    egui::FontId::proportional(10.5),
+                    TEXT_MUTED(),
+                );
+            }
+            CardPlaceholder::LocalMediaUnavailable => {
+                painter.text(
+                    image_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "Vignette indisponible",
+                    egui::FontId::proportional(12.0),
+                    TEXT_MUTED(),
+                );
+            }
         }
     }
     painter.text(
@@ -1345,12 +1410,14 @@ fn render_card(
         if remote_media::can_download_media(&candidate.source_url, info) {
             Some(("Télécharger localement", true, Some(info.clone())))
         } else {
-            Some(("Télécharger & Utiliser", true, Some(info.clone())))
+            Some(("Aperçu uniquement", false, None))
         }
     } else if empty_reference {
         Some(("💡 Insérer l’idée", true, None))
     } else if remote_reference {
         Some(("Analyser la source…", false, None))
+    } else if external_reference {
+        Some(("↗ Insérer la référence", true, None))
     } else {
         Some(("✦ Placer sur la timeline", true, None))
     };
@@ -1397,7 +1464,7 @@ fn render_card(
                         error,
                     ));
                 }
-            } else if !candidate.media_path.is_empty() || empty_reference {
+            } else if !candidate.media_path.is_empty() || empty_reference || external_reference {
                 super::place_candidate_on_timeline(workspace, candidate, document);
                 state.notice = Some(format!(
                     "Visuel '{}' placé sur la timeline.",
@@ -1437,11 +1504,18 @@ fn render_card(
     }
 }
 
-fn gallery_aspect_ratio(state: &ScriptVisualsUiState) -> f32 {
-    let composition = state
-        .compositions
-        .iter()
-        .find(|composition| composition.composition_id == state.destination_composition_id)
+fn gallery_aspect_ratio(state: &ScriptVisualsUiState, workspace: &StudioWorkspace) -> f32 {
+    let composition = workspace
+        .composition
+        .active
+        .as_ref()
+        .filter(|composition| composition.project_id == workspace.project_id)
+        .or_else(|| {
+            state
+                .compositions
+                .iter()
+                .find(|composition| composition.composition_id == state.destination_composition_id)
+        })
         .or_else(|| state.compositions.first());
     let Some(composition) = composition else {
         return 16.0 / 9.0;
@@ -1517,11 +1591,114 @@ fn validate_provenance_url(raw: &str) -> Option<url::Url> {
     Some(url)
 }
 
-fn origin_filter_matches(origin: ScriptVisualOrigin, filter: GalleryFilter) -> bool {
+fn is_gallery_displayable(candidate: &ScriptVisualCandidate) -> bool {
+    candidate.kind != VisualCandidateKind::Idea
+        && (!candidate.media_path.trim().is_empty() || !candidate.source_url.trim().is_empty())
+}
+
+fn is_local_visual_media(candidate: &ScriptVisualCandidate) -> bool {
+    !candidate.media_path.trim().is_empty()
+        && matches!(
+            candidate.kind,
+            VisualCandidateKind::Image | VisualCandidateKind::Video
+        )
+}
+
+/// Display priority for the visual gallery: real local images/videos come first
+/// so opening the gallery immediately shows visual media instead of web links.
+fn candidate_display_priority(candidate: &ScriptVisualCandidate) -> u8 {
+    if is_local_visual_media(candidate) {
+        0
+    } else if !candidate.media_path.trim().is_empty() {
+        1
+    } else if remote_media::can_inspect_reference(&candidate.source_url) {
+        2
+    } else if !candidate.source_url.trim().is_empty() {
+        3
+    } else {
+        4
+    }
+}
+
+pub(super) fn preferred_default_candidate_id(
+    candidates: &[ScriptVisualCandidate],
+) -> Option<String> {
+    candidates
+        .iter()
+        .filter(|candidate| is_gallery_displayable(candidate))
+        .min_by_key(|candidate| candidate_display_priority(candidate))
+        .or_else(|| candidates.first())
+        .map(|candidate| candidate.candidate_id.clone())
+}
+
+fn visible_sorted_candidates(
+    candidates: &[ScriptVisualCandidate],
+    filter: GalleryFilter,
+    query: &str,
+) -> Vec<ScriptVisualCandidate> {
+    let mut visible = candidates
+        .iter()
+        .filter(|candidate| filter_matches(candidate, filter))
+        .filter(|candidate| {
+            query.is_empty()
+                || [
+                    candidate.title.as_str(),
+                    candidate.description.as_str(),
+                    candidate.rationale.as_deref().unwrap_or_default(),
+                    candidate.source_url.as_str(),
+                    candidate.provider.as_str(),
+                ]
+                .iter()
+                .any(|field| field.to_lowercase().contains(query))
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    visible.sort_by_key(candidate_display_priority);
+    visible
+}
+
+fn classify_card_placeholder(
+    candidate: &ScriptVisualCandidate,
+    remote_reference: bool,
+    remote_preview_pending: bool,
+    remote_has_error: bool,
+    local_has_error: bool,
+) -> CardPlaceholder {
+    let has_local_file = !candidate.media_path.trim().is_empty();
+    let has_source_url = !candidate.source_url.trim().is_empty();
+    if remote_reference {
+        if remote_preview_pending {
+            CardPlaceholder::RemotePending
+        } else {
+            let _ = remote_has_error;
+            CardPlaceholder::RemoteUnavailable
+        }
+    } else if !has_local_file && has_source_url {
+        CardPlaceholder::ExternalLink
+    } else if has_local_file
+        && !matches!(
+            candidate.kind,
+            VisualCandidateKind::Image | VisualCandidateKind::Video
+        )
+    {
+        CardPlaceholder::LocalReferenceFile
+    } else if local_has_error || !has_local_file {
+        CardPlaceholder::LocalMediaUnavailable
+    } else {
+        CardPlaceholder::LocalMediaPending
+    }
+}
+
+fn filter_matches(candidate: &ScriptVisualCandidate, filter: GalleryFilter) -> bool {
+    if !is_gallery_displayable(candidate) {
+        return false;
+    }
     match filter {
         GalleryFilter::All => true,
-        GalleryFilter::Agent => origin == ScriptVisualOrigin::Agent,
-        GalleryFilter::UserSubmitted => origin == ScriptVisualOrigin::UserSubmitted,
+        GalleryFilter::Media => is_local_visual_media(candidate),
+        GalleryFilter::WebReferences => !is_local_visual_media(candidate),
+        GalleryFilter::Agent => candidate.origin == ScriptVisualOrigin::Agent,
+        GalleryFilter::UserSubmitted => candidate.origin == ScriptVisualOrigin::UserSubmitted,
     }
 }
 
@@ -1553,9 +1730,52 @@ fn origin_color(origin: ScriptVisualOrigin) -> Color32 {
 mod tests {
     use super::egui;
     use super::{
-        aspect_ratio_value, fit_rect_inside, preview_frame_height, validate_provenance_url,
+        CardPlaceholder, GalleryFilter, aspect_ratio_value, classify_card_placeholder,
+        fit_rect_inside, preferred_default_candidate_id, preview_frame_height,
+        validate_provenance_url, visible_sorted_candidates,
     };
-    use crate::editing_studio::CompositionAspectRatio;
+    use crate::editing_studio::{
+        CompositionAspectRatio, ScriptVisualCandidate, ScriptVisualOrigin,
+        ScriptVisualRecommendationRole, VisualCandidateKind,
+    };
+
+    fn test_candidate(
+        id: &str,
+        kind: VisualCandidateKind,
+        origin: ScriptVisualOrigin,
+        media_path: &str,
+        source_url: &str,
+    ) -> ScriptVisualCandidate {
+        ScriptVisualCandidate {
+            candidate_id: id.into(),
+            kind,
+            title: id.into(),
+            description: String::new(),
+            rationale: None,
+            origin,
+            recommendation_role: ScriptVisualRecommendationRole::Recommended,
+            display_duration_us: None,
+            query: String::new(),
+            source_url: source_url.into(),
+            provider: String::new(),
+            creator: String::new(),
+            license: String::new(),
+            credit: String::new(),
+            declared_use: String::new(),
+            media_path: media_path.into(),
+            media_sha256: String::new(),
+            media_duration_us: 0,
+            media_width: 0,
+            media_height: 0,
+            media_fps_num: 0,
+            media_fps_den: 1,
+            passage_ids: Vec::new(),
+            source_skill: String::new(),
+            perceptual_hash: String::new(),
+            ai_generated: false,
+            linked_clip_id: None,
+        }
+    }
 
     #[test]
     fn gallery_previews_follow_the_selected_composition_orientation() {
@@ -1582,5 +1802,111 @@ mod tests {
         assert_eq!(url.host_str(), Some("media.example"));
         assert!(validate_provenance_url("https://user:secret@media.example/video.mp4").is_none());
         assert!(validate_provenance_url("file:///etc/passwd").is_none());
+    }
+
+    #[test]
+    fn gallery_excludes_empty_ideas_and_sorts_media_before_web_references() {
+        let candidates = vec![
+            test_candidate("idea-1", VisualCandidateKind::Idea, ScriptVisualOrigin::Agent, "", ""),
+            test_candidate(
+                "empty-ref",
+                VisualCandidateKind::Reference,
+                ScriptVisualOrigin::Agent,
+                "",
+                "",
+            ),
+            test_candidate(
+                "ext-ref",
+                VisualCandidateKind::Reference,
+                ScriptVisualOrigin::Agent,
+                "",
+                "https://www.gendarmerie.interieur.gouv.fr/doc",
+            ),
+            test_candidate(
+                "remote-ref",
+                VisualCandidateKind::Reference,
+                ScriptVisualOrigin::Agent,
+                "",
+                "https://commons.wikimedia.org/wiki/File:Example.jpg",
+            ),
+            test_candidate(
+                "agent-video",
+                VisualCandidateKind::Video,
+                ScriptVisualOrigin::Agent,
+                "C:\\medias\\clip.mp4",
+                "",
+            ),
+            test_candidate(
+                "user-image",
+                VisualCandidateKind::Image,
+                ScriptVisualOrigin::UserSubmitted,
+                "C:\\medias\\photo.jpg",
+                "",
+            ),
+        ];
+
+        let sorted_all = visible_sorted_candidates(&candidates, GalleryFilter::All, "");
+        let ids: Vec<&str> = sorted_all.iter().map(|c| c.candidate_id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec!["agent-video", "user-image", "remote-ref", "ext-ref"]
+        );
+        assert_eq!(
+            preferred_default_candidate_id(&candidates).as_deref(),
+            Some("agent-video")
+        );
+
+        let media_only = visible_sorted_candidates(&candidates, GalleryFilter::Media, "");
+        assert_eq!(media_only.len(), 2);
+
+        let web_refs_only =
+            visible_sorted_candidates(&candidates, GalleryFilter::WebReferences, "");
+        assert_eq!(web_refs_only.len(), 2);
+
+        let agent_only = visible_sorted_candidates(&candidates, GalleryFilter::Agent, "");
+        assert_eq!(agent_only.len(), 3);
+    }
+
+    #[test]
+    fn card_placeholders_separate_pending_external_and_local_references() {
+        let remote = test_candidate(
+            "remote",
+            VisualCandidateKind::Reference,
+            ScriptVisualOrigin::Agent,
+            "",
+            "https://commons.wikimedia.org/wiki/File:Example.jpg",
+        );
+        assert_eq!(
+            classify_card_placeholder(&remote, true, true, false, false),
+            CardPlaceholder::RemotePending
+        );
+        assert_eq!(
+            classify_card_placeholder(&remote, true, false, true, false),
+            CardPlaceholder::RemoteUnavailable
+        );
+
+        let external = test_candidate(
+            "ext",
+            VisualCandidateKind::Reference,
+            ScriptVisualOrigin::Agent,
+            "",
+            "https://example.org/article",
+        );
+        assert_eq!(
+            classify_card_placeholder(&external, false, false, false, false),
+            CardPlaceholder::ExternalLink
+        );
+
+        let svg = test_candidate(
+            "svg",
+            VisualCandidateKind::Reference,
+            ScriptVisualOrigin::UserSubmitted,
+            "C:\\medias\\map.svg",
+            "",
+        );
+        assert_eq!(
+            classify_card_placeholder(&svg, false, false, false, false),
+            CardPlaceholder::LocalReferenceFile
+        );
     }
 }

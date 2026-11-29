@@ -1190,6 +1190,9 @@ impl TrackContentApp {
                                         | super::app_state::EditingStudioView::Timeline
                                         | super::app_state::EditingStudioView::TextAudioWorkshop
                                         | super::app_state::EditingStudioView::AudioWorkshop
+                                        | super::app_state::EditingStudioView::Rhythm
+                                        | super::app_state::EditingStudioView::CodeArtefacts
+                                        | super::app_state::EditingStudioView::FrameReview
                                 );
                                 super::editing_studio_ui::composition_export_button(
                                     ui,

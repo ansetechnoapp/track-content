@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<title>Visuels · 3 colonnes — maquette</title>
+<style>
+  :root{
+    --bg:#0e1116; --panel:#161b22; --panel-raised:#1c2230; --panel-2:#12171e;
+    --sep:#2a3240; --text:#e6e9ef; --muted:#8b95a7; --accent:#00f0ff; --accent-dim:#0b6b74;
+    --warn:#f0b429; --ok:#3fb950; --sel:#1d3340;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font-family:"Segoe UI",system-ui,sans-serif;font-size:13px;overflow:hidden}
+  .shell{display:flex;height:100%;padding:12px;gap:12px}
+  /* Sidebar */
+  .sidebar{width:208px;flex:0 0 208px;background:var(--panel-2);border:1px solid var(--sep);
+    border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:8px}
+  .sb-head{height:28px;display:flex;align-items:center;justify-content:space-between;
+    font-weight:600;font-size:12px;color:var(--muted)}
+  .sb-cta{height:30px;border-radius:6px;background:var(--accent-dim);color:#dffcff;
+    display:flex;align-items:center;justify-content:center;font-size:12px}
+  .sb-search{height:26px;border:1px solid var(--sep);border-radius:6px;color:var(--muted);
+    display:flex;align-items:center;padding:0 8px;font-size:12px}
+  .sb-item{height:27px;display:flex;align-items:center;padding:0 8px;border-radius:6px;
+    color:var(--muted);font-size:12.5px;gap:8px}
+  .sb-item.active{background:var(--sel);color:var(--accent)}
+  .sb-dock{margin-top:auto;display:flex;gap:6px}
+  .sb-dock span{width:57px;height:26px;border:1px solid var(--sep);border-radius:13px}
+  /* Main */
+  .main{flex:1;display:flex;flex-direction:column;gap:8px;min-width:0}
+  .viewtabs{display:flex;align-items:center;gap:14px;height:30px;padding:0 4px}
+  .viewtabs .tab{color:var(--muted);font-size:13px}
+  .viewtabs .tab.on{color:var(--accent);font-weight:600;border-bottom:2px solid var(--accent);
+    padding-bottom:4px}
+  .viewtabs .stat{margin-left:auto;color:var(--muted);font-size:11.5px}
+  .top{display:flex;gap:0;flex:1;min-height:0}
+  .colhead{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+  .colhead h2{margin:0;font-size:14px;font-weight:600}
+  .colhead .count{color:var(--muted);font-size:11px}
+  .panel{background:var(--panel);border:1px solid var(--sep);border-radius:8px;height:100%;
+    padding:10px;min-height:0;display:flex;flex-direction:column}
+  #gallery{flex:0 0 calc(36% - 6px)}
+  #player{flex:1 1 34%}
+  #inspector{flex:0 0 calc(30% - 6px)}
+  .split{flex:0 0 9px;position:relative}
+  .split:before{content:"";position:absolute;left:-2px;right:-2px;top:0;bottom:0;cursor:col-resize}
+  .split:after{content:"";position:absolute;left:4px;top:4px;bottom:4px;width:1px;
+    background:var(--sep)}
+  /* Gallery */
+  .filters{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+  .chip{font-size:11px;color:var(--muted);padding:2px 6px;border-radius:9px;border:1px solid transparent}
+  .chip.on{color:var(--accent);background:var(--sel)}
+  .search{margin-left:auto;border:1px solid var(--sep);border-radius:6px;color:var(--muted);
+    font-size:11px;padding:3px 7px}
+  .importstrip{display:flex;gap:8px;align-items:center;border:1px dashed var(--accent-dim);
+    border-radius:7px;padding:6px 8px;background:#0f171d;margin-bottom:8px}
+  .importstrip .plus{color:var(--accent);font-size:18px;line-height:1}
+  .importstrip .drop{font-size:11.5px;line-height:1.3}
+  .importstrip .drop small{display:block;color:var(--muted);font-size:10.5px}
+  .importhint{margin-left:auto;text-align:right;font-size:10px;color:var(--muted);max-width:38%}
+  .urlrow{display:flex;gap:6px;align-items:center;margin-top:6px}
+  .url{flex:1;border:1px solid var(--sep);border-radius:6px;padding:4px 7px;color:var(--muted);font-size:11px}
+  .btn{background:var(--panel-raised);border:1px solid var(--sep);border-radius:6px;
+    padding:4px 9px;font-size:11.5px;color:var(--text);white-space:nowrap}
+  .btn.accent{color:var(--accent);border-color:var(--accent-dim)}
+  .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;overflow:hidden}
+  @media (max-width:1400px){
+    #gallery{flex:0 0 calc(34% - 6px)}
+    #inspector{flex:0 0 calc(30% - 6px)}
+    .grid{grid-template-columns:1fr}
+    .sidebar{width:184px;flex-basis:184px}
+    .viewtabs .stat{display:none}
+    .importstrip{flex-wrap:wrap}
+    .importhint{margin-left:0;max-width:100%;text-align:left}
+  }
+  .card{background:var(--panel-raised);border:1px solid var(--sep);border-radius:7px;
+    padding:5px;display:flex;flex-direction:column;gap:5px;min-width:0}
+  .card.sel{border-color:var(--accent);background:var(--sel)}
+  .thumb{border-radius:5px;background:linear-gradient(135deg,#243347,#101820);
+    aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;
+    color:var(--muted);font-size:10.5px;position:relative;overflow:hidden}
+  .thumb .tag{position:absolute;left:5px;top:5px;background:#0009;border-radius:4px;
+    padding:1px 5px;color:var(--accent);font-size:10px}
+  .card .title{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .card .meta{font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  /* Player */
+  .screen{border-radius:6px;background:radial-gradient(ellipse at 50% 40%,#2b4a63 0%,#0d151d 70%);
+    aspect-ratio:16/9;flex:0 0 auto;display:flex;align-items:center;justify-content:center;
+    color:#9fb6c9;font-size:12px;position:relative;border:1px solid var(--sep)}
+  .screen .badge{position:absolute;left:8px;top:8px;font-size:10px;color:var(--accent)}
+  .transport{display:flex;align-items:center;gap:10px;margin-top:8px;color:var(--muted);font-size:11px}
+  .trackline{flex:1;height:3px;background:#2a3542;border-radius:2px;position:relative}
+  .trackline i{position:absolute;left:0;top:0;bottom:0;width:34%;background:var(--accent);border-radius:2px}
+  .playerfoot{margin-top:auto;display:flex;gap:6px;flex-wrap:wrap}
+  .playerfoot .btn{font-size:11px}
+  /* Inspector */
+  .insp{overflow:hidden;display:flex;flex-direction:column;gap:5px}
+  .insp h3{margin:0;font-size:13.5px}
+  .insp .kind{color:var(--accent);font-size:11px}
+  .insp .sub{color:var(--muted);font-size:11px}
+  .cta{width:100%;border:1px solid var(--accent-dim);border-radius:6px;padding:6px;
+    text-align:center;color:var(--accent);font-weight:600;background:#0e2027;font-size:12px}
+  .sec{border-top:1px solid var(--sep);padding-top:6px}
+  .sec b{font-size:12px}
+  .sec p{margin:2px 0;font-size:11.5px;line-height:1.35;color:#cfd6e2}
+  .warn{color:var(--warn);font-size:11px}
+  .mini-preview{aspect-ratio:16/9;border-radius:5px;border:1px solid var(--sep);
+    background:linear-gradient(135deg,#1f3345,#0c1218);display:flex;align-items:center;
+    justify-content:center;color:var(--muted);font-size:10.5px}
+  .collapse{display:flex;justify-content:space-between;align-items:center;
+    background:var(--panel-raised);border:1px solid var(--sep);border-radius:6px;
+    padding:5px 8px;font-size:11.5px;color:var(--muted)}
+  .planbox{border-top:1px solid var(--sep);padding-top:6px;font-size:11px;color:var(--muted)}
+  /* Timeline */
+  .timeline{flex:0 0 250px;background:var(--panel);border:1px solid var(--sep);
+    border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:6px;min-height:0}
+  .tl-bar{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--muted)}
+  .tl-rule{height:20px;border-bottom:1px solid var(--sep);position:relative;color:var(--muted);font-size:9.5px}
+  .tl-rule span{position:absolute;top:2px}
+  .track{display:flex;align-items:center;gap:8px;height:32px}
+  .thead{width:96px;flex:0 0 96px;color:var(--muted);font-size:11px;display:flex;gap:6px;align-items:center}
+  .tbody{flex:1;height:26px;background:#111821;border-radius:4px;position:relative}
+  .clip{position:absolute;top:2px;bottom:2px;border-radius:4px;font-size:10px;
+    display:flex;align-items:center;padding:0 6px;color:#eaf6fa;overflow:hidden}
+  .clip.v1{background:#1e4653;border:1px solid #2d6d80}
+  .clip.v2{background:#3a2d52;border:1px solid #5a4780}
+  .clip.t1{background:#2f3a24;border:1px solid #516436}
+  .clip.a1{background:#243240;border:1px solid #3a5570}
+  .playhead{position:absolute;top:0;bottom:0;width:1px;background:var(--accent)}
+  .anno{position:absolute;font-size:10px;color:var(--accent);background:#0e1116cc;
+    border:1px solid var(--accent-dim);border-radius:4px;padding:1px 5px;z-index:9}
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="sb-head"><span>Track Content</span><span>▾</span></div>
+    <div class="sb-cta">＋ Nouveau projet / montage</div>
+    <div class="sb-search">Rechercher…</div>
+    <div class="sb-item">Accueil</div>
+    <div class="sb-item active">◆ Montage vidéo</div>
+    <div class="sb-item active">◈ Visuels</div>
+    <div class="sb-item">Script &amp; Passages</div>
+    <div class="sb-item">Skills</div>
+    <div class="sb-item">Médias</div>
+    <div class="sb-item">Audio</div>
+    <div class="sb-item">Projets ▾</div>
+    <div class="sb-dock"><span></span><span></span><span></span></div>
+  </aside>
+
+  <main class="main">
+    <div class="viewtabs">
+      <span class="tab on">Visuels</span>
+      <span class="tab">Script &amp; Passages</span>
+      <span class="tab">Skills</span>
+      <span class="stat">6 propositions · 2 placements · 3 à illustrer · Qualité OK · 4.2 actifs/min</span>
+    </div>
+
+    <div class="top" id="top">
+      <!-- Galerie -->
+      <section class="panel" id="gallery">
+        <div class="colhead"><h2>Galerie visuelle</h2><span class="count">6 visuels</span></div>
+        <div class="filters">
+          <span class="chip on">Tout 6</span><span class="chip">Médias 3</span>
+          <span class="chip">Réf. web 1</span><span class="chip">Agent 4</span>
+          <span class="chip">Mes médias 2</span><span class="search">Rechercher…</span>
+        </div>
+        <div class="importstrip">
+          <div style="display:flex;gap:8px;align-items:center">
+            <span class="plus">＋</span>
+            <div class="drop">Glisser un fichier<small>JPG · PNG · WebP · MP4 · SVG</small></div>
+          </div>
+          <div class="importhint">Wikimedia, Pexels, Pixabay : aperçu local uniquement.</div>
+        </div>
+        <div class="urlrow" style="margin-bottom:8px">
+          <div class="url">https://…</div>
+          <span class="btn accent">Ajouter la référence</span>
+        </div>
+        <div class="grid" id="cards">
+          <div class="card sel">
+            <div class="thumb"><span class="tag">Agent · Recommandé</span>aperçu 16:9</div>
+            <div class="title">Marché nocturne · plans larges</div>
+            <div class="meta">Vidéo · passage 2 · 6,0 s</div>
+          </div>
+          <div class="card">
+            <div class="thumb"><span class="tag">Agent</span>aperçu 16:9</div>
+            <div class="title">Foule en mouvement</div>
+            <div class="meta">Vidéo · passage 2 · 4,0 s</div>
+          </div>
+          <div class="card">
+            <div class="thumb">aperçu 16:9</div>
+            <div class="title">Néons sur asphalte humide</div>
+            <div class="meta">Photo · passage 3 · 5,0 s</div>
+          </div>
+          <div class="card">
+            <div class="thumb">aperçu 16:9</div>
+            <div class="title">Atelier de fabrication</div>
+            <div class="meta">Photo · passage 4 · 5,0 s</div>
+          </div>
+          <div class="card">
+            <div class="thumb">aperçu 16:9</div>
+            <div class="title">Référence web · archive</div>
+            <div class="meta">Réf. web · non prévisualisable</div>
+          </div>
+          <div class="card">
+            <div class="thumb">aperçu 16:9</div>
+            <div class="title">Portrait témoin</div>
+            <div class="meta">Photo · passage 5 · 5,0 s</div>
+          </div>
+        </div>
+      </section>
+      <div class="split"></div>
+
+      <!-- Lecteur -->
+      <section class="panel" id="player">
+        <div class="colhead"><h2>Lecture</h2><span class="count">Chronologie 01 · 30 fps</span></div>
+        <div class="screen"><span class="badge">00:00:12.400</span>Lecteur vidéo 16:9</div>
+        <div class="transport">
+          <span>⏮</span><span>▶</span><span>⏭</span>
+          <div class="trackline"><i></i></div>
+          <span>00:12.4 / 00:36.0</span>
+        </div>
+        <div class="playerfoot">
+          <span class="btn">Piste V1</span><span class="btn">Ajuster</span>
+          <span class="btn">Aimant</span><span class="btn">＋</span>
+        </div>
+      </section>
+      <div class="split"></div>
+
+      <!-- Inspecteur -->
+      <section class="panel insp" id="inspector">
+        <div>
+          <h3>Détails du visuel <span class="kind">· Vidéo</span></h3>
+          <div class="title" style="font-weight:600;margin-top:2px">Marché nocturne · plans larges</div>
+          <div class="sub">Agent · Recommandé · Durée suggérée · 6,000 s</div>
+        </div>
+        <div class="cta">✦ Placer sur la timeline (Visuels · Recherche)</div>
+        <div class="sec">
+          <b>Passage lié</b>
+          <p class="sub">Confirmé · 4,000–10,000 s · confirmé</p>
+          <p><b>Sens éditorial</b> — L’énergie du marché annonce le virage du récit.</p>
+          <p><b>Intention</b> — Installer un contraste sensoriel avant la voix.</p>
+          <p>« …la ville <b style="color:var(--accent)">respire</b> encore sous les néons… »</p>
+        </div>
+        <div class="sec">
+          <b>Pourquoi ce visuel</b>
+          <p>Plans larges et lumière chaude qui prolongent la phrase sur la respiration de la ville.</p>
+          <p class="sub">Source · https://commons.wikimedia.org/wiki/File:night_market.mp4</p>
+        </div>
+        <div class="mini-preview">Aperçu vidéo local · 00:06</div>
+        <div class="collapse"><span>Fiche détaillée &amp; droits</span><span>▸</span></div>
+        <div class="planbox">Plan &amp; Transfert · destination Chronologie 01 · piste Visuels</div>
+      </section>
+    </div>
+
+    <!-- Timeline -->
+    <section class="timeline">
+      <div class="tl-bar"><b>Chronologie 01</b><span>◆ 00:12.400</span><span class="btn">Ajuster</span>
+        <span class="btn">Aimant</span><span style="margin-left:auto">72 px/s</span></div>
+      <div class="tl-rule"><span style="left:0">0s</span><span style="left:25%">5s</span>
+        <span style="left:50%">10s</span><span style="left:75%">15s</span></div>
+      <div class="track"><div class="thead">V2 · Visuels</div>
+        <div class="tbody"><div class="clip v2" style="left:8%;width:20%">Marché nocturne</div>
+          <div class="playhead" style="left:34%"></div></div></div>
+      <div class="track"><div class="thead">V1 · Frames</div>
+        <div class="tbody"><div class="clip v1" style="left:0;width:30%">Plan 01</div>
+          <div class="clip v1" style="left:30%;width:26%">Plan 02</div>
+          <div class="clip v1" style="left:56%;width:30%">Plan 03</div></div></div>
+      <div class="track"><div class="thead">T1 · Texte</div>
+        <div class="tbody"><div class="clip t1" style="left:3%;width:18%">Titre d’ouverture</div></div></div>
+      <div class="track"><div class="thead">A1 · Voix</div>
+        <div class="tbody"><div class="clip a1" style="left:0;width:86%">Voix off</div></div></div>
+    </section>
+  </main>
+</div>
+</body>
+</html>

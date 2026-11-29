@@ -42,6 +42,11 @@ const SKILL_WEB_FACTCHECK_JSON: &str =
 const SKILL_WEB_FACTCHECK_MD: &str =
     include_str!("../../resources/editing-studio/visual-skills/search_web_factcheck_press.md");
 
+const SKILL_PIPELINE_JSON: &str =
+    include_str!("../../resources/editing-studio/visual-skills/script_to_video_pipeline.json");
+const SKILL_PIPELINE_MD: &str =
+    include_str!("../../resources/editing-studio/visual-skills/script_to_video_pipeline.md");
+
 #[derive(Deserialize)]
 struct RawSkillJson {
     id: String,
@@ -102,6 +107,12 @@ pub(crate) fn visual_research_skills_catalog() -> Vec<MotionSkillItem> {
             SKILL_WEB_FACTCHECK_MD,
             "search_web_factcheck_press.json",
             "search_web_factcheck_press.md",
+        ),
+        (
+            SKILL_PIPELINE_JSON,
+            SKILL_PIPELINE_MD,
+            "script_to_video_pipeline.json",
+            "script_to_video_pipeline.md",
         ),
     ];
     let mut skills = Vec::new();
@@ -164,7 +175,8 @@ mod visual_research_skills_tests {
     #[test]
     fn visual_research_skills_catalog_loads_all_skills() {
         let skills = visual_research_skills_catalog();
-        assert_eq!(skills.len(), 8);
+        assert_eq!(skills.len(), 9);
+        assert!(skills.iter().any(|s| s.id == "script_to_video_pipeline"));
         assert!(skills.iter().any(|s| s.id == "web_media_research_router"));
         assert!(skills.iter().any(|s| s.id == "search_wikimedia_archives"));
         assert!(skills.iter().any(|s| s.id == "search_svg_vectors_icons"));

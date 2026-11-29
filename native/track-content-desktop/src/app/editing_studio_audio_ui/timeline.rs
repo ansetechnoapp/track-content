@@ -92,7 +92,6 @@ pub(super) fn audio_timeline_panel(
     editor_ui: &mut EditingStudioUiState,
     height: f32,
 ) {
-    let header_width = unified_header_width(ui.available_width()).min((ui.available_width() * 0.45).max(0.0));
     let Some(composition) = workspace.composition.active.as_ref() else {
         let panel_height = height.max(
             RULER_HEIGHT + FRAME_REFERENCE_HEIGHT + PASSAGE_ROW_HEIGHT + AUDIO_MIN_ROW_HEIGHT * 3.0,
@@ -101,10 +100,14 @@ pub(super) fn audio_timeline_panel(
             egui::vec2(ui.available_width(), panel_height),
             egui::Sense::hover(),
         );
+        let compact = timeline_rect.width() < UNIFIED_HEADER_COMPACT_BREAKPOINT;
+        let content_rect = draw_panel_shell(ui, ctx, workspace, timeline_rect, compact, true);
+        let content_header_width = unified_header_width(content_rect.width())
+            .min((content_rect.width() * 0.45).max(0.0));
         super::super::editing_studio_empty_timeline_ui::paint_empty_timeline(
             ui,
-            timeline_rect,
-            header_width,
+            content_rect,
+            content_header_width,
             Some("V1 · Frames"),
             &[
                 super::super::editing_studio_empty_timeline_ui::EmptyTimelineTrack {
@@ -173,7 +176,7 @@ pub(super) fn audio_timeline_panel(
 
     // ── Zoom ────────────────────────────────────────────────────────────
     let mut zoom = editor_ui
-        .text_audio_timeline_zoom
+        .audio_timeline_zoom
         .unwrap_or(1.0)
         .clamp(ZOOM_MIN, ZOOM_MAX);
 
@@ -232,13 +235,13 @@ pub(super) fn audio_timeline_panel(
                 (anchor_seconds * new_pixels_per_second as f64 - pointer_offset_x as f64).max(0.0)
                     as f32,
             );
-            editor_ui.text_audio_timeline_zoom = Some(zoom);
+            editor_ui.audio_timeline_zoom = Some(zoom);
             ctx.input_mut(|input| input.smooth_scroll_delta = egui::Vec2::ZERO);
             ctx.request_repaint();
         }
     }
     zoom = editor_ui
-        .text_audio_timeline_zoom
+        .audio_timeline_zoom
         .unwrap_or(zoom)
         .clamp(ZOOM_MIN, ZOOM_MAX);
 
@@ -1024,5 +1027,37 @@ mod tests {
         assert_eq!(format_mm_ss(65.0, false), "01:05");
         // Deux graduations voisines ne doivent plus produire le même libellé.
         assert_ne!(format_mm_ss(0.5, true), format_mm_ss(1.0, true));
+    }
+
+    #[test]
+    fn audio_zoom_is_isolated_from_text_audio_zoom() {
+        let mut editor_ui = EditingStudioUiState::default();
+        editor_ui.text_audio_timeline_zoom = Some(12.0);
+        editor_ui.audio_timeline_zoom = Some(2.5);
+
+        let ctx = egui::Context::default();
+        let mut workspace = StudioWorkspace::default();
+        workspace.composition.active = Some(crate::editing_studio::Composition::blank(
+            "project-a",
+            "Chronologie 01",
+        ));
+
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 280.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    audio_timeline_panel(ui, ctx, &mut workspace, &mut editor_ui, 260.0);
+                });
+            },
+        );
+
+        assert_eq!(editor_ui.text_audio_timeline_zoom, Some(12.0));
+        assert_eq!(editor_ui.audio_timeline_zoom, Some(2.5));
     }
 }

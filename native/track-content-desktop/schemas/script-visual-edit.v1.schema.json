@@ -19,6 +19,28 @@
   "$defs": {
     "id": {"type": "string", "minLength": 1, "maxLength": 200},
     "timeUs": {"type": "integer", "minimum": 0, "maximum": 21600000000},
+    "visualRole": {"enum": ["unspecified", "a_roll", "broll_action", "archive_proof", "schema_motion", "flow_illustration", "kinetic_typography", "breathing"]},
+    "targetMedium": {"enum": ["unspecified", "video_clip", "local_image", "motion_graphic", "flow_image", "text_graphic", "audio_only"]},
+    "beatSplit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["passage_id", "start_char", "end_char", "start_us", "end_us"],
+      "properties": {
+        "passage_id": {"type": "string", "format": "uuid"},
+        "start_char": {"type": "integer", "minimum": 0},
+        "end_char": {"type": "integer", "minimum": 1},
+        "start_us": {"$ref": "#/$defs/timeUs"},
+        "end_us": {"$ref": "#/$defs/timeUs"},
+        "meaning": {"type": "string", "maxLength": 4000, "default": ""},
+        "intent": {"type": "string", "maxLength": 4000, "default": ""},
+        "act_id": {"type": "string", "maxLength": 120, "default": ""},
+        "act_label": {"type": "string", "maxLength": 240, "default": ""},
+        "visual_role": {"$ref": "#/$defs/visualRole"},
+        "target_medium": {"$ref": "#/$defs/targetMedium"},
+        "recommended_skill": {"type": "string", "maxLength": 240, "default": ""},
+        "visual_brief": {"type": "string", "maxLength": 4000, "default": ""}
+      }
+    },
     "operation": {
       "oneOf": [
         {
@@ -50,6 +72,17 @@
             "candidate_id": {"$ref": "#/$defs/id"},
             "passage_id": {"$ref": "#/$defs/id"},
             "start_us": {"anyOf": [{"$ref": "#/$defs/timeUs"}, {"type": "null"}]},
+            "end_us": {"anyOf": [{"$ref": "#/$defs/timeUs"}, {"type": "null"}]}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "candidate_id", "start_us"],
+          "properties": {
+            "op": {"const": "create_free_placement"},
+            "candidate_id": {"$ref": "#/$defs/id"},
+            "start_us": {"$ref": "#/$defs/timeUs"},
             "end_us": {"anyOf": [{"$ref": "#/$defs/timeUs"}, {"type": "null"}]}
           }
         },
@@ -112,6 +145,36 @@
             "op": {"const": "refresh_voice_reference"},
             "composition_id": {"$ref": "#/$defs/id"},
             "voice_clip_id": {"anyOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "passage_id"],
+          "properties": {
+            "op": {"const": "set_passage_visual_spec"},
+            "passage_id": {"$ref": "#/$defs/id"},
+            "act_id": {"anyOf": [{"type": "string", "maxLength": 120}, {"type": "null"}]},
+            "act_label": {"anyOf": [{"type": "string", "maxLength": 240}, {"type": "null"}]},
+            "visual_role": {"anyOf": [{"$ref": "#/$defs/visualRole"}, {"type": "null"}]},
+            "target_medium": {"anyOf": [{"$ref": "#/$defs/targetMedium"}, {"type": "null"}]},
+            "recommended_skill": {"anyOf": [{"type": "string", "maxLength": 240}, {"type": "null"}]},
+            "visual_brief": {"anyOf": [{"type": "string", "maxLength": 4000}, {"type": "null"}]}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "passage_id", "splits"],
+          "properties": {
+            "op": {"const": "split_passage_into_beats"},
+            "passage_id": {"$ref": "#/$defs/id"},
+            "splits": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 64,
+              "items": {"$ref": "#/$defs/beatSplit"}
+            }
           }
         }
       ]

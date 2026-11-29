@@ -23,6 +23,7 @@ mod player;
 mod reference_players;
 mod scene_detection;
 mod script_visuals;
+mod script_visuals_check;
 mod script_visuals_edit;
 mod script_visuals_store;
 mod script_visuals_transfer;
@@ -167,11 +168,18 @@ pub use script_visuals::{
     ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualOrigin, ScriptVisualPassage,
     ScriptVisualPlacement, ScriptVisualPlacementReviewState, ScriptVisualRecommendationRole,
     ScriptVisualSource, ScriptVisualToken, ScriptVisualVoiceReference, ScriptVisualWordCue,
-    VisualCandidateKind, VisualDecision, VisualTimingBasis, char_slice,
-    sync_script_visual_document_with_composition, tokenize_script,
+    VisualBeatRole, VisualCandidateKind, VisualDecision, VisualTargetMedium, VisualTimingBasis,
+    char_slice, sync_script_visual_document_with_composition, tokenize_script,
 };
+#[allow(unused_imports)]
+pub use script_visuals_check::{
+    ScriptVisualCheckMetrics, ScriptVisualCheckReport, ScriptVisualDiagnostic,
+    evaluate_script_visuals,
+};
+#[allow(unused_imports)]
 pub use script_visuals_edit::{
-    ScriptVisualEdit, apply_script_visual_edit, apply_script_visual_edits,
+    PassageBeatSplitInput, ScriptVisualEdit, apply_script_visual_edit, apply_script_visual_edits,
+    apply_script_visual_edits_for_composition, copy_visual_research_to_document,
 };
 pub use script_visuals_store::ScriptVisualTransferReceipt;
 #[allow(unused_imports)]

@@ -255,6 +255,10 @@ fn assemble_local_candidate(
         media_fps_num: inspection.fps_num,
         media_fps_den: inspection.fps_den,
         passage_ids,
+        source_skill: String::new(),
+        perceptual_hash: String::new(),
+        ai_generated: false,
+        linked_clip_id: None,
     }
 }
 
@@ -589,6 +593,10 @@ mod tests {
             media_fps_num: 0,
             media_fps_den: 1,
             passage_ids: Vec::new(),
+            source_skill: String::new(),
+            perceptual_hash: String::new(),
+            ai_generated: false,
+            linked_clip_id: None,
         }
     }
 

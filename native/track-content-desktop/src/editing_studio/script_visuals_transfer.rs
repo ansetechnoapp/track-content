@@ -165,7 +165,7 @@ pub(crate) fn validate_script_visual_transfer_request(
         return Err("Un visuel ne peut pas être transféré dans un projet archivé.".into());
     }
     let document = store
-        .load_script_visual_document(&request.project_id)?
+        .load_script_visual_document_by_id(&request.project_id, &request.document_id)?
         .ok_or("Crée un document Visuels du script avant de transférer un visuel.")?;
     if document.document_id != request.document_id || document.revision != request.document_revision
     {
@@ -375,7 +375,7 @@ pub(crate) fn transfer_script_visual_placement_with_store(
     }
 
     let document = store
-        .load_script_visual_document(&request.project_id)?
+        .load_script_visual_document_by_id(&request.project_id, &request.document_id)?
         .ok_or("Crée un document Visuels du script avant de transférer un visuel.")?;
     if document.document_id != request.document_id {
         return Err(
@@ -678,8 +678,9 @@ pub(crate) fn transfer_script_visual_placement_with_store(
         let saved = store.save_composition_with_transaction(&composition, |transaction| {
         let persisted_revision = transaction
             .query_row(
-                "SELECT document_id, revision, payload_json FROM studio_script_visual_documents WHERE project_id = ?1",
-                [project_id],
+                "SELECT document_id, revision, payload_json FROM studio_script_visual_documents
+                 WHERE project_id = ?1 AND document_id = ?2",
+                [project_id, document_id],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?)),
             )
             .map_err(|error| format!("Impossible de revérifier le document avant le transfert : {error}"))?;

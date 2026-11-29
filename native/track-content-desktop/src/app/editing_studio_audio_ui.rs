@@ -294,6 +294,7 @@ pub(super) fn audio_workbench_ui(
     if editor_ui.text_audio_ui_project_id != workspace.project_id {
         editor_ui.text_audio_ui_project_id = workspace.project_id.clone();
         editor_ui.text_audio_compact_panel = None;
+        editor_ui.audio_timeline_zoom = None;
     }
 
     // Sous Windows, la barre de titre porte le titre, l'état, la disposition et l'export ;

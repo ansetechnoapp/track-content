@@ -13,7 +13,7 @@ function escapeHtml(value) {
 
 function color(value, label) {
   const result = String(value || "");
-  if (!/^#[0-9a-f]{6}$/iu.test(result)) throw new Error(label + " doit être une couleur hexadécimale.");
+  if (!/^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/iu.test(result)) throw new Error(label + " doit être une couleur hexadécimale.");
   return result;
 }
 

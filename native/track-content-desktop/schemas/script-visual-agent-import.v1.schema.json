@@ -44,6 +44,12 @@
         "text": {"type": "string", "minLength": 1, "maxLength": 500000},
         "meaning": {"type": "string", "maxLength": 4000},
         "intent": {"type": "string", "maxLength": 4000},
+        "act_id": {"type": "string", "maxLength": 120, "default": ""},
+        "act_label": {"type": "string", "maxLength": 240, "default": ""},
+        "visual_role": {"enum": ["unspecified", "a_roll", "broll_action", "archive_proof", "schema_motion", "flow_illustration", "kinetic_typography", "breathing"], "default": "unspecified"},
+        "target_medium": {"enum": ["unspecified", "video_clip", "local_image", "motion_graphic", "flow_image", "text_graphic", "audio_only"], "default": "unspecified"},
+        "recommended_skill": {"type": "string", "maxLength": 240, "default": ""},
+        "visual_brief": {"type": "string", "maxLength": 4000, "default": ""},
         "word_cues": {
           "type": "array",
           "maxItems": 50000,
@@ -89,7 +95,7 @@
       "required": ["candidate_id", "kind", "title", "rationale", "recommendation_role"],
       "properties": {
         "candidate_id": {"type": "string", "format": "uuid"},
-        "kind": {"enum": ["idea", "reference", "image", "video"]},
+        "kind": {"enum": ["reference", "image", "video"]},
         "title": {"type": "string", "minLength": 1, "maxLength": 240},
         "description": {"type": "string", "maxLength": 10000, "default": ""},
         "rationale": {"type": "string", "minLength": 1, "maxLength": 10000},
@@ -114,7 +120,11 @@
           "maxItems": 2000,
           "items": {"type": "string", "format": "uuid"},
           "default": []
-        }
+        },
+        "source_skill": {"type": "string", "maxLength": 240, "default": ""},
+        "perceptual_hash": {"type": "string", "maxLength": 128, "default": ""},
+        "ai_generated": {"type": "boolean", "default": false},
+        "linked_clip_id": {"type": ["string", "null"], "maxLength": 200, "default": null}
       },
       "allOf": [
         {
@@ -128,8 +138,15 @@
           }
         },
         {
-          "if": {"properties": {"kind": {"enum": ["idea", "reference"]}}, "required": ["kind"]},
-          "then": {"properties": {"media_path": {"maxLength": 0}, "media_sha256": {"maxLength": 0}}}
+          "if": {"properties": {"kind": {"const": "reference"}}, "required": ["kind"]},
+          "then": {
+            "required": ["source_url"],
+            "properties": {
+              "source_url": {"minLength": 1},
+              "media_path": {"maxLength": 0},
+              "media_sha256": {"maxLength": 0}
+            }
+          }
         },
         {
           "if": {"properties": {"declared_use": {"const": "own_or_licensed"}}, "required": ["declared_use"]},

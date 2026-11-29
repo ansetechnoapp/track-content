@@ -15,7 +15,19 @@ pub(super) fn apply(
     operation: &StudioScriptVisualsOperation,
 ) -> Result<(), String> {
     app.ensure_agent_studio_project(project_id)?;
+    let active_composition_id = app
+        .workspaces
+        .editing_studio
+        .composition
+        .active
+        .as_ref()
+        .filter(|composition| composition.project_id == project_id)
+        .map(|composition| composition.composition_id.clone());
     let ui = &mut app.workspaces.editing_studio_ui.script_visuals;
+    let target_composition_id = ui
+        .loaded_composition_id
+        .clone()
+        .or(active_composition_id);
     match operation {
         StudioScriptVisualsOperation::Select {
             placement_id,
@@ -25,10 +37,14 @@ pub(super) fn apply(
             if ui.document.is_none() {
                 let store = StudioStore::open()?;
                 let loaded = store
-                    .load_script_visual_document(project_id)?
+                    .load_script_visual_document_for_composition(
+                        project_id,
+                        target_composition_id.as_deref(),
+                    )?
                     .ok_or("Aucun document Visuels du script n’existe pour ce projet.")?;
                 ui.observed_document_identity =
                     Some((loaded.document_id.clone(), loaded.revision));
+                ui.loaded_composition_id = loaded.composition_id.clone().or(target_composition_id);
                 ui.document = Some(loaded);
                 ui.loaded = true;
             }
@@ -75,8 +91,12 @@ pub(super) fn apply(
             }
             let store = StudioStore::open()?;
             let document = store
-                .load_script_visual_document(project_id)?
+                .load_script_visual_document_for_composition(
+                    project_id,
+                    target_composition_id.as_deref(),
+                )?
                 .ok_or("Aucun document Visuels du script n’existe pour ce projet.")?;
+            ui.loaded_composition_id = document.composition_id.clone().or(target_composition_id);
             ui.document = Some(document.clone());
             ui.loaded = true;
             ui.loading = false;
@@ -99,7 +119,13 @@ pub(super) fn apply(
             };
             let mut store = StudioStore::open()?;
             if let Some(observed) = ui.observed_document_identity.as_ref() {
-                let current_identity = store.script_visual_document_identity(project_id)?;
+                let current_identity = store.script_visual_document_identity_for_composition(
+                    project_id,
+                    document
+                        .composition_id
+                        .as_deref()
+                        .or(target_composition_id.as_deref()),
+                )?;
                 if current_identity.as_ref() != Some(observed) {
                     ui.external_revision_pending = true;
                     return Err(

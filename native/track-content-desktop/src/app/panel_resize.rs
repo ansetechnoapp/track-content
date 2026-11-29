@@ -191,6 +191,91 @@ pub(super) fn resolve_text_audio_widths(
     }
 }
 
+pub(super) const SCRIPT_VISUALS_GALLERY_MIN_WIDTH: f32 = 300.0;
+pub(super) const SCRIPT_VISUALS_GALLERY_MAX_WIDTH: f32 = 820.0;
+pub(super) const SCRIPT_VISUALS_PREVIEW_MIN_WIDTH: f32 = 260.0;
+pub(super) const SCRIPT_VISUALS_INSPECTOR_MIN_WIDTH: f32 = 300.0;
+pub(super) const SCRIPT_VISUALS_INSPECTOR_MAX_WIDTH: f32 = 640.0;
+pub(super) const SCRIPT_VISUALS_GALLERY_WIDTH_RATIO: f32 = 0.36;
+pub(super) const SCRIPT_VISUALS_INSPECTOR_WIDTH_RATIO: f32 = 0.30;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct ScriptVisualsPanelWidths {
+    pub gallery: f32,
+    pub preview: f32,
+    pub inspector: f32,
+    pub columns_fit: bool,
+}
+
+/// Répartit la largeur utile de la vue **Visuels** en trois colonnes :
+/// Galerie | Lecteur vidéo | Inspecteur. Les valeurs de repli suivent le modèle de
+/// [`resolve_text_audio_widths`] : sous la largeur minimale totale, les colonnes ne
+/// tiennent pas et l'appelant bascule sur un sélecteur compact.
+pub(super) fn resolve_script_visuals_widths(
+    available_width: f32,
+    gallery_override: Option<f32>,
+    inspector_override: Option<f32>,
+) -> ScriptVisualsPanelWidths {
+    let splitters_width = SPLITTER_WIDTH * 2.0;
+    let min_total_needed = SCRIPT_VISUALS_GALLERY_MIN_WIDTH
+        + SCRIPT_VISUALS_INSPECTOR_MIN_WIDTH
+        + SCRIPT_VISUALS_PREVIEW_MIN_WIDTH
+        + splitters_width;
+    let columns_fit = available_width >= min_total_needed;
+
+    if !columns_fit {
+        return ScriptVisualsPanelWidths {
+            gallery: available_width.min(SCRIPT_VISUALS_GALLERY_MAX_WIDTH),
+            preview: available_width,
+            inspector: available_width.min(SCRIPT_VISUALS_INSPECTOR_MAX_WIDTH),
+            columns_fit: false,
+        };
+    }
+
+    let maximum_gallery = maximum_panel_width(
+        available_width,
+        SCRIPT_VISUALS_INSPECTOR_MIN_WIDTH,
+        2,
+        SCRIPT_VISUALS_PREVIEW_MIN_WIDTH,
+        SCRIPT_VISUALS_GALLERY_MIN_WIDTH,
+        SCRIPT_VISUALS_GALLERY_MAX_WIDTH,
+    );
+    let automatic_gallery = (available_width * SCRIPT_VISUALS_GALLERY_WIDTH_RATIO)
+        .clamp(SCRIPT_VISUALS_GALLERY_MIN_WIDTH, SCRIPT_VISUALS_GALLERY_MAX_WIDTH)
+        .min(maximum_gallery);
+    let gallery = gallery_override
+        .unwrap_or(automatic_gallery)
+        .clamp(SCRIPT_VISUALS_GALLERY_MIN_WIDTH, maximum_gallery);
+
+    let maximum_inspector = maximum_panel_width(
+        available_width,
+        gallery,
+        2,
+        SCRIPT_VISUALS_PREVIEW_MIN_WIDTH,
+        SCRIPT_VISUALS_INSPECTOR_MIN_WIDTH,
+        SCRIPT_VISUALS_INSPECTOR_MAX_WIDTH,
+    );
+    let automatic_inspector = (available_width * SCRIPT_VISUALS_INSPECTOR_WIDTH_RATIO)
+        .clamp(
+            SCRIPT_VISUALS_INSPECTOR_MIN_WIDTH,
+            SCRIPT_VISUALS_INSPECTOR_MAX_WIDTH,
+        )
+        .min(maximum_inspector);
+    let inspector = inspector_override
+        .unwrap_or(automatic_inspector)
+        .clamp(SCRIPT_VISUALS_INSPECTOR_MIN_WIDTH, maximum_inspector);
+
+    let preview = (available_width - gallery - inspector - splitters_width)
+        .max(SCRIPT_VISUALS_PREVIEW_MIN_WIDTH);
+
+    ScriptVisualsPanelWidths {
+        gallery,
+        preview,
+        inspector,
+        columns_fit: true,
+    }
+}
+
 pub(super) fn vertical_panel_resize_handle(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -369,6 +454,49 @@ mod tests {
         assert!(widths.script <= TEXT_AUDIO_SKILLS_MAX_WIDTH);
         let total = widths.script + widths.preview + widths.inspector + SPLITTER_WIDTH * 2.0;
         assert!((total - width).abs() <= 0.01);
+    }
+
+    #[test]
+    fn script_visuals_widths_fit_large_and_compact_windows() {
+        // 1920 × 1080 avec sidebar : ~1680 px utiles.
+        let wide = resolve_script_visuals_widths(1680.0, None, None);
+        assert!(wide.columns_fit);
+        assert!((wide.gallery - 604.8).abs() < 0.1);
+        assert!((wide.inspector - 504.0).abs() < 0.1);
+        assert!(wide.preview >= SCRIPT_VISUALS_PREVIEW_MIN_WIDTH);
+        let total = wide.gallery + wide.preview + wide.inspector + SPLITTER_WIDTH * 2.0;
+        assert!((total - 1680.0).abs() <= 0.01);
+
+        // 1280 × 820 avec sidebar : ~1050 px utiles.
+        let compact = resolve_script_visuals_widths(1050.0, None, None);
+        assert!(compact.columns_fit);
+        assert!((compact.gallery - 378.0).abs() < 0.1);
+        assert!((compact.inspector - 315.0).abs() < 0.1);
+        let total = compact.gallery + compact.preview + compact.inspector + SPLITTER_WIDTH * 2.0;
+        assert!((total - 1050.0).abs() <= 0.01);
+    }
+
+    #[test]
+    fn script_visuals_widths_narrow_viewport_disables_three_columns() {
+        let widths = resolve_script_visuals_widths(700.0, None, None);
+        assert!(!widths.columns_fit);
+    }
+
+    #[test]
+    fn script_visuals_widths_clamp_extreme_overrides() {
+        let width = 1050.0;
+        let widths = resolve_script_visuals_widths(width, Some(1200.0), Some(1200.0));
+        assert!(widths.columns_fit);
+        assert!(widths.gallery <= SCRIPT_VISUALS_GALLERY_MAX_WIDTH);
+        assert!(widths.inspector <= SCRIPT_VISUALS_INSPECTOR_MAX_WIDTH);
+        assert!(widths.preview >= SCRIPT_VISUALS_PREVIEW_MIN_WIDTH);
+        let total = widths.gallery + widths.preview + widths.inspector + SPLITTER_WIDTH * 2.0;
+        assert!((total - width).abs() <= 0.01);
+
+        let widths = resolve_script_visuals_widths(1050.0, Some(0.0), Some(0.0));
+        assert!(widths.gallery >= SCRIPT_VISUALS_GALLERY_MIN_WIDTH);
+        assert!(widths.inspector >= SCRIPT_VISUALS_INSPECTOR_MIN_WIDTH);
+        assert!(widths.preview >= SCRIPT_VISUALS_PREVIEW_MIN_WIDTH);
     }
 
     #[test]

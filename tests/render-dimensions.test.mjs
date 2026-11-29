@@ -71,6 +71,18 @@ test("creative preview profiles use 360, 450, or 540 px without changing the sou
   assert.throws(() => renderOutputDimensions(1920, 1080, true, { maxShortSidePx: 720 }), /360 et 540/u);
 });
 
+test("working preview tiers support 144p and 240p when allowWorkingTiers is enabled", () => {
+  assert.deepEqual(
+    renderOutputDimensions(1920, 1080, true, { maxShortSidePx: 144, allowWorkingTiers: true }),
+    { width: 256, height: 144, scale: 144 / 1080 },
+  );
+  assert.deepEqual(
+    renderOutputDimensions(1920, 1080, true, { maxShortSidePx: 240, allowWorkingTiers: true }),
+    { width: 426, height: 240, scale: 426 / 1920 },
+  );
+  assert.equal(validateRenderedDimensions(426, 240, 426, 240, true, 240), true);
+});
+
 test("final dimensions remain unchanged", () => {
   assert.deepEqual(renderOutputDimensions(1920, 1080, false), {
     width: 1920,

@@ -2,20 +2,25 @@ use super::{MAX_REQUEST_BYTES, SCHEMA_VERSION, read_json};
 use crate::agent_cli::print_json;
 use crate::editing_studio::{
     AudioClipKind, Composition, CompositionAspectRatio, CompositionAsset, CompositionAssetKind,
-    MediaFitMode, SequenceEdit, StudioStore, TimelineEdit, VideoClip, composition_canvas_size,
-    composition_frame_rate, detect_scene_change_times_in_range, hash_file,
-    import_composition_asset, scale_video_time_us, validate_video_playback_rate,
+    CompositionRenderEngine, MediaFitMode, SequenceEdit, StudioStore, TextAnimationTarget,
+    TimelineEdit, VideoClip, composition_canvas_size, composition_frame_rate,
+    detect_scene_change_times_in_range, hash_file, import_composition_asset, scale_video_time_us,
+    validate_video_playback_rate,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
+    fs,
+    io::{Read, Write},
     path::{Path, PathBuf},
+    process::Stdio,
     time::{Instant, SystemTime},
 };
 
 const MAX_TIMELINE_OPERATIONS: usize = 1_000;
 const MAX_SCENE_CANDIDATES: usize = 200;
+const MAX_PREVIEW_RANGE_US: i64 = 180_000_000;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -127,6 +132,70 @@ struct DeleteCompositionRequest {
 struct ReorderCompositionsRequest {
     project_id: String,
     composition_ids: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub(crate) enum PreviewResolutionTier {
+    #[serde(rename = "144p")]
+    P144,
+    #[serde(rename = "240p")]
+    #[default]
+    P240,
+    #[serde(rename = "360p")]
+    P360,
+}
+
+impl PreviewResolutionTier {
+    pub(crate) fn short_side_px(self) -> u32 {
+        match self {
+            Self::P144 => 144,
+            Self::P240 => 240,
+            Self::P360 => 360,
+        }
+    }
+
+    pub(crate) fn folder_name(self) -> &'static str {
+        match self {
+            Self::P144 => "animatics_144p",
+            Self::P240 => "previews_240p",
+            Self::P360 => "previews_360p",
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::P144 => "144p",
+            Self::P240 => "240p",
+            Self::P360 => "360p",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PreviewEngineChoice {
+    #[default]
+    Auto,
+    Pixi,
+    Hyperframes,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimelinePreviewRequest {
+    schema_version: u32,
+    project_id: String,
+    composition_id: String,
+    start_us: i64,
+    end_us: i64,
+    #[serde(default)]
+    resolution_tier: PreviewResolutionTier,
+    #[serde(default)]
+    output_name: Option<String>,
+    #[serde(default)]
+    track_ids: Option<Vec<String>>,
+    #[serde(default)]
+    engine: PreviewEngineChoice,
 }
 
 pub fn list(project_id: &str) -> Result<(), String> {
@@ -873,6 +942,444 @@ pub(super) fn find_composition(
         .ok_or_else(|| "La composition est absente de ce projet.".into())
 }
 
+pub fn preview(request_path: &str) -> Result<(), String> {
+    let request: TimelinePreviewRequest = read_json(request_path, MAX_REQUEST_BYTES)?;
+    validate_preview_request(&request)?;
+
+    let store = StudioStore::open()?;
+    let composition = find_composition(&store, &request.project_id, &request.composition_id)?;
+    let source_duration_us = composition.duration_us();
+    if source_duration_us <= 0 {
+        return Err("La composition ne contient aucune durée exploitable à prévisualiser.".into());
+    }
+    if request.end_us > source_duration_us {
+        return Err(format!(
+            "La borne `end_us` ({}) dépasse la durée actuelle du montage ({source_duration_us}).",
+            request.end_us
+        ));
+    }
+
+    let scoped_composition = match request.track_ids.as_deref() {
+        Some(track_ids) => scope_composition_tracks(&composition, track_ids)?,
+        None => composition.clone(),
+    };
+
+    let (engine_label, runner_rel_path, fallback_reason) =
+        select_preview_engine(&scoped_composition, request.engine);
+
+    let media_paths = crate::project_media_paths::ProjectMediaPaths::for_project_id(&request.project_id)?;
+    let render_dir = media_paths.ensure_render_tier_directory(request.resolution_tier.folder_name())?;
+    let project_root = crate::project_root::discover_canonical_project_root()?;
+    let production_renders_dir = project_root
+        .join(&media_paths.folder_id)
+        .join("production")
+        .join("renders");
+    fs::create_dir_all(&production_renders_dir).map_err(|error| {
+        format!(
+            "Impossible de préparer le dossier des reçus de rendu ({}): {error}",
+            production_renders_dir.display()
+        )
+    })?;
+
+    let stem = resolve_preview_stem(
+        request.output_name.as_deref(),
+        request.start_us,
+        request.end_us,
+        request.resolution_tier,
+    )?;
+    let target_mp4 = render_dir.join(format!("{stem}.mp4"));
+    let target_receipt = production_renders_dir.join(format!("{stem}.render.json"));
+
+    let executable = std::env::current_exe()
+        .map_err(|error| format!("Impossible de localiser l’exécutable Desktop : {error}"))?;
+    let dist_root = crate::script_bridge::distribution_root(&executable)?;
+    let runner_path = dist_root.join(runner_rel_path);
+    if !runner_path.is_file() {
+        return Err(format!(
+            "Le moteur de rendu demandé est introuvable : {}.",
+            runner_path.display()
+        ));
+    }
+    let runtime_dir = if dist_root.join("runtime/node.exe").is_file() {
+        dist_root.join("runtime")
+    } else if dist_root.join("native/track-content-desktop/runtime/node.exe").is_file() {
+        dist_root.join("native/track-content-desktop/runtime")
+    } else {
+        dist_root.join("runtime")
+    };
+    let bundled_node = runtime_dir.join("node.exe");
+    let node_path = if bundled_node.is_file() {
+        bundled_node
+    } else if cfg!(debug_assertions) {
+        PathBuf::from("node")
+    } else {
+        return Err("Le runtime Node.js du Studio est absent du paquet.".into());
+    };
+
+    let desktop_root = crate::desktop_data::root()?;
+    let composition_root = desktop_root
+        .join("editing-studio")
+        .join(&request.project_id)
+        .join("compositions")
+        .join(&request.composition_id);
+    let preview_work_dir = composition_root.join(".agent-previews");
+    let preview_assets_dir = preview_work_dir.join("assets");
+    fs::create_dir_all(&preview_assets_dir).map_err(|error| {
+        format!(
+            "Impossible de créer le dossier de travail du preview ({}): {error}",
+            preview_assets_dir.display()
+        )
+    })?;
+
+    let mut manifest_composition = scoped_composition.clone();
+    let project_studio_root = desktop_root.join("editing-studio").join(&request.project_id);
+    for asset in &mut manifest_composition.assets {
+        let src_path = PathBuf::from(&asset.path);
+        if src_path.is_file()
+            && !src_path.starts_with(&composition_root)
+            && src_path.starts_with(&project_studio_root)
+        {
+            let file_name = src_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("asset.bin");
+            let staged_path = preview_assets_dir.join(format!("{}_{}", asset.asset_id, file_name));
+            fs::copy(&src_path, &staged_path).map_err(|error| {
+                format!(
+                    "Impossible de préparer le média `{}` pour le preview : {error}",
+                    asset.name
+                )
+            })?;
+            asset.path = staged_path.to_string_lossy().into_owned();
+        }
+    }
+
+    let run_id = uuid::Uuid::new_v4().to_string();
+    let manifest_path = preview_work_dir.join(format!(".agent-preview-{run_id}.manifest.json"));
+    let raw_path = preview_work_dir.join(format!(".agent-preview-{run_id}.raw.h264"));
+    let temp_output_path = preview_work_dir.join(format!(".agent-preview-{run_id}.mp4"));
+    let temp_report_path = preview_work_dir.join(format!(".agent-preview-{run_id}.report.json"));
+
+    let manifest_bytes = serde_json::to_vec(&manifest_composition)
+        .map_err(|error| format!("Impossible de sérialiser la composition : {error}"))?;
+    fs::write(&manifest_path, &manifest_bytes)
+        .map_err(|error| format!("Impossible d’écrire le manifeste temporaire : {error}"))?;
+
+    let frame_times_us = sample_preview_frame_times(request.start_us, request.end_us);
+    let frame_times_json = serde_json::to_string(&frame_times_us)
+        .map_err(|error| format!("Instants d’échantillonnage invalides : {error}"))?;
+    let max_short_side_str = request.resolution_tier.short_side_px().to_string();
+    let start_str = request.start_us.to_string();
+    let end_str = request.end_us.to_string();
+    let duration_str = source_duration_us.to_string();
+
+    let mut command = crate::system_command::background_command(&node_path);
+    command
+        .arg(&runner_path)
+        .args([
+            "--manifest",
+            manifest_path
+                .to_str()
+                .ok_or("Chemin manifeste non UTF-8.")?,
+            "--raw",
+            raw_path.to_str().ok_or("Chemin brut non UTF-8.")?,
+            "--output",
+            temp_output_path
+                .to_str()
+                .ok_or("Chemin MP4 temporaire non UTF-8.")?,
+            "--report",
+            temp_report_path
+                .to_str()
+                .ok_or("Chemin rapport temporaire non UTF-8.")?,
+            "--run-id",
+            &run_id,
+            "--preview-start-us",
+            &start_str,
+            "--preview-end-us",
+            &end_str,
+            "--preview-source-duration-us",
+            &duration_str,
+            "--preview-frame-times-us",
+            &frame_times_json,
+            "--preview-max-short-side-px",
+            &max_short_side_str,
+        ])
+        .current_dir(&dist_root)
+        .env("TRACK_CONTENT_DESKTOP_DATA_DIR", &desktop_root)
+        .env("TRACK_CONTENT_DESKTOP_RUNTIME_DIR", &runtime_dir)
+        .env("TRACK_CONTENT_DESKTOP_EXECUTABLE", &executable)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if runtime_dir.join("node.exe").is_file() {
+        let search_parent = runtime_dir.parent().unwrap_or(&dist_root);
+        let search_path =
+            crate::script_bridge::runtime_search_path(search_parent, std::env::var_os("PATH"))?;
+        command.env("PATH", search_path);
+    }
+
+    let exec_result = (|| -> Result<serde_json::Value, String> {
+        let mut child = command.spawn().map_err(|error| {
+            format!("Impossible de lancer le moteur de rendu ({engine_label}) : {error}")
+        })?;
+        // Keep stdin pipe alive so the Node runner does not treat immediate EOF as cancellation.
+        let _stdin_guard = child.stdin.take();
+        let mut stdout_pipe = child.stdout.take();
+        let mut stderr_pipe = child.stderr.take();
+        let stdout_handle = std::thread::spawn(move || {
+            let mut buf = String::new();
+            if let Some(ref mut pipe) = stdout_pipe {
+                let _ = pipe.read_to_string(&mut buf);
+            }
+            buf
+        });
+        let stderr_handle = std::thread::spawn(move || {
+            let mut buf = String::new();
+            if let Some(ref mut pipe) = stderr_pipe {
+                let _ = pipe.read_to_string(&mut buf);
+            }
+            buf
+        });
+        let status = child
+            .wait()
+            .map_err(|error| format!("Attente du rendu interrompue : {error}"))?;
+        let stdout_text = stdout_handle.join().unwrap_or_default();
+        let stderr_text = stderr_handle.join().unwrap_or_default();
+        if !status.success() {
+            return Err(format!(
+                "Échec du rendu preview `{engine_label}` (code {:?}) : {} {}",
+                status.code(),
+                stderr_text.trim(),
+                stdout_text.trim()
+            ));
+        }
+
+        let mp4_tmp = render_dir.join(format!(".{stem}.{run_id}.tmp.mp4"));
+        fs::copy(&temp_output_path, &mp4_tmp).map_err(|error| {
+            format!(
+                "Impossible de copier le MP4 rendu vers `{}` : {error}",
+                mp4_tmp.display()
+            )
+        })?;
+        fs::rename(&mp4_tmp, &target_mp4).map_err(|error| {
+            let _ = fs::remove_file(&mp4_tmp);
+            format!(
+                "Impossible de publier le MP4 rendu vers `{}` : {error}",
+                target_mp4.display()
+            )
+        })?;
+
+        let report_text = fs::read_to_string(&temp_report_path).unwrap_or_else(|_| "{}".into());
+        let render_report: serde_json::Value =
+            serde_json::from_str(&report_text).unwrap_or_else(|_| json!({ "raw": report_text }));
+        let mp4_sha256 = hash_file(&target_mp4).unwrap_or_default();
+        let receipt = json!({
+            "schema_version": SCHEMA_VERSION,
+            "run_id": run_id,
+            "project_id": request.project_id,
+            "folder_id": media_paths.folder_id,
+            "composition_id": composition.composition_id,
+            "composition_revision": composition.revision,
+            "resolution_tier": request.resolution_tier.label(),
+            "max_short_side_px": request.resolution_tier.short_side_px(),
+            "start_us": request.start_us,
+            "end_us": request.end_us,
+            "engine_requested": request.engine,
+            "engine_used": engine_label,
+            "fallback_reason": fallback_reason,
+            "output_mp4": target_mp4.to_string_lossy(),
+            "output_sha256": mp4_sha256,
+            "render_report": render_report,
+        });
+        let receipt_tmp = production_renders_dir.join(format!(".{stem}.{run_id}.tmp.json"));
+        let mut f = fs::File::create(&receipt_tmp)
+            .map_err(|error| format!("Impossible de créer le reçu temporaire : {error}"))?;
+        let receipt_bytes = serde_json::to_vec_pretty(&receipt)
+            .map_err(|error| format!("Impossible de sérialiser le reçu de preview : {error}"))?;
+        f.write_all(&receipt_bytes)
+            .and_then(|_| f.sync_all())
+            .map_err(|error| format!("Impossible d’écrire le reçu de preview : {error}"))?;
+        drop(f);
+        fs::rename(&receipt_tmp, &target_receipt).map_err(|error| {
+            let _ = fs::remove_file(&receipt_tmp);
+            format!("Impossible de publier le reçu de preview : {error}")
+        })?;
+        Ok(json!({
+            "schema_version": SCHEMA_VERSION,
+            "status": "ok",
+            "project_id": request.project_id,
+            "folder_id": media_paths.folder_id,
+            "composition_id": composition.composition_id,
+            "resolution_tier": request.resolution_tier.label(),
+            "max_short_side_px": request.resolution_tier.short_side_px(),
+            "start_us": request.start_us,
+            "end_us": request.end_us,
+            "engine_used": engine_label,
+            "fallback_reason": fallback_reason,
+            "output_mp4": target_mp4.to_string_lossy(),
+            "output_sha256": mp4_sha256,
+            "receipt_path": target_receipt.to_string_lossy(),
+        }))
+    })();
+
+    for temp in [&manifest_path, &raw_path, &temp_output_path, &temp_report_path] {
+        let _ = fs::remove_file(temp);
+    }
+
+    let output = exec_result?;
+    print_json(&output)
+}
+
+fn validate_preview_request(request: &TimelinePreviewRequest) -> Result<(), String> {
+    if request.schema_version != SCHEMA_VERSION {
+        return Err("La version de `TimelinePreviewRequest` doit valoir 1.".into());
+    }
+    if request.project_id.trim().is_empty() || request.composition_id.trim().is_empty() {
+        return Err("`project_id` et `composition_id` sont obligatoires pour le preview.".into());
+    }
+    if request.start_us < 0 || request.end_us <= request.start_us {
+        return Err("La plage du preview exige `0 <= start_us < end_us`.".into());
+    }
+    if request.end_us - request.start_us > MAX_PREVIEW_RANGE_US {
+        return Err("Une prévisualisation bornée est limitée à 180 secondes (180_000_000 µs) par tranche.".into());
+    }
+    Ok(())
+}
+
+fn scope_composition_tracks(
+    composition: &Composition,
+    track_ids: &[String],
+) -> Result<Composition, String> {
+    if track_ids.is_empty() {
+        return Err("`track_ids` ne peut pas être vide lorsqu’il est fourni.".into());
+    }
+    for track_id in track_ids {
+        if !composition.tracks.iter().any(|t| t.track_id == *track_id) {
+            return Err(format!("Piste inconnue dans `track_ids` : {track_id}."));
+        }
+    }
+    let selected: HashSet<&str> = track_ids.iter().map(String::as_str).collect();
+    let mut scoped = composition.clone();
+    for track in &mut scoped.tracks {
+        if !selected.contains(track.track_id.as_str()) {
+            track.visible = false;
+            track.muted = true;
+        }
+    }
+    scoped
+        .video_clips
+        .retain(|c| selected.contains(c.track_id.as_str()));
+    scoped
+        .image_clips
+        .retain(|c| selected.contains(c.track_id.as_str()));
+    scoped
+        .text_clips
+        .retain(|c| selected.contains(c.track_id.as_str()));
+    scoped
+        .graphic_clips
+        .retain(|c| selected.contains(c.track_id.as_str()));
+    scoped
+        .quiz_clips
+        .retain(|c| selected.contains(c.track_id.as_str()));
+    scoped
+        .audio_clips
+        .retain(|c| selected.contains(c.track_id.as_str()));
+    scoped
+        .image_sequencers
+        .retain(|s| selected.contains(s.track_id.as_str()));
+    Ok(scoped)
+}
+
+fn select_preview_engine(
+    composition: &Composition,
+    requested: PreviewEngineChoice,
+) -> (&'static str, &'static str, Option<&'static str>) {
+    match requested {
+        PreviewEngineChoice::Hyperframes => (
+            "hyperframes",
+            "tools/studio-hyperframes-composition-render.mjs",
+            None,
+        ),
+        PreviewEngineChoice::Pixi => (
+            "pixi_webcodecs",
+            "tools/studio-composition-render.mjs",
+            None,
+        ),
+        PreviewEngineChoice::Auto => {
+            if composition.render_engine == CompositionRenderEngine::Hyperframes {
+                (
+                    "hyperframes",
+                    "tools/studio-hyperframes-composition-render.mjs",
+                    None,
+                )
+            } else {
+                let requires_pixi_word_anim = composition
+                    .text_audio
+                    .animations
+                    .iter()
+                    .any(|anim| anim.target != TextAnimationTarget::Block);
+                if requires_pixi_word_anim {
+                    (
+                        "pixi_webcodecs",
+                        "tools/studio-composition-render.mjs",
+                        None,
+                    )
+                } else {
+                    (
+                        "hyperframes",
+                        "tools/studio-hyperframes-composition-render.mjs",
+                        Some("headless_cli_hyperframes"),
+                    )
+                }
+            }
+        }
+    }
+}
+
+fn resolve_preview_stem(
+    output_name: Option<&str>,
+    start_us: i64,
+    end_us: i64,
+    tier: PreviewResolutionTier,
+) -> Result<String, String> {
+    let stem = match output_name {
+        Some(raw) => raw.trim().trim_end_matches(".mp4").to_owned(),
+        None => format!(
+            "preview-{}-{}s-{}",
+            start_us / 1_000_000,
+            end_us / 1_000_000,
+            tier.label()
+        ),
+    };
+    if stem.is_empty()
+        || stem.len() > 116
+        || stem == "."
+        || stem == ".."
+        || !stem
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+    {
+        return Err("`output_name` doit être un nom de fichier simple alphanumérique.".into());
+    }
+    Ok(stem)
+}
+
+fn sample_preview_frame_times(start_us: i64, end_us: i64) -> Vec<i64> {
+    let span = end_us.saturating_sub(start_us).max(1);
+    let count = 8i64.min(span);
+    let mut times = Vec::with_capacity(count as usize);
+    for idx in 0..count {
+        let t = start_us + (span * idx) / count.max(1);
+        if t < end_us && times.last().copied() != Some(t) {
+            times.push(t);
+        }
+    }
+    if times.is_empty() {
+        times.push(start_us);
+    }
+    times
+}
+
 #[cfg(test)]
 mod request_contract_tests {
     use super::{EditRequest, SequenceRequest};
@@ -1020,6 +1527,41 @@ mod request_contract_tests {
                 r#"{"project_id":"p","composition_id":"c","expected_revision":2,"sequence_operations":[],"extra":1}"#,
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn timeline_preview_request_contract_validates_tiers_and_bounds() {
+        use super::{
+            MAX_PREVIEW_RANGE_US, PreviewEngineChoice, PreviewResolutionTier,
+            TimelinePreviewRequest, resolve_preview_stem, validate_preview_request,
+        };
+
+        let req: TimelinePreviewRequest = serde_json::from_str(
+            r#"{"schema_version":1,"project_id":"p","composition_id":"c","start_us":0,"end_us":30000000,"resolution_tier":"240p"}"#,
+        )
+        .expect("preview request decodes");
+        assert_eq!(req.resolution_tier, PreviewResolutionTier::P240);
+        assert_eq!(req.resolution_tier.short_side_px(), 240);
+        assert_eq!(req.resolution_tier.folder_name(), "previews_240p");
+        assert_eq!(req.engine, PreviewEngineChoice::Auto);
+        validate_preview_request(&req).unwrap();
+
+        let too_long = TimelinePreviewRequest {
+            schema_version: 1,
+            project_id: "p".into(),
+            composition_id: "c".into(),
+            start_us: 0,
+            end_us: MAX_PREVIEW_RANGE_US + 1,
+            resolution_tier: PreviewResolutionTier::P144,
+            output_name: None,
+            track_ids: None,
+            engine: PreviewEngineChoice::Auto,
+        };
+        assert!(validate_preview_request(&too_long).is_err());
+        assert_eq!(
+            resolve_preview_stem(None, 0, 111_000_000, PreviewResolutionTier::P240).unwrap(),
+            "preview-0-111s-240p"
         );
     }
 }

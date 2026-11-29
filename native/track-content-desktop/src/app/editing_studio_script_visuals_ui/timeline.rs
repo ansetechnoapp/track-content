@@ -4,7 +4,10 @@ use crate::editing_studio::{
     VisualTimingBasis, Workspace as StudioWorkspace, snap_script_visual_time_to_frame,
 };
 
-use super::super::app_state::{ScriptVisualTimelineDragMode, ScriptVisualTimelineDragState};
+use super::super::app_state::{
+    EditingStudioUiState, ScriptPassageTimelineDragState, ScriptVisualTimelineDragMode,
+    ScriptVisualTimelineDragState,
+};
 use super::super::editing_studio_theme::{
     UNIFIED_HEADER_COMPACT_BREAKPOINT, unified_header_width,
 };
@@ -19,13 +22,16 @@ pub(super) const MIN_TIMELINE_PIXELS_PER_SECOND: f32 = 0.01;
 #[cfg(test)]
 pub(super) const MAX_TIMELINE_PIXELS_PER_SECOND: f32 = 360.0;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render(
     ui: &mut egui::Ui,
     state: &mut ScriptVisualsUiState,
+    editor_ui: &mut EditingStudioUiState,
     document: &mut ScriptVisualDocument,
     workspace: &mut StudioWorkspace,
     ctx: &egui::Context,
     max_timeline_height: f32,
+    project_title: &str,
 ) -> Option<egui::Rect> {
     let timeline_width = super::super::editing_studio_editor_ui::studio_content_width(ui, ctx);
     // Splitter horizontal.
@@ -126,7 +132,9 @@ pub(super) fn render(
         - super::timeline_headers::ruler_height()
         - scrollbar_reserve)
         .max(0.0);
-    let row_heights = super::timeline_headers::ScriptVisualsRowHeights::fit(available_rows_height);
+    let expanded = super::timeline_headers::is_preparation_expanded(state, document);
+    let row_heights =
+        super::timeline_headers::ScriptVisualsRowHeights::fit_with_expanded(available_rows_height, expanded);
 
     let mut headers_ui = panel_ui.new_child(
         egui::UiBuilder::new()
@@ -140,8 +148,10 @@ pub(super) fn render(
         ctx,
         headers_rect,
         row_heights,
+        state,
         document,
         workspace,
+        available_rows_height,
     );
 
     let mut canvas_ui = panel_ui.new_child(
@@ -157,8 +167,16 @@ pub(super) fn render(
         canvas_rect,
         row_heights,
         state,
+        editor_ui,
         document,
         workspace,
+        available_rows_height,
+        project_title,
+    );
+    super::super::editing_studio_composition_ui::track_controls::rename_dialog(
+        ctx,
+        &mut workspace.composition,
+        false,
     );
 
     None
@@ -285,6 +303,95 @@ pub(super) fn apply_drag(
     }
 }
 
+pub(super) fn apply_passage_drag(
+    document: &mut ScriptVisualDocument,
+    state: &mut ScriptVisualsUiState,
+    drag: &ScriptPassageTimelineDragState,
+    delta_us: i64,
+    scale: f32,
+    playhead_us: i64,
+) {
+    let Some(index) = document
+        .passages
+        .iter()
+        .position(|passage| passage.passage_id == drag.passage_id)
+    else {
+        return;
+    };
+    let (fps_num, fps_den) = timeline_fps(state);
+    let frame_us = ((1_000_000_i64 * fps_den as i64 + fps_num as i64 - 1) / fps_num.max(1) as i64)
+        .max(MIN_DURATION_US);
+    let targets = if state.timeline_snapping {
+        let mut t = vec![0, playhead_us.max(0)];
+        for other in &document.passages {
+            if other.passage_id != drag.passage_id
+                && let (Some(s), Some(e)) = (other.start_us, other.end_us)
+            {
+                t.push(s);
+                t.push(e);
+            }
+        }
+        t.sort_unstable();
+        t.dedup();
+        t
+    } else {
+        Vec::new()
+    };
+
+    let mut start = drag.original_start_us;
+    let mut end = drag.original_end_us;
+    match drag.mode {
+        ScriptVisualTimelineDragMode::Move => {
+            let duration = (drag.original_end_us - drag.original_start_us).max(frame_us);
+            let proposed_start = drag.original_start_us.saturating_add(delta_us);
+            let proposed_end = drag.original_end_us.saturating_add(delta_us);
+            let (start_adj, start_hit) =
+                snap_near_targets_with_hit(proposed_start, &targets, scale, fps_num, fps_den);
+            let (end_adj, end_hit) =
+                snap_near_targets_with_hit(proposed_end, &targets, scale, fps_num, fps_den);
+            let from_start = start_adj.saturating_sub(drag.original_start_us);
+            let from_end = end_adj.saturating_sub(drag.original_end_us);
+            let shift = match (start_hit, end_hit) {
+                (true, false) => from_start,
+                (false, true) => from_end,
+                _ => {
+                    if from_start.abs_diff(delta_us) <= from_end.abs_diff(delta_us) {
+                        from_start
+                    } else {
+                        from_end
+                    }
+                }
+            };
+            start = drag.original_start_us.saturating_add(shift).max(0);
+            end = start.saturating_add(duration);
+        }
+        ScriptVisualTimelineDragMode::TrimStart => {
+            let proposed = drag.original_start_us.saturating_add(delta_us);
+            start = snap_near_targets(proposed, &targets, scale, fps_num, fps_den)
+                .clamp(0, drag.original_end_us.saturating_sub(frame_us));
+        }
+        ScriptVisualTimelineDragMode::TrimEnd => {
+            let proposed = drag.original_end_us.saturating_add(delta_us);
+            end = snap_near_targets(proposed, &targets, scale, fps_num, fps_den)
+                .max(drag.original_start_us.saturating_add(frame_us));
+        }
+    }
+    if end <= start {
+        return;
+    }
+    let current = &document.passages[index];
+    if current.start_us != Some(start) || current.end_us != Some(end) {
+        if !state.timeline_drag_snapshot_pushed {
+            super::push_undo_snapshot(state, document);
+            state.timeline_drag_snapshot_pushed = true;
+        }
+        let updated = &mut document.passages[index];
+        updated.start_us = Some(start);
+        updated.end_us = Some(end);
+        super::mark_dirty(state);
+    }
+}
+
 fn snap_targets(
     document: &ScriptVisualDocument,
     placement: &ScriptVisualPlacement,
@@ -371,6 +478,7 @@ pub(super) fn replace_placement_candidate(
     placement_id: &str,
     candidate_id: &str,
 ) {
+    let _ = super::ensure_candidate_in_document(document, state, candidate_id);
     let before_snapshot = document.clone();
     let original_end_us = document
         .placements
@@ -415,6 +523,7 @@ pub(super) fn add_candidate_to_passage(
     end_us: i64,
     workspace: &mut StudioWorkspace,
 ) {
+    let _ = super::ensure_candidate_in_document(document, state, candidate_id);
     let before_snapshot = document.clone();
     if crate::editing_studio::apply_script_visual_edit(
         document,
@@ -436,6 +545,37 @@ pub(super) fn add_candidate_to_passage(
     }
     state.selected_candidate_id = Some(candidate_id.to_owned());
     seek_playhead(workspace, start_us);
+    super::mark_dirty(state);
+}
+
+pub(super) fn add_candidate_free(
+    document: &mut ScriptVisualDocument,
+    state: &mut ScriptVisualsUiState,
+    candidate_id: &str,
+    start_us: i64,
+    workspace: &mut StudioWorkspace,
+) {
+    let _ = super::ensure_candidate_in_document(document, state, candidate_id);
+    let before_snapshot = document.clone();
+    if crate::editing_studio::apply_script_visual_edit(
+        document,
+        &crate::editing_studio::ScriptVisualEdit::CreateFreePlacement {
+            candidate_id: candidate_id.to_owned(),
+            start_us: start_us.max(0),
+            end_us: None,
+        },
+        None,
+    )
+    .is_err()
+    {
+        return;
+    }
+    super::push_undo_snapshot(state, &before_snapshot);
+    if let Some(placement) = document.placements.last() {
+        state.selected_placement_id = Some(placement.placement_id.clone());
+    }
+    state.selected_candidate_id = Some(candidate_id.to_owned());
+    seek_playhead(workspace, start_us.max(0));
     super::mark_dirty(state);
 }
 
@@ -553,6 +693,12 @@ mod tests {
             text: "Un matin".into(),
             meaning: String::new(),
             intent: String::new(),
+            act_id: String::new(),
+            act_label: String::new(),
+            visual_role: Default::default(),
+            target_medium: Default::default(),
+            recommended_skill: String::new(),
+            visual_brief: String::new(),
             script_sha256: String::new(),
             word_cues: Vec::new(),
             start_us: Some(1_000_000),
@@ -587,6 +733,10 @@ mod tests {
             media_fps_num: 0,
             media_fps_den: 1,
             passage_ids: vec!["passage-a".into()],
+            source_skill: String::new(),
+            perceptual_hash: String::new(),
+            ai_generated: false,
+            linked_clip_id: None,
         });
         document.placements.push(ScriptVisualPlacement {
             placement_id: "placement-a".into(),
@@ -848,13 +998,15 @@ mod tests {
             "rows total ({}) must fit inside 165px viewport",
             compact.total()
         );
-        assert!(compact.script >= 34.0 && compact.waveform >= 30.0 && compact.visuals >= 46.0);
+        assert!(compact.script >= 26.0 && compact.waveform >= 22.0 && compact.visuals >= 36.0);
 
+        let natural = super::super::timeline_headers::ScriptVisualsRowHeights::natural();
         let roomy = super::super::timeline_headers::ScriptVisualsRowHeights::fit(260.0);
-        assert_eq!(
-            roomy,
-            super::super::timeline_headers::ScriptVisualsRowHeights::natural()
-        );
+        assert_eq!(roomy.script, natural.script);
+        assert_eq!(roomy.waveform, natural.waveform);
+        assert_eq!(roomy.visuals, natural.visuals);
+        assert_eq!(roomy.composition, 260.0 - natural.top_total());
+        assert_eq!(roomy.total(), 260.0);
     }
 
     #[test]
@@ -917,6 +1069,7 @@ mod tests {
             super::egui::Pos2::ZERO,
             super::egui::vec2(1280.0, 320.0),
         );
+        let mut editor_ui = super::EditingStudioUiState::default();
         let mut observed_offsets = Vec::new();
         for _ in 0..6 {
             let _ = ctx.run(
@@ -931,10 +1084,12 @@ mod tests {
                             let _ = super::render(
                                 ui,
                                 &mut state,
+                                &mut editor_ui,
                                 &mut document,
                                 &mut workspace,
                                 ctx,
                                 480.0,
+                                "Projet",
                             );
                         });
                 },
@@ -957,5 +1112,228 @@ mod tests {
             "scroll offset should settle at requested 500px, got {:?}",
             observed_offsets
         );
+    }
+
+    #[test]
+    fn visuals_timeline_differentiates_active_chronology_clips_across_tabs() {
+        let ctx = super::egui::Context::default();
+        let mut workspace = StudioWorkspace::default();
+        workspace.project_id = "project-a".into();
+        let mut comp_1 = Composition::blank("project-a", "Chronologie 01");
+        comp_1.assets.push(crate::editing_studio::CompositionAsset {
+            asset_id: "asset-v".into(),
+            kind: crate::editing_studio::CompositionAssetKind::Video,
+            name: "Plan Lac Annecy".into(),
+            path: "lac.mp4".into(),
+            sha256: "a".repeat(64),
+            duration_us: 5_000_000,
+            width: 1920,
+            height: 1080,
+            fps_num: 30,
+            fps_den: 1,
+            waveform_path: None,
+        });
+        comp_1.video_clips.push(crate::editing_studio::VideoClip {
+            clip_id: "clip-v1".into(),
+            asset_id: "asset-v".into(),
+            track_id: "track-1".into(),
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 5_000_000,
+        });
+        let comp_2 = Composition::blank("project-a", "Chronologie 02");
+        workspace.composition.compositions = vec![comp_1.clone(), comp_2.clone()];
+
+        let (mut document, mut state) = drag_fixture(VisualCandidateKind::Image, 0);
+        let screen = super::egui::Rect::from_min_size(
+            super::egui::Pos2::ZERO,
+            super::egui::vec2(1280.0, 320.0),
+        );
+
+        let collect_texts = |output: &super::egui::FullOutput| {
+            let mut out = Vec::new();
+            fn walk(shape: &super::egui::epaint::Shape, out: &mut Vec<String>) {
+                match shape {
+                    super::egui::epaint::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+                    super::egui::epaint::Shape::Vec(items) => {
+                        for item in items {
+                            walk(item, out);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for clipped in &output.shapes {
+                walk(&clipped.shape, &mut out);
+            }
+            out
+        };
+
+        let mut editor_ui = super::EditingStudioUiState::default();
+        workspace.composition.active = Some(comp_1);
+        let out_1 = ctx.run(
+            super::egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                super::egui::CentralPanel::default().show(ctx, |ui| {
+                    let _ = super::render(
+                        ui,
+                        &mut state,
+                        &mut editor_ui,
+                        &mut document,
+                        &mut workspace,
+                        ctx,
+                        480.0,
+                        "Projet",
+                    );
+                });
+            },
+        );
+        let texts_1 = collect_texts(&out_1);
+        assert!(texts_1.iter().any(|t| t.contains("Montage · Chronologie 01")));
+        assert!(texts_1.iter().any(|t| t.contains("1 clip(s) sur cet onglet")));
+        assert!(texts_1.iter().any(|t| t.contains("Plan Lac Annecy")));
+
+        workspace.composition.active = Some(comp_2);
+        let out_2 = ctx.run(
+            super::egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                super::egui::CentralPanel::default().show(ctx, |ui| {
+                    let _ = super::render(
+                        ui,
+                        &mut state,
+                        &mut editor_ui,
+                        &mut document,
+                        &mut workspace,
+                        ctx,
+                        480.0,
+                        "Projet",
+                    );
+                });
+            },
+        );
+        let texts_2 = collect_texts(&out_2);
+        assert!(texts_2.iter().any(|t| t.contains("Montage · Chronologie 02")));
+        assert!(texts_2.iter().any(|t| t.contains("Vide (0 clip visuel)")));
+        assert!(!texts_2.iter().any(|t| t.contains("Plan Lac Annecy")));
+    }
+
+    #[test]
+    fn visuals_timeline_exposes_montage_track_controls_and_research_menu() {
+        let ctx = super::egui::Context::default();
+        let mut workspace = StudioWorkspace::default();
+        workspace.project_id = "project-a".into();
+        let mut comp = Composition::blank("project-a", "Chronologie 01");
+        comp.tracks = vec![
+            crate::editing_studio::CompositionTrack {
+                track_id: "track-broll".into(),
+                name: "B-roll paysage".into(),
+                locked: false,
+                visible: true,
+                muted: false,
+            },
+            crate::editing_studio::CompositionTrack {
+                track_id: "track-titles".into(),
+                name: "Titres & indices".into(),
+                locked: false,
+                visible: true,
+                muted: false,
+            },
+        ];
+        workspace.composition.compositions = vec![comp.clone()];
+        workspace.composition.active = Some(comp);
+
+        let (mut document, mut state) = drag_fixture(VisualCandidateKind::Image, 0);
+        let mut editor_ui = super::EditingStudioUiState::default();
+        let screen = super::egui::Rect::from_min_size(
+            super::egui::Pos2::ZERO,
+            super::egui::vec2(1280.0, 380.0),
+        );
+        let out = ctx.run(
+            super::egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                super::egui::CentralPanel::default().show(ctx, |ui| {
+                    let _ = super::render(
+                        ui,
+                        &mut state,
+                        &mut editor_ui,
+                        &mut document,
+                        &mut workspace,
+                        ctx,
+                        480.0,
+                        "Projet",
+                    );
+                });
+            },
+        );
+        let mut texts = Vec::new();
+        fn walk(shape: &super::egui::epaint::Shape, out: &mut Vec<String>) {
+            match shape {
+                super::egui::epaint::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+                super::egui::epaint::Shape::Vec(items) => {
+                    for item in items {
+                        walk(item, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for clipped in &out.shapes {
+            walk(&clipped.shape, &mut texts);
+        }
+        assert!(texts.iter().any(|t| t.contains("B-roll paysage")));
+        assert!(texts.iter().any(|t| t.contains("Titres & indices")));
+        assert!(texts.iter().any(|t| t.contains("Visuels · Recherche")));
+
+        // Open the track menu (⋮) on the first montage track (`track-broll`) via accessibility/widget id.
+        let popup_id =
+            super::egui::Id::new(("studio-track-action", "track-broll", "track-menu")).with("popup");
+        assert!(!super::egui::Popup::is_id_open(&ctx, popup_id));
+    }
+
+    #[test]
+    fn visuals_timeline_uses_uniform_track_heights_without_split_banner() {
+        let natural = super::super::timeline_headers::ScriptVisualsRowHeights::natural();
+        assert_eq!(natural.script, super::super::timeline_headers::MONTAGE_TRACK_HEIGHT);
+        assert_eq!(natural.waveform, super::super::timeline_headers::MONTAGE_TRACK_HEIGHT);
+        assert_eq!(natural.visuals, super::super::timeline_headers::MONTAGE_TRACK_HEIGHT);
+        assert_eq!(super::super::timeline_headers::MONTAGE_BANNER_HEIGHT, 0.0);
+    }
+
+    #[test]
+    fn apply_passage_drag_moves_and_trims_timed_passages_with_undo() {
+        let (mut document, mut state) = drag_fixture(VisualCandidateKind::Image, 0);
+        state.timeline_snapping = false;
+        let drag = super::ScriptPassageTimelineDragState {
+            passage_id: "passage-a".into(),
+            original_start_us: 1_000_000,
+            original_end_us: 4_000_000,
+            mode: ScriptVisualTimelineDragMode::Move,
+        };
+        super::apply_passage_drag(&mut document, &mut state, &drag, 1_000_000, 72.0, 0);
+        assert_eq!(document.passages[0].start_us, Some(2_000_000));
+        assert_eq!(document.passages[0].end_us, Some(5_000_000));
+        assert_eq!(state.undo_stack.len(), 1);
+
+        state.timeline_drag_snapshot_pushed = false;
+        let trim_drag = super::ScriptPassageTimelineDragState {
+            passage_id: "passage-a".into(),
+            original_start_us: 2_000_000,
+            original_end_us: 5_000_000,
+            mode: ScriptVisualTimelineDragMode::TrimEnd,
+        };
+        super::apply_passage_drag(&mut document, &mut state, &trim_drag, -1_000_000, 72.0, 0);
+        assert_eq!(document.passages[0].start_us, Some(2_000_000));
+        assert_eq!(document.passages[0].end_us, Some(4_000_000));
+        assert!(super::super::undo_document(&mut state, &mut document));
+        assert_eq!(document.passages[0].end_us, Some(5_000_000));
     }
 }

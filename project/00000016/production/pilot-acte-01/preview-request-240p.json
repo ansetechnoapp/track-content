@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "project_id": "projet-93c33ff9-7199-4c6b-9bac-4342b2502069",
+  "composition_id": "4c8c509b-8212-4ff9-baf2-50e858373cab",
+  "start_us": 0,
+  "end_us": 111500000,
+  "resolution_tier": "240p",
+  "output_name": "pilote-acte1-chevaline-240p",
+  "engine": "hyperframes"
+}

@@ -33,6 +33,7 @@ pub use creative_proposals::{
 pub use quiz::apply as quiz_apply;
 pub use recap::{generate as recap_generate, plan as recap_plan};
 pub use script_visuals::cancel_transfer as script_visuals_cancel_transfer;
+pub use script_visuals::check as script_visuals_check;
 pub use script_visuals::edit as script_visuals_edit;
 pub use script_visuals::import as script_visuals_import;
 pub use script_visuals::resume_transfer as script_visuals_resume_transfer;
@@ -57,7 +58,7 @@ pub use timeline::{
     create as timeline_create, cut_candidates as timeline_cut_candidates,
     delete_composition as timeline_delete_composition,
     duplicate_composition as timeline_duplicate_composition, edit as timeline_edit,
-    insert_media as timeline_insert_media, list as timeline_list,
+    insert_media as timeline_insert_media, list as timeline_list, preview as timeline_preview,
     rename_composition as timeline_rename_composition,
     reorder_compositions as timeline_reorder_compositions, sequence as timeline_sequence,
     show as timeline_show,
@@ -158,6 +159,7 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio timeline duplicate <request.json>",
     "editing-studio timeline delete <request.json>",
     "editing-studio timeline reorder <request.json>",
+    "editing-studio timeline preview <request.json>",
     "editing-studio quiz apply <request.json>",
     "editing-studio recap plan <request.json>",
     "editing-studio recap generate <request.json>",
@@ -180,7 +182,8 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio text-audio discard-proposal <set-id>",
     "editing-studio script-visuals show <project-id>",
     "editing-studio script-visuals import <request.json>",
-    "editing-studio script-visuals transfer-all <project-id> --track-id <id> [--composition-id <id>] [--confirm]",
+    "editing-studio script-visuals check <project-id> [--composition-id <id>] [--act <act-id>] [--strict]",
+    "editing-studio script-visuals transfer-all <project-id> --track-id <id> [--composition-id <id>] [--act <act-id>] [--confirm]",
     "editing-studio skills list [text_motion|video_montage|audio]",
     "editing-studio skills show <section> <skill-id>",
     "editing-studio skills render-prompt <request.json>",

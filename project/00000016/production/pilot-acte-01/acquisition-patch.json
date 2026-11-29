@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "project_id": "projet-93c33ff9-7199-4c6b-9bac-4342b2502069",
+  "assets": [
+    {
+      "id": "act1-resplit-0-wikimedia-56166154",
+      "kind": "image",
+      "title": "Luger P08 (coupe 1)",
+      "provider": "wikimedia",
+      "creator": "Askild Antonsen",
+      "licenseName": "CC BY 2.0",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File%3ALuger_P08_(6971793777).jpg",
+      "localPath": "medias/00000016/01_sources/images/ACT1_11_luger_p08.jpg",
+      "passageIds": [
+        "80744d09-e7c8-44ac-a584-860ddeb4e6c6"
+      ],
+      "startUs": 74040000,
+      "endUs": 76680000,
+      "sourceSkill": "search_wikimedia_archives",
+      "rationale": "Decoupe <= 6s pour zero image fixe longue."
+    },
+    {
+      "id": "act1-resplit-1-wikimedia-12603422",
+      "kind": "image",
+      "title": "Luger IMG 6768-retouched (coupe 2)",
+      "provider": "wikimedia",
+      "creator": "Rama",
+      "licenseName": "CC BY-SA 2.0 fr",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File%3ALuger_IMG_6768-retouched.jpg",
+      "localPath": "medias/00000016/01_sources/images/ACT1_12_luger_profile.jpg",
+      "passageIds": [
+        "7a81cff9-51ae-428d-aa86-d862dcbb2ff8"
+      ],
+      "startUs": 76680000,
+      "endUs": 80320000,
+      "sourceSkill": "search_wikimedia_archives",
+      "rationale": "Decoupe <= 6s pour zero image fixe longue."
+    },
+    {
+      "id": "act1-resplit-2-wikimedia-16261619",
+      "kind": "image",
+      "title": "9x19mm Parabellum (coupe 3)",
+      "provider": "wikimedia",
+      "creator": "Wikimedia",
+      "licenseName": "CC BY-SA 3.0",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File%3A9_%C3%97_19_mm_Parabellum.jpg",
+      "localPath": "medias/00000016/01_sources/images/ACT1_13_cartouches_parabellum.jpg",
+      "passageIds": [
+        "f83cdb3d-461a-4c7e-aaad-ef2861d15d50"
+      ],
+      "startUs": 97480000,
+      "endUs": 100970000,
+      "sourceSkill": "search_wikimedia_archives",
+      "rationale": "Decoupe <= 6s pour zero image fixe longue."
+    },
+    {
+      "id": "act1-resplit-3-openverse-3dfa80d7",
+      "kind": "image",
+      "title": "Foggy frosty morning (coupe 4)",
+      "provider": "openverse",
+      "creator": "azxa661",
+      "licenseName": "Public Domain Mark 1.0",
+      "sourceUrl": "https://www.flickr.com/photos/197207264@N02/52579032349",
+      "localPath": "medias/00000016/01_sources/images/ACT1_16_foggy_riverbank.jpg",
+      "passageIds": [
+        "21a3b189-70f9-48dd-addb-f77d9cf04d2f"
+      ],
+      "startUs": 100970000,
+      "endUs": 105336829,
+      "sourceSkill": "search_wikimedia_archives",
+      "rationale": "Decoupe <= 6s pour zero image fixe longue."
+    }
+  ]
+}

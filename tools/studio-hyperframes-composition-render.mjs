@@ -60,7 +60,7 @@ function fail(message) {
 export function parseArgs(argv) {
   const allowed = new Set([
     "--manifest", "--raw", "--output", "--report", "--run-id",
-    "--preview-start-us", "--preview-end-us", "--preview-source-duration-us", "--preview-frame-times-us",
+    "--preview-start-us", "--preview-end-us", "--preview-source-duration-us", "--preview-frame-times-us", "--preview-max-short-side-px",
     "--motion-cache-range-start-us", "--motion-cache-range-end-us",
   ]);
   const values = new Map();
@@ -87,6 +87,7 @@ export function parseArgs(argv) {
     previewEndUs: values.has("--preview-end-us") ? Number(values.get("--preview-end-us")) : null,
     previewSourceDurationUs: values.has("--preview-source-duration-us") ? Number(values.get("--preview-source-duration-us")) : null,
     previewFrameTimesUs: frameTimes,
+    previewMaxShortSidePx: values.has("--preview-max-short-side-px") ? Number(values.get("--preview-max-short-side-px")) : null,
     motionCacheRangeStartUs: values.has("--motion-cache-range-start-us") ? Number(values.get("--motion-cache-range-start-us")) : null,
     motionCacheRangeEndUs: values.has("--motion-cache-range-end-us") ? Number(values.get("--motion-cache-range-end-us")) : null,
   };
@@ -668,8 +669,16 @@ async function prepare(args, desktop) {
   const costProfile = composition.text_audio?.creative?.cost_profile ?? "balanced";
   const previewShortSideByProfile = { light: 360, balanced: 450, cinematic: 540 };
   if (!Object.hasOwn(previewShortSideByProfile, costProfile)) fail("Le profil de qualité du preview est inconnu.");
-  const previewShortSidePx = previewShortSideByProfile[costProfile];
-  const dimensions = renderOutputDimensions(width, height, isPreview, { maxShortSidePx: previewShortSidePx });
+  const previewShortSidePx = args.previewMaxShortSidePx !== null
+    ? args.previewMaxShortSidePx
+    : previewShortSideByProfile[costProfile];
+  if (args.previewMaxShortSidePx !== null && ![144, 240, 360, 450, 540].includes(args.previewMaxShortSidePx)) {
+    fail("La résolution de preview demandée doit valoir 144, 240, 360, 450 ou 540 px.");
+  }
+  const dimensions = renderOutputDimensions(width, height, isPreview, {
+    maxShortSidePx: previewShortSidePx,
+    allowWorkingTiers: args.previewMaxShortSidePx !== null,
+  });
 
   const trackFor = trackVisibility(composition);
   const disabledClipIds = new Set(
@@ -1280,7 +1289,19 @@ async function createTemporaryProject(prepared, server) {
   await mkdir(path.join(project, "assets"));
   await mkdir(path.join(project, "vendor"));
   await mkdir(path.join(project, "renders"));
-  const indexHtml = makeHyperFramesSceneHtml(prepared, server.assetUrl);
+  const localVideoAssets = new Map();
+  for (const [assetId, asset] of prepared.assets.entries()) {
+    if (asset.kind === "video") {
+      const ext = path.extname(asset.path) || ".mp4";
+      const fileName = safeComponent(assetId, "L’identifiant de la vidéo") + ext;
+      await copyFile(asset.path, path.join(project, "assets", fileName));
+      localVideoAssets.set(assetId, `assets/${fileName}`);
+    }
+  }
+  const indexHtml = makeHyperFramesSceneHtml(
+    prepared,
+    (id) => localVideoAssets.get(id) ?? server.assetUrl(id),
+  );
   const config = {
     "paths": { "blocks": "compositions", "components": "compositions/components", "assets": "assets" },
     "media": { "autoProxy": false },

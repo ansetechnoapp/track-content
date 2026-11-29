@@ -27,7 +27,7 @@ const RIGHT_CLICK_TIME_ID: &str = "studio-clip-right-click-time-us";
 const INSPECTOR_DOMAIN_TAB_ID: &str = "studio-inspector-domain-tab";
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn attach(
+pub(in crate::app) fn attach(
     project_title: &str,
     ctx: &egui::Context,
     response: &egui::Response,

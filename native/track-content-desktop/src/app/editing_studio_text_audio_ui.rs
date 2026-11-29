@@ -1127,6 +1127,7 @@ pub(super) fn text_audio_workbench_ui(
         editor_ui
             .text_audio_ui_project_id
             .clone_from(&workspace.project_id);
+        editor_ui.text_audio_last_composition_id.clear();
         editor_ui.text_audio_selected_passage = None;
         editor_ui.text_audio_selected_token = None;
         editor_ui.text_audio_selected_group = None;
@@ -1137,6 +1138,18 @@ pub(super) fn text_audio_workbench_ui(
         editor_ui.text_audio_text_search.clear();
         editor_ui.text_audio_open_text_inspector = false;
         editor_ui.text_audio_review_note.clear();
+    }
+    let active_composition_id = workspace
+        .composition
+        .active
+        .as_ref()
+        .map_or("", |composition| composition.composition_id.as_str());
+    if editor_ui.text_audio_last_composition_id != active_composition_id {
+        editor_ui.text_audio_last_composition_id = active_composition_id.to_owned();
+        editor_ui.text_audio_selected_passage = None;
+        editor_ui.text_audio_selected_token = None;
+        editor_ui.text_audio_selected_group = None;
+        editor_ui.text_audio_timeline_vertical_scroll = 0.0;
     }
     reconcile_selected_passage(workspace, editor_ui);
     if !ctx.wants_keyboard_input() {
@@ -3966,6 +3979,13 @@ fn timeline_panel(
     let canvas_width = scale.canvas_width;
     let dragged_text_preset = super::editing_studio_text_panel_ui::dragged_text_preset(ctx);
     let mut rows = text_audio_timeline_rows(workspace);
+    if rows.is_empty() && dragged_text_preset.is_none() && workspace.composition.active.is_some() {
+        rows.push(TimelineRow {
+            id: "empty-text-audio-placeholder".to_owned(),
+            label: "Texte & Audio (vide)".to_owned(),
+            source: TimelineRowSource::EmptyPlaceholder,
+        });
+    }
     if dragged_text_preset.is_some()
         && !workspace.composition.read_only()
         && workspace.composition.can_add_track()
@@ -4045,7 +4065,9 @@ fn timeline_panel(
                         .iter()
                         .find(|track| track.track_id == *track_id)
                         .cloned(),
-                    TimelineRowSource::UnassignedClip(_) | TimelineRowSource::NewTextTrack => None,
+                    TimelineRowSource::UnassignedClip(_)
+                    | TimelineRowSource::NewTextTrack
+                    | TimelineRowSource::EmptyPlaceholder => None,
                 };
                 let is_selected = track_match.as_ref().is_some_and(|track| {
                     selected_track_id_snapshot.as_deref() == Some(track.track_id.as_str())
@@ -4220,9 +4242,19 @@ fn timeline_panel(
                                 .as_ref()
                                 .is_some_and(|composition| composition.track_is_locked(track_id)),
                             TimelineRowSource::UnassignedClip(_)
-                            | TimelineRowSource::NewTextTrack => false,
+                            | TimelineRowSource::NewTextTrack
+                            | TimelineRowSource::EmptyPlaceholder => false,
                         };
                         let mut all_row_hit_rects = Vec::new();
+                        if matches!(row_model.source, TimelineRowSource::EmptyPlaceholder) {
+                            row_painter.text(
+                                egui::pos2(row.left() + 14.0, row.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                "Aucun clip texte ni audio sur cette chronologie",
+                                ui_font(ctx, TEXT_SMALL),
+                                TEXT_MUTED(),
+                            );
+                        }
                         let item_data = timeline_items(workspace, row_model);
                         let item_vertical_inset = if row_height < 18.0 { 1.0 } else { 3.0 };
                         for item in item_data {
@@ -4559,7 +4591,8 @@ fn timeline_panel(
                                         )
                                     }),
                                 TimelineRowSource::NewTextTrack => workspace.composition.can_add_track(),
-                                TimelineRowSource::UnassignedClip(_) => false,
+                                TimelineRowSource::UnassignedClip(_)
+                                | TimelineRowSource::EmptyPlaceholder => false,
                             };
                             let compatible = role_accepts_text
                                 && !row_locked
@@ -4622,7 +4655,8 @@ fn timeline_panel(
                                         TimelineRowSource::NewTextTrack => workspace
                                             .composition
                                             .drop_text_preset_on_new_track(requested_start_us, preset),
-                                        TimelineRowSource::UnassignedClip(_) => None,
+                                        TimelineRowSource::UnassignedClip(_)
+                                        | TimelineRowSource::EmptyPlaceholder => None,
                                     };
                                     if let Some(clip_id) = clip_id {
                                         super::editing_studio_text_panel_ui::on_text_clip_inserted(
@@ -4732,7 +4766,8 @@ fn timeline_panel(
                                     .as_ref()
                                     .is_some_and(|composition| composition.track_is_locked(track_id)),
                                 TimelineRowSource::UnassignedClip(_)
-                                | TimelineRowSource::NewTextTrack => false,
+                                | TimelineRowSource::NewTextTrack
+                                | TimelineRowSource::EmptyPlaceholder => false,
                             }
                         });
                         let drag_edit_blocked =
@@ -4940,6 +4975,8 @@ enum TimelineRowSource {
     UnassignedClip(String),
     /// Ligne virtuelle proposée pendant un glisser-déposer de texte.
     NewTextTrack,
+    /// Ligne passive affichée lorsqu'une chronologie active ne contient ni texte ni audio.
+    EmptyPlaceholder,
 }
 
 #[derive(Clone, Debug)]
@@ -4954,7 +4991,7 @@ impl TimelineRowSource {
         match self {
             Self::Track(source_track_id) => track_id == source_track_id,
             Self::UnassignedClip(source_clip_id) => clip_id == source_clip_id,
-            Self::NewTextTrack => false,
+            Self::NewTextTrack | Self::EmptyPlaceholder => false,
         }
     }
 }
@@ -5032,7 +5069,8 @@ fn timeline_items(workspace: &StudioWorkspace, row: &TimelineRow) -> Vec<Timelin
     match &row.source {
         TimelineRowSource::Track(_)
         | TimelineRowSource::UnassignedClip(_)
-        | TimelineRowSource::NewTextTrack => {
+        | TimelineRowSource::NewTextTrack
+        | TimelineRowSource::EmptyPlaceholder => {
             for clip in &composition.text_clips {
                 if !row.source.includes_clip(&clip.track_id, &clip.clip_id) {
                     continue;

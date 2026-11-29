@@ -24,5 +24,6 @@ Ce fichier reste le marqueur de racine du dépôt et l’entrée vers les consig
 | Moteur vidéo PixiJS/WebGL 2/WebCodecs — migration Canvas 2D et HyperFrames, Remotion interdit | [08-remotion-hyperframes.md](memory/agents/08-remotion-hyperframes.md) |
 | Motion design — méthode de conception, chorégraphie, exemples et critique visuelle obligatoires | [11-motion-design.md](memory/agents/11-motion-design.md) |
 | Échelle créative agents (équivalent AE / Illustrator 80/20, routage et CLI `editing-studio motion`) | [12-echelle-creative-agents.md](memory/agents/12-echelle-creative-agents.md) |
+| Pipeline complet Script → Vidéo (6 portes, beats 2–6 s, zéro image fixe, check bloquant et rendu progressif) | [13-pipeline-script-vers-video.md](memory/agents/13-pipeline-script-vers-video.md) |
 
 Les consignes du registre de production restent dans [project/AGENTS.md](project/AGENTS.md) et [project/Index.md](project/Index.md). Pour les commandes, suivre leurs guides et registres indiqués dans l’index thématique.

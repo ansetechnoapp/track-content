@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/timeline-preview-request.v1.schema.json",
+  "title": "TimelinePreviewRequestV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "project_id",
+    "composition_id",
+    "start_us",
+    "end_us"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "project_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "composition_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "start_us": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "end_us": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "resolution_tier": {
+      "type": "string",
+      "enum": ["144p", "240p", "360p"],
+      "default": "240p"
+    },
+    "output_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "track_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1,
+      "maxItems": 64
+    },
+    "engine": {
+      "type": "string",
+      "enum": ["auto", "pixi", "hyperframes"],
+      "default": "auto"
+    }
+  }
+}

@@ -300,7 +300,7 @@ pub(super) fn run_session_worker(
 
     let startup_pages = if request.startup_pages.is_empty() {
         vec![super::super::browser_tabs::PageState {
-            url: "about:blank".to_owned(),
+            url: super::BROWSER_HOME_URL.to_owned(),
             session_id: super::super::browser_sessions::DEFAULT_SESSION_ID.to_owned(),
         }]
     } else {

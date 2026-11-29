@@ -1812,6 +1812,49 @@ impl Composition {
             .collect()
     }
 
+    /// Pistes représentées par une ligne de timeline : la piste elle-même et,
+    /// lorsqu’elle porte le calque maître d’un gabarit replié, les pistes
+    /// masquées sous ce pli.
+    pub fn timeline_row_controlled_track_ids(&self, track_id: &str) -> Vec<String> {
+        let mut ids = vec![track_id.to_owned()];
+        let hidden = self.folded_template_hidden_track_ids();
+        if hidden.is_empty() {
+            return ids;
+        }
+        let folded_subtracks: HashSet<&str> = self
+            .template_instances
+            .iter()
+            .filter(|instance| {
+                instance.is_collapsed
+                    && self
+                        .clip_timing_on_track(&instance.master_clip_id)
+                        .is_some_and(|(_, _, owner_track_id)| owner_track_id == track_id)
+            })
+            .flat_map(|instance| instance.track_ids.values().map(String::as_str))
+            .filter(|sub_track_id| *sub_track_id != track_id && hidden.contains(*sub_track_id))
+            .collect();
+        if folded_subtracks.is_empty() {
+            return ids;
+        }
+        for candidate in &self.tracks {
+            if folded_subtracks.contains(candidate.track_id.as_str()) {
+                ids.push(candidate.track_id.clone());
+            }
+        }
+        ids
+    }
+
+    /// Visibilité effective d’une ligne de timeline : une ligne de gabarit
+    /// replié reste considérée visible tant qu’au moins un de ses calques
+    /// repliés est affiché.
+    pub fn timeline_row_effective_visible(&self, track_id: &str) -> bool {
+        let controlled = self.timeline_row_controlled_track_ids(track_id);
+        self.tracks
+            .iter()
+            .filter(|track| controlled.iter().any(|id| id == &track.track_id))
+            .any(|track| track.visible)
+    }
+
     /// Gabarit motion ou quiz porté par une piste, qu’il soit plié ou déplié.
     #[allow(dead_code)]
     pub fn template_instance_on_track(&self, track_id: &str) -> Option<&TemplateInstanceMetadata> {

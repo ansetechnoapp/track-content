@@ -66,7 +66,7 @@ export function parseArgs(argv) {
       motionCache = true;
       continue;
     }
-    if (!["--manifest", "--raw", "--output", "--report", "--run-id", "--preview-start-us", "--preview-end-us", "--preview-source-duration-us", "--preview-frame-times-us", "--motion-cache-range-start-us", "--motion-cache-range-end-us"].includes(key) || values.has(key)) {
+    if (!["--manifest", "--raw", "--output", "--report", "--run-id", "--preview-start-us", "--preview-end-us", "--preview-source-duration-us", "--preview-frame-times-us", "--preview-max-short-side-px", "--motion-cache-range-start-us", "--motion-cache-range-end-us"].includes(key) || values.has(key)) {
       fail("Option du rendu de composition inconnue ou répétée : " + key);
     }
     const value = argv[index + 1];
@@ -86,6 +86,9 @@ export function parseArgs(argv) {
     previewSourceDurationUs: values.has("--preview-source-duration-us") ? Number(values.get("--preview-source-duration-us")) : null,
     previewFrameTimesUs: values.has("--preview-frame-times-us")
       ? JSON.parse(values.get("--preview-frame-times-us"))
+      : null,
+    previewMaxShortSidePx: values.has("--preview-max-short-side-px")
+      ? Number(values.get("--preview-max-short-side-px"))
       : null,
     motionCacheRangeStartUs: values.has("--motion-cache-range-start-us") ? Number(values.get("--motion-cache-range-start-us")) : null,
     motionCacheRangeEndUs: values.has("--motion-cache-range-end-us") ? Number(values.get("--motion-cache-range-end-us")) : null,
@@ -766,9 +769,15 @@ async function prepare(args, runtime, desktop) {
   if (!Object.hasOwn(previewShortSideByProfile, costProfile)) {
     fail("Le profil de coût de l’aperçu est inconnu.");
   }
-  const previewShortSidePx = previewShortSideByProfile[costProfile];
+  const previewShortSidePx = args.previewMaxShortSidePx !== null
+    ? args.previewMaxShortSidePx
+    : previewShortSideByProfile[costProfile];
+  if (args.previewMaxShortSidePx !== null && ![144, 240, 360, 450, 540].includes(args.previewMaxShortSidePx)) {
+    fail("La résolution de preview demandée doit valoir 144, 240, 360, 450 ou 540 px.");
+  }
   const output = renderOutputDimensions(width, height, isPreview, {
     maxShortSidePx: previewShortSidePx,
+    allowWorkingTiers: args.previewMaxShortSidePx !== null,
   });
   const { frameStart, frameEnd, frameCount } = frameRange;
   const durationSeconds = frameCount * fpsDen / fpsNum;

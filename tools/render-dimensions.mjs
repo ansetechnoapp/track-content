@@ -1,4 +1,5 @@
 const PREVIEW_SHORT_SIDE_PX = 360;
+const WORKING_PREVIEW_MIN_SHORT_SIDE_PX = 144;
 const MAX_SOURCE_SIDE_PX = 8192;
 const MAX_ENCODED_SIDE_PX = 3840;
 
@@ -44,7 +45,12 @@ export function validateRenderedDimensions(
  * Calculate pixel dimensions for local renders. Preview scaling is uniform,
  * never enlarges either source side, and rounds the scaled size to even pixels.
  */
-export function renderOutputDimensions(width, height, isPreview, { maxShortSidePx = PREVIEW_SHORT_SIDE_PX } = {}) {
+export function renderOutputDimensions(
+  width,
+  height,
+  isPreview,
+  { maxShortSidePx = PREVIEW_SHORT_SIDE_PX, allowWorkingTiers = false } = {},
+) {
   validateRenderSourceDimensions(width, height);
   if (!isPreview) {
     validateEncodedDimensions(width, height);
@@ -53,8 +59,13 @@ export function renderOutputDimensions(width, height, isPreview, { maxShortSideP
   if (width < 2 || height < 2) {
     throw new Error("Une source de preview doit avoir au moins 2 px par côté pour produire une image encodable.");
   }
-  if (!Number.isInteger(maxShortSidePx) || maxShortSidePx < PREVIEW_SHORT_SIDE_PX || maxShortSidePx > 540) {
-    throw new Error("La limite du petit côté de l’aperçu doit rester comprise entre 360 et 540 px.");
+  const minShortSide = allowWorkingTiers ? WORKING_PREVIEW_MIN_SHORT_SIDE_PX : PREVIEW_SHORT_SIDE_PX;
+  if (!Number.isInteger(maxShortSidePx) || maxShortSidePx < minShortSide || maxShortSidePx > 540) {
+    throw new Error(
+      allowWorkingTiers
+        ? "La limite du petit côté de l’aperçu de travail doit rester comprise entre 144 et 540 px."
+        : "La limite du petit côté de l’aperçu doit rester comprise entre 360 et 540 px.",
+    );
   }
   const scale = Math.min(
     1,

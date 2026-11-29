@@ -5,6 +5,7 @@ La [règle fournisseur et connexion](../../../memory/agents/03-video-capcut-medi
 ## Observation sans génération
 
 ```powershell
+node native/track-content-desktop/agent-control.mjs browser-ensure https://labs.google/fx/tools/flow --browser-profile Personnel --force
 node native/track-content-desktop/agent-control.mjs status
 node native/track-content-desktop/agent-control.mjs targets chrome_sites
 node native/track-content-desktop/agent-control.mjs flow-inspect <target_id> --browser-profile Personnel --output work/flow-image-observation-001.json
@@ -63,11 +64,11 @@ await withResourceLease({profile:'light',memoryMiB:128,cpuThreads:1,locks:['site
 });
 ```
 
-Pour les lots, `flow-batch-plan <lot.json>` prépare un prompt Agent de 1 à 24 images sans lancer le navigateur. Lire [le format et la méthode](../../../.agents/skills/google-flow-images/references/batch-prompts.md). Le lot jusqu’à 24 provient du retour utilisateur du 26 octobre; la limite n’a pas été testée ici. L’aide Google documente les variantes multiples, notamment un exemple de 20 images. Vérifier le nombre de fichiers séparés obtenus, pas seulement la réponse de l’Agent.
+Pour les lots, `flow-batch-plan <lot.json>` (ou `flow-batch-plan --from-routing <routing.json>`) prépare un prompt Agent de 1 à 24 images sans lancer le navigateur et conserve `beat_mappings`. Lire [le format et la méthode](../../../.agents/skills/google-flow-images/references/batch-prompts.md). Le lot jusqu’à 24 provient du retour utilisateur du 26 octobre; la limite n’a pas été testée ici. L’aide Google documente les variantes multiples, notamment un exemple de 20 images. Vérifier le nombre de fichiers séparés obtenus, pas seulement la réponse de l’Agent.
 
 ## Récupération et preuve
 
-Ouvrir la sortie exacte et observer ses options de téléchargement. La sélection/import directe prend en charge les sources HTTP(S) affichées ainsi que les flux `blob:` de même origine et `data:` que le navigateur peut lire; un flux temporaire non lisible ou une vidéo segmentée exige le téléchargement natif du site. Le navigateur possède des fonctions de suivi et de sélection/import; [Sites et médias](sites-integration.md) décrit leurs reçus. Vérifier leur effet dans la build courante : l’essai connecté du 26 octobre a téléchargé le JPEG dans le dossier Windows Téléchargements, sans produire de reçu d’import Studio. Une vignette ou un téléchargement ne prouve donc pas son association au projet.
+Ouvrir la sortie exacte et observer ses options de téléchargement. `node native/track-content-desktop/agent-control.mjs flow-collect <collect.json>` valide la signature binaire réelle (PNG/JPEG/WebP), les dimensions minimales, l'unicité SHA-256 et le dossier canonique `medias/<folderId>/02_generations/flow_images/`, produit `project/<folderId>/production/flow-jobs/<job_id>.receipt.json` et émet un manifeste `script-visual-agent-import.v1`. La sélection/import directe prend en charge les sources HTTP(S) affichées ainsi que les flux `blob:` de même origine et `data:` que le navigateur peut lire; un flux temporaire non lisible ou une vidéo segmentée exige le téléchargement natif du site. Le navigateur possède des fonctions de suivi et de sélection/import; [Sites et médias](sites-integration.md) décrit leurs reçus. Vérifier leur effet dans la build courante : l’essai connecté du 26 octobre a téléchargé le JPEG dans le dossier Windows Téléchargements, sans produire de reçu d’import Studio. Une vignette ou un téléchargement ne prouve donc pas son association au projet.
 
 Dans l’interface observée, le survol de `flow-image-tile` révèle le titre et les actions. Cliquer le titre ouvre les métadonnées; cliquer le corps de l’image ouvre `/project/<id>/edit/<asset-id>`. Le bouton « Télécharger le contenu multimédia » y propose « 1K Taille d’origine », puis des versions améliorées. L’original 1K a été réellement récupéré et contrôlé. Relire ces contrôles plutôt que supposer qu’ils sont constants.
 

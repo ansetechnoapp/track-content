@@ -52,7 +52,7 @@ pub(super) fn draw_timeline_toolbar(
     let can_split = !split_targets.is_empty() && !workspace.composition.proposal_preview_read_only;
     let snap_enabled = editor_ui.audio_timeline_snap_enabled.unwrap_or(true);
     let mut zoom = editor_ui
-        .text_audio_timeline_zoom
+        .audio_timeline_zoom
         .unwrap_or(1.0)
         .clamp(ZOOM_MIN, ZOOM_MAX);
     let start_zoom = zoom;
@@ -224,7 +224,7 @@ pub(super) fn draw_timeline_toolbar(
     }
 
     if zoom != start_zoom {
-        editor_ui.text_audio_timeline_zoom = Some(zoom);
+        editor_ui.audio_timeline_zoom = Some(zoom);
         ctx.request_repaint();
     }
 }

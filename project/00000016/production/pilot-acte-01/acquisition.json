@@ -1,0 +1,352 @@
+{
+  "schema_version": 1,
+  "project_id": "projet-93c33ff9-7199-4c6b-9bac-4342b2502069",
+  "act_id": "acte-01",
+  "assets": [
+    {
+      "id": "act1-beat-01-video",
+      "kind": "video",
+      "title": "Vallee forestiere Haute-Savoie (ouverture)",
+      "provider": "pixabay",
+      "creator": "tham_ms",
+      "licenseName": "Pixabay License",
+      "sourceUrl": "https://pixabay.com/videos/id-305242/",
+      "localPath": "medias/00000016/01_sources/b-roll/SC01_BROLL_pixabay-vallee-305242_raw.mp4",
+      "durationUs": 12700000,
+      "width": 3840,
+      "height": 2160,
+      "fpsNum": 30,
+      "fpsDen": 1,
+      "passageIds": [
+        "16761017-7f04-4dba-b94a-28ef10eb0fc9"
+      ],
+      "startUs": 411291,
+      "endUs": 5266667,
+      "sourceSkill": "search_stock_video_public",
+      "rationale": "Plan d'ouverture aerien sur la vallee boisee de la Combe d Ire."
+    },
+    {
+      "id": "act1-beat-02-wikimedia-104741489",
+      "kind": "image",
+      "title": "Combe d'Ire @ Chevaline",
+      "provider": "wikimedia",
+      "creator": "Guilhem Vellut",
+      "licenseName": "CC BY 2.0",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File%3ACombe_d'Ire_%40_Chevaline_(51087448467).jpg",
+      "localPath": "medias/00000016/01_sources/images/ACT1_01_combe_d_ire_chevaline.jpg",
+      "passageIds": [
+        "fb98e18c-900c-421a-a5cb-6f6b16415f47"
+      ],
+      "startUs": 5266667,
+      "endUs": 10690000,
+      "sourceSkill": "search_wikimedia_archives",
+      "rationale": "Illustration specifique du beat 2 ( d'Ire, au-dessus du lac d'Annecy, le goudron s'arrête. Un p)"
+    },
+    {
+      "id": "act1-beat-03-wikimedia-104741591",
+      "kind": "image",
+      "title": "Chevaline (51018156305)",
+      "provider": "wikimedia",
+      "creator": "Guilhem Vellut",
+      "licenseName": "CC BY 2.0",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File%3AChevaline_(51018156305).jpg",
+      "localPath": "medias/00000016/01_sources/images/ACT1_02_chevaline_village_a.jpg",
+      "passageIds": [
+        "00e55361-c32a-46d8-9d23-7979fc153cce"
+      ],
+      "startUs": 10690000,
+      "endUs": 15580000,
+      "sourceSkill": "search_wikimedia_archives",
+      "rationale": "Illustration specifique du beat 3 ( un mur de sapins. Peu avant 16 heures, un cycliste britanni)"
+    },
+    {
+      "id": "act1-beat-04-wikimedia-104741595",
+      "kind": "image",
+      "title": "Chevaline (51018156405)",
+      "provider": "wikimedia",
+      "creator": "Guilhem Vellut",
+      "licenseName": "CC BY 2.0",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File%3AChevaline_(51018156405).jpg",
+      "localPath": "medias/00000016/01_sources/images/ACT1_03_chevaline_route_b.jpg",
+      "passageIds": [
+        "b1c50f93-dc24-47b4-99dd-de6e405a1e95"
+      ],
+      "startUs": 15580000,
+      "endUs": 20430000,
+      "sourceSkill": "search_wikimedia_archives",
+      "rationale": "Illustration specifique du beat 4 ( Force, y débouche au terme de la montée. Il s'attend au sil)"
+    },
+    {
+      "id": "act1-beat-05-wikimedia-104741608",
+      "kind": "image",
+      "title": "Chevaline (51087342776)",
+      "provider": "wikimedia",
+      "creator": "Guilhem Vellut",
+      "licenseName": "CC BY 2.0",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File%3AChevaline_(51087342776).jpg",
+      "localPath": "medias/00000016/01_sources/images/ACT1_04_chevaline_vallee_c.jpg",
+      "passageIds": [
+        "d2864d23-52bb-44f9-a339-b58c4e17127a"
+      ],
+      "startUs": 20430000,
+      "endUs": 25596000,
+      "sourceSkill": "search_wikimedia_archives",
+      "rationale": "Illustration specifique du beat 5 ( découvre un break BMW enfoncé dans le talus, le moteur enco)"
+    },
+    {
+      "id": "act1-beat-06-wikimedia-104741629",
+      "kind": "image",
+      "title": "Chevaline (51018157645)",
+      "provider": "wikimedia",
+      "creator": "Guilhem Vellut",
+      "licenseName": "CC BY 2.0",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File%3AChevaline_(51018157645).jpg",
+      "localPath": "medias/00000016/01_sources/images/ACT1_05_chevaline_entree_d.jpg",
+      "passageIds": [
+        "ddb88120-7f3c-4f90-87af-036e27768344"
+      ],
+      "startUs": 25596000,
+      "endUs": 30500000,
+      "sourceSkill": "search_wikimedia_archives",
+      "rationale": "Illustration specifique du beat 6 ( Des corps. Quatre personnes sont mortes. Une fillette de se)"
+    },
+    {
+      "id": "act1-beat-07-wikimedia-104741480",
+      "kind": "image",
+      "title": "Doussard (51083904968)",
+      "provider": "wikimedia",
+      "creator": "Guilhem Vellut",
+      "licenseName": "CC BY 2.0",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File%3ADoussard_(51083904968).jpg",
+      "localPath": "medias/00000016/01_sources/images/ACT1_06_doussard_haut_savoie.jpg",
+      "passageIds": [
+        "b832dad6-dfb6-4506-b314-86972107c605"
+      ],
+      "startUs": 30500000,
+      "endUs": 34142040,
+      "sourceSkill": "search_wikimedia_archives",
+      "rationale": "Illustration specifique du beat 7 ( une deuxième, âgée de quatre ans, ne sera retrouvée que plu)"
+    },
+    {
+      "id": "act1-beat-08-wikimedia-104787399",
+      "kind": "image",
+      "title": "Foret de Lanfon",
+      "provider": "wikimedia",
+      "creator": "Guilhem Vellut",
+      "licenseName": "CC BY 2.0",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File%3AFor%C3%AAt_de_Lanfon_(50934635028).jpg",
+      "localPath": "medias/00000016/01_sources/images/ACT1_07_foret_de_lanfon.jpg",
+      "passageIds": [
+        "53a7699c-7632-4067-b140-f2d3cc11988b"
+      ],
+      "startUs": 34661123,
+      "endUs": 40160000,
+      "sourceSkill": "search_wikimedia_archives",
+      "rationale": "Illustration specifique du beat 8 (On peut facilement raconter cette affaire comme une histoire)"
+    },
+    {
+      "id": "act1-beat-09-wikimedia-53699867",
+      "kind": "image",
+      "title": "Piste cyclable Annecy-Faverges",
+      "provider": "wikimedia",
+      "creator": "Eric Bajart",
+      "licenseName": "CC BY-SA 3.0",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File%3APiste_cyclable_Annecy-Faverges_(Haute-Savoie)_-_panoramio.jpg",
+      "localPath": "medias/00000016/01_sources/images/ACT1_08_piste_cyclable_annecy.jpg",
+      "passageIds": [
+        "f299a418-3913-4227-b18e-c7413cda5b06"
+      ],
+      "startUs": 40160000,
+      "endUs": 45580000,
+      "sourceSkill": "search_wikimedia_archives",
+      "rationale": "Illustration specifique du beat 9 ( nette. Mais les sources publiques laissent plusieurs questi)"
+    },
+    {
+      "id": "act1-beat-10-wikimedia-104771388",
+      "kind": "image",
+      "title": "Dent du Corbeau @ Lac Annecy",
+      "provider": "wikimedia",
+      "creator": "Guilhem Vellut",
+      "licenseName": "CC BY 2.0",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File%3ADent_du_Corbeau_%40_Lauzi%C3%A8re_mountains_%40_Lake_Annecy_%40_Annecy-le-Vieux_%2849472193751%29.jpg",
+      "localPath": "medias/00000016/01_sources/images/ACT1_09_dent_du_corbeau_annecy.jpg",
+      "passageIds": [
+        "7732851c-632a-422f-8ca2-43f6490c911d"
+      ],
+      "startUs": 45580000,
+      "endUs": 51498623,
+      "sourceSkill": "search_wikimedia_archives",
+      "rationale": "Illustration specifique du beat 10 ( les déductions et ce qui demeure inconnu. Je vous en donne )"
+    },
+    {
+      "id": "act1-beat-11-wikimedia-35176451",
+      "kind": "image",
+      "title": "Annecy-palais2",
+      "provider": "wikimedia",
+      "creator": "Wikimedia",
+      "licenseName": "CC BY-SA 3.0",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File%3AAnnecy-palais2.jpg",
+      "localPath": "medias/00000016/01_sources/images/ACT1_10_annecy_palais_justice.jpg",
+      "passageIds": [
+        "9209c11b-64bd-448a-9469-881a2803fe24"
+      ],
+      "startUs": 52029914,
+      "endUs": 57500000,
+      "sourceSkill": "search_wikimedia_archives",
+      "rationale": "Illustration specifique du beat 11 (Combien de temps a duré la fusillade ? En 2025, la presse ra)"
+    },
+    {
+      "id": "act1-beat-12-wikimedia-56166154",
+      "kind": "image",
+      "title": "Luger P08",
+      "provider": "wikimedia",
+      "creator": "Askild Antonsen",
+      "licenseName": "CC BY 2.0",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File%3ALuger_P08_(6971793777).jpg",
+      "localPath": "medias/00000016/01_sources/images/ACT1_11_luger_p08.jpg",
+      "passageIds": [
+        "ca034d06-84f0-43be-bc02-0fa92cab3e77"
+      ],
+      "startUs": 57500000,
+      "endUs": 62980000,
+      "sourceSkill": "search_wikimedia_archives",
+      "rationale": "Illustration specifique du beat 12 ( 90 secondes pour une série de 21 tirs, à la suite d'une rec)"
+    },
+    {
+      "id": "act1-beat-13-wikimedia-12603422",
+      "kind": "image",
+      "title": "Luger IMG 6768-retouched",
+      "provider": "wikimedia",
+      "creator": "Rama",
+      "licenseName": "CC BY-SA 2.0 fr",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File%3ALuger_IMG_6768-retouched.jpg",
+      "localPath": "medias/00000016/01_sources/images/ACT1_12_luger_profile.jpg",
+      "passageIds": [
+        "4625a1c8-bd90-40c1-b688-e44f67889939"
+      ],
+      "startUs": 62980000,
+      "endUs": 68640000,
+      "sourceSkill": "search_wikimedia_archives",
+      "rationale": "Illustration specifique du beat 13 ( pas la durée totale entre l'arrivée des victimes et l'appel)"
+    },
+    {
+      "id": "act1-beat-14-wikimedia-16261619",
+      "kind": "image",
+      "title": "9x19mm Parabellum",
+      "provider": "wikimedia",
+      "creator": "Wikimedia",
+      "licenseName": "CC BY-SA 3.0",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File%3A9_%C3%97_19_mm_Parabellum.jpg",
+      "localPath": "medias/00000016/01_sources/images/ACT1_13_cartouches_parabellum.jpg",
+      "passageIds": [
+        "584a6bd8-25dd-44f6-89a2-477b0be17d8a"
+      ],
+      "startUs": 68640000,
+      "endUs": 74040000,
+      "sourceSkill": "search_wikimedia_archives",
+      "rationale": "Illustration specifique du beat 14 ( retrouvées. Des articles ultérieurs parlent de 21 tirs ou p)"
+    },
+    {
+      "id": "act1-beat-15-openverse-3dfa80d7",
+      "kind": "image",
+      "title": "Foggy frosty morning",
+      "provider": "openverse",
+      "creator": "azxa661",
+      "licenseName": "Public Domain Mark 1.0",
+      "sourceUrl": "https://www.flickr.com/photos/197207264@N02/52579032349",
+      "localPath": "medias/00000016/01_sources/images/ACT1_16_foggy_riverbank.jpg",
+      "passageIds": [
+        "5e0dfcff-1886-416c-bc45-412995f7740f"
+      ],
+      "startUs": 74040000,
+      "endUs": 80320000,
+      "sourceSkill": "search_wikimedia_archives",
+      "rationale": "Illustration specifique du beat 15 ( nécessairement la même chose, et les sources publiques cons)"
+    },
+    {
+      "id": "act1-beat-16-openverse-31cc125c",
+      "kind": "image",
+      "title": "Alpine lake & forest",
+      "provider": "openverse",
+      "creator": "Bonnie Moreland",
+      "licenseName": "Public Domain Mark 1.0",
+      "sourceUrl": "https://www.flickr.com/photos/66741228@N05/52236413898",
+      "localPath": "medias/00000016/01_sources/images/ACT1_17_alpine_road_oregon.jpg",
+      "passageIds": [
+        "49501d95-7753-4f86-8d17-109afc2e54b7"
+      ],
+      "startUs": 80320000,
+      "endUs": 86280000,
+      "sourceSkill": "search_wikimedia_archives",
+      "rationale": "Illustration specifique du beat 16 ( en 2024 oriente vers un pistolet suisse de type Luger P06/2)"
+    },
+    {
+      "id": "act1-beat-17-openverse-a0439443",
+      "kind": "image",
+      "title": "Stopwatch illustration",
+      "provider": "openverse",
+      "creator": "Rawpixel CC0",
+      "licenseName": "CC0 1.0",
+      "sourceUrl": "https://www.rawpixel.com/image/9001903/image-illustrations-public-domain-technology",
+      "localPath": "medias/00000016/01_sources/images/ACT1_18_stopwatch_dial.jpg",
+      "passageIds": [
+        "dcbc2ecf-45aa-4fdc-9c70-2ff8755c3202"
+      ],
+      "startUs": 86280000,
+      "endUs": 91980000,
+      "sourceSkill": "search_wikimedia_archives",
+      "rationale": "Illustration specifique du beat 17 ( Cette information ne suffit pas à reconstituer chaque geste)"
+    },
+    {
+      "id": "act1-beat-18-openverse-lac-annecy-c83a",
+      "kind": "image",
+      "title": "Lac d'Annecy (Openverse)",
+      "provider": "openverse",
+      "creator": "Philippe Vieux-Jeanton",
+      "licenseName": "CC BY 2.0",
+      "sourceUrl": "https://www.flickr.com/photos/11234074@N05/23101151235",
+      "localPath": "medias/00000016/01_sources/images/GLOBAL_IMG_openverse-lac-annecy-c83a16bc_raw.jpg",
+      "passageIds": [
+        "df93d8f7-0ba9-4cb0-b7a9-8f4bc331fcbd"
+      ],
+      "startUs": 91980000,
+      "endUs": 97480000,
+      "sourceSkill": "search_wikimedia_archives",
+      "rationale": "Illustration specifique du beat 18 ( 2012, Le Monde rapportait que l'ordre des morts ne pouvait )"
+    },
+    {
+      "id": "act1-beat-19-pixabay-route-7476477",
+      "kind": "image",
+      "title": "Route forestiere alpine",
+      "provider": "pixabay",
+      "creator": "dendoktoor",
+      "licenseName": "Pixabay License",
+      "sourceUrl": "https://pixabay.com/photos/mountain-landscape-mountain-road-7476477/",
+      "localPath": "medias/00000016/01_sources/images/GLOBAL_IMG_pixabay-route-7476477_raw.jpg",
+      "passageIds": [
+        "606ba4b2-7ce7-4cf7-87e0-f704be1049a7"
+      ],
+      "startUs": 97480000,
+      "endUs": 105336829,
+      "sourceSkill": "search_wikimedia_archives",
+      "rationale": "Illustration specifique du beat 19 ( Le Parisien écrit que l'examen de la scène ferait penser à )"
+    },
+    {
+      "id": "act1-beat-20-pixabay-foret-7294111",
+      "kind": "image",
+      "title": "Sapins et foret alpine",
+      "provider": "pixabay",
+      "creator": "lecreusois",
+      "licenseName": "Pixabay License",
+      "sourceUrl": "https://pixabay.com/photos/mountains-trees-landscape-nature-7294111/",
+      "localPath": "medias/00000016/01_sources/images/GLOBAL_IMG_pixabay-foret-7294111_raw.jpg",
+      "passageIds": [
+        "88e6dc2e-f1a2-41a1-96d9-9b316cc43ae2"
+      ],
+      "startUs": 105856829,
+      "endUs": 111272578,
+      "sourceSkill": "search_svg_vectors_icons",
+      "rationale": "Illustration specifique du beat 20 (Quatre indices. Zéro certitude. Commençons par ceux qui sont)"
+    }
+  ]
+}

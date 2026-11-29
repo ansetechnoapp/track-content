@@ -94,6 +94,64 @@ impl VisualCandidateKind {
     }
 }
 
+/// Rôle narratif et visuel d’un beat dans le découpage du script.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VisualBeatRole {
+    #[default]
+    Unspecified,
+    ARoll,
+    BrollAction,
+    ArchiveProof,
+    SchemaMotion,
+    FlowIllustration,
+    KineticTypography,
+    Breathing,
+}
+
+impl VisualBeatRole {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Unspecified => "Non spécifié",
+            Self::ARoll => "A-roll / présentateur",
+            Self::BrollAction => "B-roll d’action",
+            Self::ArchiveProof => "Archive / preuve réelle",
+            Self::SchemaMotion => "Schéma / motion design",
+            Self::FlowIllustration => "Illustration Google Flow",
+            Self::KineticTypography => "Typographie cinétique",
+            Self::Breathing => "Respiration visuelle",
+        }
+    }
+}
+
+/// Matière de réalisation ciblée pour ce beat visuel.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VisualTargetMedium {
+    #[default]
+    Unspecified,
+    VideoClip,
+    LocalImage,
+    MotionGraphic,
+    FlowImage,
+    TextGraphic,
+    AudioOnly,
+}
+
+impl VisualTargetMedium {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Unspecified => "Non spécifié",
+            Self::VideoClip => "Clip vidéo",
+            Self::LocalImage => "Image locale animée",
+            Self::MotionGraphic => "Motion design / SVG",
+            Self::FlowImage => "Image Google Flow animée",
+            Self::TextGraphic => "Typographie graphique",
+            Self::AudioOnly => "Audio seul",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ScriptVisualSource {
     pub composition_id: String,
@@ -142,6 +200,18 @@ pub struct ScriptVisualPassage {
     pub text: String,
     pub meaning: String,
     pub intent: String,
+    #[serde(default)]
+    pub act_id: String,
+    #[serde(default)]
+    pub act_label: String,
+    #[serde(default)]
+    pub visual_role: VisualBeatRole,
+    #[serde(default)]
+    pub target_medium: VisualTargetMedium,
+    #[serde(default)]
+    pub recommended_skill: String,
+    #[serde(default)]
+    pub visual_brief: String,
     #[serde(default)]
     pub script_sha256: String,
     #[serde(default)]
@@ -209,6 +279,14 @@ pub struct ScriptVisualCandidate {
     pub media_fps_den: u32,
     #[serde(default)]
     pub passage_ids: Vec<String>,
+    #[serde(default)]
+    pub source_skill: String,
+    #[serde(default)]
+    pub perceptual_hash: String,
+    #[serde(default)]
+    pub ai_generated: bool,
+    #[serde(default)]
+    pub linked_clip_id: Option<String>,
 }
 
 impl ScriptVisualCandidate {
@@ -248,6 +326,8 @@ pub struct ScriptVisualDocument {
     pub schema_version: u32,
     pub document_id: String,
     pub project_id: String,
+    #[serde(default)]
+    pub composition_id: Option<String>,
     pub revision: u64,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
@@ -267,11 +347,19 @@ pub struct ScriptVisualDocument {
 
 impl ScriptVisualDocument {
     pub fn new(project_id: &str) -> Self {
+        Self::new_for_composition(project_id, None)
+    }
+
+    pub fn new_for_composition(project_id: &str, composition_id: Option<&str>) -> Self {
         let now = now_ms();
         Self {
             schema_version: SCRIPT_VISUALS_SCHEMA_VERSION,
             document_id: uuid::Uuid::new_v4().to_string(),
             project_id: project_id.to_owned(),
+            composition_id: composition_id
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned),
             revision: 0,
             created_at_ms: now,
             updated_at_ms: now,
@@ -381,6 +469,13 @@ impl ScriptVisualDocument {
         if self.project_id.trim().is_empty() || self.project_id.len() > 200 {
             return Err("Le document Visuels du script doit être lié à un projet.".into());
         }
+        if self
+            .composition_id
+            .as_ref()
+            .is_some_and(|composition_id| composition_id.trim().is_empty() || composition_id.len() > 200)
+        {
+            return Err("L’identifiant de chronologie de Visuels du script est invalide.".into());
+        }
         if self.revision > i64::MAX as u64 {
             return Err("La révision du document Visuels du script est invalide.".into());
         }
@@ -434,8 +529,12 @@ impl ScriptVisualDocument {
                 || !passage_ids.insert(passage.passage_id.as_str())
                 || passage.meaning.chars().count() > 4_000
                 || passage.intent.chars().count() > 4_000
+                || passage.act_id.chars().count() > 120
+                || passage.act_label.chars().count() > 240
+                || passage.recommended_skill.chars().count() > 240
+                || passage.visual_brief.chars().count() > 4_000
             {
-                return Err("Chaque passage doit avoir un identifiant unique.".into());
+                return Err("Chaque passage doit avoir un identifiant unique et des champs de beat bornés.".into());
             }
             if passage.text.trim().is_empty()
                 || passage.text.chars().count() > MAX_SCRIPT_CHARS
@@ -526,6 +625,12 @@ impl ScriptVisualDocument {
                 || candidate.credit.chars().count() > 2_000
                 || candidate.declared_use.chars().count() > 240
                 || candidate.media_path.chars().count() > 32_000
+                || candidate.source_skill.chars().count() > 240
+                || candidate.perceptual_hash.chars().count() > 128
+                || candidate
+                    .linked_clip_id
+                    .as_ref()
+                    .is_some_and(|clip_id| clip_id.chars().count() > 200)
             {
                 return Err(
                     "Chaque candidat doit avoir un titre et un identifiant uniques.".into(),
@@ -830,71 +935,115 @@ pub fn sync_script_visual_document_with_composition(
         });
     }
 
+    let mut script_search_byte_cursor = 0usize;
     for text_passage in &composition.text_audio.passages {
         let existing_idx = doc
             .passages
             .iter()
             .position(|p| p.linked_text_passage_id.as_deref() == Some(&text_passage.passage_id));
 
-        let mut word_cursor = 0usize;
+        let (passage_start_char, passage_end_char) = match (
+            text_passage.script_start_char,
+            text_passage.script_end_char,
+        ) {
+            (Some(s), Some(e)) if e > s => (s as usize, e as usize),
+            _ => {
+                let tail = &composition.text_audio.script[script_search_byte_cursor.min(composition.text_audio.script.len())..];
+                if let Some(rel_byte) = tail.find(&text_passage.text) {
+                    let abs_byte = script_search_byte_cursor + rel_byte;
+                    let start_c = composition.text_audio.script[..abs_byte].chars().count();
+                    let end_c = start_c + text_passage.text.chars().count();
+                    script_search_byte_cursor = (abs_byte + text_passage.text.len())
+                        .min(composition.text_audio.script.len());
+                    (start_c, end_c)
+                } else {
+                    (0usize, text_passage.text.chars().count())
+                }
+            }
+        };
+
+        let mut word_byte_cursor = 0usize;
+        let mut previous_token_start_us: Option<i64> = None;
         let word_cues: Vec<ScriptVisualWordCue> = text_passage
             .tokens
             .iter()
-            .map(|token| {
-                let start = if word_cursor < text_passage.text.len() {
-                    text_passage.text[word_cursor..]
-                        .find(&token.text)
-                        .map(|offset| word_cursor + offset)
-                        .unwrap_or(word_cursor)
-                } else {
-                    text_passage.text.len()
-                };
-                let end = (start + token.text.len()).min(text_passage.text.len());
-                word_cursor = end;
+            .filter_map(|token| {
+                if token.text.is_empty() || word_byte_cursor >= text_passage.text.len() {
+                    return None;
+                }
+                let offset = text_passage.text[word_byte_cursor..].find(&token.text)?;
+                let byte_start = word_byte_cursor + offset;
+                let byte_end = byte_start + token.text.len();
+                let rel_start_char = text_passage.text[..byte_start].chars().count();
+                let rel_end_char = rel_start_char + token.text.chars().count();
+                let start_char = passage_start_char + rel_start_char;
+                let end_char = passage_start_char + rel_end_char;
+                if end_char > passage_end_char {
+                    return None;
+                }
+                word_byte_cursor = byte_end;
                 let has_valid_timing = token.start_us >= 0
                     && token.start_us >= text_passage.start_us
                     && token.end_us > token.start_us
                     && token.end_us <= text_passage.end_us
-                    && token.end_us <= MAX_COMPOSITION_DURATION_US;
-                ScriptVisualWordCue {
-                    start_char: start,
-                    end_char: end,
+                    && token.end_us <= MAX_COMPOSITION_DURATION_US
+                    && previous_token_start_us.is_none_or(|prev| token.start_us >= prev);
+                if has_valid_timing {
+                    previous_token_start_us = Some(token.start_us);
+                }
+                Some(ScriptVisualWordCue {
+                    start_char,
+                    end_char,
                     text: token.text.clone(),
                     start_us: has_valid_timing.then_some(token.start_us),
                     end_us: has_valid_timing.then_some(token.end_us),
                     key: false,
-                }
+                })
             })
             .collect();
 
+        let existing_passage = existing_idx.and_then(|i| doc.passages.get(i));
         let visual_passage = ScriptVisualPassage {
-            passage_id: existing_idx
-                .and_then(|i| doc.passages.get(i))
+            passage_id: existing_passage
                 .map(|p| p.passage_id.clone())
-                .unwrap_or_else(|| format!("sv-{}", uuid::Uuid::new_v4())),
-            start_char: text_passage.script_start_char.unwrap_or(0) as usize,
-            end_char: text_passage.script_end_char.unwrap_or(0) as usize,
+                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+            start_char: passage_start_char,
+            end_char: passage_end_char,
             text: text_passage.text.clone(),
-            meaning: existing_idx
-                .and_then(|i| doc.passages.get(i))
+            meaning: existing_passage
                 .map(|p| p.meaning.clone())
                 .unwrap_or_default(),
             intent: text_passage.intent.clone(),
+            act_id: existing_passage
+                .map(|p| p.act_id.clone())
+                .unwrap_or_default(),
+            act_label: existing_passage
+                .map(|p| p.act_label.clone())
+                .unwrap_or_default(),
+            visual_role: existing_passage
+                .map(|p| p.visual_role)
+                .unwrap_or_default(),
+            target_medium: existing_passage
+                .map(|p| p.target_medium)
+                .unwrap_or_default(),
+            recommended_skill: existing_passage
+                .map(|p| p.recommended_skill.clone())
+                .unwrap_or_default(),
+            visual_brief: existing_passage
+                .map(|p| p.visual_brief.clone())
+                .unwrap_or_default(),
             script_sha256: script_sha256(&composition.text_audio.script),
             word_cues,
             start_us: Some(text_passage.start_us),
             end_us: Some(text_passage.end_us),
             timing_basis: Some(VisualTimingBasis::Imported),
-            decision: existing_idx
-                .and_then(|i| doc.passages.get(i))
+            decision: existing_passage
                 .map(|p| p.decision)
                 .unwrap_or_default(),
-            needs_review: existing_idx
-                .and_then(|i| doc.passages.get(i))
+            needs_review: existing_passage
                 .map(|p| p.needs_review)
                 .unwrap_or(false),
-            timing_needs_review: existing_idx
-                .and_then(|i| doc.passages.get(i))
+            timing_needs_review: existing_passage
                 .map(|p| p.timing_needs_review)
                 .unwrap_or(false),
             linked_text_passage_id: Some(text_passage.passage_id.clone()),
@@ -983,6 +1132,12 @@ mod tests {
             text: script.into(),
             meaning: String::new(),
             intent: String::new(),
+            act_id: String::new(),
+            act_label: String::new(),
+            visual_role: VisualBeatRole::Unspecified,
+            target_medium: VisualTargetMedium::Unspecified,
+            recommended_skill: String::new(),
+            visual_brief: String::new(),
             script_sha256: script_sha256(script),
             word_cues: vec![ScriptVisualWordCue {
                 start_char: 0,
@@ -1060,11 +1215,35 @@ mod tests {
 
         assert_eq!(candidate.rationale, None);
         assert_eq!(candidate.origin, ScriptVisualOrigin::Unknown);
-        assert_eq!(
-            candidate.recommendation_role,
-            ScriptVisualRecommendationRole::Unspecified
-        );
+        assert_eq!(candidate.recommendation_role, ScriptVisualRecommendationRole::Unspecified);
         assert_eq!(candidate.display_duration_us, None);
+        assert_eq!(candidate.source_skill, "");
+        assert_eq!(candidate.perceptual_hash, "");
+        assert!(!candidate.ai_generated);
+        assert_eq!(candidate.linked_clip_id, None);
+    }
+
+    #[test]
+    fn legacy_passage_defaults_visual_beat_spec_fields() {
+        let passage: ScriptVisualPassage = serde_json::from_value(serde_json::json!({
+            "passage_id": "00000000-0000-0000-0000-000000000010",
+            "start_char": 0,
+            "end_char": 7,
+            "text": "Bonjour",
+            "meaning": "Ouverture",
+            "intent": "Poser le décor",
+            "start_us": 0,
+            "end_us": 2000000,
+            "timing_basis": "imported"
+        }))
+        .unwrap();
+
+        assert_eq!(passage.act_id, "");
+        assert_eq!(passage.act_label, "");
+        assert_eq!(passage.visual_role, VisualBeatRole::Unspecified);
+        assert_eq!(passage.target_medium, VisualTargetMedium::Unspecified);
+        assert_eq!(passage.recommended_skill, "");
+        assert_eq!(passage.visual_brief, "");
     }
 
     #[test]

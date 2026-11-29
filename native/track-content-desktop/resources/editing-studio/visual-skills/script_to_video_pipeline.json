@@ -1,0 +1,13 @@
+{
+  "id": "script_to_video_pipeline",
+  "name_fr": "Pipeline Script → Vidéo",
+  "category_fr": "Orchestration",
+  "summary_fr": "Enchaîne les 6 portes obligatoires du passage d'un long script à une vidéo montée sans image fixe, sans papier peint répétitif et avec contrôle visuel réel des rendus.",
+  "intent_fr": "Structurer toute production longue en actes et beats visuels vérifiables (A-roll, B-roll, archives, motion SVG, Google Flow) puis contrôler la qualité avant et après montage.",
+  "use_when_fr": "Dès qu'un projet possède un script long ou narré et qu'il faut planifier, sourcer, animer, assembler et contrôler visuellement la timeline complète.",
+  "files": {
+    "json": "script_to_video_pipeline.json",
+    "md": "script_to_video_pipeline.md"
+  },
+  "prompt_template_fr": "Applique le skill 'Pipeline Script → Vidéo' : lis memory/agents/13-pipeline-script-vers-video.md et .agents/skills/script-to-video-pipeline/SKILL.md. 1) Vérifie le voice_reference et découpe chaque acte en beats visuels de 2 à 6 s (set_passage_visual_spec / split_passage_into_beats). 2) Route chaque beat vers le bon médium avec tools/script-visuals-orchestrator.mjs plan-route. 3) Acquiers de vrais médias diversifiés (4 à 8 actifs distincts/min, max 2 réutilisations) ou pilote Google Flow CEF + flow-collect. 4) Règle Zéro image fixe : chaque ImageClip DOIT être animé (keyframes, Ken Burns <= 6s ou calque GraphicClip/TextClip motion superposé). 5) Passe editing-studio script-visuals check puis génère un preview 240p via editing-studio timeline preview et inspecte les images extraites."
+}

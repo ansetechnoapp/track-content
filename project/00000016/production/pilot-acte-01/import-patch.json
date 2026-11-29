@@ -1,0 +1,170 @@
+{
+  "schema_version": 1,
+  "project_id": "projet-93c33ff9-7199-4c6b-9bac-4342b2502069",
+  "expected_revision": 10,
+  "request_id": "29c5ae26-603a-4474-91a3-491ff2ec12ff",
+  "candidates": [
+    {
+      "candidate_id": "4b2fca60-cda7-4598-86a8-cfad2dc1bcdd",
+      "kind": "image",
+      "title": "Luger P08 (coupe 1)",
+      "description": "Decoupe <= 6s pour zero image fixe longue.",
+      "rationale": "Decoupe <= 6s pour zero image fixe longue.",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://commons.wikimedia.org/wiki/File%3ALuger_P08_(6971793777).jpg",
+      "provider": "wikimedia",
+      "creator": "Askild Antonsen",
+      "license": "CC BY 2.0",
+      "declared_use": "own_or_licensed",
+      "credit": "Askild Antonsen",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\images\\ACT1_11_luger_p08.jpg",
+      "media_sha256": "8aa2f334a3da04a822d0edfd3b2e9f53db0f7d2df8971a95d64af5e4d6c9dfa3",
+      "media_duration_us": 0,
+      "media_width": 0,
+      "media_height": 0,
+      "media_fps_num": 0,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "80744d09-e7c8-44ac-a584-860ddeb4e6c6"
+      ],
+      "source_skill": "search_wikimedia_archives",
+      "perceptual_hash": "e9369acc94f23929",
+      "ai_generated": false,
+      "linked_clip_id": null
+    },
+    {
+      "candidate_id": "1787286a-26cc-48fb-af1b-04991406ff7b",
+      "kind": "image",
+      "title": "Luger IMG 6768-retouched (coupe 2)",
+      "description": "Decoupe <= 6s pour zero image fixe longue.",
+      "rationale": "Decoupe <= 6s pour zero image fixe longue.",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://commons.wikimedia.org/wiki/File%3ALuger_IMG_6768-retouched.jpg",
+      "provider": "wikimedia",
+      "creator": "Rama",
+      "license": "CC BY-SA 2.0 fr",
+      "declared_use": "own_or_licensed",
+      "credit": "Rama",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\images\\ACT1_12_luger_profile.jpg",
+      "media_sha256": "2ca085f1f2f6f1540a2d81275d231c7d6d6163b4455e41277228ed390a154b08",
+      "media_duration_us": 0,
+      "media_width": 0,
+      "media_height": 0,
+      "media_fps_num": 0,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "7a81cff9-51ae-428d-aa86-d862dcbb2ff8"
+      ],
+      "source_skill": "search_wikimedia_archives",
+      "perceptual_hash": "eb2592d885c2b17b",
+      "ai_generated": false,
+      "linked_clip_id": null
+    },
+    {
+      "candidate_id": "dce0f2e2-9287-4302-a30a-41a0d94da729",
+      "kind": "image",
+      "title": "9x19mm Parabellum (coupe 3)",
+      "description": "Decoupe <= 6s pour zero image fixe longue.",
+      "rationale": "Decoupe <= 6s pour zero image fixe longue.",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://commons.wikimedia.org/wiki/File%3A9_%C3%97_19_mm_Parabellum.jpg",
+      "provider": "wikimedia",
+      "creator": "Wikimedia",
+      "license": "CC BY-SA 3.0",
+      "declared_use": "own_or_licensed",
+      "credit": "Wikimedia",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\images\\ACT1_13_cartouches_parabellum.jpg",
+      "media_sha256": "da6574465d8f7cb82f40caaffe39b02a86783c0db99f64eca32000b077e1239e",
+      "media_duration_us": 0,
+      "media_width": 0,
+      "media_height": 0,
+      "media_fps_num": 0,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "f83cdb3d-461a-4c7e-aaad-ef2861d15d50"
+      ],
+      "source_skill": "search_wikimedia_archives",
+      "perceptual_hash": "80d3df7c20d31fa4",
+      "ai_generated": false,
+      "linked_clip_id": null
+    },
+    {
+      "candidate_id": "18bf3dc1-7826-4b8b-82fb-ff91bd5a0e8b",
+      "kind": "image",
+      "title": "Foggy frosty morning (coupe 4)",
+      "description": "Decoupe <= 6s pour zero image fixe longue.",
+      "rationale": "Decoupe <= 6s pour zero image fixe longue.",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://www.flickr.com/photos/197207264@N02/52579032349",
+      "provider": "openverse",
+      "creator": "azxa661",
+      "license": "Public Domain Mark 1.0",
+      "declared_use": "own_or_licensed",
+      "credit": "azxa661",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\images\\ACT1_16_foggy_riverbank.jpg",
+      "media_sha256": "9673dc76bb886a2f41aee2094772a451bb18e0941b83b495826042d31697e311",
+      "media_duration_us": 0,
+      "media_width": 0,
+      "media_height": 0,
+      "media_fps_num": 0,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "21a3b189-70f9-48dd-addb-f77d9cf04d2f"
+      ],
+      "source_skill": "search_wikimedia_archives",
+      "perceptual_hash": "89f609b659a69966",
+      "ai_generated": false,
+      "linked_clip_id": null
+    }
+  ],
+  "placements": [
+    {
+      "placement_id": "07eb3cd3-d5b0-4749-b810-d1d09c3279fb",
+      "candidate_id": "4b2fca60-cda7-4598-86a8-cfad2dc1bcdd",
+      "passage_ids": [
+        "80744d09-e7c8-44ac-a584-860ddeb4e6c6"
+      ],
+      "start_us": 74040000,
+      "end_us": 76680000,
+      "source_in_us": 0,
+      "auto_approve": true
+    },
+    {
+      "placement_id": "acd0027c-3b15-4e37-a141-da77fbf87b3b",
+      "candidate_id": "1787286a-26cc-48fb-af1b-04991406ff7b",
+      "passage_ids": [
+        "7a81cff9-51ae-428d-aa86-d862dcbb2ff8"
+      ],
+      "start_us": 76680000,
+      "end_us": 80320000,
+      "source_in_us": 0,
+      "auto_approve": true
+    },
+    {
+      "placement_id": "2dd1dcd5-4413-44f2-b538-7ed9243e6e3f",
+      "candidate_id": "dce0f2e2-9287-4302-a30a-41a0d94da729",
+      "passage_ids": [
+        "f83cdb3d-461a-4c7e-aaad-ef2861d15d50"
+      ],
+      "start_us": 97480000,
+      "end_us": 100970000,
+      "source_in_us": 0,
+      "auto_approve": true
+    },
+    {
+      "placement_id": "fcf6d78b-45ea-48c4-9974-7aab15b12042",
+      "candidate_id": "18bf3dc1-7826-4b8b-82fb-ff91bd5a0e8b",
+      "passage_ids": [
+        "21a3b189-70f9-48dd-addb-f77d9cf04d2f"
+      ],
+      "start_us": 100970000,
+      "end_us": 105336829,
+      "source_in_us": 0,
+      "auto_approve": true
+    }
+  ]
+}

@@ -111,7 +111,7 @@ impl Provider {
 
     fn asset_host(self, host: &str) -> bool {
         match self {
-            Self::Wikimedia => host == "upload.wikimedia.org",
+            Self::Wikimedia => matches!(host, "upload.wikimedia.org" | "thumb.wikimedia.org"),
             Self::Pexels => matches!(host, "images.pexels.com" | "videos.pexels.com"),
             Self::Pixabay => host == "cdn.pixabay.com",
         }
@@ -452,12 +452,13 @@ fn project_references_media(project_id: &str, media_path: &Path) -> bool {
     }) {
         return true;
     }
-    match store.load_script_visual_document(project_id) {
-        Ok(Some(document)) => document
-            .candidates
-            .iter()
-            .any(|candidate| media_path_matches(&candidate.media_path, media_path)),
-        Ok(None) => false,
+    match store.list_script_visual_documents(project_id) {
+        Ok(documents) => documents.iter().any(|document| {
+            document
+                .candidates
+                .iter()
+                .any(|candidate| media_path_matches(&candidate.media_path, media_path))
+        }),
         Err(_) => true,
     }
 }
@@ -490,7 +491,8 @@ fn resolve_source(provider: Provider, raw: &str) -> Result<ResolvedSource, Strin
     let is_video = path.ends_with(".mp4");
     let full_media_url = match provider {
         Provider::Wikimedia => {
-            (is_image && !path.contains("/thumb/")).then(|| source_url.to_string())
+            (is_image && host != "thumb.wikimedia.org" && !path.contains("/thumb/"))
+                .then(|| source_url.to_string())
         }
         Provider::Pexels | Provider::Pixabay => is_video.then(|| source_url.to_string()),
     };
@@ -1713,5 +1715,21 @@ mod tests {
         }
         assert!(!is_public_ip(IpAddr::V6(Ipv6Addr::LOCALHOST)));
         assert!(is_public_ip(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1))));
+    }
+
+    #[test]
+    fn wikimedia_asset_hosts_allow_thumb_subdomain_for_previews_only() {
+        use super::{Provider, RequestKind, resolve_source, validate_url};
+
+        let thumb_url = "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/11/Example.jpg/960px-Example.jpg";
+        assert!(validate_url(Provider::Wikimedia, thumb_url, RequestKind::Asset).is_ok());
+
+        let resolved = resolve_source(Provider::Wikimedia, thumb_url).unwrap();
+        assert_eq!(resolved.preview_url.as_deref(), Some(thumb_url));
+        assert_eq!(resolved.full_media_url, None);
+
+        let full_url = "https://upload.wikimedia.org/wikipedia/commons/1/11/Example.jpg";
+        let resolved_full = resolve_source(Provider::Wikimedia, full_url).unwrap();
+        assert_eq!(resolved_full.full_media_url.as_deref(), Some(full_url));
     }
 }

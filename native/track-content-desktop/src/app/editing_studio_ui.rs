@@ -440,6 +440,7 @@ impl TrackContentApp {
                 | super::app_state::EditingStudioView::AudioWorkshop
                 | super::app_state::EditingStudioView::Rhythm
                 | super::app_state::EditingStudioView::CodeArtefacts
+                | super::app_state::EditingStudioView::FrameReview
         );
         #[cfg(not(windows))]
         let subtitle = match editor_ui.view {

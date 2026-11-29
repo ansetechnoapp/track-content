@@ -169,6 +169,11 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             editing_studio::timeline_reorder_compositions(request_path)
         }
         [command, group, action, request_path]
+            if command == "editing-studio" && group == "timeline" && action == "preview" =>
+        {
+            editing_studio::timeline_preview(request_path)
+        }
+        [command, group, action, request_path]
             if command == "editing-studio" && group == "quiz" && action == "apply" =>
         {
             editing_studio::quiz_apply(request_path)
@@ -313,12 +318,12 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         {
             editing_studio::script_visuals_capabilities()
         }
-        [command, group, action, project_id]
+        [command, group, action, rest @ ..]
             if command == "editing-studio"
                 && group == "script-visuals"
                 && action == "show" =>
         {
-            editing_studio::script_visuals_show(project_id)
+            editing_studio::script_visuals_show(rest)
         }
         [command, group, action, request_path]
             if command == "editing-studio"
@@ -355,12 +360,12 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         {
             editing_studio::script_visuals_cancel_transfer(project_id, operation_id)
         }
-        [command, group, action, request_path]
+        [command, group, action, rest @ ..]
             if command == "editing-studio"
                 && group == "script-visuals"
                 && action == "import" =>
         {
-            editing_studio::script_visuals_import(request_path)
+            editing_studio::script_visuals_import(rest)
         }
         [command, group, action]
             if command == "editing-studio" && group == "motion" && action == "capabilities" =>
@@ -399,6 +404,13 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             if command == "editing-studio" && group == "code-artefacts" && action == "purge" =>
         {
             editing_studio::code_artefacts_purge(request_path, false)
+        }
+        [command, group, action, rest @ ..]
+            if command == "editing-studio"
+                && group == "script-visuals"
+                && action == "check" =>
+        {
+            editing_studio::script_visuals_check(rest)
         }
         [command, group, action, rest @ ..]
             if command == "editing-studio"

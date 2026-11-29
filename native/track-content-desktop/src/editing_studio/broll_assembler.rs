@@ -33,8 +33,8 @@ pub enum VideoScalingMode {
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BrollUnderSupply {
-    #[default]
     Loop,
+    #[default]
     Partial,
 }
 

@@ -35,7 +35,7 @@ mod animation;
 #[path = "editing_studio_composition_ui/chronology_tabs.rs"]
 pub(super) mod chronology_tabs;
 #[path = "editing_studio_composition_ui/clip_context_menu.rs"]
-mod clip_context_menu;
+pub(super) mod clip_context_menu;
 #[path = "editing_studio_composition_ui/flat_ui.rs"]
 mod flat_ui;
 #[path = "editing_studio_composition_ui/format_controls.rs"]
@@ -637,7 +637,7 @@ fn tab_button_width(ui: &egui::Ui, label: &str, share: f32, font_id: egui::FontI
     share.max(text_width + ui.spacing().button_padding.x * 2.0 + 8.0)
 }
 
-fn timeline_track_layout(composition: &Composition) -> Vec<TimelineTrack> {
+pub(super) fn timeline_track_layout(composition: &Composition) -> Vec<TimelineTrack> {
     let hidden = composition.folded_template_hidden_track_ids();
     composition
         .tracks
@@ -7418,9 +7418,22 @@ fn paint_timeline(
     })
     .flatten();
 
+    let track_row_visible = track_layout
+        .iter()
+        .map(|track| {
+            workspace
+                .composition
+                .active
+                .as_ref()
+                .map_or(track.visible, |composition| {
+                    composition.timeline_row_effective_visible(&track.track_id)
+                })
+        })
+        .collect::<Vec<_>>();
     let mut template_fold_chips: Vec<(f32, crate::editing_studio::TemplateInstanceMetadata)> =
         Vec::new();
     for (index, track) in track_layout.iter().enumerate() {
+        let row_visible = track_row_visible.get(index).copied().unwrap_or(track.visible);
         let row_top = rect.top() + ruler_height + row_height * index as f32;
         let row_rect = egui::Rect::from_min_max(
             egui::pos2(rect.left(), row_top),
@@ -7437,7 +7450,7 @@ fn paint_timeline(
                 CANVAS()
             },
         );
-        if !track.visible {
+        if !row_visible {
             painter.rect_filled(row_rect, egui::CornerRadius::ZERO, track_hidden_row_tint());
         }
         if drop_row == Some(index) {
@@ -7464,12 +7477,6 @@ fn paint_timeline(
         } else {
             track.name.clone()
         };
-        let is_visual_track = track.name.to_ascii_lowercase().contains("visuel");
-        let displayed_name = if is_visual_track && !displayed_name.contains('✦') {
-            format!("✦ {displayed_name}")
-        } else {
-            displayed_name
-        };
         painter
             .with_clip_rect(egui::Rect::from_min_max(
                 egui::pos2(rect.left() + 104.0, row_top),
@@ -7480,7 +7487,7 @@ fn paint_timeline(
                 egui::Align2::LEFT_CENTER,
                 &displayed_name,
                 ui_font(ui.ctx(), TEXT_SMALL),
-                if track.visible { TEXT() } else { TEXT_MUTED() },
+                if row_visible { TEXT() } else { TEXT_MUTED() },
             );
         let track_response = ui.interact(
             egui::Rect::from_min_max(
@@ -7674,15 +7681,11 @@ fn paint_timeline(
                         let fps = asset.map_or(fps, |asset| {
                             asset.fps_num as f64 / asset.fps_den.max(1) as f64
                         });
-                        let is_visual_track = track_layout
-                            .iter()
-                            .find(|t| t.track_id == clip.track_id)
-                            .is_some_and(|t| t.name.to_ascii_lowercase().contains("visuel"));
                         TimelineClip {
                             id: clip.clip_id.clone(),
                             label: asset
                                 .map_or_else(|| "Vidéo".to_owned(), |asset| asset.name.clone()),
-                            kind_label: if is_visual_track { "✦ VISUELS" } else { "VIDÉO" },
+                            kind_label: "VIDÉO",
                             start_us: clip.start_us,
                             duration_us: clip.duration_us,
                             row: track_row(track_layout, &clip.track_id),
@@ -7718,15 +7721,11 @@ fn paint_timeline(
                     })
                     .map(|clip| {
                         let asset = composition.asset(&clip.asset_id);
-                        let is_visual_track = track_layout
-                            .iter()
-                            .find(|t| t.track_id == clip.track_id)
-                            .is_some_and(|t| t.name.to_ascii_lowercase().contains("visuel"));
                         TimelineClip {
                             id: clip.clip_id.clone(),
                             label: asset
                                 .map_or_else(|| "Image".to_owned(), |asset| asset.name.clone()),
-                            kind_label: if is_visual_track { "✦ VISUELS" } else { "IMAGE" },
+                            kind_label: "IMAGE",
                             start_us: clip.start_us,
                             duration_us: clip.duration_us,
                             row: track_row(track_layout, &clip.track_id),
@@ -8104,7 +8103,10 @@ fn paint_timeline(
             any_clip_interacted = true;
         }
         let selected = workspace.composition.is_clip_selected(&clip.id);
-        let track_visible = track_layout.get(clip.row).is_none_or(|track| track.visible);
+        let track_visible = track_row_visible
+            .get(clip.row)
+            .copied()
+            .unwrap_or_else(|| track_layout.get(clip.row).is_none_or(|track| track.visible));
         let share_target_index = if share_mode {
             share_selection::selection_clip_target_index(&share_targets, &clip.id)
         } else {
@@ -10258,7 +10260,7 @@ fn paint_timeline(
     }
 }
 
-fn timeline_clip_drag_mode(
+pub(super) fn timeline_clip_drag_mode(
     pointer_position: Option<egui::Pos2>,
     clip_rect: egui::Rect,
     clip_start: f64,
@@ -10296,23 +10298,23 @@ fn clip_state_labels(
     labels
 }
 
-struct TimelineClip {
-    id: String,
-    label: String,
-    kind_label: &'static str,
-    start_us: i64,
-    duration_us: i64,
-    row: usize,
-    fill: egui::Color32,
-    kind: TimelineClipKind,
-    disabled: bool,
-    effect_count: usize,
-    variation_labels: Vec<&'static str>,
-    media: Option<TimelineClipMedia>,
+pub(super) struct TimelineClip {
+    pub(super) id: String,
+    pub(super) label: String,
+    pub(super) kind_label: &'static str,
+    pub(super) start_us: i64,
+    pub(super) duration_us: i64,
+    pub(super) row: usize,
+    pub(super) fill: egui::Color32,
+    pub(super) kind: TimelineClipKind,
+    pub(super) disabled: bool,
+    pub(super) effect_count: usize,
+    pub(super) variation_labels: Vec<&'static str>,
+    pub(super) media: Option<TimelineClipMedia>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TimelineClipKind {
+pub(super) enum TimelineClipKind {
     Video,
     Image,
     Text,
@@ -10323,7 +10325,7 @@ enum TimelineClipKind {
 }
 
 #[derive(Clone)]
-enum TimelineClipMedia {
+pub(super) enum TimelineClipMedia {
     Video {
         asset_id: String,
         path: String,

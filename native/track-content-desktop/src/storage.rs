@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 mod browser_media;
 mod project_revisions;
 
-const CURRENT_SCHEMA_VERSION: i64 = 17;
+const CURRENT_SCHEMA_VERSION: i64 = 18;
 
 pub struct Database {
     pub(crate) connection: Connection,
@@ -1127,6 +1127,9 @@ impl Database {
                 .map_err(|error| {
                     format!("Impossible de préparer le cache local des sondes médias : {error}")
                 })?;
+        }
+        if current_schema_version < 18 {
+            migrate_script_visual_documents_per_chronology(&mut connection)?;
         }
 
         Ok(Self { connection })
@@ -3932,6 +3935,153 @@ fn ensure_nullable_project_registry_draft_id(connection: &Connection) -> Result<
         .map_err(|error| format!("Migration sûre du draftId archivé nullable échouée : {error}"))
 }
 
+fn migrate_script_visual_documents_per_chronology(connection: &mut Connection) -> Result<(), String> {
+    let table_exists: bool = connection
+        .query_row(
+            "SELECT EXISTS (
+               SELECT 1 FROM sqlite_master
+               WHERE type='table' AND name='studio_script_visual_documents'
+             )",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|error| format!("Impossible de vérifier le schéma Visuels du script : {error}"))?;
+    let has_composition_id = if table_exists {
+        let mut statement = connection
+            .prepare("PRAGMA table_info(studio_script_visual_documents)")
+            .map_err(|error| format!("Impossible de lire les colonnes Visuels du script : {error}"))?;
+        let columns = statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|error| format!("Impossible de lister les colonnes Visuels du script : {error}"))?;
+        let mut found = false;
+        for col in columns {
+            if col.map_err(|error| format!("Colonne Visuels illisible : {error}"))? == "composition_id" {
+                found = true;
+                break;
+            }
+        }
+        found
+    } else {
+        false
+    };
+
+    if table_exists && has_composition_id {
+        connection
+            .execute_batch(
+                "BEGIN IMMEDIATE;
+                 CREATE INDEX IF NOT EXISTS studio_script_visual_documents_project
+                   ON studio_script_visual_documents(project_id, updated_at_ms DESC, document_id);
+                 PRAGMA user_version = 18;
+                 COMMIT;",
+            )
+            .map_err(|error| format!("Impossible de finaliser le schéma Visuels par chronologie : {error}"))?;
+        return Ok(());
+    }
+
+    connection
+        .execute_batch("PRAGMA foreign_keys = OFF;")
+        .map_err(|error| format!("Impossible de suspendre les clés étrangères pour la migration v18 : {error}"))?;
+
+    let migration_result = (|| -> Result<(), String> {
+        if !table_exists {
+            connection
+                .execute_batch(
+                    "BEGIN IMMEDIATE;
+                     CREATE TABLE studio_script_visual_documents (
+                       document_id TEXT PRIMARY KEY,
+                       project_id TEXT NOT NULL REFERENCES project_registry(project_id) ON DELETE RESTRICT,
+                       composition_id TEXT NOT NULL DEFAULT '',
+                       revision INTEGER NOT NULL CHECK(revision > 0),
+                       payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
+                       created_at_ms INTEGER NOT NULL,
+                       updated_at_ms INTEGER NOT NULL,
+                       UNIQUE(project_id, composition_id)
+                     );
+                     CREATE INDEX IF NOT EXISTS studio_script_visual_documents_project
+                       ON studio_script_visual_documents(project_id, updated_at_ms DESC, document_id);
+                     PRAGMA user_version = 18;
+                     COMMIT;",
+                )
+                .map_err(|error| format!("Impossible de créer Visuels par chronologie : {error}"))?;
+            return Ok(());
+        }
+
+        let compositions_has_created_at: bool = connection
+            .query_row(
+                "SELECT EXISTS (
+                   SELECT 1 FROM pragma_table_info('studio_compositions')
+                   WHERE name = 'created_at_ms'
+                 )",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(false);
+        let fallback_comp_subquery = if compositions_has_created_at {
+            "(SELECT c.composition_id
+              FROM studio_compositions c
+              WHERE c.project_id = d.project_id
+              ORDER BY c.created_at_ms ASC, c.composition_id ASC
+              LIMIT 1)"
+        } else {
+            "(SELECT c.composition_id
+              FROM studio_compositions c
+              WHERE c.project_id = d.project_id
+              ORDER BY c.composition_id ASC
+              LIMIT 1)"
+        };
+        let sql = format!(
+            "BEGIN IMMEDIATE;
+             CREATE TABLE studio_script_visual_documents_v18 (
+               document_id TEXT PRIMARY KEY,
+               project_id TEXT NOT NULL REFERENCES project_registry(project_id) ON DELETE RESTRICT,
+               composition_id TEXT NOT NULL DEFAULT '',
+               revision INTEGER NOT NULL CHECK(revision > 0),
+               payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
+               created_at_ms INTEGER NOT NULL,
+               updated_at_ms INTEGER NOT NULL,
+               UNIQUE(project_id, composition_id)
+             );
+             INSERT INTO studio_script_visual_documents_v18
+               (document_id, project_id, composition_id, revision, payload_json, created_at_ms, updated_at_ms)
+             SELECT
+               d.document_id,
+               d.project_id,
+               COALESCE(
+                 (
+                   SELECT c.composition_id
+                   FROM studio_compositions c
+                   WHERE c.project_id = d.project_id
+                     AND c.composition_id = json_extract(d.payload_json, '$.source.composition_id')
+                   LIMIT 1
+                 ),
+                 {fallback_comp_subquery},
+                 ''
+               ),
+               d.revision,
+               d.payload_json,
+               d.created_at_ms,
+               d.updated_at_ms
+             FROM studio_script_visual_documents d;
+             DROP TABLE studio_script_visual_documents;
+             ALTER TABLE studio_script_visual_documents_v18
+               RENAME TO studio_script_visual_documents;
+             CREATE INDEX IF NOT EXISTS studio_script_visual_documents_project
+               ON studio_script_visual_documents(project_id, updated_at_ms DESC, document_id);
+             PRAGMA user_version = 18;
+             COMMIT;"
+        );
+        connection
+            .execute_batch(&sql)
+            .map_err(|error| format!("Impossible de migrer Visuels du script par chronologie : {error}"))?;
+        Ok(())
+    })();
+
+    let restore_fk = connection.execute_batch("PRAGMA foreign_keys = ON;");
+    migration_result?;
+    restore_fk.map_err(|error| format!("Impossible de réactiver les clés étrangères après migration v18 : {error}"))?;
+    Ok(())
+}
+
 fn validate_project_binding(
     connection: &Connection,
     project_id: &str,
@@ -4473,7 +4623,7 @@ fn design_frame_duration_migration_preserves_legacy_rows_as_unassigned() {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(version, 17);
+        assert_eq!(version, CURRENT_SCHEMA_VERSION as i64);
         assert_eq!(
             columns,
             vec![
@@ -4499,7 +4649,7 @@ fn design_frame_duration_migration_preserves_legacy_rows_as_unassigned() {
             .connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(reopened_version, 17);
+        assert_eq!(reopened_version, CURRENT_SCHEMA_VERSION as i64);
         drop(reopened);
         fs::remove_dir_all(root).unwrap();
     }

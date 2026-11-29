@@ -17,6 +17,7 @@ Utiliser ce skill comme point d'entrée dès qu'un agent doit illustrer un scrip
    - **Image fixe (Ken Burns)** plafonnée à **4–6 secondes** consécutives.
    - Requête sémantique concrète (**action + sujet + cadrage + ambiance + orientation**), jamais un paysage générique passif pour un fait technique ou dramatique.
 4. **Fin des fiches vides (`0 placements` / `idea` / `reference`)** : toute recherche d'illustration doit aboutir à des fichiers locaux réels dans `medias/<folderId>/01_sources/{images|b-roll}/` avec `media_path`, `media_sha256`, provenance et placement calé sur `Composition`.
+5. **Nouvelle recherche dans une autre chronologie** : chaque nouvelle recherche visuelle (2ᵉ, 3ᵉ passe, etc.) doit être importée et présentée dans **une autre chronologie** (`--composition-id <id>` ou `--new-chronology`), jamais mélangée dans la chronologie d'une recherche antérieure. Les pistes peuvent ensuite être copiées ou transférées d'une chronologie à une autre (et vice versa) depuis le menu d'actions de piste (`⋮`).
 
 ## Matrice de routage immédiat (quel skill charger)
 
@@ -33,12 +34,13 @@ Utiliser ce skill comme point d'entrée dès qu'un agent doit illustrer un scrip
 
 ## Pipeline obligatoire en 6 étapes
 
-1. **Analyser le script** : découper chaque passage en beats (`start_us` → `end_us`), noter le rôle visuel (preuve, métaphore, infographie, archive) et vérifier d'abord si `medias/<folderId>/` contient déjà un média réutilisable.
-2. **Construire une table de sélection** (`Timecode | Passage | Requête | Skill/Source | Justification sémantique`).
-3. **Chercher et filtrer** via le skill spécialisé : 3–5 candidats max par beat, rejeter sponsorisés/payants/NC/ND, vérifier l'orientation (`16:9` ou `9:16`) et noter les contenus générés par IA.
+1. **Analyser le script** : découper chaque passage en beats de 2 à 6 s (`start_us` → `end_us`, `act_id`, `visual_role`, `target_medium`, `visual_brief`) via [`script-to-video-pipeline`](../script-to-video-pipeline/SKILL.md) et vérifier d'abord si `medias/<folderId>/` contient déjà un média réutilisable.
+2. **Construire une table de routage automatique** via `node tools/script-visuals-orchestrator.mjs plan-route --input <passages.json> --output <routing.json>`.
+3. **Chercher et filtrer** via le skill spécialisé : 3–5 candidats max par beat, rejeter sponsorisés/payants/NC/ND, vérifier l'orientation (`16:9` ou `9:16`) et noter les contenus générés par IA (Google Flow CEF + `flow-collect` pour `flow_image`).
 4. **Acquérir et geler dans le hub** : préparer un manifeste `track-content-media-acquisition-v1` (max 20 médias par manifeste) et exécuter :
    ```powershell
    pnpm run video:media-research --manifest project/<folderId>/production/<nom>.json --local-project-id <folderId> --acquire
    ```
-5. **Contrôler visuellement et dédupliquer** : vérifier `ffprobe` / vignettes générées et, sur un lot d'images, exécuter `image-phash` (`tools/web_research_py.py image-phash`) pour garantir zéro doublon quasi-identique.
-6. **Injecter dans Visuels & Composition + Aperçu MP4** : enregistrer les candidats (`kind: "image"|"video"`) et placements dans `ScriptVisualDocument`, transférer sur la timeline de **Montage vidéo**, et vérifier par un aperçu MP4 240p/360p avant de livrer.
+   puis `node tools/script-visuals-orchestrator.mjs ingest-acquired --input <acquired.json> --project-id <uuid> --expected-revision <rev> --output <import.json>`.
+5. **Contrôler visuellement, animer et dédupliquer** : `ingest-acquired` vérifie SHA-256 et `image-phash` (`tools/web_research_py.py image-phash`). Aucun placement image ne peut rester fixe (`STATIC_IMAGE_FORBIDDEN`) : tout `ImageClip` transféré doit être animé (`keyframes`, `slow_zoom` ≤ 6 s ou `GraphicClip` motion superposé).
+6. **Injecter, valider et prévisualiser** : exécuter `editing-studio script-visuals import`, `transfer-all --confirm`, animer via `timeline edit`, valider `editing-studio script-visuals check <project-id>` (0 erreur), puis rendre un preview borné via `editing-studio timeline preview <request.json>` (`240p` puis inspecter les images extraites) avant le 1080p final. Voir aussi [`memory/agents/13-pipeline-script-vers-video.md`](../../memory/agents/13-pipeline-script-vers-video.md).

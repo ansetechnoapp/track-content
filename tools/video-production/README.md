@@ -579,3 +579,12 @@ pnpm run agent:scripts -- approve-run video.codex-training-validation-render --p
 ```
 
 Ces actions utilisent des dossiers fixes sous `work/`, le verrou `heavy-render` et l’annulation Desktop. Un rendu peut durer jusqu’à 90 minutes; le runner peut attendre jusqu’à deux heures pour obtenir les ressources, et l’exemple CLI laisse quatre heures pour couvrir la file et le rendu. Elles ne remplacent aucun livrable dans `project/00000004/production/` ou `public/demos/` et ne touchent à aucun brouillon CapCut. HyperFrames garde temporairement son artefact de service sous `public/demos/hyperframes-renders/`, que le runner supprime après un rendu réussi; les MP4, WebM et manifestes finaux de validation restent sous `work/`. Le job Codex `1309e305-ff22-48df-8869-b428bf7585cb` correspond à une ancienne tentative interrompue par le redémarrage du service; il ne représente pas l’export complet réussi documenté ci-dessus.
+
+## Orchestration Script → Vidéo, contrôle qualité et preview borné
+
+Le pipeline complet est documenté dans [`memory/agents/13-pipeline-script-vers-video.md`](../../memory/agents/13-pipeline-script-vers-video.md) et [`.agents/skills/script-to-video-pipeline/SKILL.md`](../../.agents/skills/script-to-video-pipeline/SKILL.md) :
+
+- **Routage et ingestion multi-sources** : `node tools/script-visuals-orchestrator.mjs plan-route` et `ingest-acquired` (enregistrés dans `tools/agent-script-registry.mjs` sous `video.script-visuals-route` et `video.script-visuals-ingest`, script `pnpm run video:visuals-orchestrate`).
+- **Collecte Google Flow CEF** : `node native/track-content-desktop/agent-control.mjs flow-batch-plan --from-routing <routing.json>` puis `node native/track-content-desktop/agent-control.mjs flow-collect <collect.json>`.
+- **Contrôle qualité bloquant et règle Zéro image fixe** : `editing-studio script-visuals check <project-id> [--composition-id <id>] [--act <act-id>] [--strict]` (également vérifié avant `--confirm` sur `transfer-all`).
+- **Rendu progressif borné (≤ 180 s par tranche, paliers `144p` / `240p` / `360p`)** : `editing-studio timeline preview <request.json>` écrit le MP4 dans `medias/<folderId>/04_rendus/{animatics_144p|previews_240p|previews_360p}/` et le reçu JSON dans `project/<folderId>/production/renders/`.

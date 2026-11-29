@@ -18,6 +18,7 @@ Ce dossier rassemble les consignes transversales qui étaient développées dans
 | Moteur vidéo PixiJS/WebGL 2/WebCodecs; migration Canvas 2D et HyperFrames | [08-remotion-hyperframes.md](./08-remotion-hyperframes.md) | Rendu déterministe, qualification GPU, critères de parité et provenance historique |
 | Motion design | [11-motion-design.md](./11-motion-design.md) | Toute conception, animation, correction ou revue de scènes vidéo graphiques; méthode et bibliothèque du skill local |
 | Échelle créative agents (AE / Illustrator) | [12-echelle-creative-agents.md](./12-echelle-creative-agents.md) | Routage immédiat entre Niveau 1 Natif, Niveau 2 VectorRig/SVG, Niveau 3 CodeMotion (GSAP/Three) et Niveau 4 Externe, sans nouvelle vue Studio |
+| Pipeline Script → Vidéo | [13-pipeline-script-vers-video.md](./13-pipeline-script-vers-video.md) | Passage complet d'un long script vers une vidéo montée : actes, beats 2–6 s, routage skills, Flow CEF, règle Zéro image fixe, `script-visuals check` et rendu progressif 144p/240p/360p |
 
 ## Autres autorités du dépôt
 

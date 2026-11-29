@@ -20,6 +20,7 @@ const PROJECT_CONTEXT_POLICY = Object.freeze({
   canvas_renderer_quarantine: 'explicit-project',
   canvas_renderer_release: 'explicit-project',
   panel: 'global',
+  browser_control: 'global',
   browser_navigate: 'global',
   browser_navigate_in_session: 'explicit-browser-session',
   browser_mode: 'global',

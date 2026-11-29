@@ -31,10 +31,10 @@ use crate::editing_studio::image_sequencer::ImageSequencerInstance;
 use crate::editing_studio::peak_profile::{self, PeakProfile};
 use crate::editing_studio::{
     AudioClip, AudioClipKind, BrollAssemblyReceipt, CanvasBackgroundMode, Composition,
-    CompositionAspectRatio, CompositionAsset, CompositionAssetKind, ImageClip, MediaFitMode,
-    PreparedBrollAssembly, QuizClip, ReviewedSpeechInterval, SpeechClassificationTracks,
-    StudioStore, TextAlignment, TextClip, TextClipBoxStyle, TimelineEdit, VideoClip,
-    VideoScalingMode, import_composition_asset,
+    CompositionAspectRatio, CompositionAsset, CompositionAssetKind, GraphicClip, ImageClip,
+    MediaFitMode, PreparedBrollAssembly, QuizClip, ReviewedSpeechInterval,
+    SpeechClassificationTracks, StudioStore, TextAlignment, TextClip, TextClipBoxStyle,
+    TimelineEdit, VideoClip, VideoScalingMode, import_composition_asset,
 };
 
 const MAX_UNDO_STEPS: usize = 100;
@@ -198,6 +198,7 @@ enum TimelineClipData {
     Video(VideoClip),
     Image(ImageClip),
     Text(TextClip),
+    Graphic(GraphicClip),
     Quiz(QuizClip),
     Audio(AudioClip),
     Sequencer(ImageSequencerInstance),
@@ -1085,6 +1086,16 @@ impl CompositionEditorState {
 
     pub fn retry_load(&mut self, ctx: &egui::Context) {
         if !self.load_failed || self.loading {
+            return;
+        }
+        self.load_failed = false;
+        self.loaded_project_id.clear();
+        let project_id = self.project_id.clone();
+        self.ensure_loaded(&project_id, ctx);
+    }
+
+    pub fn request_reload(&mut self, ctx: &egui::Context) {
+        if self.loading || self.saving || self.dirty {
             return;
         }
         self.load_failed = false;
@@ -2313,7 +2324,7 @@ impl CompositionEditorState {
         }
     }
 
-    fn next_chronology_created_at_ms(&self) -> i64 {
+    pub fn next_chronology_created_at_ms(&self) -> i64 {
         self.compositions
             .iter()
             .map(|composition| composition.created_at_ms)
@@ -5452,6 +5463,24 @@ impl CompositionEditorState {
                         );
                     }
                 }
+                TimelineClipData::Graphic(original) => {
+                    if let Some(clip) = active
+                        .graphic_clips
+                        .iter_mut()
+                        .find(|clip| clip.clip_id == drag.clip_id)
+                    {
+                        apply_timeline_change(
+                            clip,
+                            original.start_us,
+                            0,
+                            original.duration_us,
+                            drag.mode,
+                            delta_us,
+                            None,
+                            minimum_duration_us,
+                        );
+                    }
+                }
                 TimelineClipData::Audio(original) => {
                     let source_duration_us = active
                         .asset(&original.asset_id)
@@ -5540,6 +5569,18 @@ impl CompositionEditorState {
                 clip.track_id = target_track_id.to_owned();
             } else if let Some(clip) = active
                 .text_clips
+                .iter_mut()
+                .find(|clip| clip.clip_id == drag.clip_id)
+            {
+                clip.track_id = target_track_id.to_owned();
+            } else if let Some(clip) = active
+                .graphic_clips
+                .iter_mut()
+                .find(|clip| clip.clip_id == drag.clip_id)
+            {
+                clip.track_id = target_track_id.to_owned();
+            } else if let Some(clip) = active
+                .quiz_clips
                 .iter_mut()
                 .find(|clip| clip.clip_id == drag.clip_id)
             {
@@ -6981,6 +7022,14 @@ fn timeline_clip_data(composition: &Composition, clip_id: &str) -> Option<Timeli
         })
         .or_else(|| {
             composition
+                .graphic_clips
+                .iter()
+                .find(|clip| clip.clip_id == clip_id)
+                .cloned()
+                .map(TimelineClipData::Graphic)
+        })
+        .or_else(|| {
+            composition
                 .quiz_clips
                 .iter()
                 .find(|clip| clip.clip_id == clip_id)
@@ -7010,6 +7059,7 @@ fn timeline_clip_track_id(clip: &TimelineClipData) -> &str {
         TimelineClipData::Video(clip) => &clip.track_id,
         TimelineClipData::Image(clip) => &clip.track_id,
         TimelineClipData::Text(clip) => &clip.track_id,
+        TimelineClipData::Graphic(clip) => &clip.track_id,
         TimelineClipData::Quiz(clip) => &clip.track_id,
         TimelineClipData::Audio(clip) => &clip.track_id,
         TimelineClipData::Sequencer(clip) => &clip.track_id,
@@ -7021,6 +7071,7 @@ fn timeline_clip_id(clip: &TimelineClipData) -> &str {
         TimelineClipData::Video(clip) => &clip.clip_id,
         TimelineClipData::Image(clip) => &clip.clip_id,
         TimelineClipData::Text(clip) => &clip.clip_id,
+        TimelineClipData::Graphic(clip) => &clip.clip_id,
         TimelineClipData::Quiz(clip) => &clip.clip_id,
         TimelineClipData::Audio(clip) => &clip.clip_id,
         TimelineClipData::Sequencer(clip) => &clip.instance_id,
@@ -7032,6 +7083,7 @@ fn timeline_clip_bounds(clip: &TimelineClipData) -> (i64, i64) {
         TimelineClipData::Video(clip) => (clip.start_us, clip.duration_us),
         TimelineClipData::Image(clip) => (clip.start_us, clip.duration_us),
         TimelineClipData::Text(clip) => (clip.start_us, clip.duration_us),
+        TimelineClipData::Graphic(clip) => (clip.start_us, clip.duration_us),
         TimelineClipData::Quiz(clip) => (clip.start_us, clip.duration_us),
         TimelineClipData::Audio(clip) => (clip.start_us, clip.duration_us),
         TimelineClipData::Sequencer(clip) => (clip.start_us, clip.duration_us),
@@ -7164,6 +7216,24 @@ fn timeline_drag_range_overlaps_sequence(
             }
         }
         TimelineClipData::Text(clip) => {
+            let original = clip.clone();
+            apply_timeline_change(
+                clip,
+                original.start_us,
+                0,
+                original.duration_us,
+                drag.mode,
+                delta_us,
+                None,
+                minimum_duration_us,
+            );
+            if matches!(drag.mode, TimelineDragMode::Move)
+                && let Some(target_track_id) = target_track_id
+            {
+                clip.track_id = target_track_id.to_owned();
+            }
+        }
+        TimelineClipData::Graphic(clip) => {
             let original = clip.clone();
             apply_timeline_change(
                 clip,
@@ -7371,6 +7441,12 @@ fn move_linked_group(
             clip.start_us = new_start_us;
         } else if let Some(clip) = composition
             .text_clips
+            .iter_mut()
+            .find(|clip| clip.clip_id == clip_id)
+        {
+            clip.start_us = new_start_us;
+        } else if let Some(clip) = composition
+            .graphic_clips
             .iter_mut()
             .find(|clip| clip.clip_id == clip_id)
         {
@@ -7584,6 +7660,21 @@ impl TimelineMutableClip for VideoClip {
 }
 
 impl TimelineMutableClip for TextClip {
+    fn set_timeline_values(
+        &mut self,
+        start_us: i64,
+        _source_in_us: i64,
+        duration_us: i64,
+        _mode: TimelineDragMode,
+        _original_start_us: i64,
+        _original_duration_us: i64,
+    ) {
+        self.start_us = start_us;
+        self.duration_us = duration_us;
+    }
+}
+
+impl TimelineMutableClip for GraphicClip {
     fn set_timeline_values(
         &mut self,
         start_us: i64,

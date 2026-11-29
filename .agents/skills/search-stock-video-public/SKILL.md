@@ -26,8 +26,9 @@ Utiliser ce skill pour trouver des **plans vidéo HD/4K modernes et photos conte
 
 ## Procédure CEF intégrée (`agent-control.mjs`)
 
-1. Vérifier la session Desktop vivante et passer en mode contrôlé si besoin :
+1. Démarrer Desktop + CEF (y compris récupération forcée si un ancien processus est bloqué) puis vérifier le catalogue :
    ```powershell
+   node native/track-content-desktop/agent-control.mjs browser-ensure --browser-profile "Recherche B-roll" --force
    node native/track-content-desktop/agent-control.mjs status
    node native/track-content-desktop/agent-control.mjs broll-catalog
    ```

@@ -1,0 +1,322 @@
+{
+  "composition_id": "4c8c509b-8212-4ff9-baf2-50e858373cab",
+  "composition_revision": 29,
+  "end_us": 111500000,
+  "engine_requested": "hyperframes",
+  "engine_used": "hyperframes",
+  "fallback_reason": null,
+  "folder_id": "00000016",
+  "max_short_side_px": 240,
+  "output_mp4": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\04_rendus\\previews_240p\\pilote-acte1-chevaline-240p.mp4",
+  "output_sha256": "a13e61177ff4bd17190e6f234ed4018289ec01f6a0b7371ab547bd19aaf6e616",
+  "project_id": "projet-93c33ff9-7199-4c6b-9bac-4342b2502069",
+  "render_report": {
+    "audioTracks": [],
+    "color": {
+      "matrix": "bt709",
+      "primaries": "bt709",
+      "range": "limited",
+      "transfer": "bt709"
+    },
+    "completedAt": "2026-11-28T16:40:09.206Z",
+    "compositionId": "4c8c509b-8212-4ff9-baf2-50e858373cab",
+    "compositionName": "Pilote Acte 1 — Chevaline (Script->Video)",
+    "compositionRevision": 29,
+    "durationSeconds": 111.5,
+    "encoder": {
+      "audioCodec": "aac",
+      "audioSource": "generated silence",
+      "backend": "FFmpeg libopenh264",
+      "bitstreamFormat": "annexb",
+      "codec": "h264",
+      "ffmpegVersion": "ffmpeg version n8.1.2-34-g9b6c8969e0-20260731 Copyright (c) 2000-2026 the FFmpeg developers",
+      "intermediateCodec": "webm",
+      "pixelFormat": "yuv420p",
+      "profile": "Constrained Baseline"
+    },
+    "engine": {
+      "browser": "Google Chrome for Testing 154.0.8037.92",
+      "compositionId": "4c8c509b-8212-4ff9-baf2-50e858373cab",
+      "id": "hyperframes",
+      "runtime": "local Desktop package",
+      "version": "0.8.41"
+    },
+    "ffprobeVersion": "ffprobe version n8.1.2-34-g9b6c8969e0-20260731 Copyright (c) 2007-2026 the FFmpeg developers",
+    "format": "track-content-studio-hyperframes-render",
+    "frameCount": 6690,
+    "frameRate": {
+      "denominator": 1,
+      "numerator": 60
+    },
+    "intermediateWebm": {
+      "frameCount": 6690,
+      "frameRate": {
+        "denominator": 1,
+        "numerator": 60
+      },
+      "sha256": "d435f2a856a5e9619127ec03aee36e9aa4b3fb708ab5121c610cb175a3cd61bc",
+      "sizeBytes": 11625604
+    },
+    "manifestSha256": "44f374ff10f99ef387f3cda4880f9e1082bebb78c4fa36b553fc2f0a30b5b1df",
+    "projectId": "projet-93c33ff9-7199-4c6b-9bac-4342b2502069",
+    "rawH264": {
+      "bitstreamFormat": "annexb",
+      "codec": "h264",
+      "profile": "Constrained Baseline",
+      "sha256": "ad1043314b0d74ba6b5031b7b39f601f6a278eb86b4973af7d151a87f3d97de6",
+      "sizeBytes": 14299145
+    },
+    "renderEngine": "HyperFrames 0.8.41 / packaged Chromium",
+    "renderedVideo": {
+      "codec": "h264",
+      "frameRate": "60/1",
+      "path": "C:\\Users\\kevin\\.track-content\\TrackContent\\Desktop\\editing-studio\\projet-93c33ff9-7199-4c6b-9bac-4342b2502069\\compositions\\4c8c509b-8212-4ff9-baf2-50e858373cab\\.agent-previews\\.agent-preview-757c5885-4502-41f1-b411-5d95b82ef07b.mp4",
+      "pixelFormat": "yuv420p",
+      "sha256": "a13e61177ff4bd17190e6f234ed4018289ec01f6a0b7371ab547bd19aaf6e616",
+      "sizeBytes": 14387342
+    },
+    "requestedRange": {
+      "endUs": 111500000,
+      "renderedEndUs": 111500000,
+      "renderedStartUs": 0,
+      "startUs": 0
+    },
+    "resolution": {
+      "height": 240,
+      "renderScale": 0.221875,
+      "sourceHeight": 1080,
+      "sourceWidth": 1920,
+      "width": 426
+    },
+    "runId": "757c5885-4502-41f1-b411-5d95b82ef07b",
+    "schemaVersion": 1,
+    "sourceAssets": [
+      {
+        "assetId": "45a931e6-9204-4a45-802e-069942e0e3f2",
+        "name": "ACT1_01_combe_d_ire_chevaline.jpg",
+        "sha256": "6a7b62af73294558cc37780551d815ce2b0542263758d9c5fe84216e0269612a",
+        "sizeBytes": 553401
+      },
+      {
+        "assetId": "460af812-8a03-4b1b-a6a0-1d7f1fd6c084",
+        "name": "ACT1_02_chevaline_village_a.jpg",
+        "sha256": "32d6bbcc2cf9fedd13f6121dfc31ea771e3018f6a0fcf950761c3a16962df94b",
+        "sizeBytes": 605445
+      },
+      {
+        "assetId": "f8fb0993-93b9-4f76-bc9a-5eace4cbbe9e",
+        "name": "ACT1_03_chevaline_route_b.jpg",
+        "sha256": "be1089c7ae9f7c9e8d7034ed8f3a3f0f109232cd5791ac8f82abd620b36a824f",
+        "sizeBytes": 606709
+      },
+      {
+        "assetId": "9999b9e0-5128-454c-bc2c-fe99049401f8",
+        "name": "ACT1_04_chevaline_vallee_c.jpg",
+        "sha256": "3e0bd73c8975026357da1a764ad7d4b870aa27d4e276c523062fcdd10f9374fa",
+        "sizeBytes": 604326
+      },
+      {
+        "assetId": "c943e614-8012-4dac-bc83-e9500bb36bd9",
+        "name": "ACT1_05_chevaline_entree_d.jpg",
+        "sha256": "7a9ba56ba16c78f2aa836e5fc20a5e46320a44862729f1c9c03dc306d9fc0c30",
+        "sizeBytes": 628689
+      },
+      {
+        "assetId": "c1f673d4-40dd-4b51-a6d0-80ca52634fb0",
+        "name": "ACT1_06_doussard_haut_savoie.jpg",
+        "sha256": "4fa665fda92cac0ecef13a30a77bc4bbaeb54ec3bebd34c634e150cb2edaee0c",
+        "sizeBytes": 343208
+      },
+      {
+        "assetId": "0dfd1175-1b56-47c5-a4be-1cff399c17c2",
+        "name": "ACT1_07_foret_de_lanfon.jpg",
+        "sha256": "18fb9cd575362a350487e554165d2ab3592e5e25bac43345ffda78ac5ccaabc5",
+        "sizeBytes": 444846
+      },
+      {
+        "assetId": "8cef03af-9786-44b3-925e-0a6020629aac",
+        "name": "ACT1_08_piste_cyclable_annecy.jpg",
+        "sha256": "19971739be10fa4e99c1935d126347b57e6871887af683049ab61f23c36b0e8c",
+        "sizeBytes": 575153
+      },
+      {
+        "assetId": "d43ab0c2-fe20-40de-ba7b-cfe2b90d0ddb",
+        "name": "ACT1_09_dent_du_corbeau_annecy.jpg",
+        "sha256": "331aa2528105c857de95517e6368cdb5ec1a86b6e41d72a03484423baca2c371",
+        "sizeBytes": 180285
+      },
+      {
+        "assetId": "2cf2ad3c-da70-4dd9-bd93-29b4edb9e5b7",
+        "name": "ACT1_10_annecy_palais_justice.jpg",
+        "sha256": "88a0a4a574ff71d9ecc14e10fae970fb840746447b356c4a6a352c0d3c94b7ad",
+        "sizeBytes": 341974
+      },
+      {
+        "assetId": "49a547e7-0456-46af-b5f6-f61f01618b20",
+        "name": "ACT1_11_luger_p08.jpg",
+        "sha256": "8aa2f334a3da04a822d0edfd3b2e9f53db0f7d2df8971a95d64af5e4d6c9dfa3",
+        "sizeBytes": 178504
+      },
+      {
+        "assetId": "39d07e38-2fb5-4e4d-83ec-85629156bba2",
+        "name": "ACT1_12_luger_profile.jpg",
+        "sha256": "2ca085f1f2f6f1540a2d81275d231c7d6d6163b4455e41277228ed390a154b08",
+        "sizeBytes": 112649
+      },
+      {
+        "assetId": "ac5eb45c-fda1-4baf-be56-cf65bf3a862d",
+        "name": "ACT1_13_cartouches_parabellum.jpg",
+        "sha256": "da6574465d8f7cb82f40caaffe39b02a86783c0db99f64eca32000b077e1239e",
+        "sizeBytes": 161987
+      },
+      {
+        "assetId": "d82ba778-06df-4c54-8e19-a9d3dc8bbe82",
+        "name": "ACT1_17_alpine_road_oregon.jpg",
+        "sha256": "5155cd3199dd281608f6145677241413d469be057a739f51fdd347a98c35bceb",
+        "sizeBytes": 20633
+      },
+      {
+        "assetId": "b92c33f0-9e59-4102-bcf8-4ddcbcbe59e0",
+        "name": "ACT1_18_stopwatch_dial.jpg",
+        "sha256": "72f367ba6bb046483aabb841d0b77fe35b3dfbdac40c2962c16bc6d8df0721b1",
+        "sizeBytes": 22543
+      },
+      {
+        "assetId": "5f856eac-4313-4c22-a45b-ae2e2dc19b7b",
+        "name": "GLOBAL_IMG_openverse-lac-annecy-c83a16bc_raw.jpg",
+        "sha256": "9611e9e276d0b269cff47fa1e7ab3244a479972577c4bc12a692391070f34ecf",
+        "sizeBytes": 170497
+      },
+      {
+        "assetId": "abfefaba-2a5b-47fd-9b68-25aa62ee2d3b",
+        "name": "GLOBAL_IMG_pixabay-foret-7294111_raw.jpg",
+        "sha256": "784a323e4f5d92e68eb6c6c466eb48b2a7705e5a9962e43dafaf36ba90c7db83",
+        "sizeBytes": 452414
+      },
+      {
+        "assetId": "d3548529-2d2e-45f9-8b67-fa423478b625",
+        "name": "ACT1_11_luger_p08.jpg",
+        "sha256": "8aa2f334a3da04a822d0edfd3b2e9f53db0f7d2df8971a95d64af5e4d6c9dfa3",
+        "sizeBytes": 178504
+      },
+      {
+        "assetId": "23f3de17-3b2f-4c69-a3b1-066dd5da081b",
+        "name": "ACT1_12_luger_profile.jpg",
+        "sha256": "2ca085f1f2f6f1540a2d81275d231c7d6d6163b4455e41277228ed390a154b08",
+        "sizeBytes": 112649
+      },
+      {
+        "assetId": "fdac7b82-64bd-4be5-b397-9f693a3cabd5",
+        "name": "ACT1_13_cartouches_parabellum.jpg",
+        "sha256": "da6574465d8f7cb82f40caaffe39b02a86783c0db99f64eca32000b077e1239e",
+        "sizeBytes": 161987
+      },
+      {
+        "assetId": "40b3072f-b42e-498f-abe6-5bcae3e94fc6",
+        "name": "ACT1_16_foggy_riverbank.jpg",
+        "sha256": "9673dc76bb886a2f41aee2094772a451bb18e0941b83b495826042d31697e311",
+        "sizeBytes": 23162
+      },
+      {
+        "assetId": "d890d2f9-6974-4b02-b1f8-8d518bd71ccd",
+        "name": "SC01_BROLL_pixabay-vallee-305242_raw.mp4",
+        "sha256": "c9c1baf885da678537ace35d7443a687a313e6e1b523e14df56fc2a911920bee",
+        "sizeBytes": 40195924
+      }
+    ],
+    "startedAt": "2026-11-28T16:22:51.719Z",
+    "status": "completed",
+    "supportedFeatures": [
+      "schema 8 to 11",
+      "images",
+      "video clips at native speed",
+      "graphic clips and VectorRig",
+      "per-clip video effects",
+      "per-video-clip variations and source-audio muting",
+      "text",
+      "text treatments",
+      "text decorations",
+      "motion elements",
+      "composition keyframes",
+      "audio clips",
+      "audio gain and fades",
+      "audio envelopes",
+      "audio ducking",
+      "token timing",
+      "visible and muted tracks",
+      "preview frame extraction"
+    ],
+    "targetFrames": [
+      {
+        "frameIndex": 0,
+        "path": "C:\\Users\\kevin\\.track-content\\TrackContent\\Desktop\\editing-studio\\projet-93c33ff9-7199-4c6b-9bac-4342b2502069\\compositions\\4c8c509b-8212-4ff9-baf2-50e858373cab\\.agent-previews\\frames\\frame-001.png",
+        "sha256": "f58e1d08157365393e4b51901f2597043a9aac8bc5a0cf7e5e42e8d1c7a8ccb0",
+        "sizeBytes": 890,
+        "timeUs": 0
+      },
+      {
+        "frameIndex": 836,
+        "path": "C:\\Users\\kevin\\.track-content\\TrackContent\\Desktop\\editing-studio\\projet-93c33ff9-7199-4c6b-9bac-4342b2502069\\compositions\\4c8c509b-8212-4ff9-baf2-50e858373cab\\.agent-previews\\frames\\frame-002.png",
+        "sha256": "b18b47de51e1391aa97f4bfbf0b216558c6984df657556d2f6c8bd9529fdd353",
+        "sizeBytes": 172738,
+        "timeUs": 13937500
+      },
+      {
+        "frameIndex": 1672,
+        "path": "C:\\Users\\kevin\\.track-content\\TrackContent\\Desktop\\editing-studio\\projet-93c33ff9-7199-4c6b-9bac-4342b2502069\\compositions\\4c8c509b-8212-4ff9-baf2-50e858373cab\\.agent-previews\\frames\\frame-003.png",
+        "sha256": "b3a6981a361acad6930d19e932beaba0b3880f6a82b73327ee3734f6df52db0c",
+        "sizeBytes": 176801,
+        "timeUs": 27875000
+      },
+      {
+        "frameIndex": 2508,
+        "path": "C:\\Users\\kevin\\.track-content\\TrackContent\\Desktop\\editing-studio\\projet-93c33ff9-7199-4c6b-9bac-4342b2502069\\compositions\\4c8c509b-8212-4ff9-baf2-50e858373cab\\.agent-previews\\frames\\frame-004.png",
+        "sha256": "b5ab3ab54e74d438b0a4fa096d82548fb073c4e3260f32e87b01a6b6ab1f770a",
+        "sizeBytes": 160837,
+        "timeUs": 41812500
+      },
+      {
+        "frameIndex": 3345,
+        "path": "C:\\Users\\kevin\\.track-content\\TrackContent\\Desktop\\editing-studio\\projet-93c33ff9-7199-4c6b-9bac-4342b2502069\\compositions\\4c8c509b-8212-4ff9-baf2-50e858373cab\\.agent-previews\\frames\\frame-005.png",
+        "sha256": "00a694b851082742bd0475b3c84b611c0fc7c8d03b25e5d9869daf9b0ed1d12f",
+        "sizeBytes": 133217,
+        "timeUs": 55750000
+      },
+      {
+        "frameIndex": 4181,
+        "path": "C:\\Users\\kevin\\.track-content\\TrackContent\\Desktop\\editing-studio\\projet-93c33ff9-7199-4c6b-9bac-4342b2502069\\compositions\\4c8c509b-8212-4ff9-baf2-50e858373cab\\.agent-previews\\frames\\frame-006.png",
+        "sha256": "a0260b073c461eade4b0fadf35b2cb83cc727ff5df2d56283472f136b4fa1dc0",
+        "sizeBytes": 47254,
+        "timeUs": 69687500
+      },
+      {
+        "frameIndex": 5017,
+        "path": "C:\\Users\\kevin\\.track-content\\TrackContent\\Desktop\\editing-studio\\projet-93c33ff9-7199-4c6b-9bac-4342b2502069\\compositions\\4c8c509b-8212-4ff9-baf2-50e858373cab\\.agent-previews\\frames\\frame-007.png",
+        "sha256": "12d44cfc93b0ef64a34e1069b69ddca747dba8fbd96958e738d47844383707b3",
+        "sizeBytes": 82852,
+        "timeUs": 83625000
+      },
+      {
+        "frameIndex": 5853,
+        "path": "C:\\Users\\kevin\\.track-content\\TrackContent\\Desktop\\editing-studio\\projet-93c33ff9-7199-4c6b-9bac-4342b2502069\\compositions\\4c8c509b-8212-4ff9-baf2-50e858373cab\\.agent-previews\\frames\\frame-008.png",
+        "sha256": "e4cd0d63d9ef7dc0cdf599fc595db61b2f3e8a19dad050c4ccf6d03bd6da293c",
+        "sizeBytes": 38842,
+        "timeUs": 97562500
+      }
+    ],
+    "videoClipVariations": [
+      {
+        "clipId": "e8ad6c9b-f13c-4dcd-a273-79a88008d0b8",
+        "flipHorizontal": false,
+        "reframeCrop": false,
+        "slowZoom": false,
+        "sourceAudioMuted": true,
+        "subtleLook": false
+      }
+    ]
+  },
+  "resolution_tier": "240p",
+  "run_id": "757c5885-4502-41f1-b411-5d95b82ef07b",
+  "schema_version": 1,
+  "start_us": 0
+}

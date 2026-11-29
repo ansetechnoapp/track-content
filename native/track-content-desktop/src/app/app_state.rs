@@ -484,12 +484,15 @@ pub(super) enum TextAudioLeftTab {
 
 pub(super) struct ScriptVisualsLoadMessage {
     pub(super) project_id: String,
+    pub(super) composition_id: Option<String>,
     pub(super) result: Result<
         (
             Option<crate::editing_studio::ScriptVisualDocument>,
             Vec<crate::editing_studio::Composition>,
             Vec<crate::editing_studio::ScriptVisualTransferReceipt>,
             Vec<crate::editing_studio::ScriptVisualTransferOperation>,
+            std::collections::HashSet<String>,
+            Vec<crate::editing_studio::ScriptVisualCandidate>,
         ),
         String,
     >,
@@ -594,6 +597,7 @@ pub(super) struct ScriptVisualFileStatusMessage {
 
 pub(super) struct ScriptVisualExternalRevisionMessage {
     pub(super) project_id: String,
+    pub(super) composition_id: Option<String>,
     pub(super) generation: u64,
     pub(super) identity: Result<Option<(String, u64)>, String>,
 }
@@ -604,6 +608,15 @@ pub(super) enum ScriptVisualsSection {
     Visuals,
     ScriptPassages,
     Skills,
+}
+
+/// Sous-vue affichée lorsque la vue **Visuels** est trop étroite pour les trois colonnes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(super) enum ScriptVisualsCompactPanel {
+    #[default]
+    Gallery,
+    Preview,
+    Inspector,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -622,8 +635,17 @@ pub(super) struct ScriptVisualTimelineDragState {
     pub(super) mode: ScriptVisualTimelineDragMode,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ScriptPassageTimelineDragState {
+    pub(super) passage_id: String,
+    pub(super) original_start_us: i64,
+    pub(super) original_end_us: i64,
+    pub(super) mode: ScriptVisualTimelineDragMode,
+}
+
 pub(super) struct ScriptVisualsUiState {
     pub(super) project_id: String,
+    pub(super) loaded_composition_id: Option<String>,
     pub(super) loaded: bool,
     pub(super) loading: bool,
     pub(super) load_rx: Option<Receiver<ScriptVisualsLoadMessage>>,
@@ -652,7 +674,19 @@ pub(super) struct ScriptVisualsUiState {
     pub(super) candidate_video_preview:
         super::editing_studio_script_visuals_ui::candidate_video_preview::CandidateVideoPreviewState,
     pub(super) section: ScriptVisualsSection,
+    pub(super) gallery_width_override: Option<f32>,
+    pub(super) inspector_width_override: Option<f32>,
+    pub(super) inspector_metadata_expanded: bool,
+    pub(super) inspector_rights_auto_expanded_candidate_id: Option<String>,
+    pub(super) compact_panel: ScriptVisualsCompactPanel,
     pub(super) timeline_drag: Option<ScriptVisualTimelineDragState>,
+    pub(super) script_drag: Option<ScriptPassageTimelineDragState>,
+    pub(super) script_track_locked: bool,
+    pub(super) script_track_visible: bool,
+    pub(super) voice_track_locked: bool,
+    pub(super) voice_track_muted: bool,
+    pub(super) research_track_locked: bool,
+    pub(super) research_track_visible: bool,
     pub(super) dragging_candidate_id: Option<String>,
     pub(super) observed_document_identity: Option<(String, u64)>,
     pub(super) external_revision_rx: Option<Receiver<ScriptVisualExternalRevisionMessage>>,
@@ -666,6 +700,8 @@ pub(super) struct ScriptVisualsUiState {
     pub(super) batch_transfer_mapping_confirmed: bool,
     pub(super) batch_transfer_total: usize,
     pub(super) document: Option<crate::editing_studio::ScriptVisualDocument>,
+    pub(super) project_candidates: Vec<crate::editing_studio::ScriptVisualCandidate>,
+    pub(super) preparation_drawer_override: Option<bool>,
     pub(super) compositions: Vec<crate::editing_studio::Composition>,
     pub(super) transfer_receipts:
         std::collections::HashMap<String, crate::editing_studio::ScriptVisualTransferReceipt>,
@@ -698,6 +734,7 @@ pub(super) struct ScriptVisualsUiState {
     pub(super) transfer_target_end_seconds: f64,
     pub(super) transfer_target_source_in_seconds: f64,
     pub(super) transfer_target_mapping_confirmed: bool,
+    pub(super) synced_active_composition_id: String,
     pub(super) destination_composition_id: String,
     pub(super) destination_track_id: String,
     pub(super) timeline_pixels_per_second: f32,
@@ -710,12 +747,17 @@ pub(super) struct ScriptVisualsUiState {
     pub(super) undo_stack: Vec<crate::editing_studio::ScriptVisualDocument>,
     pub(super) redo_stack: Vec<crate::editing_studio::ScriptVisualDocument>,
     pub(super) timeline_drag_snapshot_pushed: bool,
+    pub(super) timeline_vertical_scroll: f32,
+    pub(super) research_clipboard: Option<crate::editing_studio::ScriptVisualDocument>,
+    pub(super) research_transfer_rx:
+        Option<Receiver<Result<(String, Option<crate::editing_studio::Composition>), String>>>,
 }
 
 impl Default for ScriptVisualsUiState {
     fn default() -> Self {
         Self {
             project_id: String::new(),
+            loaded_composition_id: None,
             loaded: false,
             loading: false,
             load_rx: None,
@@ -742,7 +784,19 @@ impl Default for ScriptVisualsUiState {
             gallery: Default::default(),
             candidate_video_preview: Default::default(),
             section: ScriptVisualsSection::Visuals,
+            gallery_width_override: None,
+            inspector_width_override: None,
+            inspector_metadata_expanded: false,
+            inspector_rights_auto_expanded_candidate_id: None,
+            compact_panel: ScriptVisualsCompactPanel::Gallery,
             timeline_drag: None,
+            script_drag: None,
+            script_track_locked: false,
+            script_track_visible: true,
+            voice_track_locked: false,
+            voice_track_muted: false,
+            research_track_locked: false,
+            research_track_visible: true,
             dragging_candidate_id: None,
             observed_document_identity: None,
             external_revision_rx: None,
@@ -756,6 +810,8 @@ impl Default for ScriptVisualsUiState {
             batch_transfer_mapping_confirmed: false,
             batch_transfer_total: 0,
             document: None,
+            project_candidates: Vec::new(),
+            preparation_drawer_override: None,
             compositions: Vec::new(),
             transfer_receipts: std::collections::HashMap::new(),
             transfer_operations: std::collections::HashMap::new(),
@@ -786,6 +842,7 @@ impl Default for ScriptVisualsUiState {
             transfer_target_end_seconds: 3.0,
             transfer_target_source_in_seconds: 0.0,
             transfer_target_mapping_confirmed: false,
+            synced_active_composition_id: String::new(),
             destination_composition_id: String::new(),
             destination_track_id: String::new(),
             timeline_pixels_per_second: 72.0,
@@ -797,6 +854,9 @@ impl Default for ScriptVisualsUiState {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             timeline_drag_snapshot_pushed: false,
+            timeline_vertical_scroll: 0.0,
+            research_clipboard: None,
+            research_transfer_rx: None,
         }
     }
 }
@@ -1065,7 +1125,9 @@ pub(super) struct EditingStudioUiState {
     pub(super) text_audio_script_last_clip_id: Option<String>,
     pub(super) text_audio_timeline_reveal_clip_id: Option<String>,
     pub(super) text_audio_ui_project_id: String,
+    pub(super) text_audio_last_composition_id: String,
     pub(super) text_audio_timeline_zoom: Option<f32>,
+    pub(super) audio_timeline_zoom: Option<f32>,
     /// Aimant de la Timeline Audio. Aucune valeur enregistrée vaut aimant actif :
     /// coller les bords est le comportement attendu à la première ouverture.
     pub(super) audio_timeline_snap_enabled: Option<bool>,
@@ -4132,6 +4194,12 @@ impl TrackContentApp {
                         text: passage_text.into(),
                         meaning: "Une ville familière révélée par la lumière du matin.".into(),
                         intent: "Plan d’ensemble calme; donner un repère de lieu.".into(),
+                        act_id: String::new(),
+                        act_label: String::new(),
+                        visual_role: Default::default(),
+                        target_medium: Default::default(),
+                        recommended_skill: String::new(),
+                        visual_brief: String::new(),
                         script_sha256: crate::editing_studio::script_sha256(script),
                         word_cues,
                         start_us: Some(1_000_000),
@@ -4153,7 +4221,10 @@ impl TrackContentApp {
                         },
                         title: "Rue ancienne au lever du jour".into(),
                         description: "Référence à comparer avant de choisir un média local.".into(),
-                        rationale: None,
+                        rationale: Some(
+                            "La lumière rasante et la rue ancienne prolongent le passage sur la vieille ville."
+                                .into(),
+                        ),
                         origin: crate::editing_studio::ScriptVisualOrigin::default(),
                         recommendation_role:
                             crate::editing_studio::ScriptVisualRecommendationRole::default(),
@@ -4177,6 +4248,46 @@ impl TrackContentApp {
                         media_fps_num: 0,
                         media_fps_den: 1,
                         passage_ids: vec![passage_id.into()],
+                        source_skill: String::new(),
+                        perceptual_hash: String::new(),
+                        ai_generated: false,
+                        linked_clip_id: None,
+                    });
+                document
+                    .candidates
+                    .push(crate::editing_studio::ScriptVisualCandidate {
+                        candidate_id: "c0000000-0000-4000-8000-000000000005".into(),
+                        kind: crate::editing_studio::VisualCandidateKind::Reference,
+                        title: "Fenêtres et façades au matin".into(),
+                        description:
+                            "Alternative de cadrage pour la même intention éditoriale.".into(),
+                        rationale: Some(
+                            "Alternative plus resserrée sur les façades, utile si le plan large manque de détail."
+                                .into(),
+                        ),
+                        origin: crate::editing_studio::ScriptVisualOrigin::UserSubmitted,
+                        recommendation_role:
+                            crate::editing_studio::ScriptVisualRecommendationRole::Alternative,
+                        display_duration_us: Some(3_200_000),
+                        query: "façades fenêtres vieille ville matin".into(),
+                        source_url: String::new(),
+                        provider: "Sites · requête à préparer".into(),
+                        creator: String::new(),
+                        license: String::new(),
+                        credit: String::new(),
+                        declared_use: String::new(),
+                        media_path: String::new(),
+                        media_sha256: String::new(),
+                        media_duration_us: 0,
+                        media_width: 0,
+                        media_height: 0,
+                        media_fps_num: 0,
+                        media_fps_den: 1,
+                        passage_ids: vec![passage_id.into()],
+                        source_skill: String::new(),
+                        perceptual_hash: String::new(),
+                        ai_generated: false,
+                        linked_clip_id: None,
                     });
                 document
                     .placements

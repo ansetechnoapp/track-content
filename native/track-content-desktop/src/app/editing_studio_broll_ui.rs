@@ -69,7 +69,7 @@ impl Default for BrollAssemblyUiState {
             duration_seconds: 30.0,
             cadence_seconds: 1.5,
             scaling_mode: VideoScalingMode::CenterCrop,
-            under_supply: BrollUnderSupply::Loop,
+            under_supply: BrollUnderSupply::Partial,
             sources: Vec::new(),
             selected_source_ids: BTreeSet::new(),
             source_selection_initialized: false,

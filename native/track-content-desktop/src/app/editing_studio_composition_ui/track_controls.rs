@@ -15,9 +15,11 @@ pub(in crate::app) fn interact(
     track_label_response: Option<&egui::Response>,
 ) {
     let center_y = top + row_height * 0.5;
+    let (controlled_tracks, effective_locked, effective_visible, effective_muted) =
+        row_state_summary(workspace, track);
     let lock_response =
         control_response(ui, track, "track-lock", left + 34.0, center_y, share_mode);
-    let (show_eye, show_speaker) = applicable_state_controls(workspace, track);
+    let (show_eye, show_speaker) = applicable_state_controls(workspace, &controlled_tracks);
     let eye_response = control_response(
         ui,
         track,
@@ -42,17 +44,17 @@ pub(in crate::app) fn interact(
     } else {
         ("piste", "la", "de la")
     };
-    let lock_label = if track.locked {
+    let lock_label = if effective_locked {
         format!("Déverrouiller {definite} {noun} « {displayed_name} »")
     } else {
         format!("Verrouiller {definite} {noun} « {displayed_name} »")
     };
-    let visibility_label = if track.visible {
+    let visibility_label = if effective_visible {
         format!("Masquer {definite} {noun} « {displayed_name} »")
     } else {
         format!("Afficher {definite} {noun} « {displayed_name} »")
     };
-    let mute_label = if track.muted {
+    let mute_label = if effective_muted {
         format!("Activer le son {genitive} {noun} « {displayed_name} »")
     } else {
         format!("Couper le son {genitive} {noun} « {displayed_name} »")
@@ -103,9 +105,9 @@ pub(in crate::app) fn interact(
         left,
         top,
         row_height,
-        track.locked,
-        track.visible,
-        track.muted,
+        effective_locked,
+        effective_visible,
+        effective_muted,
         show_eye,
         show_speaker,
         if share_mode { TEXT_DISABLED() } else { TEXT_ICON() },
@@ -118,13 +120,22 @@ pub(in crate::app) fn interact(
 
     if lock_response.clicked() {
         workspace.composition.select_track(&track.track_id);
-        apply_track_state(workspace, track, !track.locked, track.visible, track.muted);
+        let next_locked = !effective_locked;
+        apply_controlled_track_states(workspace, &controlled_tracks, |item| {
+            (next_locked, item.visible, item.muted)
+        });
     } else if eye_response.clicked() {
         workspace.composition.select_track(&track.track_id);
-        apply_track_state(workspace, track, track.locked, !track.visible, track.muted);
+        let next_visible = !effective_visible;
+        apply_controlled_track_states(workspace, &controlled_tracks, |item| {
+            (item.locked, next_visible, item.muted)
+        });
     } else if speaker_response.clicked() {
         workspace.composition.select_track(&track.track_id);
-        apply_track_state(workspace, track, track.locked, track.visible, !track.muted);
+        let next_muted = !effective_muted;
+        apply_controlled_track_states(workspace, &controlled_tracks, |item| {
+            (item.locked, item.visible, next_muted)
+        });
     } else if menu_response.clicked() {
         workspace.composition.select_track(&track.track_id);
     }
@@ -521,7 +532,7 @@ pub(super) fn paint_placeholder(painter: &egui::Painter, left: f32, top: f32, ro
     );
 }
 
-pub(super) fn rename_dialog(
+pub(in crate::app) fn rename_dialog(
     ctx: &egui::Context,
     composition: &mut CompositionEditorState,
     composition_layers: bool,
@@ -582,22 +593,74 @@ pub(super) fn rename_dialog(
     }
 }
 
+fn row_state_summary(
+    workspace: &StudioWorkspace,
+    track: &CompositionTrack,
+) -> (Vec<CompositionTrack>, bool, bool, bool) {
+    let controlled = workspace
+        .composition
+        .active
+        .as_ref()
+        .map(|composition| {
+            let ids = composition.timeline_row_controlled_track_ids(&track.track_id);
+            composition
+                .tracks
+                .iter()
+                .filter(|candidate| ids.iter().any(|id| id == &candidate.track_id))
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+        .filter(|tracks| !tracks.is_empty())
+        .unwrap_or_else(|| vec![track.clone()]);
+    let locked = controlled.iter().all(|item| item.locked);
+    let visible = controlled.iter().any(|item| item.visible);
+    let muted = controlled.iter().all(|item| item.muted);
+    (controlled, locked, visible, muted)
+}
+
 /// Œil et haut-parleur ne s'affichent que s'ils ont un sens pour le contenu de la piste :
 /// piste audio seule → haut-parleur ; visuels sans son (texte, image, quiz) → œil ;
 /// vidéo ou piste vide → les deux.
 fn applicable_state_controls(
     workspace: &StudioWorkspace,
-    track: &CompositionTrack,
+    controlled_tracks: &[CompositionTrack],
 ) -> (bool, bool) {
     let Some(composition) = workspace.composition.active.as_ref() else {
         return (true, true);
     };
-    let id = track.track_id.as_str();
-    let has_video = composition.video_clips.iter().any(|c| c.track_id == id);
-    let has_audio = composition.audio_clips.iter().any(|c| c.track_id == id);
-    let has_silent_visual = composition.text_clips.iter().any(|c| c.track_id == id)
-        || composition.image_clips.iter().any(|c| c.track_id == id)
-        || composition.quiz_clips.iter().any(|c| c.track_id == id);
+    let matches_any = |track_id: &str| {
+        controlled_tracks
+            .iter()
+            .any(|track| track.track_id == track_id)
+    };
+    let has_video = composition
+        .video_clips
+        .iter()
+        .any(|c| matches_any(&c.track_id));
+    let has_audio = composition
+        .audio_clips
+        .iter()
+        .any(|c| matches_any(&c.track_id));
+    let has_silent_visual = composition
+        .text_clips
+        .iter()
+        .any(|c| matches_any(&c.track_id))
+        || composition
+            .graphic_clips
+            .iter()
+            .any(|c| matches_any(&c.track_id))
+        || composition
+            .image_clips
+            .iter()
+            .any(|c| matches_any(&c.track_id))
+        || composition
+            .quiz_clips
+            .iter()
+            .any(|c| matches_any(&c.track_id))
+        || composition
+            .image_sequencers
+            .iter()
+            .any(|c| matches_any(&c.track_id));
     if has_video || !(has_audio || has_silent_visual) {
         (true, true)
     } else {
@@ -605,21 +668,28 @@ fn applicable_state_controls(
     }
 }
 
-fn apply_track_state(
+fn apply_controlled_track_states(
     workspace: &mut StudioWorkspace,
-    track: &CompositionTrack,
-    locked: bool,
-    visible: bool,
-    muted: bool,
+    controlled_tracks: &[CompositionTrack],
+    next_state: impl Fn(&CompositionTrack) -> (bool, bool, bool),
 ) {
-    workspace
-        .composition
-        .apply_edit(TimelineEdit::SetTrackState {
-            track_id: track.track_id.clone(),
-            locked,
-            visible,
-            muted,
-        });
+    let edits = controlled_tracks
+        .iter()
+        .filter_map(|track| {
+            let (locked, visible, muted) = next_state(track);
+            (track.locked != locked || track.visible != visible || track.muted != muted).then(
+                || TimelineEdit::SetTrackState {
+                    track_id: track.track_id.clone(),
+                    locked,
+                    visible,
+                    muted,
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    if !edits.is_empty() {
+        workspace.composition.apply_edits(&edits);
+    }
 }
 
 fn control_response(
@@ -641,7 +711,7 @@ fn control_response(
     )
 }
 
-fn paint_icons(
+pub(in crate::app) fn paint_icons(
     painter: &egui::Painter,
     left: f32,
     top: f32,
@@ -935,6 +1005,174 @@ mod tests {
         assert_eq!(
             workspace.composition.selected_track_id.as_deref(),
             Some("track-1")
+        );
+    }
+
+    fn collapsed_template_workspace() -> StudioWorkspace {
+        use crate::editing_studio::{
+            CompositionTrack, TemplateInstanceMetadata, TextAlignment, TextClip,
+        };
+        use std::collections::BTreeMap;
+
+        let mut composition = Composition::blank("project", "Collapsed template");
+        composition.tracks = vec![
+            CompositionTrack {
+                track_id: "t-master".into(),
+                name: "template/demo/V_Fond".into(),
+                locked: false,
+                visible: true,
+                muted: false,
+            },
+            CompositionTrack {
+                track_id: "t-sub1".into(),
+                name: "template/demo/V_Titre".into(),
+                locked: false,
+                visible: true,
+                muted: false,
+            },
+            CompositionTrack {
+                track_id: "t-sub2".into(),
+                name: "template/demo/V_Cartes".into(),
+                locked: false,
+                visible: true,
+                muted: false,
+            },
+        ];
+        for (clip_id, track_id, text) in [
+            ("c-master", "t-master", ""),
+            ("c-sub1", "t-sub1", "Titre"),
+            ("c-sub2", "t-sub2", "Carte"),
+        ] {
+            composition.text_clips.push(TextClip {
+                clip_id: clip_id.into(),
+                track_id: track_id.into(),
+                start_us: 0,
+                duration_us: 4_000_000,
+                text: text.into(),
+                font_size_px: 32.0,
+                color_hex: "#FFFFFF".into(),
+                x_percent: 50.0,
+                y_percent: 50.0,
+                alignment: TextAlignment::Center,
+                bold: false,
+                box_style: None,
+            });
+        }
+        let mut role_clip_ids = BTreeMap::new();
+        role_clip_ids.insert("background".into(), vec!["c-master".into()]);
+        role_clip_ids.insert("title".into(), vec!["c-sub1".into()]);
+        role_clip_ids.insert("card".into(), vec!["c-sub2".into()]);
+        let mut track_ids = BTreeMap::new();
+        track_ids.insert("V_Fond".into(), "t-master".into());
+        track_ids.insert("V_Titre".into(), "t-sub1".into());
+        track_ids.insert("V_Cartes".into(), "t-sub2".into());
+        composition.linked_clip_groups.push(vec![
+            "c-master".into(),
+            "c-sub1".into(),
+            "c-sub2".into(),
+        ]);
+        composition
+            .template_instances
+            .push(TemplateInstanceMetadata {
+                instance_id: "inst-1".into(),
+                template_id: "demo".into(),
+                template_version: 1,
+                category: "motion".into(),
+                master_clip_id: "c-master".into(),
+                member_clip_ids: vec!["c-master".into(), "c-sub1".into(), "c-sub2".into()],
+                role_clip_ids,
+                generated_keyframe_ids: Vec::new(),
+                tracks_generated_keyframes: false,
+                track_ids,
+                parameters: BTreeMap::new(),
+                parameter_kinds: BTreeMap::new(),
+                start_us: 0,
+                duration_us: 4_000_000,
+                is_collapsed: true,
+            });
+        let mut workspace = StudioWorkspace::default();
+        workspace.composition.set_active(composition, false);
+        workspace
+    }
+
+    #[test]
+    fn collapsed_template_eye_click_toggles_all_folded_tracks_together() {
+        let ctx = egui::Context::default();
+        let mut workspace = collapsed_template_workspace();
+
+        click_control(&ctx, &mut workspace, 53.0);
+        let composition = workspace.composition.active.as_ref().unwrap();
+        assert!(composition.tracks.iter().all(|track| !track.visible));
+        assert!(!composition.timeline_row_effective_visible("t-master"));
+
+        click_control(&ctx, &mut workspace, 53.0);
+        let composition = workspace.composition.active.as_ref().unwrap();
+        assert!(composition.tracks.iter().all(|track| track.visible));
+        assert!(composition.timeline_row_effective_visible("t-master"));
+
+        // If only the backdrop master track was hidden (partial visibility), clicking the eye
+        // hides the remaining folded layers so nothing leaks into the player.
+        workspace
+            .composition
+            .active
+            .as_mut()
+            .unwrap()
+            .tracks[0]
+            .visible = false;
+        assert!(
+            workspace
+                .composition
+                .active
+                .as_ref()
+                .unwrap()
+                .timeline_row_effective_visible("t-master")
+        );
+
+        click_control(&ctx, &mut workspace, 53.0);
+        let composition = workspace.composition.active.as_ref().unwrap();
+        assert!(composition.tracks.iter().all(|track| !track.visible));
+
+        workspace.composition.undo();
+        let composition = workspace.composition.active.as_ref().unwrap();
+        assert!(!composition.tracks[0].visible);
+        assert!(composition.tracks[1].visible);
+        assert!(composition.tracks[2].visible);
+    }
+
+    #[test]
+    fn unfolded_or_shared_template_subtrack_keeps_independent_visibility() {
+        use crate::editing_studio::{TextAlignment, TextClip};
+
+        let ctx = egui::Context::default();
+        let mut workspace = collapsed_template_workspace();
+        workspace
+            .composition
+            .active
+            .as_mut()
+            .unwrap()
+            .text_clips
+            .push(TextClip {
+                clip_id: "foreign-clip".into(),
+                track_id: "t-sub2".into(),
+                start_us: 4_000_000,
+                duration_us: 2_000_000,
+                text: "Calque libre".into(),
+                font_size_px: 28.0,
+                color_hex: "#FFFFFF".into(),
+                x_percent: 50.0,
+                y_percent: 50.0,
+                alignment: TextAlignment::Center,
+                bold: false,
+                box_style: None,
+            });
+
+        click_control(&ctx, &mut workspace, 53.0);
+        let composition = workspace.composition.active.as_ref().unwrap();
+        assert!(!composition.tracks[0].visible);
+        assert!(!composition.tracks[1].visible);
+        assert!(
+            composition.tracks[2].visible,
+            "a track with a non-template clip stays visible on its own row and must not be hidden by the folded row"
         );
     }
 }

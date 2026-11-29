@@ -5,11 +5,12 @@ use crate::editing_studio::{
     ScriptVisualEdit, ScriptVisualOrigin, ScriptVisualPassage, ScriptVisualPlacement,
     ScriptVisualPlacementReviewState, ScriptVisualRecommendationRole,
     ScriptVisualTransferOperationStatus, ScriptVisualTransferRequest, ScriptVisualWordCue,
-    StudioStore, VisualCandidateKind, VisualDecision, VisualTimingBasis, apply_script_visual_edits,
-    cancel_script_visual_transfer_operation, char_slice, composition_frame_rate,
-    inspect_composition_asset_media, resume_script_visual_transfer_operation, script_sha256,
-    snap_script_visual_time_to_frame, transfer_script_visual_placement_with_store,
-    undo_script_visual_transfer, validate_script_visual_transfer_request,
+    StudioStore, VisualBeatRole, VisualCandidateKind, VisualDecision, VisualTargetMedium,
+    VisualTimingBasis, cancel_script_visual_transfer_operation,
+    char_slice, composition_frame_rate, evaluate_script_visuals, inspect_composition_asset_media,
+    resume_script_visual_transfer_operation, script_sha256, snap_script_visual_time_to_frame,
+    transfer_script_visual_placement_with_store, undo_script_visual_transfer,
+    validate_script_visual_transfer_request,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -31,21 +32,30 @@ const MAX_VIDEO_BYTES: u64 = 512 * 1024 * 1024;
 
 pub const COMMANDS: &[&str] = &[
     "editing-studio script-visuals capabilities",
-    "editing-studio script-visuals show <project-id>",
-    "editing-studio script-visuals import <request.json>",
+    "editing-studio script-visuals show <project-id> [--composition-id <id>]",
+    "editing-studio script-visuals import <request.json> [--composition-id <id>] [--new-chronology]",
     "editing-studio script-visuals edit <request.json>",
     "editing-studio script-visuals transfer <request.json> [--confirm]",
     "editing-studio script-visuals undo-transfer <request.json>",
     "editing-studio script-visuals resume-transfer <project-id> <operation-id>",
     "editing-studio script-visuals cancel-transfer <project-id> <operation-id>",
-    "editing-studio script-visuals transfer-all <project-id> --track-id <id> [--composition-id <id>] [--confirm]",
+    "editing-studio script-visuals check <project-id> [--composition-id <id>] [--act <act-id>] [--strict]",
+    "editing-studio script-visuals transfer-all <project-id> --track-id <id> [--composition-id <id>] [--act <act-id>] [--confirm]",
 ];
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct ImportRequest {
     schema_version: u32,
     project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    composition_id: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    new_chronology: bool,
     expected_revision: u64,
     request_id: String,
     #[serde(default)]
@@ -97,6 +107,14 @@ struct CandidateInput {
     media_fps_den: u32,
     #[serde(default)]
     passage_ids: Vec<String>,
+    #[serde(default)]
+    source_skill: String,
+    #[serde(default)]
+    perceptual_hash: String,
+    #[serde(default)]
+    ai_generated: bool,
+    #[serde(default)]
+    linked_clip_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -108,6 +126,18 @@ struct PassageInput {
     text: String,
     meaning: String,
     intent: String,
+    #[serde(default)]
+    act_id: String,
+    #[serde(default)]
+    act_label: String,
+    #[serde(default)]
+    visual_role: VisualBeatRole,
+    #[serde(default)]
+    target_medium: VisualTargetMedium,
+    #[serde(default)]
+    recommended_skill: String,
+    #[serde(default)]
+    visual_brief: String,
     #[serde(default)]
     word_cues: Vec<WordCueInput>,
     #[serde(default)]
@@ -191,8 +221,12 @@ pub fn capabilities() -> Value {
                 {"op":"set_placement_bounds","fields":["placement_id","start_us","end_us","source_in_us"]},
                 {"op":"delete_placement","fields":["placement_id"],"refuses_active_transfer_receipt":true},
                 {"op":"sync_passages_with_composition","fields":["composition_id"]},
-                {"op":"refresh_voice_reference","fields":["composition_id","voice_clip_id"]}
-            ]
+                {"op":"refresh_voice_reference","fields":["composition_id","voice_clip_id"]},
+                {"op":"set_passage_visual_spec","fields":["passage_id","act_id","act_label","visual_role","target_medium","recommended_skill","visual_brief"]},
+                {"op":"split_passage_into_beats","fields":["passage_id","splits"]}
+            ],
+            "visual_beat_roles": ["unspecified","a_roll","broll_action","archive_proof","schema_motion","flow_illustration","kinetic_typography","breathing"],
+            "visual_target_media": ["unspecified","video_clip","local_image","motion_graphic","flow_image","text_graphic","audio_only"]
         },
         "transfer": {
             "command": "editing-studio script-visuals transfer <request.json> [--confirm]",
@@ -205,16 +239,158 @@ pub fn capabilities() -> Value {
     })
 }
 
-pub fn show(project_id: &str) -> Result<(), String> {
+pub fn show(args: &[String]) -> Result<(), String> {
+    let project_id = args
+        .first()
+        .filter(|value| !value.trim().is_empty() && !value.starts_with("--"))
+        .ok_or("Usage: editing-studio script-visuals show <project-id> [--composition-id <id>]")?;
+    let mut composition_id = None;
+    let mut index = 1;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--composition-id" => {
+                if composition_id.is_some() {
+                    return Err("--composition-id ne peut apparaître qu’une seule fois.".into());
+                }
+                index += 1;
+                composition_id = Some(
+                    args.get(index)
+                        .filter(|v| !v.trim().is_empty() && !v.starts_with("--"))
+                        .ok_or("--composition-id doit être suivi d’un identifiant de montage.")?
+                        .clone(),
+                );
+            }
+            option => return Err(format!("Option inconnue pour script-visuals show : {option}")),
+        }
+        index += 1;
+    }
     let mut store = StudioStore::open()?;
-    print_json(&show_with_store(&mut store, project_id)?)
+    print_json(&show_for_composition_with_store(
+        &mut store,
+        project_id,
+        composition_id.as_deref(),
+    )?)
+}
+
+#[derive(Debug)]
+struct CheckOptions {
+    project_id: String,
+    composition_id: Option<String>,
+    act_id: Option<String>,
+    strict: bool,
+}
+
+fn parse_check_options(args: &[String]) -> Result<CheckOptions, String> {
+    let project_id = args
+        .first()
+        .filter(|value| !value.trim().is_empty() && !value.starts_with("--"))
+        .ok_or("Usage: editing-studio script-visuals check <project-id> [--composition-id <id>] [--act <act-id>] [--strict]")?
+        .clone();
+    let mut composition_id = None;
+    let mut act_id = None;
+    let mut strict = false;
+    let mut index = 1;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--composition-id" => {
+                if composition_id.is_some() {
+                    return Err("--composition-id ne peut apparaître qu’une seule fois.".into());
+                }
+                index += 1;
+                composition_id = Some(
+                    args.get(index)
+                        .filter(|v| !v.trim().is_empty() && !v.starts_with("--"))
+                        .ok_or("--composition-id doit être suivi d’un identifiant de montage.")?
+                        .clone(),
+                );
+            }
+            "--act" => {
+                if act_id.is_some() {
+                    return Err("--act ne peut apparaître qu’une seule fois.".into());
+                }
+                index += 1;
+                act_id = Some(
+                    args.get(index)
+                        .filter(|v| !v.trim().is_empty() && !v.starts_with("--"))
+                        .ok_or("--act doit être suivi d’un identifiant d’acte.")?
+                        .clone(),
+                );
+            }
+            "--strict" => {
+                strict = true;
+            }
+            option => return Err(format!("Option inconnue pour script-visuals check : {option}")),
+        }
+        index += 1;
+    }
+    Ok(CheckOptions {
+        project_id,
+        composition_id,
+        act_id,
+        strict,
+    })
+}
+
+pub fn check(args: &[String]) -> Result<(), String> {
+    let options = parse_check_options(args)?;
+    let mut store = StudioStore::open()?;
+    let report = check_with_store(&mut store, &options)?;
+    print_json(&report)
+}
+
+fn check_with_store(store: &mut StudioStore, options: &CheckOptions) -> Result<Value, String> {
+    let _project = store.active_project(&options.project_id)?;
+    let document = store
+        .load_script_visual_document_for_composition(
+            &options.project_id,
+            options.composition_id.as_deref(),
+        )?
+        .ok_or("Aucun document Visuels du script n’existe pour ce projet.")?;
+    let compositions = store.list_compositions(&options.project_id)?;
+    let composition = match options.composition_id.as_deref() {
+        Some(target_id) => Some(
+            compositions
+                .iter()
+                .find(|c| c.composition_id == target_id)
+                .ok_or("La composition demandée est absente du projet.")?,
+        ),
+        None => document
+            .composition_id
+            .as_deref()
+            .and_then(|cid| compositions.iter().find(|c| c.composition_id == cid))
+            .or_else(|| {
+                document
+                    .source
+                    .as_ref()
+                    .and_then(|s| compositions.iter().find(|c| c.composition_id == s.composition_id))
+            })
+            .or_else(|| compositions.first()),
+    };
+    let receipts =
+        store.list_script_visual_transfer_receipts(&options.project_id, &document.document_id)?;
+    let report = evaluate_script_visuals(
+        &document,
+        composition,
+        &receipts,
+        options.act_id.as_deref(),
+        options.strict,
+    );
+    serde_json::to_value(report).map_err(|error| error.to_string())
 }
 
 fn show_with_store(store: &mut StudioStore, project_id: &str) -> Result<Value, String> {
+    show_for_composition_with_store(store, project_id, None)
+}
+
+fn show_for_composition_with_store(
+    store: &mut StudioStore,
+    project_id: &str,
+    composition_id: Option<&str>,
+) -> Result<Value, String> {
     let project = store.active_project(project_id)?;
     let document = store
-        .load_script_visual_document(project_id)?
-        .ok_or("Aucun document Visuels du script n’existe pour ce projet.")?;
+        .load_script_visual_document_for_composition(project_id, composition_id)?
+        .ok_or("Aucun document Visuels du script n’existe pour cette chronologie.")?;
     let receipts =
         store.list_script_visual_transfer_receipts(project_id, &document.document_id)?;
     let operations =
@@ -256,10 +432,12 @@ fn show_with_store(store: &mut StudioStore, project_id: &str) -> Result<Value, S
         "read_only": true,
         "project_id": project.project_id,
         "project_title": project.title,
+        "composition_id": document.composition_id,
         "document_id": document.document_id,
         "document_revision": document.revision,
         "script_sha256": document.source.as_ref().map(|source| &source.script_sha256),
         "source": document.source,
+        "voice_reference": document.voice_reference,
         "draft_text": document.draft_text,
         "passages": document.passages,
         "candidates": document.candidates,
@@ -269,9 +447,50 @@ fn show_with_store(store: &mut StudioStore, project_id: &str) -> Result<Value, S
     }))
 }
 
-pub fn import(request_path: &str) -> Result<(), String> {
+pub fn import(args: &[String]) -> Result<(), String> {
+    let request_path = args
+        .first()
+        .filter(|value| !value.trim().is_empty() && !value.starts_with("--"))
+        .ok_or("Usage: editing-studio script-visuals import <request.json> [--composition-id <id>] [--new-chronology]")?;
+    let mut cli_composition_id: Option<String> = None;
+    let mut cli_new_chronology = false;
+    let mut index = 1;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--composition-id" => {
+                if cli_composition_id.is_some() {
+                    return Err("--composition-id ne peut apparaître qu’une seule fois.".into());
+                }
+                index += 1;
+                cli_composition_id = Some(
+                    args.get(index)
+                        .filter(|v| !v.trim().is_empty() && !v.starts_with("--"))
+                        .ok_or("--composition-id doit être suivi d’un identifiant de montage.")?
+                        .clone(),
+                );
+            }
+            "--new-chronology" => {
+                cli_new_chronology = true;
+            }
+            option => return Err(format!("Option inconnue pour script-visuals import : {option}")),
+        }
+        index += 1;
+    }
+    if cli_new_chronology && cli_composition_id.is_some() {
+        return Err("Utilise --new-chronology ou --composition-id, pas les deux ensemble.".into());
+    }
+
     let mut request: ImportRequest = read_json(request_path, MAX_IMPORT_BYTES)?;
     request.request_id = canonical_request_id(&request.request_id)?;
+    if cli_new_chronology {
+        request.new_chronology = true;
+    }
+    if let Some(cid) = cli_composition_id {
+        request.composition_id = Some(cid);
+    }
+    if request.new_chronology && request.composition_id.is_some() {
+        return Err("Utilise new_chronology ou composition_id, pas les deux ensemble.".into());
+    }
     validate_request_header(&request)?;
     let request_sha256 = request_fingerprint(&request)?;
 
@@ -295,24 +514,81 @@ pub fn import(request_path: &str) -> Result<(), String> {
         }));
     }
 
-    let mut document = store
-        .load_script_visual_document(&request.project_id)?
-        .ok_or_else(|| {
-            "Aucun document Visuels du script n’existe encore pour ce projet. Ouvre son script canonique dans le Studio avant d’importer des recommandations.".to_owned()
-        })?;
-    if request.expected_revision != document.revision {
-        return Err(format!(
-            "Révision périmée : attendue {}, actuelle {}. Recharge Visuels du script avant de reconstruire la demande.",
-            request.expected_revision, document.revision
-        ));
-    }
-    if document.script_text().trim().is_empty() {
+    store.active_project(&request.project_id)?;
+    let compositions = store.list_compositions(&request.project_id)?;
+    let target_composition_id = if request.new_chronology {
+        let next_number = compositions.len() + 1;
+        let name = format!("Chronologie {:02}", next_number);
+        let mut next_comp = Composition::blank(&request.project_id, &name);
+        if let Some(template) = compositions.first() {
+            next_comp.width = template.width;
+            next_comp.height = template.height;
+            next_comp.aspect_ratio = template.aspect_ratio;
+            next_comp.fps_num = template.fps_num;
+            next_comp.fps_den = template.fps_den;
+            next_comp.render_engine = template.render_engine;
+        }
+        let saved_comp = store.save_composition(&next_comp)?;
+        Some(saved_comp.composition_id)
+    } else if let Some(cid) = request.composition_id.as_deref() {
+        if !compositions.iter().any(|c| c.composition_id == cid) {
+            return Err("La chronologie cible indiquée n’existe pas dans ce projet.".into());
+        }
+        Some(cid.to_owned())
+    } else {
+        None
+    };
+
+    let existing_document = store.load_script_visual_document_for_composition(
+        &request.project_id,
+        target_composition_id.as_deref(),
+    )?;
+    let mut document = match existing_document {
+        Some(doc) => {
+            if request.expected_revision != doc.revision {
+                return Err(format!(
+                    "Révision périmée : attendue {}, actuelle {}. Recharge Visuels du script avant de reconstruire la demande.",
+                    request.expected_revision, doc.revision
+                ));
+            }
+            doc
+        }
+        None => {
+            let Some(cid) = target_composition_id.as_deref() else {
+                return Err(
+                    "Aucun document Visuels du script n’existe encore pour ce projet. Ouvre son script canonique dans le Studio ou précise --composition-id / --new-chronology.".to_owned(),
+                );
+            };
+            if request.expected_revision != 0 {
+                return Err(format!(
+                    "Aucun document Visuels du script n’existe encore pour la chronologie {cid} (utilise expected_revision: 0 pour initialiser sa recherche)."
+                ));
+            }
+            let mut fresh = crate::editing_studio::ScriptVisualDocument::new_for_composition(
+                &request.project_id,
+                Some(cid),
+            );
+            if let Some(comp) = compositions.iter().find(|c| c.composition_id == cid)
+                && (!comp.text_audio.script.trim().is_empty() || !comp.text_audio.passages.is_empty())
+            {
+                crate::editing_studio::sync_script_visual_document_with_composition(
+                    &mut fresh,
+                    comp,
+                );
+            } else if let Some(base_doc) = store.load_script_visual_document(&request.project_id)? {
+                fresh.draft_text = base_doc.draft_text;
+                fresh.source = base_doc.source;
+                fresh.voice_reference = base_doc.voice_reference;
+                fresh.passages = base_doc.passages;
+            }
+            fresh
+        }
+    };
+    if document.script_text().trim().is_empty() && request.passages.is_empty() {
         return Err(
             "Le document Visuels du script ne contient pas de script canonique à illustrer.".into(),
         );
     }
-
-    store.active_project(&request.project_id)?;
     let mut canonical_project_folder = if request
         .candidates
         .iter()
@@ -459,6 +735,7 @@ pub fn import(request_path: &str) -> Result<(), String> {
     print_json(&json!({
         "schema_version": SCHEMA_VERSION,
         "project_id": request.project_id,
+        "composition_id": document.composition_id,
         "document_id": document.document_id,
         "request_id": request.request_id,
         "expected_revision": request.expected_revision,
@@ -477,6 +754,7 @@ struct TransferAllOptions {
     project_id: String,
     track_id: String,
     composition_id: Option<String>,
+    act_id: Option<String>,
     confirm: bool,
 }
 
@@ -491,10 +769,11 @@ fn parse_transfer_all_options(args: &[String]) -> Result<TransferAllOptions, Str
     let project_id = args
         .first()
         .filter(|value| !value.trim().is_empty())
-        .ok_or("Usage: editing-studio script-visuals transfer-all <project-id> --track-id <id> [--composition-id <id>] [--confirm]")?
+        .ok_or("Usage: editing-studio script-visuals transfer-all <project-id> --track-id <id> [--composition-id <id>] [--act <act-id>] [--confirm]")?
         .clone();
     let mut track_id = None;
     let mut composition_id = None;
+    let mut act_id = None;
     let mut confirm = false;
     let mut index = 1;
     while index < args.len() {
@@ -523,6 +802,18 @@ fn parse_transfer_all_options(args: &[String]) -> Result<TransferAllOptions, Str
                         .clone(),
                 );
             }
+            "--act" => {
+                if act_id.is_some() {
+                    return Err("--act ne peut apparaître qu’une seule fois.".into());
+                }
+                index += 1;
+                act_id = Some(
+                    args.get(index)
+                        .filter(|value| !value.trim().is_empty() && !value.starts_with("--"))
+                        .ok_or("--act doit être suivi d’un identifiant d’acte.")?
+                        .clone(),
+                );
+            }
             "--confirm" => {
                 if confirm {
                     return Err("--confirm ne peut apparaître qu’une seule fois.".into());
@@ -538,6 +829,7 @@ fn parse_transfer_all_options(args: &[String]) -> Result<TransferAllOptions, Str
         project_id,
         track_id,
         composition_id,
+        act_id,
         confirm,
     })
 }
@@ -551,7 +843,10 @@ fn transfer_all_with_store(
         return Err("Les visuels ne peuvent pas être transférés dans un projet archivé.".into());
     }
     let document = store
-        .load_script_visual_document(&options.project_id)?
+        .load_script_visual_document_for_composition(
+            &options.project_id,
+            options.composition_id.as_deref(),
+        )?
         .ok_or("Aucun document Visuels du script n’existe pour ce projet.")?;
     let compositions = store.list_compositions(&options.project_id)?;
     let composition = select_transfer_destination(&compositions, options)?;
@@ -566,11 +861,45 @@ fn transfer_all_with_store(
 
     let receipts =
         store.list_script_visual_transfer_receipts(&options.project_id, &document.document_id)?;
+    let quality_report = evaluate_script_visuals(
+        &document,
+        Some(composition),
+        &receipts,
+        options.act_id.as_deref(),
+        false,
+    );
+    if options.confirm && !quality_report.passed {
+        let codes = quality_report
+            .errors
+            .iter()
+            .map(|e| format!("{}: {}", e.code, e.message))
+            .collect::<Vec<_>>()
+            .join(" | ");
+        return Err(format!(
+            "Transfert en lot bloqué par le contrôle qualité visuel : {codes}"
+        ));
+    }
     let operations =
         store.list_script_visual_transfer_operations(&options.project_id, &document.document_id)?;
+    let scoped_passage_ids: Option<HashSet<&str>> = options.act_id.as_deref().map(|act| {
+        document
+            .passages
+            .iter()
+            .filter(|p| p.act_id == act)
+            .map(|p| p.passage_id.as_str())
+            .collect()
+    });
     let mut items = Vec::with_capacity(document.placements.len());
     let mut planned_ids = Vec::new();
     for placement in &document.placements {
+        if let Some(ref allowed_passages) = scoped_passage_ids
+            && !placement
+                .passage_ids
+                .iter()
+                .any(|id| allowed_passages.contains(id.as_str()))
+        {
+            continue;
+        }
         let receipt = receipts
             .iter()
             .find(|receipt| receipt.placement_id == placement.placement_id);
@@ -700,6 +1029,7 @@ fn transfer_all_with_store(
         "transferred_count": transferred_count,
         "failed_count": failed_count,
         "operation_ids": operation_ids,
+        "quality_check": quality_report,
         "summary": {
             "planned": planned_ids.len(),
             "eligible": eligible_count,
@@ -794,7 +1124,10 @@ fn transfer_one_from_current_state(
     placement_id: &str,
 ) -> Result<crate::editing_studio::ScriptVisualTransferReceipt, String> {
     let document = store
-        .load_script_visual_document(&options.project_id)?
+        .load_script_visual_document_for_composition(
+            &options.project_id,
+            options.composition_id.as_deref(),
+        )?
         .ok_or("Le document Visuels du script n’existe plus.")?;
     let compositions = store.list_compositions(&options.project_id)?;
     let composition = select_transfer_destination(&compositions, options)?;
@@ -813,6 +1146,8 @@ fn transfer_one_from_current_state(
 struct EditRequest {
     schema_version: u32,
     project_id: String,
+    #[serde(default)]
+    composition_id: Option<String>,
     expected_revision: u64,
     operations: Vec<ScriptVisualEdit>,
 }
@@ -837,15 +1172,17 @@ pub fn edit(request_path: &str) -> Result<(), String> {
     let request: EditRequest = read_json(request_path, MAX_IMPORT_BYTES)?;
     validate_edit_header(&request)?;
     let mut store = StudioStore::open()?;
-    let document = apply_script_visual_edits(
+    let document = crate::editing_studio::apply_script_visual_edits_for_composition(
         &mut store,
         &request.project_id,
+        request.composition_id.as_deref(),
         request.expected_revision,
         &request.operations,
     )?;
     print_json(&json!({
         "schema_version": SCHEMA_VERSION,
         "project_id": request.project_id,
+        "composition_id": document.composition_id,
         "document_id": document.document_id,
         "previous_revision": request.expected_revision,
         "saved_revision": document.revision,
@@ -887,7 +1224,11 @@ pub fn transfer(args: &[String]) -> Result<(), String> {
     }
     let mut store = StudioStore::open()?;
     let document = store
-        .load_script_visual_document(&request.project_id)?
+        .load_script_visual_document_for_composition(
+            &request.project_id,
+            Some(&request.composition_id),
+        )?
+        .or_else(|| store.load_script_visual_document(&request.project_id).ok().flatten())
         .ok_or("Aucun document Visuels du script n’existe pour ce projet.")?;
     let composition = store
         .list_compositions(&request.project_id)?
@@ -916,6 +1257,7 @@ pub fn transfer(args: &[String]) -> Result<(), String> {
     print_json(&json!({
         "schema_version": SCHEMA_VERSION,
         "project_id": request.project_id,
+        "composition_id": document.composition_id,
         "document_id": document.document_id,
         "placement_id": request.placement_id,
         "dry_run": false,
@@ -1014,8 +1356,14 @@ fn validate_request_header(request: &ImportRequest) -> Result<(), String> {
     if uuid::Uuid::parse_str(&request.request_id).is_err() {
         return Err("request_id doit être un UUID stable pour cette demande d’import.".into());
     }
-    if request.expected_revision == 0 || request.expected_revision > i64::MAX as u64 {
+    if !request.new_chronology
+        && request.composition_id.is_none()
+        && (request.expected_revision == 0 || request.expected_revision > i64::MAX as u64)
+    {
         return Err("expected_revision doit être une révision positive du document.".into());
+    }
+    if request.expected_revision > i64::MAX as u64 {
+        return Err("expected_revision dépasse la limite prise en charge.".into());
     }
     if request.candidates.is_empty() {
         return Err("Une importation agent doit contenir au moins un candidat.".into());
@@ -1102,6 +1450,12 @@ fn import_passage(input: &PassageInput, script: &str) -> Result<ScriptVisualPass
         text: input.text.clone(),
         meaning: input.meaning.clone(),
         intent: input.intent.clone(),
+        act_id: input.act_id.trim().to_owned(),
+        act_label: input.act_label.trim().to_owned(),
+        visual_role: input.visual_role,
+        target_medium: input.target_medium,
+        recommended_skill: input.recommended_skill.trim().to_owned(),
+        visual_brief: input.visual_brief.trim().to_owned(),
         script_sha256: script_sha256(script),
         word_cues: input
             .word_cues
@@ -1126,6 +1480,18 @@ fn import_passage(input: &PassageInput, script: &str) -> Result<ScriptVisualPass
 }
 
 fn import_candidate(input: &CandidateInput) -> Result<ScriptVisualCandidate, String> {
+    if input.kind == VisualCandidateKind::Idea {
+        return Err(format!(
+            "Le candidat {} de type 'idea' est refusé : importe un média local récupéré (image/video) ou une source web exploitable (reference), sinon ne crée aucune fiche.",
+            input.candidate_id
+        ));
+    }
+    if input.kind == VisualCandidateKind::Reference && input.source_url.trim().is_empty() {
+        return Err(format!(
+            "Le candidat {} de type 'reference' doit fournir une source_url non vide.",
+            input.candidate_id
+        ));
+    }
     if input.recommendation_role == ScriptVisualRecommendationRole::Unspecified {
         return Err(format!(
             "Le candidat {} doit préciser recommendation_role: recommended ou alternative.",
@@ -1168,6 +1534,10 @@ fn import_candidate(input: &CandidateInput) -> Result<ScriptVisualCandidate, Str
         media_fps_num: input.media_fps_num,
         media_fps_den: input.media_fps_den,
         passage_ids: input.passage_ids.clone(),
+        source_skill: input.source_skill.trim().to_owned(),
+        perceptual_hash: input.perceptual_hash.trim().to_owned(),
+        ai_generated: input.ai_generated,
+        linked_clip_id: input.linked_clip_id.clone(),
     })
 }
 
@@ -1674,6 +2044,10 @@ mod tests {
                 media_fps_num: 0,
                 media_fps_den: 1,
                 passage_ids: Vec::new(),
+                source_skill: String::new(),
+                perceptual_hash: String::new(),
+                ai_generated: false,
+                linked_clip_id: None,
             });
             document.placements.push(ScriptVisualPlacement {
                 placement_id,
@@ -1703,6 +2077,7 @@ mod tests {
             project_id: project_id.to_owned(),
             track_id: "track-1".into(),
             composition_id: None,
+            act_id: None,
             confirm,
         }
     }
@@ -1765,10 +2140,49 @@ mod tests {
     fn agent_import_forces_provenance_and_unverified_rights() {
         let candidate = CandidateInput {
             candidate_id: uuid::Uuid::new_v4().to_string(),
-            kind: VisualCandidateKind::Idea,
+            kind: VisualCandidateKind::Reference,
             title: "Plan de détail".into(),
             description: String::new(),
             rationale: Some("Met en évidence la matière.".into()),
+            recommendation_role: ScriptVisualRecommendationRole::Recommended,
+            display_duration_us: None,
+            query: String::new(),
+            source_url: "https://commons.wikimedia.org/wiki/File:Example.jpg".into(),
+            provider: String::new(),
+            creator: String::new(),
+            license: String::new(),
+            declared_use: String::new(),
+            credit: String::new(),
+            media_path: String::new(),
+            media_sha256: String::new(),
+            media_duration_us: 0,
+            media_width: 0,
+            media_height: 0,
+            media_fps_num: 0,
+            media_fps_den: 1,
+            passage_ids: vec![],
+            source_skill: String::new(),
+            perceptual_hash: String::new(),
+            ai_generated: false,
+            linked_clip_id: None,
+        };
+        let imported = import_candidate(&candidate).unwrap();
+        assert_eq!(imported.origin, ScriptVisualOrigin::Agent);
+        assert_eq!(
+            imported.recommendation_role,
+            ScriptVisualRecommendationRole::Recommended
+        );
+        assert!(imported.declared_use.is_empty());
+    }
+
+    #[test]
+    fn agent_import_rejects_idea_and_empty_reference_candidates() {
+        let idea = CandidateInput {
+            candidate_id: uuid::Uuid::new_v4().to_string(),
+            kind: VisualCandidateKind::Idea,
+            title: "Idée sans média".into(),
+            description: String::new(),
+            rationale: Some("Suggestion sans fichier.".into()),
             recommendation_role: ScriptVisualRecommendationRole::Recommended,
             display_duration_us: None,
             query: String::new(),
@@ -1786,14 +2200,16 @@ mod tests {
             media_fps_num: 0,
             media_fps_den: 1,
             passage_ids: vec![],
+            source_skill: String::new(),
+            perceptual_hash: String::new(),
+            ai_generated: false,
+            linked_clip_id: None,
         };
-        let imported = import_candidate(&candidate).unwrap();
-        assert_eq!(imported.origin, ScriptVisualOrigin::Agent);
-        assert_eq!(
-            imported.recommendation_role,
-            ScriptVisualRecommendationRole::Recommended
-        );
-        assert!(imported.declared_use.is_empty());
+        assert!(import_candidate(&idea).is_err());
+
+        let mut empty_ref = idea;
+        empty_ref.kind = VisualCandidateKind::Reference;
+        assert!(import_candidate(&empty_ref).is_err());
     }
 
     #[test]
@@ -1810,14 +2226,14 @@ mod tests {
     fn provenance_fields_alone_do_not_declare_transfer_rights() {
         let input = CandidateInput {
             candidate_id: uuid::Uuid::new_v4().to_string(),
-            kind: VisualCandidateKind::Idea,
+            kind: VisualCandidateKind::Reference,
             title: "Référence".into(),
             description: String::new(),
             rationale: Some("Exemple de provenance.".into()),
             recommendation_role: ScriptVisualRecommendationRole::Recommended,
             display_duration_us: None,
             query: String::new(),
-            source_url: String::new(),
+            source_url: "https://commons.wikimedia.org/wiki/File:Example.jpg".into(),
             provider: "Provider".into(),
             creator: "Creator".into(),
             license: "License".into(),
@@ -1831,6 +2247,10 @@ mod tests {
             media_fps_num: 0,
             media_fps_den: 1,
             passage_ids: Vec::new(),
+            source_skill: String::new(),
+            perceptual_hash: String::new(),
+            ai_generated: false,
+            linked_clip_id: None,
         };
         let mut imported = import_candidate(&input).unwrap();
 
@@ -1896,6 +2316,12 @@ mod tests {
                 text: "texte".into(),
                 meaning: String::new(),
                 intent: String::new(),
+                act_id: String::new(),
+                act_label: String::new(),
+                visual_role: VisualBeatRole::Unspecified,
+                target_medium: VisualTargetMedium::Unspecified,
+                recommended_skill: String::new(),
+                visual_brief: String::new(),
                 script_sha256: crate::editing_studio::script_sha256("texte"),
                 word_cues: Vec::new(),
                 start_us: Some(1_000_000),
@@ -1947,6 +2373,10 @@ mod tests {
             media_fps_num: 0,
             media_fps_den: 1,
             passage_ids: Vec::new(),
+            source_skill: String::new(),
+            perceptual_hash: String::new(),
+            ai_generated: false,
+            linked_clip_id: None,
         };
         let auto_approved = import_placement(
             &PlacementInput {
@@ -1998,6 +2428,12 @@ mod tests {
                     text: "texte".into(),
                     meaning: String::new(),
                     intent: String::new(),
+                    act_id: String::new(),
+                    act_label: String::new(),
+                    visual_role: VisualBeatRole::Unspecified,
+                    target_medium: VisualTargetMedium::Unspecified,
+                    recommended_skill: String::new(),
+                    visual_brief: String::new(),
                     script_sha256: crate::editing_studio::script_sha256("texte"),
                     word_cues: Vec::new(),
                     start_us: Some(start_us),
@@ -2033,6 +2469,10 @@ mod tests {
             media_fps_num: 0,
             media_fps_den: 1,
             passage_ids: vec![],
+            source_skill: String::new(),
+            perceptual_hash: String::new(),
+            ai_generated: false,
+            linked_clip_id: None,
         };
         let placement = import_placement(
             &PlacementInput {
@@ -2162,6 +2602,12 @@ mod tests {
             meaning: String::new(),
             intent: String::new(),
             word_cues: vec![],
+            act_id: String::new(),
+            act_label: String::new(),
+            visual_role: VisualBeatRole::Unspecified,
+            target_medium: VisualTargetMedium::Unspecified,
+            recommended_skill: String::new(),
+            visual_brief: String::new(),
             start_us: None,
             end_us: None,
         };
@@ -2177,6 +2623,12 @@ mod tests {
             text: "Bonjour".into(),
             meaning: "salutation".into(),
             intent: "ouvrir".into(),
+            act_id: String::new(),
+            act_label: String::new(),
+            visual_role: VisualBeatRole::Unspecified,
+            target_medium: VisualTargetMedium::Unspecified,
+            recommended_skill: String::new(),
+            visual_brief: String::new(),
             word_cues: vec![WordCueInput {
                 start_char: 0,
                 end_char: 7,
@@ -2209,10 +2661,11 @@ mod tests {
             "request_id": uuid::Uuid::new_v4().to_string(),
             "candidates": [{
                 "candidate_id": uuid::Uuid::new_v4().to_string(),
-                "kind": "idea",
+                "kind": "reference",
                 "title": "Proposition",
                 "rationale": "Raison éditoriale",
                 "recommendation_role": "recommended",
+                "source_url": "https://commons.wikimedia.org/wiki/File:Example.jpg",
                 "origin": "user_submitted"
             }]
         });
@@ -2261,6 +2714,10 @@ mod tests {
             media_fps_num: 0,
             media_fps_den: 1,
             passage_ids: vec![],
+            source_skill: String::new(),
+            perceptual_hash: String::new(),
+            ai_generated: false,
+            linked_clip_id: None,
         })
         .unwrap();
         validate_local_media(&mut candidate, Some(&canonical_project)).unwrap();
@@ -2292,6 +2749,10 @@ mod tests {
             media_fps_num: 0,
             media_fps_den: 1,
             passage_ids: vec![],
+            source_skill: String::new(),
+            perceptual_hash: String::new(),
+            ai_generated: false,
+            linked_clip_id: None,
         })
         .unwrap();
         assert!(validate_local_media(&mut candidate, Some(&canonical_project)).is_err());
@@ -2324,6 +2785,10 @@ mod tests {
             media_fps_num: 0,
             media_fps_den: 1,
             passage_ids: vec![],
+            source_skill: String::new(),
+            perceptual_hash: String::new(),
+            ai_generated: false,
+            linked_clip_id: None,
         };
         apply_inspected_media_metadata(
             &mut candidate,
@@ -2345,5 +2810,37 @@ mod tests {
             (candidate.media_fps_num, candidate.media_fps_den),
             (30_000, 1_001)
         );
+    }
+
+    #[test]
+    fn import_request_supports_composition_id_and_new_chronology() {
+        let with_new: ImportRequest = serde_json::from_str(
+            r#"{
+                "schema_version": 1,
+                "project_id": "p1",
+                "composition_id": null,
+                "new_chronology": true,
+                "expected_revision": 0,
+                "request_id": "req-1",
+                "candidates": []
+            }"#,
+        )
+        .unwrap();
+        assert!(with_new.new_chronology);
+        assert!(with_new.composition_id.is_none());
+
+        let with_target: ImportRequest = serde_json::from_str(
+            r#"{
+                "schema_version": 1,
+                "project_id": "p1",
+                "composition_id": "comp-2",
+                "expected_revision": 0,
+                "request_id": "req-2",
+                "candidates": []
+            }"#,
+        )
+        .unwrap();
+        assert!(!with_target.new_chronology);
+        assert_eq!(with_target.composition_id.as_deref(), Some("comp-2"));
     }
 }

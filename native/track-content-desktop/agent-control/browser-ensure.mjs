@@ -1,0 +1,484 @@
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import { native, selectSession, submit } from './core.mjs';
+import { targets } from './cdp.mjs';
+import { startDesktop } from './start.mjs';
+
+const DEFAULT_TIMEOUT_MS = 90_000;
+const MIN_TIMEOUT_MS = 15_000;
+const MAX_TIMEOUT_MS = 180_000;
+const DEFAULT_PROFILE_NAME = 'Personnel';
+const DEFAULT_WAKE_URL = 'https://www.google.com/';
+
+const defaultDelay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export function parseTimeoutMs(value, fallback = DEFAULT_TIMEOUT_MS) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < MIN_TIMEOUT_MS || parsed > MAX_TIMEOUT_MS) {
+    throw new Error(`--timeout-ms doit être compris entre ${MIN_TIMEOUT_MS} et ${MAX_TIMEOUT_MS}.`);
+  }
+  return parsed;
+}
+
+export function normalizeTargetUrl(rawUrl) {
+  if (!rawUrl) return null;
+  const parsed = new URL(rawUrl);
+  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+    throw new Error('URL HTTP/HTTPS sans identifiants intégrés requise.');
+  }
+  return parsed.toString();
+}
+
+function execPowerShell(script, timeoutMs = 10_000) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    const out = [];
+    const err = [];
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error('Délai dépassé lors de la requête processus Windows.'));
+    }, timeoutMs);
+    child.stdout.on('data', (chunk) => out.push(chunk));
+    child.stderr.on('data', (chunk) => err.push(chunk));
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code !== 0) {
+        return reject(new Error(Buffer.concat(err).toString('utf8').trim() || `PowerShell code ${code}`));
+      }
+      resolve(Buffer.concat(out).toString('utf8').trim());
+    });
+  });
+}
+
+function isTrackContentExecutablePath(executablePath, expectedDesktopExe) {
+  if (!executablePath) return false;
+  const normalized = path.resolve(executablePath).toLowerCase();
+  if (expectedDesktopExe && normalized === path.resolve(expectedDesktopExe).toLowerCase()) {
+    return true;
+  }
+  return (
+    normalized.includes('track_content') ||
+    normalized.includes('track-content') ||
+    normalized.includes('trackcontent')
+  );
+}
+
+export async function listTrackContentProcesses(expectedDesktopExe = null) {
+  if (process.platform !== 'win32') return [];
+  const raw = await execPowerShell(
+    "Get-CimInstance Win32_Process -Filter \"Name='track-content-desktop.exe' OR Name='track-content-browser.exe'\" | Select-Object ProcessId,ParentProcessId,Name,ExecutablePath | ConvertTo-Json -Compress",
+  );
+  if (!raw) return [];
+  const parsed = JSON.parse(raw);
+  const rows = Array.isArray(parsed) ? parsed : [parsed];
+  return rows
+    .filter((row) => Number.isSafeInteger(Number(row?.ProcessId)))
+    .map((row) => ({
+      pid: Number(row.ProcessId),
+      parent_pid: Number(row.ParentProcessId || 0),
+      name: String(row.Name || '').toLowerCase(),
+      executable_path: row.ExecutablePath ? String(row.ExecutablePath) : null,
+    }))
+    .filter((row) => isTrackContentExecutablePath(row.executable_path, expectedDesktopExe));
+}
+
+function runTaskkill(pid) {
+  return new Promise((resolve) => {
+    const child = spawn('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
+      windowsHide: true,
+      stdio: 'ignore',
+    });
+    child.on('error', () => resolve(false));
+    child.on('close', (code) => resolve(code === 0));
+  });
+}
+
+export async function stopTrackContentProcessesForced(processes, deps = {}) {
+  const listFn = deps.listProcesses || listTrackContentProcesses;
+  const wait = deps.delay || defaultDelay;
+  const killPid = deps.killPid || runTaskkill;
+  const closeMainWindow =
+    deps.closeMainWindow ||
+    (async (pids) => {
+      if (!pids.length || process.platform !== 'win32') return;
+      await execPowerShell(
+        `Get-Process -Id ${pids.join(',')} -ErrorAction SilentlyContinue | ForEach-Object { if ($_.MainWindowHandle -ne 0) { $_.CloseMainWindow() | Out-Null } }`,
+      ).catch(() => {});
+    });
+
+  if (!processes.length) return { closed_pids: [], forced_pids: [] };
+  const verifiedPids = new Set(processes.map((item) => item.pid));
+  const desktopPids = processes.filter((p) => p.name === 'track-content-desktop.exe').map((p) => p.pid);
+  await closeMainWindow(desktopPids);
+
+  const closedPids = [];
+  const forcedPids = [];
+  const gracefulDeadline = Date.now() + 3_500;
+  let remaining = processes;
+  while (Date.now() < gracefulDeadline) {
+    await wait(250);
+    remaining = (await listFn()).filter((item) => verifiedPids.has(item.pid));
+    if (!remaining.length) {
+      return { closed_pids: desktopPids, forced_pids: [] };
+    }
+  }
+
+  for (const proc of remaining) {
+    await killPid(proc.pid);
+    forcedPids.push(proc.pid);
+  }
+  const killDeadline = Date.now() + 5_000;
+  while (Date.now() < killDeadline) {
+    await wait(250);
+    const stillAlive = (await listFn()).filter((item) => verifiedPids.has(item.pid));
+    if (!stillAlive.length) {
+      return { closed_pids: closedPids, forced_pids: forcedPids };
+    }
+  }
+  throw new Error(
+    `Impossible d’arrêter proprement certains processus Track Content (${remaining.map((p) => p.pid).join(', ')}).`,
+  );
+}
+
+export function resolveBrowserProfile(browserProfiles, requestedName) {
+  const sessions = browserProfiles?.sessions;
+  if (!Array.isArray(sessions) || !sessions.length) {
+    if (!requestedName || String(requestedName).trim().toLowerCase() === 'personnel' || String(requestedName).trim().toLowerCase() === 'default') {
+      return { id: 'default', name: DEFAULT_PROFILE_NAME };
+    }
+    return null;
+  }
+  if (!requestedName) {
+    return (
+      sessions.find((s) => s.id === browserProfiles.active_session_id) ||
+      sessions.find((s) => s.name === DEFAULT_PROFILE_NAME) ||
+      sessions[0]
+    );
+  }
+  const wanted = String(requestedName).trim().toLowerCase();
+  const match = sessions.find(
+    (s) => String(s.id || '').toLowerCase() === wanted || String(s.name || '').trim().toLowerCase() === wanted,
+  );
+  if (!match) {
+    throw new Error(`Profil navigateur « ${requestedName} » introuvable dans browser_profiles.`);
+  }
+  return match;
+}
+
+function isCefReady(browserProfiles, cdpSurface, cdpInventory) {
+  const runtime = browserProfiles?.runtime;
+  if (!runtime || runtime.process_alive !== true || runtime.state !== 'running') return false;
+  if (runtime.ipc_connected === false || runtime.view_created === false) return false;
+  if (runtime.controlled === false) return false;
+  if (!['available', 'recorded_endpoint_process_verified'].includes(cdpSurface?.connection_status)) {
+    return false;
+  }
+  return Array.isArray(cdpInventory?.targets) && cdpInventory.targets.length > 0;
+}
+
+function matchTargetForUrl(inventory, requestedUrl) {
+  if (!requestedUrl || !Array.isArray(inventory?.targets)) return null;
+  const wanted = new URL(requestedUrl);
+  const candidates = inventory.targets.filter((target) => {
+    try {
+      const actual = new URL(target.url);
+      if (actual.hostname === wanted.hostname) return true;
+      if (wanted.hostname.endsWith('.google') && actual.hostname === 'accounts.google.com') return true;
+      return false;
+    } catch {
+      return false;
+    }
+  });
+  return candidates[0] || null;
+}
+
+async function readCefInventorySafe(execNative, execTargets, executable) {
+  const cdpStatus = await execNative(executable, ['browser', 'cdp']).catch(() => null);
+  const surface = cdpStatus?.surfaces?.find((item) => item.id === 'chrome_sites') || null;
+  let inventory = null;
+  if (surface && ['available', 'recorded_endpoint_process_verified'].includes(surface.connection_status)) {
+    inventory = await execTargets(executable, 'chrome_sites').catch(() => null);
+  }
+  return { surface, inventory };
+}
+
+export async function ensureBrowser(executable, options = {}, dependencies = {}) {
+  const wait = dependencies.delay || defaultDelay;
+  const execNative = dependencies.native || native;
+  const execSelectSession = dependencies.selectSession || selectSession;
+  const execSubmit = dependencies.submit || submit;
+  const execTargets = dependencies.targets || targets;
+  const execStartDesktop = dependencies.startDesktop || startDesktop;
+  const listProcesses = dependencies.listProcesses || ((exe) => listTrackContentProcesses(exe));
+  const stopProcesses =
+    dependencies.stopProcesses ||
+    ((procs) =>
+      stopTrackContentProcessesForced(procs, {
+        listProcesses: () => listProcesses(executable),
+        delay: wait,
+        killPid: dependencies.killPid,
+        closeMainWindow: dependencies.closeMainWindow,
+      }));
+
+  const force = Boolean(options.force);
+  const forceRestart = Boolean(options.restart);
+  const timeoutMs = parseTimeoutMs(options.timeoutMs);
+  const requestedUrl = normalizeTargetUrl(options.url);
+  const submitOptions = {
+    ...(options.agentId ? { agentId: options.agentId } : {}),
+    ...(options.sessionId ? { sessionId: options.sessionId } : {}),
+  };
+  const deadline = Date.now() + timeoutMs;
+
+  let actionTaken = 'reused';
+  let forcedRecoveryReport = null;
+
+  const forceStopAndWaitForSessionPurge = async (knownProcs) => {
+    const procsToStop = knownProcs?.length ? knownProcs : await listProcesses(executable);
+    const killedSet = new Set(procsToStop.map((p) => p.pid));
+    forcedRecoveryReport = await stopProcesses(procsToStop);
+    actionTaken = 'forced_restart';
+    // SQLite desktop status retains dead session heartbeats for ~5s; wait for them
+    // to purge before inspecting desktop status / calling startDesktop.
+    const purgeDeadline = Date.now() + 8_000;
+    let latestStatus = { sessions: [] };
+    while (Date.now() < purgeDeadline) {
+      latestStatus = await execNative(executable, ['desktop', 'status']).catch(() => ({ sessions: [] }));
+      const stillGhost = (latestStatus?.sessions || []).some(
+        (s) => !s.process_id || killedSet.has(Number(s.process_id)),
+      );
+      if (!stillGhost) break;
+      await wait(400);
+    }
+    return latestStatus;
+  };
+
+  const attemptEnsure = async (allowForceRetry) => {
+    let status = null;
+    let statusError = null;
+    try {
+      status = await execNative(executable, ['desktop', 'status']);
+      if (status.protocol !== 'track-content-desktop-live' || status.schema_version !== 1) {
+        throw new Error('Binaire incompatible avec le canal Desktop live.');
+      }
+    } catch (error) {
+      if (!force && !forceRestart) throw error;
+      statusError = error;
+    }
+
+    const activeSessions = Array.isArray(status?.sessions) ? status.sessions : [];
+    const { surface: initialSurface, inventory: initialInventory } = status
+      ? await readCefInventorySafe(execNative, execTargets, executable)
+      : { surface: null, inventory: null };
+
+    const hasExplicitSession = Boolean(options.sessionId);
+    const chosenExisting = hasExplicitSession
+      ? activeSessions.find((s) => s.session_id === options.sessionId) || null
+      : activeSessions.length === 1
+        ? activeSessions[0]
+        : null;
+    const existingRuntime = chosenExisting?.state?.browser_profiles?.runtime;
+
+    const cefUnhealthyOrStuck =
+      Boolean(chosenExisting) &&
+      (existingRuntime?.state === 'closing' ||
+        Boolean(existingRuntime?.error) ||
+        Boolean(existingRuntime?.closing_error) ||
+        Boolean(existingRuntime?.presentation_error) ||
+        (existingRuntime?.state === 'running' &&
+          ['browser_not_running', 'endpoint_unavailable', 'runtime_protocol_mismatch'].includes(
+            initialSurface?.connection_status,
+          )));
+
+    let procs = [];
+    if (force || forceRestart || activeSessions.length !== 1 || cefUnhealthyOrStuck) {
+      procs = await listProcesses(executable);
+    }
+
+    const desktopHungOrDuplicate =
+      (activeSessions.length === 0 && procs.some((p) => p.name === 'track-content-desktop.exe' || p.name === 'track-content-browser.exe')) ||
+      (activeSessions.length > 1 && !hasExplicitSession);
+
+    if ((desktopHungOrDuplicate || forceRestart || (force && cefUnhealthyOrStuck)) && !force && !forceRestart) {
+      if (activeSessions.length > 1 && !hasExplicitSession) {
+        throw new Error(
+          'Plusieurs fenêtres Track Content Desktop sont ouvertes. Utiliser --session-id ou relancer avec --force.',
+        );
+      }
+      if (desktopHungOrDuplicate) {
+        throw new Error(
+          'Un processus Track Content Desktop/Browser est déjà actif mais ne répond pas sur le canal live. Relancer avec --force pour forcer une relance propre.',
+        );
+      }
+    }
+
+    if (forceRestart || (force && (Boolean(statusError) || desktopHungOrDuplicate || cefUnhealthyOrStuck))) {
+      status = await forceStopAndWaitForSessionPurge(procs);
+    }
+
+    if (!Array.isArray(status.sessions) || status.sessions.length === 0) {
+      const started = await execStartDesktop(executable, {
+        timeoutMs: Math.min(45_000, Math.max(15_000, deadline - Date.now())),
+      });
+      if (!started.session_ready) {
+        throw new Error(started.message || 'Le binaire Desktop s’est lancé sans ouvrir de session live.');
+      }
+      if (actionTaken === 'reused') actionTaken = 'started_desktop_and_browser';
+    }
+
+    let session = await execSelectSession(executable, options.sessionId);
+    const profiles = session.state?.browser_profiles;
+    const targetProfile = resolveBrowserProfile(profiles, options.browserProfile);
+    let runtime = profiles?.runtime;
+
+    if (runtime?.controlled === false || (await readCefInventorySafe(execNative, execTargets, executable)).surface?.connection_status === 'manual_browser') {
+      if (!force) {
+        return {
+          schema_version: 1,
+          ok: false,
+          status: 'manual_handoff',
+          session_id: session.session_id,
+          browser_profile: targetProfile ? { id: targetProfile.id, name: targetProfile.name } : null,
+          message: 'Le navigateur est en mode manuel (vérification humaine ou connexion Google). Terminer l’étape ou relancer avec --force.',
+          human_action: {
+            kind: 'manual_browser',
+            resume: ['node', 'native/track-content-desktop/agent-control.mjs', 'browser-ensure', ...(force ? ['--force'] : [])],
+          },
+        };
+      }
+      await execSubmit(
+        executable,
+        { session_id: session.session_id, command: { action: 'browser_mode', controlled: true } },
+        submitOptions,
+      );
+      if (actionTaken === 'reused') actionTaken = 'resumed_controlled';
+    }
+
+    if (targetProfile && profiles?.active_session_id !== targetProfile.id && runtime?.state === 'running') {
+      await execSubmit(
+        executable,
+        {
+          session_id: session.session_id,
+          command: { action: 'browser_control', operation: { action: 'switch_session', session_id: targetProfile.id } },
+        },
+        submitOptions,
+      );
+    }
+
+    const currentCef = await readCefInventorySafe(execNative, execTargets, executable);
+    const alreadyHealthy = isCefReady(profiles, currentCef.surface, currentCef.inventory);
+    const existingTargetMatch = matchTargetForUrl(currentCef.inventory, requestedUrl);
+
+    if (!alreadyHealthy || (requestedUrl && !existingTargetMatch)) {
+      if (actionTaken === 'reused') actionTaken = 'started_browser';
+      // Always wake CEF with a valid HTTP(S) URL via `browser_navigate` when stopped
+      // because `about:blank` / `open_page_in_session` on cold start can hit the
+      // startup router check before the helper session exists.
+      const wakeUrl = requestedUrl || DEFAULT_WAKE_URL;
+      const cefRunning = runtime?.state === 'running' && runtime?.process_alive === true;
+      const canTargetSession = Boolean(
+        cefRunning && targetProfile && Array.isArray(profiles?.sessions) && profiles.sessions.length > 0,
+      );
+      const navCommand = canTargetSession
+        ? { action: 'browser_navigate_in_session', url: wakeUrl, browser_session_id: targetProfile.id }
+        : { action: 'browser_navigate', url: wakeUrl };
+      await execSubmit(executable, { session_id: session.session_id, command: navCommand }, submitOptions);
+    }
+
+    let lastSurface = null;
+    let lastInventory = null;
+    while (Date.now() < deadline) {
+      session = await execSelectSession(executable, session.session_id);
+      const latestProfiles = session.state?.browser_profiles;
+      const cefState = await readCefInventorySafe(execNative, execTargets, executable);
+      lastSurface = cefState.surface;
+      lastInventory = cefState.inventory;
+
+      if (lastSurface?.connection_status === 'manual_browser' && !force) {
+        return {
+          schema_version: 1,
+          ok: false,
+          status: 'manual_handoff',
+          session_id: session.session_id,
+          browser_profile: targetProfile ? { id: targetProfile.id, name: targetProfile.name } : null,
+          message: 'Le navigateur est passé en mode manuel pendant le démarrage.',
+        };
+      }
+
+      if (isCefReady(latestProfiles, lastSurface, lastInventory)) {
+        if (targetProfile && latestProfiles?.active_session_id !== targetProfile.id) {
+          await execSubmit(
+            executable,
+            {
+              session_id: session.session_id,
+              command: { action: 'browser_control', operation: { action: 'switch_session', session_id: targetProfile.id } },
+            },
+            submitOptions,
+          ).catch(() => {});
+        }
+        const matched = matchTargetForUrl(lastInventory, requestedUrl);
+        if (!requestedUrl || matched) {
+          const redirectedToLogin =
+            matched &&
+            (() => {
+              try {
+                return new URL(matched.url).hostname === 'accounts.google.com';
+              } catch {
+                return false;
+              }
+            })();
+          return {
+            schema_version: 1,
+            ok: true,
+            status: redirectedToLogin ? 'login_required' : 'ready',
+            action_taken: actionTaken,
+            forced_recovery: forcedRecoveryReport,
+            executable,
+            session_id: session.session_id,
+            browser_profile: targetProfile ? { id: targetProfile.id, name: targetProfile.name } : null,
+            cdp_endpoint: lastSurface.endpoint,
+            targets_count: lastInventory.targets.length,
+            matched_target: matched ? { id: matched.id, title: matched.title, url: matched.url } : null,
+            targets: lastInventory.targets.map((t) => ({ id: t.id, title: t.title, url: t.url })),
+          };
+        }
+      }
+
+      const latestRuntime = latestProfiles?.runtime;
+      const stoppedWithFailure =
+        latestRuntime?.state === 'stopped' &&
+        !latestRuntime?.pending_open &&
+        (Boolean(latestRuntime?.error) || Boolean(latestRuntime?.closing_error));
+      const stuckInError =
+        latestRuntime?.state === 'closing' ||
+        Boolean(latestRuntime?.presentation_error) ||
+        stoppedWithFailure;
+      if (stuckInError && allowForceRetry && force && Date.now() + 10_000 < deadline) {
+        await forceStopAndWaitForSessionPurge();
+        return attemptEnsure(false);
+      }
+
+      await wait(500);
+    }
+
+    if (force) {
+      throw new Error(
+        `Le navigateur CEF n’a pas atteint l’état prêt en ${timeoutMs} ms même après relance forcée (${lastSurface?.connection_status || 'inconnu'}).`,
+      );
+    }
+    throw new Error(
+      `Le navigateur CEF n’a pas atteint l’état prêt en ${timeoutMs} ms (${lastSurface?.connection_status || 'inconnu'}). Relancer avec --force si une fenêtre ou un helper CEF est bloqué.`,
+    );
+  };
+
+  return attemptEnsure(true);
+}

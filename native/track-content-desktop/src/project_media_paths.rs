@@ -130,6 +130,19 @@ impl ProjectMediaPaths {
         ensure_directory_path(&self.root, std::iter::once(self.folder_id.as_str()).chain(category.components().iter().copied()))
     }
 
+    pub(crate) fn ensure_render_tier_directory(&self, tier_dir: &str) -> Result<PathBuf, String> {
+        if !matches!(
+            tier_dir,
+            "animatics_144p" | "previews_240p" | "previews_360p" | "finals_1080p"
+        ) {
+            return Err("Dossier de palier de rendu non reconnu.".to_owned());
+        }
+        ensure_directory_path(
+            &self.root,
+            [self.folder_id.as_str(), "04_rendus", tier_dir],
+        )
+    }
+
     /// Returns an existing canonical category folder without creating it.
     /// A missing folder is a normal empty-library state; links and non-directory
     /// path components remain errors.

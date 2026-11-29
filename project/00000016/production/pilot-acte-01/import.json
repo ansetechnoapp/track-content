@@ -1,0 +1,810 @@
+{
+  "schema_version": 1,
+  "project_id": "projet-93c33ff9-7199-4c6b-9bac-4342b2502069",
+  "expected_revision": 8,
+  "request_id": "6cb8e122-6b24-4978-8b8d-b6a619a7416f",
+  "candidates": [
+    {
+      "candidate_id": "2b449226-12e1-4896-a205-6ae0166a2947",
+      "kind": "video",
+      "title": "Vallee forestiere Haute-Savoie (ouverture)",
+      "description": "Plan d'ouverture aerien sur la vallee boisee de la Combe d Ire.",
+      "rationale": "Plan d'ouverture aerien sur la vallee boisee de la Combe d Ire.",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://pixabay.com/videos/id-305242/",
+      "provider": "pixabay",
+      "creator": "tham_ms",
+      "license": "Pixabay License",
+      "declared_use": "own_or_licensed",
+      "credit": "tham_ms",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\b-roll\\SC01_BROLL_pixabay-vallee-305242_raw.mp4",
+      "media_sha256": "c9c1baf885da678537ace35d7443a687a313e6e1b523e14df56fc2a911920bee",
+      "media_duration_us": 12700000,
+      "media_width": 3840,
+      "media_height": 2160,
+      "media_fps_num": 30,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "16761017-7f04-4dba-b94a-28ef10eb0fc9"
+      ],
+      "source_skill": "search_stock_video_public",
+      "perceptual_hash": "",
+      "ai_generated": false,
+      "linked_clip_id": null
+    },
+    {
+      "candidate_id": "7c8a88c6-bd9e-4ba9-896f-9265bdde643b",
+      "kind": "image",
+      "title": "Combe d'Ire @ Chevaline",
+      "description": "Illustration specifique du beat 2 ( d'Ire, au-dessus du lac d'Annecy, le goudron s'arrête. Un p)",
+      "rationale": "Illustration specifique du beat 2 ( d'Ire, au-dessus du lac d'Annecy, le goudron s'arrête. Un p)",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://commons.wikimedia.org/wiki/File%3ACombe_d'Ire_%40_Chevaline_(51087448467).jpg",
+      "provider": "wikimedia",
+      "creator": "Guilhem Vellut",
+      "license": "CC BY 2.0",
+      "declared_use": "own_or_licensed",
+      "credit": "Guilhem Vellut",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\images\\ACT1_01_combe_d_ire_chevaline.jpg",
+      "media_sha256": "6a7b62af73294558cc37780551d815ce2b0542263758d9c5fe84216e0269612a",
+      "media_duration_us": 0,
+      "media_width": 0,
+      "media_height": 0,
+      "media_fps_num": 0,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "fb98e18c-900c-421a-a5cb-6f6b16415f47"
+      ],
+      "source_skill": "search_wikimedia_archives",
+      "perceptual_hash": "85853b5bcce0879d",
+      "ai_generated": false,
+      "linked_clip_id": null
+    },
+    {
+      "candidate_id": "5c1add49-d839-4ea8-beeb-e2e5735a969c",
+      "kind": "image",
+      "title": "Chevaline (51018156305)",
+      "description": "Illustration specifique du beat 3 ( un mur de sapins. Peu avant 16 heures, un cycliste britanni)",
+      "rationale": "Illustration specifique du beat 3 ( un mur de sapins. Peu avant 16 heures, un cycliste britanni)",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://commons.wikimedia.org/wiki/File%3AChevaline_(51018156305).jpg",
+      "provider": "wikimedia",
+      "creator": "Guilhem Vellut",
+      "license": "CC BY 2.0",
+      "declared_use": "own_or_licensed",
+      "credit": "Guilhem Vellut",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\images\\ACT1_02_chevaline_village_a.jpg",
+      "media_sha256": "32d6bbcc2cf9fedd13f6121dfc31ea771e3018f6a0fcf950761c3a16962df94b",
+      "media_duration_us": 0,
+      "media_width": 0,
+      "media_height": 0,
+      "media_fps_num": 0,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "00e55361-c32a-46d8-9d23-7979fc153cce"
+      ],
+      "source_skill": "search_wikimedia_archives",
+      "perceptual_hash": "d401db9fc2926796",
+      "ai_generated": false,
+      "linked_clip_id": null
+    },
+    {
+      "candidate_id": "10292a93-0b10-4485-b367-a8eb0698b390",
+      "kind": "image",
+      "title": "Chevaline (51018156405)",
+      "description": "Illustration specifique du beat 4 ( Force, y débouche au terme de la montée. Il s'attend au sil)",
+      "rationale": "Illustration specifique du beat 4 ( Force, y débouche au terme de la montée. Il s'attend au sil)",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://commons.wikimedia.org/wiki/File%3AChevaline_(51018156405).jpg",
+      "provider": "wikimedia",
+      "creator": "Guilhem Vellut",
+      "license": "CC BY 2.0",
+      "declared_use": "own_or_licensed",
+      "credit": "Guilhem Vellut",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\images\\ACT1_03_chevaline_route_b.jpg",
+      "media_sha256": "be1089c7ae9f7c9e8d7034ed8f3a3f0f109232cd5791ac8f82abd620b36a824f",
+      "media_duration_us": 0,
+      "media_width": 0,
+      "media_height": 0,
+      "media_fps_num": 0,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "b1c50f93-dc24-47b4-99dd-de6e405a1e95"
+      ],
+      "source_skill": "search_wikimedia_archives",
+      "perceptual_hash": "ecc6c0f047be807e",
+      "ai_generated": false,
+      "linked_clip_id": null
+    },
+    {
+      "candidate_id": "6c1c455d-7076-482e-8bcb-9e4214f20d9f",
+      "kind": "image",
+      "title": "Chevaline (51087342776)",
+      "description": "Illustration specifique du beat 5 ( découvre un break BMW enfoncé dans le talus, le moteur enco)",
+      "rationale": "Illustration specifique du beat 5 ( découvre un break BMW enfoncé dans le talus, le moteur enco)",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://commons.wikimedia.org/wiki/File%3AChevaline_(51087342776).jpg",
+      "provider": "wikimedia",
+      "creator": "Guilhem Vellut",
+      "license": "CC BY 2.0",
+      "declared_use": "own_or_licensed",
+      "credit": "Guilhem Vellut",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\images\\ACT1_04_chevaline_vallee_c.jpg",
+      "media_sha256": "3e0bd73c8975026357da1a764ad7d4b870aa27d4e276c523062fcdd10f9374fa",
+      "media_duration_us": 0,
+      "media_width": 0,
+      "media_height": 0,
+      "media_fps_num": 0,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "d2864d23-52bb-44f9-a339-b58c4e17127a"
+      ],
+      "source_skill": "search_wikimedia_archives",
+      "perceptual_hash": "dffd8dcc13810531",
+      "ai_generated": false,
+      "linked_clip_id": null
+    },
+    {
+      "candidate_id": "0c1b29c5-bdc8-4827-983e-367fab4a7d05",
+      "kind": "image",
+      "title": "Chevaline (51018157645)",
+      "description": "Illustration specifique du beat 6 ( Des corps. Quatre personnes sont mortes. Une fillette de se)",
+      "rationale": "Illustration specifique du beat 6 ( Des corps. Quatre personnes sont mortes. Une fillette de se)",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://commons.wikimedia.org/wiki/File%3AChevaline_(51018157645).jpg",
+      "provider": "wikimedia",
+      "creator": "Guilhem Vellut",
+      "license": "CC BY 2.0",
+      "declared_use": "own_or_licensed",
+      "credit": "Guilhem Vellut",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\images\\ACT1_05_chevaline_entree_d.jpg",
+      "media_sha256": "7a9ba56ba16c78f2aa836e5fc20a5e46320a44862729f1c9c03dc306d9fc0c30",
+      "media_duration_us": 0,
+      "media_width": 0,
+      "media_height": 0,
+      "media_fps_num": 0,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "ddb88120-7f3c-4f90-87af-036e27768344"
+      ],
+      "source_skill": "search_wikimedia_archives",
+      "perceptual_hash": "cd3cc9ccbc3143c6",
+      "ai_generated": false,
+      "linked_clip_id": null
+    },
+    {
+      "candidate_id": "63854da5-cffc-48d7-b478-665a1af5b230",
+      "kind": "image",
+      "title": "Doussard (51083904968)",
+      "description": "Illustration specifique du beat 7 ( une deuxième, âgée de quatre ans, ne sera retrouvée que plu)",
+      "rationale": "Illustration specifique du beat 7 ( une deuxième, âgée de quatre ans, ne sera retrouvée que plu)",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://commons.wikimedia.org/wiki/File%3ADoussard_(51083904968).jpg",
+      "provider": "wikimedia",
+      "creator": "Guilhem Vellut",
+      "license": "CC BY 2.0",
+      "declared_use": "own_or_licensed",
+      "credit": "Guilhem Vellut",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\images\\ACT1_06_doussard_haut_savoie.jpg",
+      "media_sha256": "4fa665fda92cac0ecef13a30a77bc4bbaeb54ec3bebd34c634e150cb2edaee0c",
+      "media_duration_us": 0,
+      "media_width": 0,
+      "media_height": 0,
+      "media_fps_num": 0,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "b832dad6-dfb6-4506-b314-86972107c605"
+      ],
+      "source_skill": "search_wikimedia_archives",
+      "perceptual_hash": "8c8eb33a4e4b39b4",
+      "ai_generated": false,
+      "linked_clip_id": null
+    },
+    {
+      "candidate_id": "e0c1a3f0-0026-4436-bbe3-e8944052565b",
+      "kind": "image",
+      "title": "Foret de Lanfon",
+      "description": "Illustration specifique du beat 8 (On peut facilement raconter cette affaire comme une histoire)",
+      "rationale": "Illustration specifique du beat 8 (On peut facilement raconter cette affaire comme une histoire)",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://commons.wikimedia.org/wiki/File%3AFor%C3%AAt_de_Lanfon_(50934635028).jpg",
+      "provider": "wikimedia",
+      "creator": "Guilhem Vellut",
+      "license": "CC BY 2.0",
+      "declared_use": "own_or_licensed",
+      "credit": "Guilhem Vellut",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\images\\ACT1_07_foret_de_lanfon.jpg",
+      "media_sha256": "18fb9cd575362a350487e554165d2ab3592e5e25bac43345ffda78ac5ccaabc5",
+      "media_duration_us": 0,
+      "media_width": 0,
+      "media_height": 0,
+      "media_fps_num": 0,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "53a7699c-7632-4067-b140-f2d3cc11988b"
+      ],
+      "source_skill": "search_wikimedia_archives",
+      "perceptual_hash": "c785913637cb6d50",
+      "ai_generated": false,
+      "linked_clip_id": null
+    },
+    {
+      "candidate_id": "54b16826-e96f-432b-ba3b-56f4d3ec017b",
+      "kind": "image",
+      "title": "Piste cyclable Annecy-Faverges",
+      "description": "Illustration specifique du beat 9 ( nette. Mais les sources publiques laissent plusieurs questi)",
+      "rationale": "Illustration specifique du beat 9 ( nette. Mais les sources publiques laissent plusieurs questi)",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://commons.wikimedia.org/wiki/File%3APiste_cyclable_Annecy-Faverges_(Haute-Savoie)_-_panoramio.jpg",
+      "provider": "wikimedia",
+      "creator": "Eric Bajart",
+      "license": "CC BY-SA 3.0",
+      "declared_use": "own_or_licensed",
+      "credit": "Eric Bajart",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\images\\ACT1_08_piste_cyclable_annecy.jpg",
+      "media_sha256": "19971739be10fa4e99c1935d126347b57e6871887af683049ab61f23c36b0e8c",
+      "media_duration_us": 0,
+      "media_width": 0,
+      "media_height": 0,
+      "media_fps_num": 0,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "f299a418-3913-4227-b18e-c7413cda5b06"
+      ],
+      "source_skill": "search_wikimedia_archives",
+      "perceptual_hash": "c36fc609f441fcb0",
+      "ai_generated": false,
+      "linked_clip_id": null
+    },
+    {
+      "candidate_id": "7ecdd07d-79e4-4927-b800-2292b72e776c",
+      "kind": "image",
+      "title": "Dent du Corbeau @ Lac Annecy",
+      "description": "Illustration specifique du beat 10 ( les déductions et ce qui demeure inconnu. Je vous en donne )",
+      "rationale": "Illustration specifique du beat 10 ( les déductions et ce qui demeure inconnu. Je vous en donne )",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://commons.wikimedia.org/wiki/File%3ADent_du_Corbeau_%40_Lauzi%C3%A8re_mountains_%40_Lake_Annecy_%40_Annecy-le-Vieux_%2849472193751%29.jpg",
+      "provider": "wikimedia",
+      "creator": "Guilhem Vellut",
+      "license": "CC BY 2.0",
+      "declared_use": "own_or_licensed",
+      "credit": "Guilhem Vellut",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\images\\ACT1_09_dent_du_corbeau_annecy.jpg",
+      "media_sha256": "331aa2528105c857de95517e6368cdb5ec1a86b6e41d72a03484423baca2c371",
+      "media_duration_us": 0,
+      "media_width": 0,
+      "media_height": 0,
+      "media_fps_num": 0,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "7732851c-632a-422f-8ca2-43f6490c911d"
+      ],
+      "source_skill": "search_wikimedia_archives",
+      "perceptual_hash": "8ce3e37d9cc26129",
+      "ai_generated": false,
+      "linked_clip_id": null
+    },
+    {
+      "candidate_id": "7e48eb65-c03d-4b91-8346-232aad831e00",
+      "kind": "image",
+      "title": "Annecy-palais2",
+      "description": "Illustration specifique du beat 11 (Combien de temps a duré la fusillade ? En 2025, la presse ra)",
+      "rationale": "Illustration specifique du beat 11 (Combien de temps a duré la fusillade ? En 2025, la presse ra)",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://commons.wikimedia.org/wiki/File%3AAnnecy-palais2.jpg",
+      "provider": "wikimedia",
+      "creator": "Wikimedia",
+      "license": "CC BY-SA 3.0",
+      "declared_use": "own_or_licensed",
+      "credit": "Wikimedia",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\images\\ACT1_10_annecy_palais_justice.jpg",
+      "media_sha256": "88a0a4a574ff71d9ecc14e10fae970fb840746447b356c4a6a352c0d3c94b7ad",
+      "media_duration_us": 0,
+      "media_width": 0,
+      "media_height": 0,
+      "media_fps_num": 0,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "9209c11b-64bd-448a-9469-881a2803fe24"
+      ],
+      "source_skill": "search_wikimedia_archives",
+      "perceptual_hash": "e93f507c2e4198e6",
+      "ai_generated": false,
+      "linked_clip_id": null
+    },
+    {
+      "candidate_id": "19593918-39e1-422e-ba4b-00188f8f5979",
+      "kind": "image",
+      "title": "Luger P08",
+      "description": "Illustration specifique du beat 12 ( 90 secondes pour une série de 21 tirs, à la suite d'une rec)",
+      "rationale": "Illustration specifique du beat 12 ( 90 secondes pour une série de 21 tirs, à la suite d'une rec)",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://commons.wikimedia.org/wiki/File%3ALuger_P08_(6971793777).jpg",
+      "provider": "wikimedia",
+      "creator": "Askild Antonsen",
+      "license": "CC BY 2.0",
+      "declared_use": "own_or_licensed",
+      "credit": "Askild Antonsen",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\images\\ACT1_11_luger_p08.jpg",
+      "media_sha256": "8aa2f334a3da04a822d0edfd3b2e9f53db0f7d2df8971a95d64af5e4d6c9dfa3",
+      "media_duration_us": 0,
+      "media_width": 0,
+      "media_height": 0,
+      "media_fps_num": 0,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "ca034d06-84f0-43be-bc02-0fa92cab3e77"
+      ],
+      "source_skill": "search_wikimedia_archives",
+      "perceptual_hash": "e9369acc94f23929",
+      "ai_generated": false,
+      "linked_clip_id": null
+    },
+    {
+      "candidate_id": "9c4e5c5c-044c-4b6c-9354-37d52ee473df",
+      "kind": "image",
+      "title": "Luger IMG 6768-retouched",
+      "description": "Illustration specifique du beat 13 ( pas la durée totale entre l'arrivée des victimes et l'appel)",
+      "rationale": "Illustration specifique du beat 13 ( pas la durée totale entre l'arrivée des victimes et l'appel)",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://commons.wikimedia.org/wiki/File%3ALuger_IMG_6768-retouched.jpg",
+      "provider": "wikimedia",
+      "creator": "Rama",
+      "license": "CC BY-SA 2.0 fr",
+      "declared_use": "own_or_licensed",
+      "credit": "Rama",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\images\\ACT1_12_luger_profile.jpg",
+      "media_sha256": "2ca085f1f2f6f1540a2d81275d231c7d6d6163b4455e41277228ed390a154b08",
+      "media_duration_us": 0,
+      "media_width": 0,
+      "media_height": 0,
+      "media_fps_num": 0,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "4625a1c8-bd90-40c1-b688-e44f67889939"
+      ],
+      "source_skill": "search_wikimedia_archives",
+      "perceptual_hash": "eb2592d885c2b17b",
+      "ai_generated": false,
+      "linked_clip_id": null
+    },
+    {
+      "candidate_id": "edbd8fad-0ca1-4561-a25a-0cf9a932c187",
+      "kind": "image",
+      "title": "9x19mm Parabellum",
+      "description": "Illustration specifique du beat 14 ( retrouvées. Des articles ultérieurs parlent de 21 tirs ou p)",
+      "rationale": "Illustration specifique du beat 14 ( retrouvées. Des articles ultérieurs parlent de 21 tirs ou p)",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://commons.wikimedia.org/wiki/File%3A9_%C3%97_19_mm_Parabellum.jpg",
+      "provider": "wikimedia",
+      "creator": "Wikimedia",
+      "license": "CC BY-SA 3.0",
+      "declared_use": "own_or_licensed",
+      "credit": "Wikimedia",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\images\\ACT1_13_cartouches_parabellum.jpg",
+      "media_sha256": "da6574465d8f7cb82f40caaffe39b02a86783c0db99f64eca32000b077e1239e",
+      "media_duration_us": 0,
+      "media_width": 0,
+      "media_height": 0,
+      "media_fps_num": 0,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "584a6bd8-25dd-44f6-89a2-477b0be17d8a"
+      ],
+      "source_skill": "search_wikimedia_archives",
+      "perceptual_hash": "80d3df7c20d31fa4",
+      "ai_generated": false,
+      "linked_clip_id": null
+    },
+    {
+      "candidate_id": "4120128a-f44d-46f7-a84f-bfecab19e0ad",
+      "kind": "image",
+      "title": "Foggy frosty morning",
+      "description": "Illustration specifique du beat 15 ( nécessairement la même chose, et les sources publiques cons)",
+      "rationale": "Illustration specifique du beat 15 ( nécessairement la même chose, et les sources publiques cons)",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://www.flickr.com/photos/197207264@N02/52579032349",
+      "provider": "openverse",
+      "creator": "azxa661",
+      "license": "Public Domain Mark 1.0",
+      "declared_use": "own_or_licensed",
+      "credit": "azxa661",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\images\\ACT1_16_foggy_riverbank.jpg",
+      "media_sha256": "9673dc76bb886a2f41aee2094772a451bb18e0941b83b495826042d31697e311",
+      "media_duration_us": 0,
+      "media_width": 0,
+      "media_height": 0,
+      "media_fps_num": 0,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "5e0dfcff-1886-416c-bc45-412995f7740f"
+      ],
+      "source_skill": "search_wikimedia_archives",
+      "perceptual_hash": "89f609b659a69966",
+      "ai_generated": false,
+      "linked_clip_id": null
+    },
+    {
+      "candidate_id": "7cd1094c-f33d-43db-a686-1d0b258ce738",
+      "kind": "image",
+      "title": "Alpine lake & forest",
+      "description": "Illustration specifique du beat 16 ( en 2024 oriente vers un pistolet suisse de type Luger P06/2)",
+      "rationale": "Illustration specifique du beat 16 ( en 2024 oriente vers un pistolet suisse de type Luger P06/2)",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://www.flickr.com/photos/66741228@N05/52236413898",
+      "provider": "openverse",
+      "creator": "Bonnie Moreland",
+      "license": "Public Domain Mark 1.0",
+      "declared_use": "own_or_licensed",
+      "credit": "Bonnie Moreland",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\images\\ACT1_17_alpine_road_oregon.jpg",
+      "media_sha256": "5155cd3199dd281608f6145677241413d469be057a739f51fdd347a98c35bceb",
+      "media_duration_us": 0,
+      "media_width": 0,
+      "media_height": 0,
+      "media_fps_num": 0,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "49501d95-7753-4f86-8d17-109afc2e54b7"
+      ],
+      "source_skill": "search_wikimedia_archives",
+      "perceptual_hash": "8880e07e7e9f9b91",
+      "ai_generated": false,
+      "linked_clip_id": null
+    },
+    {
+      "candidate_id": "6e5455cb-d229-449d-9b77-89923660b74e",
+      "kind": "image",
+      "title": "Stopwatch illustration",
+      "description": "Illustration specifique du beat 17 ( Cette information ne suffit pas à reconstituer chaque geste)",
+      "rationale": "Illustration specifique du beat 17 ( Cette information ne suffit pas à reconstituer chaque geste)",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://www.rawpixel.com/image/9001903/image-illustrations-public-domain-technology",
+      "provider": "openverse",
+      "creator": "Rawpixel CC0",
+      "license": "CC0 1.0",
+      "declared_use": "own_or_licensed",
+      "credit": "Rawpixel CC0",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\images\\ACT1_18_stopwatch_dial.jpg",
+      "media_sha256": "72f367ba6bb046483aabb841d0b77fe35b3dfbdac40c2962c16bc6d8df0721b1",
+      "media_duration_us": 0,
+      "media_width": 0,
+      "media_height": 0,
+      "media_fps_num": 0,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "dcbc2ecf-45aa-4fdc-9c70-2ff8755c3202"
+      ],
+      "source_skill": "search_wikimedia_archives",
+      "perceptual_hash": "b0c6c7199961cee6",
+      "ai_generated": false,
+      "linked_clip_id": null
+    },
+    {
+      "candidate_id": "8db96bf9-615b-4404-8725-3a7f5770c4cd",
+      "kind": "image",
+      "title": "Lac d'Annecy (Openverse)",
+      "description": "Illustration specifique du beat 18 ( 2012, Le Monde rapportait que l'ordre des morts ne pouvait )",
+      "rationale": "Illustration specifique du beat 18 ( 2012, Le Monde rapportait que l'ordre des morts ne pouvait )",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://www.flickr.com/photos/11234074@N05/23101151235",
+      "provider": "openverse",
+      "creator": "Philippe Vieux-Jeanton",
+      "license": "CC BY 2.0",
+      "declared_use": "own_or_licensed",
+      "credit": "Philippe Vieux-Jeanton",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\images\\GLOBAL_IMG_openverse-lac-annecy-c83a16bc_raw.jpg",
+      "media_sha256": "9611e9e276d0b269cff47fa1e7ab3244a479972577c4bc12a692391070f34ecf",
+      "media_duration_us": 0,
+      "media_width": 0,
+      "media_height": 0,
+      "media_fps_num": 0,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "df93d8f7-0ba9-4cb0-b7a9-8f4bc331fcbd"
+      ],
+      "source_skill": "search_wikimedia_archives",
+      "perceptual_hash": "f5851e7dc10f9413",
+      "ai_generated": false,
+      "linked_clip_id": null
+    },
+    {
+      "candidate_id": "0dcc4dee-b034-4dd4-89b7-ea0a34aae5e0",
+      "kind": "image",
+      "title": "Route forestiere alpine",
+      "description": "Illustration specifique du beat 19 ( Le Parisien écrit que l'examen de la scène ferait penser à )",
+      "rationale": "Illustration specifique du beat 19 ( Le Parisien écrit que l'examen de la scène ferait penser à )",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://pixabay.com/photos/mountain-landscape-mountain-road-7476477/",
+      "provider": "pixabay",
+      "creator": "dendoktoor",
+      "license": "Pixabay License",
+      "declared_use": "own_or_licensed",
+      "credit": "dendoktoor",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\images\\GLOBAL_IMG_pixabay-route-7476477_raw.jpg",
+      "media_sha256": "3c282df568f73425e9f068b8f62a1092161a9e55760097e59a55a0d0af3c4680",
+      "media_duration_us": 0,
+      "media_width": 0,
+      "media_height": 0,
+      "media_fps_num": 0,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "606ba4b2-7ce7-4cf7-87e0-f704be1049a7"
+      ],
+      "source_skill": "search_wikimedia_archives",
+      "perceptual_hash": "94c3c236743c9b79",
+      "ai_generated": false,
+      "linked_clip_id": null
+    },
+    {
+      "candidate_id": "0d1cacf8-958c-476a-bb4d-d2af195826dd",
+      "kind": "image",
+      "title": "Sapins et foret alpine",
+      "description": "Illustration specifique du beat 20 (Quatre indices. Zéro certitude. Commençons par ceux qui sont)",
+      "rationale": "Illustration specifique du beat 20 (Quatre indices. Zéro certitude. Commençons par ceux qui sont)",
+      "recommendation_role": "recommended",
+      "query": "",
+      "source_url": "https://pixabay.com/photos/mountains-trees-landscape-nature-7294111/",
+      "provider": "pixabay",
+      "creator": "lecreusois",
+      "license": "Pixabay License",
+      "declared_use": "own_or_licensed",
+      "credit": "lecreusois",
+      "media_path": "C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000016\\01_sources\\images\\GLOBAL_IMG_pixabay-foret-7294111_raw.jpg",
+      "media_sha256": "784a323e4f5d92e68eb6c6c466eb48b2a7705e5a9962e43dafaf36ba90c7db83",
+      "media_duration_us": 0,
+      "media_width": 0,
+      "media_height": 0,
+      "media_fps_num": 0,
+      "media_fps_den": 1,
+      "passage_ids": [
+        "88e6dc2e-f1a2-41a1-96d9-9b316cc43ae2"
+      ],
+      "source_skill": "search_svg_vectors_icons",
+      "perceptual_hash": "87c66f0ec321f98a",
+      "ai_generated": false,
+      "linked_clip_id": null
+    }
+  ],
+  "placements": [
+    {
+      "placement_id": "93ed90e4-4243-4eeb-abf9-fca2b9a468e7",
+      "candidate_id": "2b449226-12e1-4896-a205-6ae0166a2947",
+      "passage_ids": [
+        "16761017-7f04-4dba-b94a-28ef10eb0fc9"
+      ],
+      "start_us": 411291,
+      "end_us": 5266667,
+      "source_in_us": 0,
+      "auto_approve": true
+    },
+    {
+      "placement_id": "233eb7cb-e02e-4d45-a531-98b20c89ce0d",
+      "candidate_id": "7c8a88c6-bd9e-4ba9-896f-9265bdde643b",
+      "passage_ids": [
+        "fb98e18c-900c-421a-a5cb-6f6b16415f47"
+      ],
+      "start_us": 5266667,
+      "end_us": 10690000,
+      "source_in_us": 0,
+      "auto_approve": true
+    },
+    {
+      "placement_id": "35a797ce-0e38-4647-8749-423c7554b2a7",
+      "candidate_id": "5c1add49-d839-4ea8-beeb-e2e5735a969c",
+      "passage_ids": [
+        "00e55361-c32a-46d8-9d23-7979fc153cce"
+      ],
+      "start_us": 10690000,
+      "end_us": 15580000,
+      "source_in_us": 0,
+      "auto_approve": true
+    },
+    {
+      "placement_id": "36d5a9f9-fafd-485a-b541-8a3c6c186363",
+      "candidate_id": "10292a93-0b10-4485-b367-a8eb0698b390",
+      "passage_ids": [
+        "b1c50f93-dc24-47b4-99dd-de6e405a1e95"
+      ],
+      "start_us": 15580000,
+      "end_us": 20430000,
+      "source_in_us": 0,
+      "auto_approve": true
+    },
+    {
+      "placement_id": "608b5e8f-16a7-4c47-a3e9-7eafbd501f9b",
+      "candidate_id": "6c1c455d-7076-482e-8bcb-9e4214f20d9f",
+      "passage_ids": [
+        "d2864d23-52bb-44f9-a339-b58c4e17127a"
+      ],
+      "start_us": 20430000,
+      "end_us": 25596000,
+      "source_in_us": 0,
+      "auto_approve": true
+    },
+    {
+      "placement_id": "bc9c0ae5-9522-4c43-b751-185962c63565",
+      "candidate_id": "0c1b29c5-bdc8-4827-983e-367fab4a7d05",
+      "passage_ids": [
+        "ddb88120-7f3c-4f90-87af-036e27768344"
+      ],
+      "start_us": 25596000,
+      "end_us": 30500000,
+      "source_in_us": 0,
+      "auto_approve": true
+    },
+    {
+      "placement_id": "61a537bd-d293-4b27-aec0-3fdea85602e2",
+      "candidate_id": "63854da5-cffc-48d7-b478-665a1af5b230",
+      "passage_ids": [
+        "b832dad6-dfb6-4506-b314-86972107c605"
+      ],
+      "start_us": 30500000,
+      "end_us": 34142040,
+      "source_in_us": 0,
+      "auto_approve": true
+    },
+    {
+      "placement_id": "81b4c47c-51a6-4f38-a129-56227193c321",
+      "candidate_id": "e0c1a3f0-0026-4436-bbe3-e8944052565b",
+      "passage_ids": [
+        "53a7699c-7632-4067-b140-f2d3cc11988b"
+      ],
+      "start_us": 34661123,
+      "end_us": 40160000,
+      "source_in_us": 0,
+      "auto_approve": true
+    },
+    {
+      "placement_id": "98546ec0-c67c-403c-a422-62313a85c390",
+      "candidate_id": "54b16826-e96f-432b-ba3b-56f4d3ec017b",
+      "passage_ids": [
+        "f299a418-3913-4227-b18e-c7413cda5b06"
+      ],
+      "start_us": 40160000,
+      "end_us": 45580000,
+      "source_in_us": 0,
+      "auto_approve": true
+    },
+    {
+      "placement_id": "b36b61c1-726e-44af-95ed-924776da07ec",
+      "candidate_id": "7ecdd07d-79e4-4927-b800-2292b72e776c",
+      "passage_ids": [
+        "7732851c-632a-422f-8ca2-43f6490c911d"
+      ],
+      "start_us": 45580000,
+      "end_us": 51498623,
+      "source_in_us": 0,
+      "auto_approve": true
+    },
+    {
+      "placement_id": "8b828879-d16e-4ca0-b348-3f77a0232346",
+      "candidate_id": "7e48eb65-c03d-4b91-8346-232aad831e00",
+      "passage_ids": [
+        "9209c11b-64bd-448a-9469-881a2803fe24"
+      ],
+      "start_us": 52029914,
+      "end_us": 57500000,
+      "source_in_us": 0,
+      "auto_approve": true
+    },
+    {
+      "placement_id": "ca265911-2426-40a3-960e-41600252192a",
+      "candidate_id": "19593918-39e1-422e-ba4b-00188f8f5979",
+      "passage_ids": [
+        "ca034d06-84f0-43be-bc02-0fa92cab3e77"
+      ],
+      "start_us": 57500000,
+      "end_us": 62980000,
+      "source_in_us": 0,
+      "auto_approve": true
+    },
+    {
+      "placement_id": "7c4f0b01-bbb1-454e-a6c3-397eec2d512c",
+      "candidate_id": "9c4e5c5c-044c-4b6c-9354-37d52ee473df",
+      "passage_ids": [
+        "4625a1c8-bd90-40c1-b688-e44f67889939"
+      ],
+      "start_us": 62980000,
+      "end_us": 68640000,
+      "source_in_us": 0,
+      "auto_approve": true
+    },
+    {
+      "placement_id": "88e317c2-44db-49b4-a89b-3d6811883dc3",
+      "candidate_id": "edbd8fad-0ca1-4561-a25a-0cf9a932c187",
+      "passage_ids": [
+        "584a6bd8-25dd-44f6-89a2-477b0be17d8a"
+      ],
+      "start_us": 68640000,
+      "end_us": 74040000,
+      "source_in_us": 0,
+      "auto_approve": true
+    },
+    {
+      "placement_id": "061def16-2d66-4064-9bd0-e6cdc78012a1",
+      "candidate_id": "4120128a-f44d-46f7-a84f-bfecab19e0ad",
+      "passage_ids": [
+        "5e0dfcff-1886-416c-bc45-412995f7740f"
+      ],
+      "start_us": 74040000,
+      "end_us": 80040000,
+      "source_in_us": 0,
+      "auto_approve": true
+    },
+    {
+      "placement_id": "7e3cda8f-e8f0-4267-8438-b32e402a6c92",
+      "candidate_id": "7cd1094c-f33d-43db-a686-1d0b258ce738",
+      "passage_ids": [
+        "49501d95-7753-4f86-8d17-109afc2e54b7"
+      ],
+      "start_us": 80320000,
+      "end_us": 86280000,
+      "source_in_us": 0,
+      "auto_approve": true
+    },
+    {
+      "placement_id": "a1c87b8b-d7c4-42d9-8f7e-66e2070b8ead",
+      "candidate_id": "6e5455cb-d229-449d-9b77-89923660b74e",
+      "passage_ids": [
+        "dcbc2ecf-45aa-4fdc-9c70-2ff8755c3202"
+      ],
+      "start_us": 86280000,
+      "end_us": 91980000,
+      "source_in_us": 0,
+      "auto_approve": true
+    },
+    {
+      "placement_id": "885ee6b7-5edd-4924-8b68-639e83791dbf",
+      "candidate_id": "8db96bf9-615b-4404-8725-3a7f5770c4cd",
+      "passage_ids": [
+        "df93d8f7-0ba9-4cb0-b7a9-8f4bc331fcbd"
+      ],
+      "start_us": 91980000,
+      "end_us": 97480000,
+      "source_in_us": 0,
+      "auto_approve": true
+    },
+    {
+      "placement_id": "306f2653-cb01-488a-8153-11db46eb410d",
+      "candidate_id": "0dcc4dee-b034-4dd4-89b7-ea0a34aae5e0",
+      "passage_ids": [
+        "606ba4b2-7ce7-4cf7-87e0-f704be1049a7"
+      ],
+      "start_us": 97480000,
+      "end_us": 103480000,
+      "source_in_us": 0,
+      "auto_approve": true
+    },
+    {
+      "placement_id": "50e0fc9b-cf37-4e85-ba86-abe206a70d80",
+      "candidate_id": "0d1cacf8-958c-476a-bb4d-d2af195826dd",
+      "passage_ids": [
+        "88e6dc2e-f1a2-41a1-96d9-9b316cc43ae2"
+      ],
+      "start_us": 105856829,
+      "end_us": 111272578,
+      "source_in_us": 0,
+      "auto_approve": true
+    }
+  ]
+}
