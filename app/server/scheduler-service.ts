@@ -34,7 +34,7 @@ export async function trackAllChannels(): Promise<ScheduleRunSummary> {
         : await collectChannel(tracked.channelUrl, { register: false, ownerUserId: tracked.ownerUserId });
       await markTrackedChannel(tracked.ownerUserId, tracked.channelId, undefined, tracked.platform);
       summary.succeeded += 1;
-      stats.itemsIngested += result.videos?.length ?? 1;
+      stats.itemsIngested += result.profile.contents.length;
       summary.channels.push({ channelId: result.channel.channelId, ok: true, message: "capture enregistrée" });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Erreur inconnue";

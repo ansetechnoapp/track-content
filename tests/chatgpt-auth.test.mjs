@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isChatGPTUserAllowed, isLocalDevelopmentRequest } from "../app/chatgpt-auth.ts";
+import { isChatGPTUserAllowed, isLocalDevelopmentRequest } from "../app/server/chatgpt-auth-policy.ts";
 
 test("isLocalDevelopmentRequest requires NODE_ENV=development, ENABLE_LOCAL_DEV_AUTH=1, and loopback host", () => {
   const previousNodeEnv = process.env.NODE_ENV;

@@ -52,7 +52,8 @@ export default function TrackDashboard({ basePath = "/v1" }: { basePath?: "/v1" 
     let active = true;
     void fetch("/api/watch", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
-      .then((payload: { cronHealth?: { status?: string; degradedPlatforms?: string[] } } | null) => {
+      .then((raw: unknown) => {
+        const payload = raw as { cronHealth?: { status?: string; degradedPlatforms?: string[] } } | null;
         if (!active || !payload?.cronHealth) return;
         if (payload.cronHealth.status === "degraded" && Array.isArray(payload.cronHealth.degradedPlatforms)) {
           setCronDegradedPlatforms(payload.cronHealth.degradedPlatforms);
