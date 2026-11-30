@@ -2,14 +2,12 @@ import type { VideoAnalysisReport } from "../domain/insights";
 import type { Platform } from "../domain/platform";
 import { fetchPublicContent } from "../lib/platform-adapters";
 import { tokenize, topTerms } from "./public-analysis-service";
+import { resolveOptionalD1Database } from "./d1-runtime";
 
-type RuntimeEnv = { DB?: D1Database };
-let runtimeEnvPromise: Promise<RuntimeEnv> | null = null;
 const memoryReports = new Map<string, VideoAnalysisReport>();
 
 async function database(): Promise<D1Database | undefined> {
-  if (!runtimeEnvPromise) runtimeEnvPromise = import("cloudflare:workers").then((module) => module.env as unknown as RuntimeEnv).catch(() => ({}));
-  return (await runtimeEnvPromise).DB;
+  return resolveOptionalD1Database();
 }
 export async function analyzePublicVideo(ownerUserId: string, rawUrl: string): Promise<VideoAnalysisReport> {
   const video = await fetchPublicContent(rawUrl);

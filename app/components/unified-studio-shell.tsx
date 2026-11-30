@@ -63,12 +63,17 @@ import type { AudioPipelineWorkspaceProps } from "./audio-pipeline-workspace";
 type UnifiedStudioShellProps = {
   workspace?: "content" | "tools";
   authenticatedOwnerKey?: string;
+  memoryModeActive?: boolean;
 };
 
 const NO_PROJECTS: ContentProductionProject[] = [];
 const NO_TREES: ThoughtTree[] = [];
 
-export default function UnifiedStudioShell({ workspace = "content", authenticatedOwnerKey }: UnifiedStudioShellProps) {
+export default function UnifiedStudioShell({
+  workspace = "content",
+  authenticatedOwnerKey,
+  memoryModeActive = false,
+}: UnifiedStudioShellProps) {
   const search = useSearchParams();
   const dispatch = useAppDispatch();
   const storedProjects = useAppSelector(selectProjects);
@@ -580,6 +585,7 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
           capcutInventory={capcutInventory}
           status={localStatus}
           capcutDeletionNotice={capcutDeletionNotice}
+          memoryModeActive={memoryModeActive}
           theme={theme}
           onSelectProject={selectProject}
           onManageProjects={() => {

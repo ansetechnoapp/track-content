@@ -13,14 +13,14 @@ export type VideoMetricSnapshot = {
   comments: number | null;
 };
 
+import { resolveOptionalD1Database } from "../server/d1-runtime";
+
 const memoryVideos = new Map<string, PublicContent>();
 const memoryMetrics = new Map<string, VideoMetricSnapshot[]>();
 let nextMetricId = 1;
-let runtimeEnvPromise: Promise<RuntimeEnv> | null = null;
 
 async function database(): Promise<D1Database | undefined> {
-  if (!runtimeEnvPromise) runtimeEnvPromise = import("cloudflare:workers").then((module) => module.env as unknown as RuntimeEnv).catch(() => ({}));
-  return (await runtimeEnvPromise).DB;
+  return resolveOptionalD1Database();
 }
 
 function videoKey(ownerUserId: string, platform: Platform, videoId: string): string {

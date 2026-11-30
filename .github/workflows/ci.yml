@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      web: ${{ steps.filter.outputs.web }}
+      rust: ${{ steps.filter.outputs.rust }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            web:
+              - 'app/**'
+              - 'db/**'
+              - 'drizzle/**'
+              - 'worker/**'
+              - 'tools/**'
+              - 'scripts/**'
+              - 'templates-hub/**'
+              - 'tests/**'
+              - 'types/**'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'vite.config.ts'
+              - 'tsconfig.json'
+            rust:
+              - 'native/track-content-desktop/**'
+
+  hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Guard forbidden files & lockfile drift
+        run: |
+          test ! -f bun.lock || (echo "bun.lock is forbidden, use pnpm" && exit 1)
+          test ! -f package-lock.json || (echo "package-lock.json is forbidden, use pnpm" && exit 1)
+          ! git ls-files | grep -E '(_probe\.png|-chat-.*\.md)$' || (echo "Debug/chat artifact tracked" && exit 1)
+
+  web-checks:
+    needs: changes
+    if: ${{ needs.changes.outputs.web == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run scripts:doctor
+      - run: pnpm run typecheck
+      - run: pnpm test
+
+  rust-checks:
+    needs: changes
+    if: ${{ needs.changes.outputs.rust == 'true' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/track-content-desktop
+      - name: Check Rust workspace
+        working-directory: native/track-content-desktop
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --all-targets
+          cargo test

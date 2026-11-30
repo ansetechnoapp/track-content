@@ -168,6 +168,7 @@ export default function SpeechRemover() {
   const [toolAvailability, setToolAvailability] = useState<AssistantAvailability>({ mediaInfo: false, sceneDetection: false, subtitleSync: false });
   const [referenceSubtitleName, setReferenceSubtitleName] = useState<string | null>(null);
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
+  const [deleteLocalMediaOnReset, setDeleteLocalMediaOnReset] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const projectInteractionRef = useRef(false);
   const [referenceSubtitleMeta, setReferenceSubtitleMeta] = useState<ReferenceSubtitleMeta | null>(null);
@@ -553,7 +554,8 @@ export default function SpeechRemover() {
     projectInteractionRef.current = true;
     const activeProjectId = projectId;
     if (activeProjectId) {
-      await fetch(`${SPEECH_SERVER}/api/speech/projects/${encodeURIComponent(activeProjectId)}/reset`, { method: "POST" }).catch(() => undefined);
+      await fetch(`${SPEECH_SERVER}/api/speech/projects/${encodeURIComponent(activeProjectId)}/reset`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ deleteLocalFiles: deleteLocalMediaOnReset }) }).catch(() => undefined);
+      setDeleteLocalMediaOnReset(false);
     }
     setProjectReady(false);
     setProjectCreating(false);
@@ -677,7 +679,22 @@ export default function SpeechRemover() {
           <small>{file ? `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} Mo · projet local prêt` : projectSourceName ? `${sourceLabel} · projet local restauré` : "La vidéo ne quitte pas ton ordinateur · 250 Mo maximum"}</small>
         </label>
         <input ref={fileInputRef} id="speech-remover-file" className="sr-only" type="file" accept="video/*" onChange={selectFile} />
-        {hasVideo ? <button className="text-button speech-reset-button" type="button" onClick={() => void reset()}>Réinitialiser le projet</button> : null}
+        {hasVideo ? (
+          <div className="speech-reset-controls">
+            <label className="speech-reset-delete-disk">
+              <input
+                type="checkbox"
+                checked={deleteLocalMediaOnReset}
+                onChange={(event) => setDeleteLocalMediaOnReset(event.target.checked)}
+              />
+              <span>
+                Supprimer aussi les fichiers média locaux du disque
+                {file ? ` (~${file.size >= 1024 ** 3 ? `${(file.size / (1024 ** 3)).toFixed(2)} Go` : `${(file.size / (1024 ** 2)).toFixed(1)} Mo`})` : ""}
+              </span>
+            </label>
+            <button className="text-button speech-reset-button" type="button" onClick={() => void reset()}>Réinitialiser le projet</button>
+          </div>
+        ) : null}
 
         <div className="speech-remover-step"><span>02</span><div><strong>Préparer le montage</strong><p>Les passages parlés seront proposés à la suppression dans une timeline éditable. Le pack pourra être repris dans Kdenlive ou un éditeur compatible.</p></div></div>
           <div className="speech-goal" aria-label="Sortie sélectionnée"><strong>Exporter un pack multi-éditeur</strong><small>formats .otio/.otioz portables, XML Premiere, EDL, média source, aperçu MP4, SRT et manifeste restent alignés.</small></div>

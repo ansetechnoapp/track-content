@@ -238,3 +238,17 @@ export const contentMediaProjection = sqliteTable("content_media_projection", {
   ownerSummary: index("idx_content_media_projection_owner_summary").on(table.ownerUserId, table.originSummary, table.classification),
   ownerProject: index("idx_content_media_projection_owner_project").on(table.ownerUserId, table.projectId),
 }));
+
+export const cronRuns = sqliteTable("cron_runs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  startedAt: text("started_at").notNull(),
+  finishedAt: text("finished_at").notNull(),
+  platform: text("platform").notNull(),
+  channelsChecked: integer("channels_checked").notNull().default(0),
+  itemsIngested: integer("items_ingested").notNull().default(0),
+  errorCount: integer("error_count").notNull().default(0),
+  lastError: text("last_error"),
+  status: text("status").notNull().default("ok"),
+}, (table) => ({
+  platformStarted: index("idx_cron_runs_platform_started").on(table.platform, table.startedAt),
+}));

@@ -36,13 +36,13 @@ type TrackedChannelRow = {
   lastError: string | null;
 };
 
+import { resolveOptionalD1Database } from "../server/d1-runtime";
+
 const memoryChannels = new Map<string, TrackedChannel>();
 let nextMemoryId = 1;
-let runtimeEnvPromise: Promise<RuntimeEnv> | null = null;
 
 async function database(): Promise<D1Database | undefined> {
-  if (!runtimeEnvPromise) runtimeEnvPromise = import("cloudflare:workers").then((module) => module.env as unknown as RuntimeEnv).catch(() => ({}));
-  return (await runtimeEnvPromise).DB;
+  return resolveOptionalD1Database();
 }
 
 function fromRow(row: TrackedChannelRow): TrackedChannel {

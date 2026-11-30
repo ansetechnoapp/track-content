@@ -14,14 +14,13 @@ export type ChangeEvent = {
   readAt: string | null;
 };
 
-type RuntimeEnv = { DB?: D1Database };
+import { resolveOptionalD1Database } from "../server/d1-runtime";
+
 const memoryEvents = new Map<string, ChangeEvent[]>();
 let nextId = 1;
-let runtimeEnvPromise: Promise<RuntimeEnv> | null = null;
 
 async function database(): Promise<D1Database | undefined> {
-  if (!runtimeEnvPromise) runtimeEnvPromise = import("cloudflare:workers").then((module) => module.env as unknown as RuntimeEnv).catch(() => ({}));
-  return (await runtimeEnvPromise).DB;
+  return resolveOptionalD1Database();
 }
 
 async function ensureSchema(db: D1Database): Promise<void> {

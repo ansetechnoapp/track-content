@@ -1,7 +1,7 @@
 import { ProductionError } from "../domain/production-workflow.ts";
 import { ClientRequestError } from "../domain/errors.ts";
 import { RevisionConflict } from "./production-database.ts";
-import { isUnauthorized } from "./request-errors.ts";
+import { isForbidden, isUnauthorized } from "./request-errors.ts";
 import type { Platform } from "../domain/platform.ts";
 
 const MAX_PRODUCTION_JSON_BYTES = 5 * 1024 * 1024;
@@ -50,6 +50,11 @@ export function productionFailure(
     return Response.json(
       { error: "Authentification requise." },
       { status: 401 },
+    );
+  if (isForbidden(error))
+    return Response.json(
+      { error: "Accès refusé : utilisateur non autorisé." },
+      { status: 403 },
     );
   if (error instanceof RevisionConflict)
     return Response.json(

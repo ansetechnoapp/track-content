@@ -5,15 +5,13 @@ import { getLibraryChannel, getLibrarySeeds } from "../features/ideas/content-li
 import { listTrackedChannels } from "../lib/tracked-channels";
 import { trackPublicProfile } from "../lib/platform-adapters";
 import { tokenize, topTerms } from "./public-analysis-service";
+import { resolveOptionalD1Database } from "./d1-runtime";
 
-type RuntimeEnv = { DB?: D1Database };
-let runtimeEnvPromise: Promise<RuntimeEnv> | null = null;
 const memoryIdeas = new Map<string, ContentIdea[]>();
 let nextMemoryId = 1;
 
 async function database(): Promise<D1Database | undefined> {
-  if (!runtimeEnvPromise) runtimeEnvPromise = import("cloudflare:workers").then((module) => module.env as unknown as RuntimeEnv).catch(() => ({}));
-  return (await runtimeEnvPromise).DB;
+  return resolveOptionalD1Database();
 }
 
 export async function generateIdeas(ownerUserId: string, input: { query?: string; channelIds?: string[]; platform?: Platform; audience?: string; channelKey?: string }): Promise<ContentIdea[]> {

@@ -12,15 +12,14 @@ export type Snapshot = {
   subscribers: string;
 };
 
+import { resolveOptionalD1Database } from "../server/d1-runtime";
+
 type SnapshotInput = Omit<Snapshot, "id" | "platform"> & { platform?: Platform; channelUrl?: string; channelName?: string };
-type RuntimeEnv = { DB?: D1Database };
 const memoryHistory = new Map<string, Snapshot[]>();
 let nextId = 1;
-let runtimeEnvPromise: Promise<RuntimeEnv> | null = null;
 
 async function database(): Promise<D1Database | undefined> {
-  if (!runtimeEnvPromise) runtimeEnvPromise = import("cloudflare:workers").then((module) => module.env as unknown as RuntimeEnv).catch(() => ({}));
-  return (await runtimeEnvPromise).DB;
+  return resolveOptionalD1Database();
 }
 
 function key(ownerUserId: string, platform: Platform, channelId: string): string {

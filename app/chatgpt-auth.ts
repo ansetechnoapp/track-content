@@ -1,5 +1,6 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { ForbiddenError } from "./server/request-errors";
 
 export type ChatGPTUser = {
   userId: string;
@@ -47,9 +48,15 @@ export async function getChatGPTUser(): Promise<ChatGPTUser | null> {
   };
 }
 
-function isLocalDevelopmentRequest(requestHeaders: Headers): boolean {
+export function isLocalDevelopmentRequest(requestHeaders: Headers): boolean {
   const nodeEnv = typeof process === "undefined" ? undefined : process.env.NODE_ENV;
-  if (nodeEnv !== "development") return false;
+  const localAuthEnabled = typeof process === "undefined" ? undefined : process.env.ENABLE_LOCAL_DEV_AUTH;
+  if (nodeEnv !== "development" || localAuthEnabled !== "1") return false;
+
+  const forwardedFor = requestHeaders.get("x-forwarded-for")?.split(",")[0]?.trim().toLowerCase();
+  if (forwardedFor && forwardedFor !== "127.0.0.1" && forwardedFor !== "::1" && forwardedFor !== "::ffff:127.0.0.1") {
+    return false;
+  }
 
   const host = requestHeaders.get("host")?.toLowerCase();
   return (
@@ -61,13 +68,33 @@ function isLocalDevelopmentRequest(requestHeaders: Headers): boolean {
   );
 }
 
+function parseAllowlist(raw: string | undefined, lowercase = false): Set<string> {
+  if (!raw) return new Set();
+  return new Set(
+    raw
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .map((item) => (lowercase ? item.toLowerCase() : item)),
+  );
+}
+
+export function isChatGPTUserAllowed(user: ChatGPTUser): boolean {
+  if (typeof process === "undefined") return true;
+  const allowedEmails = parseAllowlist(process.env.ALLOWED_USER_EMAILS, true);
+  const allowedIds = parseAllowlist(process.env.ALLOWED_USER_IDS, false);
+  if (allowedEmails.size === 0 && allowedIds.size === 0) return true;
+  return allowedEmails.has(user.email.toLowerCase()) || allowedIds.has(user.userId);
+}
+
 export async function requireChatGPTUser(
   returnTo: string,
 ): Promise<ChatGPTUser> {
   const user = await getChatGPTUser();
-  if (user) return user;
+  if (!user) redirect(chatGPTSignInPath(returnTo));
+  if (!isChatGPTUserAllowed(user)) throw new ForbiddenError();
 
-  redirect(chatGPTSignInPath(returnTo));
+  return user;
 }
 
 export function chatGPTSignInPath(returnTo: string): string {

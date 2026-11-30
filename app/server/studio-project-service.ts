@@ -1,6 +1,6 @@
 import type { StudioPlan, StudioProjectSummary } from "../domain/studio";
+import { resolveOptionalD1Database } from "./d1-runtime";
 
-type RuntimeEnv = { DB?: D1Database };
 type StudioProjectRecord = {
   ownerUserId: string;
   plan: StudioPlan;
@@ -9,15 +9,9 @@ type StudioProjectRecord = {
 };
 
 const memoryProjects = new Map<string, Map<string, StudioProjectRecord>>();
-let runtimeEnvPromise: Promise<RuntimeEnv> | null = null;
 
 async function database(): Promise<D1Database | undefined> {
-  if (!runtimeEnvPromise) {
-    runtimeEnvPromise = import("cloudflare:workers")
-      .then((module) => module.env as unknown as RuntimeEnv)
-      .catch(() => ({}));
-  }
-  return (await runtimeEnvPromise).DB;
+  return resolveOptionalD1Database();
 }
 
 export async function saveStudioProject(ownerUserId: string, plan: StudioPlan): Promise<StudioProjectSummary> {

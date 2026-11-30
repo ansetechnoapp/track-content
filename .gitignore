@@ -94,8 +94,18 @@ tools/.codex-temp-*
 
 # Obsidian : conserver les réglages du vault, ignorer l'état de session local
 /.obsidian/workspace.json
+/.obsidian/workspace-mobile.json
 /.obsidian/workspaces.json
 /.obsidian/cache
+
+# Debug & exports de conversations IA
+_window_probe.png
+*_probe.png
+freebuff-chat-*.md
+*-chat-*.md
+
+# Artefacts de build/diagnostic locaux
+/artifacts/
 
 # video files (keep source code repositories lightweight)
 *.mp4

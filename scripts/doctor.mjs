@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { access, readFile, readdir } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { AGENT_SCRIPTS } from "../tools/agent-script-registry.mjs";
@@ -193,14 +194,38 @@ if (await access(hyperFramesServicePath).then(() => true).catch(() => false)) {
 // CapCut is the only approved editor in this repository. Keep the retired
 // installer out of the executable tool surface even though old references may
 // remain in archived notes.
-const forbiddenOperationalScripts = ["tools/setup-kdenlive.ps1"];
+const forbiddenOperationalScripts = ["tools/setup-kdenlive.ps1", "bun.lock", "package-lock.json"];
 for (const reference of forbiddenOperationalScripts) {
   try {
     await access(path.join(ROOT, reference));
-    report(false, `Script opérationnel interdit encore présent : ${reference}.`);
+    report(false, `Fichier ou script interdit présent : ${reference}.`);
   } catch (error) {
     if (error?.code !== "ENOENT") throw error;
   }
+}
+
+for (const instructionFile of ["CLAUDE.md", "GEMINI.md"]) {
+  try {
+    const content = await readFile(path.join(ROOT, instructionFile), "utf8");
+    const lineCount = content.split(/\r?\n/).length;
+    report(lineCount <= 15, `${instructionFile} dépasse 15 lignes (${lineCount}) : garder uniquement le pointeur vers AGENTS.md.`);
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+}
+
+try {
+  const trackedFiles = execFileSync("git", ["ls-files", "-z"], { cwd: ROOT, encoding: "utf8" })
+    .split("\0")
+    .filter(Boolean);
+  for (const file of trackedFiles) {
+    const base = path.basename(file);
+    if (/_probe\.png$/i.test(base) || /-chat-.*\.md$/i.test(base)) {
+      report(false, `Artefact local/debug suivi par Git : ${file}.`);
+    }
+  }
+} catch {
+  // Ignore when git metadata is unavailable (e.g., packaged tarball).
 }
 
 if (errors.length) {

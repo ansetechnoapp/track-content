@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { requireChatGPTUser } from "../chatgpt-auth";
 import UnifiedStudioShell from "../components/unified-studio-shell";
+import { isMemoryD1FallbackActive } from "../server/d1-runtime";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
@@ -33,10 +34,13 @@ function toolsReturnPath(searchParams: SearchParams): string {
 
 export default async function ToolsPage({ searchParams }: { searchParams?: Promise<SearchParams> }) {
   const resolvedSearchParams = searchParams ? await searchParams : {};
-  const user = await requireChatGPTUser(toolsReturnPath(resolvedSearchParams));
+  const [user, memoryModeActive] = await Promise.all([
+    requireChatGPTUser(toolsReturnPath(resolvedSearchParams)),
+    isMemoryD1FallbackActive(),
+  ]);
   return (
     <Suspense fallback={<ToolsLoading />}>
-      <UnifiedStudioShell workspace="tools" authenticatedOwnerKey={user.userId} />
+      <UnifiedStudioShell workspace="tools" authenticatedOwnerKey={user.userId} memoryModeActive={memoryModeActive} />
     </Suspense>
   );
 }

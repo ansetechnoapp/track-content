@@ -4,13 +4,10 @@ import { ClientRequestError } from "../domain/errors";
 import { listTrackedChannels } from "../lib/tracked-channels";
 import { trackPublicProfile } from "../lib/platform-adapters";
 import { tokenize } from "./public-analysis-service";
-
-type RuntimeEnv = { DB?: D1Database };
-let runtimeEnvPromise: Promise<RuntimeEnv> | null = null;
+import { resolveOptionalD1Database } from "./d1-runtime";
 
 async function database(): Promise<D1Database | undefined> {
-  if (!runtimeEnvPromise) runtimeEnvPromise = import("cloudflare:workers").then((module) => module.env as unknown as RuntimeEnv).catch(() => ({}));
-  return (await runtimeEnvPromise).DB;
+  return resolveOptionalD1Database();
 }
 
 type ResearchOptions = { platform?: Platform; region?: string; language?: string; mode?: "keywords" | "trends" };

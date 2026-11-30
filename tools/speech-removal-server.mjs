@@ -1574,8 +1574,16 @@ async function saveProjectState(request, projectId) {
   return Response.json({ project });
 }
 
-async function resetProject(projectId) {
+async function resetProject(projectId, request) {
   await readProject(projectId);
+  let deleteLocalFiles = false;
+  if (request) {
+    const body = await request.json().catch(() => null);
+    deleteLocalFiles = Boolean(body && typeof body === "object" && body.deleteLocalFiles === true);
+  }
+  if (deleteLocalFiles) {
+    return deleteProject(projectId);
+  }
   const reset = await updateProject(projectId, {
     status: "reset",
     analysis: null,
@@ -4340,7 +4348,7 @@ const server = createServer(async (request, response) => {
     else if (request.method === "POST" && capcutSpeechActionMatch && capcutSpeechActionMatch[2] === "restore") result = await restoreCapcutSpeech(webRequest, decodeURIComponent(capcutSpeechActionMatch[1]));
     else if (request.method === "POST" && capcutVoiceSyncActionMatch) result = await capcutVoiceSyncAction(webRequest, capcutVoiceSyncActionMatch[1], capcutVoiceSyncActionMatch[2]);
     else if (request.method === "POST" && projectActionMatch && projectActionMatch[2] === "state") result = await saveProjectState(webRequest, decodeURIComponent(projectActionMatch[1]));
-    else if (request.method === "POST" && projectActionMatch && projectActionMatch[2] === "reset") result = await resetProject(decodeURIComponent(projectActionMatch[1]));
+    else if (request.method === "POST" && projectActionMatch && projectActionMatch[2] === "reset") result = await resetProject(decodeURIComponent(projectActionMatch[1]), webRequest);
     else if (request.method === "POST" && projectActionMatch && projectActionMatch[2] === "restore") result = await restoreProject(decodeURIComponent(projectActionMatch[1]));
     else if (request.method === "POST" && projectActionMatch && projectActionMatch[2] === "reference") result = await saveProjectReference(webRequest, decodeURIComponent(projectActionMatch[1]));
     else if (request.method === "POST" && pathname === "/api/speech/analyze") result = await analyzeSpeech(webRequest);

@@ -13,6 +13,7 @@ type Props = {
   capcutInventory?: CapCutInventory;
   status: SidebarStatus;
   capcutDeletionNotice: string;
+  memoryModeActive?: boolean;
   theme: "light" | "dark";
   onSelectProject: (projectId: string) => void;
   onManageProjects: () => void;
@@ -29,6 +30,7 @@ export default function StudioShellHeader({
   capcutInventory,
   status,
   capcutDeletionNotice,
+  memoryModeActive = false,
   theme,
   onSelectProject,
   onManageProjects,
@@ -56,6 +58,7 @@ export default function StudioShellHeader({
           onManage={onManageProjects}
         /> : null}
         {status.tone === "remote" ? <span className="studio-sync-status studio-sync-remote"><i />Source distante à vérifier</span> : null}
+        {memoryModeActive ? <span className="studio-sync-status studio-sync-remote" role="status"><i />MODE MÉMOIRE (non persistant)</span> : null}
         {capcutDeletionNotice ? <span className="studio-sync-status studio-sync-capcut-deletion" role="status"><i />{capcutDeletionNotice}</span> : null}
         <ProductionSyncStatus compact inline />
         <button

@@ -25,6 +25,7 @@ export default function TrackDashboard({ basePath = "/v1" }: { basePath?: "/v1" 
     useChannelTracker();
   const [view, setView] = useState<WorkspaceView>("watchlist");
   const [studioSeed, setStudioSeed] = useState<ContentIdea | null>(null);
+  const [cronDegradedPlatforms, setCronDegradedPlatforms] = useState<string[]>([]);
   const activePlatform: Platform = data.platform || "youtube";
   const { data: audit } = useChannelAuditQuery(
     { channelId: data.channelId, platform: activePlatform },
@@ -45,6 +46,22 @@ export default function TrackDashboard({ basePath = "/v1" }: { basePath?: "/v1" 
     syncViewFromUrl();
     window.addEventListener("popstate", syncViewFromUrl);
     return () => window.removeEventListener("popstate", syncViewFromUrl);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/watch", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload: { cronHealth?: { status?: string; degradedPlatforms?: string[] } } | null) => {
+        if (!active || !payload?.cronHealth) return;
+        if (payload.cronHealth.status === "degraded" && Array.isArray(payload.cronHealth.degradedPlatforms)) {
+          setCronDegradedPlatforms(payload.cronHealth.degradedPlatforms);
+        } else {
+          setCronDegradedPlatforms([]);
+        }
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
   }, []);
 
   function navigateToView(nextView: WorkspaceView) {
@@ -96,6 +113,11 @@ export default function TrackDashboard({ basePath = "/v1" }: { basePath?: "/v1" 
 
       <div className="app-content">
         <div className="content-topline"><span>TABLEAU DE BORD</span><span className="content-topline-status"><span className="status-dot" /> Actualisation locale · 07:00</span></div>
+        {cronDegradedPlatforms.length > 0 ? (
+          <div className="workspace-error" role="alert">
+            Veille dégradée ({cronDegradedPlatforms.join(", ")}) : deux exécutions planifiées consécutives n’ont ingéré aucun contenu malgré des chaînes vérifiées. Vérifiez la structure des pages publiques.
+          </div>
+        ) : null}
         {view !== "watchlist" ? <InsightWorkspace view={view} trackedChannels={trackedChannels} studioSeed={studioSeed} onUseIdea={(idea) => { setStudioSeed(idea); setView("studio"); }} /> : null}
         {view === "watchlist" ? <div className="watchlist-workspace">
 

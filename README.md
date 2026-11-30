@@ -31,7 +31,7 @@ les services locaux utilisés par certains outils vidéo et audio.
 
 Le projet inclut `wrangler.jsonc` pour le Worker et son déclencheur gratuit
 quotidien. Les bindings déclarés dans `.openai/hosting.json` restent simulés
-localement par `vite.config.ts`, avec un repli mémoire si D1 n’est pas présent.
+localement par `vite.config.ts` ; en l’absence de binding D1, le démarrage échoue sauf opt-in explicite en développement (`ALLOW_MEMORY_D1_FALLBACK=1`).
 
 La collecte automatique s’exécute chaque jour à 06:00 UTC, soit 07:00 en
 Afrique de Porto-Novo. Une analyse manuelle ajoute également la chaîne à la
@@ -39,7 +39,19 @@ watchlist privée de l’utilisateur connecté. Les captures sont conservées
 pendant un an et les chaînes, recherches et rapports sont isolés par identité
 ChatGPT/Workspace.
 
+## Matrice des surfaces
+
+| Surface / Zone | Statut | Rôle |
+| --- | --- | --- |
+| `native/track-content-desktop/` | **Actif** | Studio de montage natif Rust (`eframe`/`egui` + CEF/WebView2), moteur principal |
+| `app/tools/` (`/tools`) | **Maintenance uniquement** | Outils web locaux, automatisation vidéo et flux CapCut (`pnpm dev`) |
+| `project/`, `medias/`, `tools/` | **Actif** | Registre canonique des projets, hub média hors Git et scripts agents |
+| `worker/` & `/v1`, `/v2`, `/watch` | **Maintenance uniquement** | Veille publique YouTube/TikTok (cron `0 6 * * *`) tracée dans `cron_runs` |
+| `app/studio/` (`/studio`, `/api/studio/projects`) | **Gelé** | Surface retirée du développement ; conservée uniquement pour compatibilité historique |
+
 ## Zones principales
+
+- `native/track-content-desktop/` : application de bureau native Rust (`eframe`/`egui`)
 
 - `app/tools/` : route `/tools` et outils de production
 - `app/domain/`, `app/features/`, `app/server/` : règles métier, cas d’usage et orchestration
@@ -127,7 +139,7 @@ Use SIWC for account pages, user-specific dashboards, saved records, and write
 actions tied to the current ChatGPT user. Leave public content anonymous.
 
 During `pnpm run dev`, requests served from `localhost` use a synthetic local
-development identity so the dashboard can be tested without the hosted
+development identity only when `NODE_ENV=development` and `ENABLE_LOCAL_DEV_AUTH=1` are set, so the dashboard can be tested without the hosted
 ChatGPT sign-in flow. This fallback is disabled in production; hosted requests
 still require the injected identity headers above.
 
