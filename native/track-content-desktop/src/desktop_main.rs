@@ -15,6 +15,7 @@ mod domain;
 mod dossiers;
 mod dynamic_text_cli_support;
 mod editing_studio;
+mod google_drive;
 #[cfg(feature = "gui-diagnostics")]
 mod gui_diagnostics;
 mod hyperframes_cli_resources;

@@ -115,6 +115,8 @@ mod editing_studio_timeline_cursor;
 mod editing_studio_ui;
 #[path = "app/editing_studio_video_capture_ui.rs"]
 mod editing_studio_video_capture_ui;
+#[path = "app/google_drive_ui.rs"]
+mod google_drive_ui;
 #[path = "app/history_screen_ui.rs"]
 mod history_screen_ui;
 #[path = "app/home_dashboard_ui.rs"]
@@ -1374,14 +1376,6 @@ fn voice_tts_result_artifacts(
     Ok(artifacts)
 }
 
-#[cfg(test)]
-fn validate_desktop_artifact_path(
-    desktop_root: &std::path::Path,
-    storage_ref: &str,
-) -> Result<PathBuf, String> {
-    crate::artifact_access::validate_path(desktop_root, storage_ref)
-}
-
 fn audacity_approval_matches_variant(
     selected_variant: &str,
     approved_variant: &str,
@@ -2301,6 +2295,7 @@ impl eframe::App for TrackContentApp {
         self.poll_vectorize_ui_io(ctx);
         self.tick_project_registry_sync(ctx);
         self.poll_settings_io(ctx);
+        self.poll_google_drive_io(ctx);
         self.poll_project_media_gallery(ctx);
         self.poll_voice_io(ctx);
         self.poll_voice_result_io(ctx);

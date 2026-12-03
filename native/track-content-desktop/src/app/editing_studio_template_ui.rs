@@ -7,15 +7,47 @@ use std::time::{Duration, Instant};
 use super::app_state::{EditingStudioTemplateCatalogTab, EditingStudioUiState};
 use super::editing_studio_theme::*;
 use crate::editing_studio::{
-    TemplateCatalog, TemplateInstanceMetadata, TemplateManifest, TemplateParameter,
-    TemplateParameterKind, Workspace as StudioWorkspace, find_any_manifest,
-    find_backdrop_track_entry, is_backdrop_track_name, parse_color, refresh_catalog_if_needed,
+    Composition, CompositionAspectRatio, TemplateCatalog, TemplateInstanceMetadata,
+    TemplateManifest, TemplateParameter, TemplateParameterKind, Workspace as StudioWorkspace,
+    find_any_manifest, find_backdrop_track_entry, is_backdrop_track_name, parse_color,
+    refresh_catalog_if_needed,
 };
 
-const SCENE_CATEGORIES: [&str; 2] = ["motion", "title"];
+const SCENE_CATEGORIES: [&str; 3] = ["motion", "title", "quiz"];
 
 #[path = "editing_studio_template_ui/reference.rs"]
 mod reference;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum TemplateCategoryFilter {
+    #[default]
+    All,
+    Motion,
+    Title,
+    Quiz,
+}
+
+impl TemplateCategoryFilter {
+    const ALL: [Self; 4] = [Self::All, Self::Motion, Self::Title, Self::Quiz];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "Tous",
+            Self::Motion => "Motion",
+            Self::Title => "Titres",
+            Self::Quiz => "Quiz",
+        }
+    }
+
+    fn matches(self, category: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Motion => category == "motion",
+            Self::Title => category == "title",
+            Self::Quiz => category == "quiz",
+        }
+    }
+}
 
 #[cfg(feature = "gui-diagnostics")]
 pub(super) fn configure_grid_diagnostic(
@@ -157,10 +189,10 @@ fn template_lists_from_catalog(
 
 /// Oublie le catalogue retenu : un gabarit qui vient d’être enregistré doit être posable sur-le-champ.
 fn invalidate_scene_templates() {
-    if let Some(cache) = SCENE_TEMPLATE_CACHE.get() {
-        if let Ok(mut guard) = cache.lock() {
-            *guard = None;
-        }
+    if let Some(cache) = SCENE_TEMPLATE_CACHE.get()
+        && let Ok(mut guard) = cache.lock()
+    {
+        *guard = None;
     }
 }
 
@@ -169,7 +201,16 @@ fn matches_query(query: &str, manifest: &TemplateManifest) -> bool {
     query.is_empty()
         || manifest.name.to_lowercase().contains(&query)
         || manifest.id.contains(&query)
+        || manifest.category.to_lowercase().contains(&query)
         || manifest.description.to_lowercase().contains(&query)
+        || manifest
+            .tone_tags
+            .iter()
+            .any(|tag| tag.to_lowercase().contains(&query))
+        || manifest
+            .intent_tags
+            .iter()
+            .any(|tag| tag.to_lowercase().contains(&query))
         || manifest.beat_markers.iter().any(|marker| {
             marker.id.to_lowercase().contains(&query)
                 || marker.label.to_lowercase().contains(&query)
@@ -177,8 +218,41 @@ fn matches_query(query: &str, manifest: &TemplateManifest) -> bool {
 }
 
 pub(super) fn brick_label(template_id: &str, track_name: &str) -> String {
-    const LABELS: [(&str, &str, &str); 21] = [
+    const LABELS: [(&str, &str, &str); 30] = [
         ("title-card-basic", "V_Titre", "Titre principal"),
+        ("quiz-scanner-dynamic", "V_Indice", "Indice visuel & scan"),
+        (
+            "quiz-scanner-dynamic",
+            "V_Question",
+            "Question & appel à l’action",
+        ),
+        (
+            "quiz-scanner-dynamic",
+            "V_Options",
+            "Choix A/B/C, chrono & réponse",
+        ),
+        ("quiz-mosaic-pop", "V_Tuiles", "Tuiles & indice mosaïque"),
+        ("quiz-mosaic-pop", "V_Question", "En-tête & question"),
+        (
+            "quiz-mosaic-pop",
+            "V_Options",
+            "Choix pop A/B/C & révélation",
+        ),
+        (
+            "quiz-scoreboard-express",
+            "V_Scoreboard",
+            "Scoreboard, points & indice",
+        ),
+        (
+            "quiz-scoreboard-express",
+            "V_Question",
+            "Question & appel à l’action",
+        ),
+        (
+            "quiz-scoreboard-express",
+            "V_Options",
+            "Choix express, chrono & verdict",
+        ),
         ("tech-terminal-punch", "V_Titre_Badge", "Titre + badge fluo"),
         ("tech-terminal-punch", "V_Terminal", "Terminal de commande"),
         ("tech-terminal-punch", "V_Compteur", "Compteur odomètre"),
@@ -303,6 +377,117 @@ fn from_hex(hex: &str, fallback: egui::Color32) -> egui::Color32 {
     })
 }
 
+fn contrast_text_color(fill: egui::Color32) -> egui::Color32 {
+    let luminance =
+        0.299 * f32::from(fill.r()) + 0.587 * f32::from(fill.g()) + 0.114 * f32::from(fill.b());
+    if luminance >= 145.0 {
+        egui::Color32::from_rgb(15, 20, 28)
+    } else {
+        egui::Color32::from_rgb(245, 248, 252)
+    }
+}
+
+fn instance_needs_aspect_ratio_relayout(
+    composition: &Composition,
+    manifest: &TemplateManifest,
+    instance: &TemplateInstanceMetadata,
+) -> Option<&'static str> {
+    let current_ratio =
+        CompositionAspectRatio::from_dimensions(composition.width, composition.height)?;
+    let (current_key, other_key) = match current_ratio {
+        CompositionAspectRatio::Landscape16x9 => ("16:9", "9:16"),
+        CompositionAspectRatio::Portrait9x16 => ("9:16", "16:9"),
+    };
+    if !manifest
+        .supported_aspect_ratios
+        .iter()
+        .any(|supported| supported == current_key)
+    {
+        return None;
+    }
+    for recipe in &manifest.timeline_recipe.clips {
+        let cur = recipe.effective_style_for(current_key);
+        let other = recipe.effective_style_for(other_key);
+        let cx = cur.x_percent.unwrap_or(50.0);
+        let cy = cur.y_percent.unwrap_or(50.0);
+        let ox = other.x_percent.unwrap_or(50.0);
+        let oy = other.y_percent.unwrap_or(50.0);
+        if (cx - ox).abs() <= 1.0 && (cy - oy).abs() <= 1.0 {
+            continue;
+        }
+        let Some(clip_ids) = instance.role_clip_ids.get(&recipe.role) else {
+            continue;
+        };
+        for clip_id in clip_ids {
+            if let Some(clip) = composition
+                .text_clips
+                .iter()
+                .find(|clip| &clip.clip_id == clip_id)
+                && (clip.x_percent - ox).abs() <= 0.6
+                && (clip.y_percent - oy).abs() <= 0.6
+                && ((clip.x_percent - cx).abs() > 1.0 || (clip.y_percent - cy).abs() > 1.0)
+            {
+                return Some(current_key);
+            }
+        }
+    }
+    None
+}
+
+fn visible_category_filters(
+    manifests: &[TemplateManifest],
+) -> Vec<(TemplateCategoryFilter, usize)> {
+    if manifests.is_empty() {
+        return Vec::new();
+    }
+    TemplateCategoryFilter::ALL
+        .into_iter()
+        .filter_map(|filter| {
+            let count = manifests
+                .iter()
+                .filter(|manifest| filter.matches(&manifest.category))
+                .count();
+            (count > 0).then_some((filter, count))
+        })
+        .collect()
+}
+
+fn category_filter_bar(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    manifests: &[TemplateManifest],
+) -> TemplateCategoryFilter {
+    let filter_id = egui::Id::new(id_salt);
+    let mut selected = ui
+        .ctx()
+        .data(|data| data.get_temp::<TemplateCategoryFilter>(filter_id))
+        .unwrap_or_default();
+    let visible = visible_category_filters(manifests);
+
+    if !visible.iter().any(|(filter, _)| *filter == selected) {
+        selected = TemplateCategoryFilter::All;
+    }
+
+    if !visible.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (filter, count) in visible {
+                let label = format!("{} ({count})", filter.label());
+                if ui
+                    .selectable_label(selected == filter, egui::RichText::new(label).small())
+                    .clicked()
+                {
+                    selected = filter;
+                }
+            }
+        });
+    }
+
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(filter_id, selected));
+    selected
+}
+
 /// Rangée d’onglets segmentés à hauteur fixe : reste compacte et ne consomme pas
 /// toute la hauteur verticale du panneau gauche.
 fn segment_tabs<T: Clone + Copy + PartialEq>(
@@ -339,14 +524,14 @@ pub(super) fn motion_templates_panel(
     editor_ui: &mut EditingStudioUiState,
 ) {
     ui.label(
-        egui::RichText::new("TEMPLATES MOTION")
+        egui::RichText::new("TEMPLATES · MOTION, TITRES & QUIZ")
             .small()
             .strong()
             .color(ACCENT()),
     );
     ui.label(
         egui::RichText::new(
-            "Scènes et montages décomposables, plus des briques superposables en calques natifs.",
+            "Scènes, titres et quiz repliables sur une piste, plus des briques superposables.",
         )
         .small()
         .color(TEXT_MUTED()),
@@ -357,12 +542,12 @@ pub(super) fn motion_templates_panel(
         (
             EditingStudioTemplateCatalogTab::Scenes,
             "Montages et scènes",
-            "Gabarits complets à glisser sur la timeline",
+            "Gabarits complets (motion, titres, quiz) à glisser sur la timeline",
         ),
         (
             EditingStudioTemplateCatalogTab::Components,
             "Briques",
-            "Un seul composant, en overlay transparent",
+            "Un seul composant (motion ou quiz), en overlay transparent",
         ),
         (
             EditingStudioTemplateCatalogTab::WebStyles,
@@ -403,9 +588,28 @@ fn scenes_tab(
     search_field(
         ui,
         &mut editor_ui.template_search_query,
-        "Rechercher un gabarit motion",
+        "Rechercher un gabarit (motion, titre, quiz…)",
     );
     ui.add_space(6.0);
+
+    let query = editor_ui.template_search_query.trim();
+    let mut all_matching = scene_templates()
+        .into_iter()
+        .filter(|manifest| matches_query(query, manifest))
+        .collect::<Vec<_>>();
+    if !query.is_empty() {
+        let visible_ids = all_matching
+            .iter()
+            .map(|manifest| manifest.id.clone())
+            .collect::<HashSet<_>>();
+        all_matching.extend(brick_templates().into_iter().filter(|manifest| {
+            !visible_ids.contains(&manifest.id) && matches_query(query, manifest)
+        }));
+    }
+
+    let selected_category =
+        category_filter_bar(ui, "studio-template-scenes-category-filter", &all_matching);
+    ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         let overlay_label = if editor_ui.template_overlay_transparent {
@@ -425,23 +629,18 @@ fn scenes_tab(
     });
     ui.add_space(6.0);
 
-    let query = editor_ui.template_search_query.trim();
-    let mut templates = scene_templates()
-        .into_iter()
-        .filter(|manifest| matches_query(query, manifest))
+    let mut templates = all_matching
+        .iter()
+        .filter(|manifest| selected_category.matches(&manifest.category))
+        .cloned()
         .collect::<Vec<_>>();
-    if !query.is_empty() {
-        let visible_ids = templates
-            .iter()
-            .map(|manifest| manifest.id.clone())
-            .collect::<HashSet<_>>();
-        templates.extend(brick_templates().into_iter().filter(|manifest| {
-            !visible_ids.contains(&manifest.id) && matches_query(query, manifest)
-        }));
+    if templates.is_empty() && !query.is_empty() && !all_matching.is_empty() {
+        templates = all_matching;
     }
+
     if templates.is_empty() {
         ui.label(
-            egui::RichText::new("Aucun gabarit motion disponible.")
+            egui::RichText::new("Aucun gabarit ne correspond à ce filtre.")
                 .small()
                 .color(TEXT_MUTED()),
         );
@@ -508,151 +707,148 @@ fn scene_card(
         .corner_radius(egui::CornerRadius::same(6))
         .inner_margin(egui::Margin::same(6))
         .show(ui, |ui| {
-            // Sans ce layout, l'UI enfant de `Frame::show` hérite de l'horizontal de la rangée :
-            // la vignette consomme toute la largeur et le nom est tronqué en « … ».
             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.set_width(inner_w);
-            let thumb_rect = {
-                let (rect, _) = ui.allocate_exact_size(
-                    egui::vec2(inner_w, thumb_h),
-                    egui::Sense::hover(),
+                ui.set_width(inner_w);
+                let thumb_rect = {
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(inner_w, thumb_h),
+                        egui::Sense::hover(),
+                    );
+                    rect
+                };
+                let card_response = ui.interact(
+                    thumb_rect,
+                    egui::Id::new(("studio-motion-card", manifest.id.as_str())),
+                    egui::Sense::click_and_drag(),
                 );
-                rect
-            };
-            let card_response = ui.interact(
-                thumb_rect,
-                egui::Id::new(("studio-motion-card", manifest.id.as_str())),
-                egui::Sense::click_and_drag(),
-            );
-            if card_response.drag_started() && can_edit {
-                egui::DragAndDrop::set_payload(
-                    ctx,
-                    MotionTemplateDragPayload {
-                        template_id: manifest.id.clone(),
-                        duration_seconds: manifest.duration_seconds_default,
-                        component_track: None,
-                        transparent_background: transparent,
+                if card_response.drag_started() && can_edit {
+                    egui::DragAndDrop::set_payload(
+                        ctx,
+                        MotionTemplateDragPayload {
+                            template_id: manifest.id.clone(),
+                            duration_seconds: manifest.duration_seconds_default,
+                            component_track: None,
+                            transparent_background: transparent,
+                        },
+                    );
+                }
+                if card_response.clicked() && can_edit {
+                    *insert = Some((manifest.id.clone(), transparent));
+                }
+                let is_active = card_response.hovered() || card_response.dragged();
+                let painter = ui.painter();
+                paint_scene_thumbnail(&ui.painter_at(thumb_rect), thumb_rect, manifest);
+                painter.rect_stroke(
+                    thumb_rect,
+                    egui::CornerRadius::same(4),
+                    egui::Stroke::new(
+                        if is_active { 1.5 } else { 1.0 },
+                        if is_active { ACCENT() } else { SEPARATOR() },
+                    ),
+                    egui::StrokeKind::Inside,
+                );
+
+                let font = egui::FontId::proportional(8.5);
+                let duration_label = template_duration_label(manifest);
+                let formats_badge = format!("{} · {} s", formats, duration_label);
+                let badge_fits = painter
+                    .layout_no_wrap(formats_badge.clone(), font.clone(), TEXT_MUTED())
+                    .size()
+                    .x
+                    <= thumb_rect.width() - 14.0;
+                let badge_text = if badge_fits {
+                    formats_badge
+                } else {
+                    format!("{} s", duration_label)
+                };
+                let badge_width = painter
+                    .layout_no_wrap(badge_text.clone(), font.clone(), TEXT_MUTED())
+                    .size()
+                    .x
+                    + 8.0;
+                let badge_rect = egui::Rect::from_min_size(
+                    thumb_rect.left_top() + egui::vec2(4.0, 4.0),
+                    egui::vec2(badge_width, 14.0),
+                );
+                painter.rect_filled(
+                    badge_rect,
+                    egui::CornerRadius::same(3),
+                    egui::Color32::from_black_alpha(160),
+                );
+                painter.text(
+                    badge_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    badge_text,
+                    font,
+                    if manifest.category == "quiz" {
+                        ACCENT()
+                    } else {
+                        TEXT_MUTED()
                     },
                 );
-            }
-            if card_response.clicked() && can_edit {
-                *insert = Some((manifest.id.clone(), transparent));
-            }
-            let is_active = card_response.hovered() || card_response.dragged();
-            let painter = ui.painter();
-            // Vignette peinte dans un painter clippé : certaines scènes dessinent au-delà du
-            // rectangle (le dôme de la chronologie) et royaient sur le nom depuis que la carte
-            // empile vignette et libellé.
-            paint_scene_thumbnail(&ui.painter_at(thumb_rect), thumb_rect, manifest);
-            painter.rect_stroke(
-                thumb_rect,
-                egui::CornerRadius::same(4),
-                egui::Stroke::new(
-                    if is_active { 1.5 } else { 1.0 },
-                    if is_active { ACCENT() } else { SEPARATOR() },
-                ),
-                egui::StrokeKind::Inside,
-            );
 
-            let font = egui::FontId::proportional(8.5);
-            let duration_label = template_duration_label(manifest);
-            let formats_badge = format!("{} · {} s", formats, duration_label);
-            let badge_fits = painter
-                .layout_no_wrap(formats_badge.clone(), font.clone(), TEXT_MUTED())
-                .size()
-                .x
-                <= thumb_rect.width() - 14.0;
-            let badge_text = if badge_fits {
-                formats_badge
-            } else {
-                format!("{} s", duration_label)
-            };
-            let badge_width = painter
-                .layout_no_wrap(badge_text.clone(), font.clone(), TEXT_MUTED())
-                .size()
-                .x
-                + 8.0;
-            let badge_rect = egui::Rect::from_min_size(
-                thumb_rect.left_top() + egui::vec2(4.0, 4.0),
-                egui::vec2(badge_width, 14.0),
-            );
-            painter.rect_filled(
-                badge_rect,
-                egui::CornerRadius::same(3),
-                egui::Color32::from_black_alpha(160),
-            );
-            painter.text(
-                badge_rect.center(),
-                egui::Align2::CENTER_CENTER,
-                badge_text,
-                font,
-                TEXT_MUTED(),
-            );
-
-            let icon_center = egui::pos2(thumb_rect.right() - 12.0, thumb_rect.bottom() - 12.0);
-            painter.circle_filled(icon_center, 9.0, egui::Color32::from_black_alpha(175));
-            painter.circle_stroke(
-                icon_center,
-                9.0,
-                egui::Stroke::new(1.0, egui::Color32::from_white_alpha(50)),
-            );
-            let icon_color = if !can_edit {
-                TEXT_DISABLED()
-            } else if is_active {
-                ACCENT()
-            } else {
-                TEXT()
-            };
-            painter.line_segment(
-                [
-                    icon_center - egui::vec2(4.0, 0.0),
-                    icon_center + egui::vec2(4.0, 0.0),
-                ],
-                egui::Stroke::new(1.5, icon_color),
-            );
-            painter.line_segment(
-                [
-                    icon_center - egui::vec2(0.0, 4.0),
-                    icon_center + egui::vec2(0.0, 4.0),
-                ],
-                egui::Stroke::new(1.5, icon_color),
-            );
-
-            ui.add_space(4.0);
-            // Troncation explicite : sans elle, un nom long déborde de la carte et se superpose
-            // à la carte voisine quand le panneau est étroit.
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(&manifest.name)
-                        .small()
-                        .strong()
-                        .color(if is_active { ACCENT() } else { TEXT() }),
-                )
-                .truncate(),
-            );
-
-            card_response
-                .on_hover_cursor(if can_edit {
-                    egui::CursorIcon::Grab
+                let icon_center = egui::pos2(thumb_rect.right() - 12.0, thumb_rect.bottom() - 12.0);
+                painter.circle_filled(icon_center, 9.0, egui::Color32::from_black_alpha(175));
+                painter.circle_stroke(
+                    icon_center,
+                    9.0,
+                    egui::Stroke::new(1.0, egui::Color32::from_white_alpha(50)),
+                );
+                let icon_color = if !can_edit {
+                    TEXT_DISABLED()
+                } else if is_active {
+                    ACCENT()
                 } else {
-                    egui::CursorIcon::NotAllowed
-                })
-                .on_hover_ui(|ui| {
-                    ui.label(egui::RichText::new(&manifest.name).strong().color(TEXT()));
-                    ui.label(
-                        egui::RichText::new(&manifest.description)
-                            .size(TEXT_SMALL)
-                            .color(TEXT_MUTED()),
-                    );
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{} s · {} briques · {} · Clique pour insérer à la tête de lecture, glisse sur la timeline pour poser à l’instant voulu",
-                            template_duration_label(&manifest), brick_count, formats
-                        ))
-                        .size(TEXT_TINY)
-                        .color(ACCENT()),
-                    );
-                });
+                    TEXT()
+                };
+                painter.line_segment(
+                    [
+                        icon_center - egui::vec2(4.0, 0.0),
+                        icon_center + egui::vec2(4.0, 0.0),
+                    ],
+                    egui::Stroke::new(1.5, icon_color),
+                );
+                painter.line_segment(
+                    [
+                        icon_center - egui::vec2(0.0, 4.0),
+                        icon_center + egui::vec2(0.0, 4.0),
+                    ],
+                    egui::Stroke::new(1.5, icon_color),
+                );
+
+                ui.add_space(4.0);
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(&manifest.name)
+                            .small()
+                            .strong()
+                            .color(if is_active { ACCENT() } else { TEXT() }),
+                    )
+                    .truncate(),
+                );
+
+                card_response
+                    .on_hover_cursor(if can_edit {
+                        egui::CursorIcon::Grab
+                    } else {
+                        egui::CursorIcon::NotAllowed
+                    })
+                    .on_hover_ui(|ui| {
+                        ui.label(egui::RichText::new(&manifest.name).strong().color(TEXT()));
+                        ui.label(
+                            egui::RichText::new(&manifest.description)
+                                .size(TEXT_SMALL)
+                                .color(TEXT_MUTED()),
+                        );
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} s · {} briques · {} · Clique pour insérer à la tête de lecture, glisse sur la timeline pour poser à l’instant voulu",
+                                template_duration_label(manifest), brick_count, formats
+                            ))
+                            .size(TEXT_TINY)
+                            .color(ACCENT()),
+                        );
+                    });
             });
         });
 }
@@ -673,10 +869,6 @@ fn insert_scene_at_playhead(workspace: &mut StudioWorkspace, template_id: &str, 
 }
 
 /// Masque le fond opaque de la scène qui vient d’être posée, pour la lire en superposition.
-///
-/// L’instance visée est celle dont le calque maître vient d’être sélectionné : la normalisation
-/// des groupes liés reconstruit `template_instances` dans un ordre de hachage où le dépôt le plus
-/// récent n’est pas forcément le dernier.
 pub(super) fn hide_backdrop_of_posed_scene(workspace: &mut StudioWorkspace, template_id: &str) {
     let Some(master_clip_id) = workspace.composition.selected_clip_id.clone() else {
         return;
@@ -732,12 +924,21 @@ fn components_tab(
     search_field(
         ui,
         &mut editor_ui.template_search_query,
-        "Rechercher une brique",
+        "Rechercher une brique (motion, titre, quiz…)",
     );
     ui.add_space(6.0);
 
-    let bricks = brick_templates()
+    let all_brick_manifests = brick_templates();
+    let selected_category = category_filter_bar(
+        ui,
+        "studio-template-bricks-category-filter",
+        &all_brick_manifests,
+    );
+    ui.add_space(6.0);
+
+    let bricks = all_brick_manifests
         .into_iter()
+        .filter(|manifest| selected_category.matches(&manifest.category))
         .flat_map(|manifest| {
             manifest
                 .timeline_recipe
@@ -815,9 +1016,6 @@ fn components_tab(
                                     },
                                 );
                             }
-                            // Le bloc texte ne prend que la place restante moins la réserve du
-                            // bouton, et ses libellés se tronquent : sinon, dans un panneau étroit,
-                            // « + Superposer » se retrouve recouvert par le nom du gabarit.
                             const BRICK_BUTTON_RESERVE: f32 = 84.0;
                             let label_width =
                                 (ui.available_width() - BRICK_BUTTON_RESERVE).max(40.0);
@@ -1069,6 +1267,105 @@ fn paint_scene_thumbnail(painter: &egui::Painter, rect: egui::Rect, manifest: &T
     let secondary = manifest_color(manifest, "secondaryColor", accent);
     painter.rect_filled(rect, egui::CornerRadius::same(4), background);
     match manifest.id.as_str() {
+        "quiz-scanner-dynamic" => {
+            let card = rect.shrink2(egui::vec2(rect.width() * 0.14, rect.height() * 0.12));
+            painter.rect_filled(card, egui::CornerRadius::same(4), PANEL_HEADER());
+            painter.rect_stroke(
+                card,
+                egui::CornerRadius::same(4),
+                egui::Stroke::new(1.1, accent),
+                egui::StrokeKind::Inside,
+            );
+            for row in 0..3 {
+                let y = card.top() + card.height() * (0.28 + row as f32 * 0.2);
+                painter.rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(card.left() + 5.0, y),
+                        egui::pos2(card.right() - 5.0, y + card.height() * 0.12),
+                    ),
+                    egui::CornerRadius::same(2),
+                    egui::Color32::from_rgb(20, 38, 58),
+                );
+            }
+            painter.line_segment(
+                [
+                    egui::pos2(card.left() + 5.0, card.bottom() - 4.0),
+                    egui::pos2(card.left() + card.width() * 0.62, card.bottom() - 4.0),
+                ],
+                egui::Stroke::new(2.0, secondary),
+            );
+        }
+        "quiz-mosaic-pop" => {
+            let inner = rect.shrink(5.0);
+            let tile_w = (inner.width() * 0.44).max(6.0);
+            let tile_h = (inner.height() * 0.42).max(6.0);
+            let colors = [accent, secondary, alpha(secondary, 170), alpha(accent, 170)];
+            for (idx, color) in colors.into_iter().enumerate() {
+                let col = (idx % 2) as f32;
+                let row = (idx / 2) as f32;
+                let origin = egui::pos2(
+                    inner.left() + col * (tile_w * 0.5 + 2.0),
+                    inner.top() + row * (tile_h + 2.0),
+                );
+                let tile = egui::Rect::from_min_size(
+                    origin,
+                    egui::vec2((tile_w * 0.5 - 1.0).max(2.0), (tile_h - 1.0).max(2.0)),
+                );
+                painter.rect_filled(tile, egui::CornerRadius::same(2), color);
+            }
+            let right_x = inner.left() + tile_w + 6.0;
+            let bar_w = (inner.right() - right_x).max(4.0);
+            for row in 0..3 {
+                let y = inner.top() + 3.0 + row as f32 * (inner.height() * 0.30);
+                let bar = egui::Rect::from_min_size(
+                    egui::pos2(right_x, y),
+                    egui::vec2(bar_w, (inner.height() * 0.18).max(3.0)),
+                );
+                painter.rect_filled(bar, egui::CornerRadius::same(2), PANEL_HEADER());
+                painter.rect_stroke(
+                    bar,
+                    egui::CornerRadius::same(2),
+                    egui::Stroke::new(1.0, if row == 1 { secondary } else { accent }),
+                    egui::StrokeKind::Inside,
+                );
+            }
+        }
+        "quiz-scoreboard-express" => {
+            let inner = rect.shrink(5.0);
+            let header_h = (inner.height() * 0.24).max(6.0);
+            let header = egui::Rect::from_min_size(
+                inner.left_top(),
+                egui::vec2(inner.width() * 0.64, header_h),
+            );
+            painter.rect_filled(header, egui::CornerRadius::same(2), PANEL_HEADER());
+            painter.rect_stroke(
+                header,
+                egui::CornerRadius::same(2),
+                egui::Stroke::new(1.0, secondary),
+                egui::StrokeKind::Inside,
+            );
+            let pts_badge = egui::Rect::from_min_max(
+                egui::pos2(header.right() + 3.0, inner.top()),
+                egui::pos2(inner.right(), inner.top() + header_h),
+            );
+            painter.rect_filled(pts_badge, egui::CornerRadius::same(2), accent);
+            for row in 0..3 {
+                let y = inner.top()
+                    + header_h
+                    + 4.0
+                    + row as f32 * ((inner.height() - header_h - 4.0) / 3.0);
+                let bar = egui::Rect::from_min_size(
+                    egui::pos2(inner.left(), y),
+                    egui::vec2(inner.width(), ((inner.height() - header_h) * 0.22).max(3.0)),
+                );
+                painter.rect_filled(bar, egui::CornerRadius::same(2), PANEL_HEADER());
+                painter.rect_filled(
+                    egui::Rect::from_min_size(bar.left_top(), egui::vec2(3.0, bar.height())),
+                    egui::CornerRadius::same(1),
+                    if row == 0 { accent } else { secondary },
+                );
+            }
+        }
         "tech-terminal-punch" => {
             painter.rect_filled(
                 egui::Rect::from_min_max(
@@ -1203,8 +1500,6 @@ fn paint_scene_thumbnail(painter: &egui::Painter, rect: egui::Rect, manifest: &T
             );
         }
         "motion-scenes-collection" => {
-            // Grille 3×2 : les six scènes dans leur ordre de lecture, chacune avec
-            // la couleur d'accent de son gabarit d'origine.
             const TILES: [(&str, egui::Color32); 6] = [
                 ("1", egui::Color32::from_rgb(0xD9, 0x6B, 0x52)),
                 ("2", egui::Color32::from_rgb(0xE5, 0x8E, 0x3C)),
@@ -1320,7 +1615,7 @@ fn paint_brick_thumbnail(
     );
 }
 
-/// Instance motion du clip sélectionné, quiz exclu.
+/// Instance de gabarit du clip sélectionné (motion, titre ou quiz).
 pub(super) fn selected_motion_instance(
     workspace: &StudioWorkspace,
 ) -> Option<TemplateInstanceMetadata> {
@@ -1332,11 +1627,10 @@ pub(super) fn selected_motion_instance(
         .template_instances
         .iter()
         .find(|instance| {
-            instance.category != "quiz"
-                && instance
-                    .member_clip_ids
-                    .iter()
-                    .any(|member| member == selected)
+            instance
+                .member_clip_ids
+                .iter()
+                .any(|member| member == selected)
         })
         .cloned()
 }
@@ -1352,10 +1646,17 @@ pub(super) fn motion_template_inspector(
     };
     let manifest = find_any_manifest(&instance.template_id).ok();
     let read_only = workspace.composition.read_only();
+    let kind_prefix = if instance.category == "quiz" {
+        "GABARIT QUIZ"
+    } else if instance.category == "title" {
+        "GABARIT TITRE"
+    } else {
+        "GABARIT MOTION"
+    };
 
     ui.label(
         egui::RichText::new(format!(
-            "GABARIT MOTION · {}",
+            "{kind_prefix} · {}",
             manifest
                 .as_ref()
                 .map(|manifest| manifest.name.clone())
@@ -1407,46 +1708,71 @@ pub(super) fn motion_template_inspector(
                 .set_template_instance_collapsed(&instance.instance_id, !instance.is_collapsed);
         }
         let backdrop_track = find_backdrop_track_entry(&instance);
-        let backdrop_visible = backdrop_track
-            .and_then(|(_, track_id)| {
-                workspace
-                    .composition
-                    .active
-                    .as_ref()
-                    .and_then(|composition| {
-                        composition
-                            .tracks
-                            .iter()
-                            .find(|track| track.track_id == track_id)
-                            .map(|track| track.visible)
-                    })
-            })
-            .unwrap_or(false);
-        let overlay_response = ui
-            .add_enabled(
-                backdrop_track.is_some(),
-                egui::Button::new(
+        if let Some((track_name, track_id)) = backdrop_track {
+            let backdrop_visible = workspace
+                .composition
+                .active
+                .as_ref()
+                .and_then(|composition| {
+                    composition
+                        .tracks
+                        .iter()
+                        .find(|track| track.track_id == track_id)
+                        .map(|track| track.visible)
+                })
+                .unwrap_or(false);
+            let overlay_response = ui
+                .button(
                     egui::RichText::new(if backdrop_visible {
                         "Fond visible"
                     } else {
                         "Fond transparent"
                     })
                     .small(),
-                ),
-            )
-            .on_hover_text(
-                "Masque ou ramène la piste de fond du gabarit (V_Fond, T_Fond ou G_Fond).",
-            );
-        if let Some((track_name, _)) = backdrop_track
-            && overlay_response.clicked()
-        {
+                )
+                .on_hover_text(
+                    "Masque ou ramène la piste de fond du gabarit (V_Fond, T_Fond ou G_Fond).",
+                );
+            if overlay_response.clicked() {
+                workspace
+                    .composition
+                    .set_template_component_track_visibility(
+                        &instance.instance_id,
+                        track_name,
+                        !backdrop_visible,
+                    );
+            }
+        }
+        let pending_ratio = manifest.as_ref().and_then(|manifest| {
             workspace
                 .composition
-                .set_template_component_track_visibility(
-                    &instance.instance_id,
-                    track_name,
-                    !backdrop_visible,
+                .active
+                .as_ref()
+                .and_then(|composition| {
+                    instance_needs_aspect_ratio_relayout(composition, manifest, &instance)
+                })
+        });
+        if let Some(target_ratio) = pending_ratio {
+            let accent_fill = ACCENT();
+            let relayout_response = ui
+                .add_enabled(
+                    !read_only,
+                    egui::Button::new(
+                        egui::RichText::new(format!("Adapter en {target_ratio}"))
+                            .small()
+                            .strong()
+                            .color(contrast_text_color(accent_fill)),
+                    )
+                    .fill(accent_fill),
+                )
+                .on_hover_text(
+                    "Recale instantanément ce gabarit sur le format courant du montage sans perdre tes textes ni ton fond.",
                 );
+            if relayout_response.clicked() {
+                workspace
+                    .composition
+                    .relayout_template_instance_for_current_aspect_ratio(&instance.instance_id);
+            }
         }
     });
     ui.add_space(6.0);
@@ -1454,13 +1780,13 @@ pub(super) fn motion_template_inspector(
     let is_playbook = manifest
         .as_ref()
         .is_some_and(|manifest| manifest.kind.as_deref() == Some("playbook"));
-    if is_playbook {
-        if let Some(manifest) = manifest.as_ref() {
-            parameter_form(ui, workspace, manifest, instance.clone(), read_only);
+    if is_playbook
+        && let Some(manifest) = manifest.as_ref()
+    {
+        parameter_form(ui, workspace, manifest, instance.clone(), read_only);
+        ui.add_space(8.0);
+        if palette_row(ui, workspace, Some(manifest), &instance, read_only) {
             ui.add_space(8.0);
-            if palette_row(ui, workspace, Some(manifest), &instance, read_only) {
-                ui.add_space(8.0);
-            }
         }
     }
 
@@ -1498,16 +1824,15 @@ pub(super) fn motion_template_inspector(
                 .on_hover_text(
                     "Garde tous les calques et retire le lien du gabarit : réglage libre ensuite.",
                 );
-            if detach_response.clicked() {
-                if workspace
+            if detach_response.clicked()
+                && workspace
                     .composition
                     .detach_template_instance(&instance.instance_id)
-                {
-                    ui.data_mut(|data| {
-                        data.insert_temp(egui::Id::new("studio-inspector-domain-tab"), 0usize);
-                    });
-                    editor_ui.template_inspector_show_native_layer = false;
-                }
+            {
+                ui.data_mut(|data| {
+                    data.insert_temp(egui::Id::new("studio-inspector-domain-tab"), 0usize);
+                });
+                editor_ui.template_inspector_show_native_layer = false;
             }
             let remove_response = ui
                 .add_enabled(
@@ -1668,76 +1993,104 @@ fn components_block(
                         })
                 })
                 .count();
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                ui.label(
-                    egui::RichText::new(brick_label(&manifest.id, track_name))
-                        .small()
-                        .color(if visible { TEXT() } else { TEXT_MUTED() }),
-                );
-                ui.label(
-                    egui::RichText::new(format!("{count}"))
-                        .size(TEXT_TINY)
-                        .color(TEXT_DISABLED()),
-                );
-                if hidden_tracks.contains(track_id) {
-                    ui.label(
-                        egui::RichText::new("repliée")
-                            .size(TEXT_TINY)
-                            .color(TEXT_DISABLED()),
-                    );
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let remove_response = ui
-                        .add_enabled(
-                            !read_only,
-                            egui::Button::new(egui::RichText::new("Retirer").size(TEXT_TINY))
-                                .frame(false),
-                        )
-                        .on_hover_text("Supprime les calques de ce composant et sa piste.");
-                    if remove_response.clicked() {
-                        action = Some(("remove", track_name.clone()));
-                    }
-                    let isolate_response = ui
-                        .add_enabled(
-                            !read_only,
-                            egui::Button::new(egui::RichText::new("Isoler").size(TEXT_TINY))
-                                .frame(false),
-                        )
-                        .on_hover_text("Masque tous les autres composants du gabarit.");
-                    if isolate_response.clicked() {
-                        action = Some(("isolate", track_name.clone()));
-                    }
-                    let target_response = ui
-                        .add_enabled(
-                            !read_only,
-                            egui::Button::new(egui::RichText::new("Cibler").size(TEXT_TINY))
-                                .frame(false),
-                        )
-                        .on_hover_text("Sélectionne les calques de ce composant.");
-                    if target_response.clicked() {
-                        action = Some(("target", track_name.clone()));
-                    }
-                    let eye_response = ui
-                        .add_enabled(
-                            !read_only,
-                            egui::Button::new(
-                                egui::RichText::new(if visible { "Affiché" } else { "Masqué" })
-                                    .size(TEXT_TINY)
-                                    .color(if visible { ACCENT() } else { TEXT_DISABLED() }),
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    const TOGGLE_RESERVE: f32 = 56.0;
+                    let title_width = (ui.available_width() - TOGGLE_RESERVE).max(72.0);
+                    ui.allocate_ui(egui::vec2(title_width, 16.0), |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(format!(
+                                    "{} ({count})",
+                                    brick_label(&manifest.id, track_name)
+                                ))
+                                .small()
+                                .color(if visible { TEXT() } else { TEXT_MUTED() }),
                             )
-                            .frame(false),
-                        )
-                        .on_hover_text(if visible {
-                            "Masquer ce composant"
-                        } else {
-                            "Afficher ce composant"
-                        });
-                    if eye_response.clicked() {
-                        action = Some(("visibility", track_name.clone()));
+                            .truncate(),
+                        );
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let eye_response = ui
+                            .add_enabled(
+                                !read_only,
+                                egui::Button::new(
+                                    egui::RichText::new(if visible { "Affiché" } else { "Masqué" })
+                                        .size(TEXT_TINY)
+                                        .strong()
+                                        .color(if visible { ACCENT() } else { TEXT_DISABLED() }),
+                                )
+                                .frame(false),
+                            )
+                            .on_hover_text(if visible {
+                                "Masquer ce composant"
+                            } else {
+                                "Afficher ce composant"
+                            });
+                        if eye_response.clicked() {
+                            action = Some(("visibility", track_name.clone()));
+                        }
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if hidden_tracks.contains(track_id) {
+                        ui.label(
+                            egui::RichText::new("piste repliée")
+                                .size(TEXT_TINY)
+                                .color(TEXT_DISABLED()),
+                        );
                     }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let remove_response = ui
+                            .add_enabled(
+                                !read_only,
+                                egui::Button::new(
+                                    egui::RichText::new("Retirer")
+                                        .size(TEXT_TINY)
+                                        .color(TEXT_MUTED()),
+                                )
+                                .frame(false),
+                            )
+                            .on_hover_text("Supprime les calques de ce composant et sa piste.");
+                        if remove_response.clicked() {
+                            action = Some(("remove", track_name.clone()));
+                        }
+                        let isolate_response = ui
+                            .add_enabled(
+                                !read_only,
+                                egui::Button::new(
+                                    egui::RichText::new("Isoler")
+                                        .size(TEXT_TINY)
+                                        .color(TEXT_MUTED()),
+                                )
+                                .frame(false),
+                            )
+                            .on_hover_text("Masque tous les autres composants du gabarit.");
+                        if isolate_response.clicked() {
+                            action = Some(("isolate", track_name.clone()));
+                        }
+                        let target_response = ui
+                            .add_enabled(
+                                !read_only,
+                                egui::Button::new(
+                                    egui::RichText::new("Cibler")
+                                        .size(TEXT_TINY)
+                                        .color(TEXT_MUTED()),
+                                )
+                                .frame(false),
+                            )
+                            .on_hover_text("Sélectionne les calques de ce composant.");
+                        if target_response.clicked() {
+                            action = Some(("target", track_name.clone()));
+                        }
+                    });
                 });
             });
+            ui.add_space(3.0);
         }
         let action = action
             .as_ref()
@@ -1821,6 +2174,12 @@ fn clip_lives_on_track(
         .is_some_and(|(_, _, clip_track_id)| clip_track_id == track_id)
 }
 
+const QUIZ_PALETTES: [(&str, &str, &str, &str); 3] = [
+    ("Scanner Cyan", "#0B2030", "#65E6CF", "#FFD166"),
+    ("Mosaïque Éclat", "#12182D", "#F8C84E", "#EE5B4D"),
+    ("Scoreboard Express", "#24152B", "#FF7B54", "#9E7BFF"),
+];
+
 const WEB_PALETTES: [(&str, &str, &str, &str); 5] = [
     ("Fable Néon", "#101216", "#C6FF33", "#EF4444"),
     ("Grafikcem Serif", "#141413", "#D96B52", "#F4F3EF"),
@@ -1836,8 +2195,13 @@ fn palette_row(
     instance: &TemplateInstanceMetadata,
     read_only: bool,
 ) -> bool {
+    let palette_sources: Vec<(&str, &str, &str, &str)> = if instance.category == "quiz" {
+        QUIZ_PALETTES.into_iter().chain(WEB_PALETTES).collect()
+    } else {
+        WEB_PALETTES.to_vec()
+    };
     let mut palettes = Vec::new();
-    for (label, background, accent, secondary) in WEB_PALETTES {
+    for (label, background, accent, secondary) in palette_sources {
         let mut parameters = instance
             .parameters
             .iter()
@@ -1875,11 +2239,19 @@ fn palette_row(
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         for (label, background, accent, secondary, parameters) in palettes {
+            let fill = from_hex(accent, PANEL_RAISED());
+            let ink = contrast_text_color(fill);
             let response = ui
                 .add_enabled(
                     !read_only,
-                    egui::Button::new(egui::RichText::new(label).size(TEXT_TINY).color(TEXT()))
-                        .fill(from_hex(accent, PANEL_RAISED())),
+                    egui::Button::new(
+                        egui::RichText::new(label)
+                            .size(TEXT_TINY)
+                            .strong()
+                            .color(ink),
+                    )
+                    .fill(fill)
+                    .stroke(egui::Stroke::new(1.0, alpha(egui::Color32::BLACK, 64))),
                 )
                 .on_hover_text(format!(
                     "Fond {background} · accent {accent} · secondaire {secondary}"
@@ -1933,6 +2305,19 @@ fn parameter_form(
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+    let image_only_assets = workspace
+        .composition
+        .active
+        .as_ref()
+        .map(|composition| {
+            composition
+                .assets
+                .iter()
+                .filter(|asset| asset.kind == crate::editing_studio::CompositionAssetKind::Image)
+                .map(|asset| (asset.asset_id.clone(), asset.name.clone()))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
 
     let mut rendered_keys = HashSet::new();
     if has_playbook_sections {
@@ -1951,6 +2336,25 @@ fn parameter_form(
             );
         }
     }
+
+    let has_quiz_options = manifest_parameter(manifest, "options")
+        .is_some_and(|parameter| parameter.kind == TemplateParameterKind::StringList)
+        && manifest_parameter(manifest, "correctIndex")
+            .is_some_and(|parameter| parameter.kind == TemplateParameterKind::Integer);
+    let has_quiz_clue = manifest_parameter(manifest, "clueImage")
+        .is_some_and(|parameter| parameter.kind == TemplateParameterKind::AssetId)
+        && manifest_parameter(manifest, "clueFlag")
+            .is_some_and(|parameter| parameter.kind == TemplateParameterKind::Text);
+
+    if has_quiz_options {
+        rendered_keys.insert("options".to_owned());
+        rendered_keys.insert("correctIndex".to_owned());
+    }
+    if has_quiz_clue {
+        rendered_keys.insert("clueImage".to_owned());
+        rendered_keys.insert("clueFlag".to_owned());
+    }
+
     ui.vertical(|ui| {
         if has_playbook_sections {
             ui.label(
@@ -2017,6 +2421,31 @@ fn parameter_form(
             }
         }
 
+        if has_quiz_options || has_quiz_clue {
+            changed |= ui
+                .add_enabled_ui(!read_only, |ui| {
+                    let mut quiz_changed = false;
+                    if has_quiz_options {
+                        quiz_changed |= quiz_options_parameter(
+                            ui,
+                            &instance.instance_id,
+                            manifest,
+                            &mut parameters,
+                        );
+                    }
+                    if has_quiz_clue {
+                        quiz_changed |= quiz_clue_parameter(
+                            ui,
+                            &instance.instance_id,
+                            &mut parameters,
+                            &image_only_assets,
+                        );
+                    }
+                    quiz_changed
+                })
+                .inner;
+        }
+
         let shared_parameters = manifest
             .parameters
             .iter()
@@ -2063,6 +2492,152 @@ fn parameter_form(
             .composition
             .update_template_instance_parameters(&instance.instance_id, &parameters);
     }
+}
+
+fn quiz_options_parameter(
+    ui: &mut egui::Ui,
+    instance_id: &str,
+    manifest: &TemplateManifest,
+    parameters: &mut Map<String, Value>,
+) -> bool {
+    let mut options = parameters
+        .get("options")
+        .and_then(Value::as_array)
+        .map(|values| {
+            values
+                .iter()
+                .map(|value| value.as_str().unwrap_or_default().to_owned())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if !(2..=4).contains(&options.len()) {
+        ui.colored_label(ERROR(), "Le manifeste Quiz doit fournir de 2 à 4 options.");
+        return false;
+    }
+    let mut correct_index = parameters
+        .get("correctIndex")
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as usize;
+    correct_index = correct_index.min(options.len() - 1);
+    let max_chars = manifest_parameter(manifest, "options")
+        .and_then(|parameter| parameter.max_chars)
+        .unwrap_or(100);
+
+    ui.add_space(5.0);
+    ui.label("Options · bonne réponse");
+    let mut changed = false;
+    let mut options_changed = false;
+    for (index, option) in options.iter_mut().enumerate() {
+        let letter = char::from(b'A' + index as u8);
+        ui.horizontal(|ui| {
+            if ui.radio_value(&mut correct_index, index, "").changed() {
+                parameters.insert("correctIndex".into(), json!(correct_index));
+                changed = true;
+            }
+            ui.label(
+                egui::RichText::new(letter.to_string())
+                    .small()
+                    .color(TEXT_MUTED()),
+            );
+            options_changed |= ui
+                .add(
+                    egui::TextEdit::singleline(option)
+                        .id_salt(("quiz-template-option", instance_id, index))
+                        .desired_width(ui.available_width())
+                        .char_limit(max_chars)
+                        .hint_text(format!("Choix {letter}")),
+                )
+                .changed();
+        });
+    }
+    if options_changed {
+        parameters.insert("options".into(), json!(options));
+        changed = true;
+    }
+    changed
+}
+
+fn quiz_clue_parameter(
+    ui: &mut egui::Ui,
+    instance_id: &str,
+    parameters: &mut Map<String, Value>,
+    image_assets: &[(String, String)],
+) -> bool {
+    ui.add_space(5.0);
+    ui.label("Média de l’indice");
+    let current_asset = parameters
+        .get("clueImage")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let current_flag = parameters
+        .get("clueFlag")
+        .and_then(Value::as_str)
+        .unwrap_or("none")
+        .to_owned();
+    let mut selection = current_asset
+        .as_ref()
+        .map(|asset_id| format!("asset:{asset_id}"))
+        .or_else(|| (current_flag != "none").then(|| format!("flag:{current_flag}")))
+        .unwrap_or_else(|| "none".to_owned());
+    let selected_name = if let Some(asset_id) = current_asset.as_deref() {
+        image_assets
+            .iter()
+            .find(|(id, _)| id == asset_id)
+            .map_or_else(
+                || "Image importée manquante".to_owned(),
+                |(_, name)| name.clone(),
+            )
+    } else {
+        match current_flag.as_str() {
+            "ghana" => "Drapeau CSS · Ghana".to_owned(),
+            "senegal" => "Drapeau CSS · Sénégal".to_owned(),
+            "nigeria" => "Drapeau CSS · Nigeria".to_owned(),
+            _ => "Aucun indice".to_owned(),
+        }
+    };
+    egui::ComboBox::from_id_salt(("motion-template-quiz-clue", instance_id))
+        .selected_text(selected_name)
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut selection, "none".to_owned(), "Aucun indice");
+            ui.selectable_value(
+                &mut selection,
+                "flag:ghana".to_owned(),
+                "Drapeau CSS · Ghana",
+            );
+            ui.selectable_value(
+                &mut selection,
+                "flag:senegal".to_owned(),
+                "Drapeau CSS · Sénégal",
+            );
+            ui.selectable_value(
+                &mut selection,
+                "flag:nigeria".to_owned(),
+                "Drapeau CSS · Nigeria",
+            );
+            for (asset_id, name) in image_assets {
+                ui.selectable_value(&mut selection, format!("asset:{asset_id}"), name);
+            }
+        });
+    let (next_asset, next_flag) = if let Some(asset_id) = selection.strip_prefix("asset:") {
+        (Some(asset_id.to_owned()), "none")
+    } else if let Some(flag) = selection.strip_prefix("flag:") {
+        (None, flag)
+    } else {
+        (None, "none")
+    };
+    let mut changed = false;
+    if next_asset != current_asset {
+        parameters.insert(
+            "clueImage".into(),
+            next_asset.map_or(Value::Null, Value::String),
+        );
+        changed = true;
+    }
+    if next_flag != current_flag.as_str() {
+        parameters.insert("clueFlag".into(), Value::String(next_flag.to_owned()));
+        changed = true;
+    }
+    changed
 }
 
 fn format_beat_offset(offset_us: i64) -> String {
@@ -2315,8 +2890,6 @@ fn list_parameter(
             if removed {
                 remove_index = Some(index);
             }
-            // Le champ prend la largeur réellement restante : soustraire une constante figée
-            // faisait déborder le texte hors du panneau dès qu’il rétrécissait.
             changed |= ui
                 .add(
                     egui::TextEdit::singleline(value)
@@ -2357,4 +2930,153 @@ fn list_parameter(
         );
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        TemplateCategoryFilter, brick_label, contrast_text_color,
+        instance_needs_aspect_ratio_relayout, template_lists_from_catalog,
+        visible_category_filters,
+    };
+    use crate::editing_studio::{
+        Composition, CompositionAspectRatio, apply_template, find_manifest, load_template_catalog,
+    };
+    use eframe::egui;
+    use serde_json::Map;
+
+    #[test]
+    fn unified_catalog_lists_quiz_in_scenes_and_bricks_with_french_labels() {
+        let catalog = load_template_catalog().expect("template catalog loads");
+        let (scenes, bricks) = template_lists_from_catalog(catalog);
+
+        for quiz_id in [
+            "quiz-scanner-dynamic",
+            "quiz-mosaic-pop",
+            "quiz-scoreboard-express",
+        ] {
+            assert!(
+                scenes.iter().any(|m| m.id == quiz_id),
+                "le gabarit Quiz {quiz_id} doit apparaître dans l'onglet Scènes unifié"
+            );
+            assert!(
+                bricks.iter().any(|m| m.id == quiz_id),
+                "le gabarit Quiz {quiz_id} doit exposer ses briques dans l'onglet Briques"
+            );
+        }
+        assert_eq!(
+            brick_label("quiz-scanner-dynamic", "V_Indice"),
+            "Indice visuel & scan"
+        );
+        assert_eq!(
+            brick_label("quiz-scanner-dynamic", "V_Question"),
+            "Question & appel à l’action"
+        );
+        assert_eq!(
+            brick_label("quiz-scanner-dynamic", "V_Options"),
+            "Choix A/B/C, chrono & réponse"
+        );
+        assert_eq!(
+            brick_label("quiz-mosaic-pop", "V_Tuiles"),
+            "Tuiles & indice mosaïque"
+        );
+        assert_eq!(
+            brick_label("quiz-scoreboard-express", "V_Scoreboard"),
+            "Scoreboard, points & indice"
+        );
+    }
+
+    #[test]
+    fn category_filter_isolates_motion_title_and_quiz() {
+        assert!(TemplateCategoryFilter::All.matches("quiz"));
+        assert!(TemplateCategoryFilter::All.matches("motion"));
+        assert!(TemplateCategoryFilter::Quiz.matches("quiz"));
+        assert!(!TemplateCategoryFilter::Quiz.matches("motion"));
+        assert!(TemplateCategoryFilter::Motion.matches("motion"));
+        assert!(TemplateCategoryFilter::Title.matches("title"));
+    }
+
+    #[test]
+    fn visible_category_filters_hide_zero_count_categories() {
+        let catalog = load_template_catalog().expect("template catalog loads");
+        let (scenes, _) = template_lists_from_catalog(catalog);
+
+        let filters = visible_category_filters(&scenes);
+        assert!(filters.iter().all(|(_, count)| *count > 0));
+        assert!(
+            filters
+                .iter()
+                .any(|(filter, count)| *filter == TemplateCategoryFilter::Quiz && *count == 3)
+        );
+
+        let without_titles: Vec<_> = scenes
+            .into_iter()
+            .filter(|manifest| manifest.category != "title")
+            .collect();
+        let without_title_filters = visible_category_filters(&without_titles);
+        assert!(
+            !without_title_filters
+                .iter()
+                .any(|(filter, _)| *filter == TemplateCategoryFilter::Title)
+        );
+        assert!(visible_category_filters(&[]).is_empty());
+    }
+
+    #[test]
+    fn contrast_text_color_picks_dark_ink_on_bright_palettes_and_light_ink_on_dark_palettes() {
+        let dark_ink = egui::Color32::from_rgb(15, 20, 28);
+        let light_ink = egui::Color32::from_rgb(245, 248, 252);
+
+        assert_eq!(
+            contrast_text_color(egui::Color32::from_rgb(0x65, 0xE6, 0xCF)),
+            dark_ink
+        );
+        assert_eq!(
+            contrast_text_color(egui::Color32::from_rgb(0xF8, 0xC8, 0x4E)),
+            dark_ink
+        );
+        assert_eq!(
+            contrast_text_color(egui::Color32::from_rgb(0xC6, 0xFF, 0x33)),
+            dark_ink
+        );
+
+        assert_eq!(
+            contrast_text_color(egui::Color32::from_rgb(0x14, 0x14, 0x13)),
+            light_ink
+        );
+        assert_eq!(
+            contrast_text_color(egui::Color32::from_rgb(0x9B, 0x72, 0xFF)),
+            light_ink
+        );
+    }
+
+    #[test]
+    fn instance_needs_aspect_ratio_relayout_detects_mismatched_canvas_ratio() {
+        let manifest = find_manifest("quiz-mosaic-pop").unwrap();
+        let mut composition = Composition::blank_with_aspect_ratio(
+            "relayout-detect",
+            "Test",
+            CompositionAspectRatio::Landscape16x9,
+        );
+        let instance = apply_template(
+            &mut composition,
+            "quiz-mosaic-pop",
+            0,
+            &Map::new(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            instance_needs_aspect_ratio_relayout(&composition, &manifest, &instance),
+            None
+        );
+
+        composition.width = 1080;
+        composition.height = 1920;
+        composition.aspect_ratio = Some(CompositionAspectRatio::Portrait9x16);
+        assert_eq!(
+            instance_needs_aspect_ratio_relayout(&composition, &manifest, &instance),
+            Some("9:16")
+        );
+    }
 }

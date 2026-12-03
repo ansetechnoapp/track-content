@@ -118,7 +118,7 @@ pub(super) fn timeline_panel_menu_button(
             }
             if menu
                 .selectable_label(template_selected, egui::RichText::new("Templates").color(TEXT()))
-                .on_hover_text("Afficher ou masquer les gabarits motion design et leurs briques")
+                .on_hover_text("Afficher ou masquer les gabarits motion, titres, quiz et leurs briques")
                 .clicked()
             {
                 action = Some(PanelChoice::Template);

@@ -4,8 +4,9 @@ use std::{
     collections::{HashMap, HashSet},
     env, fs,
     io::Read,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::Command,
+    sync::{Mutex, OnceLock},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -22,8 +23,16 @@ const CODE_EXTENSIONS: &[&str] = &[
     "mjs", "js", "ts", "tsx", "jsx", "py", "ps1", "html", "css", "svg", "glsl", "wgsl", "frag",
     "vert", "sh", "bat", "cmd", "rs",
 ];
+const GENERIC_CODE_STEMS: &[&str] = &["index", "main", "app", "test", "scene", "script"];
 const HASH_LIMIT_BYTES: u64 = 8 * 1024 * 1024;
+const MATCHING_ASSET_HASH_LIMIT_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_TREE_DEPTH: usize = 48;
+const HASH_CACHE_MAX_ENTRIES: usize = 4096;
+const HASH_CACHE_MIN_AGE_MS: i64 = 2_000;
+
+type FingerprintHashCache = HashMap<PathBuf, (u64, i64, String)>;
+
+static FINGERPRINT_HASH_CACHE: OnceLock<Mutex<FingerprintHashCache>> = OnceLock::new();
 
 #[derive(Clone, Debug)]
 pub(crate) struct ProjectArtifactRoots {
@@ -305,6 +314,7 @@ pub(crate) fn scan_project_code_artifacts_at(
     for candidate in candidates {
         match make_artifact(
             candidate,
+            &roots.repository_root,
             compositions,
             timeline_verified,
             render_state.verified,
@@ -334,6 +344,23 @@ pub(crate) fn scan_project_code_artifacts_at(
         artifacts,
         warnings,
     })
+}
+
+fn is_ignored_system_file(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+        return false;
+    };
+    let lower = name.to_lowercase();
+    matches!(
+        lower.as_str(),
+        ".gitkeep"
+            | ".ds_store"
+            | "thumbs.db"
+            | "desktop.ini"
+            | "lifecycle-index.json"
+            | ".lifecycle-index.lock"
+    ) || (lower.starts_with("lifecycle-index.") && lower.ends_with(".tmp"))
+        || (lower.starts_with(".track-content-") && lower.ends_with(".lock"))
 }
 
 fn collect_production_artifacts(
@@ -381,10 +408,7 @@ fn collect_production_artifacts(
                     pending.push((path, depth + 1));
                 }
             } else if metadata.is_file() {
-                if path
-                    .file_name()
-                    .is_some_and(|name| name == "lifecycle-index.json")
-                {
+                if is_ignored_system_file(&path) {
                     continue;
                 }
                 if let Ok(relative_path) = roots.relative_path(&path, ArtifactArea::Production) {
@@ -458,6 +482,9 @@ fn collect_media_artifacts(
                 let next_inside_generations = inside_generations || name == "02_generations";
                 pending.push((path, depth + 1, next_inside_generations));
             } else if metadata.is_file() && inside_generations {
+                if is_ignored_system_file(&path) {
+                    continue;
+                }
                 if let Ok(relative_path) = roots.relative_path(&path, ArtifactArea::MediaGeneration)
                 {
                     candidates.push(ArtifactCandidate {
@@ -469,6 +496,9 @@ fn collect_media_artifacts(
                     });
                 }
             } else if metadata.is_file() && depth == 0 {
+                if is_ignored_system_file(&path) {
+                    continue;
+                }
                 if let Ok(relative_path) = roots.relative_path(&path, ArtifactArea::MediaSource) {
                     candidates.push(ArtifactCandidate {
                         path,
@@ -504,6 +534,9 @@ fn collect_staging_children(
             continue;
         }
         if !metadata.is_dir() && !metadata.is_file() {
+            continue;
+        }
+        if metadata.is_file() && is_ignored_system_file(&path) {
             continue;
         }
         if let Ok(relative_path) = roots.relative_path(&path, ArtifactArea::MediaStaging) {
@@ -631,8 +664,10 @@ fn collect_motion_cache_artifacts(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn make_artifact(
     candidate: ArtifactCandidate,
+    repository_root: &Path,
     compositions: &[Composition],
     timeline_verified: bool,
     render_state_verified: bool,
@@ -643,7 +678,7 @@ fn make_artifact(
     let contains_source_recipe =
         candidate.is_directory && directory_contains_source_recipe(&candidate.path)?;
     let (size_bytes, modified_ms, sha256) =
-        file_fingerprint(&candidate.path, candidate.is_directory)?;
+        file_fingerprint_for_scan(&candidate.path, candidate.is_directory)?;
     let file_name = candidate
         .path
         .file_name()
@@ -664,7 +699,9 @@ fn make_artifact(
     let timeline_usages = reconcile_artifact_path(
         &candidate.path,
         candidate.is_directory,
+        size_bytes,
         sha256.as_deref(),
+        repository_root,
         compositions,
     );
     let nearby_lock = nearby_operation_lock(&candidate.path);
@@ -809,26 +846,53 @@ fn classify_location(candidate: &ArtifactCandidate, is_code: bool) -> ArtifactLi
 fn reconcile_artifact_path(
     path: &Path,
     is_directory: bool,
+    size_bytes: u64,
     sha256: Option<&str>,
+    repository_root: &Path,
     compositions: &[Composition],
 ) -> Vec<TimelineArtifactUsage> {
     let normalized_target = normalized_path(path);
+    let target_prefix = format!("{}/", normalized_target.trim_end_matches('/'));
+    let target_file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_lowercase());
+    let mut lazy_large_hash: Option<Option<String>> = None;
+    let mut lazy_dir_children: Option<HashMap<String, Vec<PathBuf>>> = None;
+
     let mut usages = Vec::new();
     let mut seen = HashSet::new();
     for composition in compositions {
         for asset in &composition.assets {
-            let asset_path = PathBuf::from(&asset.path);
+            let asset_path = resolve_asset_path(&asset.path, repository_root);
             let normalized_asset = normalized_path(&asset_path);
             let path_match = if is_directory {
                 normalized_asset == normalized_target
-                    || normalized_asset
-                        .starts_with(&format!("{}/", normalized_target.trim_end_matches('/')))
+                    || normalized_asset.starts_with(&target_prefix)
             } else {
                 normalized_asset == normalized_target
             };
-            let hash_match = sha256.is_some_and(|value| {
-                !asset.sha256.is_empty() && value.eq_ignore_ascii_case(&asset.sha256)
-            });
+            let hash_match = if path_match || asset.sha256.is_empty() {
+                false
+            } else if !is_directory {
+                if let Some(value) = sha256 {
+                    value.eq_ignore_ascii_case(&asset.sha256)
+                } else if size_bytes <= MATCHING_ASSET_HASH_LIMIT_BYTES
+                    && file_name_matches_asset(target_file_name.as_deref(), asset)
+                {
+                    let computed = lazy_large_hash.get_or_insert_with(|| {
+                        cached_file_hash(path, MATCHING_ASSET_HASH_LIMIT_BYTES)
+                    });
+                    computed
+                        .as_deref()
+                        .is_some_and(|value| value.eq_ignore_ascii_case(&asset.sha256))
+                } else {
+                    false
+                }
+            } else {
+                let children =
+                    lazy_dir_children.get_or_insert_with(|| collect_directory_files_by_name(path));
+                directory_has_matching_asset_hash(children, asset)
+            };
             if !path_match && !hash_match {
                 continue;
             }
@@ -877,6 +941,24 @@ fn reconcile_artifact_path(
                     clip.duration_us,
                 );
             }
+            for sequencer in &composition.image_sequencers {
+                let mut slot_start_us = sequencer.start_us;
+                for slot in &sequencer.slots {
+                    if slot.asset_id.as_deref() == Some(asset.asset_id.as_str()) {
+                        let clip_id = format!("{}:{}", sequencer.instance_id, slot.slot_id);
+                        push_timeline_usage(
+                            &mut usages,
+                            &mut seen,
+                            composition,
+                            &clip_id,
+                            &sequencer.track_id,
+                            slot_start_us,
+                            slot.duration_us,
+                        );
+                    }
+                    slot_start_us = slot_start_us.saturating_add(slot.duration_us);
+                }
+            }
         }
     }
     usages.sort_by(|left, right| {
@@ -885,6 +967,128 @@ fn reconcile_artifact_path(
             .then(left.time_us.cmp(&right.time_us))
     });
     usages
+}
+
+fn resolve_asset_path(raw: &str, repository_root: &Path) -> PathBuf {
+    let trimmed = raw.trim();
+    let stripped = if let Some(rest) = trimmed.strip_prefix("file:///") {
+        if cfg!(windows) {
+            rest
+        } else {
+            &trimmed["file://".len()..]
+        }
+    } else {
+        trimmed
+    };
+    let path = PathBuf::from(stripped);
+    if path.is_absolute() {
+        path
+    } else {
+        repository_root.join(path)
+    }
+}
+
+fn file_name_matches_asset(
+    candidate_lower_name: Option<&str>,
+    asset: &super::CompositionAsset,
+) -> bool {
+    let Some(candidate_name) = candidate_lower_name else {
+        return false;
+    };
+    if !asset.name.is_empty() && asset.name.to_lowercase() == candidate_name {
+        return true;
+    }
+    Path::new(&asset.path)
+        .file_name()
+        .map(|name| name.to_string_lossy().to_lowercase())
+        .is_some_and(|name| name == candidate_name)
+}
+
+fn collect_directory_files_by_name(root: &Path) -> HashMap<String, Vec<PathBuf>> {
+    let mut by_name: HashMap<String, Vec<PathBuf>> = HashMap::new();
+    let mut pending = vec![(root.to_path_buf(), 0usize)];
+    while let Some((directory, depth)) = pending.pop() {
+        if depth > MAX_TREE_DEPTH {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let child = entry.path();
+            let Ok(metadata) = fs::symlink_metadata(&child) else {
+                continue;
+            };
+            if metadata.file_type().is_symlink() {
+                continue;
+            }
+            if metadata.is_dir() {
+                pending.push((child, depth + 1));
+            } else if metadata.is_file()
+                && let Some(name) = child.file_name()
+            {
+                by_name
+                    .entry(name.to_string_lossy().to_lowercase())
+                    .or_default()
+                    .push(child);
+            }
+        }
+    }
+    by_name
+}
+
+fn directory_has_matching_asset_hash(
+    children: &HashMap<String, Vec<PathBuf>>,
+    asset: &super::CompositionAsset,
+) -> bool {
+    let mut candidate_names = Vec::with_capacity(2);
+    if !asset.name.is_empty() {
+        candidate_names.push(asset.name.to_lowercase());
+    }
+    if let Some(path_name) = Path::new(&asset.path)
+        .file_name()
+        .map(|name| name.to_string_lossy().to_lowercase())
+        && !candidate_names.contains(&path_name)
+    {
+        candidate_names.push(path_name);
+    }
+    for name in candidate_names {
+        let Some(paths) = children.get(&name) else {
+            continue;
+        };
+        for child_path in paths {
+            if cached_file_hash(child_path, MATCHING_ASSET_HASH_LIMIT_BYTES)
+                .as_deref()
+                .is_some_and(|digest| digest.eq_ignore_ascii_case(&asset.sha256))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn cached_file_hash(path: &Path, limit_bytes: u64) -> Option<String> {
+    let metadata = fs::symlink_metadata(path).ok()?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return None;
+    }
+    let size = metadata.len();
+    if size > limit_bytes {
+        return None;
+    }
+    let modified = modified_ms(&metadata);
+    let eligible_for_cache = now_ms().saturating_sub(modified) >= HASH_CACHE_MIN_AGE_MS;
+    if eligible_for_cache
+        && let Some(cached) = lookup_cached_hash(path, size, modified)
+    {
+        return Some(cached);
+    }
+    let computed = hash_file(path).ok()?;
+    if eligible_for_cache {
+        store_cached_hash(path, size, modified, &computed);
+    }
+    Some(computed)
 }
 
 fn push_timeline_usage(
@@ -920,10 +1124,10 @@ fn push_timeline_usage(
 fn current_roles(index: &ArtifactLifecycleIndex) -> HashMap<String, ArtifactCreativeRole> {
     let mut roles = HashMap::new();
     for event in &index.events {
-        if event.action == super::ArtifactLifecycleAction::RoleClassified {
-            if let Some(role) = event.creative_role {
-                roles.insert(event.relative_path.clone(), role);
-            }
+        if event.action == super::ArtifactLifecycleAction::RoleClassified
+            && let Some(role) = event.creative_role
+        {
+            roles.insert(event.relative_path.clone(), role);
         }
     }
     roles
@@ -940,7 +1144,7 @@ fn project_identity_tokens(
     // Match one title slug for discovery only. It never establishes enough
     // project ownership to authorize a purge by itself.
     let slug_source = title
-        .split(|character| matches!(character, ':' | '—' | '–' | '|'))
+        .split([':', '—', '–', '|'])
         .next()
         .unwrap_or(title);
     let title_slug = slug_source
@@ -1046,9 +1250,27 @@ pub(crate) fn directory_contains_source_recipe(path: &Path) -> Result<bool, Stri
     Ok(false)
 }
 
+/// Computes a fresh fingerprint directly from disk (uncached, fail-closed for purge checks).
 pub(crate) fn file_fingerprint(
     path: &Path,
     is_directory: bool,
+) -> Result<(u64, i64, Option<String>), String> {
+    file_fingerprint_impl(path, is_directory, false)
+}
+
+/// Computes a fingerprint for periodic inventory scans, reusing cached SHA-256 digests
+/// when the file has not been modified recently and `(size_bytes, modified_ms)` match.
+fn file_fingerprint_for_scan(
+    path: &Path,
+    is_directory: bool,
+) -> Result<(u64, i64, Option<String>), String> {
+    file_fingerprint_impl(path, is_directory, true)
+}
+
+fn file_fingerprint_impl(
+    path: &Path,
+    is_directory: bool,
+    allow_cache: bool,
 ) -> Result<(u64, i64, Option<String>), String> {
     if is_directory {
         let (bytes, modified) = tree_fingerprint(path, 0)?;
@@ -1065,11 +1287,44 @@ pub(crate) fn file_fingerprint(
     let size = metadata.len();
     let modified = modified_ms(&metadata);
     let hash = if size <= HASH_LIMIT_BYTES {
-        Some(hash_file(path)?)
+        let eligible_for_cache =
+            allow_cache && now_ms().saturating_sub(modified) >= HASH_CACHE_MIN_AGE_MS;
+        if eligible_for_cache
+            && let Some(cached) = lookup_cached_hash(path, size, modified)
+        {
+            Some(cached)
+        } else {
+            let computed = hash_file(path)?;
+            if eligible_for_cache {
+                store_cached_hash(path, size, modified, &computed);
+            }
+            Some(computed)
+        }
     } else {
         None
     };
     Ok((size, modified, hash))
+}
+
+fn lookup_cached_hash(path: &Path, size: u64, modified: i64) -> Option<String> {
+    let cache = FINGERPRINT_HASH_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let guard = cache.lock().ok()?;
+    guard
+        .get(path)
+        .filter(|(cached_size, cached_modified, _)| {
+            *cached_size == size && *cached_modified == modified
+        })
+        .map(|(_, _, hash)| hash.clone())
+}
+
+fn store_cached_hash(path: &Path, size: u64, modified: i64, hash: &str) {
+    let cache = FINGERPRINT_HASH_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= HASH_CACHE_MAX_ENTRIES {
+            guard.clear();
+        }
+        guard.insert(path.to_path_buf(), (size, modified, hash.to_owned()));
+    }
 }
 
 fn tree_fingerprint(path: &Path, depth: usize) -> Result<(u64, i64), String> {
@@ -1161,6 +1416,15 @@ fn detect_engine(extension: &str, path: &Path) -> String {
     }
 }
 
+fn production_subdir_prefix(relative_project_path: &str) -> Option<String> {
+    let rest = relative_project_path.strip_prefix("production/")?;
+    let (folder, _) = rest.split_once('/')?;
+    if folder.is_empty() {
+        return None;
+    }
+    Some(format!("production/{}/", folder.to_lowercase()))
+}
+
 fn connect_code_outputs(artifacts: &mut [ScannedProjectArtifact]) {
     let candidates = artifacts
         .iter()
@@ -1169,6 +1433,7 @@ fn connect_code_outputs(artifacts: &mut [ScannedProjectArtifact]) {
             (
                 artifact.absolute_path.clone(),
                 artifact.file_name.to_lowercase(),
+                artifact.relative_project_path.to_lowercase(),
             )
         })
         .collect::<Vec<_>>();
@@ -1178,14 +1443,21 @@ fn connect_code_outputs(artifacts: &mut [ScannedProjectArtifact]) {
             .file_stem()
             .map(|value| value.to_string_lossy().to_lowercase())
             .unwrap_or_default();
-        if stem.len() < 4 {
-            continue;
+        let specific_stem = stem.len() >= 4 && !GENERIC_CODE_STEMS.contains(&stem.as_str());
+        let code_subdir = production_subdir_prefix(&code.relative_project_path);
+
+        let mut linked = Vec::new();
+        for (path, name, relative_lower) in &candidates {
+            let subdir_match = code_subdir
+                .as_deref()
+                .is_some_and(|prefix| relative_lower.starts_with(prefix));
+            let stem_match = specific_stem && name.contains(&stem);
+            if (subdir_match || stem_match) && !linked.contains(path) {
+                linked.push(path.clone());
+            }
         }
-        code.generated_outputs = candidates
-            .iter()
-            .filter(|(_, name)| name.contains(&stem))
-            .map(|(path, _)| path.clone())
-            .collect();
+        linked.sort();
+        code.generated_outputs = linked;
     }
     let outputs = artifacts
         .iter()
@@ -1511,14 +1783,42 @@ fn now_ms() -> i64 {
         .unwrap_or_default()
 }
 
-fn normalized_path(path: &Path) -> String {
-    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let value = resolved.to_string_lossy().replace('\\', "/");
-    if cfg!(windows) {
-        value.to_lowercase()
-    } else {
-        value
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
     }
+    out
+}
+
+fn strip_verbatim_prefix(raw: &str) -> String {
+    let cleaned = if let Some(rest) = raw
+        .strip_prefix("//?/UNC/")
+        .or_else(|| raw.strip_prefix("//?/unc/"))
+    {
+        format!("//{rest}")
+    } else if let Some(rest) = raw.strip_prefix("//?/") {
+        rest.to_owned()
+    } else {
+        raw.to_owned()
+    };
+    if cfg!(windows) {
+        cleaned.to_lowercase()
+    } else {
+        cleaned
+    }
+}
+
+fn normalized_path(path: &Path) -> String {
+    let resolved = path.canonicalize().unwrap_or_else(|_| lexical_normalize(path));
+    let value = resolved.to_string_lossy().replace('\\', "/");
+    strip_verbatim_prefix(&value)
 }
 
 fn slash_path(path: &Path) -> String {
@@ -1671,6 +1971,7 @@ mod tests {
             .clone();
         let title_only_artifact = make_artifact(
             title_only_candidate,
+            &roots.repository_root,
             &[],
             true,
             true,
@@ -1684,6 +1985,44 @@ mod tests {
             title_only_artifact.status,
             ArtifactLifecycleStatus::ProtectedProjectFile { .. }
         ));
+    }
+
+    #[test]
+    fn system_housekeeping_files_are_ignored_during_scan() {
+        let temp = TempRoot::new();
+        let roots = fixture_roots(&temp.0);
+        let media = roots.media_directory.as_ref().unwrap();
+        let prod = roots.production_directory.as_ref().unwrap();
+        fs::create_dir_all(media.join("02_generations/voix")).unwrap();
+        fs::create_dir_all(prod.join("hyperframes")).unwrap();
+        fs::write(media.join(".gitkeep"), b"").unwrap();
+        fs::write(media.join("02_generations/voix/.gitkeep"), b"").unwrap();
+        fs::write(media.join("02_generations/voix/.DS_Store"), b"junk").unwrap();
+        fs::write(media.join("02_generations/voix/take.mp3"), b"audio").unwrap();
+        fs::write(prod.join(".gitkeep"), b"").unwrap();
+        fs::write(prod.join("Thumbs.db"), b"junk").unwrap();
+        fs::write(prod.join("hyperframes/.track-content-preview.lock"), b"").unwrap();
+        fs::write(prod.join("scene.mjs"), b"export default 1;").unwrap();
+
+        let mut warnings = Vec::new();
+        let mut candidates = Vec::new();
+        collect_production_artifacts(prod, &roots, &mut candidates, &mut warnings).unwrap();
+        collect_media_artifacts(media, &roots, &mut candidates, &mut warnings).unwrap();
+
+        let paths: Vec<&str> = candidates
+            .iter()
+            .map(|candidate| candidate.relative_path.as_str())
+            .collect();
+        assert!(paths.contains(&"production/scene.mjs"));
+        assert!(paths.contains(&"medias/00000016/02_generations/voix/take.mp3"));
+        assert!(!paths.iter().any(|path| path.ends_with(".gitkeep")));
+        assert!(!paths.iter().any(|path| path.ends_with(".DS_Store")));
+        assert!(!paths.iter().any(|path| path.ends_with("Thumbs.db")));
+        assert!(
+            !paths
+                .iter()
+                .any(|path| path.ends_with(".track-content-preview.lock"))
+        );
     }
 
     #[test]
@@ -1767,7 +2106,7 @@ mod tests {
                     duration_us: 3_000_000,
                 });
         }
-        let usages = reconcile_artifact_path(&path, false, None, &[first, second]);
+        let usages = reconcile_artifact_path(&path, false, 5, None, &temp.0, &[first, second]);
         assert_eq!(usages.len(), 2);
         assert!(
             usages
@@ -1778,6 +2117,145 @@ mod tests {
             usages
                 .iter()
                 .any(|usage| usage.chronology_name == "Chronologie 02")
+        );
+    }
+
+    #[test]
+    fn timeline_reconciliation_resolves_relative_asset_paths_and_directory_hashes() {
+        let temp = TempRoot::new();
+        let roots = fixture_roots(&temp.0);
+        let source_dir = roots.media_directory.as_ref().unwrap().join("01_sources");
+        fs::create_dir_all(&source_dir).unwrap();
+        let image_path = source_dir.join("lac-annecy.jpg");
+        fs::write(&image_path, b"jpeg-payload").unwrap();
+        let digest = hash_file(&image_path).unwrap();
+
+        let copied_vault = temp.0.join("vault").join("copied.jpg");
+        fs::create_dir_all(copied_vault.parent().unwrap()).unwrap();
+        fs::write(&copied_vault, b"jpeg-payload").unwrap();
+
+        let mut comp_relative = Composition::blank("projet-test", "Chronologie 01");
+        comp_relative.assets.push(CompositionAsset {
+            asset_id: "asset-rel".to_owned(),
+            kind: CompositionAssetKind::Video,
+            name: "lac-annecy.jpg".to_owned(),
+            path: "medias/00000016/01_sources/lac-annecy.jpg".to_owned(),
+            sha256: String::new(),
+            duration_us: 1_000_000,
+            width: 1280,
+            height: 720,
+            fps_num: 25,
+            fps_den: 1,
+            waveform_path: None,
+        });
+        comp_relative
+            .video_clips
+            .push(crate::editing_studio::VideoClip {
+                clip_id: "clip-rel".to_owned(),
+                asset_id: "asset-rel".to_owned(),
+                track_id: "track-1".to_owned(),
+                start_us: 0,
+                source_in_us: 0,
+                duration_us: 1_000_000,
+            });
+
+        let mut comp_copied = Composition::blank("projet-test", "Chronologie 02");
+        comp_copied.assets.push(CompositionAsset {
+            asset_id: "asset-copy".to_owned(),
+            kind: CompositionAssetKind::Video,
+            name: "lac-annecy.jpg".to_owned(),
+            path: copied_vault.to_string_lossy().into_owned(),
+            sha256: digest,
+            duration_us: 1_000_000,
+            width: 1280,
+            height: 720,
+            fps_num: 25,
+            fps_den: 1,
+            waveform_path: None,
+        });
+        comp_copied
+            .video_clips
+            .push(crate::editing_studio::VideoClip {
+                clip_id: "clip-copy".to_owned(),
+                asset_id: "asset-copy".to_owned(),
+                track_id: "track-1".to_owned(),
+                start_us: 500_000,
+                source_in_us: 0,
+                duration_us: 1_000_000,
+            });
+
+        let usages = reconcile_artifact_path(
+            &source_dir,
+            true,
+            12,
+            None,
+            &roots.repository_root,
+            &[comp_relative, comp_copied],
+        );
+        assert_eq!(usages.len(), 2);
+        assert!(
+            usages
+                .iter()
+                .any(|usage| usage.chronology_name == "Chronologie 01")
+        );
+        assert!(
+            usages
+                .iter()
+                .any(|usage| usage.chronology_name == "Chronologie 02")
+        );
+    }
+
+    #[test]
+    fn strip_verbatim_prefix_normalizes_windows_extended_paths() {
+        let stripped = strip_verbatim_prefix("//?/C:/Users/Test/project/clip.mp4");
+        assert!(stripped.ends_with("/users/test/project/clip.mp4") || stripped == "C:/Users/Test/project/clip.mp4");
+        assert!(!stripped.starts_with("//?/"));
+        let unc = strip_verbatim_prefix("//?/UNC/server/share/clip.mp4");
+        assert!(unc.starts_with("//server/share/") || unc.starts_with("//SERVER/"));
+    }
+
+    #[test]
+    fn connect_code_outputs_links_same_production_subdir_without_generic_false_positives() {
+        let temp = TempRoot::new();
+        let roots = fixture_roots(&temp.0);
+        let hf_dir = roots
+            .production_directory
+            .as_ref()
+            .unwrap()
+            .join("hyperframes");
+        let other_dir = roots
+            .production_directory
+            .as_ref()
+            .unwrap()
+            .join("other");
+        fs::create_dir_all(hf_dir.join("renders")).unwrap();
+        fs::create_dir_all(&other_dir).unwrap();
+        fs::write(hf_dir.join("index.html"), b"<html></html>").unwrap();
+        fs::write(hf_dir.join("renders/intro.mp4"), b"mp4").unwrap();
+        fs::write(other_dir.join("index-notes.txt"), b"notes").unwrap();
+
+        let snapshot = scan_project_code_artifacts_at(
+            &roots,
+            "Projet test",
+            &[],
+            true,
+            false,
+            RenderLockState {
+                verified: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let html = snapshot
+            .artifacts
+            .iter()
+            .find(|item| item.relative_project_path == "production/hyperframes/index.html")
+            .unwrap();
+        assert_eq!(html.generated_outputs.len(), 1);
+        assert!(
+            html.generated_outputs[0]
+                .to_string_lossy()
+                .ends_with("intro.mp4")
         );
     }
 
@@ -1825,11 +2303,21 @@ mod tests {
             .cloned()
             .unwrap();
         assert!(source.is_directory && source.protected);
-        let artifact = make_artifact(source, &[], true, true, false, &[], &HashMap::new()).unwrap();
+        let artifact = make_artifact(
+            source,
+            &roots.repository_root,
+            &[],
+            true,
+            true,
+            false,
+            &[],
+            &HashMap::new(),
+        )
+        .unwrap();
         assert!(!artifact.purgeable);
         assert!(candidates.iter().any(|candidate| {
             candidate.relative_path == "medias/00000016/.staging/b-roll"
-                && candidate.protected == false
+                && !candidate.protected
         }));
     }
 

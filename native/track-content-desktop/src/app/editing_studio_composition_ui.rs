@@ -1335,14 +1335,9 @@ pub(super) fn composition_editor_ui(
                                     "Ajouter et régler un effet vidéo sur le clip sélectionné",
                                 ),
                                 (
-                                    EditingStudioCompactCompositionPane::Quiz,
-                                    "Quiz",
-                                    "Templates de quiz vidéo interactifs et paramétriques",
-                                ),
-                                (
                                     EditingStudioCompactCompositionPane::Template,
                                     "Templates",
-                                    "Templates motion design et briques réutilisables",
+                                    "Templates motion, titres, quiz et briques réutilisables",
                                 ),
                                 (
                                     EditingStudioCompactCompositionPane::Preview,
@@ -1394,9 +1389,6 @@ pub(super) fn composition_editor_ui(
                                     }
                                     EditingStudioCompactCompositionPane::Effects => {
                                         Some(EditingStudioCompositionPanel::Effects)
-                                    }
-                                    EditingStudioCompactCompositionPane::Quiz => {
-                                        Some(EditingStudioCompositionPanel::Quiz)
                                     }
                                     EditingStudioCompactCompositionPane::Template => {
                                         Some(EditingStudioCompositionPanel::Template)
@@ -1481,8 +1473,7 @@ pub(super) fn composition_editor_ui(
                                     composition_selector_in_header,
                                 );
                             }
-                            EditingStudioCompactCompositionPane::Quiz
-                            | EditingStudioCompactCompositionPane::Template
+                            EditingStudioCompactCompositionPane::Template
                             | EditingStudioCompactCompositionPane::Text => {
                                 composition_workspace_panel(
                                     panel_ui,
@@ -1916,7 +1907,7 @@ fn composition_workspace_panel(
                     EditingStudioCompositionPanel,
                     &str,
                     &str,
-                ); 7] = [
+                ); 6] = [
                     (
                         EditingStudioCompositionPanel::Sequences,
                         "Séquences",
@@ -1943,14 +1934,9 @@ fn composition_workspace_panel(
                         "Effets vidéo de la composition",
                     ),
                     (
-                        EditingStudioCompositionPanel::Quiz,
-                        "Quiz",
-                        "Templates de quiz vidéo interactifs et paramétriques",
-                    ),
-                    (
                         EditingStudioCompositionPanel::Template,
                         "Template",
-                        "Templates motion design et briques réutilisables",
+                        "Templates motion, titres, quiz et briques réutilisables",
                     ),
                 ];
 
@@ -2045,26 +2031,17 @@ fn composition_workspace_panel(
                         )
                     }
                     EditingStudioCompositionPanel::Media => {
-                        super::editing_studio_media_sourcing::media_sourcing_panel_ui(
+                        media_assets::media_panel_ui(
                             ui,
                             ctx,
-                            &mut workspace.composition,
-                            &workspace.project_id,
-                            &mut editor_ui.media_sourcing,
-                        );
-                        composition_assets_panel_ui(
-                            ui,
-                            ctx,
-                            &mut workspace.composition,
+                            workspace,
+                            editor_ui,
                             if expanded_timeline {
                                 "studio-timeline-media-list"
                             } else {
                                 "studio-composition-media-list"
                             },
                             show_composition_tabs,
-                            &mut editor_ui.opentoonz_action_requested,
-                            &mut editor_ui.vectorize_action_requested,
-                            &mut editor_ui.vectorize_svg_offer,
                         );
                     }
                     EditingStudioCompositionPanel::Text => {
@@ -2080,10 +2057,7 @@ fn composition_workspace_panel(
                     EditingStudioCompositionPanel::Effects => {
                         composition_effects_contents(ui, workspace)
                     }
-                    EditingStudioCompositionPanel::Quiz => {
-                        super::editing_studio_quiz_ui::templates_panel(ui, ctx, workspace)
-                    }
-                    EditingStudioCompositionPanel::Template => {
+                    EditingStudioCompositionPanel::Quiz | EditingStudioCompositionPanel::Template => {
                         super::editing_studio_template_ui::motion_templates_panel(
                             ui, ctx, workspace, editor_ui,
                         );
@@ -3640,6 +3614,8 @@ fn composition_sequence_list(
     }
 }
 
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn composition_assets_panel_ui(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -3650,565 +3626,16 @@ pub(super) fn composition_assets_panel_ui(
     vectorize_action_requested: &mut Option<super::app_state::VectorizeStudioAction>,
     vectorize_svg_offer: &mut Option<super::app_state::VectorizeSvgOffer>,
 ) {
-    let drop_zone_rect = ui.available_rect_before_wrap().intersect(ui.clip_rect());
-    let can_import = !editor.read_only()
-        && !editor.loading
-        && !editor.load_failed
-        && editor.active.is_some()
-        && !editor.media_import_pending();
-    let (pointer, hovered_files, dropped_files) = read_os_file_drop_input(ctx);
-    let pointer_in_drop_zone = pointer.is_some_and(|pointer| drop_zone_rect.contains(pointer));
-    let drop_hovered = media_import_drop_hovered(can_import, hovered_files, pointer_in_drop_zone);
-
-    if reference_layout {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            let count = editor.active.as_ref().map_or(0, |c| c.assets.len());
-            ui.label(
-                egui::RichText::new(format!("SOURCES DU PROJET ({count})"))
-                    .small()
-                    .strong()
-                    .color(TEXT_MUTED()),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(6.0);
-                composition_import_menu(ui, ctx, editor, true, opentoonz_action_requested)
-            });
-        });
-        ui.add_space(4.0);
-        ui.separator();
-        ui.add_space(4.0);
-    } else {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                egui::RichText::new("MÉDIAS DE LA COMPOSITION")
-                    .small()
-                    .strong()
-                    .color(ACCENT()),
-            );
-            ui.add_space(8.0);
-            composition_import_menu(ui, ctx, editor, false, opentoonz_action_requested);
-        });
-        ui.separator();
-        ui.add_space(6.0);
-    }
-
-    let assets = editor
-        .active
-        .as_ref()
-        .map(|composition| composition.assets.clone());
-    let mut rendered_empty_reference_card = false;
-    if let Some(assets) = assets {
-        let active_composition_id = editor
-            .active
-            .as_ref()
-            .map(|composition| composition.composition_id.as_str());
-        if let Some(offer) = vectorize_svg_offer.as_ref().filter(|offer| {
-            offer.project_id == editor.project_id
-                && active_composition_id == Some(offer.composition_id.as_str())
-        }) {
-            let offer_path = std::path::PathBuf::from(offer.path.clone());
-            let offer_sha256 = offer.sha256.clone();
-            egui::Frame::new()
-                .fill(STATUS_ACCENT_BG())
-                .stroke(egui::Stroke::new(1.0, ACCENT()))
-                .corner_radius(egui::CornerRadius::same(5))
-                .inner_margin(egui::Margin::symmetric(8, 6))
-                .show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(
-                            egui::RichText::new("SVG Vectorize vérifié")
-                                .small()
-                                .strong()
-                                .color(ACCENT()),
-                        );
-                        ui.label("Ajoute-le aux médias, puis glisse-le sur la timeline.");
-                        let add = ui
-                            .add_enabled(
-                                !editor.read_only() && !editor.media_import_pending(),
-                                egui::Button::new("Ajouter aux médias").small(),
-                            )
-                            .clicked();
-                        if add
-                            && editor.request_image_asset_import_from_path(
-                                offer_path,
-                                Some(offer_sha256),
-                                ctx,
-                            )
-                        {
-                            vectorize_svg_offer.take();
-                        }
-                    });
-                });
-            ui.add_space(6.0);
-        }
-        if assets.is_empty() {
-            if reference_layout {
-                empty_media_import_card(ui, ctx, editor, drop_hovered);
-                rendered_empty_reference_card = true;
-            } else {
-                ui.strong("Aucun média importé dans ce montage");
-                ui.add_space(5.0);
-                ui.label("Les sources ajoutées seront copiées dans le projet actif (ou glisse-dépose des fichiers ici).");
-            }
-        } else {
-            editor.refresh_asset_path_status(&assets, ctx);
-            let asset_filter = if reference_layout {
-                let filter = media_assets::kind_filter(ui, &assets);
-                ui.add_space(5.0);
-                filter
-            } else {
-                media_assets::MediaAssetFilter::All
-            };
-            editor
-                .selected_media_asset_ids
-                .retain(|asset_id| assets.iter().any(|asset| asset.asset_id == *asset_id));
-            let selected_image_ids = assets
-                .iter()
-                .filter(|asset| {
-                    asset.kind == CompositionAssetKind::Image
-                        && editor.selected_media_asset_ids.contains(&asset.asset_id)
-                })
-                .map(|asset| asset.asset_id.clone())
-                .collect::<Vec<_>>();
-            if selected_image_ids.len() >= 2 {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{} images sélectionnées",
-                            selected_image_ids.len()
-                        ))
-                        .small()
-                        .color(TEXT_MUTED()),
-                    );
-                    if ui
-                        .add_enabled(
-                            !editor.read_only() && !editor.media_import_pending(),
-                            egui::Button::new("🎞️ Créer un séquenceur d’images")
-                                .small()
-                                .fill(CLIP_SEQUENCER_BODY())
-                                .stroke(egui::Stroke::new(1.0, CLIP_SEQUENCER_HEAD())),
-                        )
-                        .on_hover_text(
-                            "Crée un conteneur éditable avec ces images, dans leur ordre d’affichage.",
-                        )
-                        .clicked()
-                    {
-                        editor.create_image_sequencer(&selected_image_ids);
-                    }
-                    ui.small("Ctrl/Cmd-clic pour ajouter ou retirer une image de la sélection.");
-                });
-                ui.add_space(4.0);
-            }
-
-            egui::ScrollArea::vertical()
-                .id_salt(list_id)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    if reference_layout {
-                        ui.set_width((ui.available_width() - 7.0).max(0.0));
-                    }
-                    for asset in assets
-                        .into_iter()
-                        .filter(|asset| asset_filter.accepts(asset.kind))
-                    {
-                        let path_checked =
-                            editor.asset_path_status_checked(&asset.asset_id, &asset.path);
-                        let path_status = editor.asset_path_unavailable(&asset.asset_id, &asset.path);
-                        if path_checked && path_status.is_none() {
-                            match asset.kind {
-                                CompositionAssetKind::Image => {
-                                    editor.request_image_preview(&asset.asset_id, &asset.path, ctx)
-                                }
-                                CompositionAssetKind::Video => {
-                                    editor.request_video_preview(&asset.asset_id, &asset.path, 0, ctx)
-                                }
-                                CompositionAssetKind::Audio => {
-                                    if let Some(path) = asset.waveform_path.as_deref() {
-                                        editor.request_waveform_preview(&asset.asset_id, path, ctx);
-                                    }
-                                }
-                            }
-                        }
-                        let texture = if !path_checked || path_status.is_some() {
-                            None
-                        } else {
-                            match asset.kind {
-                                CompositionAssetKind::Image | CompositionAssetKind::Video => {
-                                    editor.video_preview_texture(&asset.asset_id).cloned()
-                                }
-                                CompositionAssetKind::Audio => {
-                                    editor.waveform_texture(&asset.asset_id).cloned()
-                                }
-                            }
-                        };
-                        let is_unavailable = path_status.is_some();
-                        let is_media_selected = editor
-                            .selected_media_asset_ids
-                            .contains(&asset.asset_id);
-                        let confirming_removal = editor.pending_missing_asset_removal()
-                            == Some(asset.asset_id.as_str());
-                        let dependent_clip_count = editor.active.as_ref().map_or(0, |composition| {
-                            composition
-                                .video_clips
-                                .iter()
-                                .filter(|clip| clip.asset_id == asset.asset_id)
-                                .count()
-                                + composition
-                                    .image_clips
-                                    .iter()
-                                    .filter(|clip| clip.asset_id == asset.asset_id)
-                                    .count()
-                                + composition
-                                    .audio_clips
-                                    .iter()
-                                    .filter(|clip| clip.asset_id == asset.asset_id)
-                                    .count()
-                        });
-                        let drag_id = egui::Id::new((
-                            "studio-media-asset-drag",
-                            list_id,
-                            asset.asset_id.as_str(),
-                        ));
-                        if !is_unavailable {
-                            // Reserve the card's z-order before its child actions. Re-registering
-                            // this same ID after the frame lets the add button and Vectorize
-                            // control win hit-testing over the full-card drag target.
-                            ui.interact(
-                                egui::Rect::from_min_size(ui.cursor().min, egui::Vec2::ZERO),
-                                drag_id,
-                                egui::Sense::hover(),
-                            );
-                        }
-                        let mut thumbnail_rect = egui::Rect::NOTHING;
-                        let card = egui::Frame::new()
-                            .fill(if is_unavailable {
-                                STATUS_ERROR_BG()
-                            } else {
-                                PANEL_RAISED()
-                            })
-                            .stroke(egui::Stroke::new(
-                                if is_media_selected { 2.0 } else { 1.0 },
-                                if is_unavailable {
-                                    WARNING()
-                                } else if is_media_selected {
-                                    CLIP_SEQUENCER_HEAD()
-                                } else {
-                                    SEPARATOR()
-                                },
-                            ))
-                            .corner_radius(egui::CornerRadius::same(RADIUS_CLIP))
-                            .inner_margin(if reference_layout {
-                                egui::Margin {
-                                    left: 12,
-                                    right: 6,
-                                    top: 6,
-                                    bottom: 6,
-                                }
-                            } else {
-                                egui::Margin::same(7)
-                            })
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    let (allocated_thumbnail_rect, _) = ui.allocate_exact_size(
-                                        egui::vec2(72.0, if reference_layout { 66.0 } else { 56.0 }),
-                                        egui::Sense::hover(),
-                                    );
-                                    thumbnail_rect = allocated_thumbnail_rect;
-                                    ui.painter().rect_filled(
-                                        allocated_thumbnail_rect,
-                                        egui::CornerRadius::same(3),
-                                        CANVAS(),
-                                    );
-                                    if let Some(texture) = &texture {
-                                        let size = texture.size_vec2();
-                                        let scale = (allocated_thumbnail_rect.width()
-                                            / size.x.max(1.0))
-                                        .min(
-                                            allocated_thumbnail_rect.height() / size.y.max(1.0),
-                                        );
-                                        let image_rect = egui::Rect::from_center_size(
-                                            allocated_thumbnail_rect.center(),
-                                            size * scale,
-                                        );
-                                        ui.painter().image(
-                                            texture.id(),
-                                            image_rect,
-                                            egui::Rect::from_min_max(
-                                                egui::Pos2::ZERO,
-                                                egui::pos2(1.0, 1.0),
-                                            ),
-                                            TEXTURE_TINT(),
-                                        );
-                                    } else {
-                                        let placeholder = match asset.kind {
-                                            CompositionAssetKind::Image => "IMAGE",
-                                            CompositionAssetKind::Video => "VIDÉO",
-                                            CompositionAssetKind::Audio => "AUDIO",
-                                        };
-                                        ui.painter().text(
-                                            allocated_thumbnail_rect.center(),
-                                            egui::Align2::CENTER_CENTER,
-                                            placeholder,
-                                            ui_font(ui.ctx(), TEXT_SMALL),
-                                            TEXT_MUTED(),
-                                        );
-                                    }
-                                    if is_unavailable {
-                                        let badge_center = allocated_thumbnail_rect.right_top()
-                                            + egui::vec2(-9.0, 9.0);
-                                        ui.painter().circle_filled(
-                                            badge_center,
-                                            9.0,
-                                            STATUS_ERROR_BG(),
-                                        );
-                                        ui.painter().circle_stroke(
-                                            badge_center,
-                                            9.0,
-                                            egui::Stroke::new(1.0, ERROR()),
-                                        );
-                                        ui.painter().text(
-                                            badge_center + egui::vec2(0.0, -0.5),
-                                            egui::Align2::CENTER_CENTER,
-                                            "!",
-                                            bold_font(ui.ctx(), TEXT_SMALL),
-                                            ERROR(),
-                                        );
-                                    }
-                                    ui.add_space(if reference_layout { 14.0 } else { 3.0 });
-                                    ui.vertical(|ui| {
-                                        ui.set_width(ui.available_width());
-                                        ui.add(egui::Label::new(&asset.name).truncate());
-                                        let details = match asset.kind {
-                                            CompositionAssetKind::Image => {
-                                                format!(
-                                                    "IMAGE · {} × {} px",
-                                                    asset.width, asset.height
-                                                )
-                                            }
-                                            CompositionAssetKind::Video => format!(
-                                                "VIDÉO · {:.3} s",
-                                                asset.duration_us.max(0) as f64 / 1_000_000.0
-                                            ),
-                                            CompositionAssetKind::Audio => format!(
-                                                "AUDIO · {:.3} s",
-                                                asset.duration_us.max(0) as f64 / 1_000_000.0
-                                            ),
-                                        };
-                                        ui.small(details);
-                                        let bitmap_extension = std::path::Path::new(&asset.path)
-                                            .extension()
-                                            .and_then(|extension| extension.to_str())
-                                            .map(str::to_ascii_lowercase);
-                                        if asset.kind == CompositionAssetKind::Image
-                                            && bitmap_extension.as_deref().is_some_and(|extension| {
-                                                matches!(extension, "png" | "jpg" | "jpeg" | "webp")
-                                            })
-                                        {
-                                            let vectorize = ui
-                                                .add_enabled(
-                                                    path_checked && !is_unavailable,
-                                                    egui::Button::new("Vectoriser (SVG)").small(),
-                                                )
-                                                .on_hover_text(
-                                                    "Prépare une vectorisation de cette image liée au brouillon CapCut, avec validation et confirmation dans Scripts agents.",
-                                                )
-                                                .clicked();
-                                            if vectorize {
-                                                if let Some(composition) = editor.active.as_ref() {
-                                                    *vectorize_action_requested =
-                                                        Some(super::app_state::VectorizeStudioAction {
-                                                            project_id: composition.project_id.clone(),
-                                                            composition_id: composition
-                                                                .composition_id
-                                                                .clone(),
-                                                            asset_id: asset.asset_id.clone(),
-                                                            source_path: asset.path.clone(),
-                                                            sha256: asset.sha256.clone(),
-                                                        });
-                                                }
-                                            }
-                                        }
-                                        if let Some((missing, reason)) = &path_status {
-                                            egui::Frame::new()
-                                                .fill(if *missing {
-                                                    STATUS_ERROR_BG()
-                                                } else {
-                                                    STATUS_WARNING_BG()
-                                                })
-                                                .corner_radius(egui::CornerRadius::same(3))
-                                                .inner_margin(egui::Margin::symmetric(4, 1))
-                                                .show(ui, |ui| {
-                                                    ui.colored_label(
-                                                        if *missing { ERROR() } else { WARNING() },
-                                                        egui::RichText::new(if *missing {
-                                                            "FICHIER INTROUVABLE"
-                                                        } else {
-                                                            "MÉDIA INACCESSIBLE"
-                                                        })
-                                                        .small()
-                                                        .strong(),
-                                                    );
-                                                });
-                                            let path_label = composition_asset_path_label(&asset.path);
-                                            ui.add(
-                                                egui::Label::new(
-                                                    egui::RichText::new(path_label)
-                                                        .small()
-                                                        .color(TEXT_MUTED()),
-                                                )
-                                                .truncate(),
-                                            )
-                                            .on_hover_text(format!("{}\n{}", reason, asset.path));
-
-                                            if confirming_removal {
-                                                ui.small(format!(
-                                                    "Le retrait supprimera {dependent_clip_count} clip(s) de ce montage. Le fichier reste sur le disque."
-                                                ));
-                                                if editor.missing_asset_removal_check_pending(&asset.asset_id) {
-                                                    ui.small("Vérification du fichier en cours…");
-                                                }
-                                                ui.horizontal_wrapped(|ui| {
-                                                    let remove = ui
-                                                        .add_enabled(
-                                                            !editor.read_only()
-                                                                && !editor.media_import_pending(),
-                                                            egui::Button::new("Confirmer le retrait")
-                                                                .small()
-                                                                .min_size(egui::vec2(0.0, 26.0))
-                                                                .fill(STATUS_ERROR_BG())
-                                                                .stroke(egui::Stroke::new(1.0, ERROR())),
-                                                        )
-                                                        .clicked();
-                                                    if remove {
-                                                        editor.remove_missing_asset(&asset.asset_id, ctx);
-                                                    }
-                                                    if ui
-                                                        .add(
-                                                            egui::Button::new("Annuler")
-                                                                .small()
-                                                                .min_size(egui::vec2(0.0, 26.0)),
-                                                        )
-                                                        .clicked()
-                                                    {
-                                                        editor.cancel_missing_asset_removal();
-                                                    }
-                                                });
-                                            } else {
-                                                ui.horizontal_wrapped(|ui| {
-                                                    let replace = ui
-                                                        .add_enabled(
-                                                            !editor.read_only()
-                                                                && !editor.media_import_pending(),
-                                                            egui::Button::new(
-                                                                "Choisir un autre fichier…",
-                                                            )
-                                                            .small()
-                                                            .min_size(egui::vec2(0.0, 26.0))
-                                                            .fill(STATUS_ACCENT_BG())
-                                                            .stroke(egui::Stroke::new(1.0, ACCENT())),
-                                                        )
-                                                        .on_hover_text(
-                                                            "Parcourir et importer un nouveau fichier de même type.",
-                                                        )
-                                                        .clicked();
-                                                    if replace {
-                                                        editor.request_missing_asset_replacement(
-                                                            &asset.asset_id,
-                                                            ctx,
-                                                        );
-                                                    }
-                                                    let remove = ui
-                                                        .add_enabled(
-                                                            !editor.read_only()
-                                                                && !editor.media_import_pending(),
-                                                            egui::Button::new("Retirer du montage")
-                                                                .small()
-                                                                .min_size(egui::vec2(0.0, 26.0))
-                                                                .fill(STATUS_ERROR_BG())
-                                                                .stroke(egui::Stroke::new(1.0, ERROR())),
-                                                        )
-                                                        .on_hover_text(
-                                                            "La confirmation précisera les clips retirés. Le fichier restera sur le disque.",
-                                                        )
-                                                        .clicked();
-                                                    if remove {
-                                                        editor
-                                                            .request_missing_asset_removal_confirmation(
-                                                                &asset.asset_id,
-                                                            );
-                                                    }
-                                                });
-                                            }
-                                        }
-                                    });
-                                });
-                            });
-                        if is_unavailable {
-                            ui.interact(thumbnail_rect, drag_id, egui::Sense::hover())
-                                .on_hover_cursor(egui::CursorIcon::NotAllowed)
-                                .on_hover_text("Cette source est indisponible; répare-la avant de l’ajouter à la timeline.");
-                        } else {
-                            if reference_layout {
-                                let can_insert = !editor.read_only()
-                                    && !editor.loading
-                                    && !editor.load_failed
-                                    && !editor.media_import_pending()
-                                    && editor.active.is_some();
-                                if media_assets::add_to_timeline_button(
-                                    ui,
-                                    thumbnail_rect,
-                                    &asset.asset_id,
-                                    can_insert,
-                                )
-                                .clicked()
-                                {
-                                    editor.insert_asset_at_playhead(&asset.asset_id, None);
-                                }
-                            }
-                            let drag_response = ui.interact(
-                                card.response.rect,
-                                drag_id,
-                                egui::Sense::click_and_drag(),
-                            );
-                            if drag_response.clicked() && asset.kind == CompositionAssetKind::Image {
-                                let additive = ctx.input(|input| {
-                                    input.modifiers.command
-                                        || input.modifiers.ctrl
-                                        || input.modifiers.shift
-                                });
-                                editor.toggle_media_asset_selection(&asset.asset_id, additive);
-                            }
-                            if drag_response.drag_started() {
-                                egui::DragAndDrop::set_payload(ctx, asset.asset_id.clone());
-                            }
-                            drag_response
-                                .on_hover_cursor(egui::CursorIcon::Grab)
-                                .on_hover_text(if asset.kind == CompositionAssetKind::Image {
-                                    "Clic pour sélectionner · Ctrl/Cmd-clic pour ajouter · glisser sur la timeline pour créer un clip ou remplacer un slot de séquenceur"
-                                } else {
-                                    "Glisser ce média sur une piste pour y créer un clip"
-                                });
-                        }
-                        ui.add_space(5.0);
-                    }
-                });
-        }
-    } else if reference_layout {
-        empty_media_import_card(ui, ctx, editor, drop_hovered);
-        rendered_empty_reference_card = true;
-    } else {
-        ui.strong("Choisis ou crée un montage pour gérer ses médias");
-        ui.add_space(5.0);
-        ui.label("L’import créera un montage dans le projet courant si nécessaire.");
-    }
-
-    if drop_hovered && !rendered_empty_reference_card {
-        paint_media_drop_overlay(ui, drop_zone_rect);
-    }
-    if can_import && !dropped_files.is_empty() && pointer_in_drop_zone {
-        editor.request_media_import_from_paths(dropped_files, ctx);
-    }
+    media_assets::composition_assets_panel_ui(
+        ui,
+        ctx,
+        editor,
+        list_id,
+        reference_layout,
+        opentoonz_action_requested,
+        vectorize_action_requested,
+        vectorize_svg_offer,
+    );
 }
 
 pub(super) fn preview_panel(
@@ -5652,12 +5079,7 @@ fn inspector_panel(
                             Some(InspectorKind::Sequencer) => {
                                 super::editing_studio_sequencer_ui::sequencer_inspector(ui, workspace)
                             }
-                            Some(InspectorKind::TemplateQuiz) => {
-                                super::editing_studio_quiz_ui::quiz_template_inspector(
-                                    ui, workspace,
-                                )
-                            }
-                            Some(InspectorKind::TemplateMotion) => {
+                            Some(InspectorKind::TemplateQuiz | InspectorKind::TemplateMotion) => {
                                 let show_native_layer = super::editing_studio_template_ui::
                                     motion_template_inspector(ui, ctx, workspace, editor_ui);
                                 if show_native_layer {

@@ -9,6 +9,7 @@ mod desktop;
 mod dossiers;
 mod dynamic_text;
 mod editing_studio;
+mod google_drive;
 mod imports;
 mod media_catalog;
 mod motion;
@@ -781,6 +782,59 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         {
             Err("Utilise projects preview-create <title>, puis projects create <title> --confirm pour créer le projet par le coordinateur canonique partagé.".to_owned())
         }
+        [command, action] if command == "google-drive" && action == "status" => {
+            google_drive::status()
+        }
+        [command, action, request_path]
+            if command == "google-drive" && action == "configure" =>
+        {
+            google_drive::configure(request_path)
+        }
+        [command, action, client_json_path]
+            if command == "google-drive" && action == "import-oauth-client" =>
+        {
+            google_drive::import_oauth_client(client_json_path)
+        }
+        [command, action] if command == "google-drive" && action == "auth-connect" => {
+            google_drive::auth_connect()
+        }
+        [command, action] if command == "google-drive" && action == "auth-disconnect" => {
+            google_drive::auth_disconnect()
+        }
+        [command, action, folder_id] if command == "google-drive" && action == "plan" => {
+            google_drive::plan(folder_id, None)
+        }
+        [command, action, folder_id, direction]
+            if command == "google-drive" && action == "plan" =>
+        {
+            google_drive::plan(folder_id, Some(direction))
+        }
+        [command, action, folder_id, plan_digest, confirmation]
+            if command == "google-drive"
+                && action == "apply"
+                && confirmation == "--confirm" =>
+        {
+            google_drive::apply(folder_id, plan_digest, None, None)
+        }
+        [command, action, folder_id, plan_digest, direction, confirmation]
+            if command == "google-drive"
+                && action == "apply"
+                && confirmation == "--confirm" =>
+        {
+            google_drive::apply(folder_id, plan_digest, Some(direction), None)
+        }
+        [command, action, folder_id, plan_digest, direction, flag, policy, confirmation]
+            if command == "google-drive"
+                && action == "apply"
+                && flag == "--conflict-policy"
+                && confirmation == "--confirm" =>
+        {
+            google_drive::apply(folder_id, plan_digest, Some(direction), Some(policy))
+        }
+        [command, action, ..] if command == "google-drive" && action == "apply" => Err(
+            "Synchronisation Google Drive refusée sans confirmation : lance `google-drive plan <folder-id> [bidirectional|push|pull]`, puis `google-drive apply <folder-id> <plan-digest> [bidirectional|push|pull] [--conflict-policy skip|copy-conflict|keep-local|keep-remote] --confirm`."
+                .to_owned(),
+        ),
         [command, action] if command == "scripts" && action == "list" => {
             agent_scripts::list_agent_scripts()
         }
@@ -1172,6 +1226,13 @@ fn print_help() {
          dossiers import-preview <project-path>\n\
          dossiers import-apply <project-path> <source-fingerprint> --confirm\n\
          dossiers preview-create <project-id>\n\
+         google-drive status\n\
+         google-drive configure <config.json>\n\
+         google-drive import-oauth-client <client_secret.json>\n\
+         google-drive auth-connect\n\
+         google-drive auth-disconnect\n\
+         google-drive plan <folder-id> [bidirectional|push|pull]\n\
+         google-drive apply <folder-id> <plan-digest> [bidirectional|push|pull] [--conflict-policy skip|copy-conflict|keep-local|keep-remote] --confirm\n\
          scripts list\n\
          scripts history <project-id>\n\
          scripts plan <request.json>\n\

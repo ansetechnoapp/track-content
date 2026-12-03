@@ -4,83 +4,857 @@
   "version": 1,
   "category": "quiz",
   "name": "Quiz Scanner Dynamique",
-  "description": "Quiz vertical 9:16 gardé en un seul clip natif, avec cadrage Ajuster, Remplir et Flou pour les compositions 16:9.",
+  "description": "Quiz dynamique 9:16 et 16:9 split-screen, posé replié sur une piste maître et décomposable en briques natives.",
   "durationSecondsDefault": 9,
-  "durationSecondsRange": [5, 15],
-  "supportedAspectRatios": ["9:16", "16:9"],
+  "durationSecondsRange": [
+    5,
+    15
+  ],
+  "supportedAspectRatios": [
+    "9:16",
+    "16:9"
+  ],
+  "toneTags": [
+    "quiz",
+    "pedagogie",
+    "interactif"
+  ],
+  "intentTags": [
+    "qcm",
+    "question",
+    "drapeau",
+    "reveal",
+    "scanner"
+  ],
   "parameters": [
-    { "key": "subject", "type": "text", "label": "Sujet", "default": "Culture générale", "maxChars": 80 },
-    { "key": "question", "type": "text", "label": "Question", "default": "Quelle planète est surnommée la planète rouge ?", "targetClipRole": "question_text", "maxChars": 220 },
-    { "key": "options", "type": "string_list", "label": "Choix A, B et C", "minItems": 3, "maxItems": 3, "default": ["Mars", "Vénus", "Jupiter"], "targetClipRole": "option_text", "maxChars": 80 },
-    { "key": "correctIndex", "type": "integer", "label": "Index de la bonne réponse", "default": 0, "minimum": 0, "maximum": 2, "targetClipRole": "reveal_banner" },
-    { "key": "explanation", "type": "text", "label": "Explication", "default": "Mars paraît rouge à cause des oxydes de fer à sa surface.", "targetClipRole": "explanation_text", "maxChars": 160 },
-    { "key": "clueImage", "type": "asset_id", "label": "Illustration / indice", "default": null, "targetClipRole": "clue_media", "required": false },
-    { "key": "clueFlag", "type": "text", "label": "Drapeau généré", "default": "none", "targetClipRole": "clue_flag", "maxChars": 10 },
-    { "key": "backgroundColor", "type": "color_hex", "label": "Couleur de fond / contour", "default": "#0b2030", "targetClipRole": "clue_frame" },
-    { "key": "accentColor", "type": "color_hex", "label": "Couleur d’accent", "default": "#65e6cf", "targetClipRole": "question_label" },
-    { "key": "secondaryColor", "type": "color_hex", "label": "Couleur secondaire", "default": "#ffd166", "targetClipRole": "option_text" },
-    { "key": "countdownPrompt", "type": "text", "label": "Invite du compte à rebours", "default": "À toi de choisir.", "targetClipRole": "countdown_text", "maxChars": 80 },
-    { "key": "durationSeconds", "type": "integer", "label": "Durée globale", "default": 9, "minimum": 5, "maximum": 15, "targetClipRole": "timeline_duration" },
-    { "key": "ctaText", "type": "text", "label": "Appel à l’action", "default": "Tu avais bon ? Écris ta réponse en commentaire.", "targetClipRole": "cta_text", "maxChars": 120 }
+    {
+      "key": "subject",
+      "type": "text",
+      "label": "Sujet",
+      "default": "Culture générale",
+      "maxChars": 80
+    },
+    {
+      "key": "question",
+      "type": "text",
+      "label": "Question",
+      "default": "Quelle planète est surnommée la planète rouge ?",
+      "targetClipRole": "question_text",
+      "maxChars": 220
+    },
+    {
+      "key": "options",
+      "type": "string_list",
+      "label": "Choix A, B et C",
+      "minItems": 3,
+      "maxItems": 3,
+      "default": [
+        "Mars",
+        "Vénus",
+        "Jupiter"
+      ],
+      "targetClipRole": "option_text",
+      "maxChars": 80
+    },
+    {
+      "key": "correctIndex",
+      "type": "integer",
+      "label": "Index de la bonne réponse",
+      "default": 0,
+      "minimum": 0,
+      "maximum": 2,
+      "targetClipRole": "reveal_banner"
+    },
+    {
+      "key": "explanation",
+      "type": "text",
+      "label": "Explication",
+      "default": "Mars paraît rouge à cause des oxydes de fer à sa surface.",
+      "targetClipRole": "explanation_text",
+      "maxChars": 160
+    },
+    {
+      "key": "clueImage",
+      "type": "asset_id",
+      "label": "Illustration / indice",
+      "default": null,
+      "targetClipRole": "clue_media",
+      "required": false
+    },
+    {
+      "key": "clueFlag",
+      "type": "text",
+      "label": "Drapeau généré",
+      "default": "none",
+      "targetClipRole": "clue_flag",
+      "maxChars": 10
+    },
+    {
+      "key": "backgroundColor",
+      "type": "color_hex",
+      "label": "Couleur de fond / contour",
+      "default": "#0b2030",
+      "targetClipRole": "clue_frame"
+    },
+    {
+      "key": "accentColor",
+      "type": "color_hex",
+      "label": "Couleur d’accent",
+      "default": "#65e6cf",
+      "targetClipRole": "question_label"
+    },
+    {
+      "key": "secondaryColor",
+      "type": "color_hex",
+      "label": "Couleur secondaire",
+      "default": "#ffd166",
+      "targetClipRole": "option_text"
+    },
+    {
+      "key": "countdownPrompt",
+      "type": "text",
+      "label": "Invite du compte à rebours",
+      "default": "À toi de choisir.",
+      "targetClipRole": "countdown_text",
+      "maxChars": 80
+    },
+    {
+      "key": "durationSeconds",
+      "type": "integer",
+      "label": "Durée globale",
+      "default": 9,
+      "minimum": 5,
+      "maximum": 15,
+      "targetClipRole": "timeline_duration"
+    },
+    {
+      "key": "ctaText",
+      "type": "text",
+      "label": "Appel à l’action",
+      "default": "Tu avais bon ? Écris ta réponse en commentaire.",
+      "targetClipRole": "cta_text",
+      "maxChars": 120
+    }
   ],
   "timelineRecipe": {
     "tracks": [
-      { "name": "V_Indice", "kind": "video" },
-      { "name": "V_Question", "kind": "video" },
-      { "name": "V_Options", "kind": "video" }
+      {
+        "name": "V_Indice",
+        "kind": "video"
+      },
+      {
+        "name": "V_Question",
+        "kind": "video"
+      },
+      {
+        "name": "V_Options",
+        "kind": "video"
+      }
     ],
     "clips": [
       {
-        "role": "question_label", "kind": "text", "track": "V_Question", "offsetUs": 0, "durationUs": 550000,
-        "textTemplate": "{{subject}}", "style": { "fontSizePx": 22, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 7, "colorParameter": "accentColor" },
-        "keyframes": [{ "property": "opacity", "offsetUs": 0, "value": 0 }, { "property": "opacity", "offsetUs": 180000, "value": 1 }]
+        "role": "question_label",
+        "kind": "text",
+        "track": "V_Question",
+        "offsetUs": 0,
+        "durationUs": 550000,
+        "textTemplate": "{{subject}}",
+        "style": {
+          "fontSizePx": 22,
+          "fontWeight": "bold",
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 7,
+          "colorParameter": "accentColor"
+        },
+        "aspectRatioStyles": {
+          "16:9": {
+            "fontSizePx": 20,
+            "xPercent": 74,
+            "yPercent": 10
+          }
+        },
+        "keyframes": [
+          {
+            "property": "opacity",
+            "offsetUs": 0,
+            "value": 0
+          },
+          {
+            "property": "opacity",
+            "offsetUs": 180000,
+            "value": 1
+          }
+        ]
       },
       {
-        "role": "question_text", "kind": "text", "track": "V_Question", "offsetUs": 550000, "durationUs": 650000,
-        "textTemplate": "{{question}}", "style": { "fontSizePx": 42, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 18, "colorHex": "#F7FBFF", "boxStyle": { "widthPercent": 88 } },
-        "keyframes": [{ "property": "opacity", "offsetUs": 0, "value": 0 }, { "property": "opacity", "offsetUs": 240000, "value": 1 }, { "property": "position_y", "offsetUs": 0, "value": 18 }, { "property": "position_y", "offsetUs": 240000, "value": 0 }]
+        "role": "question_text",
+        "kind": "text",
+        "track": "V_Question",
+        "offsetUs": 550000,
+        "durationUs": 650000,
+        "textTemplate": "{{question}}",
+        "style": {
+          "fontSizePx": 42,
+          "fontWeight": "bold",
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 18,
+          "colorHex": "#F7FBFF",
+          "boxStyle": {
+            "widthPercent": 88
+          }
+        },
+        "aspectRatioStyles": {
+          "16:9": {
+            "fontSizePx": 34,
+            "xPercent": 74,
+            "yPercent": 22,
+            "boxStyle": {
+              "widthPercent": 44
+            }
+          }
+        },
+        "keyframes": [
+          {
+            "property": "opacity",
+            "offsetUs": 0,
+            "value": 0
+          },
+          {
+            "property": "opacity",
+            "offsetUs": 240000,
+            "value": 1
+          },
+          {
+            "property": "position_y",
+            "offsetUs": 0,
+            "value": 18
+          },
+          {
+            "property": "position_y",
+            "offsetUs": 240000,
+            "value": 0
+          }
+        ]
       },
       {
-        "role": "clue_frame", "kind": "text", "track": "V_Indice", "offsetUs": 1200000, "durationUs": 600000,
-        "textTemplate": "", "style": { "fontSizePx": 8, "align": "center", "xPercent": 50, "yPercent": 38, "boxStyle": { "widthPercent": 80, "heightPercent": 29, "borderColorParameter": "accentColor", "borderWidthPx": 4, "cornerRadiusPx": 32 } },
-        "keyframes": [{ "property": "opacity", "offsetUs": 0, "value": 0 }, { "property": "opacity", "offsetUs": 180000, "value": 1 }]
+        "role": "clue_frame",
+        "kind": "text",
+        "track": "V_Indice",
+        "offsetUs": 1200000,
+        "durationUs": 600000,
+        "textTemplate": "",
+        "style": {
+          "fontSizePx": 8,
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 38,
+          "boxStyle": {
+            "widthPercent": 80,
+            "heightPercent": 29,
+            "borderColorParameter": "accentColor",
+            "borderWidthPx": 4,
+            "cornerRadiusPx": 32
+          }
+        },
+        "aspectRatioStyles": {
+          "16:9": {
+            "xPercent": 26,
+            "yPercent": 50,
+            "boxStyle": {
+              "widthPercent": 42,
+              "heightPercent": 62,
+              "cornerRadiusPx": 24
+            }
+          }
+        },
+        "keyframes": [
+          {
+            "property": "opacity",
+            "offsetUs": 0,
+            "value": 0
+          },
+          {
+            "property": "opacity",
+            "offsetUs": 180000,
+            "value": 1
+          }
+        ]
       },
       {
-        "role": "clue_media", "kind": "image", "track": "V_Indice", "offsetUs": 1200000, "durationUs": 600000, "parameterKey": "clueImage",
-        "style": { "xPercent": 50, "yPercent": 38, "boxStyle": { "widthPercent": 76, "heightPercent": 25 } },
-        "keyframes": [{ "property": "opacity", "offsetUs": 0, "value": 0 }, { "property": "opacity", "offsetUs": 180000, "value": 1 }]
+        "role": "clue_media",
+        "kind": "image",
+        "track": "V_Indice",
+        "offsetUs": 1200000,
+        "durationUs": 600000,
+        "parameterKey": "clueImage",
+        "style": {
+          "xPercent": 50,
+          "yPercent": 38,
+          "boxStyle": {
+            "widthPercent": 76,
+            "heightPercent": 25
+          }
+        },
+        "aspectRatioStyles": {
+          "16:9": {
+            "xPercent": 26,
+            "yPercent": 50,
+            "boxStyle": {
+              "widthPercent": 38,
+              "heightPercent": 56
+            }
+          }
+        },
+        "keyframes": [
+          {
+            "property": "opacity",
+            "offsetUs": 0,
+            "value": 0
+          },
+          {
+            "property": "opacity",
+            "offsetUs": 180000,
+            "value": 1
+          }
+        ]
       },
       {
-        "role": "clue_flag", "kind": "text", "track": "V_Indice", "offsetUs": 1200000, "durationUs": 600000,
-        "textTemplate": "", "style": { "fontSizePx": 8, "align": "center", "xPercent": 50, "yPercent": 38, "boxStyle": { "widthPercent": 76, "heightPercent": 25, "proceduralFlagPatternParameter": "clueFlag" } }
+        "role": "clue_flag",
+        "kind": "text",
+        "track": "V_Indice",
+        "offsetUs": 1200000,
+        "durationUs": 600000,
+        "textTemplate": "",
+        "style": {
+          "fontSizePx": 8,
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 38,
+          "boxStyle": {
+            "widthPercent": 76,
+            "heightPercent": 25,
+            "proceduralFlagPatternParameter": "clueFlag"
+          }
+        },
+        "aspectRatioStyles": {
+          "16:9": {
+            "xPercent": 26,
+            "yPercent": 50,
+            "boxStyle": {
+              "widthPercent": 38,
+              "heightPercent": 56
+            }
+          }
+        }
       },
       {
-        "role": "scan_focus", "kind": "text", "track": "V_Indice", "offsetUs": 1800000, "durationUs": 450000,
-        "textTemplate": "SCAN · FOCUS", "style": { "fontSizePx": 21, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 39, "colorParameter": "accentColor", "boxStyle": { "widthPercent": 52, "borderColorParameter": "accentColor", "borderWidthPx": 2, "cornerRadiusPx": 20 } },
-        "keyframes": [{ "property": "opacity", "offsetUs": 0, "value": 0 }, { "property": "opacity", "offsetUs": 120000, "value": 1 }, { "property": "scale_x", "offsetUs": 0, "value": 0.88 }, { "property": "scale_x", "offsetUs": 160000, "value": 1 }, { "property": "scale_y", "offsetUs": 0, "value": 0.88 }, { "property": "scale_y", "offsetUs": 160000, "value": 1 }]
+        "role": "scan_focus",
+        "kind": "text",
+        "track": "V_Indice",
+        "offsetUs": 1800000,
+        "durationUs": 450000,
+        "textTemplate": "SCAN · FOCUS",
+        "style": {
+          "fontSizePx": 21,
+          "fontWeight": "bold",
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 39,
+          "colorParameter": "accentColor",
+          "boxStyle": {
+            "widthPercent": 52,
+            "borderColorParameter": "accentColor",
+            "borderWidthPx": 2,
+            "cornerRadiusPx": 20
+          }
+        },
+        "aspectRatioStyles": {
+          "16:9": {
+            "fontSizePx": 20,
+            "xPercent": 26,
+            "yPercent": 50,
+            "boxStyle": {
+              "widthPercent": 28
+            }
+          }
+        },
+        "keyframes": [
+          {
+            "property": "opacity",
+            "offsetUs": 0,
+            "value": 0
+          },
+          {
+            "property": "opacity",
+            "offsetUs": 120000,
+            "value": 1
+          },
+          {
+            "property": "scale_x",
+            "offsetUs": 0,
+            "value": 0.88
+          },
+          {
+            "property": "scale_x",
+            "offsetUs": 160000,
+            "value": 1
+          },
+          {
+            "property": "scale_y",
+            "offsetUs": 0,
+            "value": 0.88
+          },
+          {
+            "property": "scale_y",
+            "offsetUs": 160000,
+            "value": 1
+          }
+        ]
       },
       {
-        "role": "option_text", "kind": "text", "track": "V_Options", "offsetUs": 2250000, "durationUs": 3550000, "listIndex": 0,
-        "textTemplate": "A · {{options[0]}}", "style": { "fontSizePx": 29, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 48, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 84, "heightPercent": 9, "backgroundColorParameter": "backgroundColor", "borderColorParameter": "accentColor", "borderWidthPx": 2, "cornerRadiusPx": 22 } },
-        "keyframes": [{ "property": "opacity", "offsetUs": 0, "value": 0 }, { "property": "opacity", "offsetUs": 180000, "value": 1 }]
+        "role": "option_text",
+        "kind": "text",
+        "track": "V_Options",
+        "offsetUs": 2250000,
+        "durationUs": 3550000,
+        "listIndex": 0,
+        "textTemplate": "A · {{options[0]}}",
+        "style": {
+          "fontSizePx": 29,
+          "fontWeight": "bold",
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 48,
+          "colorParameter": "secondaryColor",
+          "boxStyle": {
+            "widthPercent": 84,
+            "heightPercent": 9,
+            "backgroundColorParameter": "backgroundColor",
+            "borderColorParameter": "accentColor",
+            "borderWidthPx": 2,
+            "cornerRadiusPx": 22
+          }
+        },
+        "aspectRatioStyles": {
+          "16:9": {
+            "fontSizePx": 24,
+            "xPercent": 74,
+            "yPercent": 38,
+            "boxStyle": {
+              "widthPercent": 44,
+              "heightPercent": 9,
+              "cornerRadiusPx": 18
+            }
+          }
+        },
+        "keyframes": [
+          {
+            "property": "opacity",
+            "offsetUs": 0,
+            "value": 0
+          },
+          {
+            "property": "opacity",
+            "offsetUs": 180000,
+            "value": 1
+          }
+        ]
       },
       {
-        "role": "option_text", "kind": "text", "track": "V_Options", "offsetUs": 2250000, "durationUs": 3550000, "listIndex": 1,
-        "textTemplate": "B · {{options[1]}}", "style": { "fontSizePx": 29, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 60, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 84, "heightPercent": 9, "backgroundColorParameter": "backgroundColor", "borderColorParameter": "accentColor", "borderWidthPx": 2, "cornerRadiusPx": 22 } },
-        "keyframes": [{ "property": "opacity", "offsetUs": 120000, "value": 0 }, { "property": "opacity", "offsetUs": 300000, "value": 1 }]
+        "role": "option_text",
+        "kind": "text",
+        "track": "V_Options",
+        "offsetUs": 2250000,
+        "durationUs": 3550000,
+        "listIndex": 1,
+        "textTemplate": "B · {{options[1]}}",
+        "style": {
+          "fontSizePx": 29,
+          "fontWeight": "bold",
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 60,
+          "colorParameter": "secondaryColor",
+          "boxStyle": {
+            "widthPercent": 84,
+            "heightPercent": 9,
+            "backgroundColorParameter": "backgroundColor",
+            "borderColorParameter": "accentColor",
+            "borderWidthPx": 2,
+            "cornerRadiusPx": 22
+          }
+        },
+        "aspectRatioStyles": {
+          "16:9": {
+            "fontSizePx": 24,
+            "xPercent": 74,
+            "yPercent": 50,
+            "boxStyle": {
+              "widthPercent": 44,
+              "heightPercent": 9,
+              "cornerRadiusPx": 18
+            }
+          }
+        },
+        "keyframes": [
+          {
+            "property": "opacity",
+            "offsetUs": 120000,
+            "value": 0
+          },
+          {
+            "property": "opacity",
+            "offsetUs": 300000,
+            "value": 1
+          }
+        ]
       },
       {
-        "role": "option_text", "kind": "text", "track": "V_Options", "offsetUs": 2250000, "durationUs": 3550000, "listIndex": 2,
-        "textTemplate": "C · {{options[2]}}", "style": { "fontSizePx": 29, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 72, "colorParameter": "secondaryColor", "boxStyle": { "widthPercent": 84, "heightPercent": 9, "backgroundColorParameter": "backgroundColor", "borderColorParameter": "accentColor", "borderWidthPx": 2, "cornerRadiusPx": 22 } },
-        "keyframes": [{ "property": "opacity", "offsetUs": 240000, "value": 0 }, { "property": "opacity", "offsetUs": 420000, "value": 1 }]
+        "role": "option_text",
+        "kind": "text",
+        "track": "V_Options",
+        "offsetUs": 2250000,
+        "durationUs": 3550000,
+        "listIndex": 2,
+        "textTemplate": "C · {{options[2]}}",
+        "style": {
+          "fontSizePx": 29,
+          "fontWeight": "bold",
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 72,
+          "colorParameter": "secondaryColor",
+          "boxStyle": {
+            "widthPercent": 84,
+            "heightPercent": 9,
+            "backgroundColorParameter": "backgroundColor",
+            "borderColorParameter": "accentColor",
+            "borderWidthPx": 2,
+            "cornerRadiusPx": 22
+          }
+        },
+        "aspectRatioStyles": {
+          "16:9": {
+            "fontSizePx": 24,
+            "xPercent": 74,
+            "yPercent": 62,
+            "boxStyle": {
+              "widthPercent": 44,
+              "heightPercent": 9,
+              "cornerRadiusPx": 18
+            }
+          }
+        },
+        "keyframes": [
+          {
+            "property": "opacity",
+            "offsetUs": 240000,
+            "value": 0
+          },
+          {
+            "property": "opacity",
+            "offsetUs": 420000,
+            "value": 1
+          }
+        ]
       },
-      { "role": "countdown_text", "kind": "text", "track": "V_Options", "offsetUs": 3200000, "durationUs": 2600000, "textTemplate": "{{countdownPrompt}}", "style": { "fontSizePx": 21, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 84, "colorParameter": "accentColor" },  "keyframes": [{ "property": "opacity", "offsetUs": 0, "value": 0 }, { "property": "opacity", "offsetUs": 220000, "value": 1 }] },
-      { "role": "countdown_text", "kind": "text", "track": "V_Options", "offsetUs": 3200000, "durationUs": 800000, "textTemplate": "03", "style": { "fontSizePx": 44, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 92, "colorHex": "#F7FBFF" },  "keyframes": [{ "property": "opacity", "offsetUs": 0, "value": 0 }, { "property": "opacity", "offsetUs": 150000, "value": 1 }] },
-      { "role": "countdown_text", "kind": "text", "track": "V_Options", "offsetUs": 4000000, "durationUs": 800000, "textTemplate": "02", "style": { "fontSizePx": 44, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 92, "colorHex": "#F7FBFF" },  "keyframes": [{ "property": "opacity", "offsetUs": 0, "value": 0 }, { "property": "opacity", "offsetUs": 150000, "value": 1 }] },
-      { "role": "countdown_text", "kind": "text", "track": "V_Options", "offsetUs": 4800000, "durationUs": 1000000, "textTemplate": "01", "style": { "fontSizePx": 44, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 92, "colorHex": "#F7FBFF" },  "keyframes": [{ "property": "opacity", "offsetUs": 0, "value": 0 }, { "property": "opacity", "offsetUs": 150000, "value": 1 }] },
-      { "role": "reveal_banner", "kind": "text", "track": "V_Options", "offsetUs": 5800000, "durationUs": 800000, "textTemplate": "BONNE RÉPONSE · {{correctOption}}", "style": { "fontSizePx": 26, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 82, "colorHex": "#48D597", "boxStyle": { "widthPercent": 88, "heightPercent": 9, "backgroundColorParameter": "backgroundColor", "borderColorHex": "#48D597", "borderWidthPx": 3, "cornerRadiusPx": 22 } },  "keyframes": [{ "property": "opacity", "offsetUs": 0, "value": 0 }, { "property": "opacity", "offsetUs": 220000, "value": 1 }, { "property": "scale_x", "offsetUs": 0, "value": 0.92 }, { "property": "scale_x", "offsetUs": 220000, "value": 1 }, { "property": "scale_y", "offsetUs": 0, "value": 0.92 }, { "property": "scale_y", "offsetUs": 220000, "value": 1 }] },
-      { "role": "explanation_text", "kind": "text", "track": "V_Options", "offsetUs": 6600000, "durationUs": 1200000, "textTemplate": "{{explanation}}", "style": { "fontSizePx": 19, "align": "center", "xPercent": 50, "yPercent": 88, "colorHex": "#F7FBFF", "boxStyle": { "widthPercent": 88, "heightPercent": 8, "borderColorHex": "#48D597", "borderWidthPx": 1, "cornerRadiusPx": 18 } },  "keyframes": [{ "property": "opacity", "offsetUs": 0, "value": 0 }, { "property": "opacity", "offsetUs": 220000, "value": 1 }] },
-      { "role": "cta_text", "kind": "text", "track": "V_Question", "offsetUs": 7800000, "durationUs": 1200000, "textTemplate": "{{ctaText}}", "style": { "fontSizePx": 19, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 96, "colorParameter": "accentColor", "boxStyle": { "widthPercent": 94 } },  "keyframes": [{ "property": "opacity", "offsetUs": 0, "value": 0 }, { "property": "opacity", "offsetUs": 240000, "value": 1 }] }
+      {
+        "role": "countdown_text",
+        "kind": "text",
+        "track": "V_Options",
+        "offsetUs": 3200000,
+        "durationUs": 2600000,
+        "textTemplate": "{{countdownPrompt}}",
+        "style": {
+          "fontSizePx": 21,
+          "fontWeight": "bold",
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 84,
+          "colorParameter": "accentColor"
+        },
+        "aspectRatioStyles": {
+          "16:9": {
+            "fontSizePx": 20,
+            "xPercent": 74,
+            "yPercent": 76
+          }
+        },
+        "keyframes": [
+          {
+            "property": "opacity",
+            "offsetUs": 0,
+            "value": 0
+          },
+          {
+            "property": "opacity",
+            "offsetUs": 220000,
+            "value": 1
+          }
+        ]
+      },
+      {
+        "role": "countdown_text",
+        "kind": "text",
+        "track": "V_Options",
+        "offsetUs": 3200000,
+        "durationUs": 800000,
+        "textTemplate": "03",
+        "style": {
+          "fontSizePx": 44,
+          "fontWeight": "bold",
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 92,
+          "colorHex": "#F7FBFF"
+        },
+        "aspectRatioStyles": {
+          "16:9": {
+            "fontSizePx": 38,
+            "xPercent": 74,
+            "yPercent": 86
+          }
+        },
+        "keyframes": [
+          {
+            "property": "opacity",
+            "offsetUs": 0,
+            "value": 0
+          },
+          {
+            "property": "opacity",
+            "offsetUs": 150000,
+            "value": 1
+          }
+        ]
+      },
+      {
+        "role": "countdown_text",
+        "kind": "text",
+        "track": "V_Options",
+        "offsetUs": 4000000,
+        "durationUs": 800000,
+        "textTemplate": "02",
+        "style": {
+          "fontSizePx": 44,
+          "fontWeight": "bold",
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 92,
+          "colorHex": "#F7FBFF"
+        },
+        "aspectRatioStyles": {
+          "16:9": {
+            "fontSizePx": 38,
+            "xPercent": 74,
+            "yPercent": 86
+          }
+        },
+        "keyframes": [
+          {
+            "property": "opacity",
+            "offsetUs": 0,
+            "value": 0
+          },
+          {
+            "property": "opacity",
+            "offsetUs": 150000,
+            "value": 1
+          }
+        ]
+      },
+      {
+        "role": "countdown_text",
+        "kind": "text",
+        "track": "V_Options",
+        "offsetUs": 4800000,
+        "durationUs": 1000000,
+        "textTemplate": "01",
+        "style": {
+          "fontSizePx": 44,
+          "fontWeight": "bold",
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 92,
+          "colorHex": "#F7FBFF"
+        },
+        "aspectRatioStyles": {
+          "16:9": {
+            "fontSizePx": 38,
+            "xPercent": 74,
+            "yPercent": 86
+          }
+        },
+        "keyframes": [
+          {
+            "property": "opacity",
+            "offsetUs": 0,
+            "value": 0
+          },
+          {
+            "property": "opacity",
+            "offsetUs": 150000,
+            "value": 1
+          }
+        ]
+      },
+      {
+        "role": "reveal_banner",
+        "kind": "text",
+        "track": "V_Options",
+        "offsetUs": 5800000,
+        "durationUs": 800000,
+        "textTemplate": "BONNE RÉPONSE · {{correctOption}}",
+        "style": {
+          "fontSizePx": 26,
+          "fontWeight": "bold",
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 82,
+          "colorHex": "#48D597",
+          "boxStyle": {
+            "widthPercent": 88,
+            "heightPercent": 9,
+            "backgroundColorParameter": "backgroundColor",
+            "borderColorHex": "#48D597",
+            "borderWidthPx": 3,
+            "cornerRadiusPx": 22
+          }
+        },
+        "aspectRatioStyles": {
+          "16:9": {
+            "fontSizePx": 22,
+            "xPercent": 74,
+            "yPercent": 76,
+            "boxStyle": {
+              "widthPercent": 44,
+              "heightPercent": 9,
+              "cornerRadiusPx": 18
+            }
+          }
+        },
+        "keyframes": [
+          {
+            "property": "opacity",
+            "offsetUs": 0,
+            "value": 0
+          },
+          {
+            "property": "opacity",
+            "offsetUs": 220000,
+            "value": 1
+          },
+          {
+            "property": "scale_x",
+            "offsetUs": 0,
+            "value": 0.92
+          },
+          {
+            "property": "scale_x",
+            "offsetUs": 220000,
+            "value": 1
+          },
+          {
+            "property": "scale_y",
+            "offsetUs": 0,
+            "value": 0.92
+          },
+          {
+            "property": "scale_y",
+            "offsetUs": 220000,
+            "value": 1
+          }
+        ]
+      },
+      {
+        "role": "explanation_text",
+        "kind": "text",
+        "track": "V_Options",
+        "offsetUs": 6600000,
+        "durationUs": 1200000,
+        "textTemplate": "{{explanation}}",
+        "style": {
+          "fontSizePx": 19,
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 88,
+          "colorHex": "#F7FBFF",
+          "boxStyle": {
+            "widthPercent": 88,
+            "heightPercent": 8,
+            "borderColorHex": "#48D597",
+            "borderWidthPx": 1,
+            "cornerRadiusPx": 18
+          }
+        },
+        "aspectRatioStyles": {
+          "16:9": {
+            "fontSizePx": 18,
+            "xPercent": 74,
+            "yPercent": 86,
+            "boxStyle": {
+              "widthPercent": 44,
+              "heightPercent": 10,
+              "cornerRadiusPx": 16
+            }
+          }
+        },
+        "keyframes": [
+          {
+            "property": "opacity",
+            "offsetUs": 0,
+            "value": 0
+          },
+          {
+            "property": "opacity",
+            "offsetUs": 220000,
+            "value": 1
+          }
+        ]
+      },
+      {
+        "role": "cta_text",
+        "kind": "text",
+        "track": "V_Question",
+        "offsetUs": 7800000,
+        "durationUs": 1200000,
+        "textTemplate": "{{ctaText}}",
+        "style": {
+          "fontSizePx": 19,
+          "fontWeight": "bold",
+          "align": "center",
+          "xPercent": 50,
+          "yPercent": 96,
+          "colorParameter": "accentColor",
+          "boxStyle": {
+            "widthPercent": 94
+          }
+        },
+        "aspectRatioStyles": {
+          "16:9": {
+            "fontSizePx": 18,
+            "xPercent": 74,
+            "yPercent": 95,
+            "boxStyle": {
+              "widthPercent": 46
+            }
+          }
+        },
+        "keyframes": [
+          {
+            "property": "opacity",
+            "offsetUs": 0,
+            "value": 0
+          },
+          {
+            "property": "opacity",
+            "offsetUs": 240000,
+            "value": 1
+          }
+        ]
+      }
     ]
   }
 }

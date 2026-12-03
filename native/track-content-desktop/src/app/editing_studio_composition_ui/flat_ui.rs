@@ -167,7 +167,11 @@ pub(super) fn project_details(
             egui::vec2(LABEL_COLUMN, ROW_HEIGHT),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                ui.label(egui::RichText::new("Format & Ratio").size(TEXT_SMALL).color(TEXT_MUTED()));
+                ui.label(
+                    egui::RichText::new("Format & Ratio")
+                        .size(TEXT_SMALL)
+                        .color(TEXT_MUTED()),
+                );
             },
         );
         ui.add_enabled_ui(!editor.read_only() && !editor.media_import_pending(), |ui| {
@@ -198,21 +202,44 @@ pub(super) fn project_details(
     text_row(ui, "Espace couleur", "Rec. 709 SDR", TEXT());
 
     section_header(ui, "Ressources & Structure", false);
-    text_row(ui, "Pistes configurées", &format!("{} pistes", composition.tracks.len()), TEXT());
-    text_row(ui, "Éléments timeline", &format!("{total_clips} éléments"), TEXT());
-    text_row(ui, "Rushs & Médias", &format!("{media_count} utilisés"), TEXT());
+    text_row(
+        ui,
+        "Pistes configurées",
+        &format!("{} pistes", composition.tracks.len()),
+        TEXT(),
+    );
+    text_row(
+        ui,
+        "Éléments timeline",
+        &format!("{total_clips} éléments"),
+        TEXT(),
+    );
+    text_row(
+        ui,
+        "Rushs & Médias",
+        &format!("{media_count} utilisés"),
+        TEXT(),
+    );
     let duration_sec = composition.duration_us() as f64 / 1_000_000.0;
     let mins = (duration_sec / 60.0).floor() as u32;
     let secs = duration_sec % 60.0;
     text_row(ui, "Durée totale", &format!("{mins:02}:{secs:06.3}"), TEXT());
     text_row(ui, "Moteur de rendu", "HyperFrames (WebGL 2)", TEXT());
-    if selected_aspect != current_aspect {
-        if let (Some(composition), Some(selected_aspect)) =
-            (editor.active.as_mut(), selected_aspect)
-        {
-            composition.set_aspect_ratio(selected_aspect);
-            editor.mark_changed();
-        }
+
+    apply_selected_aspect_ratio(editor, current_aspect, selected_aspect);
+}
+
+fn apply_selected_aspect_ratio(
+    editor: &mut CompositionEditorState,
+    current_aspect: Option<CompositionAspectRatio>,
+    selected_aspect: Option<CompositionAspectRatio>,
+) -> bool {
+    if selected_aspect != current_aspect
+        && let Some(aspect_ratio) = selected_aspect
+    {
+        editor.set_aspect_ratio_and_relayout_templates(aspect_ratio)
+    } else {
+        false
     }
 }
 
@@ -232,6 +259,7 @@ fn project_format_display(
 #[cfg(test)]
 mod project_format_display_tests {
     use super::*;
+    use serde_json::Map;
 
     #[test]
     fn unsupported_existing_ratio_keeps_its_resolution_and_has_no_supported_selection() {
@@ -241,5 +269,53 @@ mod project_format_display_tests {
         composition.aspect_ratio = None;
 
         assert_eq!(project_format_display(&composition), (None, 1440, 1080));
+    }
+
+    #[test]
+    fn details_panel_format_switch_relayouts_templates_and_supports_undo() {
+        let composition = Composition::blank_with_aspect_ratio(
+            "details-format-test",
+            "Format Détails",
+            CompositionAspectRatio::Landscape16x9,
+        );
+        let mut editor = CompositionEditorState::default();
+        editor.project_id = "details-format-test".to_owned();
+        editor.active = Some(composition);
+        assert!(editor.drop_motion_template_on_timeline(
+            "quiz-scoreboard-express",
+            None,
+            0,
+            &Map::new(),
+        ));
+        let question_id = editor.active.as_ref().unwrap().template_instances[0]
+            .role_clip_ids["question_text"][0]
+            .clone();
+        let question_x = |editor: &CompositionEditorState| {
+            editor
+                .active
+                .as_ref()
+                .unwrap()
+                .text_clips
+                .iter()
+                .find(|clip| clip.clip_id == question_id)
+                .unwrap()
+                .x_percent
+        };
+        assert_eq!(question_x(&editor), 74.0);
+
+        assert!(!apply_selected_aspect_ratio(
+            &mut editor,
+            Some(CompositionAspectRatio::Landscape16x9),
+            Some(CompositionAspectRatio::Landscape16x9),
+        ));
+        assert!(apply_selected_aspect_ratio(
+            &mut editor,
+            Some(CompositionAspectRatio::Landscape16x9),
+            Some(CompositionAspectRatio::Portrait9x16),
+        ));
+        assert_eq!(question_x(&editor), 50.0);
+
+        editor.undo();
+        assert_eq!(question_x(&editor), 74.0);
     }
 }

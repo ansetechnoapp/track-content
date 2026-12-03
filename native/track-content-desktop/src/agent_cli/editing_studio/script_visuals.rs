@@ -378,6 +378,7 @@ fn check_with_store(store: &mut StudioStore, options: &CheckOptions) -> Result<V
     serde_json::to_value(report).map_err(|error| error.to_string())
 }
 
+#[cfg(test)]
 fn show_with_store(store: &mut StudioStore, project_id: &str) -> Result<Value, String> {
     show_for_composition_with_store(store, project_id, None)
 }

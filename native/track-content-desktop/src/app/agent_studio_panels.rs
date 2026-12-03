@@ -3,8 +3,8 @@
 use crate::agent_runtime::contract::StudioViewVisibility;
 
 use super::app_state::{
-    DesignBoardColumns, EditingStudioCompositionPanel, EditingStudioTimelineSidebar,
-    EditingStudioUiState, EditingStudioView, RhythmToolChoice,
+    DesignBoardColumns, EditingStudioCompositionPanel, EditingStudioTemplateCatalogTab,
+    EditingStudioTimelineSidebar, EditingStudioUiState, EditingStudioView, RhythmToolChoice,
 };
 
 pub(super) fn apply(
@@ -24,7 +24,11 @@ pub(super) fn apply(
             "text" | "texte" => EditingStudioCompositionPanel::Text,
             "skills" => EditingStudioCompositionPanel::Skills,
             "effects" => EditingStudioCompositionPanel::Effects,
-            "quiz" => EditingStudioCompositionPanel::Quiz,
+            "quiz" => {
+                editor.template_catalog_tab = EditingStudioTemplateCatalogTab::Scenes;
+                editor.template_search_query = "quiz".to_owned();
+                EditingStudioCompositionPanel::Template
+            }
             "template" => EditingStudioCompositionPanel::Template,
             _ => return Err("Panneau de composition inconnu.".into()),
         };
@@ -135,8 +139,10 @@ mod tests {
 
         assert_eq!(
             editor.timeline_composition_panel,
-            EditingStudioCompositionPanel::Quiz
+            EditingStudioCompositionPanel::Template
         );
+        assert_eq!(editor.template_catalog_tab, EditingStudioTemplateCatalogTab::Scenes);
+        assert_eq!(editor.template_search_query, "quiz");
         assert_eq!(editor.rhythm_tool, RhythmToolChoice::Recap);
         assert!(editor.timeline_workspace_panel_open);
         assert!(editor.timeline_inspector_panel_open);

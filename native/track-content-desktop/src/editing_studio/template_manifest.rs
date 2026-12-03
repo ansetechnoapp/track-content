@@ -426,6 +426,16 @@ const BUILTIN_MANIFESTS: &[(&str, &str)] = &[
         include_str!("../../resources/editing-studio/template-manifests/quiz-scanner.v1.json"),
     ),
     (
+        "quiz-mosaic-pop",
+        include_str!("../../resources/editing-studio/template-manifests/quiz-mosaic-pop.v1.json"),
+    ),
+    (
+        "quiz-scoreboard-express",
+        include_str!(
+            "../../resources/editing-studio/template-manifests/quiz-scoreboard-express.v1.json"
+        ),
+    ),
+    (
         "title-card-basic",
         include_str!("../../resources/editing-studio/template-manifests/title-card.v1.json"),
     ),
@@ -855,10 +865,10 @@ pub fn validate_manifest(manifest: &TemplateManifest) -> Result<(), String> {
                 "Les clés de paramètres du manifeste doivent être uniques et renseignées.".into(),
             );
         }
-        if let Some(role) = &parameter.target_clip_role {
-            if role.trim().is_empty() {
-                return Err("Un rôle de clip associé à un paramètre ne peut pas être vide.".into());
-            }
+        if let Some(role) = &parameter.target_clip_role
+            && role.trim().is_empty()
+        {
+            return Err("Un rôle de clip associé à un paramètre ne peut pas être vide.".into());
         }
         if parameter
             .min_items
@@ -874,9 +884,7 @@ pub fn validate_manifest(manifest: &TemplateManifest) -> Result<(), String> {
                 parameter.key
             ));
         }
-        if !parameter.required && !parameter.default.is_null() {
-            validate_parameter_value(parameter, &parameter.default)?;
-        } else if parameter.required && !parameter.default.is_null() {
+        if !parameter.default.is_null() {
             validate_parameter_value(parameter, &parameter.default)?;
         }
     }
@@ -1482,18 +1490,39 @@ mod tests {
     }
 
     #[test]
-    fn quiz_catalog_bundles_one_vertical_reference_template_for_both_canvas_ratios() {
+    fn quiz_catalog_bundles_three_responsive_templates_for_both_canvas_ratios() {
         let manifests = bundled_manifests().unwrap();
         let quiz_ids = manifests
             .iter()
             .filter(|manifest| manifest.category == "quiz")
             .map(|manifest| manifest.id.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(quiz_ids, ["quiz-scanner-dynamic"]);
+        assert_eq!(
+            quiz_ids,
+            [
+                "quiz-scanner-dynamic",
+                "quiz-mosaic-pop",
+                "quiz-scoreboard-express"
+            ]
+        );
 
-        let scanner = find_manifest("quiz-scanner-dynamic").unwrap();
-        assert_eq!(scanner.supported_aspect_ratios, ["9:16", "16:9"]);
-        assert_eq!(scanner.duration_seconds_default, 9);
-        assert_eq!(scanner.duration_seconds_range, [5, 15]);
+        for quiz_id in quiz_ids {
+            let manifest = find_manifest(quiz_id).unwrap();
+            assert_eq!(manifest.supported_aspect_ratios, ["9:16", "16:9"]);
+            assert_eq!(manifest.duration_seconds_default, 9);
+            assert_eq!(manifest.duration_seconds_range, [5, 15]);
+        }
+
+        for overlay_capable in ["quiz-mosaic-pop", "quiz-scoreboard-express"] {
+            let manifest = find_manifest(overlay_capable).unwrap();
+            assert!(
+                manifest
+                    .timeline_recipe
+                    .tracks
+                    .first()
+                    .is_some_and(|track| track.name == "V_Fond"),
+                "{overlay_capable} doit ouvrir sa recette sur V_Fond pour l'overlay transparent"
+            );
+        }
     }
 }

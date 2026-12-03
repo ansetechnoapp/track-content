@@ -1056,6 +1056,7 @@ impl TrackContentApp {
         let mut window_control = None;
         let mut action_responses = crate::app::native_titlebar::ActionButtonResponses::default();
         let mut work_panel_add_actions = WorkPanelAddActions::default();
+        let mut drive_anchor: Option<egui::Rect> = None;
         let (context_message_visible, context_message_error) = {
             let workspace = &self.workspaces.editing_studio;
             let status = workspace
@@ -1122,6 +1123,12 @@ impl TrackContentApp {
                     } else {
                         0.0
                     };
+                    let drive_chip_visible = !browser_screen;
+                    let drive_chip_width = if drive_chip_visible {
+                        crate::app::native_titlebar::DRIVE_CHIP_SLOT_WIDTH
+                    } else {
+                        0.0
+                    };
                     let studio_actions_visible = self.shell.screen == Screen::EditingStudio;
                     let studio_actions_width = if studio_actions_visible {
                         crate::app::studio_shell_theme::TITLEBAR_STUDIO_ACTIONS_WIDTH
@@ -1132,7 +1139,8 @@ impl TrackContentApp {
                         - controls_width
                         - action_width
                         - action_gap
-                        - studio_actions_width)
+                        - studio_actions_width
+                        - drive_chip_width)
                         .max(0.0);
                     let capsule_width = (middle_width * 0.35)
                         .clamp(200.0, 480.0)
@@ -1168,9 +1176,12 @@ impl TrackContentApp {
                         },
                     );
                     if studio_actions_visible {
-                        let block_width =
-                            (ui.available_width() - controls_width - action_width - action_gap)
-                                .max(0.0);
+                        let block_width = (ui.available_width()
+                            - controls_width
+                            - action_width
+                            - action_gap
+                            - drive_chip_width)
+                            .max(0.0);
                         ui.allocate_ui_with_layout(
                             egui::vec2(block_width, crate::app::native_titlebar::HEIGHT),
                             egui::Layout::right_to_left(egui::Align::Center),
@@ -1271,6 +1282,18 @@ impl TrackContentApp {
                             },
                         );
                     }
+                    if drive_chip_visible {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(drive_chip_width, crate::app::native_titlebar::HEIGHT),
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                ui.spacing_mut().item_spacing.x = 0.0;
+                                ui.add_space(6.0);
+                                let chip = self.titlebar_google_drive_chip_ui(ui);
+                                drive_anchor = Some(chip.rect);
+                            },
+                        );
+                    }
                     if workspace_actions_visible {
                         let right_panel = crate::layout::DockPosition::Right;
                         let bottom_panel = crate::layout::DockPosition::Bottom;
@@ -1355,6 +1378,7 @@ impl TrackContentApp {
             action_responses.context_hovered,
             action_responses.context_clicked,
         );
+        self.render_google_drive_popover(ctx, drive_anchor);
         if action_responses.right_panel_clicked {
             self.toggle_work_panel_dock(crate::layout::DockPosition::Right, ctx);
         }
@@ -1472,8 +1496,8 @@ impl TrackContentApp {
                 self.shell.layout_preferences.panel_visible,
                 can_toggle_work_panel,
             ) {
-                (true, true) => "Masquer le panneau  Ctrl+J",
-                (false, true) => "Afficher le panneau  Ctrl+J",
+                (true, true) => "Masquer le panneau Ctrl+J",
+                (false, true) => "Afficher le panneau Ctrl+J",
                 (true, false) => "Masquer le panneau",
                 (false, false) => "Afficher le panneau",
             };
@@ -2059,10 +2083,10 @@ impl TrackContentApp {
                                     Some(WorkspaceTab::browser(BrowserSurface::HyperframesStudio));
                                 ui.close();
                             }
-            if ui.button("Scripts agents").clicked() {
-                open_new_target = Some(WorkspaceTab::for_screen(Screen::AgentScripts));
-                ui.close();
-            }
+                            if ui.button("Scripts agents").clicked() {
+                                open_new_target = Some(WorkspaceTab::for_screen(Screen::AgentScripts));
+                                ui.close();
+                            }
                             ui.separator();
                             ui.label(
                                 egui::RichText::new("VUES DE PRODUCTION")

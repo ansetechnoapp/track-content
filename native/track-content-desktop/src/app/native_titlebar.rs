@@ -14,6 +14,7 @@ pub(super) const CONTROL_WIDTH: f32 = 46.0;
 pub(super) const BROWSER_ACTION_WIDTH: f32 = 28.0;
 pub(super) const WORKSPACE_ACTION_WIDTH: f32 = 28.0 * 5.0 + 2.0 * 4.0;
 pub(super) const WORKSPACE_ACTION_GAP: f32 = 8.0;
+pub(super) const DRIVE_CHIP_SLOT_WIDTH: f32 = 136.0;
 
 pub(super) struct ActionButtonState<'a> {
     pub(super) browser_selected: bool,
@@ -258,11 +259,13 @@ pub(super) fn titlebar_vertical_divider(ui: &mut egui::Ui) {
     );
 }
 
-/// Pastille d'état d'enregistrement du montage, sous forme de pilule élégante et raffinée.
-pub(super) fn studio_status_chip_ui(
+/// Pastille d'état générique de la barre de titre (montage, Copilote, Google Drive).
+pub(super) fn titlebar_status_pill_ui(
     ui: &mut egui::Ui,
     label: &str,
     color: egui::Color32,
+    active: bool,
+    tooltip: &str,
 ) -> egui::Response {
     let galley = ui.painter().layout_no_wrap(
         label.to_owned(),
@@ -273,23 +276,28 @@ pub(super) fn studio_status_chip_ui(
     let width = galley.size().x + 24.0;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, HEIGHT), egui::Sense::click());
     let chip_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(width, chip_height));
-    let bg_fill = if response.hovered() {
+    let bg_fill = if active || response.hovered() {
         super::editing_studio_theme::HOVER()
     } else {
         super::editing_studio_theme::PANEL_RAISED()
+    };
+    let border_color = if active {
+        crate::app::studio_shell_theme::ACCENT()
+    } else {
+        super::editing_studio_theme::SEPARATOR()
     };
     ui.painter().rect_filled(chip_rect, egui::CornerRadius::same(12), bg_fill);
     ui.painter().rect_stroke(
         chip_rect,
         egui::CornerRadius::same(12),
-        egui::Stroke::new(1.0, super::editing_studio_theme::SEPARATOR()),
+        egui::Stroke::new(1.0, border_color),
         egui::StrokeKind::Inside,
     );
     let dot = egui::pos2(chip_rect.left() + 9.0, chip_rect.center().y);
     ui.painter().circle_filled(dot, 3.0, color);
     ui.painter().circle_stroke(dot, 4.5, egui::Stroke::new(1.0, color.gamma_multiply(0.25)));
     let text_pos = egui::pos2(dot.x + 7.0, chip_rect.center().y - galley.size().y / 2.0);
-    let text_color = if response.hovered() {
+    let text_color = if active || response.hovered() {
         super::editing_studio_theme::TEXT()
     } else {
         super::editing_studio_theme::TEXT_MUTED()
@@ -300,7 +308,18 @@ pub(super) fn studio_status_chip_ui(
         text_color,
     );
     ui.painter().galley(text_pos, galley, text_color);
-    response.on_hover_text(format!("État du montage : {label}"))
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tooltip)
+}
+
+/// Pastille d'état d'enregistrement du montage, sous forme de pilule élégante et raffinée.
+pub(super) fn studio_status_chip_ui(
+    ui: &mut egui::Ui,
+    label: &str,
+    color: egui::Color32,
+) -> egui::Response {
+    titlebar_status_pill_ui(ui, label, color, false, &format!("État du montage : {label}"))
 }
 
 pub(super) fn window_control_button(

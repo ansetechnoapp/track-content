@@ -109,21 +109,6 @@ pub enum VisualBeatRole {
     Breathing,
 }
 
-impl VisualBeatRole {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Unspecified => "Non spécifié",
-            Self::ARoll => "A-roll / présentateur",
-            Self::BrollAction => "B-roll d’action",
-            Self::ArchiveProof => "Archive / preuve réelle",
-            Self::SchemaMotion => "Schéma / motion design",
-            Self::FlowIllustration => "Illustration Google Flow",
-            Self::KineticTypography => "Typographie cinétique",
-            Self::Breathing => "Respiration visuelle",
-        }
-    }
-}
-
 /// Matière de réalisation ciblée pour ce beat visuel.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

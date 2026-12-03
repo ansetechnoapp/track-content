@@ -1,18 +1,20 @@
 use super::*;
 
 use crate::editing_studio::{
-    MOTION_CATEGORY, TemplateManifest, all_manifests, apply_template, apply_template_component,
-    build_motion_template_manifest, find_any_manifest, save_custom_manifest,
+    CompositionAspectRatio, MOTION_CATEGORY, TemplateManifest, TimelineEdit, all_manifests,
+    apply_template, apply_template_component, build_motion_template_manifest, find_any_manifest,
+    save_custom_manifest,
 };
 
 const TITLE_CATEGORY: &str = "title";
+const QUIZ_CATEGORY: &str = "quiz";
 
-/// Scènes réutilisables du panneau Templates : gabarits motion et cartes de titre.
+/// Scènes réutilisables du panneau Templates : gabarits motion, cartes de titre et quiz.
 fn is_scene_category(category: &str) -> bool {
-    matches!(category, MOTION_CATEGORY | TITLE_CATEGORY)
+    matches!(category, MOTION_CATEGORY | TITLE_CATEGORY | QUIZ_CATEGORY)
 }
 
-/// Les gabarits motion restent des calques natifs : le studio ne plie que leurs lignes de timeline.
+/// Les gabarits motion, titres et quiz restent des calques natifs : le studio ne plie que leurs lignes de timeline.
 impl CompositionEditorState {
     #[allow(dead_code)]
     pub fn motion_template_catalogue() -> Vec<TemplateManifest> {
@@ -21,6 +23,130 @@ impl CompositionEditorState {
             .into_iter()
             .filter(|manifest| is_scene_category(&manifest.category))
             .collect()
+    }
+
+    /// Change le format du montage (16:9 ↔ 9:16) et réapplique automatiquement
+    /// la mise en page (`aspectRatioStyles`) des gabarits présents, dans la même
+    /// étape d’annulation.
+    pub fn set_aspect_ratio_and_relayout_templates(
+        &mut self,
+        aspect_ratio: CompositionAspectRatio,
+    ) -> bool {
+        let previous_dimensions = self.active.as_ref().map(|composition| {
+            (
+                composition.width,
+                composition.height,
+                composition.aspect_ratio,
+            )
+        });
+        self.apply_edit(TimelineEdit::SetAspectRatio { aspect_ratio });
+        let next_dimensions = self.active.as_ref().map(|composition| {
+            (
+                composition.width,
+                composition.height,
+                composition.aspect_ratio,
+            )
+        });
+        if next_dimensions == previous_dimensions {
+            return false;
+        }
+        let relaid_out = self.relayout_templates_in_place();
+        if relaid_out > 0 {
+            self.notice = Some(format!(
+                "Format {} appliqué · {} gabarit{} adapté{}.",
+                aspect_ratio.label(),
+                relaid_out,
+                if relaid_out > 1 { "s" } else { "" },
+                if relaid_out > 1 { "s" } else { "" },
+            ));
+        }
+        true
+    }
+
+    /// Recale une instance de gabarit sur le format courant (16:9 ou 9:16) en conservant
+    /// ses paramètres, ses images-clés manuelles, sa pliure et la visibilité de son fond.
+    pub fn relayout_template_instance_for_current_aspect_ratio(
+        &mut self,
+        instance_id: &str,
+    ) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return false;
+        }
+        let Some(mut candidate) = self.active.clone() else {
+            return false;
+        };
+        let Some((template_id, start_us)) = candidate
+            .template_instances
+            .iter()
+            .find(|instance| instance.instance_id == instance_id)
+            .map(|instance| (instance.template_id.clone(), instance.start_us))
+        else {
+            self.error = Some("Ce gabarit n’existe plus dans le montage.".into());
+            return false;
+        };
+        let empty = serde_json::Map::new();
+        if let Err(error) = apply_template(
+            &mut candidate,
+            &template_id,
+            start_us,
+            &empty,
+            Some(instance_id),
+        ) {
+            self.error = Some(error);
+            return false;
+        }
+        if let Err(error) = candidate.validate() {
+            self.error = Some(error);
+            return false;
+        }
+        self.snapshot_undo();
+        self.active = Some(candidate);
+        self.mark_changed();
+        self.notice = Some("Mise en page du gabarit adaptée au format courant.".into());
+        true
+    }
+
+    fn relayout_templates_in_place(&mut self) -> usize {
+        let Some(mut candidate) = self.active.clone() else {
+            return 0;
+        };
+        let instances: Vec<(String, String, i64)> = candidate
+            .template_instances
+            .iter()
+            .map(|instance| {
+                (
+                    instance.instance_id.clone(),
+                    instance.template_id.clone(),
+                    instance.start_us,
+                )
+            })
+            .collect();
+        if instances.is_empty() {
+            return 0;
+        }
+        let mut updated_count = 0usize;
+        let empty = serde_json::Map::new();
+        for (instance_id, template_id, start_us) in instances {
+            if apply_template(
+                &mut candidate,
+                &template_id,
+                start_us,
+                &empty,
+                Some(&instance_id),
+            )
+            .is_ok()
+            {
+                updated_count += 1;
+            }
+        }
+        if updated_count > 0 && candidate.validate().is_ok() {
+            self.active = Some(candidate);
+            self.mark_changed();
+            updated_count
+        } else {
+            0
+        }
     }
 
     pub fn preview_motion_template_drop(
@@ -84,7 +210,7 @@ impl CompositionEditorState {
         let manifest = match find_any_manifest(template_id) {
             Ok(manifest) if is_scene_category(&manifest.category) => manifest,
             _ => {
-                self.error = Some("Le gabarit motion demandé n’existe plus.".into());
+                self.error = Some("Le gabarit demandé n’existe plus.".into());
                 return false;
             }
         };
@@ -95,7 +221,7 @@ impl CompositionEditorState {
             self.preview_motion_template_drop(template_id, target_track_id, requested_start_us)
         else {
             self.error = Some(
-                "Ce gabarit motion ne peut pas être posé ici : format non pris en charge ou piste indisponible."
+                "Ce gabarit ne peut pas être posé ici : format non pris en charge ou piste indisponible."
                     .into(),
             );
             return false;
@@ -127,7 +253,7 @@ impl CompositionEditorState {
         true
     }
 
-    /// Insère une seule piste sémantique d’un gabarit motion, en brique librement déplaçable.
+    /// Insère une seule piste sémantique d’un gabarit, en brique librement déplaçable.
     pub fn extract_motion_template_component(
         &mut self,
         template_id: &str,
@@ -143,7 +269,7 @@ impl CompositionEditorState {
         let manifest = match find_any_manifest(template_id) {
             Ok(manifest) if is_scene_category(&manifest.category) => manifest,
             _ => {
-                self.error = Some("Le gabarit motion demandé n’existe plus.".into());
+                self.error = Some("Le gabarit demandé n’existe plus.".into());
                 return false;
             }
         };
@@ -416,14 +542,15 @@ mod tests {
     }
 
     fn motion_editor() -> CompositionEditorState {
-        let mut editor = CompositionEditorState::default();
-        editor.project_id = "motion-template-test".to_owned();
         let mut composition = Composition::blank("motion-template-test", "Montage motion");
         composition.width = 1080;
         composition.height = 1920;
         composition.aspect_ratio = Some(CompositionAspectRatio::Portrait9x16);
-        editor.active = Some(composition);
-        editor
+        CompositionEditorState {
+            project_id: "motion-template-test".to_owned(),
+            active: Some(composition),
+            ..Default::default()
+        }
     }
 
     fn recipe_clip_count(template_id: &str, track_name: &str) -> usize {
@@ -464,23 +591,23 @@ mod tests {
 
     #[test]
     fn a_slug_keeps_letters_and_digits_and_never_starts_on_a_separator() {
-        assert_eq!(motion_slug("  Mon Gabarit  Ultra ! "), "mon-gabarit-ultra");
+        assert_eq!(motion_slug(" Mon Gabarit Ultra ! "), "mon-gabarit-ultra");
         assert_eq!(motion_slug("Caps 2026 — Studio"), "caps-2026-studio");
         assert_eq!(motion_slug("---"), "");
     }
 
     #[test]
-    fn the_scene_catalogue_lists_motion_and_title_but_never_quiz() {
+    fn the_scene_catalogue_unifies_motion_title_and_quiz() {
         let catalogue = CompositionEditorState::motion_template_catalogue();
         assert!(
-            catalogue.len() >= 5,
-            "les cinq gabarits motion livrés doivent être visibles"
+            catalogue.len() >= 9,
+            "les gabarits motion, titre et les trois variantes quiz livrées doivent être visibles dans le catalogue unifié"
         );
         assert!(
             catalogue
                 .iter()
                 .all(|manifest| is_scene_category(&manifest.category)),
-            "l'onglet Scènes ne liste que des gabarits posables en scène complète"
+            "l'onglet Scènes liste uniquement les catégories de gabarits posables"
         );
         let ids = catalogue
             .iter()
@@ -491,7 +618,173 @@ mod tests {
             ids.contains(&"title-card-basic"),
             "une carte de titre se pose aussi comme scène"
         );
-        assert!(!ids.contains(&"quiz-scanner-dynamic"));
+        for quiz_id in [
+            "quiz-scanner-dynamic",
+            "quiz-mosaic-pop",
+            "quiz-scoreboard-express",
+        ] {
+            assert!(
+                ids.contains(&quiz_id),
+                "le gabarit Quiz {quiz_id} est unifié dans le catalogue Templates"
+            );
+        }
+    }
+
+    #[test]
+    fn mosaic_and_scoreboard_quiz_templates_drop_in_both_ratios_toggle_backdrop_and_extract_bricks()
+    {
+        for (template_id, brick_track, left_role, expected_right_x) in [
+            ("quiz-mosaic-pop", "V_Tuiles", "tile_frame_accent", 73.0),
+            ("quiz-scoreboard-express", "V_Scoreboard", "score_header", 74.0),
+        ] {
+            for ratio in [
+                CompositionAspectRatio::Portrait9x16,
+                CompositionAspectRatio::Landscape16x9,
+            ] {
+                let composition =
+                    Composition::blank_with_aspect_ratio("quiz-variants-test", "Test Quiz", ratio);
+                let mut editor = CompositionEditorState {
+                    project_id: "quiz-variants-test".to_owned(),
+                    active: Some(composition),
+                    ..Default::default()
+                };
+                assert!(
+                    editor.drop_motion_template_on_timeline(
+                        template_id,
+                        None,
+                        1_000_000,
+                        &Map::new(),
+                    ),
+                    "{template_id} ({ratio:?}) : {:?}",
+                    editor.error
+                );
+                let instance = editor
+                    .active
+                    .as_ref()
+                    .unwrap()
+                    .template_instances[0]
+                    .clone();
+                assert_eq!(instance.template_id, template_id);
+                assert_eq!(instance.category, QUIZ_CATEGORY);
+                assert!(instance.is_collapsed);
+                assert!(instance.track_ids.contains_key("V_Fond"));
+
+                if ratio == CompositionAspectRatio::Landscape16x9 {
+                    let composition = editor.active.as_ref().unwrap();
+                    let left_clip = composition
+                        .text_clips
+                        .iter()
+                        .find(|clip| clip.clip_id == instance.role_clip_ids[left_role][0])
+                        .unwrap();
+                    assert_eq!(left_clip.x_percent, 26.0);
+                    let question = composition
+                        .text_clips
+                        .iter()
+                        .find(|clip| clip.clip_id == instance.role_clip_ids["question_text"][0])
+                        .unwrap();
+                    assert_eq!(question.x_percent, expected_right_x);
+                }
+
+                assert!(editor.set_template_component_track_visibility(
+                    &instance.instance_id,
+                    "V_Fond",
+                    false,
+                ));
+                let backdrop_id = &instance.track_ids["V_Fond"];
+                assert!(
+                    !editor
+                        .active
+                        .as_ref()
+                        .unwrap()
+                        .track_is_visible(backdrop_id)
+                );
+
+                assert!(
+                    editor.extract_motion_template_component(
+                        template_id,
+                        brick_track,
+                        None,
+                        11_000_000,
+                        &Map::new(),
+                    ),
+                    "brique {brick_track} de {template_id} : {:?}",
+                    editor.error
+                );
+                assert!(
+                    editor
+                        .active
+                        .as_ref()
+                        .unwrap()
+                        .tracks
+                        .iter()
+                        .any(|track| track.name == format!("brique/{template_id}/{brick_track}"))
+                );
+                assert!(editor.active.as_ref().unwrap().validate().is_ok());
+            }
+        }
+    }
+
+    #[test]
+    fn switching_aspect_ratio_automatically_relayouts_quiz_templates_and_undoes_cleanly() {
+        let composition = Composition::blank_with_aspect_ratio(
+            "quiz-relayout-test",
+            "Test Ratio",
+            CompositionAspectRatio::Landscape16x9,
+        );
+        let mut editor = CompositionEditorState {
+            project_id: "quiz-relayout-test".to_owned(),
+            active: Some(composition),
+            ..Default::default()
+        };
+        assert!(editor.drop_motion_template_on_timeline(
+            "quiz-mosaic-pop",
+            None,
+            1_000_000,
+            &Map::new(),
+        ));
+        let instance = editor.active.as_ref().unwrap().template_instances[0].clone();
+        assert!(editor.set_template_component_track_visibility(
+            &instance.instance_id,
+            "V_Fond",
+            false,
+        ));
+
+        let question_id = instance.role_clip_ids["question_text"][0].clone();
+        let tile_id = instance.role_clip_ids["tile_frame_accent"][0].clone();
+        let find_x = |editor: &CompositionEditorState, clip_id: &str| {
+            editor
+                .active
+                .as_ref()
+                .unwrap()
+                .text_clips
+                .iter()
+                .find(|clip| clip.clip_id == clip_id)
+                .unwrap()
+                .x_percent
+        };
+        assert_eq!(find_x(&editor, &question_id), 73.0);
+        assert_eq!(find_x(&editor, &tile_id), 26.0);
+
+        assert!(editor.set_aspect_ratio_and_relayout_templates(CompositionAspectRatio::Portrait9x16));
+        let composition = editor.active.as_ref().unwrap();
+        assert_eq!((composition.width, composition.height), (1080, 1920));
+        assert_eq!(find_x(&editor, &question_id), 50.0);
+        assert_eq!(find_x(&editor, &tile_id), 50.0);
+        assert!(
+            !editor
+                .active
+                .as_ref()
+                .unwrap()
+                .track_is_visible(&instance.track_ids["V_Fond"])
+        );
+        assert!(editor.active.as_ref().unwrap().template_instances[0].is_collapsed);
+        assert!(editor.active.as_ref().unwrap().validate().is_ok());
+
+        editor.undo();
+        let restored = editor.active.as_ref().unwrap();
+        assert_eq!((restored.width, restored.height), (1920, 1080));
+        assert_eq!(find_x(&editor, &question_id), 73.0);
+        assert_eq!(find_x(&editor, &tile_id), 26.0);
     }
 
     #[test]
@@ -530,13 +823,83 @@ mod tests {
         );
         assert_eq!(
             locked.preview_motion_template_drop("quiz-scanner-dynamic", None, 0),
-            None,
-            "un gabarit quiz ne se dépose pas depuis le panneau Motion"
+            Some((0, 9_000_000)),
+            "le gabarit Quiz se dépose désormais directement depuis le panneau Templates unifié"
         );
         assert_eq!(
             locked.preview_motion_template_drop("gabarit-fantome", None, 0),
             None
         );
+    }
+
+    #[test]
+    fn dropping_a_quiz_template_in_landscape_uses_split_screen_and_extracts_bricks() {
+        let composition = Composition::blank_with_aspect_ratio(
+            "quiz-unified-test",
+            "Montage 16:9",
+            CompositionAspectRatio::Landscape16x9,
+        );
+        composition.validate().unwrap();
+        let mut editor = CompositionEditorState {
+            project_id: "quiz-unified-test".to_owned(),
+            active: Some(composition),
+            ..Default::default()
+        };
+
+        assert!(
+            editor.drop_motion_template_on_timeline("quiz-scanner-dynamic", None, 2_000_000, &Map::new()),
+            "{:?}",
+            editor.error
+        );
+        let composition = editor.active.as_ref().unwrap();
+        assert_eq!(composition.template_instances.len(), 1);
+        let instance = &composition.template_instances[0];
+        assert_eq!(instance.template_id, "quiz-scanner-dynamic");
+        assert_eq!(instance.category, QUIZ_CATEGORY);
+        assert!(instance.is_collapsed);
+        assert_eq!(instance.start_us, 2_000_000);
+        assert_eq!(instance.duration_us, 9_000_000);
+
+        let clue_frame = composition
+            .text_clips
+            .iter()
+            .find(|clip| clip.clip_id == instance.role_clip_ids["clue_frame"][0])
+            .unwrap();
+        assert_eq!((clue_frame.x_percent, clue_frame.y_percent), (26.0, 50.0));
+        let question = composition
+            .text_clips
+            .iter()
+            .find(|clip| clip.clip_id == instance.role_clip_ids["question_text"][0])
+            .unwrap();
+        assert_eq!((question.x_percent, question.y_percent), (74.0, 22.0));
+        let first_option = composition
+            .text_clips
+            .iter()
+            .find(|clip| clip.clip_id == instance.role_clip_ids["option_text"][0])
+            .unwrap();
+        assert_eq!((first_option.x_percent, first_option.y_percent), (74.0, 38.0));
+        assert!(composition.validate().is_ok());
+
+        assert!(
+            editor.extract_motion_template_component(
+                "quiz-scanner-dynamic",
+                "V_Options",
+                None,
+                12_000_000,
+                &Map::new(),
+            ),
+            "{:?}",
+            editor.error
+        );
+        let composition = editor.active.as_ref().unwrap();
+        assert_eq!(composition.template_instances.len(), 1);
+        assert!(
+            composition
+                .tracks
+                .iter()
+                .any(|track| track.name == "brique/quiz-scanner-dynamic/V_Options")
+        );
+        assert!(composition.validate().is_ok());
     }
 
     #[test]
@@ -842,12 +1205,12 @@ mod tests {
 
         assert!(!editor.extract_motion_template_component(
             "quiz-scanner-dynamic",
-            "V_Question",
+            "V_Inexistante",
             None,
             0,
             &parameters
         ));
-        assert!(editor.error.as_ref().unwrap().contains("n’existe plus"));
+        assert!(editor.error.as_ref().unwrap().contains("n’appartient pas"));
     }
 
     #[test]

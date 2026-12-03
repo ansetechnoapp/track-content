@@ -757,16 +757,6 @@ pub fn treatment_label(value: &str) -> &'static str {
     }
 }
 
-#[cfg(test)]
-pub fn origin_label(value: &str) -> &'static str {
-    match value {
-        "original" => "Contenu original",
-        "reused" => "Contenu réutilisé",
-        "hybrid" => "Hybride",
-        _ => "À classer",
-    }
-}
-
 pub fn workflow_requirements(records: &[ContentMediaRecord]) -> (Vec<&'static str>, &'static str) {
     let all_classified =
         !records.is_empty() && records.iter().all(|item| !item.segments.is_empty());

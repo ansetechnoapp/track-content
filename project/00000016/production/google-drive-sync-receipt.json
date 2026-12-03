@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "folder_id": "00000016",
+  "project_id": "projet-93c33ff9-7199-4c6b-9bac-4342b2502069",
+  "project_title": "L'énigme de Chevaline : 8 minutes, 25 douilles, 0 mobile",
+  "backend": "api_v3",
+  "direction": "bidirectional",
+  "conflict_policy": "skip",
+  "remote_folder_display": "https://drive.google.com/drive/folders/1oZRORNxdC3eLlADcBNZVf59sKDE9IfAj",
+  "pushed_files": [
+    "docs/gemini_bridge/context/timeline-snapshot.json",
+    "docs/gemini_bridge/context/timeline-summary.md"
+  ],
+  "pulled_files": [],
+  "conflict_copies_created": [],
+  "skipped_conflicts": [],
+  "gemini_index_written": true,
+  "receipt_path": null,
+  "synced_at_ms": 1796292665802
+}

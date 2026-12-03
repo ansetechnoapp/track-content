@@ -6,13 +6,9 @@ use crate::storage::{ArtifactRecord, Database, OperationRecord};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-#[cfg(test)]
-use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const REQUEST_FORMAT: &str = "track-content-speech-review-request-v1";
-#[cfg(test)]
-pub const ANALYSIS_VERSION: &str = "word-timecodes-v6-visual-context-speech-only";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -129,34 +125,7 @@ pub struct SavedReview {
     pub result_dir: PathBuf,
 }
 
-#[cfg(test)]
-pub struct SavedAnalysis {
-    pub request: ReviewRequest,
-    pub operation: OperationRecord,
-    pub artifact: ArtifactRecord,
-}
-
 impl ReviewRequest {
-    #[cfg(test)]
-    pub fn empty() -> Self {
-        Self {
-            format: REQUEST_FORMAT.to_owned(),
-            schema_version: 1,
-            project_id: String::new(),
-            draft_id: String::new(),
-            expected_revision: 0,
-            source_path: String::new(),
-            analysis_version: String::new(),
-            source_media_id: None,
-            source_sha256: None,
-            duration_seconds: 0.0,
-            sensitivity: "normal".to_owned(),
-            keep_ambiguous: true,
-            merge_short_gaps: true,
-            segments: Vec::new(),
-        }
-    }
-
     #[cfg(test)]
     pub fn from_analysis_json(
         input: &Value,
@@ -529,192 +498,6 @@ impl ReviewRequest {
     }
 }
 
-#[cfg(test)]
-pub fn save_analysis_output(
-    receipt: &Value,
-    started_at_ms: Option<i64>,
-    completed_at_ms: Option<i64>,
-) -> Result<SavedAnalysis, String> {
-    if receipt.get("format").and_then(Value::as_str)
-        != Some("track-content-speech-analysis-output-v1")
-        || receipt.get("schemaVersion").and_then(Value::as_u64) != Some(1)
-        || receipt.get("capcutWritePerformed").and_then(Value::as_bool) != Some(false)
-    {
-        return Err(
-            "Le reçu de l’analyse Paroles ne respecte pas le format v1 sans écriture CapCut."
-                .to_owned(),
-        );
-    }
-    let string = |key: &str| {
-        receipt
-            .get(key)
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .filter(|value| !value.trim().is_empty())
-            .ok_or_else(|| format!("Le reçu Paroles ne contient pas {key}."))
-    };
-    let project_id = string("projectId")?;
-    let project_title = string("projectTitle")?;
-    let draft_id = string("draftId")?;
-    let operation_id = string("operationId")?;
-    let source_media_id = string("sourceMediaId")?;
-    let report_path = PathBuf::from(string("reportPath")?);
-    let source_path = PathBuf::from(string("sourcePath")?);
-    let expected_revision = receipt
-        .get("expectedRevision")
-        .and_then(Value::as_i64)
-        .ok_or_else(|| "La révision attendue du reçu Paroles est invalide.".to_owned())?;
-    if expected_revision < 1
-        || operation_id.len() > 120
-        || !operation_id.starts_with("speech-analysis-")
-    {
-        return Err(
-            "L’identifiant d’opération ou la révision du reçu Paroles est invalide.".to_owned(),
-        );
-    }
-    let report_sha256 = string("reportSha256")?;
-    let source_sha256 = string("sourceSha256")?;
-    for (label, hash) in [("rapport", &report_sha256), ("source", &source_sha256)] {
-        if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(format!("L’empreinte SHA-256 du {label} n’est pas valide."));
-        }
-    }
-    let local_app_data = crate::desktop_data::local_root_os()
-        .map(PathBuf::from)
-        .ok_or_else(|| {
-            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); les résultats Desktop ne peuvent pas être vérifiés."
-                .to_owned()
-        })?;
-    let data_dir = fs::canonicalize(local_app_data.join("TrackContent").join("Desktop"))
-        .map_err(|error| format!("Dossier de données Desktop inaccessible : {error}"))?;
-    let artifact_root = fs::canonicalize(data_dir.join("artifacts").join("speech"))
-        .map_err(|error| format!("Dossier des résultats Paroles inaccessible : {error}"))?;
-    let project_key = format!("{:x}", Sha256::digest(project_id.as_bytes()));
-    let expected_dir = fs::canonicalize(artifact_root.join(&project_key[..24]).join(&operation_id))
-        .map_err(|error| format!("Dossier de l’analyse Paroles absent : {error}"))?;
-    if !expected_dir.starts_with(&artifact_root) {
-        return Err(
-            "Le dossier de l’analyse sort de la bibliothèque Desktop autorisée.".to_owned(),
-        );
-    }
-    let canonical_report = fs::canonicalize(&report_path)
-        .map_err(|error| format!("Rapport Paroles inaccessible : {error}"))?;
-    let canonical_source = fs::canonicalize(&source_path)
-        .map_err(|error| format!("Copie locale de la source inaccessible : {error}"))?;
-    if canonical_report != expected_dir.join("analysis.json")
-        || canonical_source.parent() != Some(expected_dir.as_path())
-        || !canonical_source
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with("source."))
-    {
-        return Err(
-            "Les chemins du reçu ne correspondent pas au dossier Desktop de cette analyse."
-                .to_owned(),
-        );
-    }
-    let source_metadata = fs::metadata(&canonical_source)
-        .map_err(|error| format!("Métadonnées de la source locale indisponibles : {error}"))?;
-    if !source_metadata.is_file()
-        || source_metadata.len() == 0
-        || source_metadata.len() > 250 * 1024 * 1024
-    {
-        return Err("La copie locale de la source est vide ou dépasse 250 Mio.".to_owned());
-    }
-    let report_bytes = fs::read(&canonical_report)
-        .map_err(|error| format!("Lecture du rapport Paroles impossible : {error}"))?;
-    if report_bytes.len() > 8 * 1024 * 1024 {
-        return Err("Le rapport Paroles dépasse 8 Mio.".to_owned());
-    }
-    let actual_report_hash = format!("{:x}", Sha256::digest(&report_bytes));
-    if !actual_report_hash.eq_ignore_ascii_case(&report_sha256) {
-        return Err("L’empreinte du rapport Paroles ne correspond pas au reçu.".to_owned());
-    }
-    let report: Value = serde_json::from_slice(&report_bytes)
-        .map_err(|error| format!("Rapport Paroles JSON invalide : {error}"))?;
-    if report.get("format").and_then(Value::as_str) != Some("track-content-speech-analysis-v1")
-        || report.get("schemaVersion").and_then(Value::as_u64) != Some(1)
-        || report.get("projectId").and_then(Value::as_str) != Some(project_id.as_str())
-        || report.get("projectTitle").and_then(Value::as_str) != Some(project_title.as_str())
-        || report.get("draftId").and_then(Value::as_str) != Some(draft_id.as_str())
-        || report.get("operationId").and_then(Value::as_str) != Some(operation_id.as_str())
-        || report.get("sourceMediaId").and_then(Value::as_str) != Some(source_media_id.as_str())
-        || report.get("sourcePath").and_then(Value::as_str)
-            != receipt.get("sourcePath").and_then(Value::as_str)
-        || report.get("expectedRevision").and_then(Value::as_i64) != Some(expected_revision)
-        || report.get("sourceSha256").and_then(Value::as_str) != Some(source_sha256.as_str())
-    {
-        return Err("Le rapport Paroles ne correspond pas au projet, à la source ou à l’opération annoncés.".to_owned());
-    }
-    let request =
-        ReviewRequest::from_analysis_json(&report, &project_id, &draft_id, expected_revision, "")?;
-    if request.source_media_id.as_deref() != Some(source_media_id.as_str())
-        || request.source_sha256.as_deref() != Some(source_sha256.as_str())
-        || !request.preflight().ready
-    {
-        return Err(
-            "L’analyse importée échoue au précontrôle natif des segments ou de la source."
-                .to_owned(),
-        );
-    }
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
-        .unwrap_or_default();
-    let started_at_ms = started_at_ms.filter(|value| *value > 0);
-    let completed_at_ms = completed_at_ms.filter(|value| *value > 0);
-    let created_at_ms = started_at_ms.or(completed_at_ms).unwrap_or(now_ms);
-    let duration_ms = started_at_ms
-        .zip(completed_at_ms)
-        .and_then(|(start, end)| (end >= start).then_some(end - start));
-    let artifacts = vec![ArtifactRecord {
-        artifact_id: format!("{operation_id}-analysis"),
-        project_id: project_id.clone(),
-        tool_id: "speech".to_owned(),
-        kind: "analysis".to_owned(),
-        name: format!("Analyse parole · {}", project_title),
-        mime_type: "application/json".to_owned(),
-        storage_ref: canonical_report.display().to_string(),
-        sha256: actual_report_hash.clone(),
-        prompt: None,
-        metadata: json!({"operationId":operation_id,"draftId":draft_id,"sourceMediaId":source_media_id,
-            "sourcePath":canonical_source.display().to_string(),"sourceSha256":source_sha256,
-            "segmentCount":request.segments.len(),"durationSeconds":request.duration_seconds}),
-        created_at_ms,
-        updated_at_ms: completed_at_ms.unwrap_or(now_ms),
-    }];
-    let operation = OperationRecord {
-        operation_id,
-        project_id: project_id.clone(),
-        draft_id: Some(draft_id.clone()),
-        tool_id: "speech".to_owned(),
-        status: "completed".to_owned(),
-        settings: json!({"sensitivity":request.sensitivity,"keepAmbiguous":request.keep_ambiguous,
-            "mergeShortGaps":request.merge_short_gaps}),
-        inputs: json!({"projectTitle":project_title,"sourceMediaId":source_media_id,"sourcePath":canonical_source.display().to_string(),
-            "sourceSha256":source_sha256,"expectedRevision":expected_revision}),
-        outputs: json!({"segmentCount":request.segments.len(),"durationSeconds":request.duration_seconds,
-            "reportPath":canonical_report.display().to_string(),"reportSha256":actual_report_hash,"capcutWritePerformed":false}),
-        error: None,
-        created_at_ms,
-        started_at_ms,
-        completed_at_ms,
-        duration_ms,
-    };
-    let mut database = Database::open()?;
-    let linked_title = validate_link(&request, &database)?;
-    if linked_title != project_title {
-        return Err("Le titre exact du projet Desktop a changé depuis l’analyse.".to_owned());
-    }
-    database.save_operation_and_artifacts(&operation, &artifacts)
-        .map_err(|error| format!("Le rapport Paroles est conservé dans {}, mais son inscription SQLite a échoué : {error}", canonical_report.display()))?;
-    Ok(SavedAnalysis {
-        request,
-        operation,
-        artifact: artifacts[0].clone(),
-    })
-}
-
 fn markdown_cell(value: &str) -> String {
     value.replace('|', "\\|").replace('\n', " ")
 }
@@ -753,72 +536,6 @@ pub fn validate_link(request: &ReviewRequest, database: &Database) -> Result<Str
         ));
     }
     Ok(project.title)
-}
-
-/// Persist the exact human-reviewed request for a Desktop-only CapCut action.
-/// The closed Node runner verifies the returned path's hash before use.
-#[cfg(test)]
-pub fn write_separation_action_request(
-    request: &ReviewRequest,
-) -> Result<(PathBuf, String), String> {
-    let database = Database::open()?;
-    validate_link(request, &database)?;
-    let preflight = request.preflight();
-    if !preflight.ready {
-        return Err(format!(
-            "La revue Paroles bloque la séparation : {}",
-            preflight.blockers.join(" ")
-        ));
-    }
-    request.separation_ranges()?;
-    if request.analysis_version != ANALYSIS_VERSION {
-        return Err("L’analyse n’utilise pas la version actuelle du moteur Paroles; relancez l’analyse avant une écriture CapCut.".to_owned());
-    }
-    let source_media_id = request.source_media_id.as_deref().unwrap_or_default();
-    let source_hash = request.source_sha256.as_deref().unwrap_or_default();
-    if source_media_id.trim().is_empty()
-        || source_hash.len() != 64
-        || !source_hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
-        return Err(
-            "La séparation exige un mediaId et une empreinte SHA-256 de la source.".to_owned(),
-        );
-    }
-    let local_app_data = crate::desktop_data::local_root_os()
-        .map(PathBuf::from)
-        .ok_or_else(|| {
-            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); la demande Desktop ne peut pas être enregistrée.".to_owned()
-        })?;
-    let desktop_root = fs::canonicalize(local_app_data.join("TrackContent").join("Desktop"))
-        .map_err(|error| format!("Dossier de données Desktop inaccessible : {error}"))?;
-    let request_root = desktop_root.join("requests").join("speech");
-    fs::create_dir_all(&request_root)
-        .map_err(|error| format!("Impossible de créer le dossier temporaire Paroles : {error}"))?;
-    let canonical_root = fs::canonicalize(&request_root)
-        .map_err(|error| format!("Dossier temporaire Paroles inaccessible : {error}"))?;
-    if !canonical_root.starts_with(&desktop_root) {
-        return Err(
-            "Le dossier de demande Paroles sort de la bibliothèque Desktop autorisée.".to_owned(),
-        );
-    }
-    let path = canonical_root.join(format!("separation-{}.json", uuid::Uuid::new_v4()));
-    let bytes = serde_json::to_vec_pretty(request)
-        .map_err(|error| format!("Demande de séparation invalide : {error}"))?;
-    if bytes.len() > 8 * 1024 * 1024 {
-        return Err("La demande de séparation dépasse 8 Mio.".to_owned());
-    }
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .map_err(|error| format!("Impossible d’écrire la demande de séparation : {error}"))?;
-    std::io::Write::write_all(&mut file, &bytes)
-        .and_then(|_| file.sync_all())
-        .map_err(|error| {
-            format!("Écriture complète de la demande de séparation impossible : {error}")
-        })?;
-    let sha256 = format!("{:x}", Sha256::digest(&bytes));
-    Ok((path, sha256))
 }
 
 pub fn save_outputs(request: &ReviewRequest) -> Result<SavedReview, String> {

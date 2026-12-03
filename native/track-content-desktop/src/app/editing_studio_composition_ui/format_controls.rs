@@ -60,7 +60,7 @@ pub(super) fn preview_format_selector(
                             selected_ratio = Some(ratio);
                         }
                     }
-                    ui.small("Change le canevas et le rendu final.");
+                    ui.small("Change le canevas, les gabarits et le rendu final.");
                 });
         });
     });
@@ -73,7 +73,7 @@ pub(super) fn preview_format_selector(
     if editable && let Some(aspect_ratio) = selected_ratio {
         workspace
             .composition
-            .apply_edit(TimelineEdit::SetAspectRatio { aspect_ratio });
+            .set_aspect_ratio_and_relayout_templates(aspect_ratio);
     }
 }
 

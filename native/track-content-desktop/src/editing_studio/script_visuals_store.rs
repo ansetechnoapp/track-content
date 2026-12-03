@@ -454,6 +454,7 @@ impl StudioStore {
             })
     }
 
+    #[cfg(test)]
     pub fn script_visual_document_identity(
         &self,
         project_id: &str,
@@ -559,6 +560,7 @@ impl StudioStore {
         Ok(docs)
     }
 
+    #[cfg(test)]
     fn load_script_visual_document_with_payload_limit(
         &self,
         project_id: &str,

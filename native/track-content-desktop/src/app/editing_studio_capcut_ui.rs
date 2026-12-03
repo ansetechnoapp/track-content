@@ -623,10 +623,6 @@ impl super::TrackContentApp {
         current_preflight(state).is_some_and(preflight_ready)
     }
 
-    pub(super) fn capcut_caption_is_already_converted(&self) -> bool {
-        state_is_already_converted(&self.workspaces.editing_studio_ui.capcut_caption)
-    }
-
     pub(super) fn capcut_caption_has_active_run(&self) -> bool {
         active_caption_run(&self.workspaces.editing_studio_ui.capcut_caption)
     }

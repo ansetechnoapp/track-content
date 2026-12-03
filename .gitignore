@@ -249,3 +249,14 @@ project/**/.track-content-preview.lock
 /templates-hub/*.db
 /templates-hub/*.db-*
 /templates-hub/cdn-quota-ledger.json
+
+# auto-bridge
+.bridge-backups/
+.bridge-state.json
+.bridge-snapshot.sha256
+.bridge-file-hashes.json
+.bridge-watch.lock
+.bridge-scope.txt
+bridge-report.md
+codebase-snapshot.md
+repomix-output*

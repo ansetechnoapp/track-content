@@ -178,7 +178,7 @@ pub use script_visuals_check::{
 };
 #[allow(unused_imports)]
 pub use script_visuals_edit::{
-    PassageBeatSplitInput, ScriptVisualEdit, apply_script_visual_edit, apply_script_visual_edits,
+    PassageBeatSplitInput, ScriptVisualEdit, apply_script_visual_edit,
     apply_script_visual_edits_for_composition, copy_visual_research_to_document,
 };
 pub use script_visuals_store::ScriptVisualTransferReceipt;

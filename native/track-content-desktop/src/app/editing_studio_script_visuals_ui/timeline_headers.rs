@@ -58,6 +58,7 @@ impl ScriptVisualsRowHeights {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn top_total(self) -> f32 {
         if self.expanded {
             self.script + self.waveform + self.visuals
@@ -66,6 +67,7 @@ impl ScriptVisualsRowHeights {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn total(self) -> f32 {
         self.top_total() + self.composition
     }

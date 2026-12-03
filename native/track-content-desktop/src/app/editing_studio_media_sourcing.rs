@@ -10,8 +10,8 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use super::egui;
 use super::editing_studio_theme::*;
+use super::egui;
 use crate::editing_studio::CompositionEditorState;
 use crate::sites::{self, SiteRequest};
 use serde_json::{Value, json};
@@ -122,12 +122,43 @@ impl MediaSourcingState {
     }
 }
 
+/// Vue dédiée à l'onglet « Banques libres » (pleine hauteur, grille 2 colonnes).
+#[allow(dead_code)]
+pub(super) fn media_sourcing_tab_ui(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    editor: &mut CompositionEditorState,
+    project_id: &str,
+    state: &mut MediaSourcingState,
+) {
+    media_sourcing_ui_inner(ui, ctx, editor, project_id, state, true);
+}
+
+/// Point d'entrée historique (conservé pour compatibilité).
+#[allow(dead_code)]
 pub(super) fn media_sourcing_panel_ui(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     editor: &mut CompositionEditorState,
     project_id: &str,
     state: &mut MediaSourcingState,
+) {
+    media_sourcing_ui_inner(ui, ctx, editor, project_id, state, false);
+}
+
+fn format_stock_duration(seconds: u64) -> String {
+    let mins = seconds / 60;
+    let secs = seconds % 60;
+    format!("{mins:02}:{secs:02}")
+}
+
+fn media_sourcing_ui_inner(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    editor: &mut CompositionEditorState,
+    project_id: &str,
+    state: &mut MediaSourcingState,
+    full_tab_mode: bool,
 ) {
     state.bind_project(project_id);
     state.ensure_defaults();
@@ -140,13 +171,15 @@ pub(super) fn media_sourcing_panel_ui(
         poll_state(state);
     }
 
-    ui.separator();
-    ui.label(
-        egui::RichText::new("SOURCING MÉDIA · BANQUES LIBRES")
-            .small()
-            .strong()
-            .color(TEXT_MUTED()),
-    );
+    if !full_tab_mode {
+        ui.separator();
+        ui.label(
+            egui::RichText::new("SOURCING MÉDIA · BANQUES LIBRES")
+                .small()
+                .strong()
+                .color(TEXT_MUTED()),
+        );
+    }
 
     let mut search_requested = false;
     let previous_provider = state.provider.clone();
@@ -225,10 +258,19 @@ pub(super) fn media_sourcing_panel_ui(
     }
     if !state.items.is_empty() {
         ui.small(format!(
-            "{} résultat(s) — l'original est téléchargé dans le hub projet avant l'insertion.",
+            "{} résultat(s) — téléchargé dans le hub projet avant insertion.",
             state.items.len()
         ));
         ui.add_space(4.0);
+    } else if full_tab_mode && state.search_request_id.is_none() && state.error.is_none() {
+        ui.add_space(16.0);
+        ui.vertical_centered(|ui| {
+            ui.label(
+                egui::RichText::new("Tape des mots-clés pour chercher sur Pixabay ou Pexels.")
+                    .size(TEXT_SMALL)
+                    .color(TEXT_MUTED()),
+            );
+        });
     }
 
     let mut insert: Option<(usize, PathBuf, bool)> = None;
@@ -238,13 +280,51 @@ pub(super) fn media_sourcing_panel_ui(
     let provider_label = state.provider.clone();
 
     if !state.items.is_empty() {
-        let max_results_height = (ui.available_height() * 0.52).clamp(180.0, 360.0);
-        egui::ScrollArea::vertical()
-            .id_salt("media-sourcing-results")
-            .max_height(max_results_height)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                ui.set_width((ui.available_width() - 6.0).max(0.0));
+        let mut scroll = egui::ScrollArea::vertical().id_salt("media-sourcing-results");
+        if full_tab_mode {
+            scroll = scroll.auto_shrink([false, false]);
+        } else {
+            let max_results_height = (ui.available_height() * 0.52).clamp(180.0, 360.0);
+            scroll = scroll
+                .max_height(max_results_height)
+                .auto_shrink([false, true]);
+        }
+
+        scroll.show(ui, |ui| {
+            let width = (ui.available_width() - 6.0).max(120.0);
+            ui.set_width(width);
+            if full_tab_mode && width >= 270.0 {
+                const GAP: f32 = 6.0;
+                let cols = if width >= 460.0 { 3 } else { 2 };
+                let card_w = ((width - GAP * (cols - 1) as f32) / cols as f32).floor();
+                let mut idx = 0;
+                while idx < state.items.len() {
+                    let row_end = (idx + cols).min(state.items.len());
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = GAP;
+                        for (offset, item) in state.items[idx..row_end].iter_mut().enumerate() {
+                            let item_index = idx + offset;
+                            if let Some(url) = item.thumbnail_url.as_deref() {
+                                state.thumbnails.ensure_requested(url);
+                            }
+                            render_sourced_media_grid_card(
+                                ui,
+                                item_index,
+                                item,
+                                &provider_label,
+                                &state.thumbnails,
+                                busy,
+                                card_w,
+                                &mut insert,
+                                &mut download_requested,
+                                &mut open_source_url,
+                            );
+                        }
+                    });
+                    ui.add_space(GAP);
+                    idx = row_end;
+                }
+            } else {
                 for (index, item) in state.items.iter_mut().enumerate() {
                     if let Some(url) = item.thumbnail_url.as_deref() {
                         state.thumbnails.ensure_requested(url);
@@ -262,7 +342,8 @@ pub(super) fn media_sourcing_panel_ui(
                     );
                     ui.add_space(4.0);
                 }
-            });
+            }
+        });
         ui.add_space(4.0);
     }
 
@@ -309,21 +390,194 @@ pub(super) fn media_sourcing_panel_ui(
                 }
                 state.error = None;
                 ctx.request_repaint();
-            } else {
-                if let Some(item) = state.items.get_mut(index) {
-                    item.insert_when_ready = false;
-                    item.message = Some(
-                        editor
-                            .error
-                            .clone()
-                            .unwrap_or_else(|| "Le montage n’a pas accepté ce média.".to_owned()),
-                    );
-                }
+            } else if let Some(item) = state.items.get_mut(index) {
+                item.insert_when_ready = false;
+                item.message = Some(
+                    editor
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| "Le montage n’a pas accepté ce média.".to_owned()),
+                );
             }
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn render_sourced_media_grid_card(
+    ui: &mut egui::Ui,
+    index: usize,
+    item: &mut SourcedMedia,
+    provider_label: &str,
+    thumbnails: &thumbnails::ThumbnailLoader,
+    busy: bool,
+    card_w: f32,
+    insert: &mut Option<(usize, PathBuf, bool)>,
+    download_requested: &mut Option<usize>,
+    open_source_url: &mut Option<String>,
+) {
+    let inner_w = (card_w - 10.0).max(80.0);
+    let thumb_h = (inner_w * 9.0 / 16.0).clamp(54.0, 96.0);
+    egui::Frame::new()
+        .fill(PANEL_RAISED())
+        .stroke(egui::Stroke::new(1.0, SEPARATOR()))
+        .corner_radius(egui::CornerRadius::same(RADIUS_CLIP))
+        .inner_margin(egui::Margin::same(5))
+        .show(ui, |ui| {
+            ui.set_width(inner_w);
+            let (thumb_rect, thumb_response) =
+                ui.allocate_exact_size(egui::vec2(inner_w, thumb_h), egui::Sense::hover());
+            paint_sourced_thumbnail(ui, thumb_rect, thumb_response, item, thumbnails);
+
+            ui.add_space(4.0);
+            let label = if item.title.trim().is_empty() {
+                item.media_id.as_str()
+            } else {
+                item.title.as_str()
+            };
+            let title_response = ui.add(
+                egui::Label::new(egui::RichText::new(label).small().strong().color(TEXT()))
+                    .truncate(),
+            );
+            let hover_details = match item.tags.as_deref().filter(|tags| !tags.is_empty()) {
+                Some(tags) if !tags.eq_ignore_ascii_case(label) => {
+                    format!("{label}\nMots-clés : {tags}")
+                }
+                _ => label.to_owned(),
+            };
+            title_response.on_hover_text(hover_details);
+
+            let mut meta = vec![provider_label.to_owned()];
+            if let (Some(width), Some(height)) = (item.width, item.height) {
+                meta.push(format!("{width}×{height}"));
+            }
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(meta.join(" · "))
+                        .size(TEXT_TINY)
+                        .color(TEXT_MUTED()),
+                )
+                .truncate(),
+            );
+
+            ui.add_space(3.0);
+            let downloading = matches!(
+                item.download_status.as_str(),
+                "queued" | "running" | "paused" | "pause_requested" | "cancel_requested"
+            );
+            let action_label = if item.inserted {
+                "Inséré"
+            } else if downloading {
+                "Téléch.…"
+            } else {
+                "+ Insérer"
+            };
+            let enabled = !item.inserted && !busy && !downloading;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if ui
+                    .add_enabled(enabled, egui::Button::new(action_label).small())
+                    .on_hover_text(if item.local_path.is_some() {
+                        "Insérer à la tête de lecture"
+                    } else {
+                        "Télécharger dans le hub projet puis insérer"
+                    })
+                    .clicked()
+                {
+                    match item.local_path.as_deref() {
+                        Some(path) => *insert = Some((index, PathBuf::from(path), is_video(item))),
+                        None => {
+                            item.insert_when_ready = true;
+                            *download_requested = Some(index);
+                        }
+                    }
+                }
+                if let Some(url) = item
+                    .source_url
+                    .as_deref()
+                    .filter(|url| url.starts_with("https://"))
+                    && ui
+                        .add(egui::Button::new("↗").small())
+                        .on_hover_text("Ouvrir la page source dans le navigateur")
+                        .clicked()
+                {
+                    *open_source_url = Some(url.to_owned());
+                }
+            });
+            if let Some(message) = &item.message {
+                ui.colored_label(crate::ui_theme::error(ui), message);
+            }
+        });
+}
+
+fn paint_sourced_thumbnail(
+    ui: &egui::Ui,
+    thumb_rect: egui::Rect,
+    thumb_response: egui::Response,
+    item: &SourcedMedia,
+    thumbnails: &thumbnails::ThumbnailLoader,
+) {
+    ui.painter()
+        .rect_filled(thumb_rect, egui::CornerRadius::same(3), CANVAS());
+    let thumb_status = item
+        .thumbnail_url
+        .as_deref()
+        .and_then(|url| thumbnails.status_for(url));
+    if let Some(texture) = item
+        .thumbnail_url
+        .as_deref()
+        .and_then(|url| thumbnails.texture_for(url))
+    {
+        let size = texture.size_vec2();
+        let scale =
+            (thumb_rect.width() / size.x.max(1.0)).min(thumb_rect.height() / size.y.max(1.0));
+        let image_rect = egui::Rect::from_center_size(thumb_rect.center(), size * scale);
+        ui.painter().image(
+            texture.id(),
+            image_rect,
+            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+            TEXTURE_TINT(),
+        );
+    } else {
+        let placeholder = match thumb_status {
+            Some(thumbnails::ThumbnailState::Loading) => "…",
+            _ if is_video(item) => "VIDÉO",
+            _ => "IMAGE",
+        };
+        ui.painter().text(
+            thumb_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            placeholder,
+            ui_font(ui.ctx(), TEXT_SMALL),
+            TEXT_MUTED(),
+        );
+    }
+    if let Some(seconds) = item.duration_seconds {
+        let badge_text = format_stock_duration(seconds);
+        let badge_size = egui::vec2(38.0, 15.0);
+        let badge_rect = egui::Rect::from_min_size(
+            thumb_rect.right_bottom() - badge_size - egui::vec2(3.0, 3.0),
+            badge_size,
+        );
+        ui.painter().rect_filled(
+            badge_rect,
+            egui::CornerRadius::same(3),
+            egui::Color32::from_black_alpha(190),
+        );
+        ui.painter().text(
+            badge_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            badge_text,
+            mono_font(ui.ctx(), TEXT_TINY),
+            TEXT(),
+        );
+    }
+    if let Some(thumbnails::ThumbnailState::Failed(error)) = thumb_status {
+        thumb_response.on_hover_text(error);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_sourced_media_card(
     ui: &mut egui::Ui,
     index: usize,
@@ -344,68 +598,7 @@ fn render_sourced_media_card(
             ui.horizontal(|ui| {
                 let (thumb_rect, thumb_response) =
                     ui.allocate_exact_size(egui::vec2(92.0, 52.0), egui::Sense::hover());
-                ui.painter().rect_filled(
-                    thumb_rect,
-                    egui::CornerRadius::same(3),
-                    CANVAS(),
-                );
-                let thumb_status = item
-                    .thumbnail_url
-                    .as_deref()
-                    .and_then(|url| thumbnails.status_for(url));
-                if let Some(texture) = item
-                    .thumbnail_url
-                    .as_deref()
-                    .and_then(|url| thumbnails.texture_for(url))
-                {
-                    let size = texture.size_vec2();
-                    let scale = (thumb_rect.width() / size.x.max(1.0))
-                        .min(thumb_rect.height() / size.y.max(1.0));
-                    let image_rect =
-                        egui::Rect::from_center_size(thumb_rect.center(), size * scale);
-                    ui.painter().image(
-                        texture.id(),
-                        image_rect,
-                        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                        TEXTURE_TINT(),
-                    );
-                } else {
-                    let placeholder = match thumb_status {
-                        Some(thumbnails::ThumbnailState::Loading) => "…",
-                        _ if is_video(item) => "VIDÉO",
-                        _ => "IMAGE",
-                    };
-                    ui.painter().text(
-                        thumb_rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        placeholder,
-                        ui_font(ui.ctx(), TEXT_SMALL),
-                        TEXT_MUTED(),
-                    );
-                }
-                if let Some(seconds) = item.duration_seconds {
-                    let badge_text = format!("{seconds} s");
-                    let badge_size = egui::vec2(34.0, 14.0);
-                    let badge_rect = egui::Rect::from_min_size(
-                        thumb_rect.right_bottom() - badge_size - egui::vec2(3.0, 3.0),
-                        badge_size,
-                    );
-                    ui.painter().rect_filled(
-                        badge_rect,
-                        egui::CornerRadius::same(3),
-                        egui::Color32::from_black_alpha(190),
-                    );
-                    ui.painter().text(
-                        badge_rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        badge_text,
-                        ui_font(ui.ctx(), TEXT_SMALL),
-                        TEXT(),
-                    );
-                }
-                if let Some(thumbnails::ThumbnailState::Failed(error)) = thumb_status {
-                    thumb_response.on_hover_text(error);
-                }
+                paint_sourced_thumbnail(ui, thumb_rect, thumb_response, item, thumbnails);
 
                 ui.add_space(4.0);
                 ui.vertical(|ui| {
@@ -423,8 +616,7 @@ fn render_sourced_media_card(
                         )
                         .truncate(),
                     );
-                    let hover_details = match item.tags.as_deref().filter(|tags| !tags.is_empty())
-                    {
+                    let hover_details = match item.tags.as_deref().filter(|tags| !tags.is_empty()) {
                         Some(tags) if !tags.eq_ignore_ascii_case(label) => {
                             format!("{label}\nMots-clés : {tags}")
                         }
@@ -436,7 +628,7 @@ fn render_sourced_media_card(
                     if let (Some(width), Some(height)) = (item.width, item.height) {
                         meta.push(format!("{width}×{height}"));
                     } else if let Some(seconds) = item.duration_seconds {
-                        meta.push(format!("{seconds} s"));
+                        meta.push(format_stock_duration(seconds));
                     }
                     if let Some(creator) =
                         item.creator.as_deref().filter(|c| !c.trim().is_empty())
@@ -485,14 +677,12 @@ fn render_sourced_media_card(
                             .source_url
                             .as_deref()
                             .filter(|url| url.starts_with("https://"))
-                        {
-                            if ui
+                            && ui
                                 .add(egui::Button::new("Voir ↗").small())
                                 .on_hover_text("Ouvrir la page source dans le navigateur")
                                 .clicked()
-                            {
-                                *open_source_url = Some(url.to_owned());
-                            }
+                        {
+                            *open_source_url = Some(url.to_owned());
                         }
                     });
                     if let Some(message) = &item.message {
@@ -605,23 +795,22 @@ fn start_download(state: &mut MediaSourcingState, index: usize, project_id: &str
 }
 
 fn poll_state(state: &mut MediaSourcingState) {
-    if let Some(request_id) = state.search_request_id.clone() {
-        if !state.is_search_terminal() {
-            if let Some(job) = job_snapshot(&request_id) {
-                state.search_status = job["status"].as_str().unwrap_or_default().to_owned();
-                state.search_message = job["status_message"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned();
-                if state.search_status == "completed" {
-                    adopt_search_outputs(state, job["outputs"].clone());
-                } else if matches!(state.search_status.as_str(), "failed" | "cancelled") {
-                    state.error = Some(format!(
-                        "Recherche interrompue : {}",
-                        job["status_message"].as_str().unwrap_or("sans message")
-                    ));
-                }
-            }
+    if let Some(request_id) = state.search_request_id.clone()
+        && !state.is_search_terminal()
+        && let Some(job) = job_snapshot(&request_id)
+    {
+        state.search_status = job["status"].as_str().unwrap_or_default().to_owned();
+        state.search_message = job["status_message"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        if state.search_status == "completed" {
+            adopt_search_outputs(state, job["outputs"].clone());
+        } else if matches!(state.search_status.as_str(), "failed" | "cancelled") {
+            state.error = Some(format!(
+                "Recherche interrompue : {}",
+                job["status_message"].as_str().unwrap_or("sans message")
+            ));
         }
     }
     for item in state.items.iter_mut() {
@@ -726,9 +915,7 @@ fn job_snapshot(request_id: &str) -> Option<Value> {
 
 /// État de fixture pour `--gui-snapshot` : trois résultats synthétiques aux trois
 /// états rendus, sans requête en vol (`search_request_id` et `download_request_id`
-/// restent `None`, donc `poll_state` ne lit aucune base) et sans réseau. La clé API
-/// est posée à `true` pour que le champ de recherche se rende activé : c'est une
-/// donnée de fixture, pas la mesure du Gestionnaire d'identifiants de la machine.
+/// restent `None`, donc `poll_state` ne lit aucune base) et sans réseau.
 #[cfg(feature = "gui-diagnostics")]
 pub(super) fn diagnostic_fixture(project_id: &str) -> MediaSourcingState {
     let item = |media_id: &str,

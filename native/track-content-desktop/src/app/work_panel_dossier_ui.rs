@@ -150,6 +150,12 @@ impl TrackContentApp {
                         },
                         view.summary.folder_id,
                     ));
+                    self.dossier_google_drive_section(
+                        ui,
+                        &view.summary.folder_id,
+                        &view.summary.title,
+                    );
+                    ui.add_space(4.0);
                     self.work_panel_dossier_documents(ui, &view, save_shortcut);
                 } else if self.dossier.error.is_none() {
                     ui.label(

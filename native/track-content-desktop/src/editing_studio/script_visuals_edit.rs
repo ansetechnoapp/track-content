@@ -226,16 +226,6 @@ pub fn apply_script_visual_edit(
     Ok(())
 }
 
-/// Applies a bounded batch atomically and persists it with a revision check.
-pub fn apply_script_visual_edits(
-    store: &mut StudioStore,
-    project_id: &str,
-    expected_revision: u64,
-    edits: &[ScriptVisualEdit],
-) -> Result<ScriptVisualDocument, String> {
-    apply_script_visual_edits_for_composition(store, project_id, None, expected_revision, edits)
-}
-
 /// Applies a bounded batch atomically to the document bound to `composition_id`
 /// (or the project's default document when `None`).
 pub fn apply_script_visual_edits_for_composition(

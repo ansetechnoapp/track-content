@@ -21,6 +21,7 @@ pub(super) struct ShellUiState {
     pub(super) browser_restore_tabs: bool,
     pub(super) settings_feedback: Option<String>,
     pub(super) settings_io: super::workspace_screens_ui::SettingsIoState,
+    pub(super) google_drive: super::google_drive_ui::GoogleDriveUiState,
     pub(super) layout_feedback: Option<Result<String, String>>,
     pub(super) layout_preferences: crate::layout::LayoutPreferences,
     pub(super) layout_preferences_dirty: bool,
@@ -411,7 +412,6 @@ pub(super) enum EditingStudioCompactCompositionPane {
     Text,
     Skills,
     Effects,
-    Quiz,
     Template,
     Rhythm,
     #[default]
@@ -1723,6 +1723,7 @@ impl TrackContentApp {
                     browser_restore_tabs: true,
                     settings_feedback: None,
                     settings_io: super::workspace_screens_ui::SettingsIoState::default(),
+                    google_drive: super::google_drive_ui::GoogleDriveUiState::default(),
                     layout_feedback: None,
                     layout_preferences: crate::layout::LayoutPreferences::default(),
                     layout_preferences_dirty: false,
@@ -2042,6 +2043,7 @@ impl TrackContentApp {
                     browser_restore_tabs: true,
                     settings_feedback: None,
                     settings_io: super::workspace_screens_ui::SettingsIoState::default(),
+                    google_drive: super::google_drive_ui::GoogleDriveUiState::default(),
                     layout_feedback: None,
                     layout_preferences: crate::layout::LayoutPreferences::default(),
                     layout_preferences_dirty: false,
@@ -3386,14 +3388,14 @@ impl TrackContentApp {
                 if surface == "editing-studio-montage-video"
                     && std::env::var("TRACK_GUI_STUDIO_QUIZ_FIXTURE").as_deref() == Ok("1")
                 {
-                    editor_ui.composition_panel = EditingStudioCompositionPanel::Quiz;
+                    editor_ui.composition_panel = EditingStudioCompositionPanel::Template;
                     editor_ui.composition_compact_pane =
                         if std::env::var("TRACK_GUI_STUDIO_QUIZ_INSPECTOR_FIXTURE").as_deref()
                             == Ok("1")
                         {
                             EditingStudioCompactCompositionPane::Inspector
                         } else {
-                            EditingStudioCompactCompositionPane::Quiz
+                            EditingStudioCompactCompositionPane::Template
                         };
                     let quiz_id = "diagnostic-quiz-clip";
                     editor_ui.compact_quiz_inspector_clip_id = Some(quiz_id.to_owned());
