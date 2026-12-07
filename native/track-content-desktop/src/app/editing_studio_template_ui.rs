@@ -113,6 +113,7 @@ pub(super) fn template_duration_label(manifest: &TemplateManifest) -> String {
 }
 
 /// Les gabarits personnalisés apparaissent dès qu’ils sont écrits sur disque.
+#[allow(clippy::type_complexity)]
 static SCENE_TEMPLATE_CACHE: OnceLock<
     Mutex<Option<(Instant, Vec<TemplateManifest>, Vec<TemplateManifest>)>>,
 > = OnceLock::new();

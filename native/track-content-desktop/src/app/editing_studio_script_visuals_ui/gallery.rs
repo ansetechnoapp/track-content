@@ -1056,6 +1056,7 @@ fn add_provenance_candidate(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_card(
     ui: &mut egui::Ui,
     state: &mut ScriptVisualsUiState,
@@ -1486,17 +1487,14 @@ fn render_card(
         {
             state.selected_placement_id = Some(placement.placement_id.clone());
             super::timeline::seek_playhead(workspace, placement.start_us);
-        } else if let Some(first_passage_id) = candidate.passage_ids.first() {
-            if let Some(passage) = document
+        } else if let Some(first_passage_id) = candidate.passage_ids.first()
+            && let Some(passage) = document
                 .passages
                 .iter()
                 .find(|p| &p.passage_id == first_passage_id)
-            {
-                if let Some(start_us) = passage.start_us {
+                && let Some(start_us) = passage.start_us {
                     super::timeline::seek_playhead(workspace, start_us);
                 }
-            }
-        }
     }
     if response.drag_started() {
         state.dragging_candidate_id = Some(candidate.candidate_id.clone());

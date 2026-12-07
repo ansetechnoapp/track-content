@@ -1,12 +1,12 @@
 //! Error feedback footer shared by the docked and fullscreen Navigator surfaces.
 use eframe::egui;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum IntegratedBrowserErrorSource {
     HyperframesStudio,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub(super) enum BrowserErrorSource {
     Navigator,
     Flow,

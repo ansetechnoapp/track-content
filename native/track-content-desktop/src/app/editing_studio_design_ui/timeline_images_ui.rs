@@ -231,11 +231,10 @@ fn resolve_selected_entry<'a>(
             return Some(found);
         }
     }
-    if let Some(clip_id) = workspace.composition.selected_clip_id.as_deref() {
-        if let Some(found) = all.iter().find(|e| e.select_clip_id == clip_id) {
+    if let Some(clip_id) = workspace.composition.selected_clip_id.as_deref()
+        && let Some(found) = all.iter().find(|e| e.select_clip_id == clip_id) {
             return Some(found);
         }
-    }
     filtered.first()
 }
 
@@ -329,7 +328,7 @@ pub(super) fn timeline_images_board_ui(
                 editor_ui.timeline_images.show_send_to_board_confirm =
                     !editor_ui.timeline_images.show_send_to_board_confirm;
             }
-            if let Some(track_id) = editor_ui.timeline_images.selected_track_id.clone() {
+            if let Some(track_id) = editor_ui.timeline_images.selected_track_id.as_ref().cloned() {
                 ui.menu_button("Piste…", |menu| {
                     if menu.button("Copier la piste").clicked() {
                         workspace.composition.copy_track(&track_id);

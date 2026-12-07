@@ -110,8 +110,8 @@ pub(crate) fn video_montage_skills_catalog() -> Vec<MotionSkillItem> {
                 if skills.iter().any(|s| s.id == stem) {
                     continue;
                 }
-                if let Ok(content) = std::fs::read_to_string(&path) {
-                    if let Ok(raw) = serde_json::from_str::<RawSkillJson>(&content) {
+                if let Ok(content) = std::fs::read_to_string(&path)
+                    && let Ok(raw) = serde_json::from_str::<RawSkillJson>(&content) {
                         let md_path = path.with_extension("md");
                         let md_content = std::fs::read_to_string(&md_path).unwrap_or_default();
                         skills.push(MotionSkillItem {
@@ -128,7 +128,6 @@ pub(crate) fn video_montage_skills_catalog() -> Vec<MotionSkillItem> {
                             is_user_managed: false,
                         });
                     }
-                }
             }
         }
     }

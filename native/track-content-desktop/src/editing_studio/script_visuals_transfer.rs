@@ -44,7 +44,7 @@ pub struct ScriptVisualTransferRequest {
     pub track_id: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct ScriptVisualTransferReconciliation {
     pub operation: ScriptVisualTransferOperation,
     /// Explains when reconciliation completed safely but left a file in place.
@@ -351,8 +351,8 @@ pub(crate) fn transfer_script_visual_placement_with_store(
         return Err("Un visuel ne peut pas être transféré dans un projet archivé.".into());
     }
 
-    if requested_operation_id.is_none() {
-        if let Some(receipt) = store.load_script_visual_transfer_receipt(
+    if requested_operation_id.is_none()
+        && let Some(receipt) = store.load_script_visual_transfer_receipt(
             &request.project_id,
             &request.document_id,
             &request.placement_id,
@@ -372,7 +372,6 @@ pub(crate) fn transfer_script_visual_placement_with_store(
             }
             return Ok(receipt);
         }
-    }
 
     let document = store
         .load_script_visual_document_by_id(&request.project_id, &request.document_id)?
@@ -441,9 +440,9 @@ pub(crate) fn transfer_script_visual_placement_with_store(
             "La plage du placement doit être vérifiée après le changement de voix repère.".into(),
         );
     }
-    verify_voice_reference_for_placement(&store, &document, placement)?;
+    verify_voice_reference_for_placement(store, &document, placement)?;
     if document.is_source_read_only() {
-        verify_source_snapshot(&store, &document)?;
+        verify_source_snapshot(store, &document)?;
     }
 
     let mut composition = store
@@ -532,7 +531,7 @@ pub(crate) fn transfer_script_visual_placement_with_store(
 
     let request_sha256 = transfer_request_sha256(
         request,
-        &candidate,
+        candidate,
         applied_start_us,
         applied_end_us,
         applied_source_in_us,
@@ -691,7 +690,7 @@ pub(crate) fn transfer_script_visual_placement_with_store(
         }
         let persisted_document: ScriptVisualDocument = serde_json::from_str(&persisted_revision.2)
             .map_err(|error| format!("Impossible de revérifier la provenance du candidat : {error}"))?;
-        if persisted_document.candidate(&request.candidate_id) != Some(&candidate) {
+        if persisted_document.candidate(&request.candidate_id) != Some(candidate) {
             return Err("La provenance du candidat a changé pendant le transfert.".into());
         }
         if persisted_document
@@ -702,15 +701,14 @@ pub(crate) fn transfer_script_visual_placement_with_store(
         {
             return Err("Le placement ou ses temps ont changé pendant le transfert.".into());
         }
-        if placement_uses_nonmanual_timing(&persisted_document, placement) {
-            if let Some(reference) = persisted_document.voice_reference.as_ref() {
+        if placement_uses_nonmanual_timing(&persisted_document, placement)
+            && let Some(reference) = persisted_document.voice_reference.as_ref() {
                 verify_voice_reference_in_transaction(
                     transaction,
                     &persisted_document.project_id,
                     reference,
                 )?;
             }
-        }
         if document.is_source_read_only() {
             verify_source_snapshot_in_transaction(transaction, &document)?;
         }
@@ -1798,6 +1796,7 @@ fn remove_verified_asset_after_undo(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn cleanup_unreferenced_transfer_asset(
     store: &mut StudioStore,
     operation_id: &str,

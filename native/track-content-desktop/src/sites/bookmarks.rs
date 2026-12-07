@@ -112,14 +112,12 @@ impl Default for SyncController {
             if let Err(error) = thread::Builder::new()
                 .name("sites-bookmarks-sync".to_owned())
                 .spawn(move || bookmark_reader(state, receiver))
-            {
-                if let Ok(mut snapshot) = shared.write() {
+                && let Ok(mut snapshot) = shared.write() {
                     snapshot.last_error = Some(format!(
                         "Le lecteur des favoris du navigateur n’a pas démarré : {error}"
                     ));
                     snapshot.retry_available = false;
                 }
-            }
         }
 
         #[cfg(test)]
@@ -286,8 +284,8 @@ fn bookmark_reader(shared: Arc<RwLock<SyncSnapshot>>, commands: mpsc::Receiver<W
                 let now = unix_time_ms();
                 let changed = previous_tree.as_ref() != Some(&tree);
                 let should_persist = changed || previous_tree.is_none();
-                if should_persist {
-                    if let Err(error) = persist_cache(&tree, now) {
+                if should_persist
+                    && let Err(error) = persist_cache(&tree, now) {
                         if let Ok(mut state) = shared.write() {
                             state.state = if state.tree.is_some() {
                                 "stale"
@@ -299,7 +297,6 @@ fn bookmark_reader(shared: Arc<RwLock<SyncSnapshot>>, commands: mpsc::Receiver<W
                         }
                         continue;
                     }
-                }
                 previous_tree = Some(tree.clone());
                 if let Ok(mut state) = shared.write() {
                     state.state = "synchronized";
@@ -337,15 +334,13 @@ fn bookmark_reader(shared: Arc<RwLock<SyncSnapshot>>, commands: mpsc::Receiver<W
                 "node_count": status_json["node_count"],
             }))
             .unwrap_or_default();
-            if signature != last_saved_status || last_saved_at.elapsed() >= Duration::from_secs(30)
-            {
-                if let Ok(mut database) = Database::open()
+            if (signature != last_saved_status || last_saved_at.elapsed() >= Duration::from_secs(30))
+                && let Ok(mut database) = Database::open()
                     && database.set_setting_value(STATUS_KEY, &status_json).is_ok()
                 {
                     last_saved_status = signature;
                     last_saved_at = Instant::now();
                 }
-            }
         }
     }
 }
@@ -684,6 +679,7 @@ impl LegacyMigrationController {
         }
     }
 
+    #[allow(clippy::type_complexity)]
     pub fn take_accept_ack(&mut self) -> Result<Option<(u64, Result<(), String>)>, String> {
         match self.accept_acks.try_recv() {
             Ok(ack) => Ok(Some(ack)),

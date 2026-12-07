@@ -994,9 +994,8 @@ mod tests {
         ] {
             assert!(!base_skills_for_section(section).is_empty());
             if section != SkillSection::Audio {
-                assert_eq!(
-                    parse_section(&format!("{section:?}").to_lowercase()).is_err(),
-                    true
+                assert!(
+                    parse_section(&format!("{section:?}").to_lowercase()).is_err()
                 );
             }
         }

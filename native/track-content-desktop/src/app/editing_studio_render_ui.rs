@@ -307,11 +307,9 @@ pub(super) fn reader_ui(
                             )
                             .on_hover_text("Aller à la dernière image · Fin")
                             .clicked()
-                        {
-                            if let Some(index) = workspace.frame_index.as_ref() {
+                            && let Some(index) = workspace.frame_index.as_ref() {
                                 workspace.seek_frame(index.points.len().saturating_sub(1) as u64);
                             }
-                        }
                         if ui
                             .add_enabled(
                                 player_available,
@@ -437,11 +435,10 @@ pub(super) fn reader_ui(
                         }
                         ui.add_space(6.0);
                         ui.small("Maj + ←/→ : ± 1 seconde · C : commenter");
-                        if workspace.composing {
-                            if ui.small_button("Annuler le commentaire").clicked() {
+                        if workspace.composing
+                            && ui.small_button("Annuler le commentaire").clicked() {
                                 workspace.cancel_composer();
                             }
-                        }
                         share_button(
                             ui,
                             &mut editor_ui.context_share,
@@ -767,8 +764,8 @@ fn comment_card(ui: &mut egui::Ui, workspace: &mut StudioWorkspace, comment: &Co
                 });
             });
             ui.horizontal(|ui| {
-                if let Some(texture) = workspace.preview_textures.get(&comment.proof_path) {
-                    if ui
+                if let Some(texture) = workspace.preview_textures.get(&comment.proof_path)
+                    && ui
                         .add(
                             egui::Image::new((texture.id(), egui::vec2(76.0, 50.0)))
                                 .sense(egui::Sense::click()),
@@ -777,7 +774,6 @@ fn comment_card(ui: &mut egui::Ui, workspace: &mut StudioWorkspace, comment: &Co
                     {
                         open_comment_at_playhead(workspace, &comment.comment_id);
                     }
-                }
                 ui.vertical(|ui| {
                     if let Some((edit_id, revision, text)) = workspace
                         .editing_comment
@@ -801,13 +797,11 @@ fn comment_card(ui: &mut egui::Ui, workspace: &mut StudioWorkspace, comment: &Co
                                     egui::Button::new("Enregistrer la modification"),
                                 )
                                 .clicked()
-                            {
-                                if let Some((id, revision, text)) =
+                                && let Some((id, revision, text)) =
                                     workspace.editing_comment.clone()
                                 {
                                     workspace.edit_comment_async(&id, revision, &text);
                                 }
-                            }
                             if ui
                                 .add_enabled(
                                     !workspace.render_mutation_locked(),
@@ -1083,7 +1077,10 @@ pub(super) fn import_confirmation_window(ctx: &egui::Context, workspace: &mut St
         if workspace.import_target_new{ui.add(egui::TextEdit::singleline(&mut workspace.import_render_name).hint_text("Nom du rendu"));}
         else{egui::ComboBox::from_id_salt("studio-import-render-target").selected_text(workspace.renders.iter().find(|render|render.render_id==workspace.import_render_id).map(|render|render.name.as_str()).unwrap_or("Choisir un rendu")).show_ui(ui,|ui|for render in &workspace.renders{ui.selectable_value(&mut workspace.import_render_id,render.render_id.clone(),&render.name);});}
         if let Some(error)=workspace.import_feedback.as_deref(){ui.colored_label(crate::ui_theme::error(ui),error);}
-        ui.horizontal(|ui|{if ui.button("Présenter la version").clicked(){confirm=true;}if ui.button("Annuler").clicked(){if let Some(cancelled)=&workspace.import_cancel{cancelled.store(true,std::sync::atomic::Ordering::Release);workspace.import_feedback=Some("Annulation de l’inspection en cours…".into());}else{workspace.import_dialog_open=false;}}});
+        ui.horizontal(|ui|{
+            if ui.button("Présenter la version").clicked(){confirm=true;}
+            if ui.button("Annuler").clicked(){if let Some(cancelled)=&workspace.import_cancel{cancelled.store(true,std::sync::atomic::Ordering::Release);workspace.import_feedback=Some("Annulation de l’inspection en cours…".into());}else{workspace.import_dialog_open=false;}}
+        });
     });
     if !open {
         if let Some(cancelled) = &workspace.import_cancel {

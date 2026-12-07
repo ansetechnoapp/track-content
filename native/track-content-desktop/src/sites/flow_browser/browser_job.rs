@@ -200,8 +200,10 @@ fn initial_thread_id(process_id: u32) -> Result<u32, String> {
         return Err(last_error("Snapshot des threads CEF indisponible"));
     }
     let snapshot = OwnedHandle(snapshot);
-    let mut entry = THREADENTRY32::default();
-    entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+    let mut entry = THREADENTRY32 {
+        dwSize: std::mem::size_of::<THREADENTRY32>() as u32,
+        ..THREADENTRY32::default()
+    };
     // SAFETY: `entry` is initialized and writable for ToolHelp.
     if unsafe { Thread32First(snapshot.0, &mut entry) } == 0 {
         return Err(last_error("Lecture des threads CEF impossible"));
@@ -209,10 +211,10 @@ fn initial_thread_id(process_id: u32) -> Result<u32, String> {
 
     let mut initial_thread = None;
     loop {
-        if entry.th32OwnerProcessID == process_id {
-            if initial_thread.replace(entry.th32ThreadID).is_some() {
-                return Err("Plusieurs threads existent avant la reprise du CEF.".into());
-            }
+        if entry.th32OwnerProcessID == process_id
+            && initial_thread.replace(entry.th32ThreadID).is_some()
+        {
+            return Err("Plusieurs threads existent avant la reprise du CEF.".into());
         }
         // SAFETY: `entry` remains initialized and writable for ToolHelp.
         if unsafe { Thread32Next(snapshot.0, &mut entry) } == 0 {
@@ -260,6 +262,7 @@ mod tests {
     static TEST_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
     #[test]
+    #[allow(clippy::zombie_processes)]
     fn __browser_job_probe() {
         match std::env::var(TEST_ROLE).as_deref() {
             Ok("leaf") => loop {
@@ -312,14 +315,14 @@ mod tests {
                 executable,
                 CREATE_SUSPENDED,
             )
-                .args(["--nocapture", "__browser_job_probe"])
-                .env(TEST_ROLE, "root")
-                .env(TEST_MARKER, &marker)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .expect("spawn suspended root probe"),
+            .args(["--nocapture", "__browser_job_probe"])
+            .env(TEST_ROLE, "root")
+            .env(TEST_MARKER, &marker)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn suspended root probe"),
         );
         let root_pid = root.0.id();
         if let Err(error) = job.assign_child(&root.0) {

@@ -571,7 +571,7 @@ impl super::TrackContentApp {
         let valid_context = state.active_project_id == self.shell.project_id
             && state.active_project_id == self.workspaces.editing_studio.composition.project_id
             && state.linked_capcut_title.as_deref() == Some(state.active_project_title.as_str());
-        let Some(receipt) = receipt.filter(|receipt| preflight_ready(receipt)) else {
+        let Some(receipt) = receipt.filter(preflight_ready) else {
             self.workspaces.editing_studio_ui.capcut_caption.result_error = Some(
                 "Import bloqué : relance un précontrôle prêt pour le brouillon CapCut lié.".to_owned(),
             );

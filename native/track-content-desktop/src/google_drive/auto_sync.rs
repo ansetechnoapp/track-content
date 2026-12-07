@@ -22,6 +22,7 @@ pub struct ResolvedBackend {
 }
 
 #[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum AutoSyncOutcome {
     Disabled,
     NotReady,
@@ -290,11 +291,13 @@ mod tests {
         let drive_root = root.join("GoogleDrive").join("TrackContent");
         fs::create_dir_all(&drive_root).unwrap();
 
-        let mut config = GoogleDriveConfig::default();
-        config.backend = DriveBackendKind::ApiV3;
-        config.api_v3_client_id.clear();
-        config.fallback_to_desktop = true;
-        config.desktop_root_path = drive_root.display().to_string();
+        let config = GoogleDriveConfig {
+            backend: DriveBackendKind::ApiV3,
+            api_v3_client_id: String::new(),
+            fallback_to_desktop: true,
+            desktop_root_path: drive_root.display().to_string(),
+            ..GoogleDriveConfig::default()
+        };
 
         let resolved = resolve_effective_backend(&config).unwrap();
         assert!(resolved.used_fallback);
@@ -329,11 +332,13 @@ mod tests {
             project_dir,
             media_dir: None,
         };
-        let mut config = GoogleDriveConfig::default();
-        config.backend = DriveBackendKind::ApiV3;
-        config.api_v3_client_id.clear();
-        config.fallback_to_desktop = true;
-        config.desktop_root_path = drive_root.display().to_string();
+        let config = GoogleDriveConfig {
+            backend: DriveBackendKind::ApiV3,
+            api_v3_client_id: String::new(),
+            fallback_to_desktop: true,
+            desktop_root_path: drive_root.display().to_string(),
+            ..GoogleDriveConfig::default()
+        };
 
         let mut db = Database::open_at(&db_path).unwrap();
         let first = run_auto_sync_with_roots(

@@ -777,15 +777,14 @@ impl TrackContentApp {
                     {
                         self.start_artifact_job(artifact, ArtifactAction::Text { copy: false });
                     }
-                    if let Some((id, hash, content)) = &self.artifacts.text {
-                        if id == &artifact.artifact_id && hash == &artifact.sha256 {
+                    if let Some((id, hash, content)) = &self.artifacts.text
+                        && id == &artifact.artifact_id && hash == &artifact.sha256 {
                             egui::ScrollArea::vertical()
                                 .max_height(220.0)
                                 .show(ui, |ui| {
                                     ui.monospace(content);
                                 });
                         }
-                    }
                 });
             }
         });
@@ -1125,11 +1124,10 @@ impl TrackContentApp {
         let Some(name) = self.artifacts.audio_preview_name.clone() else {
             if let Some(error) = &self.artifacts.audio_preview_error {
                 ui.colored_label(crate::ui_theme::error(ui), error);
-                if ui.button("Masquer l’erreur audio").clicked() {
-                    if let Err(error) = self.close_artifact_audio_preview() {
+                if ui.button("Masquer l’erreur audio").clicked()
+                    && let Err(error) = self.close_artifact_audio_preview() {
                         self.artifacts.audio_preview_error = Some(error);
                     }
-                }
             }
             return;
         };
@@ -1164,37 +1162,30 @@ impl TrackContentApp {
                         "Lire"
                     };
                     if !self.artifacts.audio_player.is_playing() && ui.button(play_label).clicked()
-                    {
-                        if let Err(error) = self.artifacts.audio_player.play() {
+                        && let Err(error) = self.artifacts.audio_player.play() {
                             self.artifacts.audio_preview_error = Some(error);
                         }
-                    }
-                    if self.artifacts.audio_player.is_playing() && ui.button("Pause").clicked() {
-                        if let Err(error) = self.artifacts.audio_player.pause() {
+                    if self.artifacts.audio_player.is_playing() && ui.button("Pause").clicked()
+                        && let Err(error) = self.artifacts.audio_player.pause() {
                             self.artifacts.audio_preview_error = Some(error);
                         }
-                    }
-                    if ui.button("Arrêter").clicked() {
-                        if let Err(error) = self.artifacts.audio_player.stop() {
+                    if ui.button("Arrêter").clicked()
+                        && let Err(error) = self.artifacts.audio_player.stop() {
                             self.artifacts.audio_preview_error = Some(error);
                         }
-                    }
-                    if ui.button("Fermer l’écoute").clicked() {
-                        if let Err(error) = self.close_artifact_audio_preview() {
+                    if ui.button("Fermer l’écoute").clicked()
+                        && let Err(error) = self.close_artifact_audio_preview() {
                             self.artifacts.audio_preview_error = Some(error);
                         }
-                    }
                 });
                 if self.artifacts.audio_player.is_open() {
                     let mut volume = self.artifacts.audio_player.volume_percent();
                     if ui
                         .add(egui::Slider::new(&mut volume, 0..=100).text("Volume"))
                         .changed()
-                    {
-                        if let Err(error) = self.artifacts.audio_player.set_volume_percent(volume) {
+                        && let Err(error) = self.artifacts.audio_player.set_volume_percent(volume) {
                             self.artifacts.audio_preview_error = Some(error);
                         }
-                    }
                     let duration_ms = self.artifacts.audio_player.duration_ms();
                     let mut position_ms = self.artifacts.audio_player.position_ms();
                     let response = ui.add_enabled(
@@ -1203,11 +1194,10 @@ impl TrackContentApp {
                             .text("Position")
                             .custom_formatter(|value, _| format!("{:.2} s", value / 1000.0)),
                     );
-                    if response.changed() {
-                        if let Err(error) = self.artifacts.audio_player.seek(position_ms) {
+                    if response.changed()
+                        && let Err(error) = self.artifacts.audio_player.seek(position_ms) {
                             self.artifacts.audio_preview_error = Some(error);
                         }
-                    }
                     ui.small(format!(
                         "{:.2} s / {:.2} s · lecture native Windows · aperçu limité à 30 minutes",
                         self.artifacts.audio_player.position_ms() as f64 / 1000.0,
@@ -1216,11 +1206,9 @@ impl TrackContentApp {
                 }
             } else if self.artifacts.audio_preview_error.is_some()
                 && ui.button("Masquer l’erreur audio").clicked()
-            {
-                if let Err(error) = self.close_artifact_audio_preview() {
+                && let Err(error) = self.close_artifact_audio_preview() {
                     self.artifacts.audio_preview_error = Some(error);
                 }
-            }
             if let Some(notice) = &self.artifacts.audio_preview_notice {
                 ui.colored_label(crate::ui_theme::success(ui), notice);
             }
@@ -1345,11 +1333,11 @@ impl TrackContentApp {
             if details_side_by_side {
                 ui.horizontal(|ui| {
                     render_frame(ui);
-                    ui.vertical(|ui| render_details(ui));
+                    ui.vertical(render_details);
                 });
             } else {
-                ui.vertical_centered(|ui| render_frame(ui));
-                ui.horizontal_wrapped(|ui| render_details(ui));
+                ui.vertical_centered(render_frame);
+                ui.horizontal_wrapped(render_details);
             }
         });
         if self.preview_player(target).playing {
@@ -1444,6 +1432,7 @@ impl TrackContentApp {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn start_video_decoder(
         &mut self,
         target: PreviewPlayerTarget,

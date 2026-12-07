@@ -33,8 +33,12 @@ pub(crate) use composition_editor::{
 };
 pub use composition_render::CompositionPreviewAsset;
 pub use composition_render::CompositionRenderState;
+pub use composition_render::CompositionRenderStatus;
 pub use composition_silence::CompositionSilenceState;
-pub(crate) use composition_silence::detect_voice_pause_ends;
+pub(crate) use composition_silence::{
+    SilenceAnalysisParams, SilenceAnalysisReview, detect_voice_pause_ends,
+    run_clip_silence_analysis, validate_clip_silence_analysis, verify_clip_silence_source,
+};
 pub use composition_speech::{CompositionSpeechJobState, CompositionSpeechState};
 pub use creative_proposals::AppliedProposal;
 use design_composition_sync::DesignCompositionSyncState;
@@ -126,6 +130,7 @@ pub struct Workspace {
     index_generation: u64,
     proof_rx: Option<Receiver<ProofResult>>,
     thumbnail_rx: Option<Receiver<ThumbnailResult>>,
+    #[allow(clippy::type_complexity)]
     pub import_rx: Option<Receiver<(String, u64, Result<Version, String>)>>,
     pub import_cancel: Option<Arc<AtomicBool>>,
     pub import_generation: u64,
@@ -255,7 +260,7 @@ fn limit_workspace_texture_cache(
         let [width, height] = texture.size();
         let estimated_bytes = width.saturating_mul(height).saturating_mul(4);
         (
-            !preferred.is_some_and(|preferred| preferred == key.as_str()),
+            preferred.is_none_or(|preferred| preferred != key.as_str()),
             estimated_bytes,
         )
     });

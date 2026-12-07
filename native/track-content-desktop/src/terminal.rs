@@ -122,7 +122,7 @@ fn truncate_terminal_text(
         }
         let (mut low, mut high) = (0, characters.len());
         while low < high {
-            let middle = (low + high + 1) / 2;
+            let middle = (low + high).div_ceil(2);
             let prefix = characters[..middle].iter().collect::<String>();
             if width(&format!("{prefix}{ellipsis}")) <= max_width {
                 low = middle;
@@ -1055,24 +1055,22 @@ impl Session {
     }
 
     fn stop(&mut self) {
-        if let Some(sender) = self.command_tx.as_ref() {
-            if sender.send(Input::Stop).is_ok() {
+        if let Some(sender) = self.command_tx.as_ref()
+            && sender.send(Input::Stop).is_ok() {
                 self.stopping = true;
             }
-        }
     }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
-        if self.managed {
-            if let Some(sender) = self.command_tx.as_ref() {
+        if self.managed
+            && let Some(sender) = self.command_tx.as_ref() {
                 // Managed processes belong to the Desktop session. Stop the
                 // owned process tree when the app closes instead of orphaning
                 // it to hold ports across later worktree launches.
                 let _ = sender.send(Input::Stop);
             }
-        }
     }
 }
 
@@ -1645,6 +1643,7 @@ mod managed_process_handle_tests {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_run(
     painter: &egui::Painter,
     terminal_rect: egui::Rect,

@@ -2352,7 +2352,7 @@ mod tests {
         assert_eq!(clone.asset_id, "video-asset");
         assert_eq!(clone.track_id, "track-video");
         assert_eq!(editor.selected_clip_id.as_deref(), Some(pasted[0].as_str()));
-        assert_eq!(editor.dirty, true);
+        assert!(editor.dirty);
         assert!(editor.undo.len() == 1, "un collage doit être annulable");
     }
 

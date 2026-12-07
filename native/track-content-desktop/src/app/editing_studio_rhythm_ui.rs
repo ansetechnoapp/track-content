@@ -342,8 +342,8 @@ fn selected_timeline_image_ids(workspace: &StudioWorkspace) -> Vec<String> {
         .iter()
         .filter(|clip| selected.contains(&clip.clip_id))
         .collect::<Vec<_>>();
-    if clips.is_empty() {
-        if let Some(primary) = workspace.composition.selected_clip_id.as_deref() {
+    if clips.is_empty()
+        && let Some(primary) = workspace.composition.selected_clip_id.as_deref() {
             clips.extend(
                 composition
                     .image_clips
@@ -351,7 +351,6 @@ fn selected_timeline_image_ids(workspace: &StudioWorkspace) -> Vec<String> {
                     .filter(|clip| clip.clip_id == primary),
             );
         }
-    }
     clips.sort_by_key(|clip| (clip.start_us, clip.clip_id.as_str()));
     clips
         .into_iter()

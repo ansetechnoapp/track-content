@@ -1,0 +1,647 @@
+<script lang="ts">
+  import Icon from '../Icon.svelte';
+  import { bridge } from '../../lib/ipc';
+  import { app } from '../../lib/state.svelte';
+  import { formatDurationShort, studio, type MediaSortOrder, type MediaTypeFilter } from '../../lib/studio.svelte';
+
+  let importMenuOpen = $state(false);
+  let osFileDropActive = $state(false);
+  let contextAsset = $state<{ x: number; y: number; assetId?: string; path?: string; kind: string; name: string } | null>(null);
+
+  const comp = $derived(studio.activeComp);
+  const compAssets = $derived(comp?.assets ?? []);
+  const hubMedia = $derived(studio.data?.hubMedia ?? []);
+  const usageCounts = $derived(studio.assetUsageCounts);
+
+  const typeCounts = $derived.by(() => {
+    let video = 0;
+    let image = 0;
+    let audioCount = 0;
+    for (const a of compAssets) {
+      if (a.kind === 'video') video += 1;
+      else if (a.kind === 'image') image += 1;
+      else if (a.kind === 'audio') audioCount += 1;
+    }
+    return { all: compAssets.length, video, image, audio: audioCount };
+  });
+
+  const filteredCompAssets = $derived.by(() => {
+    const q = studio.mediaSearch.trim().toLowerCase();
+    let list = compAssets.filter((a) => {
+      if (studio.mediaFilter !== 'all' && a.kind !== studio.mediaFilter) return false;
+      if (q && !(a.name ?? '').toLowerCase().includes(q)) return false;
+      return true;
+    });
+    if (studio.mediaSort === 'name_asc') {
+      list = [...list].sort((a, b) => (a.name ?? '').localeCompare(b.name ?? ''));
+    } else if (studio.mediaSort === 'duration_desc') {
+      list = [...list].sort((a, b) => (b.duration_us ?? 0) - (a.duration_us ?? 0));
+    } else if (studio.mediaSort === 'unused_first') {
+      list = [...list].sort((a, b) => (usageCounts[a.asset_id] ?? 0) - (usageCounts[b.asset_id] ?? 0));
+    }
+    return list;
+  });
+
+  const filteredHubMedia = $derived.by(() => {
+    const q = studio.mediaSearch.trim().toLowerCase();
+    return hubMedia.filter((m) => {
+      if (studio.mediaFilter !== 'all' && m.kind !== studio.mediaFilter) return false;
+      if (q && !m.name.toLowerCase().includes(q) && !m.category.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  });
+
+  function toggleImageSelect(assetId: string): void {
+    if (studio.selectedImageAssetIds.includes(assetId)) {
+      studio.selectedImageAssetIds = studio.selectedImageAssetIds.filter((id) => id !== assetId);
+    } else {
+      studio.selectedImageAssetIds = [...studio.selectedImageAssetIds, assetId];
+    }
+  }
+
+  function startDragMedia(event: DragEvent, payload: { assetId?: string; sourcePath?: string; kind: string }): void {
+    if (!event.dataTransfer) return;
+    event.dataTransfer.effectAllowed = 'copy';
+    event.dataTransfer.setData('application/x-tc-media', JSON.stringify(payload));
+  }
+
+  function openMediaMenu(
+    event: MouseEvent,
+    info: { assetId?: string; path?: string; kind: string; name: string },
+  ): void {
+    event.preventDefault();
+    contextAsset = {
+      x: Math.min(event.clientX, window.innerWidth - 220),
+      y: Math.min(event.clientY, window.innerHeight - 120),
+      ...info,
+    };
+  }
+
+  function providerKeySaved(provider: 'pixabay' | 'pexels'): boolean {
+    return studio.data?.sourcingProviders?.[provider]?.keySaved ?? false;
+  }
+
+  function formatBytes(n: number): string {
+    if (n < 1024) return `${n} o`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} Ko`;
+    return `${(n / (1024 * 1024)).toFixed(1)} Mo`;
+  }
+</script>
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div
+  class="media-wrap"
+  class:os-drop-active={osFileDropActive}
+  ondragover={(e) => {
+    if (e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes('Files')) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      osFileDropActive = true;
+    }
+  }}
+  ondragleave={(e) => {
+    if (e.currentTarget === e.target) osFileDropActive = false;
+  }}
+  ondrop={(e) => {
+    if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      osFileDropActive = false;
+      void studio.importDroppedFiles(e.dataTransfer.files, { insertOnTimeline: false });
+    }
+  }}
+>
+  <div class="media-top-bar">
+    <div class="seg-group">
+      <button
+        class="seg-btn"
+        class:active={studio.mediaSubTab === 'project'}
+        onclick={() => (studio.mediaSubTab = 'project')}
+      >
+        Projet ({compAssets.length})
+      </button>
+      <button
+        class="seg-btn"
+        class:active={studio.mediaSubTab === 'stock'}
+        onclick={() => (studio.mediaSubTab = 'stock')}
+      >
+        Banques libres
+      </button>
+    </div>
+
+    <div class="import-menu-wrap">
+      <button
+        class="btn sm primary"
+        disabled={studio.importingMedia}
+        onclick={() => (importMenuOpen = !importMenuOpen)}
+      >
+        <Icon name="plus" size={12} />
+        <span>{studio.importingMedia ? 'Import…' : 'Importer ▾'}</span>
+      </button>
+      {#if importMenuOpen}
+        <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+        <div class="popover-backdrop" onclick={() => (importMenuOpen = false)}></div>
+        <div class="import-dropdown">
+          <button
+            class="menu-item"
+            onclick={() => {
+              importMenuOpen = false;
+              void studio.pickImportMedia();
+            }}
+          >
+            <span>Importer des médias…</span>
+          </button>
+          <div class="menu-sep"></div>
+          <div class="menu-section-label">Animation OpenToonz ▸</div>
+          <button
+            class="menu-item"
+            onclick={() => {
+              importMenuOpen = false;
+              app.openScreen('agent_scripts');
+              app.notify('info', 'Ouvrez le runner OpenToonz dans Scripts agents pour précontrôler la scène.');
+            }}
+          >
+            <span>Précontrôler la scène…</span>
+          </button>
+          <button
+            class="menu-item"
+            onclick={() => {
+              importMenuOpen = false;
+              app.openScreen('agent_scripts');
+              app.notify('info', 'Lancez le rendu VP9 alpha dans Scripts agents.');
+            }}
+          >
+            <span>Rendre la scène (VP9 alpha)…</span>
+          </button>
+          <button
+            class="menu-item"
+            onclick={() => {
+              importMenuOpen = false;
+              void studio.pickImportMedia();
+            }}
+          >
+            <span>Importer le rendu WebM…</span>
+          </button>
+        </div>
+      {/if}
+    </div>
+  </div>
+
+  {#if studio.mediaSubTab === 'project'}
+    <div class="media-filters-row">
+      <input
+        class="text-input"
+        style="flex:1; min-width:0; height:26px;"
+        placeholder="Filtrer les médias…"
+        bind:value={studio.mediaSearch}
+      />
+      <select
+        class="text-select"
+        style="height:26px; width:102px;"
+        value={studio.mediaSort}
+        onchange={(e) => (studio.mediaSort = e.currentTarget.value as MediaSortOrder)}
+      >
+        <option value="default">Tri import</option>
+        <option value="name_asc">Nom (A–Z)</option>
+        <option value="duration_desc">Durée ↓</option>
+        <option value="unused_first">Non util.</option>
+      </select>
+      <button
+        class="icon-btn"
+        class:active={studio.effectiveMediaView === 'grid'}
+        title="Vue Grille"
+        onclick={() => (studio.mediaViewMode = 'grid')}
+      >
+        <Icon name="grid" size={13} />
+      </button>
+      <button
+        class="icon-btn"
+        class:active={studio.effectiveMediaView === 'list'}
+        title="Vue Liste"
+        onclick={() => (studio.mediaViewMode = 'list')}
+      >
+        <Icon name="list" size={13} />
+      </button>
+    </div>
+
+    <div class="type-pills">
+      {#each [
+        ['all', `Tous (${typeCounts.all})`],
+        ['video', `Vidéo (${typeCounts.video})`],
+        ['image', `Images (${typeCounts.image})`],
+        ['audio', `Audio (${typeCounts.audio})`],
+      ] as [key, label]}
+        <button
+          class="btn xs"
+          class:active={studio.mediaFilter === key}
+          onclick={() => (studio.mediaFilter = key as MediaTypeFilter)}
+        >
+          {label}
+        </button>
+      {/each}
+    </div>
+
+    {#if studio.selectedImageAssetIds.length > 0}
+      <div class="seq-selection-bar">
+        <span>{studio.selectedImageAssetIds.length} image(s) sélectionnée(s)</span>
+        <div style="display:flex; gap:4px;">
+          <button
+            class="btn xs primary"
+            onclick={() => {
+              void bridge
+                .call('studio.sequencer.create', { assetIds: studio.selectedImageAssetIds })
+                .then(() => studio.bootstrap())
+                .catch((err) => app.notify('error', String(err)));
+            }}
+          >
+            Séquenceur
+          </button>
+          <button class="btn xs" onclick={() => (studio.selectedImageAssetIds = [])}>Effacer</button>
+        </div>
+      </div>
+    {/if}
+
+    {#if filteredCompAssets.length > 0}
+      <div class="flat-section-title first">Sources du montage ({filteredCompAssets.length})</div>
+      {#if studio.effectiveMediaView === 'grid'}
+        <div class="media-grid">
+          {#each filteredCompAssets as asset (asset.asset_id)}
+            {@const count = usageCounts[asset.asset_id] ?? 0}
+            <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+            <div
+              class="media-card"
+              class:selected={studio.selectedImageAssetIds.includes(asset.asset_id)}
+              class:missing={asset.missing}
+              draggable="true"
+              ondragstart={(e) => startDragMedia(e, { assetId: asset.asset_id, kind: asset.kind })}
+              oncontextmenu={(e) =>
+                openMediaMenu(e, { assetId: asset.asset_id, kind: asset.kind, name: asset.name })}
+              onclick={() => {
+                if (asset.kind === 'image') toggleImageSelect(asset.asset_id);
+              }}
+            >
+              <div class="media-thumb" class:audio-thumb={asset.kind === 'audio'}>
+                {#if asset.kind === 'image' && asset.path}
+                  <img src={bridge.mediaUrl(asset.path)} alt={asset.name} loading="lazy" draggable="false" />
+                {:else if asset.kind === 'video' && asset.path}
+                  <video src="{bridge.mediaUrl(asset.path)}#t=0.1" preload="metadata" muted playsinline draggable="false"></video>
+                {:else if asset.kind === 'video'}
+                  <Icon name="play" size={20} />
+                {:else}
+                  <div class="audio-wave-glyph" aria-hidden="true">
+                    <span style="height:28%"></span>
+                    <span style="height:55%"></span>
+                    <span style="height:82%"></span>
+                    <span style="height:44%"></span>
+                    <span style="height:92%"></span>
+                    <span style="height:64%"></span>
+                    <span style="height:36%"></span>
+                    <span style="height:74%"></span>
+                    <span style="height:48%"></span>
+                    <span style="height:26%"></span>
+                    <strong class="audio-glyph-label">AUDIO</strong>
+                  </div>
+                {/if}
+                {#if count > 0}
+                  <span class="media-badge-tl">×{count}</span>
+                {/if}
+                {#if asset.duration_us > 0}
+                  <span class="media-badge-br">{formatDurationShort(asset.duration_us)}</span>
+                {/if}
+                <button
+                  class="media-insert-fab"
+                  title="Ajouter à la tête de lecture"
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    void studio.insertMediaAsset({ assetId: asset.asset_id, kind: asset.kind });
+                  }}
+                >
+                  <Icon name="plus" size={12} />
+                </button>
+              </div>
+              <div class="media-meta">
+                <span class="media-name" title={asset.name}>{asset.name}</span>
+                <span class="media-sub">
+                  <span>{asset.missing ? 'Introuvable' : asset.kind}</span>
+                  {#if asset.width > 0 && asset.height > 0}
+                    <span class="mono">{asset.width}×{asset.height}</span>
+                  {/if}
+                </span>
+              </div>
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <div style="display:flex; flex-direction:column; gap:4px;">
+          {#each filteredCompAssets as asset (asset.asset_id)}
+            {@const count = usageCounts[asset.asset_id] ?? 0}
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div
+              class="media-list-row"
+              draggable="true"
+              ondragstart={(e) => startDragMedia(e, { assetId: asset.asset_id, kind: asset.kind })}
+              oncontextmenu={(e) =>
+                openMediaMenu(e, { assetId: asset.asset_id, kind: asset.kind, name: asset.name })}
+            >
+              <Icon name={asset.kind === 'audio' ? 'mic' : asset.kind === 'video' ? 'play' : 'media'} size={14} />
+              <span class="media-name" style="flex:1;">{asset.name}</span>
+              {#if count > 0}<span class="badge accent">×{count}</span>{/if}
+              {#if asset.duration_us > 0}
+                <span class="mono muted" style="font-size:10.5px;">{formatDurationShort(asset.duration_us)}</span>
+              {/if}
+              <button
+                class="btn xs primary"
+                onclick={() => void studio.insertMediaAsset({ assetId: asset.asset_id, kind: asset.kind })}
+              >
+                +
+              </button>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    {/if}
+
+    <div class="flat-section-title">Hub média du projet ({filteredHubMedia.length})</div>
+    {#if filteredHubMedia.length === 0}
+      <div class="empty-box">
+        Aucun média trouvé dans le hub du projet. Utilisez <strong>+ Importer</strong>, glissez un fichier Windows ici, ou utilisez <strong>Banques libres</strong>.
+      </div>
+    {:else if studio.effectiveMediaView === 'grid'}
+      <div class="media-grid">
+        {#each filteredHubMedia as item (item.path)}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div
+            class="media-card"
+            draggable="true"
+            ondragstart={(e) => startDragMedia(e, { sourcePath: item.path, kind: item.kind })}
+            oncontextmenu={(e) =>
+              openMediaMenu(e, { path: item.path, kind: item.kind, name: item.name })}
+          >
+            <div class="media-thumb" class:audio-thumb={item.kind === 'audio'}>
+              {#if item.kind === 'image'}
+                <img src={bridge.mediaUrl(item.path)} alt={item.name} loading="lazy" draggable="false" />
+              {:else if item.kind === 'video'}
+                <video src="{bridge.mediaUrl(item.path)}#t=0.1" preload="metadata" muted playsinline draggable="false"></video>
+              {:else}
+                <div class="audio-wave-glyph" aria-hidden="true">
+                  <span style="height:32%"></span>
+                  <span style="height:68%"></span>
+                  <span style="height:90%"></span>
+                  <span style="height:52%"></span>
+                  <span style="height:76%"></span>
+                  <span style="height:40%"></span>
+                  <strong class="audio-glyph-label">AUDIO</strong>
+                </div>
+              {/if}
+              <span class="media-badge-tl">{item.category}</span>
+              <button
+                class="media-insert-fab"
+                title="Importer et ajouter à la tête de lecture"
+                onclick={(e) => {
+                  e.stopPropagation();
+                  void studio.insertMediaAsset({ sourcePath: item.path, kind: item.kind });
+                }}
+              >
+                <Icon name="plus" size={12} />
+              </button>
+            </div>
+            <div class="media-meta">
+              <span class="media-name" title={item.name}>{item.name}</span>
+              <span class="media-sub">
+                <span>{item.kind}</span>
+                <span class="mono">{formatBytes(item.sizeBytes)}</span>
+              </span>
+            </div>
+          </div>
+        {/each}
+      </div>
+    {:else}
+      <div style="display:flex; flex-direction:column; gap:4px;">
+        {#each filteredHubMedia as item (item.path)}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div
+            class="media-list-row"
+            draggable="true"
+            ondragstart={(e) => startDragMedia(e, { sourcePath: item.path, kind: item.kind })}
+            oncontextmenu={(e) =>
+              openMediaMenu(e, { path: item.path, kind: item.kind, name: item.name })}
+          >
+            <Icon name={item.kind === 'audio' ? 'mic' : item.kind === 'video' ? 'play' : 'media'} size={14} />
+            <span class="media-name" style="flex:1;">{item.name}</span>
+            <span class="badge">{item.category}</span>
+            <span class="mono muted" style="font-size:10px;">{formatBytes(item.sizeBytes)}</span>
+            <button
+              class="btn xs primary"
+              onclick={() => void studio.insertMediaAsset({ sourcePath: item.path, kind: item.kind })}
+            >
+              +
+            </button>
+          </div>
+        {/each}
+      </div>
+    {/if}
+  {:else}
+    <div class="stock-controls">
+      <div class="seg-group">
+        <button
+          class="seg-btn"
+          class:active={studio.sourcingProvider === 'pixabay'}
+          onclick={() => (studio.sourcingProvider = 'pixabay')}
+        >
+          Pixabay
+        </button>
+        <button
+          class="seg-btn"
+          class:active={studio.sourcingProvider === 'pexels'}
+          onclick={() => (studio.sourcingProvider = 'pexels')}
+        >
+          Pexels
+        </button>
+      </div>
+      <div class="seg-group">
+        <button
+          class="seg-btn"
+          class:active={studio.sourcingMediaType === 'videos'}
+          onclick={() => (studio.sourcingMediaType = 'videos')}
+        >
+          Vidéos
+        </button>
+        <button
+          class="seg-btn"
+          class:active={studio.sourcingMediaType === 'photos'}
+          onclick={() => (studio.sourcingMediaType = 'photos')}
+        >
+          Photos
+        </button>
+      </div>
+    </div>
+
+    {#if !providerKeySaved(studio.sourcingProvider)}
+      <div class="empty-box">
+        Aucune clé API enregistrée pour <strong>{studio.sourcingProvider}</strong>. Ajoutez-la depuis la vue Sites / Navigateur.
+      </div>
+    {/if}
+
+    <form
+      class="stock-search-form"
+      onsubmit={(e) => {
+        e.preventDefault();
+        void studio.searchSourcing();
+      }}
+    >
+      <input
+        class="text-input"
+        style="flex:1; min-width:0;"
+        placeholder="Rechercher un B-roll ou une photo libre…"
+        bind:value={studio.sourcingQuery}
+      />
+      <button class="btn sm primary" type="submit" disabled={studio.sourcingBusy}>
+        {studio.sourcingBusy ? '…' : 'Chercher'}
+      </button>
+    </form>
+
+    {#if studio.sourcingStatusMsg}
+      <div class="muted" style="font-size:11px;">{studio.sourcingStatusMsg}</div>
+    {/if}
+
+    <div class="media-grid">
+      {#each studio.sourcingItems as item (item.mediaId)}
+        {@const itemKind = studio.sourcingMediaType === 'photos' ? 'image' : 'video'}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+          class="media-card"
+          draggable={Boolean(item.localPath)}
+          ondragstart={(e) => {
+            if (item.localPath) startDragMedia(e, { sourcePath: item.localPath, kind: itemKind });
+          }}
+        >
+          <div class="media-thumb">
+            {#if item.thumbnailUrl}
+              <img src={item.thumbnailUrl} alt={item.title} loading="lazy" draggable="false" />
+            {:else}
+              <Icon name="media" size={20} />
+            {/if}
+            {#if item.durationSeconds}
+              <span class="media-badge-br">{item.durationSeconds}s</span>
+            {/if}
+          </div>
+          <div class="media-meta">
+            <span class="media-name" title={item.title || item.mediaId}>{item.title || item.mediaId}</span>
+            <div style="display:flex; gap:4px; margin-top:3px;">
+              {#if item.localPath}
+                <button
+                  class="btn xs primary"
+                  style="flex:1;"
+                  onclick={() => void studio.insertMediaAsset({ sourcePath: item.localPath, kind: itemKind })}
+                >
+                  Insérer
+                </button>
+              {:else}
+                <button
+                  class="btn xs"
+                  style="flex:1;"
+                  disabled={item.dlStatus === 'running' || item.dlStatus === 'queued'}
+                  onclick={() => void studio.downloadSourcingItem(item.mediaId)}
+                >
+                  {item.dlStatus === 'running' ? 'Téléch…' : 'Télécharger'}
+                </button>
+              {/if}
+            </div>
+          </div>
+        </div>
+      {/each}
+    </div>
+  {/if}
+</div>
+
+{#if contextAsset}
+  <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+  <div class="popover-backdrop" onclick={() => (contextAsset = null)}></div>
+  <div class="popover" style="left:{contextAsset.x}px; top:{contextAsset.y}px;">
+    <div class="menu-section-label">{contextAsset.name}</div>
+    <button
+      class="menu-item"
+      onclick={() => {
+        const target = contextAsset!;
+        contextAsset = null;
+        void studio.insertMediaAsset({
+          assetId: target.assetId,
+          sourcePath: target.path,
+          kind: target.kind,
+        });
+      }}
+    >
+      <span>Ajouter à la tête de lecture</span>
+    </button>
+    {#if contextAsset.kind === 'image'}
+      <button
+        class="menu-item"
+        onclick={() => {
+          contextAsset = null;
+          app.notify('info', 'Vectorisation SVG : utilisez le flux Images → Vectoriser dans le Studio.');
+        }}
+      >
+        <span>Vectoriser (SVG)</span>
+      </button>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  .media-wrap { display: flex; flex-direction: column; gap: 8px; min-height: 100%; border-radius: 8px; transition: box-shadow 120ms ease, background 120ms ease; }
+  .media-wrap.os-drop-active { box-shadow: inset 0 0 0 2px var(--accent); background: rgba(20, 168, 184, 0.08); }
+  .media-top-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+  .import-menu-wrap { position: relative; }
+  .import-dropdown {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 4px);
+    z-index: 95;
+    width: 228px;
+    background: var(--bg-panel);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-popup);
+    padding: 6px;
+  }
+  .media-filters-row { display: flex; align-items: center; gap: 4px; }
+  .type-pills { display: flex; gap: 4px; flex-wrap: wrap; }
+  .seq-selection-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 7px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .stock-controls { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+  .stock-search-form { display: flex; gap: 6px; }
+  .audio-wave-glyph {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 14px 16px;
+  }
+  .audio-wave-glyph span {
+    width: 3px;
+    border-radius: 99px;
+    background: var(--accent);
+    opacity: 0.45;
+  }
+  .audio-glyph-label {
+    position: absolute;
+    font-size: 9.5px;
+    letter-spacing: 0.08em;
+    color: var(--accent);
+    background: color-mix(in srgb, var(--bg-panel) 82%, transparent);
+    padding: 1px 6px;
+    border-radius: 4px;
+  }
+</style>

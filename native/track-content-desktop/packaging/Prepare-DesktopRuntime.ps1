@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [string] $RuntimeRoot,
     [string] $CacheRoot
@@ -41,7 +41,7 @@ $pnpmExpectedVersion = '10.25.0'
 
 function Get-RequiredCommand([string] $Name) {
     $command = Get-Command $Name -ErrorAction SilentlyContinue
-    if (-not $command) { throw "Commande requise absente du poste de préparation : $Name" }
+    if (-not $command) { throw "Commande requise absente du poste de preparation : $Name" }
     return $command
 }
 
@@ -53,7 +53,7 @@ function Resolve-CommandFile([string] $CommandPath) {
         $resolved = if ([IO.Path]::IsPathRooted($target)) { $target } else { Join-Path $item.DirectoryName $target }
         $resolved = [IO.Path]::GetFullPath($resolved)
     }
-    if (-not (Test-Path -LiteralPath $resolved -PathType Leaf)) { throw "La commande liée ne pointe pas vers un exécutable : $CommandPath -> $resolved" }
+    if (-not (Test-Path -LiteralPath $resolved -PathType Leaf)) { throw "La commande liee ne pointe pas vers un executable : $CommandPath -> $resolved" }
     return $resolved
 }
 
@@ -66,9 +66,9 @@ function Get-Download([string] $Uri, [string] $Destination, [long] $ExpectedByte
     }
     $curl = Get-RequiredCommand 'curl.exe'
     & $curl.Source --fail --location --retry 2 --connect-timeout 20 --max-time 900 --continue-at - --output $Destination $Uri
-    if ($LASTEXITCODE -ne 0) { throw "Téléchargement interrompu (curl $LASTEXITCODE) : $Uri" }
+    if ($LASTEXITCODE -ne 0) { throw "Telechargement interrompu (curl $LASTEXITCODE) : $Uri" }
     if (-not (Test-Path -LiteralPath $Destination -PathType Leaf) -or (Get-Item -LiteralPath $Destination).Length -ne $ExpectedBytes) {
-        throw "Taille de téléchargement inattendue pour $Uri."
+        throw "Taille de telechargement inattendue pour $Uri."
     }
 }
 
@@ -92,12 +92,12 @@ $os = Get-CimInstance Win32_OperatingSystem
 $freeMemoryMiB = [math]::Floor($os.FreePhysicalMemory / 1024)
 $minimumFreeMemoryMiB = 8192
 if ($env:TRACK_RESOURCE_MIN_FREE_MIB -match '^\d+$') { $minimumFreeMemoryMiB = [int]$env:TRACK_RESOURCE_MIN_FREE_MIB }
-if ($freeMemoryMiB -lt $minimumFreeMemoryMiB) { throw "Précontrôle arrêté : $freeMemoryMiB Mio libres; $minimumFreeMemoryMiB Mio doivent rester disponibles." }
+if ($freeMemoryMiB -lt $minimumFreeMemoryMiB) { throw "Precontrole arrete : $freeMemoryMiB Mio libres; $minimumFreeMemoryMiB Mio doivent rester disponibles." }
 New-Item -ItemType Directory -Path (Split-Path -Parent $runtimeFull) -Force | Out-Null
 $volumeRoot = [IO.Path]::GetPathRoot($runtimeFull)
 $volume = Get-Volume -FilePath $volumeRoot
 $freeDiskMiB = [math]::Floor($volume.SizeRemaining / 1MB)
-if ($freeDiskMiB -lt 8192) { throw "Précontrôle arrêté : $freeDiskMiB Mio libres sur le volume runtime; 8192 Mio sont requis." }
+if ($freeDiskMiB -lt 8192) { throw "Precontrole arrete : $freeDiskMiB Mio libres sur le volume runtime; 8192 Mio sont requis." }
 New-Item -ItemType Directory -Path $cacheFull -Force | Out-Null
 New-Item -ItemType Directory -Path $buildCache -Force | Out-Null
 New-Item -ItemType Directory -Path $downloadCache -Force | Out-Null
@@ -113,9 +113,9 @@ $bunVersion = (& $bun.Source --version | Out-String).Trim()
 $bunExitCode = $LASTEXITCODE
 $pnpmVersion = (& $pnpm.Source --version | Out-String).Trim()
 $pnpmExitCode = $LASTEXITCODE
-if ($nodeExitCode -ne 0 -or $nodeVersion -ne $nodeExpectedVersion) { throw "Node embarqué attendu $nodeExpectedVersion; le poste fournit $nodeVersion." }
-if ($bunExitCode -ne 0 -or $bunVersion -ne $bunExpectedVersion) { throw "Bun embarqué attendu $bunExpectedVersion; le poste fournit $bunVersion." }
-if ($pnpmExitCode -ne 0 -or $pnpmVersion -ne $pnpmExpectedVersion) { throw "pnpm $pnpmExpectedVersion est requis pour préparer les dépendances; trouvé $pnpmVersion." }
+if ($nodeExitCode -ne 0 -or $nodeVersion -ne $nodeExpectedVersion) { throw "Node embarque attendu $nodeExpectedVersion; le poste fournit $nodeVersion." }
+if ($bunExitCode -ne 0 -or $bunVersion -ne $bunExpectedVersion) { throw "Bun embarque attendu $bunExpectedVersion; le poste fournit $bunVersion." }
+if ($pnpmExitCode -ne 0 -or $pnpmVersion -ne $pnpmExpectedVersion) { throw "pnpm $pnpmExpectedVersion est requis pour preparer les dependances; trouve $pnpmVersion." }
 
 $ffmpegPath = Resolve-CommandFile $ffmpegCommand.Source
 $ffprobePath = Resolve-CommandFile $ffprobeCommand.Source
@@ -174,23 +174,23 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'hyperframes-runtime/pnpm-lock.y
 Push-Location $hyperframesStage
 try {
     & $pnpm.Source install --prod --frozen-lockfile --node-linker=hoisted --ignore-scripts --reporter=append-only
-    if ($LASTEXITCODE -ne 0) { throw 'Installation HyperFrames verrouillée en erreur; les scripts de paquet sont désactivés.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Installation HyperFrames verrouillee en erreur; les scripts de paquet sont desactives.' }
 } finally { Pop-Location }
 $hyperframesPackage = Join-Path $hyperframesStage 'node_modules/hyperframes/package.json'
-if (-not (Test-Path -LiteralPath $hyperframesPackage -PathType Leaf)) { throw 'HyperFrames absent après résolution des dépendances.' }
+if (-not (Test-Path -LiteralPath $hyperframesPackage -PathType Leaf)) { throw 'HyperFrames absent apres resolution des dependances.' }
 $hyperframesInfo = Get-Content -LiteralPath $hyperframesPackage -Raw | ConvertFrom-Json
-if ($hyperframesInfo.version -ne $hyperframesVersion) { throw "HyperFrames attendu $hyperframesVersion; trouvé $($hyperframesInfo.version)." }
+if ($hyperframesInfo.version -ne $hyperframesVersion) { throw "HyperFrames attendu $hyperframesVersion; trouve $($hyperframesInfo.version)." }
 Copy-Item -LiteralPath (Join-Path $hyperframesStage 'node_modules') -Destination (Join-Path $staging 'hyperframes/node_modules') -Recurse -Force
 $offlineFontPatcher = Join-Path $PSScriptRoot 'hyperframes-runtime/patch-offline-fonts.mjs'
 & $node.Source $offlineFontPatcher (Join-Path $staging 'hyperframes/node_modules/hyperframes')
-if ($LASTEXITCODE -ne 0) { throw 'Correctif des polices distantes HyperFrames échoué; le runtime ne serait pas hors ligne.' }
+if ($LASTEXITCODE -ne 0) { throw 'Correctif des polices distantes HyperFrames echoue; le runtime ne serait pas hors ligne.' }
 
 $python = Join-Path $staging 'python/python.exe'
 $priorErrorActionPreference = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
 try {
     $visualModel = Join-Path $repoRoot 'tools/models/yolov8n.onnx'
-    if (-not (Test-Path -LiteralPath $visualModel -PathType Leaf)) { throw 'Modèle YOLO local absent : tools/models/yolov8n.onnx' }
+    if (-not (Test-Path -LiteralPath $visualModel -PathType Leaf)) { throw 'Modele YOLO local absent : tools/models/yolov8n.onnx' }
     $pythonOutput = & $python -c 'import sys, PIL, vtracer, numpy, onnxruntime, flatbuffers, packaging, google.protobuf; options = onnxruntime.SessionOptions(); options.intra_op_num_threads = 2; options.inter_op_num_threads = 1; session = onnxruntime.InferenceSession(sys.argv[1], sess_options=options, providers=["CPUExecutionProvider"]); tensor = numpy.zeros((1, 3, 640, 640), dtype=numpy.float32); result = session.run(None, {session.get_inputs()[0].name: tensor}); assert result and result[0].shape[0] == 1; print(314, numpy.__version__, onnxruntime.__version__, session.get_providers())' $visualModel 2>&1
     $pythonExitCode = $LASTEXITCODE
 } finally { $ErrorActionPreference = $priorErrorActionPreference }
@@ -201,9 +201,9 @@ if ($LASTEXITCODE -ne 0 -or $chromeReportedVersion -notmatch [regex]::Escape($ch
 $ffmpeg = Join-Path $staging 'ffmpeg.exe'
 $ffmpegVersionLine = (& $ffmpeg -version 2>&1 | Select-Object -First 1)
 $ffmpegEncoders = (& $ffmpeg -hide_banner -encoders 2>&1 | Out-String)
-if ($LASTEXITCODE -ne 0 -or $ffmpegEncoders -notmatch 'libopenh264|libx264') { throw 'FFmpeg embarqué doit exposer libopenh264 ou libx264.' }
+if ($LASTEXITCODE -ne 0 -or $ffmpegEncoders -notmatch 'libopenh264|libx264') { throw 'FFmpeg embarque doit exposer libopenh264 ou libx264.' }
 $ffprobe = Join-Path $staging 'ffprobe.exe'
-if ((& $ffprobe -version 2>&1 | Select-Object -First 1) -notmatch '^ffprobe version ') { throw 'FFprobe embarqué ne démarre pas.' }
+if ((& $ffprobe -version 2>&1 | Select-Object -First 1) -notmatch '^ffprobe version ') { throw 'FFprobe embarque ne demarre pas.' }
 
 $provenance = [ordered]@{
     schemaVersion = 1
@@ -219,7 +219,7 @@ $provenance = [ordered]@{
 $provenance | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $staging 'runtime-provenance.json') -Encoding utf8
 
 $reparsePoints = Get-ChildItem -LiteralPath $staging -Force -Recurse | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }
-if ($reparsePoints) { throw "Le runtime préparé contient un lien non portable : $($reparsePoints[0].FullName)" }
+if ($reparsePoints) { throw "Le runtime prepare contient un lien non portable : $($reparsePoints[0].FullName)" }
 $backup = $null
 if (Test-Path -LiteralPath $runtimeFull) {
     $backup = "$runtimeFull.backup-$([DateTime]::UtcNow.ToString('yyyyMMddHHmmss'))"
@@ -231,7 +231,7 @@ try {
     if ($backup -and -not (Test-Path -LiteralPath $runtimeFull)) { Move-Item -LiteralPath $backup -Destination $runtimeFull }
     throw
 }
-Write-Output "Runtime autonome préparé : $runtimeFull"
-Write-Output "Node $nodeVersion · Bun $bunVersion · Python $pythonVersion · HyperFrames $hyperframesVersion · Chrome $chromeVersion"
+Write-Output "Runtime autonome prepare : $runtimeFull"
+Write-Output "Node $nodeVersion * Bun $bunVersion * Python $pythonVersion * HyperFrames $hyperframesVersion * Chrome $chromeVersion"
 $provenancePath = Join-Path $runtimeFull 'runtime-provenance.json'
 Write-Output "Provenance : $provenancePath"

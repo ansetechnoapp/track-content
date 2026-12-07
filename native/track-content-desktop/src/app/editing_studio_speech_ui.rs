@@ -162,8 +162,8 @@ pub(super) fn classification_panel(
                 }
             }
 
-            if running {
-                if let Some(target_clip_id) = workspace.composition_speech.binding_clip_id()
+            if running
+                && let Some(target_clip_id) = workspace.composition_speech.binding_clip_id()
                     && workspace.composition.selected_clip_id.as_deref() != Some(target_clip_id)
                 {
                     ui.add_space(6.0);
@@ -171,7 +171,6 @@ pub(super) fn classification_panel(
                         "La sélection a changé. L’analyse restera liée à la vidéo de départ; reviens à ce clip pour utiliser le résultat.",
                     );
                 }
-            }
 
             if let Some(error) = workspace.composition_speech.error.clone() {
                 ui.add_space(6.0);
@@ -372,14 +371,12 @@ pub(super) fn classification_panel(
             if apply
                 .on_hover_text("Vérifie à nouveau l’empreinte source puis ajoute une modification annulable au montage.")
                 .clicked()
-            {
-                if let Err(error) = workspace.composition_speech.request_apply(
+                && let Err(error) = workspace.composition_speech.request_apply(
                     &workspace.composition,
                     &workspace.project_id,
                 ) {
                     workspace.composition_speech.error = Some(error);
                 }
-            }
             if !can_apply
                 && current
                 && existing_track_count == 0

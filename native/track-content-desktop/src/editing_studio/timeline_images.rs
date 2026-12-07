@@ -5,9 +5,10 @@
 //! vue d'ensemble de **Frame sélectionnée**.
 
 use super::{Composition, CompositionAssetKind};
+use serde::{Deserialize, Serialize};
 
 /// D'où vient l'occurrence d'image.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TimelineImageSource {
     ImageClip {
         design_frame_id: Option<String>,
@@ -18,7 +19,7 @@ pub enum TimelineImageSource {
     },
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TimelineImageEntry {
     /// Identifiant stable dans la vue : `clip_id` ou `seq:{instance}:{slot}`.
     pub item_key: String,
@@ -49,7 +50,7 @@ impl TimelineImageEntry {
 }
 
 /// Une piste proposée dans le filtre, avec ses compteurs.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrackImageSummary {
     pub track_id: String,
     pub track_name: String,

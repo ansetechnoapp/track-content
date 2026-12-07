@@ -16,15 +16,15 @@ public static class TrackContentPackageIdentity {
 '@
 $identityLength = [uint32]0
 $identityStatus = [TrackContentPackageIdentity]::GetCurrentPackageFullName([ref]$identityLength, $null)
-if ($identityStatus -ne 15700) { throw 'Ce helper doit être lancé par Windows hors du contexte AppX pour réparer le raccourci réel.' }
+if ($identityStatus -ne 15700) { throw 'Ce helper doit etre lance par Windows hors du contexte AppX pour reparer le raccourci reel.' }
 $repository = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $binary = Join-Path $repository 'native/track-content-desktop/target/debug/track-content-desktop.exe'
-if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw 'Le binaire source corrigé est absent.' }
+if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw 'Le binaire source corrige est absent.' }
 $shortcutPath = Join-Path $env:APPDATA 'Microsoft/Windows/Start Menu/Programs/Track Content Desktop.lnk'
 $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut($shortcutPath)
 $expectedLegacy = Join-Path $env:LOCALAPPDATA 'Programs/Track Content Desktop/native/track-content-desktop/track-content-desktop.exe'
-if ($shortcut.TargetPath -and $shortcut.TargetPath -ne $expectedLegacy -and $shortcut.TargetPath -ne $binary) { throw 'Le raccourci a une cible inattendue; elle est conservée.' }
+if ($shortcut.TargetPath -and $shortcut.TargetPath -ne $expectedLegacy -and $shortcut.TargetPath -ne $binary) { throw 'Le raccourci a une cible inattendue; elle est conservee.' }
 $reportRoot = Join-Path $repository 'work/desktop-project-validation'
 New-Item -ItemType Directory -Force -Path $reportRoot | Out-Null
 $backup = Join-Path $reportRoot 'start-menu-physical-before.json'
@@ -34,7 +34,7 @@ if (-not (Test-Path -LiteralPath $backup)) {
 $shortcut.TargetPath = $binary
 $shortcut.Arguments = ''
 $shortcut.WorkingDirectory = $repository
-$shortcut.Description = 'Track Content Desktop — registre canonique et création agents'
+$shortcut.Description = 'Track Content Desktop -- registre canonique et creation agents'
 $shortcut.Save()
 $verified = $shell.CreateShortcut($shortcutPath)
 if ($verified.TargetPath -ne $binary) { throw 'La relecture du raccourci physique ne confirme pas le binaire.' }

@@ -6,6 +6,7 @@ param(
     [int]$KeepOk = 5,
     [int]$KeepErr = 5,
     [switch]$AllowCargoToml,
+    [switch]$WithRepomix,
     [switch]$Once
 )
 
@@ -63,17 +64,18 @@ $AllowedPrefixes = @(
     "native/track-content-desktop/docs/",
     "native/track-content-desktop/packaging/",
     "native/track-content-desktop/browser-runtime/",
-    "native/track-content-desktop/renderer-runtime/"
+    "native/track-content-desktop/renderer-runtime/",
+    "native/track-content-desktop/resources/ui-v2/src/"
 )
 $AllowedExact = @(
     "native/track-content-desktop/build.rs"
 )
 
 $TrackedExtensions = @(
-    ".rs", ".toml", ".json", ".md", ".ps1", ".mjs", ".js", ".ts", ".yaml", ".yml", ".txt", ".sql", ".css", ".html"
+    ".rs", ".toml", ".json", ".md", ".ps1", ".mjs", ".js", ".ts", ".yaml", ".yml", ".txt", ".sql", ".css", ".html", ".svelte", ".svg"
 )
 $ExcludedDirNames = @(
-    "target", "node_modules", ".git", ".bridge-backups", "dist", "build", "out"
+    "target", "node_modules", ".git", ".bridge-backups", "dist", "parity", "build", "out"
 )
 
 function Get-StringSha256 {
@@ -309,6 +311,10 @@ function Get-LangTag {
         ".mjs"  { return "javascript" }
         ".js"   { return "javascript" }
         ".ts"   { return "typescript" }
+        ".svelte" { return "svelte" }
+        ".css"  { return "css" }
+        ".html" { return "html" }
+        ".svg"  { return "xml" }
         ".md"   { return "markdown" }
         ".yaml" { return "yaml" }
         ".yml"  { return "yaml" }
@@ -426,7 +432,9 @@ function Publish-ContextSnapshot {
 ## Contrat de livraison (03_bundles/)
 - Deposer uniquement un ``.zip`` SemVer (ex. ``tc_v0.1.0_scope.zip``) contenant les chemins relatifs exacts depuis la racine du depot.
 - Inclure a la racine du zip ``release-manifest.json`` : ``{"summary": "...", "delete": ["chemin/relatif"], "baseSnapshotSha256": "(optionnel)"}``.
-- Perimetre accepte : ``native/track-content-desktop/{src,tests,resources,schemas,docs,packaging,browser-runtime,renderer-runtime,build.rs}``.
+- Perimetre accepte : ``native/track-content-desktop/{src,resources,tests,schemas,docs,packaging,browser-runtime,renderer-runtime,build.rs}``.
+- UI v2 : sources Svelte/TS/CSS sous ``native/track-content-desktop/resources/ui-v2/src/`` ; ``resources/ui-v2/dist/`` (bundle genere) et ``resources/ui-v2/parity/`` (shell egui de reference) sont exclus du snapshot.
+- REGLE ABSOLUE UI v2 (non transgressible, autorite: ``memory/agents/07-logiciel-de-bureau.md``) : migration stricte 1:1 de l'interface ``egui`` existante (jamais de refonte de zero). Conserver exactement les memes dispositions, emplacements, libelles francais, boutons, options, caracteristiques, comportements, actions, menus, raccourcis et etats. Corriger uniquement : (1) typographie DirectWrite/ClearType nette, (2) physique d'interaction (transitions douces, inertie, ombres multi-couches), (3) finition a ilots arrondis et gouttieres nettes sans bordures 1 px omnipresentes ni cyan agressif. Toujours comparer l'ancien (``egui``) et le nouveau (``--ui=v2``) controle par controle avant livraison. Toujours livrer les sources ``resources/ui-v2/src/`` synchronisees avec ``resources/ui-v2/dist/index.html`` (outillage ``pnpm`` exclusivement).
 - Ne pas modifier Cargo.toml (ignore sans -AllowCargoToml).
 
 ## Qualite et modularite
@@ -442,6 +450,34 @@ function Publish-ContextSnapshot {
     $sizeMb = [Math]::Round(((Get-Item -LiteralPath $SnapshotPath).Length / 1MB), 2)
     Write-Host "[BRIDGE] Snapshot mis a jour sur Drive ($($incArr.Count) fichiers, $sizeMb Mo, mode: $modeTitle)." -ForegroundColor Green
     return @{ Changed = $true; Sha = $snapSha; Count = $incArr.Count }
+}
+
+function Invoke-RepomixSync {
+    if (-not $WithRepomix) { return }
+    Write-Host "[BRIDGE] Regeneration Repomix (stack Desktop)..." -ForegroundColor DarkCyan
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = "cmd.exe"
+        $psi.Arguments = "/c pnpm exec repomix --config repomix.config.json"
+        $psi.WorkingDirectory = $ProjectRoot
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $proc = New-Object System.Diagnostics.Process
+        $proc.StartInfo = $psi
+        [void]$proc.Start()
+        [void]$proc.StandardOutput.ReadToEnd()
+        [void]$proc.StandardError.ReadToEnd()
+        $proc.WaitForExit()
+        if ($proc.ExitCode -eq 0) {
+            Write-Host "[BRIDGE] Repomix mis a jour (repomix-output.md)." -ForegroundColor DarkCyan
+        } else {
+            Write-Host "[BRIDGE] Repomix avertissement (code $($proc.ExitCode))" -ForegroundColor DarkYellow
+        }
+    } catch {
+        Write-Host "[BRIDGE] Repomix indisponible : $($_.Exception.Message)" -ForegroundColor DarkYellow
+    }
 }
 
 function Invoke-CargoStep {
@@ -733,10 +769,12 @@ Write-Host " Local->Drv : ACTIF (poll ${PollSeconds}s, debounce ${DebounceSecond
 Write-Host " Drv->Local : $BundlesDir (keep $KeepOk ok / $KeepErr err)"
 Write-Host " Reports  : $ReportsDir (bridge-report.md + bridge-status.json)"
 Write-Host " Context  : $ContextDir (incl. scope-request.txt)"
+Write-Host " Repomix  : $(if ($WithRepomix) { 'ACTIF (repomix.config.json -> repomix-output.md)' } else { 'inactif (-WithRepomix ou pnpm bridge:watch:repomix)' })"
 Write-Host "============================================================" -ForegroundColor Cyan
 
 $allTracked = Get-TrackedFiles
 $pub = Publish-ContextSnapshot -AllTracked $allTracked -ActiveScope $activeScope -State $state
+if ($WithRepomix -and ($pub.Changed -or -not (Test-Path -LiteralPath (Join-Path $ProjectRoot "repomix-output.md")))) { Invoke-RepomixSync }
 $lastFingerprint = Get-WorkspaceFingerprint -Files $allTracked -ActiveScope $activeScope
 $pendingSince = $null
 Write-BridgeStatus -RunState "idle" -ActiveScope $activeScope -SnapshotSha $pub.Sha -LastBundle $state.lastBundle -LastStatus $state.lastStatus -FilesIncluded $pub.Count
@@ -776,6 +814,7 @@ while ($true) {
         } elseif (((Get-Date) - $pendingSince).TotalSeconds -ge $DebounceSeconds) {
             Write-BridgeStatus -RunState "syncing" -ActiveScope $activeScope -SnapshotSha $state.lastSnapshotSha256 -LastBundle $state.lastBundle -LastStatus $state.lastStatus -FilesIncluded 0
             $pub = Publish-ContextSnapshot -AllTracked $allTracked -ActiveScope $activeScope -State $state
+            Invoke-RepomixSync
             $lastFingerprint = $fp
             $pendingSince = $null
             Write-BridgeStatus -RunState "idle" -ActiveScope $activeScope -SnapshotSha $pub.Sha -LastBundle $state.lastBundle -LastStatus $state.lastStatus -FilesIncluded $pub.Count

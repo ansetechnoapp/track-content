@@ -295,12 +295,11 @@ pub(super) fn build_local_candidate_with_cache(
     let cache_key = normalize_local_media_key(&path);
     let modified_key = modified_key(&metadata);
 
-    if let (Some(database), Some(modified_key)) = (database, modified_key.as_deref()) {
-        if let Ok(Some(cached)) =
+    if let (Some(database), Some(modified_key)) = (database, modified_key.as_deref())
+        && let Ok(Some(cached)) =
             database.get_local_media_probe_cache(&cache_key, metadata.len(), modified_key)
-        {
-            if cached.extension.eq_ignore_ascii_case(&extension) {
-                if let Some(kind) = cached_kind(&cached.kind) {
+            && cached.extension.eq_ignore_ascii_case(&extension)
+                && let Some(kind) = cached_kind(&cached.kind) {
                     let inspection = LocalMediaInspection {
                         kind,
                         media_sha256: cached.media_sha256,
@@ -317,9 +316,6 @@ pub(super) fn build_local_candidate_with_cache(
                         inspection,
                     ));
                 }
-            }
-        }
-    }
 
     let inspection = inspect_local_media_cancellable(&path, &extension, cancelled_flag)?;
     if let (Some(database), Some(modified_key)) = (database, modified_key) {

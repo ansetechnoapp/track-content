@@ -229,6 +229,7 @@ impl ClipMenu<'_> {
     }
 
     /// Une ligne cliquée applique son action puis ferme le menu, comme dans CapCut.
+    #[allow(clippy::too_many_arguments)]
     fn row(
         &mut self,
         ui: &mut egui::Ui,

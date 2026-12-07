@@ -199,7 +199,7 @@ pub(super) fn load_preview(raw: &str) -> Result<PreviewResult, String> {
         });
     };
     let mut cache_written = false;
-    let preview = fetch_image_thumbnail(provider, preview_url).and_then(
+    let preview = fetch_image_thumbnail(provider, preview_url).map(
         |(pixels, original_sha256, encoded)| {
             let metadata = ThumbnailMetadata {
                 version: 1,
@@ -214,7 +214,7 @@ pub(super) fn load_preview(raw: &str) -> Result<PreviewResult, String> {
                 height: pixels.height as u32,
             };
             cache_written = write_thumbnail_cache(provider, raw, &metadata, &encoded).is_ok();
-            Ok(pixels)
+            pixels
         },
     );
     info.preview_cached = cache_written;
@@ -620,13 +620,12 @@ fn html_meta_content(html: &str, property_names: &[&str]) -> Option<String> {
             property
                 .as_deref()
                 .is_some_and(|value| value.eq_ignore_ascii_case(name))
-        }) {
-            if let Some(content) = html_attribute(tag, "content")
+        })
+            && let Some(content) = html_attribute(tag, "content")
                 && !content.trim().is_empty()
             {
                 return Some(content);
             }
-        }
         cursor = tag_end.saturating_add(1);
     }
     None

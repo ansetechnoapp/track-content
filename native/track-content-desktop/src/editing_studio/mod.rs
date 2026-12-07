@@ -116,20 +116,19 @@ pub use code_artifacts_scanner::scan_project_code_artifacts;
 pub(crate) use code_artifacts_scanner::{
     ProjectArtifactRoots, RenderLockState, discover_render_locks, scan_project_code_artifacts_at,
 };
-#[cfg(any(test, feature = "gui-diagnostics"))]
-pub use composition::CompositionSequence;
 #[allow(unused_imports)]
 pub use composition::{
     AudioClip, AudioClipKind, CanvasBackgroundMode, ClipMaskShape, ClipTransformGroup,
     ClipVisualVariation, ClipVisualVariations, Composition, CompositionAspectRatio,
     CompositionAsset, CompositionAssetKind, CompositionBlendMode, CompositionClipEffect,
-    CompositionClipEffectKind, CompositionClipMask, CompositionRenderEngine, CompositionTrack,
-    GraphicClip, ImageClip, MAX_COMPOSITION_DURATION_US, MAX_COMPOSITION_TRACKS, MediaFitMode,
-    QuizClip, SUPPORTED_PROCEDURAL_MOTION_PATTERNS, TemplateInstanceMetadata, TextAlignment,
-    TextClip, TextClipBoxStyle, TimelineMarker, VideoClip, VoiceoverCandidateStatus,
-    VoiceoverGenerationMetadata, VoiceoverProvider, composition_canvas_size,
-    composition_frame_rate, import_composition_asset, is_supported_procedural_motion_pattern,
-    parse_color, scale_video_time_us, track_limit_reached_message, validate_video_playback_rate,
+    CompositionClipEffectKind, CompositionClipMask, CompositionRenderEngine, CompositionSequence,
+    CompositionTrack, GraphicClip, ImageClip, MAX_COMPOSITION_DURATION_US, MAX_COMPOSITION_TRACKS,
+    MediaFitMode, QuizClip, SUPPORTED_PROCEDURAL_MOTION_PATTERNS, TemplateInstanceMetadata,
+    TextAlignment, TextClip, TextClipBoxStyle, TimelineMarker, VideoClip,
+    VoiceoverCandidateStatus, VoiceoverGenerationMetadata, VoiceoverProvider,
+    composition_canvas_size, composition_frame_rate, import_composition_asset,
+    is_supported_procedural_motion_pattern, parse_color, scale_video_time_us,
+    track_limit_reached_message, validate_video_playback_rate,
 };
 pub(crate) use composition::{
     CompositionAssetMediaMetadata, import_composition_asset_with_id_from_store,
@@ -153,12 +152,13 @@ pub use design::{
 };
 pub use media::{
     FrameIndex, FramePoint, MediaInfo, hash_file, hash_file_cancellable, inspect_media,
-    inspect_media_header_cancellable, present_media,
+    inspect_media_cancellable, inspect_media_header_cancellable, present_media, save_frame_proof,
 };
 pub(crate) use media::{extract_frame_png, extract_frame_png_at_us};
 pub(crate) use native_playback::{AudioMeterReadout, AudioMeterSnapshot};
 pub use player::{Player, PlayerEvent, PlayerMedia};
 pub(crate) use reference_players::last_frame_timestamp_us;
+pub(crate) use reference_players::{import_reference_file, scan_reference_catalog};
 pub use reference_players::{
     MAX_REFERENCE_SLOTS, ReferenceMediaCandidate, ReferenceMediaOrigin, ReferencePlayersState,
 };
@@ -246,8 +246,9 @@ pub use text_audio::{
     TEXT_AUDIO_SCHEMA_VERSION, TextAccent, TextAnimation, TextAnimationKey, TextAnimationProperty,
     TextAnimationTarget, TextAudioEdit, TextAudioStudio, TextDecoration, TextDecorationKind,
     TextPassage, TextRecipe, TextRole, TextToken, TextTreatment, TimingSource,
-    build_recipe_animations, build_recipe_edits, generate_estimated_tokens_for_segment,
-    split_script_into_segments,
+    DUCK_ATTACK_US, DUCK_RELEASE_US, build_recipe_animations,
+    build_recipe_edits, build_track_ducking_edits, delete_passage_in_composition,
+    generate_estimated_tokens_for_segment, split_passage_in_composition, split_script_into_segments,
 };
 pub use text_audio_proposals::{
     CreativeProposal, MAX_PROPOSALS_PER_SET, MIN_PROPOSALS_PER_SET, PROPOSALS_SCHEMA_VERSION,
@@ -300,14 +301,18 @@ pub(crate) use workspace::detect_voice_pause_ends;
 pub(crate) use workspace::read_image_preview_scaled;
 pub use workspace::sync_composition_with_design_board;
 pub use workspace::{
-    AppliedProposal, CompositionEditorState, CompositionPreviewAsset, CompositionSilenceState,
-    CompositionSpeechJobState, CompositionSpeechState, CorrectionReview, DesignAnchorTool,
-    PreparedRecapClip, RECAP_TRACK_NAME, RecapClipReceipt, ReviewFilter, TimelineShareContext,
-    TimelineShareSnapshot, TimelineShareTarget, TrackContentRole, TrackPasteTiming,
-    TrackTransferMode, TrackTransferTarget, WorkAreaRange, Workspace, import_recap_media,
-    snap_time_to_timeline, timeline_share_target_label, track_content_role,
+    AppliedProposal, CompositionEditorState, CompositionPreviewAsset, CompositionRenderStatus,
+    CompositionSilenceState, CompositionSpeechJobState, CompositionSpeechState, CorrectionReview,
+    DesignAnchorTool, PreparedRecapClip, RECAP_TRACK_NAME, RecapClipReceipt, ReviewFilter,
+    TimelineShareContext, TimelineShareSnapshot, TimelineShareTarget, TrackContentRole,
+    TrackPasteTiming, TrackTransferMode, TrackTransferTarget, WorkAreaRange, Workspace,
+    import_recap_media, snap_time_to_timeline, timeline_share_target_label, track_content_role,
 };
 pub(crate) use workspace::{Destination, apply_track_payload, capture_track};
+pub(crate) use workspace::{
+    SilenceAnalysisParams, SilenceAnalysisReview, run_clip_silence_analysis,
+    validate_clip_silence_analysis, verify_clip_silence_source,
+};
 
 pub fn import_request(
     project_id: String,

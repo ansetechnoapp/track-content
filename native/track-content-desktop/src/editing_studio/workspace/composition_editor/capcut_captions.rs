@@ -171,9 +171,9 @@ mod tests {
         assert_eq!(track_id, CAPCUT_CAPTIONS_TRACK_ID);
         assert_eq!(candidate.tracks[2].name, CAPCUT_CAPTIONS_TRACK_NAME);
         assert_eq!(candidate.tracks[2].track_id, track_id);
-        assert_eq!(candidate.tracks[2].visible, true);
-        assert_eq!(candidate.tracks[2].locked, false);
-        assert_eq!(candidate.tracks[2].muted, false);
+        assert!(candidate.tracks[2].visible);
+        assert!(!candidate.tracks[2].locked);
+        assert!(!candidate.tracks[2].muted);
         assert_eq!(candidate.tracks[3].track_id, "track-a1");
         let clip = &candidate.text_clips[0];
         assert_eq!(clip.track_id, track_id);

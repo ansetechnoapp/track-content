@@ -177,9 +177,11 @@ fn blank_open_starts_the_homepage_and_requests_saved_tabs() {
 #[cfg(windows)]
 #[test]
 fn selecting_browser_mode_before_first_open_keeps_saved_tab_restoration() {
-    let mut workspace = Workspace::default();
-    workspace.address = super::BROWSER_HOME_URL.to_owned();
-    workspace.open_requested = true;
+    let mut workspace = Workspace {
+        address: super::BROWSER_HOME_URL.to_owned(),
+        open_requested: true,
+        ..Workspace::default()
+    };
 
     workspace.agent_browser_mode(true).unwrap();
     workspace.ensure_browser_home_on_entry();

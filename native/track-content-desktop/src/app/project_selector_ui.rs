@@ -573,12 +573,10 @@ pub(super) fn active_project_sidebar(
             if search_has_focus
                 && !normalized_query.is_empty()
                 && ui.input(|input| input.key_pressed(egui::Key::Enter))
-            {
-                if let Some(project) = matching_projects.first() {
+                && let Some(project) = matching_projects.first() {
                     request = Some(ProjectSidebarRequest::ActivateProject((*project).clone()));
                     search_query.clear();
                 }
-            }
         });
     ctx.data_mut(|data| data.insert_temp(search_open_id, search_open));
     ctx.data_mut(|data| data.insert_temp(projects_open_id, projects_expanded));

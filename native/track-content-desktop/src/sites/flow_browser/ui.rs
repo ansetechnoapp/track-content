@@ -312,11 +312,10 @@ impl FlowBrowser {
                 rect,
                 "Le navigateur met du temps à démarrer.",
                 None,
-            ) {
-                if let Err(error) = self.retry_presentation() {
+            )
+                && let Err(error) = self.retry_presentation() {
                     self.set_error_feedback(error);
                 }
-            }
             return;
         }
 
@@ -327,11 +326,10 @@ impl FlowBrowser {
                 rect,
                 "Le navigateur n’a pas pu s’afficher.",
                 Some(&error),
-            ) {
-                if let Err(error) = self.retry_presentation() {
+            )
+                && let Err(error) = self.retry_presentation() {
                     self.set_error_feedback(error);
                 }
-            }
         } else if self.presentation_start_in_progress() {
             painter.text(
                 rect.center(),
@@ -1156,16 +1154,14 @@ impl FlowBrowser {
                         ),
                     );
                 }
-            } else {
-                if !move_errors_to_footer {
-                    ui.colored_label(
-                        crate::ui_theme::error(ui),
-                        format!(
-                            "Aucun média n’a été enregistré dans « {} »",
-                            report.project_title
-                        ),
-                    );
-                }
+            } else if !move_errors_to_footer {
+                ui.colored_label(
+                    crate::ui_theme::error(ui),
+                    format!(
+                        "Aucun média n’a été enregistré dans « {} »",
+                        report.project_title
+                    ),
+                );
             }
             ui.horizontal_wrapped(|ui| {
                 if report.saved_count > 0

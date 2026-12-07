@@ -931,7 +931,7 @@ fn transfer_all_with_store(
             }));
             continue;
         }
-        match make_transfer_request(&document, &composition, &options.track_id, placement).and_then(
+        match make_transfer_request(&document, composition, &options.track_id, placement).and_then(
             |request| {
                 validate_script_visual_transfer_request(store, &request)?;
                 Ok(request)
@@ -1927,17 +1927,24 @@ mod tests {
         }
     }
 
+    static PROJECT_ROOT_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     struct ProjectRootEnvironment {
         previous: Option<std::ffi::OsString>,
+        _guard: std::sync::MutexGuard<'static, ()>,
     }
 
     impl ProjectRootEnvironment {
         fn use_root(root: &Path) -> Self {
+            let guard = PROJECT_ROOT_ENV_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             let previous = std::env::var_os("TRACK_CONTENT_PROJECT_ROOT");
-            // The native test command runs with --test-threads=1 because this
-            // process-wide override must not overlap another project-root test.
             unsafe { std::env::set_var("TRACK_CONTENT_PROJECT_ROOT", root) };
-            Self { previous }
+            Self {
+                previous,
+                _guard: guard,
+            }
         }
     }
 

@@ -128,8 +128,8 @@ pub(crate) fn motion_skills_catalog() -> Vec<MotionSkillItem> {
                 if skills.iter().any(|s| s.id == stem) {
                     continue;
                 }
-                if let Ok(content) = std::fs::read_to_string(&path) {
-                    if let Ok(raw) = serde_json::from_str::<RawSkillJson>(&content) {
+                if let Ok(content) = std::fs::read_to_string(&path)
+                    && let Ok(raw) = serde_json::from_str::<RawSkillJson>(&content) {
                         let md_path = path.with_extension("md");
                         let md_content = std::fs::read_to_string(&md_path).unwrap_or_default();
                         skills.push(MotionSkillItem {
@@ -146,7 +146,6 @@ pub(crate) fn motion_skills_catalog() -> Vec<MotionSkillItem> {
                             is_user_managed: false,
                         });
                     }
-                }
             }
         }
     }
@@ -671,11 +670,10 @@ fn resolve_target(
         .unwrap_or_default()
         .trim()
         .to_owned();
-    if text.is_empty() {
-        if text_required {
+    if text.is_empty()
+        && text_required {
             return Err("Sélectionne un passage ou fournis un texte pour ce modèle.".into());
         }
-    }
     if text.chars().count() > 20_000 {
         return Err("Le texte du modèle dépasse 20 000 caractères.".into());
     }
@@ -779,6 +777,7 @@ fn reject_list_items(parameters: &MotionTemplateParameters) -> Result<(), String
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_clip(
     composition: &Composition,
     target: &ResolvedTarget,
@@ -820,6 +819,7 @@ fn add_clip(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn add_animation(
     composition: &mut Composition,
     clip: &TextClip,

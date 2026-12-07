@@ -68,6 +68,7 @@ pub(super) fn recap_can_open_from_timeline(
 }
 
 /// Message envoyé par le fil de rendu : une ligne d'avancement, puis le résultat final.
+#[allow(clippy::large_enum_variant)]
 enum RecapWorkerMessage {
     Progress(String),
     Finished(Result<PreparedRecapClip, String>),
@@ -764,11 +765,9 @@ fn source_section(
                 && !visible_tracks
                     .iter()
                     .any(|track| track.track_id == state.scope_track_id)
-            {
-                if let Some(track) = visible_tracks.first() {
+                && let Some(track) = visible_tracks.first() {
                     state.scope_track_id.clone_from(&track.track_id);
                 }
-            }
         }
     });
     if state.scope_choice == RecapScopeChoice::SpecificTrack {

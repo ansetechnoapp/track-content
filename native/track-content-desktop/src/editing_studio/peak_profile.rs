@@ -171,11 +171,10 @@ pub(crate) fn load_or_build(media_path: &Path, duration_us: i64) -> Result<PeakP
 
     let bucket_us = bucket_us_for(duration_us);
     let cache = cache_path(&media_path);
-    if let Ok(profile) = PeakProfile::read(&cache) {
-        if profile.bucket_us == bucket_us {
+    if let Ok(profile) = PeakProfile::read(&cache)
+        && profile.bucket_us == bucket_us {
             return Ok(profile);
         }
-    }
 
     let rate_hz = pcm_rate_hz_for(duration_us);
     let temp = cache.with_extension(format!("{}.pcm", uuid::Uuid::new_v4()));

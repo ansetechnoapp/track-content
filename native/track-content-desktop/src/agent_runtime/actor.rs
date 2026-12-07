@@ -24,6 +24,7 @@ pub enum UiDecision {
     },
 }
 
+#[allow(clippy::large_enum_variant)]
 pub enum RuntimeActorCommand {
     Poll {
         state: Value,
@@ -34,6 +35,7 @@ pub enum RuntimeActorCommand {
     Shutdown,
 }
 
+#[allow(clippy::large_enum_variant)]
 pub enum RuntimeActorReply {
     Ready {
         generation: u64,
@@ -133,6 +135,7 @@ impl RuntimeActor {
         self.replies.try_recv()
     }
 
+    #[allow(clippy::result_large_err)]
     pub fn try_shutdown(&self) -> Result<(), TrySendError<RuntimeActorCommand>> {
         self.commands.try_send(RuntimeActorCommand::Shutdown)
     }
@@ -373,8 +376,8 @@ impl ActorState {
             return true;
         };
         if !pending.event_recorded {
-            if let Some((kind, payload)) = &pending.event {
-                if let Err(error) = self.session.store.event(&self.session.id, kind, payload) {
+            if let Some((kind, payload)) = &pending.event
+                && let Err(error) = self.session.store.event(&self.session.id, kind, payload) {
                     let request_id = pending.request.request_id.clone();
                     let _ = self.send(RuntimeActorReply::CompletionRetrying {
                         generation: self.generation,
@@ -383,7 +386,6 @@ impl ActorState {
                     });
                     return false;
                 }
-            }
             pending.event_recorded = true;
         }
         if let Err(error) = self

@@ -83,7 +83,7 @@ pub fn build_plan(
             sequence: index as u32 + 1,
             id: task.id.clone(),
             title: task.title.clone(),
-            executor: task.executor.clone(),
+            executor: task.executor,
             output_contract: task.output_contract,
             depends_on: task.depends_on.clone(),
             resource_locks: task.resource_locks.clone(),

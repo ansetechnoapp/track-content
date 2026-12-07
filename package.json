@@ -110,7 +110,9 @@
     "capcut:cut-repair": "node tools/agent-script-manager.mjs",
     "capcut:remove": "node tools/agent-script-manager.mjs run capcut.remove-preflight --project-id cli-local",
     "capcut:remove-apply": "node tools/agent-script-manager.mjs run capcut.remove-apply --project-id cli-local",
-    "capcut:test": "python -m unittest discover -s tests -p *_test.py"
+    "capcut:test": "python -m unittest discover -s tests -p *_test.py",
+    "bridge:watch:repomix": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/bridge-watch.ps1 -WithRepomix",
+    "repomix:desktop": "repomix --config repomix.config.json"
   },
   "dependencies": {
     "@reduxjs/toolkit": "^2.12.0",

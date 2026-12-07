@@ -108,36 +108,21 @@ pub(super) fn set_track_ducking_at_level(
     enabled: bool,
     target_gain: f32,
 ) {
-    let (clip_ids, voice_clip_ids) = workspace
+    let edits = workspace
         .composition
         .active
         .as_ref()
         .map(|composition| {
-            (
-                composition
-                    .audio_clips
-                    .iter()
-                    .filter(|clip| clip.kind == kind)
-                    .map(|clip| clip.clip_id.clone())
-                    .collect::<Vec<_>>(),
-                composition
-                    .audio_clips
-                    .iter()
-                    .filter(|clip| clip.kind == AudioClipKind::Voiceover)
-                    .map(|clip| clip.clip_id.clone())
-                    .collect::<Vec<_>>(),
+            crate::editing_studio::build_track_ducking_edits(
+                composition,
+                kind,
+                enabled,
+                target_gain,
             )
         })
         .unwrap_or_default();
-    for clip_id in clip_ids {
-        let mut treatment = find_treatment(workspace, &clip_id);
-        treatment.ducking = (enabled && !voice_clip_ids.is_empty()).then_some(DuckingSettings {
-            voice_clip_ids: voice_clip_ids.clone(),
-            target_gain,
-            attack_us: DUCK_ATTACK_US,
-            release_us: DUCK_RELEASE_US,
-        });
-        apply_edit(workspace, TextAudioEdit::SetAudioTreatment { treatment });
+    for edit in edits {
+        apply_edit(workspace, edit);
     }
 }
 
@@ -259,11 +244,10 @@ pub(in crate::app) fn voiceover_candidate_actions(
                         .hint_text("Texte à utiliser pour la prochaine prise"),
                 )
                 .changed();
-            if changed {
-                if let Some(draft) = editor_ui.voiceover_candidate_drafts.get_mut(&clip.clip_id) {
+            if changed
+                && let Some(draft) = editor_ui.voiceover_candidate_drafts.get_mut(&clip.clip_id) {
                     draft.source_text = source_text;
                 }
-            }
 
             if metadata.provider == crate::editing_studio::VoiceoverProvider::EdgeTts {
                 let mut rate = editor_ui
@@ -277,11 +261,9 @@ pub(in crate::app) fn voiceover_candidate_actions(
                             .suffix("%"),
                     )
                     .changed()
-                {
-                    if let Some(draft) = editor_ui.voiceover_candidate_drafts.get_mut(&clip.clip_id) {
+                    && let Some(draft) = editor_ui.voiceover_candidate_drafts.get_mut(&clip.clip_id) {
                         draft.edge_rate = rate;
                     }
-                }
             }
             let draft_text_differs = editor_ui
                 .voiceover_candidate_drafts

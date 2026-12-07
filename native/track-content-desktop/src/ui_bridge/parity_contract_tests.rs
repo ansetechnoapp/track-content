@@ -1,0 +1,109 @@
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    #[test]
+    fn handlers_has_no_trivial_ok_true_stubs() {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut sources = vec![manifest_dir.join("src/ui_bridge/handlers.rs")];
+        let handlers_dir = manifest_dir.join("src/ui_bridge/handlers");
+        if let Ok(entries) = fs::read_dir(&handlers_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+                    sources.push(path);
+                }
+            }
+        }
+
+        let forbidden_stubs = [
+            "\"work_panel.open_media_file\" => Ok(json!({ \"ok\": true }))",
+            "\"search.clear_all\" => Ok(json!({ \"cleared\": true }))",
+            "\"project.media_gallery\" => Ok(json!({ \"ok\": true }))",
+            "\"studio.sequencer.create\" => Ok(json!({ \"ok\": true }))",
+            "\"studio.template.save_custom\" => Ok(json!({ \"ok\": true }))",
+            "\"studio.work_area.subrender\" => Ok(json!({ \"ok\": true }))",
+            "\"studio.voiceover.toggle_mic\" => Ok(json!({ \"ok\": true }))",
+        ];
+
+        for source_path in sources {
+            let content = fs::read_to_string(&source_path)
+                .unwrap_or_else(|_| panic!("{} should be readable", source_path.display()));
+            for stub in forbidden_stubs {
+                assert!(
+                    !content.contains(stub),
+                    "Forbidden trivial no-op stub found in {}: {stub}",
+                    source_path.display()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ui_v2_screens_and_studio_views_exist_in_catalog() {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let catalog_path = manifest_dir.join("resources/ui-v2/src/lib/catalog.ts");
+        let content = fs::read_to_string(&catalog_path)
+            .expect("catalog.ts should be readable");
+
+        let required_screens = [
+            "'home'",
+            "'projects'",
+            "'import'",
+            "'settings'",
+            "'production'",
+            "'motion'",
+            "'agent_scripts'",
+            "'browser'",
+            "'hyperframes_studio'",
+            "'editing_studio'",
+        ];
+        for screen in required_screens {
+            assert!(
+                content.contains(screen),
+                "Screen {screen} missing from catalog.ts"
+            );
+        }
+    }
+
+    #[test]
+    fn modularized_ui_bridge_and_ui_v2_submodules_remain_present() {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let expected_paths = [
+            "src/ui_bridge/handlers/browser_dispatch.rs",
+            "src/ui_bridge/handlers/projects_handlers.rs",
+            "src/ui_bridge/handlers/shell_handlers.rs",
+            "src/ui_bridge/handlers/studio_dispatch.rs",
+            "src/ui_bridge/studio_assets.rs",
+            "src/ui_bridge/studio_timeline_ops.rs",
+            "resources/ui-v2/src/components/studio/inspector/InspectorProjectDetails.svelte",
+            "resources/ui-v2/src/components/studio/inspector/InspectorAnimationTab.svelte",
+            "resources/ui-v2/src/components/studio/inspector/InspectorMediaTab.svelte",
+            "resources/ui-v2/src/components/studio/inspector/InspectorTextTab.svelte",
+            "resources/ui-v2/src/components/studio/timeline/timelineDrag.ts",
+            "resources/ui-v2/src/components/studio/timeline/timelineShortcuts.ts",
+            "resources/ui-v2/src/components/studio/timeline/timelineMediaVisuals.ts",
+            "resources/ui-v2/src/components/studio/timeline/TimelineTrackHeaders.svelte",
+            "resources/ui-v2/src/components/studio/timeline/timelineHelpers.ts",
+            "resources/ui-v2/src/components/studio/timeline/TimelineShareBar.svelte",
+            "resources/ui-v2/src/components/studio/timeline/TimelineContextMenu.svelte",
+            "resources/ui-v2/src/components/studio/timeline/TimelineModals.svelte",
+            "resources/ui-v2/src/styles/studio-layout.css",
+            "resources/ui-v2/src/styles/studio-timeline.css",
+            "resources/ui-v2/src/styles/studio-comparison.css",
+            "resources/ui-v2/src/styles/studio-code-artefacts.css",
+            "resources/ui-v2/src/lib/studio/studioTypes.ts",
+            "resources/ui-v2/src/lib/studio/studioHelpers.ts",
+            "resources/ui-v2/src/components/motion/motionTemplateHelpers.ts",
+            "resources/ui-v2/src/components/motion/MotionTemplateCatalogCard.svelte",
+            "resources/ui-v2/src/components/motion/MotionTemplateStoryboardCard.svelte",
+        ];
+        for rel in expected_paths {
+            assert!(
+                manifest_dir.join(rel).is_file(),
+                "Expected modularized source file missing: {rel}"
+            );
+        }
+    }
+}

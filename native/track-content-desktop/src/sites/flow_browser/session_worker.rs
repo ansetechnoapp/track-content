@@ -80,6 +80,7 @@ fn send_start_result(
     ctx.request_repaint();
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run_session_worker(
     request: SessionStartRequest,
     cancel: Arc<AtomicBool>,
@@ -477,6 +478,7 @@ pub(super) fn run_session_worker(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn finish_failed_start(
     error: String,
     generation: u64,
@@ -528,6 +530,7 @@ fn finish_failed_start(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn supervise_child(
     child: &mut std::process::Child,
     lock: File,

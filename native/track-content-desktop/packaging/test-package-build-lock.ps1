@@ -24,9 +24,9 @@ try {
     } finally { $ErrorActionPreference = $previousErrorActionPreference }
     $combinedOutput = $childOutput -join "`n"
     if ($childExitCode -eq 0 -or $combinedOutput -notmatch 'Un autre assemblage' -or $combinedOutput -notmatch 'dossier de sortie') {
-        throw "Une deuxième construction du même dossier n’a pas été refusée comme prévu (code $childExitCode) : $combinedOutput"
+        throw "Une deuxieme construction du meme dossier n'a pas ete refusee comme prevu (code $childExitCode) : $combinedOutput"
     }
-    Write-Output 'Verrou exclusif vérifié : une construction concurrente sur le même OutputRoot est refusée avant la compilation.'
+    Write-Output 'Verrou exclusif verifie : une construction concurrente sur le meme OutputRoot est refusee avant la compilation.'
 } finally {
     if ($lock) { $lock.Dispose() }
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar

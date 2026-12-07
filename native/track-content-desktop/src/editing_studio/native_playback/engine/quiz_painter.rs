@@ -276,7 +276,7 @@ pub(super) fn paint_quiz_clip(
         })
         .collect::<Vec<_>>();
     let correct_index = clip.draft.correct_index.min(2);
-    let option_start = if extended { 930.0 } else { 930.0 };
+    let option_start = 930.0;
     for index in 0..3 {
         let option_delay = index as f32 * 0.1;
         let option_alpha =
@@ -942,8 +942,8 @@ mod tests {
 
     #[test]
     fn quiz_blur_is_derived_from_the_supplied_video_frame() {
-        let red = vec![220, 20, 30, 255].repeat(32 * 18);
-        let blue = vec![15, 40, 230, 255].repeat(32 * 18);
+        let red = [220, 20, 30, 255].repeat(32 * 18);
+        let blue = [15, 40, 230, 255].repeat(32 * 18);
         let red_blur = blur_video_frame_rgba(32, 18, &red).unwrap();
         let blue_blur = blur_video_frame_rgba(32, 18, &blue).unwrap();
 

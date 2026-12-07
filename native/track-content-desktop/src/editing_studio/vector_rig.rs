@@ -653,6 +653,36 @@ pub fn validate_vector_rig(rig: &VectorRigSpec) -> Result<(), String> {
     Ok(())
 }
 
+pub fn validate_html_widget(widget: &HtmlWidgetSpec) -> Result<(), String> {
+    if widget.html_template.trim().is_empty() || widget.html_template.len() > MAX_HTML_WIDGET_BYTES
+    {
+        return Err("Le widget HTML du template est vide ou dépasse 32 Ko.".into());
+    }
+    if widget.css_template.len() > MAX_CSS_WIDGET_BYTES {
+        return Err("Le CSS du widget HTML dépasse 16 Ko.".into());
+    }
+    let lowered = format!(
+        "{}\n{}",
+        widget.html_template.to_lowercase(),
+        widget.css_template.to_lowercase()
+    );
+    for forbidden in [
+        "<script",
+        "javascript:",
+        "http://",
+        "https://",
+        "onerror=",
+        "onload=",
+    ] {
+        if lowered.contains(forbidden) {
+            return Err(format!(
+                "Le widget HTML contient un motif réseau ou script interdit (« {forbidden} »)."
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod grid_wave_tests {
     use super::VectorRigElement;
@@ -715,34 +745,4 @@ mod grid_wave_tests {
         assert!((half[0][0][0] - 25.0).abs() < 0.01);
         assert!((half[0][1][0] - 75.0).abs() < 0.01);
     }
-}
-
-pub fn validate_html_widget(widget: &HtmlWidgetSpec) -> Result<(), String> {
-    if widget.html_template.trim().is_empty() || widget.html_template.len() > MAX_HTML_WIDGET_BYTES
-    {
-        return Err("Le widget HTML du template est vide ou dépasse 32 Ko.".into());
-    }
-    if widget.css_template.len() > MAX_CSS_WIDGET_BYTES {
-        return Err("Le CSS du widget HTML dépasse 16 Ko.".into());
-    }
-    let lowered = format!(
-        "{}\n{}",
-        widget.html_template.to_lowercase(),
-        widget.css_template.to_lowercase()
-    );
-    for forbidden in [
-        "<script",
-        "javascript:",
-        "http://",
-        "https://",
-        "onerror=",
-        "onload=",
-    ] {
-        if lowered.contains(forbidden) {
-            return Err(format!(
-                "Le widget HTML contient un motif réseau ou script interdit (« {forbidden} »)."
-            ));
-        }
-    }
-    Ok(())
 }

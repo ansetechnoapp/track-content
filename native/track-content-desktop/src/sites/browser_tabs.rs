@@ -158,8 +158,8 @@ pub(super) fn clear(path: &Path) -> Result<(), String> {
 }
 
 pub(super) fn clear_validated(path: &Path, session_ids: &[String]) -> Result<(), String> {
-    if let Some(snapshot) = load(path)? {
-        if snapshot
+    if let Some(snapshot) = load(path)?
+        && snapshot
             .pages
             .iter()
             .any(|page| !session_ids.iter().any(|id| id == &page.session_id))
@@ -169,7 +169,6 @@ pub(super) fn clear_validated(path: &Path, session_ids: &[String]) -> Result<(),
                     .into(),
             );
         }
-    }
     clear(path)
 }
 

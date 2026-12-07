@@ -3,13 +3,13 @@
 - **Dossier projet** : `project/00000016/`
 - **projectId** : `projet-93c33ff9-7199-4c6b-9bac-4342b2502069`
 - **Chronologies** : 5
-- **Chutier média** : 32 élément(s) (29 utilisé(s), 3 inutilisé(s))
+- **Chutier média** : 32 élément(s) (30 utilisé(s), 2 inutilisé(s))
 - **Planche-contact visuelle** : `docs/gemini_bridge/context/contact-sheet.jpg` (repères `#01`, `#02`…)
 
 ## 1. Chronologie 01 (`de77dfcf-61b8-49c2-9d62-4d0d590c64fd`)
 
-- **Format** : 1080×1920 · 60.00 i/s · Durée `15:42.969` (943.0 s) · Moteur : PixiJS / WebGL 2 / WebCodecs
-- **Contenu** : 19 piste(s), 67 visuel(s), 79 texte(s), 1 audio(s), 0 marqueur(s)
+- **Format** : 1920×1080 · 60.00 i/s · Durée `15:42.969` (943.0 s) · Moteur : PixiJS / WebGL 2 / WebCodecs
+- **Contenu** : 23 piste(s), 67 visuel(s), 95 texte(s), 1 audio(s), 0 marqueur(s)
 
 ### Audit de rythme automatique
 
@@ -28,7 +28,7 @@
 - **Plan fixe long (16.4 s)** : `06:04.893` -> `06:21.270` (`pixabay-montagne-4553017.jpg`)
 - **Plan fixe long (15.1 s)** : `06:21.270` -> `06:36.330` (`pixabay-montagne-4553017.jpg`)
 - **Plan fixe long (15.1 s)** : `06:36.330` -> `06:51.391` (`pixabay-vallee-5995923.jpg`)
-- **Médias non encore posés** : 3 fichier(s) disponible(s) dans le chutier.
+- **Médias non encore posés** : 2 fichier(s) disponible(s) dans le chutier.
 
 ### Passages horodatés (narration)
 
@@ -93,22 +93,35 @@
 - `00:00.000` -> `00:04.200` [template/agent-tree-minimal/V_Ligne_Conductrice] : 
 - `00:00.000` -> `00:09.000` [template/quiz-mosaic-pop/V_Fond] : 
 - `00:00.000` -> `00:09.000` [template/quiz-mosaic-pop/V_Question] : Quiz · Mosaïque
+- `00:00.000` -> `00:09.000` [template/quiz-scoreboard-express/V_Fond] : 
+- `00:00.000` -> `00:09.000` [template/quiz-scoreboard-express/V_Scoreboard] : SCOREBOARD · MANCHE 01
+- `00:00.120` -> `00:09.000` [template/quiz-scoreboard-express/V_Scoreboard] : +100 PTS
+- `00:00.250` -> `00:09.000` [template/quiz-scoreboard-express/V_Question] : Quel pays remporte cette manche express ?
 - `00:00.300` -> `00:04.200` [template/agent-tree-minimal/V_Typo_Serif] : Complexe au départ.
 - `00:00.300` -> `00:09.000` [template/quiz-mosaic-pop/V_Question] : Quel pays correspond à cet indice visuel ?
+- `00:00.400` -> `00:09.000` [template/quiz-scoreboard-express/V_Scoreboard] : 
 - `00:00.450` -> `00:08.450` [Titres & indices] : CHEVALINE / 5 septembre 2012
+- `00:00.450` -> `00:09.000` [template/quiz-scoreboard-express/V_Scoreboard] : 
 - `00:00.500` -> `00:09.000` [template/quiz-mosaic-pop/V_Tuiles] : 
 - `00:00.650` -> `00:09.000` [template/quiz-mosaic-pop/V_Tuiles] : 
 - `00:00.900` -> `00:05.800` [template/quiz-mosaic-pop/V_Tuiles] : INDICE · TUILES
 - `00:01.100` -> `00:04.200` [template/agent-tree-minimal/V_Typo_Serif] : Net à l’arrivée.
+- `00:01.300` -> `00:05.700` [template/quiz-scoreboard-express/V_Options] : A  |  Sénégal
 - `00:01.400` -> `00:05.800` [template/quiz-mosaic-pop/V_Options] : A · Ghana
+- `00:01.480` -> `00:05.700` [template/quiz-scoreboard-express/V_Options] : B  |  Mali
 - `00:01.650` -> `00:05.800` [template/quiz-mosaic-pop/V_Options] : B · Éthiopie
+- `00:01.660` -> `00:05.700` [template/quiz-scoreboard-express/V_Options] : C  |  Cameroun
 - `00:01.900` -> `00:05.800` [template/quiz-mosaic-pop/V_Options] : C · Sénégal
+- `00:02.500` -> `00:05.700` [template/quiz-scoreboard-express/V_Options] : CHRONO EXPRESS
 - `00:02.700` -> `00:05.800` [template/quiz-mosaic-pop/V_Options] : Choisis avant l’éclat !
+- `00:02.700` -> `00:03.700` [template/quiz-scoreboard-express/V_Options] : 03
 - `00:02.800` -> `00:03.800` [template/quiz-mosaic-pop/V_Options] : 03
+- `00:03.700` -> `00:04.700` [template/quiz-scoreboard-express/V_Options] : 02
 - `00:03.800` -> `00:04.800` [template/quiz-mosaic-pop/V_Options] : 02
 - `00:04.200` -> `00:16.000` [template/agent-tree-minimal/V_Arbre_Bezier] : ●  FABLE 5.2  —  ORCHESTRATEUR
 - `00:04.300` -> `00:16.000` [template/agent-tree-minimal/V_Arbre_Bezier] : 
 - `00:04.600` -> `00:16.000` [template/agent-tree-minimal/V_Cartes_Agents] : OPUS 5.5 · 01
+- `00:04.700` -> `00:05.700` [template/quiz-scoreboard-express/V_Options] : 01
 - `00:04.750` -> `00:16.000` [template/agent-tree-minimal/V_Cartes_Agents] : OPUS 5.5 · 02
 - `00:04.800` -> `00:05.800` [template/quiz-mosaic-pop/V_Options] : 01
 - `00:04.900` -> `00:16.000` [template/agent-tree-minimal/V_Cartes_Agents] : OPUS 5.5 · 03
@@ -116,30 +129,17 @@
 - `00:05.200` -> `00:16.000` [template/agent-tree-minimal/V_Cartes_Agents] : OPUS 5.5 · 05
 - `00:05.350` -> `00:16.000` [template/agent-tree-minimal/V_Cartes_Agents] : OPUS 5.5 · 06
 - `00:05.500` -> `00:16.000` [template/agent-tree-minimal/V_Typo_Serif] : Je n’ai pas réalisé ce film seul.
-- `00:05.800` -> `00:09.000` [template/quiz-mosaic-pop/V_Options] : ÉCLAT · Ghana
-- `00:06.100` -> `00:16.000` [template/agent-tree-minimal/V_Typo_Serif] : Six scènes. Six sous-agents Opus 5.5. Un seul réalisateur.
-- `00:06.350` -> `00:09.000` [template/quiz-mosaic-pop/V_Options] : Trois bandes rouge, jaune et verte centrées sur l’étoile noire.
-- `00:07.400` -> `00:09.000` [template/quiz-mosaic-pop/V_Question] : Tu avais bon ? Commente A, B ou C.
-- `00:52.029` -> `01:02.029` [Titres & indices] : 21 tirs estimés / 60 à 90 secondes
-- `01:25.000` -> `01:37.000` [Titres & indices] : 25 douilles rapportées / 21 tirs estimés
-- `01:41.870` -> `01:44.870` [Titres & indices] : Votre texte
-- `01:45.856` -> `01:51.856` [Titres & indices] : Quatre indices. Zéro certitude.
-- `01:51.856` -> `01:57.856` [Titres & indices] : Trois trajectoires
-- `02:53.522` -> `03:05.522` [Titres & indices] : 15 h — repère rapporté / 15 h 15 — photos rapportées / 15 h 48 — découverte rapportée
-- `03:36.552` -> `03:44.552` [Titres & indices] : BMW dans le talus / Moteur allumé, selon les comptes rendus
-- `03:48.165` -> `03:56.165` [Titres & indices] : Le lieu ne dit pas qui a tiré.
-- `03:50.433` -> `03:59.433` [V_Fond] : 
-- … et 39 autre(s) texte(s) dans `timeline-snapshot.json`.
+- … et 55 autre(s) texte(s) dans `timeline-snapshot.json`.
 
 ## 2. Chronologie 02 (`7fd9d010-67fa-4d3d-b793-cdd982141301`)
 
-- **Format** : 1920×1080 · 60.00 i/s · Durée `00:00.000` (0.0 s) · Moteur : PixiJS / WebGL 2 / WebCodecs
-- **Contenu** : 1 piste(s), 0 visuel(s), 0 texte(s), 0 audio(s), 0 marqueur(s)
+- **Format** : 1920×1080 · 60.00 i/s · Durée `00:40.910` (40.9 s) · Moteur : PixiJS / WebGL 2 / WebCodecs
+- **Contenu** : 2 piste(s), 0 visuel(s), 0 texte(s), 1 audio(s), 0 marqueur(s)
 
 ### Audit de rythme automatique
 
-- Aucun plan fixe >= 15 s ni trou visuel >= 3 s détecté.
-- **Médias non encore posés** : 3 fichier(s) disponible(s) dans le chutier.
+- **Trou visuel sur audio (29.4 s)** : `00:11.550` -> `00:40.910`
+- **Médias non encore posés** : 2 fichier(s) disponible(s) dans le chutier.
 
 ## 3. Chronologie 03 (`4f2e688b-5b3b-4150-8e24-00e2c8bcd515`)
 
@@ -149,7 +149,7 @@
 ### Audit de rythme automatique
 
 - Aucun plan fixe >= 15 s ni trou visuel >= 3 s détecté.
-- **Médias non encore posés** : 3 fichier(s) disponible(s) dans le chutier.
+- **Médias non encore posés** : 2 fichier(s) disponible(s) dans le chutier.
 
 ## 4. Pilote Acte 1 — Chevaline (Script->Video) (`4c8c509b-8212-4ff9-baf2-50e858373cab`)
 
@@ -159,7 +159,7 @@
 ### Audit de rythme automatique
 
 - **Trou visuel sur audio (831.7 s)** : `01:51.272` -> `15:42.969`
-- **Médias non encore posés** : 3 fichier(s) disponible(s) dans le chutier.
+- **Médias non encore posés** : 2 fichier(s) disponible(s) dans le chutier.
 
 ### Passages horodatés (narration)
 
@@ -261,13 +261,13 @@
 ### Audit de rythme automatique
 
 - Aucun plan fixe >= 15 s ni trou visuel >= 3 s détecté.
-- **Médias non encore posés** : 3 fichier(s) disponible(s) dans le chutier.
+- **Médias non encore posés** : 2 fichier(s) disponible(s) dans le chutier.
 
 ## Chutier média du projet (repères `contact-sheet.jpg`)
 
 | Repère | Nom | Type | Détails | Utilisation |
 |---|---|---|---|---|
-| #01 | `voicebooking-guy-partition-a.wav` | audio | 29.4 s | Inutilisé |
+| #01 | `voicebooking-guy-partition-a.wav` | audio | 29.4 s | Utilisé (1×) |
 | #02 | `voicebooking-lucile-partition-b.wav` | audio | 32.9 s | Inutilisé |
 | #03 | `narration.mp3` | audio | 6.2 s | Inutilisé |
 | #04 | `narration-v2-duo.mp3` | audio | 943.0 s | Utilisé (2×) |

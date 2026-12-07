@@ -169,7 +169,7 @@ pub(super) fn draw_audio_track_header(
 fn header_fill(row: &HeaderRow<'_>) -> egui::Color32 {
     if row.muted {
         darken_color(PANEL(), 0.5)
-    } else if row.index % 2 == 0 {
+    } else if row.index.is_multiple_of(2) {
         PANEL()
     } else {
         GUTTER()

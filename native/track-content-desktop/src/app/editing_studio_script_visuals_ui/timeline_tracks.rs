@@ -244,7 +244,7 @@ pub(super) fn draw_timeline_tracks(
                     (pointer_pos.x - ruler_canvas.left()).max(0.0) as f64 / scale as f64;
                 paint_ruler_scrub_indicator(
                     ui,
-                    &ui.painter(),
+                    ui.painter(),
                     visible_ruler,
                     full_canvas,
                     pointer_pos,
@@ -585,7 +585,7 @@ fn draw_script_track(
                 (response.interact_pointer_pos(), response.total_drag_delta())
             {
                 paint_drag_delta_badge(
-                    &ui.painter(),
+                    ui.painter(),
                     pointer_pos,
                     delta.x as f64 / scale.max(0.01) as f64,
                     false,
@@ -888,7 +888,7 @@ fn draw_waveform_track(
                 ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
                 if let Some(pointer_pos) = response.interact_pointer_pos() {
                     paint_drag_delta_badge(
-                        &ui.painter(),
+                        ui.painter(),
                         pointer_pos,
                         total_delta.x as f64 / scale.max(0.01) as f64,
                         workspace.composition.timeline_drag_rejected(),
@@ -1025,8 +1025,7 @@ fn draw_visuals_track(
             && ctx
                 .input(|i| i.pointer.interact_pos())
                 .is_some_and(|p| target.contains(p))
-        {
-            if let Some(cid) = state.dragging_candidate_id.clone() {
+            && let Some(cid) = state.dragging_candidate_id.as_ref().cloned() {
                 timeline::add_candidate_to_passage(
                     document,
                     state,
@@ -1037,7 +1036,6 @@ fn draw_visuals_track(
                     workspace,
                 );
             }
-        }
     }
 
     if passages.is_empty() && document.placements.is_empty() {
@@ -1050,7 +1048,7 @@ fn draw_visuals_track(
         );
     }
     if !state.research_track_locked
-        && let Some(cid) = state.dragging_candidate_id.clone()
+        && let Some(cid) = state.dragging_candidate_id.as_ref().cloned()
         && ctx.input(|i| i.pointer.button_released(egui::PointerButton::Primary))
         && let Some(pointer) = ctx.input(|i| i.pointer.interact_pos())
         && row.contains(pointer)
@@ -1307,7 +1305,7 @@ fn draw_visuals_track(
                 (response.interact_pointer_pos(), response.total_drag_delta())
             {
                 paint_drag_delta_badge(
-                    &ui.painter(),
+                    ui.painter(),
                     pointer_pos,
                     delta.x as f64 / scale.max(0.01) as f64,
                     false,
@@ -1331,8 +1329,7 @@ fn draw_visuals_track(
             && ctx
                 .input(|i| i.pointer.interact_pos())
                 .is_some_and(|p| segment.contains(p))
-        {
-            if let Some(cid) = state.dragging_candidate_id.clone() {
+            && let Some(cid) = state.dragging_candidate_id.as_ref().cloned() {
                 timeline::replace_placement_candidate(
                     document,
                     state,
@@ -1340,7 +1337,6 @@ fn draw_visuals_track(
                     &cid,
                 );
             }
-        }
     }
 
     if let Some(id) = split_target_id {
@@ -1643,7 +1639,7 @@ fn draw_active_composition_tracks(
                 && let Some(delta) = response.total_drag_delta()
             {
                 paint_drag_delta_badge(
-                    &ui.painter(),
+                    ui.painter(),
                     pointer_pos,
                     delta.x as f64 / scale.max(0.01) as f64,
                     invalid_target,

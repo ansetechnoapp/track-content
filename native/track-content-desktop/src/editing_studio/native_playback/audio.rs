@@ -516,7 +516,7 @@ mod output {
             let mut observed_meter_epoch = 0u64;
             let stream = device
                 .build_output_stream(
-                    config.clone(),
+                    config,
                     move |output: &mut [f32], info| {
                         while let Ok(next_plan) = plan_rx.try_recv() {
                             plan = next_plan;

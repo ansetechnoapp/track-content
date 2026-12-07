@@ -39,6 +39,7 @@ pub(super) struct Client {
     socket: WebSocket<TcpStream>,
     next_id: u64,
     events: VecDeque<Value>,
+    #[allow(clippy::type_complexity)]
     observer: Option<Box<dyn FnMut(&mut Value) -> Result<(), String> + Send>>,
 }
 

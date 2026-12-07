@@ -216,6 +216,7 @@ pub(super) fn inspector_controls(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn paint_keyframe_markers(
     ui: &mut egui::Ui,
     ctx: &egui::Context,

@@ -1,0 +1,378 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import StudioPreviewStage from '../StudioPreviewStage.svelte';
+  import VisualsTimeline from './VisualsTimeline.svelte';
+  import {
+    candidateMediaPath,
+    candidatePreviewUrl as helperCandidatePreviewUrl,
+    resolveDefaultTransferTrackId,
+  } from './visualsTimelineHelpers';
+  import { visuals } from '../../../lib/visualsStore.svelte';
+  import { studio } from '../../../lib/studio.svelte';
+  import { bridge } from '../../../lib/ipc';
+  import type { ScriptVisualCandidate } from '../../../lib/visualsTypes';
+
+  let rootEl = $state<HTMLElement | null>(null);
+  let rootWidth = $state(1200);
+  const timelineHeight = $derived(visuals.timelineHeightOverride ?? 260);
+
+  function startTimelineResize(e: PointerEvent): void {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = timelineHeight;
+    const onMove = (ev: PointerEvent) => {
+      visuals.setTimelineHeight(startH - (ev.clientY - startY));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }
+
+  const compact = $derived(rootWidth < 876);
+  const document = $derived(visuals.state?.document ?? null);
+  const candidates = $derived(document?.candidates ?? []);
+  const passages = $derived(document?.passages ?? []);
+  const placements = $derived(document?.placements ?? []);
+  const selectedCandidate = $derived(candidates.find((item) => item.candidate_id === visuals.selectedCandidateId) ?? null);
+  const selectedPassage = $derived(passages.find((item) => item.passage_id === visuals.selectedPassageId) ?? null);
+  const selectedPlacement = $derived(placements.find((item) => item.placement_id === visuals.selectedPlacementId) ?? null);
+
+  onMount(() => {
+    void visuals.refresh();
+  });
+
+  $effect(() => {
+    const compositionId = studio.activeCompId;
+    if (compositionId) void visuals.refresh();
+  });
+
+  $effect(() => {
+    if (!rootEl) return;
+    const observer = new ResizeObserver((entries) => {
+      rootWidth = entries[0]?.contentRect.width ?? 1200;
+    });
+    observer.observe(rootEl);
+    return () => observer.disconnect();
+  });
+
+  function selectSection(section: 'visuals' | 'script_passages' | 'skills'): void {
+    visuals.section = section;
+  }
+
+  function candidateFilter(candidate: ScriptVisualCandidate): boolean {
+    if (visuals.galleryFilter === 'all') return true;
+    if (visuals.galleryFilter === 'media') return ['image', 'video'].includes(candidate.kind);
+    if (visuals.galleryFilter === 'web_references') return candidate.kind === 'reference';
+    if (visuals.galleryFilter === 'agent') return candidate.origin === 'agent';
+    return candidate.origin === 'user_submitted';
+  }
+
+  function candidatePreviewUrl(candidate: ScriptVisualCandidate | null): string {
+    return helperCandidatePreviewUrl(candidate, (p) => bridge.mediaUrl(p));
+  }
+
+  function originLabel(origin: string): string {
+    return origin === 'agent' ? 'Agent · Recommandé' : 'Mes médias';
+  }
+
+  function formatSec(us: number | null | undefined): string {
+    const sec = Math.max(0, us ?? 0) / 1_000_000;
+    return `${sec.toFixed(1)}s`;
+  }
+
+  function placeCandidateOnTimeline(candidate: ScriptVisualCandidate): void {
+    visuals.selectedCandidateId = candidate.candidate_id;
+    const targetPassage = selectedPassage ?? passages[0] ?? null;
+    if (!targetPassage) return;
+    void visuals.apply([
+      {
+        op: 'create_placement_from_passage',
+        candidate_id: candidate.candidate_id,
+        passage_id: targetPassage.passage_id,
+      },
+    ]);
+  }
+</script>
+
+<div class="studio-root visuals-root" bind:this={rootEl} tabindex="-1">
+  <header class="visuals-header">
+    <nav class="visuals-tabs" aria-label="Sections Visuels">
+      <button class:active={visuals.section === 'visuals'} onclick={() => selectSection('visuals')}>Visuels</button>
+      <button class:active={visuals.section === 'script_passages'} onclick={() => selectSection('script_passages')}>Script &amp; Passages</button>
+      <button class:active={visuals.section === 'skills'} onclick={() => selectSection('skills')}>Skills</button>
+    </nav>
+    <div class="visuals-counts">
+      {visuals.state?.candidateCount ?? 0} propositions · {visuals.state?.placementCount ?? 0} placements · {visuals.state?.toIllustrateCount ?? 0} à illustrer
+    </div>
+    <div
+      class="quality-badge"
+      class:bad={!visuals.state?.check.passed}
+      title={visuals.state?.check.errors.map((item) => item.message).join('\n') ?? 'Contrôle qualité'}
+    >
+      Contrôle qualité{visuals.state?.check.errors?.length ? ` : ${visuals.state.check.errors.length} erreur(s)` : ''}
+    </div>
+  </header>
+
+  {#if visuals.externalRevisionPending}
+    <div class="revision-banner">
+      Une révision externe est disponible; le brouillon local est conservé.
+      <button class="btn xs" onclick={() => { visuals.externalRevisionPending = false; void visuals.refresh(); }}>Recharger</button>
+    </div>
+  {/if}
+
+  {#if visuals.loading && !visuals.state}
+    <div class="empty-state">Chargement des visuels…</div>
+  {:else if visuals.error}
+    <div class="empty-state error">{visuals.error}</div>
+  {:else if visuals.section === 'visuals'}
+    {#if compact}
+      <div class="compact-tabs">
+        {#each ['gallery', 'preview', 'inspector'] as pane}
+          <button class:active={visuals.compactPanel === pane} onclick={() => (visuals.compactPanel = pane as 'gallery' | 'preview' | 'inspector')}>
+            {pane === 'gallery' ? 'Galerie' : pane === 'preview' ? 'Lecteur' : 'Inspecteur'}
+          </button>
+        {/each}
+      </div>
+    {/if}
+    <div class="visuals-columns" class:compact>
+      <section class="studio-island gallery" class:hidden-pane={compact && visuals.compactPanel !== 'gallery'}>
+        <div class="panel-title">Galerie visuelle <span class="count-sub">{candidates.length} visuel(s)</span></div>
+        <div class="gallery-filters">
+          {#each [
+            { id: 'all', label: `Tout ${candidates.length}` },
+            { id: 'media', label: 'Médias' },
+            { id: 'web_references', label: 'Réf. web' },
+            { id: 'agent', label: 'Agent' },
+            { id: 'user_submitted', label: 'Mes médias' },
+          ] as filter}
+            <button class:active={visuals.galleryFilter === filter.id} onclick={() => (visuals.galleryFilter = filter.id as typeof visuals.galleryFilter)}>{filter.label}</button>
+          {/each}
+        </div>
+        <div class="gallery-search"><input class="text-input" placeholder="Rechercher…" bind:value={visuals.gallerySearch} /></div>
+        <div class="gallery-import">
+          <button class="btn sm" disabled={visuals.busy} onclick={() => void visuals.pickLocalMedia()}>
+            ＋ Importer un fichier
+          </button>
+          <div class="url-import">
+            <input class="text-input" placeholder="https://…" bind:value={visuals.importUrlDraft} />
+            <button class="btn sm" disabled={visuals.busy || !visuals.importUrlDraft.trim()} onclick={() => void visuals.importUrl()}>
+              Ajouter
+            </button>
+          </div>
+        </div>
+        <div class="gallery-cards">
+          {#each candidates.filter((candidate) => candidateFilter(candidate) && candidate.label.toLowerCase().includes(visuals.gallerySearch.toLowerCase())) as candidate (candidate.candidate_id)}
+            {@const thumbUrl = candidatePreviewUrl(candidate)}
+            <div
+              class="candidate-card"
+              class:selected={visuals.selectedCandidateId === candidate.candidate_id}
+              role="button"
+              tabindex="0"
+              draggable="true"
+              ondragstart={(e) => {
+                if (!e.dataTransfer) return;
+                e.dataTransfer.effectAllowed = 'copy';
+                e.dataTransfer.setData(
+                  'application/x-tc-visual-candidate',
+                  JSON.stringify({
+                    candidateId: candidate.candidate_id,
+                    label: candidate.label,
+                    kind: candidate.kind,
+                    localPath: candidateMediaPath(candidate),
+                  }),
+                );
+              }}
+              onclick={() => (visuals.selectedCandidateId = candidate.candidate_id)}
+              onkeydown={(e) => e.key === 'Enter' && (visuals.selectedCandidateId = candidate.candidate_id)}
+            >
+              <div class="candidate-thumb">
+                {#if thumbUrl && candidate.kind === 'video'}
+                  <video src={thumbUrl} muted preload="metadata" draggable="false"></video>
+                {:else if thumbUrl}
+                  <img src={thumbUrl} alt={candidate.label} loading="lazy" draggable="false" />
+                {:else}
+                  <span class="thumb-fallback">{candidate.kind}</span>
+                {/if}
+              </div>
+              <div class="candidate-body">
+                <strong class="candidate-title" title={candidate.label}>{candidate.label}</strong>
+                <small class="candidate-origin">{originLabel(candidate.origin)}</small>
+                <button
+                  class="btn xs place-btn"
+                  disabled={visuals.busy || passages.length === 0}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    placeCandidateOnTimeline(candidate);
+                  }}
+                >
+                  Placer sur la timeline
+                </button>
+              </div>
+            </div>
+          {/each}
+          {#if candidates.length === 0}
+            <div class="empty-state">Aucun candidat visuel.</div>
+          {/if}
+        </div>
+      </section>
+
+      <section class="studio-island preview" class:hidden-pane={compact && visuals.compactPanel !== 'preview'}>
+        <StudioPreviewStage />
+      </section>
+
+      <section class="studio-island inspector" class:hidden-pane={compact && visuals.compactPanel !== 'inspector'}>
+        <div class="panel-title">Détails du visuel</div>
+        {#if selectedCandidate}
+          {@const inspUrl = candidatePreviewUrl(selectedCandidate)}
+          {@const localPath = candidateMediaPath(selectedCandidate)}
+          <div class="inspect-block">
+            <div class="panel-eyebrow">Aperçu du média</div>
+            {#if inspUrl && selectedCandidate.kind === 'video'}
+              <!-- svelte-ignore a11y_media_has_caption -->
+              <video class="inspector-media" src={inspUrl} controls preload="metadata"></video>
+            {:else if inspUrl}
+              <img class="inspector-media" src={inspUrl} alt={selectedCandidate.label} />
+            {/if}
+            <strong class="inspect-name">{selectedCandidate.label}</strong>
+            {#if selectedCandidate.rationale}<p class="sec">{selectedCandidate.rationale}</p>{/if}
+            {#if localPath}
+              <div class="inspect-path mono" title={localPath}>{localPath}</div>
+            {/if}
+            {#if selectedCandidate.source_url}<small class="sec">{selectedCandidate.source_url}</small>{/if}
+            {#if selectedCandidate && selectedPassage}
+              <button
+                class="btn sm primary"
+                style="margin-top:8px;"
+                disabled={visuals.busy}
+                onclick={() => placeCandidateOnTimeline(selectedCandidate)}
+              >
+                Placer sur la piste active de la timeline
+              </button>
+            {/if}
+          </div>
+        {/if}
+        {#if selectedPassage}
+          <div class="inspect-block">
+            <div class="panel-eyebrow">Passage lié</div>
+            <p class="passage-preview">{selectedPassage.text}</p>
+            <div class="sec">{selectedPassage.timing_basis} · {formatSec(selectedPassage.start_us)} – {formatSec(selectedPassage.end_us)}</div>
+          </div>
+        {/if}
+        {#if selectedPlacement}
+          <div class="inspect-block">
+            <div class="panel-eyebrow">Synchroniser et transférer</div>
+            <div class="inspect-actions">
+              <button
+                class="btn sm"
+                disabled={visuals.busy}
+                onclick={() => void visuals.apply([{ op: 'set_placement_review_state', placement_id: selectedPlacement!.placement_id, review_state: 'approved' }])}
+              >
+                Valider ce placement
+              </button>
+              <button
+                class="btn sm primary"
+                disabled={visuals.busy}
+                onclick={() => void visuals.transfer(selectedPlacement!.placement_id, visuals.targetTrackId || resolveDefaultTransferTrackId(studio.activeComp))}
+              >
+                Transférer vers le montage
+              </button>
+              <button
+                class="btn sm"
+                disabled={visuals.busy}
+                onclick={() => void visuals.deleteSelectedPlacement()}
+              >
+                Supprimer ce placement
+              </button>
+            </div>
+          </div>
+        {/if}
+      </section>
+    </div>
+  {:else if visuals.section === 'script_passages'}
+    <section class="studio-island sections-full">
+      <div class="panel-title">Script &amp; Passages ({passages.length})</div>
+      {#each passages as passage (passage.passage_id)}
+        <button class="passage-row" class:selected={visuals.selectedPassageId === passage.passage_id} onclick={() => (visuals.selectedPassageId = passage.passage_id)}>
+          <strong>{passage.act_label || passage.act_id || 'Passage'} · {formatSec(passage.start_us)}–{formatSec(passage.end_us)}</strong>
+          <span>{passage.text}</span>
+        </button>
+      {/each}
+      {#if passages.length === 0}<div class="empty-state">Aucun passage synchronisé.</div>{/if}
+    </section>
+  {:else}
+    <section class="studio-island sections-full">
+      <div class="panel-title">Skills · Recherche visuelle</div>
+      <div class="empty-state">Le catalogue VisualResearch est disponible via les API `studio.skills.*`.</div>
+    </section>
+  {/if}
+
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="row-resizer"
+    title="Glisser pour redimensionner la timeline (double-clic pour réinitialiser)"
+    onpointerdown={startTimelineResize}
+    ondblclick={() => visuals.setTimelineHeight(260)}
+  ></div>
+
+  <div class="visuals-timeline-wrap" style={`height:${timelineHeight}px; flex:0 0 auto;`}>
+    <VisualsTimeline />
+  </div>
+</div>
+
+<style>
+  .visuals-root { display:flex; flex-direction:column; gap:6px; min-height:0; height:100%; padding:8px; }
+  .visuals-header { height:42px; flex:0 0 auto; display:flex; align-items:center; gap:10px; min-width:0; }
+  .visuals-tabs { display:flex; gap:4px; }
+  .visuals-tabs button,.compact-tabs button { border:0; background:transparent; color:var(--text-secondary); padding:8px 10px; border-radius:6px; cursor:pointer; }
+  .visuals-tabs button.active,.compact-tabs button.active { color:var(--accent); background:var(--bg-selection); font-weight:600; }
+  .visuals-counts { margin-left:auto; font-size:12px; color:var(--text-secondary); }
+  .quality-badge { border-radius:999px; padding:5px 9px; background:color-mix(in srgb, var(--success) 16%, transparent); color:var(--success); font-size:11px; font-weight:600; }
+  .quality-badge.bad { background:var(--error-soft); color:var(--error); }
+  .revision-banner { grid-row:1; grid-column:1/-1; position:absolute; z-index:20; left:16px; right:16px; top:58px; background:var(--bg-panel); border:1px solid var(--border); border-radius:8px; padding:8px 10px; }
+  .visuals-columns { display:grid; grid-template-columns:minmax(310px,.36fr) minmax(260px,1fr) minmax(300px,.30fr); gap:8px; flex:1 1 auto; min-height:0; }
+  .visuals-columns.compact { grid-template-columns:minmax(0,1fr); }
+  .studio-island { background:var(--bg-panel); border:1px solid var(--border-subtle); border-radius:8px; min-height:0; overflow:auto; }
+  .gallery,.inspector { padding:10px; }
+  .preview { overflow:hidden; display:flex; flex-direction:column; }
+  .hidden-pane { display:none; }
+  .compact-tabs { display:flex; gap:4px; height:38px; }
+  .panel-title { font-weight:700; margin-bottom:8px; display:flex; align-items:baseline; gap:8px; }
+  .count-sub { font-size:11px; font-weight:500; color:var(--text-muted); }
+  .gallery-search { margin-bottom:8px; }
+  .gallery-search .text-input { width:100%; }
+  .gallery-import { display:flex; flex-direction:column; gap:6px; margin-bottom:8px; }
+  .url-import { display:flex; gap:6px; }
+  .url-import .text-input { flex:1; min-width:0; }
+  .gallery-filters { display:flex; gap:4px; flex-wrap:wrap; margin-bottom:8px; }
+  .gallery-filters button { border:1px solid var(--border); border-radius:999px; background:var(--bg-surface); color:var(--text-secondary); padding:4px 8px; font-size:10.5px; cursor:pointer; }
+  .gallery-filters button.active { border-color:var(--accent); background:var(--bg-selection); color:var(--accent); font-weight:600; }
+  .gallery-cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(136px,1fr)); gap:8px; }
+  .candidate-card { text-align:left; display:flex; flex-direction:column; border:1px solid var(--border); border-radius:8px; background:var(--bg-surface); color:var(--text-primary); overflow:hidden; cursor:pointer; }
+  .candidate-card.selected { border:2px solid var(--accent); box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent); }
+  .candidate-thumb { width:100%; aspect-ratio:16/9; background:var(--bg-app); overflow:hidden; display:grid; place-items:center; }
+  .candidate-thumb img, .candidate-thumb video { width:100%; height:100%; object-fit:cover; display:block; }
+  .thumb-fallback { font-size:10px; text-transform:uppercase; color:var(--text-muted); }
+  .candidate-body { padding:6px 7px; display:flex; flex-direction:column; gap:4px; }
+  .candidate-title { font-size:11.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .candidate-origin { font-size:10px; color:var(--text-muted); }
+  .place-btn { width:100%; margin-top:2px; }
+  .inspect-block { border-top:1px solid var(--separator); padding:10px 0; display:flex; flex-direction:column; gap:6px; }
+  .inspect-block:first-of-type { border-top:none; padding-top:2px; }
+  .inspector-media { width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:7px; background:var(--bg-app); border:1px solid var(--border-subtle); }
+  .inspect-name { font-size:12.5px; word-break:break-word; }
+  .inspect-path { font-size:10px; color:var(--text-muted); word-break:break-all; }
+  .passage-preview { margin:0; font-size:12px; line-height:1.45; color:var(--text-primary); }
+  .inspect-actions { display:flex; flex-wrap:wrap; gap:6px; }
+  .sections-full { grid-row:auto; height:100%; padding:12px; }
+  .passage-row { width:100%; display:flex; flex-direction:column; gap:4px; text-align:left; margin:4px 0; border:1px solid var(--border); background:var(--bg-surface); color:var(--text-primary); border-radius:8px; padding:8px; cursor:pointer; }
+  .passage-row.selected { border:2px solid var(--accent); background:var(--bg-selection); box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent); }
+  .row-resizer { height:5px; flex:0 0 auto; cursor:ns-resize; border-radius:4px; background:transparent; transition:background .15s; }
+  .row-resizer:hover { background:color-mix(in srgb, var(--accent) 35%, transparent); }
+  .visuals-timeline-wrap { min-height:190px; overflow:visible; display:flex; flex-direction:column; }
+  .empty-state { flex:1; display:grid; place-items:center; min-height:120px; color:var(--text-secondary); }
+  .empty-state.error { color:var(--error); }
+</style>

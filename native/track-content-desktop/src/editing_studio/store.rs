@@ -1655,6 +1655,7 @@ impl StudioStore {
         &self,
         request: &PresentRequest,
     ) -> Result<Option<Version>, String> {
+        #[allow(clippy::type_complexity)]
         let existing: Option<(
             String,
             String,
@@ -1980,6 +1981,7 @@ impl Drop for StagingPath {
         let _ = std::fs::remove_file(&self.0);
     }
 }
+#[allow(clippy::too_many_arguments)]
 pub(super) fn insert_event(
     tx: &Transaction<'_>,
     project_id: &str,

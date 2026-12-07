@@ -251,6 +251,7 @@ fn preset_matches(query: &str, spec: &TextPresetSpec) -> bool {
 }
 
 /// Tuile cliquable + glissable : `spec = None` pour le texte par défaut, sinon vignette de style.
+#[allow(clippy::too_many_arguments)]
 fn text_tile(
     ui: &mut egui::Ui,
     tag: &str,

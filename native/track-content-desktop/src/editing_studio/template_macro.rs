@@ -877,8 +877,8 @@ fn resolve_brick_track(
         return Ok(track.track_id.clone());
     }
     composition.prune_empty_template_tracks();
-    if composition.tracks.len() >= 26 {
-        if let Some(pooled) = composition.tracks.iter().find(|track| {
+    if composition.tracks.len() >= 26
+        && let Some(pooled) = composition.tracks.iter().find(|track| {
             (track.name.starts_with("brique/") || track.name.starts_with("template/"))
                 && !super::template_manifest::is_backdrop_track_name(
                     track.name.rsplit('/').next().unwrap_or(""),
@@ -890,7 +890,6 @@ fn resolve_brick_track(
         }) {
             return Ok(pooled.track_id.clone());
         }
-    }
     if composition.tracks.len() >= super::MAX_COMPOSITION_TRACKS {
         return Err(super::track_limit_reached_message());
     }
@@ -954,7 +953,7 @@ fn legacy_generated_keyframe_ids(
                 .as_ref()
                 .and_then(|key| instance.parameters.get(key))
                 .is_some_and(Value::is_null)
-            && media_placeholder_label(&manifest, recipe, &instance.parameters).is_none()
+            && media_placeholder_label(manifest, recipe, &instance.parameters).is_none()
         {
             continue;
         }
@@ -1202,6 +1201,7 @@ fn build_media_placeholder(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_recipe_clip(
     composition: &Composition,
     manifest: &TemplateManifest,
@@ -2552,7 +2552,7 @@ mod tests {
                     instance.member_clip_ids.len(),
                     instance.role_clip_ids.values().map(Vec::len).sum::<usize>()
                 );
-                assert_eq!(instance.is_collapsed, true);
+                assert!(instance.is_collapsed);
                 let patterned = composition
                     .text_clips
                     .iter()
@@ -3062,7 +3062,7 @@ mod tests {
             style.box_style.as_ref().and_then(|b| b.width_percent),
             f64::from(composition.width),
         );
-        assert!(computed < 96.0 && computed >= 24.0, "got {computed}");
+        assert!((24.0..96.0).contains(&computed), "got {computed}");
         let kf = super::compile_keyframe(
             &composition,
             &manifest.timeline_recipe.clips[1].keyframes[0],

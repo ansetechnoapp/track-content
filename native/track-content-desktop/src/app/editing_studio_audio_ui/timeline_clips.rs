@@ -57,6 +57,7 @@ struct DuckView {
     windows: Vec<(i64, i64)>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_audio_clips(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -1181,6 +1182,7 @@ fn handle_fade_drag(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_envelope_drag(
     ui: &mut egui::Ui,
     ctx: &egui::Context,

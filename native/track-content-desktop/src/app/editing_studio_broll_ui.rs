@@ -32,6 +32,7 @@ pub(super) struct BrollAssemblyUiState {
     source_warnings: Vec<String>,
     source_error: Option<String>,
     source_loading: bool,
+    #[allow(clippy::type_complexity)]
     source_receiver: Option<Receiver<Result<(Vec<BrollSource>, Vec<String>), String>>>,
     voice_pause_ends_us: Vec<i64>,
     voice_error: Option<String>,
@@ -111,13 +112,13 @@ pub(super) fn begin_broll_assembly(
         return;
     }
     state.reset();
-    let (start_us, end_us) = active_range(editor, &composition);
+    let (start_us, end_us) = active_range(editor, composition);
     state.project_id.clone_from(&composition.project_id);
     state.composition_id.clone_from(&composition.composition_id);
     state.edit_revision = editor.edit_revision();
     state.start_us = start_us;
     state.duration_seconds = end_us.saturating_sub(start_us).max(0) as f64 / 1_000_000.0;
-    state.target_track_id = choose_target_track(&composition, start_us, end_us);
+    state.target_track_id = choose_target_track(composition, start_us, end_us);
     state.active = true;
     state.error = None;
     state.preview_plan = None;
@@ -741,6 +742,7 @@ fn refresh_preview(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn paint_ghost_preview(
     painter: &egui::Painter,
     clip_rect: egui::Rect,
@@ -865,7 +867,7 @@ fn source_thumbnail_button(
         .on_hover_text({
             let mut tooltip = asset.name.clone();
             if let Some(warning) = source.warning.as_ref() {
-                tooltip.push_str("\n");
+                tooltip.push('\n');
                 tooltip.push_str(warning);
             }
             tooltip
@@ -1133,26 +1135,6 @@ fn short_name(name: &str) -> String {
         .and_then(|stem| stem.to_str())
         .unwrap_or(name);
     stem.chars().take(12).collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::should_follow_playhead;
-
-    #[test]
-    fn broll_range_stays_stable_during_playback_without_in_out() {
-        assert!(!should_follow_playhead(true, false));
-    }
-
-    #[test]
-    fn explicit_in_out_range_remains_authoritative_during_playback() {
-        assert!(should_follow_playhead(true, true));
-    }
-
-    #[test]
-    fn paused_broll_mode_follows_a_manual_playhead_seek() {
-        assert!(should_follow_playhead(false, false));
-    }
 }
 fn poll_broll_workers(
     editor: &mut CompositionEditorState,
@@ -1502,5 +1484,25 @@ fn start_apply(
         state.error = Some(format!(
             "Impossible de démarrer l’assemblage B-roll : {error}"
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_follow_playhead;
+
+    #[test]
+    fn broll_range_stays_stable_during_playback_without_in_out() {
+        assert!(!should_follow_playhead(true, false));
+    }
+
+    #[test]
+    fn explicit_in_out_range_remains_authoritative_during_playback() {
+        assert!(should_follow_playhead(true, true));
+    }
+
+    #[test]
+    fn paused_broll_mode_follows_a_manual_playhead_seek() {
+        assert!(should_follow_playhead(false, false));
     }
 }

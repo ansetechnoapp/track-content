@@ -349,17 +349,16 @@ pub fn validate_catalog(input: &[ContentMediaRecord]) -> Result<Vec<ContentMedia
                 ));
             }
         }
-        if let Some(lineage) = &item.lineage {
-            if lineage.parent_media_id.is_empty()
+        if let Some(lineage) = &item.lineage
+            && (lineage.parent_media_id.is_empty()
                 || lineage.parent_media_id == item.media_id
-                || !TREATMENTS.contains(&lineage.treatment.as_str())
+                || !TREATMENTS.contains(&lineage.treatment.as_str()))
             {
                 return Err(format!(
                     "Lignée invalide pour le média dérivé {}.",
                     item.media_id
                 ));
             }
-        }
         item.classification = if item.segments.is_empty() {
             "unclassified"
         } else {
@@ -368,14 +367,13 @@ pub fn validate_catalog(input: &[ContentMediaRecord]) -> Result<Vec<ContentMedia
         .to_owned();
     }
     for item in &records {
-        if let Some(lineage) = &item.lineage {
-            if !media_ids.contains(&lineage.parent_media_id) {
+        if let Some(lineage) = &item.lineage
+            && !media_ids.contains(&lineage.parent_media_id) {
                 return Err(format!(
                     "Le média parent {} du dérivé {} est absent du catalogue.",
                     lineage.parent_media_id, item.media_id
                 ));
             }
-        }
     }
     Ok(records)
 }
@@ -446,8 +444,8 @@ pub fn reconcile_catalog(
             );
         }
     }
-    if let Some(workflow) = content.get("workflow").and_then(Value::as_object) {
-        if let Some(media) = workflow.get("media").and_then(Value::as_array) {
+    if let Some(workflow) = content.get("workflow").and_then(Value::as_object)
+        && let Some(media) = workflow.get("media").and_then(Value::as_array) {
             for item in media {
                 let Some(id) = item
                     .get("id")
@@ -477,7 +475,6 @@ pub fn reconcile_catalog(
                 );
             }
         }
-    }
     for item in desktop_asset_rows {
         let Some(id) = item
             .get("assetId")

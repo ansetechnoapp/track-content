@@ -279,6 +279,7 @@ pub(super) fn is_voice_track_name(name: &str) -> bool {
     lower.contains("voix") || lower.contains("voice")
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn audio_workbench_ui(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -502,6 +503,7 @@ fn native_preview_rect(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn audio_workbench_full(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -715,6 +717,7 @@ fn audio_workbench_full(
     native_preview_rect(editor_ui, preview_rect)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn audio_workbench_compact(
     ui: &mut egui::Ui,
     ctx: &egui::Context,

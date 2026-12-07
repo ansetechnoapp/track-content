@@ -190,7 +190,7 @@ pub fn edit(request_path: &str) -> Result<(), String> {
         request
             .skill
             .as_ref()
-            .map(|skill| skill_input_from(skill))
+            .map(skill_input_from)
             .ok_or_else(|| "skill est obligatoire pour cette action.".to_owned())
     };
     let result = match request.action {

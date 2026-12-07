@@ -23,7 +23,8 @@ mod comparison;
 #[path = "agent_context_share/share_menu.rs"]
 mod share_menu;
 
-pub(super) use comparison::{ComparisonExampleTarget, comparison_instant_payload};
+pub(crate) use comparison::ComparisonExampleTarget;
+pub(super) use comparison::comparison_instant_payload;
 pub(super) use continue_cuts::{continue_cuts_availability, continue_cuts_payload};
 pub(super) use share_menu::share_mode_icon_button;
 
@@ -74,6 +75,130 @@ pub(super) struct ShareBundle {
     pub(super) clipboard_text: String,
     clipboard_task_prompt: Option<String>,
     target_label: String,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ComparisonShareReceipt {
+    pub folder: PathBuf,
+    pub manifest_path: PathBuf,
+    pub summary_path: PathBuf,
+    pub clipboard_text: String,
+    pub target_label: String,
+    pub extra_frame_paths: Vec<(String, PathBuf)>,
+}
+
+pub(crate) fn share_comparison_bundle_sync(
+    project_title: &str,
+    composition: &Composition,
+    playhead_us: i64,
+    montage_png: Vec<u8>,
+    examples: &[ComparisonExampleTarget],
+) -> Result<ComparisonShareReceipt, String> {
+    let (sender, receiver) = mpsc::channel();
+    let _ = sender.send(Ok(montage_png));
+    let payload = comparison::comparison_instant_payload(
+        project_title,
+        composition,
+        composition.revision,
+        false,
+        playhead_us,
+        receiver,
+        examples,
+    )?;
+    let root = crate::desktop_data::root()?.join("agent-context-shares");
+    let bundle = export_bundle_to(&root, payload, now_unix_ms())?;
+    Ok(ComparisonShareReceipt {
+        folder: bundle.folder,
+        manifest_path: bundle.manifest_path,
+        summary_path: bundle.summary_path,
+        clipboard_text: bundle.clipboard_text,
+        target_label: bundle.target_label,
+        extra_frame_paths: bundle.extra_frame_paths,
+    })
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ReviewInstantShareReceipt {
+    pub folder: PathBuf,
+    pub manifest_path: PathBuf,
+    pub summary_path: PathBuf,
+    pub clipboard_text: String,
+    pub target_label: String,
+}
+
+/// Partage synchrone d’un instant de revue vidéo pour l’UI v2 (`--ui=v2`),
+/// même charge utile et même dossier de partage que le bouton `Partager cet
+/// instant` d’egui.
+pub(crate) fn share_review_instant_sync(
+    project_title: &str,
+    project_id: &str,
+    render_id: &str,
+    version: &Version,
+    frame: FramePoint,
+) -> Result<ReviewInstantShareReceipt, String> {
+    let payload = review_instant_payload(
+        project_title,
+        project_id,
+        "editing-studio.video-review",
+        render_id,
+        version,
+        frame,
+    )?;
+    let root = crate::desktop_data::root()?.join("agent-context-shares");
+    let bundle = export_bundle_to(&root, payload, now_unix_ms())?;
+    Ok(ReviewInstantShareReceipt {
+        folder: bundle.folder,
+        manifest_path: bundle.manifest_path,
+        summary_path: bundle.summary_path,
+        clipboard_text: bundle.clipboard_text,
+        target_label: bundle.target_label,
+    })
+}
+
+/// Partage synchrone d’une sélection de passages/clips pour l’UI v2 (`--ui=v2`),
+/// même charge utile et même dossier `agent-context-shares/` que le bouton
+/// `Partager cette sélection` d’egui.
+pub(crate) fn share_composition_selection_sync(
+    project_title: &str,
+    composition: &Composition,
+    targets: Vec<TimelineShareTarget>,
+    dirty: bool,
+    playhead_us: i64,
+    fallback_clip_id: Option<&str>,
+) -> Result<ReviewInstantShareReceipt, String> {
+    let snapshot = if targets.is_empty() {
+        None
+    } else {
+        Some(TimelineShareSnapshot {
+            context: crate::editing_studio::TimelineShareContext {
+                project_id: composition.project_id.clone(),
+                composition_id: composition.composition_id.clone(),
+                composition_revision: composition.revision,
+                edit_revision: composition.revision,
+                fps_num: composition.fps_num,
+                fps_den: composition.fps_den,
+            },
+            targets,
+        })
+    };
+    let payload = selection_payload(
+        project_title,
+        snapshot.as_ref(),
+        composition,
+        composition.revision,
+        dirty,
+        playhead_us,
+        fallback_clip_id,
+    )?;
+    let root = crate::desktop_data::root()?.join("agent-context-shares");
+    let bundle = export_bundle_to(&root, payload, now_unix_ms())?;
+    Ok(ReviewInstantShareReceipt {
+        folder: bundle.folder,
+        manifest_path: bundle.manifest_path,
+        summary_path: bundle.summary_path,
+        clipboard_text: bundle.clipboard_text,
+        target_label: bundle.target_label,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -239,14 +364,13 @@ impl ContextShareUiState {
                 ctx.request_repaint_after(Duration::from_millis(80));
             }
             Err(TryRecvError::Disconnected) => {
-                if let Some(folder) = self.folder_open_target.as_ref() {
-                    if self.folder_open_context_is_current(self.folder_open_generation, folder) {
+                if let Some(folder) = self.folder_open_target.as_ref()
+                    && self.folder_open_context_is_current(self.folder_open_generation, folder) {
                         self.folder_open_error = Some(format!(
                             "Le worker d’ouverture du dossier de partage {} s’est arrêté sans résultat.",
                             folder.display()
                         ));
                     }
-                }
             }
         }
     }

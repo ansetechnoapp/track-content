@@ -677,8 +677,10 @@ mod tests {
             )
             .unwrap();
 
-            let mut config = GoogleDriveConfig::default();
-            config.desktop_root_path = drive_root.display().to_string();
+            let config = GoogleDriveConfig {
+                desktop_root_path: drive_root.display().to_string(),
+                ..GoogleDriveConfig::default()
+            };
 
             Self {
                 root,

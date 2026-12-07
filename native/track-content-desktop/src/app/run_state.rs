@@ -10,6 +10,7 @@ pub(super) struct OperationsRefreshState {
     generation: u64,
     loaded_project_id: String,
     pending_project_id: Option<String>,
+    #[allow(clippy::type_complexity)]
     active: Option<(
         u64,
         String,
@@ -331,11 +332,10 @@ impl TrackContentApp {
                 self.shell.worker_active = false;
                 if let Some((project_id, run_id)) = context
                     && (project_id != self.shell.project_id
-                        || !self
+                        || self
                             .shell
                             .current_plan
-                            .as_ref()
-                            .is_some_and(|plan| plan.run_id == run_id))
+                            .as_ref().is_none_or(|plan| plan.run_id != run_id))
                 {
                     self.shell.notice = Some(format!(
                         "Les contrôles du plan {run_id} pour le projet {project_id} ont échoué après un changement de contexte : {error}"

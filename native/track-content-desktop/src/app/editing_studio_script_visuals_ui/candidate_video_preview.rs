@@ -56,6 +56,7 @@ struct PreviewWorker {
     join: JoinHandle<()>,
 }
 
+#[derive(Default)]
 pub(crate) struct CandidateVideoPreviewState {
     key: Option<CandidateKey>,
     generation: u64,
@@ -70,23 +71,6 @@ pub(crate) struct CandidateVideoPreviewState {
     error: Option<String>,
 }
 
-impl Default for CandidateVideoPreviewState {
-    fn default() -> Self {
-        Self {
-            key: None,
-            generation: 0,
-            worker: None,
-            reapers: Vec::new(),
-            texture: None,
-            playhead_us: 0,
-            duration_us: 0,
-            looping: false,
-            playing: false,
-            autoplay_requested: false,
-            error: None,
-        }
-    }
-}
 
 impl CandidateVideoPreviewState {
     pub(super) fn is_active(&self) -> bool {
@@ -331,8 +315,8 @@ fn poll(
                 as i64;
         }
     }
-    if let Some(done) = completion {
-        if current_key.as_ref() == Some(&done.key)
+    if let Some(done) = completion
+        && current_key.as_ref() == Some(&done.key)
             && done.generation == current_generation
             && state.candidate_video_preview.worker.is_some()
         {
@@ -363,7 +347,6 @@ fn poll(
                 start(state, candidate, true, ctx);
             }
         }
-    }
     let player = &mut state.candidate_video_preview;
     let mut remaining = Vec::with_capacity(player.reapers.len());
     for join in std::mem::take(&mut player.reapers) {

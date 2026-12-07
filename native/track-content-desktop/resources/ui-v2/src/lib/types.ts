@@ -1,0 +1,1078 @@
+/** Contrats TypeScript alignés sur `src/ui_bridge/protocol.rs`, `handlers.rs`, `studio_data.rs`, `studio_lot1a.rs` et `workspace_data.rs`. */
+
+export type ScreenId =
+  | 'editing_studio'
+  | 'home'
+  | 'agent_scripts'
+  | 'production'
+  | 'settings'
+  | 'browser'
+  | 'motion'
+  | 'hyperframes_studio'
+  | 'projects'
+  | 'import';
+
+export type DockSide = 'right' | 'bottom';
+export type Appearance = 'dark' | 'light' | 'auto';
+export type Density = 'standard' | 'compact';
+
+export interface ProjectRow {
+  folder_id: string;
+  project_id: string;
+  title: string;
+  draft_id: string | null;
+  archived: boolean;
+  link_status: string;
+  observed_capcut_title: string | null;
+  link_issue: string | null;
+}
+
+export interface LayoutState {
+  panelVisible: boolean;
+  panelDock: DockSide;
+  panelExpanded: boolean;
+  panelWidth: number;
+  panelHeight: number;
+}
+
+export interface ActiveProject {
+  projectId: string;
+  folderId: string;
+  title: string;
+  draftId: string;
+}
+
+export type HyperframesStatusBadge =
+  | 'starting'
+  | 'checking'
+  | 'connected'
+  | 'retry'
+  | 'offline'
+  | 'waiting';
+
+export interface HyperframesStateSnapshot {
+  projectId: string;
+  starting: boolean;
+  checking: boolean;
+  connected: boolean;
+  attempted: boolean;
+  currentUrl: string;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  notice: string | null;
+  noticeIsError: boolean;
+  error: string | null;
+  statusBadge: HyperframesStatusBadge;
+  windowsSupported: boolean;
+}
+
+export interface HyperframesViewportRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type SettingsDashboardTab = 'overview' | 'google_drive' | 'appearance' | 'system';
+
+export interface DriveScopeConfig {
+  export_editing_context: boolean;
+  export_contact_sheet: boolean;
+  include_documents: boolean;
+  generate_gemini_index: boolean;
+  include_media_images?: boolean;
+  include_media_video?: boolean;
+  include_media_audio?: boolean;
+  max_media_file_mb?: number;
+}
+
+export interface DriveConfig {
+  backend: string;
+  fallback_to_desktop: boolean;
+  auto_sync_enabled: boolean;
+  auto_sync_interval_secs: number;
+  desktop_root_path: string;
+  api_v3_client_id: string;
+  api_v3_root_folder_id: string;
+  api_v3_convert_google_docs: boolean;
+  default_direction?: string;
+  scope: DriveScopeConfig;
+}
+
+export interface DriveDetection {
+  drive_desktop_installed: boolean;
+  drive_desktop_running?: boolean;
+  detected_mounts?: string[];
+  suggested_root?: string | null;
+  configured_root_accessible: boolean;
+  api_v3_token_present: boolean;
+  api_v3_client_secret_present?: boolean;
+  summary: string;
+}
+
+export interface GeminiProposalItem {
+  file_name: string;
+  relative_path: string;
+  title: string;
+  summary: string;
+  already_imported: boolean;
+  imported_composition_name?: string | null;
+  track_count?: number;
+  clip_count?: number;
+  duration_ms?: number;
+}
+
+export interface RenderStatus {
+  projectId: string;
+  runId: string;
+  running: boolean;
+  progress: number;
+  message: string;
+  error: string | null;
+  cancelRequested: boolean;
+  completedFileName: string | null;
+  completedVersionId: string | null;
+}
+
+export type StudioViewOverrides = Record<string, Record<string, boolean>>;
+
+export type ReferenceMediaOrigin = 'project_references' | 'composition_assets';
+
+export interface ReferenceMediaCandidate {
+  id: string;
+  label: string;
+  path: string;
+  sha256: string;
+  durationUs: number;
+  width: number;
+  height: number;
+  fpsNum: number;
+  fpsDen: number;
+  origin: ReferenceMediaOrigin;
+}
+
+export interface ComparisonShareReceipt {
+  folder: string;
+  manifestPath: string;
+  summaryPath: string;
+  clipboardText: string;
+  targetLabel: string;
+  extraFramePaths: Array<{ label: string; path: string }>;
+}
+
+export interface BootstrapData {
+  app: {
+    name: string;
+    version: string;
+    uiMode: string;
+    backupBranch: string;
+    backupCommit: string;
+    dataDir: string;
+    bridgePort?: number;
+  };
+  navigation: {
+    activeScreen: string;
+    activeStudioView: string;
+  };
+  layout: LayoutState;
+  studioViewOverrides?: StudioViewOverrides;
+  renderStatus?: RenderStatus;
+  activeProject: ActiveProject;
+  projects: {
+    active: ProjectRow[];
+    archived: ProjectRow[];
+  };
+  settings: {
+    appearance: Appearance;
+    density: Density;
+    browserRestoreTabs: boolean;
+  };
+  drive: {
+    config: DriveConfig;
+    detection: DriveDetection;
+    projectState: unknown;
+  };
+}
+
+export interface HomeProjectContext {
+  projectKind: 'fixture' | 'active' | 'registry_only' | 'none';
+  hasBusinessData: boolean;
+  projectId: string;
+  title: string;
+  folderId: string;
+  draftId?: string | null;
+}
+
+export interface HomePlanTask {
+  task_id: string;
+  title: string;
+  status: string;
+  worker_id?: string | null;
+  depends_on?: string[];
+  last_error?: string | null;
+}
+
+export interface HomeDashboardPlan {
+  runId: string;
+  title: string;
+  recipe: string;
+  status: string;
+  total: number;
+  completed: number;
+  running: number;
+  awaitingReview: number;
+  needsAttention: number;
+  waiting: number;
+  tasks: HomePlanTask[];
+}
+
+export interface HomePlanSummary {
+  run_id: string;
+  project_id?: string | null;
+  title: string;
+  recipe: string;
+  status: string;
+  created_at_ms?: number;
+  updated_at_ms?: number;
+}
+
+export interface HomeOperationDetail {
+  operation_id: string;
+  tool_id: string;
+  status: string;
+  updated_at?: string;
+  created_at_ms?: number;
+  summary?: string;
+  draft_id?: string | null;
+  duration_ms?: number | null;
+  error?: string | null;
+  inputs?: unknown;
+  settings?: unknown;
+  outputs?: unknown;
+}
+
+export interface HomeArtifactDetail {
+  artifact_id: string;
+  label?: string;
+  kind?: string;
+  path?: string;
+  mime_type?: string | null;
+  tool_id?: string | null;
+  storage_ref?: string | null;
+  sha256?: string | null;
+  prompt?: string | null;
+  created_at_ms?: number;
+}
+
+export interface HomeScriptRun {
+  runId?: string;
+  scriptId?: string;
+  status?: string;
+  startedAt?: string;
+  completedAt?: string;
+  error?: string;
+  logs?: string[];
+  steps?: unknown[];
+  outputs?: unknown;
+}
+
+export interface HomeIssueItem {
+  kind: string;
+  id: string;
+  label: string;
+  status: string;
+}
+
+export interface SitesProviderInfo {
+  id: string;
+  label: string;
+  supportsApiKey: boolean;
+  apiKeySaved: boolean;
+  supportsSearch: boolean;
+}
+
+export interface SitesJobEntry {
+  job_id: string;
+  project_id: string;
+  provider_id: string;
+  action: string;
+  status: string;
+  message?: string | null;
+  error?: string | null;
+  progress?: number | null;
+  result?: unknown;
+  created_at_ms?: number;
+  updated_at_ms?: number;
+}
+
+export interface SitesFavoriteItem {
+  title: string;
+  url: string;
+}
+
+export interface HomeSitesState {
+  projectId: string;
+  providers: SitesProviderInfo[];
+  jobs: SitesJobEntry[];
+  bookmarks?: {
+    siteContent?: SitesFavoriteItem[];
+    syncState?: string;
+    error?: string | null;
+    totalCount?: number;
+  };
+}
+
+export type HomeHistorySource = 'plan' | 'script' | 'operation' | 'artifact';
+
+export interface HomeUnifiedHistoryRow {
+  source: HomeHistorySource;
+  key: string;
+  recordId: string;
+  title: string;
+  detail: string;
+  status: string;
+  timestampMs: number;
+  raw: unknown;
+}
+
+export interface HomeSummary {
+  projectId: string;
+  projectContext?: HomeProjectContext;
+  counts: {
+    operationsTotal: number;
+    artifactsTotal: number;
+    scriptsTotal: number;
+    activeScripts: number;
+    unresolvedIssues: number;
+    recentPlansTotal?: number;
+  };
+  dashboardPlan?: HomeDashboardPlan | null;
+  planRuns?: HomePlanSummary[];
+  recentPlanRuns?: HomePlanSummary[];
+  operations: HomeOperationDetail[];
+  artifacts: HomeArtifactDetail[];
+  scriptRuns: HomeScriptRun[];
+  scriptBridgeAvailable?: boolean;
+  issues: HomeIssueItem[];
+}
+
+export interface DossierSummary {
+  folderId: string;
+  title: string;
+  contentType: string;
+}
+
+export interface DossierPromptFile {
+  fileName: string;
+  title: string;
+  content: string;
+  isScene: boolean;
+}
+
+export interface DossierView {
+  project: DossierSummary;
+  documents: Record<string, string>;
+  prompts: DossierPromptFile[];
+  revisionsCount: number;
+  usersSha256: string;
+}
+
+export interface SystemDiagnostics {
+  bridgePort: number;
+  bridgeUrl: string;
+  wsUrl: string;
+  dataDir: string;
+  projectRoot: string;
+  mediaRoot: string;
+  templatesHub: string;
+  pid: number;
+}
+
+export type ToastKind = 'info' | 'success' | 'error';
+
+export type BrowserSurfaceKind = 'navigator' | 'hyperframes_studio';
+
+export interface BrowserSession {
+  id: string;
+  name: string;
+}
+
+export interface BrowserPage {
+  id: number;
+  url: string;
+  title: string;
+  sessionId: string;
+  subtitle: string;
+}
+
+export interface BrowserViewportRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface BrowserSnapshot {
+  surface: BrowserSurfaceKind;
+  railCollapsed: boolean;
+  dockOverlayOpen: boolean;
+  principalView: boolean;
+  tabsLocked: boolean;
+  activeSessionId: string | null;
+  catalogNeedsRetry: boolean;
+  catalogBusy: boolean;
+  catalogWriteBlocked: boolean;
+  sessions: BrowserSession[];
+  pages: BrowserPage[];
+  activePageId: number | null;
+  flow: {
+    active: boolean;
+    controlled: boolean;
+    nativeNavigationReady: boolean;
+    navigationReady: boolean;
+    navigationLocked: boolean;
+    controlsReady: boolean;
+    picking: boolean;
+    selectedCount: number;
+    downloadRetryAvailable: boolean;
+    presentationPhase: 'hidden' | 'preparing' | 'visible' | 'error';
+    presentationError: string | null;
+    closingTimedOut: boolean;
+    lastError: string | null;
+    status: string;
+    controllerNotice: string | null;
+    controllerError: string | null;
+    targetProject: {
+      projectId: string;
+      title: string;
+      importBlockReason: string | null;
+    } | null;
+    projectWarning: string | null;
+    importBlockReason: string | null;
+    pendingImport: { projectId: string; operationId: string } | null;
+    importReport: Record<string, unknown> | null;
+  };
+  bookmarks: {
+    state: string;
+    lastError: string | null;
+    retryAvailable: boolean;
+    migrationState: string;
+    migrationTransferred: number;
+    migrationTotal: number;
+    migrationError: string | null;
+  };
+  footerErrors: {
+    messages: Array<{ source: string; key: string; message: string }>;
+    showRetryBrowser: boolean;
+  };
+  pendingSignals: {
+    openProjectSelector: boolean;
+    openProjectMedia: { projectId: string; operationId: string | null } | null;
+    switchToScreen: string | null;
+  };
+}
+
+export type PopoverKind =
+  | 'app-menu'
+  | 'section-selector'
+  | 'create-menu'
+  | 'studio-views'
+  | 'drive'
+  | 'context'
+  | 'work-panel-add'
+  | 'new-tab'
+  | 'messages'
+  | 'proj-kebab';
+
+export interface PopoverState {
+  kind: PopoverKind;
+  left: number;
+  right: number;
+  top: number;
+  align?: 'start' | 'end';
+  anchorTop?: number;
+  anchorBottom?: number;
+  anchorLeft?: number;
+  anchorRight?: number;
+  extra: { id: string; project: ProjectRow } | null;
+  transient?: boolean;
+}
+
+// ── Vue 1 : Montage vidéo (Composition & Lot 1A) ──────────────────────────────
+
+export type CompositionSaveStatus = 'none' | 'loading' | 'saving' | 'dirty' | 'saved' | 'error';
+
+export interface CompositionTrack {
+  track_id: string;
+  name: string;
+  visible: boolean;
+  muted: boolean;
+  locked: boolean;
+}
+
+export interface CompositionAsset {
+  asset_id: string;
+  kind: 'video' | 'image' | 'audio' | string;
+  name: string;
+  path: string;
+  sha256: string;
+  duration_us: number;
+  width: number;
+  height: number;
+  fps_num?: number;
+  fps_den?: number;
+  waveform_path?: string | null;
+  missing?: boolean;
+}
+
+export interface VideoClip {
+  clip_id: string;
+  asset_id: string;
+  track_id: string;
+  start_us: number;
+  source_in_us: number;
+  duration_us: number;
+}
+
+export interface ImageClip {
+  clip_id: string;
+  asset_id: string;
+  track_id: string;
+  start_us: number;
+  duration_us: number;
+  design_frame_id?: string | null;
+  scene_id?: string | null;
+  auto_timing?: boolean;
+}
+
+export interface TextClipBoxStyle {
+  width_percent?: number | null;
+  height_percent?: number | null;
+  background_color_hex?: string | null;
+  border_color_hex?: string | null;
+  border_width_px?: number | null;
+  corner_radius_px?: number | null;
+  padding_x_px?: number | null;
+  padding_y_px?: number | null;
+  procedural_flag_pattern?: string | null;
+  procedural_pattern?: string | null;
+}
+
+export interface TextClip {
+  clip_id: string;
+  track_id: string;
+  start_us: number;
+  duration_us: number;
+  text: string;
+  font_size_px: number;
+  color_hex: string;
+  x_percent: number;
+  y_percent: number;
+  alignment: string;
+  bold: boolean;
+  box_style?: TextClipBoxStyle | null;
+}
+
+export interface GraphicClip {
+  clip_id: string;
+  track_id: string;
+  start_us: number;
+  duration_us: number;
+  label: string;
+  color_hex: string;
+  x_percent: number;
+  y_percent: number;
+  box_style?: TextClipBoxStyle | null;
+  placeholder_label?: string | null;
+}
+
+export interface QuizClip {
+  clip_id: string;
+  track_id: string;
+  start_us: number;
+  duration_us: number;
+  background_color?: string;
+  accent_color?: string;
+  secondary_color?: string;
+  cta_text?: string;
+  draft?: {
+    question?: string;
+    country?: string;
+    options?: string[];
+    [key: string]: unknown;
+  };
+}
+
+export interface AudioClip {
+  clip_id: string;
+  asset_id: string;
+  track_id: string;
+  kind: string;
+  start_us: number;
+  source_in_us: number;
+  duration_us: number;
+  gain: number;
+  fade_in_us: number;
+  fade_out_us: number;
+  narration_text: string;
+}
+
+export interface CompositionSequence {
+  sequence_id: string;
+  name: string;
+  clip_ids: string[];
+}
+
+export interface CompositionClipEffect {
+  effect_id: string;
+  kind: string;
+  intensity: number;
+  enabled: boolean;
+}
+
+export interface TimelineMarker {
+  marker_id: string;
+  time_us: number;
+  label: string;
+}
+
+export interface TemplateInstanceMetadata {
+  instance_id: string;
+  template_id: string;
+  template_version?: number;
+  category?: string;
+  master_clip_id: string;
+  member_clip_ids: string[];
+  role_clip_ids?: Record<string, string[]>;
+  generated_keyframe_ids?: string[];
+  tracks_generated_keyframes?: boolean;
+  track_ids: Record<string, string>;
+  parameters?: Record<string, unknown>;
+  parameter_kinds?: Record<string, unknown>;
+  is_collapsed?: boolean;
+  start_us?: number;
+  duration_us?: number;
+}
+
+/** Slot d’un séquenceur d’images (`image_sequencer.rs::SequencerSlot`). */
+export interface ImageSequencerSlot {
+  slot_id: string;
+  index: number;
+  asset_id?: string | null;
+  custom_label?: string;
+  duration_us: number;
+  crop_mode?: string;
+  manual_timing?: boolean;
+}
+
+/** Séquenceur d’images de la macro timeline (`image_sequencer.rs::ImageSequencerInstance`). */
+export interface ImageSequencerInstance {
+  instance_id: string;
+  track_id: string;
+  start_us: number;
+  duration_us: number;
+  layout?: string;
+  pacing_mode?: string;
+  cadence_us?: number;
+  motion_style?: string;
+  transition_style?: string;
+  effect_style?: string;
+  accent_color?: string;
+  is_collapsed?: boolean;
+  slots?: ImageSequencerSlot[];
+}
+
+export interface Composition {
+  composition_id: string;
+  project_id: string;
+  name: string;
+  revision: number;
+  width: number;
+  height: number;
+  fps_num: number;
+  fps_den: number;
+  aspect_ratio: string;
+  render_engine?: string;
+  tracks: CompositionTrack[];
+  assets: CompositionAsset[];
+  video_clips: VideoClip[];
+  image_clips: ImageClip[];
+  text_clips: TextClip[];
+  graphic_clips: GraphicClip[];
+  quiz_clips: QuizClip[];
+  audio_clips: AudioClip[];
+  sequences: CompositionSequence[];
+  timeline_markers: TimelineMarker[];
+  template_instances?: TemplateInstanceMetadata[];
+  image_sequencers?: ImageSequencerInstance[];
+  clip_effects?: Record<string, CompositionClipEffect[]>;
+  clip_blend_modes?: Record<string, string>;
+  linked_clip_groups?: string[][];
+  disabled_clip_ids?: string[];
+  source_audio_muted_clip_ids?: string[];
+  video_fit_modes?: Record<string, string>;
+  visual_fit_modes?: Record<string, string>;
+  canvas_background_modes?: Record<string, string>;
+  canvas_background_colors?: Record<string, string>;
+}
+
+export interface HubMediaItem {
+  name: string;
+  category: string;
+  kind: 'video' | 'image' | 'audio';
+  path: string;
+  sizeBytes: number;
+}
+
+export interface TextPreset {
+  kind: string;
+  label: string;
+  sample: string;
+  previewText: string;
+  fontSizePx: number;
+  colorHex: string;
+  bgHex: string | null;
+  borderHex: string | null;
+  pill: boolean;
+  outlineHex: string | null;
+}
+
+export interface SkillItem {
+  id: string;
+  name_fr: string;
+  category_fr: string;
+  summary_fr: string;
+  intent_fr: string;
+  use_when_fr: string;
+  prompt_template_fr: string;
+  markdown_guide: string;
+  built_in?: boolean;
+}
+
+export interface VideoMontageSkillsPayload {
+  section: string;
+  label?: string;
+  items: SkillItem[];
+  softDeletedIds: string[];
+  permanentlyDeletedCount?: number;
+}
+
+export interface EffectCatalogItem {
+  kind: string;
+  label: string;
+  category: string;
+  description: string;
+}
+
+export interface BlendModeItem {
+  mode: string;
+  label: string;
+}
+
+export interface TemplateItem {
+  id: string;
+  version?: string;
+  kind?: string;
+  category: string;
+  name: string;
+  description?: string;
+  duration_seconds_default?: number;
+  supported_aspect_ratios?: string[];
+}
+
+export interface TemplateBrick {
+  templateId: string;
+  templateName: string;
+  category: string;
+  trackName: string;
+  clipCount: number;
+  durationSeconds: number;
+  supportedAspectRatios: string[];
+}
+
+export interface WebStyleItem {
+  id?: string;
+  name?: string;
+  label?: string;
+  category?: string;
+  description?: string;
+  preview?: string;
+  [key: string]: unknown;
+}
+
+export interface SourcingProviderStatus {
+  pixabay: { keySaved: boolean };
+  pexels: { keySaved: boolean };
+}
+
+export interface SourcingItem {
+  mediaId: string;
+  title: string;
+  tags?: string;
+  mimeType: string;
+  durationSeconds?: number;
+  width?: number;
+  height?: number;
+  creator?: string;
+  thumbnailUrl?: string;
+  sourceUrl?: string;
+  dlReqId?: string;
+  dlStatus?: string;
+  localPath?: string;
+}
+
+export interface RenderSummary {
+  render_id: string;
+  title?: string;
+  latest_version_number?: number;
+  updated_at?: string;
+  status?: string;
+}
+
+export interface StudioBootstrapData {
+  projectId: string;
+  compositions: Composition[];
+  renders?: RenderSummary[];
+  compositionWarning: string | null;
+  compositionState?: {
+    loading: boolean;
+    saving: boolean;
+    dirty: boolean;
+    error: string | null;
+  };
+  hubMedia: HubMediaItem[];
+  templates: {
+    total: number;
+    offset?: number;
+    limit?: number;
+    items: TemplateItem[];
+  };
+  templateBricks: TemplateBrick[];
+  webStyles: WebStyleItem[] | Record<string, unknown>;
+  skills: Array<{ section: string; label: string; items: SkillItem[] }>;
+  videoMontageSkills: VideoMontageSkillsPayload;
+  textPresets: TextPreset[];
+  sourcingProviders: SourcingProviderStatus;
+  effects: EffectCatalogItem[];
+  blendModes: BlendModeItem[];
+}
+
+// ── Atelier Nouvelle production (Screen::Production) ─────────────────────────
+
+export type ProductionInputKind = 'text' | 'file' | 'directory' | 'file_or_directory';
+
+export interface ProductionInputDef {
+  key: string;
+  label: string;
+  kind: ProductionInputKind;
+  required: boolean;
+  agent_can_create: boolean;
+  description: string;
+}
+
+export interface ProductionTaskDef {
+  id: string;
+  title: string;
+  executor: string;
+  executorLabel: string;
+  depends_on: string[];
+  local_operation?: string | null;
+  localOperationLabel?: string | null;
+}
+
+export interface ProductionRecipe {
+  id: string;
+  title: string;
+  version: number;
+  approach: string;
+  media_mode: string;
+  mediaModeLabel: string;
+  summary: string;
+  requiredCount: number;
+  tasksCount: number;
+  inputs: ProductionInputDef[];
+  tasks: ProductionTaskDef[];
+}
+
+export interface SoundEffectSegment {
+  scene_id?: string | null;
+  start_ms?: number | null;
+  end_ms?: number | null;
+  keywords?: string[];
+  note?: string | null;
+}
+
+export interface SoundEffectCue {
+  cue_count?: number;
+  keywords?: string[];
+  segments?: SoundEffectSegment[];
+}
+
+export interface PlannedTaskDto {
+  id: string;
+  sequence: number;
+  title: string;
+  executor: string;
+  status: string;
+  depends_on: string[];
+  locks: string[];
+  estimated_ram_mb?: number | null;
+  estimated_cpu_threads?: number | null;
+  duration_ms?: number | null;
+  local_operation?: string | null;
+  error?: string | null;
+  result_json?: string | null;
+  review_note?: string | null;
+}
+
+export interface RunPlanDto {
+  run_id: string;
+  recipe_id: string;
+  recipe_version: number;
+  approach: string;
+  media_mode: string;
+  project_id?: string | null;
+  project_title?: string | null;
+  brief: string;
+  status: string;
+  created_at?: string;
+  updated_at?: string;
+  tasks: PlannedTaskDto[];
+}
+
+export interface RunSummaryDto {
+  run_id: string;
+  recipe_id: string;
+  project_id?: string | null;
+  project_title?: string | null;
+  status: string;
+  created_at?: string;
+}
+
+export interface ProductionBootstrapPayload {
+  recipes: ProductionRecipe[];
+  projectId: string;
+  projectTitle: string | null;
+  projectCheckError: string | null;
+  latestPlan: RunPlanDto | null;
+  recentRuns: RunSummaryDto[];
+  workerActive: boolean;
+}
+
+
+export type AgentScriptsTab = 'catalogue' | 'actives' | 'inspector' | 'console' | 'history';
+export type AgentScriptsScope = 'active_project' | 'desktop_global' | 'all_projects';
+export type AgentScriptsOrigin = 'general' | 'opentoonz' | 'vectorize';
+
+export interface AgentScriptInputDef {
+  id: string;
+  label?: string;
+  type?: string;
+  required?: boolean;
+  hidden?: boolean;
+  placeholder?: string;
+  choices?: string[];
+  minimum?: number;
+  maximum?: number;
+  integer?: boolean;
+  step?: number;
+  defaultValue?: unknown;
+}
+
+export interface AgentScriptResources {
+  memoryMb?: number;
+  threads?: number;
+  locks?: string[];
+}
+
+export interface AgentScriptDefinition {
+  id: string;
+  name?: string;
+  family?: string;
+  type?: 'task' | 'workflow' | 'utility' | 'template' | string;
+  description?: string;
+  risk?: 'read' | 'write' | 'render' | string;
+  estimatedDurationSeconds?: number;
+  agentRole?: string;
+  resources?: AgentScriptResources;
+  inputs?: AgentScriptInputDef[];
+  outputs?: string[];
+  executionDisabledReason?: string | null;
+  requires_human_approval?: boolean;
+}
+
+export interface AgentScriptPlan {
+  schema_version?: string;
+  script: AgentScriptDefinition;
+  requires_human_approval?: boolean;
+  resolved_inputs?: Record<string, unknown>;
+  resolved_commands?: unknown[];
+  checks?: unknown[];
+  actions?: unknown[];
+}
+
+export interface AgentScriptLogEntry {
+  timestamp?: string;
+  stream?: 'stdout' | 'stderr' | 'system' | string;
+  message?: string;
+}
+
+export interface AgentScriptWorkflowStep {
+  id?: string;
+  name?: string;
+  status?: string;
+  durationMs?: number;
+  error?: string | null;
+}
+
+export interface AgentScriptArtifactItem {
+  path: string;
+  exists: boolean;
+}
+
+export interface AgentScriptRun {
+  runId: string;
+  scriptId: string;
+  projectId?: string;
+  status: string;
+  dryRun?: boolean;
+  inputs?: Record<string, unknown>;
+  createdAt?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  durationMs?: number;
+  error?: string | null;
+  humanApproval?: {
+    required?: boolean;
+    approved?: boolean;
+    approvedAt?: string;
+  } | null;
+  resources?: AgentScriptResources | null;
+  steps?: AgentScriptWorkflowStep[];
+  logs?: AgentScriptLogEntry[];
+  logsTruncated?: boolean;
+  outputs?: unknown;
+  artifacts?: AgentScriptArtifactItem[];
+}
+
+export interface SchedulerStatus {
+  ramAvailableMb?: number;
+  ramTotalMb?: number;
+  ramUsedMb?: number;
+  cpuThreadsUsed?: number;
+  cpuThreadsLimit?: number;
+  activeLocks?: string[];
+  runningCount?: number;
+}
+
+export interface RuntimeToolStatus {
+  id?: string;
+  label?: string;
+  available?: boolean;
+  version?: string | null;
+  error?: string | null;
+}
+
+export interface RuntimeDiagnostics {
+  runtimes?: Record<string, RuntimeToolStatus> | RuntimeToolStatus[];
+}

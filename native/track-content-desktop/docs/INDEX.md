@@ -1,0 +1,62 @@
+# Index documentaire — Track Content Desktop
+
+Point d'entrée unique de la documentation technique dans `native/track-content-desktop/`.
+
+---
+
+## 1. Référence architecture & maintenance (prioritaire)
+| Document | Rôle |
+| :--- | :--- |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Cartographie complète des couches Rust, UI v2, CEF, Agent-First, Drive et Packaging. |
+| [maintenance-roadmap.md](maintenance-roadmap.md) | Plan de maintenance autonome : nettoyage intelligent, pipeline Clippy vert, découpage des monolithes. |
+| [../README.md](../README.md) | Présentation générale, démarrage local et commandes principales du dépôt desktop. |
+| [ui-v2-migration.md](ui-v2-migration.md) | Suivi de migration UI v2 (`--ui=v2`) et portes de parité 1:1 `egui` <-> Svelte 5. |
+| [rust-quality-reform.md](rust-quality-reform.md) | Réforme qualité Rust, conventions de modularité et réduction de dette technique. |
+
+---
+
+## 2. Interface, UX & Produit
+| Document | Rôle |
+| :--- | :--- |
+| [interface-ui-ux-reference.md](interface-ui-ux-reference.md) | Spécification exhaustive de l'interface UI/UX (attention : 794 Ko — candidat au découpage par écran). |
+| [desktop-panel-layout-plan.md](desktop-panel-layout-plan.md) | Architecture des panneaux redimensionnables et du panneau partagé. |
+| [native-project-creation-ux-plan.md](native-project-creation-ux-plan.md) | Flux natif de création de dossier et projet vidéo. |
+| [product-simplification.md](product-simplification.md) | Simplification des parcours produit et hiérarchie fonctionnelle. |
+| [project-registry-sync-plan.md](project-registry-sync-plan.md) | Synchronisation du registre canonique des projets. |
+| [tool-parity.md](tool-parity.md) | Matrice de parité fonctionnelle des outils. |
+
+---
+
+## 3. Navigateur intégré, Runtimes & Packaging
+| Document | Rôle |
+| :--- | :--- |
+| [sites-integration.md](sites-integration.md) | Intégration navigateur CEF, onglets, sessions et capture média. |
+| [../browser-runtime/README.md](../browser-runtime/README.md) | Architecture du binaire isolé `track-content-browser.exe` (CEF, IPC, garde-fous Win32). |
+| [broll-browser-workflow.md](broll-browser-workflow.md) | Workflow de recherche et d'import B-roll via navigateur intégré. |
+| [google-flow-images.md](google-flow-images.md) | Workflow de génération et collecte d'images Google Flow. |
+| [motion-sequence-render-handoff.md](motion-sequence-render-handoff.md) | Contrat de handoff et rendu des séquences motion. |
+| [desktop-hybrid-plan.md](desktop-hybrid-plan.md) | Plan d'architecture hybride desktop. |
+| [desktop-hybrid-validation.md](desktop-hybrid-validation.md) | Cahier de validation hybride desktop. |
+| [../packaging/README.md](../packaging/README.md) | Packaging Windows, installateurs, runtime et scripts de maintenance (`Invoke-WorkspaceCleanup.ps1`). |
+| [packaging-validation.md](packaging-validation.md) | Procédure et résultats de validation du packaging. |
+
+---
+
+## 4. Couche Agent-First & Scripts
+| Document | Rôle |
+| :--- | :--- |
+| [agent-first/INDEX.md](agent-first/INDEX.md) | Index dédié aux commandes et workflows Agent-First. |
+| [agent-first/coverage-matrix.md](agent-first/coverage-matrix.md) | Matrice de couverture des capacités exposées aux agents. |
+| [agent-first/live-control.md](agent-first/live-control.md) | Contrôle temps réel de l'application par agents. |
+| [agent-first/quiz-studio-commands.md](agent-first/quiz-studio-commands.md) | Commandes dédiées au Quiz Studio. |
+| [agent-first/timeline-cutting-workflow.md](agent-first/timeline-cutting-workflow.md) | Workflow de découpe timeline piloté par agent. |
+| [agent-first-cli.md](agent-first-cli.md) | Spécification de la CLI Agent-First. |
+| [../AGENT-SCRIPTS.md](../AGENT-SCRIPTS.md) | Guide complet des scripts d'automatisation agents. |
+
+---
+
+## 5. Audits historiques (figés — à archiver dans `docs/archive/`)
+Ces rapports ponctuels datés sont conservés pour traçabilité historique et ne doivent plus être confondus avec les spécifications vivantes :
+- [agent-first-cli-audit-2026-10-03.md](agent-first-cli-audit-2026-10-03.md) (audit CLI du 2026-10-03)
+- [import-audit-2026-10-03.md](import-audit-2026-10-03.md) (audit import du 2026-10-03)
+- [tool-parity-audit-2026-10-03.md](tool-parity-audit-2026-10-03.md) (audit parité outils du 2026-10-03)

@@ -234,11 +234,10 @@ impl Worker {
                 continue;
             }
             self.downloads.insert(guid.to_owned(), record);
-            if self.downloads_dir.join(guid).is_file() {
-                if let Err(error) = self.complete_download(guid, stop) {
+            if self.downloads_dir.join(guid).is_file()
+                && let Err(error) = self.complete_download(guid, stop) {
                     failures.push(format!("{guid}: {error}"));
                 }
-            }
         }
         if failures.is_empty() {
             Ok(())
@@ -260,12 +259,11 @@ impl Worker {
             return Ok(());
         }
         let marker = self.downloads_dir.join(format!("{guid}.json"));
-        if !marker.exists() {
-            if let Err(error) = write_download_receipt(&marker, record) {
+        if !marker.exists()
+            && let Err(error) = write_download_receipt(&marker, record) {
                 let _ = self.events.send(Event::DownloadRetryAvailable);
                 return Err(format!("Reçu de téléchargement non sauvegardé : {error}"));
             }
-        }
         if record.project.is_none() {
             let _ = self.events.send(Event::DestinationNeeded);
             return Ok(());

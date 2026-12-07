@@ -372,6 +372,7 @@ impl NativePlaybackEngine {
         self.error = None;
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn sync_composition(
         &mut self,
         ctx: &egui::Context,
@@ -699,6 +700,7 @@ impl NativePlaybackEngine {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn sync_reference_file(
         &mut self,
         ctx: &egui::Context,
@@ -735,6 +737,7 @@ impl NativePlaybackEngine {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn sync_single_video_file(
         &mut self,
         ctx: &egui::Context,
@@ -1295,6 +1298,7 @@ impl NativePlaybackEngine {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn sync_cached_motion_preview(
         &mut self,
         ctx: &egui::Context,
@@ -2287,6 +2291,7 @@ fn review_audio_plan_signature(
     (format!("review:{version_id}:{version_sha256}"), 0, 0, None)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_audio_plan(
     ffmpeg: &Path,
     audio_clips: &[crate::editing_studio::AudioClip],
@@ -2462,6 +2467,7 @@ fn build_audio_plan(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn source_samples(
     cache: &Mutex<AudioSegmentCache>,
     ffmpeg: &Path,
@@ -2493,6 +2499,7 @@ fn source_samples(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn source_sample_segments(
     cache: &Mutex<AudioSegmentCache>,
     ffmpeg: &Path,
@@ -3748,10 +3755,10 @@ fn paint_text_clip(
                 (-1.0, 0.0),
                 (0.0, 1.0),
                 (0.0, -1.0),
-                (0.7071, 0.7071),
-                (0.7071, -0.7071),
-                (-0.7071, 0.7071),
-                (-0.7071, -0.7071),
+                (std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2),
+                (std::f32::consts::FRAC_1_SQRT_2, -std::f32::consts::FRAC_1_SQRT_2),
+                (-std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2),
+                (-std::f32::consts::FRAC_1_SQRT_2, -std::f32::consts::FRAC_1_SQRT_2),
             ] {
                 paint_galley(
                     &animated_painter,

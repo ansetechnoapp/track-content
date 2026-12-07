@@ -189,11 +189,10 @@ fn run_worker(
     let mut stopping = false;
 
     while !stopping {
-        if !state.loaded {
-            if let Err(error) = state.ensure_loaded() {
+        if !state.loaded
+            && let Err(error) = state.ensure_loaded() {
                 state.effects.error(error);
             }
-        }
 
         if state.loaded {
             for _ in 0..MAX_COMMANDS_PER_TICK {
@@ -1006,7 +1005,8 @@ impl DownloadState {
         let task_id = id.clone();
         match Task::spawn("sites-flow-manual-download", ctx.clone(), move || {
             let _busy_reset = BusyReset(task_busy);
-            let result = (|| {
+            
+            (|| {
                 let mut batch =
                     media_import::Batch::new_download(project.clone(), &page, &task_id)?;
                 let mut report = if batch.has_receipt() {
@@ -1033,8 +1033,7 @@ impl DownloadState {
                     }
                 }
                 Ok(report)
-            })();
-            result
+            })()
         }) {
             Ok(task) => self.active_import = Some(ActiveImport { id, task }),
             Err(error) => {
@@ -1051,13 +1050,12 @@ impl DownloadState {
         };
         let id = active.id.clone();
         match active.task.try_take() {
-            Ok(None) => return,
+            Ok(None) => (),
             Err(error) => {
                 self.active_import = None;
                 self.busy.store(false, Ordering::Release);
                 self.schedule_retry(&id);
                 self.effects.error(error);
-                return;
             }
             Ok(Some(Err(error))) => {
                 self.active_import = None;
@@ -1066,7 +1064,6 @@ impl DownloadState {
                 self.effects.error(format!(
                     "Import du téléchargement suspendu; reçu et fichier conservés : {error}"
                 ));
-                return;
             }
             Ok(Some(Ok(report))) => {
                 self.active_import = None;

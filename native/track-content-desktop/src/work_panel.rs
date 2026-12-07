@@ -318,9 +318,11 @@ mod tests {
 
     #[test]
     fn closing_browser_clears_its_pending_activation() {
-        let mut panel = Workspace::default();
-        panel.browser_open = true;
-        panel.pending_tab = Some(Tab::Browser);
+        let mut panel = Workspace {
+            browser_open: true,
+            pending_tab: Some(Tab::Browser),
+            ..Workspace::default()
+        };
         panel.select(Tab::Browser);
 
         panel.close_browser();

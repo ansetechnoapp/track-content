@@ -439,6 +439,7 @@ fn motion_template_catalog_controls(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn motion_template_picker(
     ui: &mut egui::Ui,
     all_templates: &[Value],
@@ -485,6 +486,7 @@ fn motion_template_picker(
     changed
 }
 
+#[allow(clippy::too_many_arguments)]
 fn motion_template_slot_actions(
     ui: &mut egui::Ui,
     slot: &mut crate::motion_templates::MediaSlot,
@@ -2253,33 +2255,30 @@ impl TrackContentApp {
         if changed {
             self.persist_motion_template_draft();
         }
-        if do_add_slot {
-            if let Some(draft) = self.workspaces.motion_template_workspace.draft.as_mut() {
+        if do_add_slot
+            && let Some(draft) = self.workspaces.motion_template_workspace.draft.as_mut() {
                 if let Err(error) = draft.add_provided_slot() {
                     self.workspaces.motion_template_workspace.error = Some(error);
                 } else {
                     self.persist_motion_template_draft();
                 }
             }
-        }
-        if let Some(index) = remove_slot_index {
-            if let Some(draft) = self.workspaces.motion_template_workspace.draft.as_mut() {
+        if let Some(index) = remove_slot_index
+            && let Some(draft) = self.workspaces.motion_template_workspace.draft.as_mut() {
                 if let Err(error) = draft.remove_provided_slot(index) {
                     self.workspaces.motion_template_workspace.error = Some(error);
                 } else {
                     self.persist_motion_template_draft();
                 }
             }
-        }
-        if let Some((index, offset)) = move_slot {
-            if let Some(draft) = self.workspaces.motion_template_workspace.draft.as_mut() {
+        if let Some((index, offset)) = move_slot
+            && let Some(draft) = self.workspaces.motion_template_workspace.draft.as_mut() {
                 if let Err(error) = draft.move_slot(index, offset) {
                     self.workspaces.motion_template_workspace.error = Some(error);
                 } else {
                     self.persist_motion_template_draft();
                 }
             }
-        }
         if let Some((kind, index)) = import_media {
             self.import_motion_template_media(kind, index, ui.ctx().clone());
         }

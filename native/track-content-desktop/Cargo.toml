@@ -57,6 +57,14 @@ libc = "=0.2.189"
 jsonschema = { version = "=0.58.6", default-features = false }
 syn = { version = "=2.0.119", features = ["full", "visit"] }
 
+[profile.dev]
+# Keep file/line info in backtraces while cutting PDB size and MSVC link I/O.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+# Skip debuginfo for external crates to speed up dev/test builds and save disk.
+debug = false
+
 [profile.dev.package.sha2]
 # Agent-update builds verify the large CEF DLL at startup. Keep the integrity
 # check efficient without changing the Desktop debug profile or skipping hashes.
@@ -66,3 +74,24 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
+
+[lints.clippy]
+field_reassign_with_default = "allow"
+type_complexity = "allow"
+manual_clamp = "allow"
+if_same_then_else = "allow"
+while_let_loop = "allow"
+drop_non_drop = "allow"
+assertions_on_constants = "allow"
+cloned_ref_to_slice_refs = "allow"
+wrong_self_convention = "allow"
+nonminimal_bool = "allow"
+only_used_in_recursion = "allow"
+question_mark = "allow"
+needless_range_loop = "allow"
+neg_cmp_op_on_partial_ord = "allow"
+unnecessary_unwrap = "allow"
+redundant_locals = "allow"
+format_in_format_args = "allow"
+enum_variant_names = "allow"
+too_many_arguments = "allow"

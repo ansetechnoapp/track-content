@@ -24,46 +24,38 @@ pub(crate) const VISUAL_RESEARCH_SKILLS_DELETED_KEY: &str =
     crate::editing_studio::VISUAL_RESEARCH_SKILLS_DELETED_KEY;
 
 pub(crate) fn load_text_motion_skills_deleted() -> BTreeSet<String> {
-    if let Ok(database) = crate::storage::Database::open() {
-        if let Ok(Some(val)) = database.setting_value(TEXT_MOTION_SKILLS_DELETED_KEY) {
-            if let Ok(set) = serde_json::from_value::<BTreeSet<String>>(val) {
+    if let Ok(database) = crate::storage::Database::open()
+        && let Ok(Some(val)) = database.setting_value(TEXT_MOTION_SKILLS_DELETED_KEY)
+            && let Ok(set) = serde_json::from_value::<BTreeSet<String>>(val) {
                 return set;
             }
-        }
-    }
     BTreeSet::new()
 }
 
 pub(crate) fn load_video_montage_skills_deleted() -> BTreeSet<String> {
-    if let Ok(database) = crate::storage::Database::open() {
-        if let Ok(Some(val)) = database.setting_value(VIDEO_MONTAGE_SKILLS_DELETED_KEY) {
-            if let Ok(set) = serde_json::from_value::<BTreeSet<String>>(val) {
+    if let Ok(database) = crate::storage::Database::open()
+        && let Ok(Some(val)) = database.setting_value(VIDEO_MONTAGE_SKILLS_DELETED_KEY)
+            && let Ok(set) = serde_json::from_value::<BTreeSet<String>>(val) {
                 return set;
             }
-        }
-    }
     BTreeSet::new()
 }
 
 pub(crate) fn load_audio_skills_deleted() -> BTreeSet<String> {
-    if let Ok(database) = crate::storage::Database::open() {
-        if let Ok(Some(val)) = database.setting_value(AUDIO_SKILLS_DELETED_KEY) {
-            if let Ok(set) = serde_json::from_value::<BTreeSet<String>>(val) {
+    if let Ok(database) = crate::storage::Database::open()
+        && let Ok(Some(val)) = database.setting_value(AUDIO_SKILLS_DELETED_KEY)
+            && let Ok(set) = serde_json::from_value::<BTreeSet<String>>(val) {
                 return set;
             }
-        }
-    }
     BTreeSet::new()
 }
 
 pub(crate) fn load_visual_research_skills_deleted() -> BTreeSet<String> {
-    if let Ok(database) = crate::storage::Database::open() {
-        if let Ok(Some(val)) = database.setting_value(VISUAL_RESEARCH_SKILLS_DELETED_KEY) {
-            if let Ok(set) = serde_json::from_value::<BTreeSet<String>>(val) {
+    if let Ok(database) = crate::storage::Database::open()
+        && let Ok(Some(val)) = database.setting_value(VISUAL_RESEARCH_SKILLS_DELETED_KEY)
+            && let Ok(set) = serde_json::from_value::<BTreeSet<String>>(val) {
                 return set;
             }
-        }
-    }
     BTreeSet::new()
 }
 
@@ -104,8 +96,8 @@ pub(super) fn resolve_text_audio_skill_target_context<'a>(
     selected_passage_id: Option<&str>,
     composition: &'a Composition,
 ) -> SkillTargetContext<'a> {
-    if let Some(passage_id) = selected_passage_id {
-        if let Some(passage) = composition
+    if let Some(passage_id) = selected_passage_id
+        && let Some(passage) = composition
             .text_audio
             .passages
             .iter()
@@ -113,15 +105,13 @@ pub(super) fn resolve_text_audio_skill_target_context<'a>(
         {
             return SkillTargetContext::Passage(passage);
         }
-    }
-    if let Some(clip_id) = workspace.composition.selected_clip_id.as_deref() {
-        if let Some(passage) = composition.text_audio.passages.iter().find(|p| {
+    if let Some(clip_id) = workspace.composition.selected_clip_id.as_deref()
+        && let Some(passage) = composition.text_audio.passages.iter().find(|p| {
             p.source_clip_ids.iter().any(|id| id == clip_id)
                 || p.linked_clip_ids.iter().any(|id| id == clip_id)
         }) {
             return SkillTargetContext::Passage(passage);
         }
-    }
     SkillTargetContext::None
 }
 
@@ -188,8 +178,8 @@ pub(super) fn resolve_audio_skill_target_context<'a>(
     composition: &'a Composition,
     selected_passage_id: Option<&str>,
 ) -> SkillTargetContext<'a> {
-    if let Some(clip_id) = workspace.composition.selected_clip_id.as_deref() {
-        if let Some(clip) = composition
+    if let Some(clip_id) = workspace.composition.selected_clip_id.as_deref()
+        && let Some(clip) = composition
             .audio_clips
             .iter()
             .find(|c| c.clip_id == clip_id)
@@ -205,7 +195,6 @@ pub(super) fn resolve_audio_skill_target_context<'a>(
                 duration_us: clip.duration_us,
             };
         }
-    }
 
     let count = workspace.composition.selected_clip_ids.len();
     if count > 1 {
@@ -232,8 +221,8 @@ pub(super) fn resolve_audio_skill_target_context<'a>(
         }
     }
 
-    if let Some(passage_id) = selected_passage_id {
-        if let Some(passage) = composition
+    if let Some(passage_id) = selected_passage_id
+        && let Some(passage) = composition
             .text_audio
             .passages
             .iter()
@@ -241,7 +230,6 @@ pub(super) fn resolve_audio_skill_target_context<'a>(
         {
             return SkillTargetContext::Passage(passage);
         }
-    }
 
     SkillTargetContext::None
 }
@@ -453,8 +441,8 @@ pub(super) fn text_audio_skills_panel_contents(
                 }
                 let mut restore_single_id = None;
                 restore_btn.context_menu(|ui| {
-                    if ui.button("Tout restaurer").clicked() {
-                        if persist_soft_deleted_update(
+                    if ui.button("Tout restaurer").clicked()
+                        && persist_soft_deleted_update(
                             editor_ui,
                             SkillSection::TextMotion,
                             BTreeSet::new(),
@@ -462,7 +450,6 @@ pub(super) fn text_audio_skills_panel_contents(
                         ) {
                             ui.close();
                         }
-                    }
                     ui.separator();
                     for del_id in &editor_ui.text_motion_skills_deleted {
                         let name = all_skills
@@ -554,8 +541,8 @@ pub(super) fn text_audio_skills_panel_contents(
                             .small()
                             .color(ACCENT()),
                     );
-                    if let Some(last_del) = &editor_ui.text_motion_skill_last_deleted {
-                        if editor_ui.text_motion_skills_deleted.contains(last_del) {
+                    if let Some(last_del) = &editor_ui.text_motion_skill_last_deleted
+                        && editor_ui.text_motion_skills_deleted.contains(last_del) {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -571,7 +558,6 @@ pub(super) fn text_audio_skills_panel_contents(
                                 },
                             );
                         }
-                    }
                 });
             });
         ui.add_space(6.0);
@@ -701,8 +687,8 @@ pub(super) fn video_montage_skills_panel_contents(
                         }
                         let mut restore_single_id = None;
                         restore_btn.context_menu(|ui| {
-                            if ui.button("Tout restaurer").clicked() {
-                                if persist_soft_deleted_update(
+                            if ui.button("Tout restaurer").clicked()
+                                && persist_soft_deleted_update(
                                     editor_ui,
                                     SkillSection::VideoMontage,
                                     BTreeSet::new(),
@@ -710,7 +696,6 @@ pub(super) fn video_montage_skills_panel_contents(
                                 ) {
                                     ui.close();
                                 }
-                            }
                             ui.separator();
                             for del_id in &editor_ui.video_montage_skills_deleted {
                                 let name = all_skills
@@ -820,11 +805,10 @@ pub(super) fn video_montage_skills_panel_contents(
                     categories.push(s.category_fr.clone());
                 }
             }
-            if let Some(selected_cat) = &editor_ui.video_montage_skill_selected_category {
-                if !categories.contains(selected_cat) {
+            if let Some(selected_cat) = &editor_ui.video_montage_skill_selected_category
+                && !categories.contains(selected_cat) {
                     editor_ui.video_montage_skill_selected_category = None;
                 }
-            }
 
             let selected_category_label =
                 if let Some(selected_cat) = &editor_ui.video_montage_skill_selected_category {
@@ -894,8 +878,8 @@ pub(super) fn video_montage_skills_panel_contents(
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new(format!("✓ {notice}")).small().color(ACCENT()));
-                            if let Some(last_del) = &editor_ui.video_montage_skill_last_deleted {
-                                if editor_ui.video_montage_skills_deleted.contains(last_del) {
+                            if let Some(last_del) = &editor_ui.video_montage_skill_last_deleted
+                                && editor_ui.video_montage_skills_deleted.contains(last_del) {
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         if ui
                                             .button(
@@ -910,7 +894,6 @@ pub(super) fn video_montage_skills_panel_contents(
                                         }
                                     });
                                 }
-                            }
                         });
                     });
                 ui.add_space(6.0);
@@ -1068,8 +1051,8 @@ pub(super) fn audio_skills_panel_contents(
                         }
                         let mut restore_single_id = None;
                         restore_btn.context_menu(|ui| {
-                            if ui.button("Tout restaurer").clicked() {
-                                if persist_soft_deleted_update(
+                            if ui.button("Tout restaurer").clicked()
+                                && persist_soft_deleted_update(
                                     editor_ui,
                                     SkillSection::Audio,
                                     BTreeSet::new(),
@@ -1077,7 +1060,6 @@ pub(super) fn audio_skills_panel_contents(
                                 ) {
                                     ui.close();
                                 }
-                            }
                             ui.separator();
                             for del_id in &restorable_deleted_ids {
                                 let name = all_skills
@@ -1127,11 +1109,10 @@ pub(super) fn audio_skills_panel_contents(
                     categories.push(s.category_fr.clone());
                 }
             }
-            if let Some(selected_cat) = &editor_ui.audio_skill_selected_category {
-                if !categories.contains(selected_cat) {
+            if let Some(selected_cat) = &editor_ui.audio_skill_selected_category
+                && !categories.contains(selected_cat) {
                     editor_ui.audio_skill_selected_category = None;
                 }
-            }
 
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
@@ -1363,8 +1344,8 @@ pub(super) fn visual_research_skills_panel_contents(
                         }
                         let mut restore_single_id = None;
                         restore_btn.context_menu(|ui| {
-                            if ui.button("Tout restaurer").clicked() {
-                                if persist_soft_deleted_update(
+                            if ui.button("Tout restaurer").clicked()
+                                && persist_soft_deleted_update(
                                     editor_ui,
                                     SkillSection::VisualResearch,
                                     BTreeSet::new(),
@@ -1372,7 +1353,6 @@ pub(super) fn visual_research_skills_panel_contents(
                                 ) {
                                     ui.close();
                                 }
-                            }
                             ui.separator();
                             for del_id in &restorable_deleted_ids {
                                 let name = all_skills
@@ -1483,11 +1463,10 @@ pub(super) fn visual_research_skills_panel_contents(
                     categories.push(s.category_fr.clone());
                 }
             }
-            if let Some(selected_cat) = &editor_ui.visual_research_skill_selected_category {
-                if !categories.contains(selected_cat) {
+            if let Some(selected_cat) = &editor_ui.visual_research_skill_selected_category
+                && !categories.contains(selected_cat) {
                     editor_ui.visual_research_skill_selected_category = None;
                 }
-            }
 
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
@@ -1537,8 +1516,8 @@ pub(super) fn visual_research_skills_panel_contents(
                                 if ui.small_button("✕").clicked() {
                                     dismiss_notice = true;
                                 }
-                                if let Some(last_del) = &last_del {
-                                    if editor_ui.visual_research_skills_deleted.contains(last_del) {
+                                if let Some(last_del) = &last_del
+                                    && editor_ui.visual_research_skills_deleted.contains(last_del) {
                                         ui.separator();
                                         if ui
                                             .button(
@@ -1551,7 +1530,6 @@ pub(super) fn visual_research_skills_panel_contents(
                                             undo_delete_id = Some(last_del.clone());
                                         }
                                     }
-                                }
                             });
                         });
                     });
@@ -1862,6 +1840,7 @@ fn render_skill_card_content(
     actions
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_text_audio_skill_card(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -1940,6 +1919,7 @@ pub(super) fn render_text_audio_skill_card(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_video_montage_skill_card(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -2018,6 +1998,7 @@ pub(super) fn render_video_montage_skill_card(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_audio_skill_card(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -2094,6 +2075,7 @@ pub(super) fn render_audio_skill_card(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_visual_research_skill_card(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -2373,6 +2355,7 @@ pub(super) fn visual_research_skill_guide_modal(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_skill_guide_modal_window(
     ui: &mut egui::Ui,
     ctx: &egui::Context,

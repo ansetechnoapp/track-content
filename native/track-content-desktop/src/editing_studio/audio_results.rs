@@ -17,7 +17,7 @@ const MAX_REPORT_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_REVIEW_FILES: usize = 512;
 const MAX_RESULT_FILES: usize = 250;
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectAudioResult {
     pub format: String,
@@ -53,7 +53,7 @@ pub struct ProjectAudioResult {
     pub review_composition_id: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectAudioTextAudit {
     pub character_count: usize,
@@ -62,7 +62,7 @@ pub struct ProjectAudioTextAudit {
     pub text_hash: String,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectAudioFile {
     #[serde(default)]
@@ -74,7 +74,7 @@ pub struct ProjectAudioFile {
     pub sha256: String,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectAudioVoice {
     pub speaker_number: u32,

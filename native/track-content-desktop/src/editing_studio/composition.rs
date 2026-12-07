@@ -175,8 +175,8 @@ impl CompositionAspectRatio {
             && height >= 360
             && width <= MAX_LONG_EDGE
             && height <= MAX_LONG_EDGE
-            && width % 2 == 0
-            && height % 2 == 0
+            && width.is_multiple_of(2)
+            && height.is_multiple_of(2)
             && self.matches_dimensions(width, height)
         {
             return (width, height);
@@ -1231,11 +1231,7 @@ impl Composition {
         self.can_link_clips(first_id, second_id)?;
         let combined = self.linked_clip_members_for_pair(first_id, second_id);
         self.linked_clip_groups.retain(|group| {
-            if group.iter().any(|member| combined.contains(member)) {
-                false
-            } else {
-                true
-            }
+            !group.iter().any(|member| combined.contains(member))
         });
         let mut group = combined.into_iter().collect::<Vec<_>>();
         group.sort();
@@ -1621,7 +1617,7 @@ impl Composition {
                 // No narrative order is inferred from legacy timeline positions.
                 self.schema_version = COMPOSITION_SCHEMA_VERSION;
             }
-            2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 => {
+            2..=11 => {
                 // `sequences` defaults to empty during serde deserialization. Existing
                 // overlaps, linked groups, and passage references are not enough to
                 // infer a safe narrative ordering. Newer composition fields default
@@ -2485,7 +2481,7 @@ impl Composition {
             if !clip.font_size_px.is_finite() || !(8.0..=512.0).contains(&clip.font_size_px) {
                 return Err("La taille du texte doit être comprise entre 8 et 512 px.".into());
             }
-            if !parse_color(&clip.color_hex).is_some() {
+            if parse_color(&clip.color_hex).is_none() {
                 return Err("La couleur du texte doit utiliser le format #RRGGBB.".into());
             }
             if !clip.x_percent.is_finite()

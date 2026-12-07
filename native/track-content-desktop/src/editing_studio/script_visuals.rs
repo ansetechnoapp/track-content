@@ -482,28 +482,26 @@ impl ScriptVisualDocument {
             return Err("Le document Visuels du script dépasse ses limites d’éléments.".into());
         }
 
-        if let Some(source) = &self.source {
-            if uuid::Uuid::parse_str(&source.composition_id).is_err()
+        if let Some(source) = &self.source
+            && (uuid::Uuid::parse_str(&source.composition_id).is_err()
                 || !is_sha256(&source.script_sha256)
                 || source.script_sha256 != script_sha256(&source.text)
                 || source.composition_revision > i64::MAX as u64
-                || source.script_revision > i64::MAX as u64
+                || source.script_revision > i64::MAX as u64)
             {
                 return Err("La référence de script source est invalide.".into());
             }
-        }
-        if let Some(voice) = &self.voice_reference {
-            if uuid::Uuid::parse_str(&voice.composition_id).is_err()
+        if let Some(voice) = &self.voice_reference
+            && (uuid::Uuid::parse_str(&voice.composition_id).is_err()
                 || uuid::Uuid::parse_str(&voice.audio_clip_id).is_err()
                 || voice.composition_revision > i64::MAX as u64
                 || voice.start_us < 0
                 || voice.end_us <= voice.start_us
                 || voice.end_us > MAX_COMPOSITION_DURATION_US
-                || voice.label.chars().count() > 240
+                || voice.label.chars().count() > 240)
             {
                 return Err("La référence de voix est invalide ou hors durée.".into());
             }
-        }
 
         let mut passage_ids = HashSet::with_capacity(self.passages.len());
         let script = self.script_text();

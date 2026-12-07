@@ -13,26 +13,6 @@ fn dossier_preview_matches_active_project(preview_project_id: &str, active_proje
     preview_project_id == active_project_id
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{dossier_preview_matches_active_project, dossier_users_document_active};
-
-    #[test]
-    fn save_shortcut_is_scoped_to_the_editable_users_document() {
-        assert!(dossier_users_document_active("users.md"));
-        assert!(!dossier_users_document_active("Info.md"));
-        assert!(!dossier_users_document_active("plan.md"));
-        assert!(!dossier_users_document_active("Prompts.md"));
-        assert!(!dossier_users_document_active("prompt:scene-01.md"));
-    }
-
-    #[test]
-    fn dossier_creation_preview_is_scoped_to_the_active_project() {
-        assert!(dossier_preview_matches_active_project("project-a", "project-a"));
-        assert!(!dossier_preview_matches_active_project("project-a", "project-b"));
-    }
-}
-
 impl TrackContentApp {
     pub(super) fn work_panel_dossier_contents(&mut self, ui: &mut egui::Ui) {
         self.initialize_work_panel_dossiers();
@@ -603,17 +583,15 @@ impl TrackContentApp {
             .as_ref()
             .ok_or_else(|| "Le registre des dossiers n’est pas initialisé.".to_owned())
             .and_then(|store| store.load(folder_id))
-            .map_err(|error| {
+            .inspect_err(|error| {
                 self.dossier.error = Some(error.clone());
-                error
             })?;
-        if let Some(document) = active_document {
-            if !view.has_document(document) {
+        if let Some(document) = active_document
+            && !view.has_document(document) {
                 let error = format!("Le document {document} n’existe pas dans ce dossier.");
                 self.dossier.error = Some(error.clone());
                 return Err(error);
             }
-        }
         let loaded_folder_id = view.summary.folder_id.clone();
         let saved_content = view
             .documents
@@ -702,5 +680,25 @@ impl TrackContentApp {
             }
             Err(error) => self.dossier.error = Some(error),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{dossier_preview_matches_active_project, dossier_users_document_active};
+
+    #[test]
+    fn save_shortcut_is_scoped_to_the_editable_users_document() {
+        assert!(dossier_users_document_active("users.md"));
+        assert!(!dossier_users_document_active("Info.md"));
+        assert!(!dossier_users_document_active("plan.md"));
+        assert!(!dossier_users_document_active("Prompts.md"));
+        assert!(!dossier_users_document_active("prompt:scene-01.md"));
+    }
+
+    #[test]
+    fn dossier_creation_preview_is_scoped_to_the_active_project() {
+        assert!(dossier_preview_matches_active_project("project-a", "project-a"));
+        assert!(!dossier_preview_matches_active_project("project-a", "project-b"));
     }
 }

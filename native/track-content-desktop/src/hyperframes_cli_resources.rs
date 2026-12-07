@@ -105,69 +105,6 @@ pub fn preview(project_id: &str, desktop: &Path) -> Result<ArtifactRecord, Strin
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn references_are_complete_and_exports_preserve_user_files_and_reuse_verified_bytes() {
-        let root = std::env::temp_dir().join(format!(
-            "track-hyperframes-reference-{}",
-            uuid::Uuid::new_v4()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let preferred = root.join("hyperframes-lab.mp4");
-        std::fs::write(&preferred, b"existing user file").unwrap();
-        let expected_bytes = match resource_bytes(&RESOURCES[0]) {
-            Ok(bytes) => bytes,
-            Err(_) => {
-                let entry = catalog()["resources"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .find(|entry| entry["id"] == "mp4")
-                    .cloned()
-                    .unwrap();
-                assert_eq!(entry["available"], false);
-                assert!(entry["error"].as_str().is_some());
-                assert!(export("mp4", &root).is_err());
-                assert!(preview("fixture-project", &root).is_err());
-                assert_eq!(std::fs::read(&preferred).unwrap(), b"existing user file");
-                assert!(
-                    resource_bytes(resource("captions").unwrap())
-                        .unwrap()
-                        .starts_with(b"WEBVTT")
-                );
-                std::fs::remove_dir_all(root).unwrap();
-                return;
-            }
-        };
-        let first = export("mp4", &root).unwrap();
-        let second = export("mp4", &root).unwrap();
-        assert_eq!(first, second);
-        assert_ne!(Path::new(first["path"].as_str().unwrap()), preferred);
-        assert_eq!(std::fs::read(&preferred).unwrap(), b"existing user file");
-        assert_eq!(
-            std::fs::read(first["path"].as_str().unwrap()).unwrap(),
-            expected_bytes
-        );
-        assert_eq!(catalog()["resources"].as_array().unwrap().len(), 3);
-        assert!(export("shell", &root).is_err());
-        assert!(export("mp4", Path::new("relative")).is_err());
-        assert!(
-            resource_bytes(resource("captions").unwrap())
-                .unwrap()
-                .starts_with(b"WEBVTT")
-        );
-        let preview = preview("fixture-project", &root).unwrap();
-        assert_eq!(preview.project_id, "fixture-project");
-        assert_eq!(preview.tool_id, "hyperframes-reference");
-        assert_eq!(preview.mime_type, "video/mp4");
-        assert_eq!(std::fs::read(&preview.storage_ref).unwrap(), expected_bytes);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-}
-
 
 pub(crate) fn write_immutable(
     root: &Path,
@@ -232,5 +169,68 @@ fn write_new_or_match(path: &Path, contents: &[u8]) -> Result<bool, String> {
             "Impossible de créer l’export {} : {error}",
             path.display()
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn references_are_complete_and_exports_preserve_user_files_and_reuse_verified_bytes() {
+        let root = std::env::temp_dir().join(format!(
+            "track-hyperframes-reference-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let preferred = root.join("hyperframes-lab.mp4");
+        std::fs::write(&preferred, b"existing user file").unwrap();
+        let expected_bytes = match resource_bytes(&RESOURCES[0]) {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                let entry = catalog()["resources"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|entry| entry["id"] == "mp4")
+                    .cloned()
+                    .unwrap();
+                assert_eq!(entry["available"], false);
+                assert!(entry["error"].as_str().is_some());
+                assert!(export("mp4", &root).is_err());
+                assert!(preview("fixture-project", &root).is_err());
+                assert_eq!(std::fs::read(&preferred).unwrap(), b"existing user file");
+                assert!(
+                    resource_bytes(resource("captions").unwrap())
+                        .unwrap()
+                        .starts_with(b"WEBVTT")
+                );
+                std::fs::remove_dir_all(root).unwrap();
+                return;
+            }
+        };
+        let first = export("mp4", &root).unwrap();
+        let second = export("mp4", &root).unwrap();
+        assert_eq!(first, second);
+        assert_ne!(Path::new(first["path"].as_str().unwrap()), preferred);
+        assert_eq!(std::fs::read(&preferred).unwrap(), b"existing user file");
+        assert_eq!(
+            std::fs::read(first["path"].as_str().unwrap()).unwrap(),
+            expected_bytes
+        );
+        assert_eq!(catalog()["resources"].as_array().unwrap().len(), 3);
+        assert!(export("shell", &root).is_err());
+        assert!(export("mp4", Path::new("relative")).is_err());
+        assert!(
+            resource_bytes(resource("captions").unwrap())
+                .unwrap()
+                .starts_with(b"WEBVTT")
+        );
+        let preview = preview("fixture-project", &root).unwrap();
+        assert_eq!(preview.project_id, "fixture-project");
+        assert_eq!(preview.tool_id, "hyperframes-reference");
+        assert_eq!(preview.mime_type, "video/mp4");
+        assert_eq!(std::fs::read(&preview.storage_ref).unwrap(), expected_bytes);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

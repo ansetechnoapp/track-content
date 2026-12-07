@@ -856,23 +856,20 @@ impl InputEvent {
                 }
             }
         }
-        if let Self::Pointer { phase, .. } = self {
-            if !matches!(phase.as_str(), "move" | "down" | "up") {
+        if let Self::Pointer { phase, .. } = self
+            && !matches!(phase.as_str(), "move" | "down" | "up") {
                 return Err("phase doit être move, down ou up.".into());
             }
-        }
         if let Self::Scroll {
             delta_x, delta_y, ..
         } = self
-        {
-            if !delta_x.is_finite()
+            && (!delta_x.is_finite()
                 || !delta_y.is_finite()
                 || delta_x.abs() > 10000.0
-                || delta_y.abs() > 10000.0
+                || delta_y.abs() > 10000.0)
             {
                 return Err("Défilement hors limites.".into());
             }
-        }
         Ok(())
     }
 }
@@ -1650,11 +1647,10 @@ impl Request {
                 "timeout_ms doit être compris entre 1000 et {max_timeout_ms}."
             ));
         }
-        if let Some(project) = &self.expected_project_id {
-            if !project.is_empty() {
+        if let Some(project) = &self.expected_project_id
+            && !project.is_empty() {
                 validate_id(project, "expected_project_id")?;
             }
-        }
         match &self.command {
             Command::Navigate { destination } => validate_id(destination, "destination")?,
             Command::SelectProject { project_id } => validate_id(project_id, "project_id")?,
@@ -1825,11 +1821,10 @@ impl Request {
                 if let Some(id) = clip_id {
                     validate_id(id, "clip_id")?;
                 }
-                if let Some(track_id) = selected_track_id {
-                    if !track_id.is_empty() {
+                if let Some(track_id) = selected_track_id
+                    && !track_id.is_empty() {
                         validate_id(track_id, "selected_track_id")?;
                     }
-                }
                 if let Some(ids) = selected_clip_ids {
                     if ids.len() > 256 {
                         return Err("selected_clip_ids ne peut pas dépasser 256 éléments.".into());

@@ -189,6 +189,7 @@ enum MotionFileDialogKind {
     ImportMedia(String),
 }
 
+#[derive(Default)]
 pub(super) struct MotionUiIoState {
     worker_tx: Option<Sender<MotionIoRequest>>,
     worker_rx: Option<Receiver<MotionIoReply>>,
@@ -207,27 +208,6 @@ pub(super) struct MotionUiIoState {
     ui_context: Option<egui::Context>,
 }
 
-impl Default for MotionUiIoState {
-    fn default() -> Self {
-        Self {
-            worker_tx: None,
-            worker_rx: None,
-            dialogs: Vec::new(),
-            pending: std::collections::HashMap::new(),
-            completed: Vec::new(),
-            retries: std::collections::HashMap::new(),
-            active_project_id: String::new(),
-            project_generation: 0,
-            next_id: 0,
-            snapshot_generation: 0,
-            status: std::collections::HashMap::new(),
-            failures: std::collections::HashMap::new(),
-            dialog_retries: std::collections::HashMap::new(),
-            last_export_artifact_ids: std::collections::HashMap::new(),
-            ui_context: None,
-        }
-    }
-}
 
 impl TrackContentApp {
     fn activate_motion_io_project(&mut self) {
@@ -1325,6 +1305,7 @@ fn load_motion_workspace(
     }
 
     let active_key = format!("motion-sequence-active-request:{project_id}");
+    #[allow(clippy::type_complexity)]
     let restored = (|| -> Result<Option<(PathBuf, String, String, Option<Value>)>, String> {
         let Some(raw) = database.setting_text(&active_key)? else {
             return Ok(None);
@@ -1501,8 +1482,8 @@ fn prepare_motion_sequence_request_worker(
             ));
         }
     };
-    if let Some(mut file) = file.take() {
-        if let Err(error) = file.write_all(&serialized).and_then(|_| file.sync_all()) {
+    if let Some(mut file) = file.take()
+        && let Err(error) = file.write_all(&serialized).and_then(|_| file.sync_all()) {
             drop(file);
             let cleanup = std::fs::remove_file(&request_path).err();
             return Err(match cleanup {
@@ -1512,7 +1493,6 @@ fn prepare_motion_sequence_request_worker(
                 None => format!("Écriture de la demande Motion incomplète : {error}"),
             });
         }
-    }
     let active_request = json!({
         "requestPath": request_path.display().to_string(),
         "requestId": request.request_id,
@@ -2175,27 +2155,21 @@ impl TrackContentApp {
                 | "card-neon"
                 | "card-soft"
         ) && ui
-            .button(format!(
-                "{}",
-                draft
+            .button(draft
                     .image
                     .as_ref()
                     .map(|asset| format!("Image · {}", asset.name))
-                    .unwrap_or_else(|| "Ajouter une image".to_owned())
-            ))
+                    .unwrap_or_else(|| "Ajouter une image".to_owned()).to_string())
             .clicked()
         {
             *pick_media = Some("image");
         }
         if ui
-            .button(format!(
-                "{}",
-                draft
+            .button(draft
                     .audio
                     .as_ref()
                     .map(|asset| format!("Audio · {}", asset.name))
-                    .unwrap_or_else(|| "Ajouter une piste audio".to_owned())
-            ))
+                    .unwrap_or_else(|| "Ajouter une piste audio".to_owned()).to_string())
             .clicked()
         {
             *pick_media = Some("audio");

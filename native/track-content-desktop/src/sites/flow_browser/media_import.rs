@@ -692,21 +692,21 @@ impl Batch {
             .map_err(|error| format!("Enregistrement du média échoué : {error}"))?;
         drop(output);
         let final_path = if kind == "image" {
-            let path = persist_image_in_hub(
-                &temporary,
+            
+            persist_image_in_hub(
+                temporary,
                 &self.hub_images_directory,
                 &self.hub_staging_directory,
                 &hash,
                 extension,
                 length,
-            )?;
-            path
+            )?
         } else {
             let path = self.directory.join(format!("{hash}.{extension}"));
             if path.exists() {
-                fs::remove_file(&temporary).map_err(|error| error.to_string())?;
+                fs::remove_file(temporary).map_err(|error| error.to_string())?;
             } else {
-                fs::rename(&temporary, &path)
+                fs::rename(temporary, &path)
                     .map_err(|error| format!("Finalisation du média échouée : {error}"))?;
             }
             path

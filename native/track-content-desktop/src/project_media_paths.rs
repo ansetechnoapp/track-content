@@ -290,14 +290,13 @@ pub(crate) fn resolve_existing_media_path(raw_path: &str) -> PathBuf {
         }
     }
     // 3. Try resolving against project parent (workspace root)
-    if let Ok(project_root) = crate::project_root::discover_canonical_project_root() {
-        if let Some(parent) = project_root.parent() {
+    if let Ok(project_root) = crate::project_root::discover_canonical_project_root()
+        && let Some(parent) = project_root.parent() {
             let joined = parent.join(&path);
             if joined.is_file() {
                 return joined;
             }
         }
-    }
     path
 }
 
@@ -310,24 +309,20 @@ pub(crate) fn is_allowed_media_path(path: &Path) -> bool {
         return false;
     };
     if let Ok(root) = crate::desktop_data::root() {
-        if let Ok(studio_root) = root.join("editing-studio").canonicalize() {
-            if canonical.starts_with(&studio_root) {
+        if let Ok(studio_root) = root.join("editing-studio").canonicalize()
+            && canonical.starts_with(&studio_root) {
                 return true;
             }
-        }
-        if let Ok(motion_root) = root.join("motion-media").canonicalize() {
-            if canonical.starts_with(&motion_root) {
+        if let Ok(motion_root) = root.join("motion-media").canonicalize()
+            && canonical.starts_with(&motion_root) {
                 return true;
             }
-        }
     }
-    if let Ok(media_root) = resolve_media_root() {
-        if let Ok(media_canonical) = media_root.canonicalize() {
-            if canonical.starts_with(&media_canonical) {
+    if let Ok(media_root) = resolve_media_root()
+        && let Ok(media_canonical) = media_root.canonicalize()
+            && canonical.starts_with(&media_canonical) {
                 return true;
             }
-        }
-    }
     false
 }
 
@@ -427,11 +422,10 @@ fn lookup_folder_id_at(project_root: &Path, project_id: &str) -> Result<String, 
         let info = fs::read_to_string(&info_path)
             .map_err(|error| format!("{folder_id}/Info.md illisible : {error}"))?;
         let observed = info_value(&info, PROJECT_ID_LABEL);
-        if observed == project_id {
-            if match_folder.replace(folder_id.clone()).is_some() {
+        if observed == project_id
+            && match_folder.replace(folder_id.clone()).is_some() {
                 return Err(format!("Le projectId {project_id} apparaît dans plusieurs Info.md."));
             }
-        }
     }
     match_folder.ok_or_else(|| format!("Le projectId {project_id} est absent du registre project/ canonique."))
 }

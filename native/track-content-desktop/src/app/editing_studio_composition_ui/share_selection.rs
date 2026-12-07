@@ -347,6 +347,7 @@ pub(super) fn clear_share_selection_notice(editor: &mut CompositionEditorState) 
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_target_chip(
     ui: &mut egui::Ui,
     editor: &mut CompositionEditorState,
@@ -428,7 +429,7 @@ fn draw_target_chip(
                             for track in tracks {
                                 let mut selected = track_ids
                                     .as_ref()
-                                    .map_or(true, |ids| ids.iter().any(|id| id == &track.track_id));
+                                    .is_none_or(|ids| ids.iter().any(|id| id == &track.track_id));
                                 if menu
                                     .add_enabled(
                                         all_track_ids.len() > 1,
@@ -511,11 +512,12 @@ pub(super) fn snap_timeline_time(
         .clamp(0, i128::from(u32::MAX));
     let frame = ((frame_numerator + frame_denominator / 2) / frame_denominator).clamp(0, max_frame);
     let time_numerator = frame * frame_denominator;
-    let snapped_us = ((time_numerator + i128::from(fps_num) / 2) / i128::from(fps_num))
-        .min(i128::from(i64::MAX)) as i64;
-    snapped_us
+    
+    ((time_numerator + i128::from(fps_num) / 2) / i128::from(fps_num))
+        .min(i128::from(i64::MAX)) as i64
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn handle_range_drag(
     response: &egui::Response,
     editor: &mut CompositionEditorState,
@@ -576,6 +578,7 @@ pub(super) fn selection_clip_target_index(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn paint_range_targets(
     painter: &egui::Painter,
     rect: egui::Rect,

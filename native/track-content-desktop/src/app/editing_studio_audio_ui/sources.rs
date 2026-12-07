@@ -64,6 +64,7 @@ enum SortOption {
 
 // ── Panel container ──────────────────────────────────────────────────────────
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn audio_sources_panel(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -133,12 +134,11 @@ pub(super) fn audio_sources_panel(
                 &items,
                 Some(active_tab),
             );
-            if let Some(tab) = clicked {
-                if active_tab != tab {
+            if let Some(tab) = clicked
+                && active_tab != tab {
                     editor_ui.audio_skills_open = tab == AudioLeftTab::Skills;
                     ui.data_mut(|d| d.insert_temp(tab_ids, tab));
                 }
-            }
 
             // ── Tab content ──────────────────────────────────────────────
             super::super::editing_studio_tab_bar::studio_panel_body(ui, |ui| {
@@ -441,7 +441,7 @@ fn audacity_sources_tab(
         script.get("id").and_then(serde_json::Value::as_str) == Some("audacity.run-files")
     });
     let linked_project = state_matches_project
-        .then(|| audacity.link_status.as_ref())
+        .then_some(audacity.link_status.as_ref())
         .flatten()
         .and_then(|status| status.get("link"))
         .filter(|link| !link.is_null())
@@ -1012,14 +1012,13 @@ fn audacity_sources_tab(
                         }
                     }
                 });
-                if available {
-                    if let Some(sha256) = file
+                if available
+                    && let Some(sha256) = file
                         .get("sha256")
                         .and_then(serde_json::Value::as_str)
                     {
                         ui.small(format!("SHA-256 {sha256}"));
                     }
-                }
             }
         } else {
             ui.small("Le résultat affiché ne correspond plus à la prise sélectionnée.");
@@ -1314,12 +1313,11 @@ fn clip_actions_menu(
                     workspace
                         .composition
                         .snapshot_undo_coalesced("clip-change-type");
-                    if let Some(comp) = workspace.composition.active.as_mut() {
-                        if let Some(c) = comp.audio_clips.iter_mut().find(|c| c.clip_id == clip_id)
+                    if let Some(comp) = workspace.composition.active.as_mut()
+                        && let Some(c) = comp.audio_clips.iter_mut().find(|c| c.clip_id == clip_id)
                         {
                             c.kind = target_kind;
                         }
-                    }
                     workspace.composition.mark_changed();
                     ui.close();
                 }
@@ -1431,11 +1429,10 @@ fn audio_script_cues(
                             .color(TEXT()),
                     );
                 });
-                if is_selected {
-                    if ui.small_button("+ Ancrer un SFX ici").clicked() {
+                if is_selected
+                    && ui.small_button("+ Ancrer un SFX ici").clicked() {
                         editor_ui.view = super::super::app_state::EditingStudioView::AudioWorkshop;
                     }
-                }
             });
         let response = ui.interact(frame.response.rect, card_id, egui::Sense::click());
         if response.clicked() {

@@ -462,13 +462,12 @@ impl ReferencePlayersState {
         if delta_frames == 0 {
             return;
         }
-        if self.montage_armed {
-            if let Some(composition) = composition {
+        if self.montage_armed
+            && let Some(composition) = composition {
                 let (fps_num, fps_den) =
                     composition_frame_rate(composition.fps_num, composition.fps_den);
                 workspace_seek(frame_delta_us(delta_frames, fps_num, fps_den));
             }
-        }
         for slot in self.active_slots_mut() {
             if !slot.armed_for_group || slot.source.is_none() {
                 continue;
@@ -864,7 +863,7 @@ fn cached_file_hash(path: &Path) -> Result<String, String> {
     Ok(hash)
 }
 
-fn scan_reference_catalog(
+pub(crate) fn scan_reference_catalog(
     project_id: &str,
     composition_assets: &[CompositionAsset],
 ) -> Result<Vec<ReferenceMediaCandidate>, String> {
@@ -1072,7 +1071,7 @@ fn ensure_references_directory(paths: &ProjectMediaPaths) -> Result<PathBuf, Str
     paths.ensure_category_directory(ProjectMediaCategory::References)
 }
 
-fn import_reference_file(
+pub(crate) fn import_reference_file(
     project_id: &str,
     slot_index: usize,
     source_path: &Path,

@@ -84,8 +84,8 @@ impl TrackContentApp {
                     .show(ctx, |ui| {
                         ui.take_available_space();
                         self.work_panel_contents(ui, ctx, sites_browser_rect, &mut open_history);
-                        if studio_dock {
-                            if let Some(browser_rect) = *sites_browser_rect {
+                        if studio_dock
+                            && let Some(browser_rect) = *sites_browser_rect {
                                 let panel_rect = ui.max_rect();
                                 let gutter_right = browser_rect
                                     .left()
@@ -102,7 +102,6 @@ impl TrackContentApp {
                                     );
                                 }
                             }
-                        }
                     });
                 let actual = output.response.rect.width();
                 let resize_response = (!self.workspaces.panel.expanded)

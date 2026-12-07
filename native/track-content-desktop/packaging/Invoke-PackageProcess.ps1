@@ -19,7 +19,7 @@ function Invoke-PackageProcess {
         $null = $process.Handle
         while (-not $process.WaitForExit(200)) {
             if ($timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
-                throw "Délai de $TimeoutSeconds s dépassé pour $FilePath (PID $($process.Id)). Journaux : $StdoutPath ; $StderrPath"
+                throw "Delai de $TimeoutSeconds s depasse pour $FilePath (PID $($process.Id)). Journaux : $StdoutPath ; $StderrPath"
             }
             if ($timer.Elapsed.TotalSeconds -ge $nextHeartbeat) {
                 Write-Host "Processus $($process.Id) actif depuis $([int]$timer.Elapsed.TotalSeconds) s. Journal : $StderrPath"

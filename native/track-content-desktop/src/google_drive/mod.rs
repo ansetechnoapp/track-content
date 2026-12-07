@@ -19,7 +19,7 @@ pub mod types;
 use crate::storage::Database;
 use backend::DriveSyncBackend;
 use std::path::{Path, PathBuf};
-use types::{
+pub use types::{
     ConflictPolicy, DriveBackendKind, DriveDetectionStatus, DriveProjectSyncState,
     GOOGLE_DRIVE_CONFIG_SCHEMA_VERSION, GoogleDriveConfig, SyncApplyReport, SyncDirection,
     SyncPlan,
@@ -481,11 +481,13 @@ mod tests {
             project_dir,
             media_dir: None,
         };
-        let mut config = GoogleDriveConfig::default();
-        config.backend = DriveBackendKind::ApiV3;
-        config.api_v3_client_id.clear();
-        config.fallback_to_desktop = true;
-        config.desktop_root_path = drive_root.display().to_string();
+        let config = GoogleDriveConfig {
+            backend: DriveBackendKind::ApiV3,
+            api_v3_client_id: String::new(),
+            fallback_to_desktop: true,
+            desktop_root_path: drive_root.display().to_string(),
+            ..GoogleDriveConfig::default()
+        };
 
         let mut db = Database::open_at(&db_path).unwrap();
         let first = sync_project_now_with_roots(

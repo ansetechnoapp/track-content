@@ -263,7 +263,7 @@ fn show_board(ui: &mut egui::Ui, manifest: &TemplateManifest, texture: &egui::Te
         draw_full(ui);
         draw_focus_thumbnail(ui, texture, full_size, focus_cell);
     });
-    ui.vertical(|ui| draw_details(ui));
+    ui.vertical(draw_details);
 }
 
 fn draw_focus_thumbnail(

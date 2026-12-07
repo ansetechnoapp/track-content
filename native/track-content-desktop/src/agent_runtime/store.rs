@@ -251,6 +251,7 @@ impl Store {
     }
 
     pub fn result(&self, id: &str) -> Result<Value, String> {
+        #[allow(clippy::type_complexity)]
         let row:Option<(String,String,i64,i64,Option<i64>,Option<i64>,Option<String>)>=self.database.connection.query_row("SELECT session_id,status,requested_at_ms,expires_at_ms,started_at_ms,completed_at_ms,result_json FROM desktop_agent_commands WHERE request_id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))).optional().map_err(|e|e.to_string())?;
         let Some((session, status, requested, expires, started, completed, result)) = row else {
             return Err("Commande Desktop inconnue.".into());

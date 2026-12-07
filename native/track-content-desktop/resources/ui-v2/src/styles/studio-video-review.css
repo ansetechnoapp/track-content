@@ -1,0 +1,466 @@
+/* Track Content Desktop UI v2 — Lecteur vidéo de revue (Lot L3) */
+
+.vr-stage-panel {
+  flex: 1;
+  min-width: 250px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  background: var(--bg-panel);
+  border: none;
+  box-shadow: var(--shadow-island);
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+}
+
+.vr-stage-panel.is-fullscreen {
+  position: fixed;
+  inset: 38px 0 0 0;
+  z-index: 95;
+  border-radius: 0;
+  background: var(--bg-app);
+}
+
+/* Viewport & Video */
+.vr-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 160px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--player-bg, #0b0d12);
+  border-radius: 8px;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.vr-viewport.actual {
+  overflow: auto;
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+
+.vr-media-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.vr-media-box.is-actual {
+  width: max-content;
+  height: max-content;
+}
+
+.vr-video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #0b0d12;
+  display: block;
+}
+
+.vr-video.is-actual {
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  object-fit: none;
+}
+
+.vr-empty-stage {
+  color: var(--text-muted);
+  font-size: 13px;
+  text-align: center;
+  padding: 24px;
+}
+
+.vr-stage-error {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  z-index: 15;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--error-soft, rgba(90, 24, 24, 0.9));
+  color: var(--error, #ffb4b4);
+  font-size: 11.5px;
+}
+
+/* Scrubber */
+.vr-scrubber {
+  padding: 4px 10px 2px;
+  background: var(--bg-surface);
+  border-radius: 7px;
+}
+
+.vr-scrubber-track {
+  position: relative;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+}
+
+.vr-scrubber-track::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--bg-app);
+}
+
+.vr-scrubber-loop {
+  position: absolute;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  pointer-events: none;
+}
+
+.vr-scrubber-fill {
+  position: relative;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.vr-scrubber-thumb {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg-panel);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.vr-scrubber-marker {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid var(--bg-panel);
+  padding: 0;
+  cursor: pointer;
+  z-index: 2;
+  transition: transform 0.12s ease;
+}
+
+.vr-scrubber-marker.is-selected,
+.vr-scrubber-marker:hover {
+  transform: translate(-50%, -50%) scale(1.35);
+}
+
+.vr-scrubber-tip {
+  position: absolute;
+  bottom: 26px;
+  transform: translateX(-50%);
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-popup);
+  font-size: 10px;
+  pointer-events: none;
+  white-space: nowrap;
+  z-index: 10;
+}
+
+.vr-marker-popover {
+  position: absolute;
+  bottom: 28px;
+  transform: translateX(-50%);
+  min-width: 180px;
+  max-width: 260px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-popup);
+  font-size: 11px;
+  pointer-events: none;
+  z-index: 12;
+}
+
+.vr-marker-pop-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.vr-marker-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.vr-marker-anno-tag {
+  margin-left: auto;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.vr-marker-pop-body {
+  color: var(--text-primary);
+  line-height: 1.3;
+}
+
+/* Comparison Views */
+.vr-compare-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+}
+
+.vr-compare-cell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #0b0d12;
+  border-radius: 6px;
+}
+
+.vr-wipe-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.vr-wipe-before,
+.vr-wipe-after {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.vr-wipe-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--accent);
+  transform: translateX(-50%);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.vr-wipe-handle {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--bg-panel);
+  border: 1.5px solid var(--accent);
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ew-resize;
+  z-index: 6;
+  box-shadow: var(--shadow-popup);
+}
+
+.vr-compare-badge {
+  position: absolute;
+  top: 8px;
+  z-index: 7;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(13, 15, 20, 0.78);
+  color: #f2f5fa;
+  font-size: 10px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.vr-compare-badge.is-left {
+  left: 8px;
+}
+
+.vr-compare-badge.is-right {
+  right: 8px;
+}
+
+/* Frame Annotations */
+.vr-anno-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  pointer-events: none;
+}
+
+.vr-anno-layer.is-drawing {
+  pointer-events: auto;
+  cursor: crosshair;
+}
+
+.vr-anno-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(13, 15, 20, 0.85);
+  border: 2px solid var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  cursor: pointer;
+  padding: 0;
+}
+
+.vr-anno-pin.is-selected {
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.vr-anno-pin.is-draft {
+  pointer-events: none;
+  border-style: dashed;
+}
+
+.vr-anno-box {
+  position: absolute;
+  border: 2px solid var(--accent);
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+.vr-anno-box.is-draft {
+  border-style: dashed;
+}
+
+.vr-anno-draft-tag {
+  position: absolute;
+  top: -18px;
+  left: 0;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font-size: 9px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.vr-color-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid transparent;
+  padding: 0;
+  cursor: pointer;
+}
+
+.vr-color-dot.active {
+  border-color: var(--text-primary);
+  transform: scale(1.15);
+}
+
+/* Controls & Badges */
+.vr-controls {
+  background: var(--bg-app);
+  border-radius: 8px;
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.vr-seg-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--bg-surface);
+}
+
+.vr-icon-btn,
+.vr-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  border: none;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.vr-icon-btn:hover:not(:disabled),
+.vr-pill-btn:hover:not(:disabled) {
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
+}
+
+.vr-icon-btn.active,
+.vr-pill-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.vr-icon-btn:disabled,
+.vr-pill-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.vr-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+.vr-composer-proof {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+}

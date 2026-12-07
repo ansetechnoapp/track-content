@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 #[derive(Default)]
 pub(super) struct ActiveProjectSaveState {
     generation: u64,
+    #[allow(clippy::type_complexity)]
     pub(super) active: Option<(u64, String, std::sync::mpsc::Receiver<Result<(), String>>)>,
     pub(super) pending_project_id: Option<String>,
 }
@@ -14,6 +15,7 @@ pub(super) struct ActiveProjectSaveState {
 #[derive(Default)]
 pub(super) struct ProjectImportIoState {
     generation: u64,
+    #[allow(clippy::type_complexity)]
     pub(super) active: Option<(
         u64,
         ProjectImportAction,

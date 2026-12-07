@@ -197,6 +197,7 @@ struct DesignLoadResult {
     project_generation: u64,
     generation: u64,
     requested_revision_id: String,
+    #[allow(clippy::type_complexity)]
     result: Result<
         (
             DesignBoard,
@@ -272,6 +273,7 @@ struct DesignMutationIdentity {
     board_revision: Option<i64>,
 }
 
+#[allow(clippy::large_enum_variant)]
 enum DesignMutationOutput {
     Comment(DesignComment),
     Approved(i64),
@@ -1270,15 +1272,13 @@ impl Workspace {
             && self.design.draft_save_rx.is_none()
             && self.design.draft_save_error.is_none()
             && !self.design.selected_revision_id.is_empty()
-        {
-            if let Some(deadline) = self.design.draft_save_at {
+            && let Some(deadline) = self.design.draft_save_at {
                 ctx.request_repaint_after(
                     deadline
                         .saturating_duration_since(Instant::now())
                         .min(Duration::from_millis(250)),
                 );
             }
-        }
 
         if self.design.refresh_after_events && self.design.load_rx.is_none() {
             self.design.refresh_after_events = false;

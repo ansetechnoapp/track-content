@@ -421,8 +421,8 @@ impl Controller {
                     self.state.selection_indexes = None;
                 }
                 Ok(Event::Page { project_id, page }) => {
-                    if project_id == self.expected_project_id {
-                        if !self.state.phase.import_in_progress() {
+                    if project_id == self.expected_project_id
+                        && !self.state.phase.import_in_progress() {
                             if self.state.page != page {
                                 self.state.phase = Phase::Ready;
                                 self.state.selection_ids = None;
@@ -430,7 +430,6 @@ impl Controller {
                             }
                             self.state.page = page;
                         }
-                    }
                 }
                 Ok(Event::Selection {
                     project_id,

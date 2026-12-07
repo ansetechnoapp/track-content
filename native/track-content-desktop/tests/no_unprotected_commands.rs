@@ -183,8 +183,8 @@ impl<'ast> Visit<'ast> for CommandAliasCollector<'_> {
     }
 
     fn visit_item_type(&mut self, item: &'ast ItemType) {
-        if let Type::Path(path) = item.ty.as_ref() {
-            if path
+        if let Type::Path(path) = item.ty.as_ref()
+            && path
                 .path
                 .segments
                 .last()
@@ -192,7 +192,6 @@ impl<'ast> Visit<'ast> for CommandAliasCollector<'_> {
             {
                 self.aliases.insert(item.ident.to_string());
             }
-        }
         syn::visit::visit_item_type(self, item);
     }
 }
@@ -291,9 +290,8 @@ impl ProcessCommandVisitor {
 
     fn is_command_constructor_path(&self, path: &ExprPath) -> bool {
         let segments: Vec<_> = path.path.segments.iter().collect();
-        if !segments
-            .last()
-            .is_some_and(|segment| segment.ident == "new")
+        if segments
+            .last().is_none_or(|segment| segment.ident != "new")
         {
             return false;
         }

@@ -103,6 +103,63 @@ impl Default for Workspace {
 
 #[cfg(windows)]
 impl Workspace {
+    pub fn snapshot(&self) -> serde_json::Value {
+        let status_badge = if self.starting {
+            "starting"
+        } else if self.checking {
+            "checking"
+        } else if self.connected && self.error.is_none() {
+            "connected"
+        } else if self.connected {
+            "retry"
+        } else if self.attempted {
+            "offline"
+        } else {
+            "waiting"
+        };
+        serde_json::json!({
+            "projectId": self.project_id,
+            "starting": self.starting,
+            "checking": self.checking,
+            "connected": self.connected,
+            "attempted": self.attempted,
+            "currentUrl": self.current_url,
+            "canGoBack": self.can_go_back,
+            "canGoForward": self.can_go_forward,
+            "notice": self.notice,
+            "noticeIsError": self.notice_is_error,
+            "error": self.error,
+            "statusBadge": status_badge,
+            "windowsSupported": cfg!(windows)
+        })
+    }
+
+    pub fn execute_start(&mut self, project_id: &str) {
+        if project_id.is_empty() || self.starting || self.checking {
+            return;
+        }
+        self.start_requested = Some(project_id.to_owned());
+        self.create_requested = true;
+    }
+
+    pub fn execute_reload(&mut self) {
+        if !self.starting && !self.checking {
+            self.refresh_requested = true;
+        }
+    }
+
+    pub fn execute_back(&mut self) {
+        if self.can_go_back && !self.starting && !self.checking {
+            self.back_requested = true;
+        }
+    }
+
+    pub fn execute_forward(&mut self) {
+        if self.can_go_forward && !self.starting && !self.checking {
+            self.forward_requested = true;
+        }
+    }
+
     pub fn readiness(&self) -> serde_json::Value {
         serde_json::json!({
             "project_id": self.project_id, "starting": self.starting,
@@ -738,9 +795,9 @@ impl Workspace {
                 self.update_current_url();
                 self.connected = true;
                 self.error = None;
-                if self.refresh_after_probe && visible {
-                    if host.has_view(crate::webview_host::Surface::HyperframesStudio) {
-                        if let Err(error) =
+                if self.refresh_after_probe && visible
+                    && host.has_view(crate::webview_host::Surface::HyperframesStudio)
+                        && let Err(error) =
                             host.reload(crate::webview_host::Surface::HyperframesStudio)
                         {
                             self.set_notice(
@@ -748,8 +805,6 @@ impl Workspace {
                                 true,
                             );
                         }
-                    }
-                }
                 self.refresh_after_probe = false;
             }
             Err(error) => {

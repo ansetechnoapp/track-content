@@ -1,27 +1,32 @@
 {
-  "$schema": "https://repomix.com/schemas/latest/schema.json",
   "output": {
-    "filePath": "repomix-output.xml",
-    "style": "xml",
-    "parsableStyle": false,
-    "fileSummary": true,
-    "directoryStructure": true,
-    "fileHeader": "Track Content — Codebase Context (Rust + Web/Tools)",
+    "filePath": "repomix-output.md",
+    "style": "markdown",
     "removeComments": false,
-    "removeEmptyLines": false,
-    "showLineNumbers": false,
-    "truncateBase64": true,
-    "topFilesLength": 15
+    "showLineNumbers": false
   },
+  "include": [
+    "native/track-content-desktop/**/*",
+    "scripts/bridge-watch.ps1"
+  ],
   "ignore": {
     "useGitignore": true,
     "useDefaultPatterns": true,
-    "customPatterns": []
+    "customPatterns": [
+      "app/**",
+      "components/**",
+      "db/**",
+      "worker/**",
+      "**/target/**",
+      "**/node_modules/**",
+      "**/dist/**",
+      "**/build/**",
+      "**/.bridge-backups/**",
+      "repomix-output.*",
+      "**/*.bak*"
+    ]
   },
   "security": {
     "enableSecurityCheck": true
-  },
-  "tokenCount": {
-    "encoding": "o200k_base"
   }
 }

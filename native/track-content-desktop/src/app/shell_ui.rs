@@ -694,12 +694,10 @@ impl TrackContentApp {
             } else {
                 crate::layout::EDITING_STUDIO_COMPACT_THRESHOLD
             }
+        } else if editing_studio {
+            crate::layout::STUDIO_COMPACT_NO_RIGHT_DOCK_THRESHOLD
         } else {
-            if editing_studio {
-                crate::layout::STUDIO_COMPACT_NO_RIGHT_DOCK_THRESHOLD
-            } else {
-                crate::layout::EDITING_STUDIO_COMPACT_NO_RIGHT_DOCK_THRESHOLD
-            }
+            crate::layout::EDITING_STUDIO_COMPACT_NO_RIGHT_DOCK_THRESHOLD
         };
         let compact = self
             .shell
@@ -2257,9 +2255,9 @@ impl TrackContentApp {
             }
             None => false,
         };
-        let tools_departure_authorized = tools_departure_authorized || sidebar_departure_authorized;
+        
 
-        tools_departure_authorized
+        tools_departure_authorized || sidebar_departure_authorized
     }
 
     #[cfg(windows)]
@@ -2506,8 +2504,8 @@ impl TrackContentApp {
             self.shell.context_popup_rect = None;
         }
 
-        if !anchor_hovered && !pointer_over_previous_popup && !self.shell.context_popover_pinned {
-            if let Some(remaining) = self
+        if !anchor_hovered && !pointer_over_previous_popup && !self.shell.context_popover_pinned
+            && let Some(remaining) = self
                 .shell
                 .context_hover_until
                 .map(|deadline| deadline.saturating_duration_since(now))
@@ -2515,7 +2513,6 @@ impl TrackContentApp {
             {
                 ctx.request_repaint_after(remaining);
             }
-        }
 
         let notification_remaining = self
             .shell

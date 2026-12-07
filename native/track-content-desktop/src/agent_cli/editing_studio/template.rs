@@ -520,7 +520,7 @@ fn hide_backdrop_track(
     composition
         .tracks
         .iter_mut()
-        .find(|track| &track.track_id == track_id)
+        .find(|track| track.track_id == track_id)
         .ok_or("La piste de fond du gabarit n’existe plus dans la composition.")?
         .visible = false;
     Ok(())

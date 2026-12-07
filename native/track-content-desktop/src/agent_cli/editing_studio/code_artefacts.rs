@@ -283,11 +283,10 @@ fn verify_expected_fingerprint(
     artifact: &crate::editing_studio::ScannedProjectArtifact,
     request: &PurgeRequest,
 ) -> Result<(), String> {
-    if let Some(expected) = &request.expected_sha256 {
-        if artifact.sha256.as_deref() != Some(expected.as_str()) {
+    if let Some(expected) = &request.expected_sha256
+        && artifact.sha256.as_deref() != Some(expected.as_str()) {
             return Err("L’empreinte SHA-256 attendue ne correspond plus à l’artefact.".to_owned());
         }
-    }
     if request.expected_size_bytes.is_some_and(|expected| expected != artifact.size_bytes) {
         return Err("La taille attendue ne correspond plus à l’artefact.".to_owned());
     }

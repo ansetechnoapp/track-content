@@ -5,7 +5,6 @@ use std::{
     env, fs,
     io::Read,
     path::{Component, Path, PathBuf},
-    process::Command,
     sync::{Mutex, OnceLock},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -1620,13 +1619,10 @@ fn process_is_alive(pid: u64) -> Option<bool> {
     }
     #[cfg(windows)]
     let mut command = {
-        use std::os::windows::process::CommandExt;
-        let mut command = Command::new("tasklist");
-        command.creation_flags(0x0800_0000);
-        command
+        crate::system_command::background_command("tasklist")
     };
     #[cfg(not(windows))]
-    let mut command = Command::new("kill");
+    let mut command = crate::system_command::background_command("kill");
     #[cfg(windows)]
     command.args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"]);
     #[cfg(not(windows))]

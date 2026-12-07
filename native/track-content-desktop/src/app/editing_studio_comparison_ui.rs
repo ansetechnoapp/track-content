@@ -179,12 +179,11 @@ pub(super) fn comparison_workbench_ui(
         egui::pos2(left_rect.right(), upper_rect.top()),
         egui::vec2(gap, upper_height),
     );
-    if draw_vertical_splitter(&upper_ui, splitter_rect, "comparison-main-splitter") {
-        if let Some(pointer) = ctx.input(|input| input.pointer.latest_pos()) {
+    if draw_vertical_splitter(&upper_ui, splitter_rect, "comparison-main-splitter")
+        && let Some(pointer) = ctx.input(|input| input.pointer.latest_pos()) {
             editor_ui.reference_comparison.split_ratio =
                 ((pointer.x - upper_rect.left()) / usable_width.max(1.0)).clamp(0.30, 0.70);
         }
-    }
 
     let right_rect = egui::Rect::from_min_size(
         egui::pos2(splitter_rect.right(), upper_rect.top()),
@@ -215,14 +214,13 @@ pub(super) fn comparison_workbench_ui(
         .rect_filled(splitter_response.rect, 1.0, SEPARATOR());
     let timeline_splitter_dragged = splitter_response.dragged();
     splitter_response.on_hover_cursor(egui::CursorIcon::ResizeVertical);
-    if timeline_splitter_dragged {
-        if let Some(pointer) = ctx.input(|input| input.pointer.latest_pos()) {
+    if timeline_splitter_dragged
+        && let Some(pointer) = ctx.input(|input| input.pointer.latest_pos()) {
             let bottom = ui.clip_rect().bottom();
             workspace.timeline_height_override = Some(
                 (bottom - pointer.y).clamp(TIMELINE_MIN_HEIGHT.min(timeline_max), timeline_max),
             );
         }
-    }
     let timeline_height = workspace
         .timeline_height_override
         .unwrap_or(timeline_height)
@@ -509,6 +507,7 @@ fn render_reference_grid(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_reference_slot_card(
     ui: &mut egui::Ui,
     ctx: &egui::Context,

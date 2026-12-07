@@ -1754,7 +1754,7 @@ fn format_with_thousands(value: usize) -> String {
     let digits = value.to_string();
     let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
     for (index, character) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index) % 3 == 0 {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
             grouped.push('\u{00a0}');
         }
         grouped.push(character);
@@ -2206,11 +2206,10 @@ fn render_preview_controls(
 
     ui.horizontal(|ui| {
         if editor_ui.audio_tts_preview_player.is_playing() {
-            if ui.button("Pause").clicked() {
-                if let Err(error) = editor_ui.audio_tts_preview_player.pause() {
+            if ui.button("Pause").clicked()
+                && let Err(error) = editor_ui.audio_tts_preview_player.pause() {
                     editor_ui.audio_tts_preview_error = Some(error);
                 }
-            }
         } else {
             let label = if editor_ui.audio_tts_preview_player.is_paused() {
                 "Reprendre"
@@ -2252,11 +2251,10 @@ fn render_preview_controls(
                 !is_playing && editor_ui.audio_tts_preview_completed,
                 egui::Slider::new(&mut position, 0..=duration_ms).show_value(false),
             );
-            if seek.changed() {
-                if let Err(error) = editor_ui.audio_tts_preview_player.seek(position) {
+            if seek.changed()
+                && let Err(error) = editor_ui.audio_tts_preview_player.seek(position) {
                     editor_ui.audio_tts_preview_error = Some(error);
                 }
-            }
         });
     });
     if editor_ui.audio_tts_preview_player.is_playing() {

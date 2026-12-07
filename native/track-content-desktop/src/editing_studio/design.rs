@@ -1009,10 +1009,9 @@ impl DesignStore {
                     "La remise doit citer exactement la remarque et sa révision réservées.".into(),
                 );
             }
-            if !request
+            if request
                 .response_explanation
-                .as_deref()
-                .is_some_and(|value| !value.trim().is_empty())
+                .as_deref().is_none_or(|value| value.trim().is_empty())
             {
                 return Err(
                     "La remise de correction doit expliquer les changements apportés.".into(),
@@ -1588,6 +1587,7 @@ impl DesignStore {
         if scene_count == 0 {
             return Err("La planche ne contient aucune scène.".into());
         }
+        #[allow(clippy::type_complexity)]
         let incomplete_scene: Option<(
             String,
             String,

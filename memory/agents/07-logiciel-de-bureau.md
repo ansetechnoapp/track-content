@@ -1,5 +1,29 @@
 # Logiciel de production de bureau
 
+### Migration UI v2 (`--ui=v2`) — Règle absolue de parité stricte 1:1 avec `egui` — 4 décembre 2026
+
+**Règle impérative et non transgressible :** la migration vers UI v2 (`wry` WebView2 + Svelte 5 + TypeScript + Vite, Voie B1 sans Tauri v2) est une **migration à l’identique** de l’application `egui` existante — en aucun cas une refonte de zéro ni une réinvention de l’ergonomie. L’utilisateur doit retrouver **exactement** la même interface, les mêmes emplacements, les mêmes fonctionnalités, options, caractéristiques, comportements et actions, sans aucune désorientation ni aucun oubli (bouton, icône, menu, option, raccourci ou état).
+
+- **Périmètre exclusif de ce qui est autorisé à changer (les 3 limites structurelles d’`egui` uniquement) :**
+  1. **Typographie nette :** lissage sous-pixel natif Windows (DirectWrite/ClearType), sans aspect flou sur écran 1080p.
+  2. **Physique d’interaction :** transitions douces, inertie et ombres multi-couches à la place des transitions sèches en 0 ms.
+  3. **Finition visuelle (sortie du rendu « prototype ») :** châssis sombre à îlots arrondis séparés par des gouttières nettes, suppression des bordures 1 px omniprésentes, meilleure respiration visuelle et adoucissement de la palette cyan trop agressive.
+- **Interdictions absolues (à ne jamais transgresser) :**
+  - Ne jamais reconstruire une vue « de zéro » ni redécider des dispositions, emplacements, colonnes, tiroirs, barres d’outils, sous-onglets ou parcours existants.
+  - Ne jamais supprimer, fusionner, renommer, masquer, simplifier ou déplacer une fonctionnalité, un bouton, une option, un menu contextuel, un raccourci clavier, une caractéristique ou un état (vide, chargement, lecture seule, verrouillé, erreur, avertissement, confirmation, succès) présent dans `egui`.
+  - Ne jamais uniformiser les 10 ateliers du Studio ni remplacer une vue spécifique par un gabarit générique ou un résumé partiel.
+  - Ne jamais altérer la logique métier, les contrats Rust ou les comportements d’action (clics, glisser-déposer, précontrôles, annulation/rétablissement, synchronisation projet/timeline).
+- **Source de vérité et comparaison obligatoire Ancien (`egui`) ↔ Nouveau (`--ui=v2`) à chaque étape :**
+  - Toujours partir de l’existant `egui` : code Rust propriétaire de la vue (et de tous ses sous-modules), sauvegarde `backup/pre-ui-v2-egui-2026-12-03` (`5872253b`) et rendu réel de la fenêtre `egui` par défaut.
+  - **Avant de coder une vue :** auditer intégralement son code `egui` et dresser l’inventaire exhaustif (disposition exacte, emplacements, libellés français exacts, contrôles, menus, raccourcis, états, actions et contrats Rust).
+  - **Pendant le portage :** migrer **une vue à la fois** en miroir fidèle de l’inventaire. Maintenir les sources Svelte/TS/CSS dans `native/track-content-desktop/resources/ui-v2/src/` strictement synchronisées avec `resources/ui-v2/dist/index.html` (ne jamais livrer un `dist/index.html` sans ses sources `src/` correspondantes).
+  - **Avant de clore un lot (porte bloquante) :** comparer systématiquement l’ancien (`egui` par défaut) et le nouveau (`--ui=v2`) côte à côte — emplacement par emplacement, libellé par libellé, contrôle par contrôle, action par action et état par état (audit de code + contrôle visuel/live). Tout bouton manquant, repère déplacé, option omise ou comportement différent est un **défaut bloquant** qui interdit de déclarer la vue migrée.
+- **Socle technique, sécurité et outillage :**
+  - `egui` reste l’interface lancée par défaut tant que la parité complète n’est pas vérifiée ; UI v2 reste activable à la demande via `--ui=v2`.
+  - Pont local HTTP/WebSocket sécurisé dans `native/track-content-desktop/src/ui_bridge/` ; surfaces temps réel 60 fps (timeline multipiste et lecteur vidéo HyperFrames) en Canvas 2D / WebGL2.
+  - Utiliser exclusivement **`pnpm`** (jamais `npm`) pour `native/track-content-desktop/resources/ui-v2/`.
+  - Le suivi vue par vue et les portes opérationnelles sont tenus dans [ui-v2-migration.md](../../native/track-content-desktop/docs/ui-v2-migration.md).
+
 ### Sidebar compacte Option 1 — 24 novembre 2026
 
 La Sidebar Windows du Studio utilise un en-tête de 28 points sur une rangée, un CTA **Nouveau projet / montage** de 30 points sous l’en-tête/recherche, puis un dock horizontal de trois icônes globales (capsules 57 × 26, infobulles et état actif). Le CTA n’est plus répété après les vues; les neuf vues déclarées par `STUDIO_VIEWS` et l’accordéon Projets restent. Le plan parlait de huit vues, mais aucune suppression n’était spécifiée. Les propriétaires sont `native/track-content-desktop/src/app/project_selector_ui.rs` et `studio_shell_theme.rs`. Voir les [spécifications, propositions et preuves](../../design/native-desktop-mockups/sidebar-option1-2026-11-24/README.md) et la [référence UI/UX](../../native/track-content-desktop/docs/interface-ui-ux-reference.md#sidebar--réimplantation-option-1--24-novembre-2026).

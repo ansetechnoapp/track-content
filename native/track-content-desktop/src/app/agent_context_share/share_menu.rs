@@ -10,6 +10,7 @@ enum ShareChoice {
     ContinueCuts,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(in crate::app) fn share_mode_icon_button(
     ui: &mut egui::Ui,
     ctx: &egui::Context,

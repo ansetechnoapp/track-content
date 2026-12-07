@@ -85,8 +85,8 @@ impl Composition {
             || height < 2
             || width > 8192
             || height > 8192
-            || width % 2 != 0
-            || height % 2 != 0
+            || !width.is_multiple_of(2)
+            || !height.is_multiple_of(2)
         {
             return Err(
                 "Les dimensions doivent être paires et comprises entre 2 et 8192 px.".into(),

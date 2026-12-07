@@ -401,46 +401,6 @@ fn home_header(ui: &mut egui::Ui, has_project: bool) -> (egui::Response, egui::R
     }
 }
 
-#[cfg(test)]
-mod header_tests {
-    use super::*;
-    #[test]
-    fn title_help_and_action_do_not_overlap_at_dock_widths() {
-        for width in [300.0, 420.0, 640.0, 819.0, 820.0, 899.0, 900.0, 1100.0] {
-            for enabled in [false, true] {
-                let ctx = egui::Context::default();
-                for _ in 0..3 {
-                    let _ = ctx.run(
-                        egui::RawInput {
-                            screen_rect: Some(egui::Rect::from_min_size(
-                                egui::Pos2::ZERO,
-                                egui::vec2(width, 600.0),
-                            )),
-                            ..Default::default()
-                        },
-                        |ctx| {
-                            egui::CentralPanel::default().show(ctx, |ui| {
-                                let available = ui.max_rect();
-                                let (button, text) = home_header(ui, enabled);
-                                assert!(
-                                    !button.rect.intersects(text),
-                                    "width {width}: {text:?}, {:?}",
-                                    button.rect
-                                );
-                                assert!(
-                                    available.contains_rect(text)
-                                        && available.contains_rect(button.rect)
-                                );
-                                assert_eq!(button.enabled(), enabled);
-                            });
-                        },
-                    );
-                }
-            }
-        }
-    }
-}
-
 fn home_action_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     ui.add(
         egui::Button::new(label)
@@ -486,6 +446,7 @@ fn home_panel(
         .response
 }
 
+#[allow(clippy::too_many_arguments)]
 fn home_agents_panel(
     ui: &mut egui::Ui,
     app: &mut TrackContentApp,
@@ -977,4 +938,44 @@ pub(super) fn unresolved_home_issue_count(
         .filter(|run| script_run_is_unresolved(run, &app.scripts.history))
         .count();
     tasks + operations + runs
+}
+
+#[cfg(test)]
+mod header_tests {
+    use super::*;
+    #[test]
+    fn title_help_and_action_do_not_overlap_at_dock_widths() {
+        for width in [300.0, 420.0, 640.0, 819.0, 820.0, 899.0, 900.0, 1100.0] {
+            for enabled in [false, true] {
+                let ctx = egui::Context::default();
+                for _ in 0..3 {
+                    let _ = ctx.run(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(width, 600.0),
+                            )),
+                            ..Default::default()
+                        },
+                        |ctx| {
+                            egui::CentralPanel::default().show(ctx, |ui| {
+                                let available = ui.max_rect();
+                                let (button, text) = home_header(ui, enabled);
+                                assert!(
+                                    !button.rect.intersects(text),
+                                    "width {width}: {text:?}, {:?}",
+                                    button.rect
+                                );
+                                assert!(
+                                    available.contains_rect(text)
+                                        && available.contains_rect(button.rect)
+                                );
+                                assert_eq!(button.enabled(), enabled);
+                            });
+                        },
+                    );
+                }
+            }
+        }
+    }
 }

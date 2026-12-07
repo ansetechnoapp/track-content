@@ -78,11 +78,10 @@ impl VideoTrackRingBuffer {
         let mut frames = self.frames.lock().ok()?;
         let mut latest = None;
         while frames.front().is_some_and(|frame| frame.pts_us <= time_us) {
-            if let Some(frame) = frames.pop_front() {
-                if let Some(previous) = latest.replace(frame) {
+            if let Some(frame) = frames.pop_front()
+                && let Some(previous) = latest.replace(frame) {
                     self.recycle_bytes(previous.rgba_data);
                 }
-            }
         }
         latest
     }

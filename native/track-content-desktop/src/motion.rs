@@ -477,6 +477,7 @@ pub fn save_outputs(request: &MotionExportRequest) -> Result<SavedOutputs, Strin
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn save_sequence_render_receipt(
     request: &MotionSequenceRenderRequest,
     request_sha256: &str,

@@ -89,6 +89,7 @@ pub(super) struct VersionExportMessage {
     result: Result<Option<String>, String>,
 }
 
+#[allow(clippy::large_enum_variant)]
 enum RenderMutationOutput {
     Unit,
     Comment(Comment),
@@ -159,8 +160,8 @@ impl Workspace {
                     && message.project_generation == self.project_generation
                     && message.project_id == self.project_id
                     && message.render_id == self.render_id;
-                if is_current {
-                    if let Some(path) = message.path {
+                if is_current
+                    && let Some(path) = message.path {
                         self.import_picker_error = None;
                         self.import_path = Some(path);
                         self.import_target_new = self.render_id.is_empty();
@@ -169,7 +170,6 @@ impl Workspace {
                         self.import_dialog_open = true;
                         self.import_feedback = None;
                     }
-                }
                 ctx.request_repaint();
                 false
             }
@@ -1550,11 +1550,10 @@ impl Workspace {
                                     "Remarque rouverte et sélectionnée pour une nouvelle demande."
                                         .into(),
                                 );
-                                if let Some(version_id) = request.return_to_version_id.as_deref() {
-                                    if self.select_version(version_id) {
+                                if let Some(version_id) = request.return_to_version_id.as_deref()
+                                    && self.select_version(version_id) {
                                         self.correction_review = None;
                                     }
-                                }
                                 self.refresh(true);
                                 self.refresh_version();
                             }

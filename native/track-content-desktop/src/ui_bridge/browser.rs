@@ -1,0 +1,116 @@
+//! Browser bridge state and commands for the UI v2 Navigator surface.
+
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone, Debug, Default)]
+pub struct BrowserViewportRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BrowserViewportRequest {
+    pub mode: String,
+    pub visible: bool,
+    pub rect: Option<BrowserViewportRect>,
+    pub overlay_occluding: bool,
+}
+
+#[derive(Default)]
+pub struct UiV2BrowserHostState {
+    pub snapshot: Value,
+    pub viewport: BrowserViewportRequest,
+}
+
+pub type SharedBrowserHostState = Arc<Mutex<UiV2BrowserHostState>>;
+
+#[derive(Clone, Debug)]
+pub enum BrowserUiCommand {
+    ViewportSync,
+    SurfaceSelect(String),
+    RailToggle,
+    DockOverlaySet(bool),
+    SessionSelect(String, Option<String>),
+    SessionCreate(String),
+    SessionRename(String, String),
+    SessionRetryCatalog,
+    PageCreate,
+    PageActivate(i32),
+    PageClose(i32),
+    PageOpenInSession(String, String),
+    Nav(String, Option<String>),
+    MediaTogglePicker,
+    MediaImport,
+    MediaRetryDownloads,
+    MediaReverify,
+    MediaRetryFailures,
+    MediaOpenFolder,
+    MediaReleasePending,
+    BookmarksRetry,
+    BookmarksRetryMigration,
+    PresentationRetry,
+    CloseRetry,
+    ErrorsDismiss,
+    ErrorsRetry,
+}
+
+pub fn initial_snapshot() -> Value {
+    json!({
+        "surface": "navigator",
+        "railCollapsed": false,
+        "dockOverlayOpen": false,
+        "principalView": true,
+        "tabsLocked": false,
+        "activeSessionId": null,
+        "catalogNeedsRetry": false,
+        "catalogBusy": false,
+        "catalogWriteBlocked": false,
+        "sessions": [],
+        "pages": [],
+        "activePageId": null,
+        "flow": {
+            "active": false,
+            "controlled": false,
+            "nativeNavigationReady": false,
+            "navigationReady": false,
+            "navigationLocked": false,
+            "controlsReady": false,
+            "picking": false,
+            "selectedCount": 0,
+            "downloadRetryAvailable": false,
+            "presentationPhase": "hidden",
+            "presentationError": null,
+            "closingTimedOut": false,
+            "lastError": null,
+            "status": "Préparation du navigateur…",
+            "controllerNotice": null,
+            "controllerError": null,
+            "targetProject": null,
+            "projectWarning": null,
+            "importBlockReason": null,
+            "pendingImport": null,
+            "importReport": null
+        },
+        "bookmarks": {
+            "state": "idle",
+            "lastError": null,
+            "retryAvailable": false,
+            "migrationState": "idle",
+            "migrationTransferred": 0,
+            "migrationTotal": 0,
+            "migrationError": null
+        },
+        "footerErrors": {
+            "messages": [],
+            "showRetryBrowser": false
+        },
+        "pendingSignals": {
+            "openProjectSelector": false,
+            "openProjectMedia": null,
+            "switchToScreen": null
+        }
+    })
+}

@@ -369,7 +369,7 @@ fn draw_strip(
         egui::pos2(meter_l.right() + 2.0, body_top),
         egui::vec2(METER_WIDTH, body_height),
     );
-    let now = ctx.input(|input| input.time) as f64;
+    let now = ctx.input(|input| input.time);
     let hold_id = egui::Id::new(("mixer-hold", spec.label));
     let (hold_l, hold_r) = peak_hold_state(ui, hold_id, now, level.left, level.right);
     paint_stereo_meter(&painter, meter_l, level.left, hold_l);
@@ -634,12 +634,11 @@ fn fader_interaction(
         ctx.set_cursor_icon(egui::CursorIcon::ResizeVertical);
     }
     let mut next: Option<f32> = None;
-    if response.dragged() {
-        if let Some(pointer) = ctx.input(|input| input.pointer.interact_pos()) {
+    if response.dragged()
+        && let Some(pointer) = ctx.input(|input| input.pointer.interact_pos()) {
             let position = ((rect.bottom() - pointer.y) / rect.height()).clamp(0.0, 1.0);
             next = Some(fader_to_gain(position));
         }
-    }
     if response.double_clicked() {
         next = Some(1.0);
     }

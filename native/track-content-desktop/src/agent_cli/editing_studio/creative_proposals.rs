@@ -318,7 +318,7 @@ fn render_proposal_preview(
             session["session_id"]
                 .as_str()
                 .map(str::to_owned)
-                .ok_or_else(|| "La session Desktop n’a pas d’identifiant valide.".into())
+                .ok_or("La session Desktop n’a pas d’identifiant valide.")
         });
     let session_id = match session {
         Ok(session_id) => session_id,
@@ -540,7 +540,7 @@ fn render_proposal_preview(
                 end_us,
                 ProposalPreviewStatus::Failed,
                 run_id,
-                Some(error.into()),
+                Some(error),
             );
         }
     };
@@ -616,6 +616,7 @@ fn record_failed_proposal_preview(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn persist_proposal_preview(
     store: &mut StudioStore,
     set: &ProposalSet,

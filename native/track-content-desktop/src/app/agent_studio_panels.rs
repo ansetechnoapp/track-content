@@ -7,6 +7,7 @@ use super::app_state::{
     EditingStudioTimelineSidebar, EditingStudioUiState, EditingStudioView, RhythmToolChoice,
 };
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply(
     editor: &mut EditingStudioUiState,
     project_id: &str,

@@ -701,11 +701,10 @@ impl DossierStore {
                 continue;
             }
             let current = read_bytes_regular_file(&active)?;
-            if current != file.content {
-                if let Some(group) = import_group(&file.relative_path) {
+            if current != file.content
+                && let Some(group) = import_group(&file.relative_path) {
                     divergent_ids.insert(group);
                 }
-            }
         }
         for artifact in &snapshot.artifacts {
             if let Some(control) = control {
@@ -845,11 +844,10 @@ impl DossierStore {
                     control.set_phase("Comparaison des versions Desktop");
                 }
                 let active = self.project_root.join(&file.relative_path);
-                if active.exists() && read_bytes_regular_file(&active)? != file.content {
-                    if let Some(group) = import_group(&file.relative_path) {
+                if active.exists() && read_bytes_regular_file(&active)? != file.content
+                    && let Some(group) = import_group(&file.relative_path) {
                         divergent_ids.insert(group);
                     }
-                }
             }
             for artifact in &snapshot.artifacts {
                 if let Some(control) = control {
@@ -1668,8 +1666,7 @@ fn markdown_identity(value: &str) -> String {
 fn markdown_cell(value: &str) -> String {
     value
         .replace('|', "\\|")
-        .replace('\r', " ")
-        .replace('\n', " ")
+        .replace(['\r', '\n'], " ")
         .trim()
         .to_owned()
 }

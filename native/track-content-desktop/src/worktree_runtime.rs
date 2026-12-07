@@ -43,10 +43,10 @@ fn parse_worktree_paths(output: &str) -> Vec<PathBuf> {
                 entries.push(entry);
             }
             current = Some((PathBuf::from(path), false));
-        } else if line.starts_with("prunable ") {
-            if let Some(entry) = current.as_mut() {
-                entry.1 = true;
-            }
+        } else if line.starts_with("prunable ")
+            && let Some(entry) = current.as_mut()
+        {
+            entry.1 = true;
         }
     }
     if let Some(entry) = current {
@@ -463,20 +463,20 @@ pub fn desktop_data_dir() -> Result<PathBuf, String> {
         .worktrees
         .first()
         .is_some_and(|primary| same_path(&context.root, primary));
-    if is_primary {
-        if let Some(value) = setting_in(&context.root, "TRACK_CONTENT_DESKTOP_DATA_DIR", true) {
-            let root = PathBuf::from(value);
-            if !root.is_absolute()
-                || root.file_name().is_none_or(|name| name != "Desktop")
-                || root
-                    .parent()
-                    .and_then(Path::file_name)
-                    .is_none_or(|name| name != "TrackContent")
-            {
-                return Err("TRACK_CONTENT_DESKTOP_DATA_DIR doit être absolu et finir par TrackContent/Desktop.".to_owned());
-            }
-            return Ok(root);
+    if is_primary
+        && let Some(value) = setting_in(&context.root, "TRACK_CONTENT_DESKTOP_DATA_DIR", true)
+    {
+        let root = PathBuf::from(value);
+        if !root.is_absolute()
+            || root.file_name().is_none_or(|name| name != "Desktop")
+            || root
+                .parent()
+                .and_then(Path::file_name)
+                .is_none_or(|name| name != "TrackContent")
+        {
+            return Err("TRACK_CONTENT_DESKTOP_DATA_DIR doit être absolu et finir par TrackContent/Desktop.".to_owned());
         }
+        return Ok(root);
     }
     let profile = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))

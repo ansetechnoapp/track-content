@@ -548,6 +548,7 @@ pub(super) fn video_inspector(
     ui.data_mut(|data| data.insert_temp(id, draft.clone()));
 }
 
+#[allow(clippy::too_many_arguments)]
 fn video_playback_rate_panel(
     ui: &mut egui::Ui,
     workspace: &mut Workspace,
@@ -880,6 +881,7 @@ pub(super) fn new_chronology_button(ui: &mut egui::Ui, workspace: &mut Workspace
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn toolbar(
     ui: &mut egui::Ui,
     ctx: &egui::Context,

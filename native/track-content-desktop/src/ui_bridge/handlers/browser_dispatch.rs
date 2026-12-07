@@ -1,0 +1,230 @@
+//! Dispatch des commandes RPC `browser.*` vers l'hôte navigateur intégré (CEF).
+
+use super::BridgeContext;
+use crate::ui_bridge::browser::{BrowserUiCommand, BrowserViewportRect};
+use serde_json::{Value, json};
+
+pub(super) fn dispatch(
+    method: &str,
+    params: &Value,
+    context: &BridgeContext,
+) -> Option<Result<Value, (&'static str, String)>> {
+    let result = match method {
+        "browser.state" => Ok(context
+            .browser_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .snapshot
+            .clone()),
+        "browser.viewport.sync" => {
+            let rect = params.get("rect").and_then(|value| {
+                Some(BrowserViewportRect {
+                    x: value.get("x")?.as_f64()?,
+                    y: value.get("y")?.as_f64()?,
+                    width: value.get("width")?.as_f64()?,
+                    height: value.get("height")?.as_f64()?,
+                })
+            });
+            let mode = params
+                .get("mode")
+                .and_then(Value::as_str)
+                .unwrap_or("hidden")
+                .to_owned();
+            let visible = params
+                .get("visible")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let overlay = params
+                .get("overlayOccluding")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            {
+                let mut state = context
+                    .browser_state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                state.viewport.mode = mode;
+                state.viewport.visible = visible;
+                state.viewport.rect = rect;
+                state.viewport.overlay_occluding = overlay;
+            }
+            let _ = context.browser_tx.send(BrowserUiCommand::ViewportSync);
+            Ok(json!({"ok": true}))
+        }
+        "browser.surface.select" => {
+            if let Some(surface) = params.get("surface").and_then(Value::as_str) {
+                let _ = context
+                    .browser_tx
+                    .send(BrowserUiCommand::SurfaceSelect(surface.to_owned()));
+            }
+            Ok(json!({"ok": true}))
+        }
+        "browser.rail.toggle" => {
+            let _ = context.browser_tx.send(BrowserUiCommand::RailToggle);
+            Ok(json!({"ok": true}))
+        }
+        "browser.dock_overlay.set" => {
+            let open = params.get("open").and_then(Value::as_bool).unwrap_or(false);
+            let _ = context.browser_tx.send(BrowserUiCommand::DockOverlaySet(open));
+            Ok(json!({"ok": true}))
+        }
+        "browser.session.select" => {
+            let view = params
+                .get("view")
+                .and_then(Value::as_str)
+                .unwrap_or("principal")
+                .to_owned();
+            let session_id = params
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let _ = context
+                .browser_tx
+                .send(BrowserUiCommand::SessionSelect(view, session_id));
+            Ok(json!({"ok": true}))
+        }
+        "browser.session.create" => {
+            let name = params
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("Nouvelle session")
+                .to_owned();
+            let _ = context.browser_tx.send(BrowserUiCommand::SessionCreate(name));
+            Ok(json!({"ok": true}))
+        }
+        "browser.session.rename" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let name = params
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let _ = context
+                .browser_tx
+                .send(BrowserUiCommand::SessionRename(session_id, name));
+            Ok(json!({"ok": true}))
+        }
+        "browser.session.retry_catalog" => {
+            let _ = context
+                .browser_tx
+                .send(BrowserUiCommand::SessionRetryCatalog);
+            Ok(json!({"ok": true}))
+        }
+        "browser.page.create" => {
+            let _ = context.browser_tx.send(BrowserUiCommand::PageCreate);
+            Ok(json!({"ok": true}))
+        }
+        "browser.page.activate" => {
+            if let Some(page_id) = params
+                .get("pageId")
+                .and_then(Value::as_i64)
+                .and_then(|value| i32::try_from(value).ok())
+            {
+                let _ = context
+                    .browser_tx
+                    .send(BrowserUiCommand::PageActivate(page_id));
+            }
+            Ok(json!({"ok": true}))
+        }
+        "browser.page.close" => {
+            if let Some(page_id) = params
+                .get("pageId")
+                .and_then(Value::as_i64)
+                .and_then(|value| i32::try_from(value).ok())
+            {
+                let _ = context.browser_tx.send(BrowserUiCommand::PageClose(page_id));
+            }
+            Ok(json!({"ok": true}))
+        }
+        "browser.page.open_in_session" => {
+            let url = params
+                .get("url")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let session_id = params
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let _ = context
+                .browser_tx
+                .send(BrowserUiCommand::PageOpenInSession(url, session_id));
+            Ok(json!({"ok": true}))
+        }
+        "browser.nav" => {
+            let action = params
+                .get("action")
+                .and_then(Value::as_str)
+                .unwrap_or("reload")
+                .to_owned();
+            let url = params
+                .get("url")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let _ = context.browser_tx.send(BrowserUiCommand::Nav(action, url));
+            Ok(json!({"ok": true}))
+        }
+        "browser.media.toggle_picker" => {
+            let _ = context
+                .browser_tx
+                .send(BrowserUiCommand::MediaTogglePicker);
+            Ok(json!({"ok": true}))
+        }
+        "browser.media.import"
+        | "browser.media.reverify"
+        | "browser.media.retry_failures"
+        | "browser.media.open_folder"
+        | "browser.media.release_pending" => {
+            let command = match method {
+                "browser.media.reverify" => BrowserUiCommand::MediaReverify,
+                "browser.media.retry_failures" => BrowserUiCommand::MediaRetryFailures,
+                "browser.media.open_folder" => BrowserUiCommand::MediaOpenFolder,
+                "browser.media.release_pending" => BrowserUiCommand::MediaReleasePending,
+                _ => BrowserUiCommand::MediaImport,
+            };
+            let _ = context.browser_tx.send(command);
+            Ok(json!({"ok": true}))
+        }
+        "browser.media.retry_downloads" => {
+            let _ = context
+                .browser_tx
+                .send(BrowserUiCommand::MediaRetryDownloads);
+            Ok(json!({"ok": true}))
+        }
+        "browser.bookmarks.retry" => {
+            let _ = context.browser_tx.send(BrowserUiCommand::BookmarksRetry);
+            Ok(json!({"ok": true}))
+        }
+        "browser.bookmarks.retry_migration" => {
+            let _ = context
+                .browser_tx
+                .send(BrowserUiCommand::BookmarksRetryMigration);
+            Ok(json!({"ok": true}))
+        }
+        "browser.presentation.retry" => {
+            let _ = context
+                .browser_tx
+                .send(BrowserUiCommand::PresentationRetry);
+            Ok(json!({"ok": true}))
+        }
+        "browser.close.retry" => {
+            let _ = context.browser_tx.send(BrowserUiCommand::CloseRetry);
+            Ok(json!({"ok": true}))
+        }
+        "browser.errors.dismiss" => {
+            let _ = context.browser_tx.send(BrowserUiCommand::ErrorsDismiss);
+            Ok(json!({"ok": true}))
+        }
+        "browser.errors.retry" => {
+            let _ = context.browser_tx.send(BrowserUiCommand::ErrorsRetry);
+            Ok(json!({"ok": true}))
+        }
+        _ => return None,
+    };
+    Some(result)
+}

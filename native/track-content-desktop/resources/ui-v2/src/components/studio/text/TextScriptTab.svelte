@@ -1,0 +1,331 @@
+<script lang="ts">
+  import { app } from '../../../lib/state.svelte';
+  import { studio } from '../../../lib/studio.svelte';
+  import { formatSeconds, textAudio } from '../../../lib/textAudio.svelte';
+  import { PASSAGE_REVIEW_LABELS } from '../../../lib/catalog';
+  import type { ScriptPassage } from '../../../lib/textAudioTypes';
+
+  const script = $derived(textAudio.scriptText);
+  const passages = $derived(textAudio.passages);
+  const diagnostics = $derived(textAudio.diagnostics);
+  const sync = $derived(textAudio.textAudio?.script_timeline_sync ?? false);
+  const selected = $derived(textAudio.selectedPassage);
+  const hasClips = $derived((studio.activeComp?.text_clips.length ?? 0) > 0);
+
+  function passageDiagnostics(passage: ScriptPassage) {
+    const ids = new Set(passage.linked_clip_ids);
+    return diagnostics.filter((diagnostic) =>
+      (diagnostic.clip_ids ?? []).some((clipId) => ids.has(clipId)),
+    );
+  }
+
+  function playheadInside(passage: ScriptPassage): boolean {
+    return studio.playheadUs >= passage.start_us && studio.playheadUs < passage.end_us;
+  }
+
+  function handleScriptInput(event: Event): void {
+    textAudio.setScriptDraft((event.currentTarget as HTMLTextAreaElement).value);
+  }
+
+  function handleScriptClick(event: Event): void {
+    const element = event.currentTarget as HTMLTextAreaElement;
+    textAudio.focusScriptOffset(element.selectionStart);
+  }
+
+  function passageClipId(passage: ScriptPassage): string | null {
+    return passage.linked_clip_ids[0] ?? null;
+  }
+
+  function illustrate(passage: ScriptPassage): void {
+    const clipId = passageClipId(passage);
+    if (clipId) studio.selectClip(clipId);
+    app.openStudioView('script_visuals');
+  }
+
+  function anchorSound(passage: ScriptPassage): void {
+    const clipId = passageClipId(passage);
+    if (clipId) studio.selectClip(clipId);
+    app.openStudioView('audio_workshop');
+  }
+</script>
+
+<div class="script-wrap">
+  <div class="script-header">
+    <span class="script-count">{textAudio.wordsCount} mot(s) · {passages.length} élément(s)</span>
+    <button
+      class="script-sync"
+      class:active={sync}
+      title={sync
+        ? 'Le script est la projection live des clips texte et narrations.'
+        : 'Le script est indépendant de la timeline ; génère les clips manuellement.'}
+      onclick={() => void textAudio.toggleScriptSync()}
+    >
+      {sync ? '⚡ Synchro active · modifiable' : '⚡ Modifiable'}
+    </button>
+  </div>
+
+  <textarea
+    class="text-area script-editor"
+    rows="9"
+    spellcheck="false"
+    placeholder="Écris le script de la vidéo…"
+    value={script}
+    oninput={handleScriptInput}
+    onclick={handleScriptClick}
+    onkeyup={handleScriptClick}
+  ></textarea>
+
+  {#if !sync && script.trim().length > 0}
+    <div class="script-row">
+      <button class="btn sm" onclick={() => void textAudio.generateClipsFromScript()}>
+        Générer les clips depuis le script
+      </button>
+      {#if !hasClips}
+        <span class="muted script-hint">Aucun clip texte sur la timeline pour l’instant.</span>
+      {/if}
+    </div>
+  {/if}
+
+  <div class="script-section">
+    <div class="script-section-head">
+      <strong>Revue des repères temporels</strong>
+      <span class="muted">{passages.length} repère(s)</span>
+    </div>
+    <div class="script-diag muted">{diagnostics.length} point(s) à contrôler</div>
+  </div>
+
+  <button class="script-collapse" onclick={() => (textAudio.shortcutsHelpExpanded = !textAudio.shortcutsHelpExpanded)}>
+    {textAudio.shortcutsHelpExpanded ? '▾' : '▸'} Raccourcis timeline
+  </button>
+  {#if textAudio.shortcutsHelpExpanded}
+    <ul class="script-shortcuts muted">
+      <li><span class="mono">S</span> · scinder le passage sélectionné au curseur</li>
+      <li><span class="mono">Suppr</span> · supprimer le passage (ou le clip) sélectionné</li>
+      <li><span class="mono">Ctrl+Z</span> / <span class="mono">Ctrl+Y</span> · annuler / rétablir</li>
+    </ul>
+  {/if}
+
+  <div class="script-passages">
+    {#each passages as passage (passage.passage_id)}
+      <div
+        class="passage-card"
+        class:selected={textAudio.selectedPassageId === passage.passage_id}
+        class:live={playheadInside(passage)}
+      >
+        <div class="passage-head">
+          <button
+            class="passage-time mono"
+            title="Sélectionner le passage et placer le curseur à son début"
+            onclick={() => {
+              textAudio.selectPassage(passage.passage_id);
+              textAudio.seek(passage.start_us);
+            }}
+          >
+            {formatSeconds(passage.start_us)}–{formatSeconds(passage.end_us)} s
+          </button>
+          <button
+            class="passage-review st-{passage.review_state}"
+            title="Cycler l’état de revue du passage"
+            onclick={() => void textAudio.cyclePassageReview(passage)}
+          >
+            {PASSAGE_REVIEW_LABELS[passage.review_state]}{passage.review_state === 'reviewed' ? ' ⟳' : ''}
+          </button>
+          {#if passageDiagnostics(passage).length > 0}
+            <span class="passage-diag">{passageDiagnostics(passage).length}</span>
+          {/if}
+        </div>
+        <input
+          class="text-input passage-text"
+          value={passage.text}
+          onfocus={() => textAudio.selectPassage(passage.passage_id)}
+          onchange={(event) => void textAudio.updatePassageText(passage, event.currentTarget.value)}
+        />
+      </div>
+    {/each}
+    {#if passages.length === 0}
+      <div class="muted script-empty">
+        Aucun passage : écris le script ou active la synchro pour projeter les clips texte.
+      </div>
+    {/if}
+  </div>
+
+  {#if selected}
+    <div class="passage-actions">
+      <button
+        class="btn xs"
+        title="Scinder le passage au curseur (S)"
+        disabled={!(studio.playheadUs > selected.start_us && studio.playheadUs < selected.end_us)}
+        onclick={() => void textAudio.splitSelectedPassage()}
+      >
+        ✂ Scinder
+      </button>
+      <button class="btn xs" title="Supprimer ce passage (Suppr)" onclick={() => void textAudio.deleteSelectedPassage()}>
+        🗑 Supprimer
+      </button>
+      <button class="btn xs" title="Aller au début du passage" onclick={() => textAudio.seek(selected.start_us)}>
+        ⏮ Début
+      </button>
+      <button class="btn xs" title="Illustrer ce passage (Vue Visuels)" onclick={() => illustrate(selected)}>
+        🖼 Illustrer
+      </button>
+      <button class="btn xs" title="Caler un son sur ce passage (Vue Audio)" onclick={() => anchorSound(selected)}>
+        🔊 Caler un son
+      </button>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .script-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    font-size: 12px;
+  }
+  .script-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .script-count {
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+  .script-sync {
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.14));
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .script-sync.active {
+    color: var(--accent, #6aa8ff);
+    border-color: var(--accent, #6aa8ff);
+  }
+  .script-editor {
+    width: 100%;
+    resize: vertical;
+    font-size: 12.5px;
+    line-height: 1.5;
+    min-height: 130px;
+  }
+  .script-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .script-hint {
+    font-size: 11px;
+  }
+  .script-section {
+    border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+    padding-top: 8px;
+  }
+  .script-section-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11.5px;
+  }
+  .script-diag {
+    font-size: 11px;
+  }
+  .script-collapse {
+    align-self: flex-start;
+    background: none;
+    border: none;
+    color: var(--text-secondary);
+    font-size: 11px;
+    cursor: pointer;
+    padding: 0;
+  }
+  .script-shortcuts {
+    margin: 0;
+    padding-left: 16px;
+    font-size: 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .script-passages {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    max-height: 42vh;
+    overflow: auto;
+  }
+  .passage-card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+    background: var(--bg-panel-raised, rgba(255, 255, 255, 0.02));
+  }
+  .passage-card.selected {
+    border-color: var(--accent, #6aa8ff);
+  }
+  .passage-card.live {
+    background: rgba(245, 197, 66, 0.14);
+    border-color: rgba(245, 197, 66, 0.55);
+  }
+  .passage-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .passage-time {
+    background: none;
+    border: none;
+    color: var(--text-secondary);
+    font-size: 10.5px;
+    cursor: pointer;
+    padding: 0;
+  }
+  .passage-review {
+    margin-left: auto;
+    font-size: 10px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.16));
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .passage-review.st-reviewed {
+    color: var(--text-primary);
+    border-color: var(--text-primary);
+  }
+  .passage-review.st-needs_review {
+    color: var(--warning, #e6b34a);
+    border-color: var(--warning, #e6b34a);
+  }
+  .passage-review.st-in_progress {
+    color: var(--accent, #6aa8ff);
+    border-color: var(--accent, #6aa8ff);
+  }
+  .passage-diag {
+    font-size: 10px;
+    color: var(--warning, #e6b34a);
+  }
+  .passage-text {
+    width: 100%;
+    font-size: 12px;
+  }
+  .script-empty {
+    font-size: 11.5px;
+  }
+  .passage-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+    padding-top: 8px;
+  }
+</style>

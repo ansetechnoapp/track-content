@@ -140,10 +140,10 @@ impl Database {
                 "Le titre du document ne correspond pas au titre du projet actif.".to_owned(),
             );
         }
-        if let Some(operation) = operation {
-            if operation.project_id != project_id
+        if let Some(operation) = operation
+            && (operation.project_id != project_id
                 || expected_tool_id.is_some_and(|tool_id| operation.tool_id != tool_id)
-                || operation.status != "completed"
+                || operation.status != "completed")
             {
                 return Err(match expected_tool_id {
                     Some(tool_id) => format!(
@@ -153,7 +153,6 @@ impl Database {
                         .to_owned(),
                 });
             }
-        }
         let current_value: Value = serde_json::from_str(&current_json)
             .map_err(|error| format!("La révision active ne peut pas être comparée : {error}"))?;
         if current_value == *content {

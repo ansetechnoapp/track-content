@@ -857,6 +857,7 @@ pub fn workspace_rail_toggle_button(
     response
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn text_icon_button(
     ui: &mut egui::Ui,
     icon: Icon,
@@ -899,6 +900,7 @@ pub fn text_icon_button(
     response.on_hover_text(tooltip)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn toolbar_icon_button(
     ui: &mut egui::Ui,
     icon: Icon,

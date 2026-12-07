@@ -1,0 +1,3044 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="dark" data-density="standard">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Track Content Desktop</title>
+<style>
+/* Track Content Desktop UI v2 — Design Tokens
+ * Calibrated directly on ui_theme.rs and studio_shell_theme.rs
+ * Preserves exact shell proportions while elevating typography, contrast, and depth.
+ */
+
+:root,
+[data-theme="dark"] {
+  --bg-app: #141414;
+  --bg-titlebar: #1d1e22;
+  --bg-sidebar: #141619;
+  --bg-canvas: #18181c;
+  --bg-panel: #1c1d22;
+  --bg-surface: #202127;
+  --bg-surface-hover: #282a32;
+  --bg-capsule: #262830;
+  --bg-capsule-stroke: #343742;
+  --bg-selection: #1b2f35;
+  --bg-pill: #23252c;
+
+  --border-subtle: rgba(255, 255, 255, 0.065);
+  --border-strong: rgba(255, 255, 255, 0.12);
+  --separator: #2a2b32;
+
+  --accent: #00c1cd;
+  --accent-soft: rgba(0, 193, 205, 0.14);
+  --accent-stroke: rgba(0, 193, 205, 0.55);
+  --accent-fg: #06282b;
+
+  --text-primary: #f0f0f5;
+  --text-secondary: #b0b2be;
+  --text-muted: #7c7f8d;
+
+  --success: #6ee08a;
+  --warning: #f2cf66;
+  --error: #ff8e8e;
+  --win-close-hover: #c42b1c;
+
+  --shadow-popup: 0 12px 32px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --radius-sm: 4px;
+  --radius-capsule: 6px;
+  --radius-panel: 8px;
+  --radius-card: 10px;
+  --radius-pill: 12px;
+
+  --titlebar-h: 38px;
+  --tabstrip-h: 34px;
+  --sidebar-studio-w: 205px;
+  --sidebar-project-w: 270px;
+  --outer-pad-x: 12px;
+  --outer-pad-y: 8px;
+  --gap: 8px;
+
+  --font-ui: 'Segoe UI Variable', 'Segoe UI', Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
+}
+
+[data-theme="light"] {
+  --bg-app: #eef1f4;
+  --bg-titlebar: #eef1f4;
+  --bg-sidebar: #f8f9fb;
+  --bg-canvas: #f3f5f8;
+  --bg-panel: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-surface-hover: #eaeef1;
+  --bg-capsule: #ffffff;
+  --bg-capsule-stroke: #d8dce1;
+  --bg-selection: #d8eff3;
+  --bg-pill: #ffffff;
+
+  --border-subtle: rgba(15, 23, 42, 0.08);
+  --border-strong: rgba(15, 23, 42, 0.16);
+  --separator: #d8dce1;
+
+  --accent: #0e7490;
+  --accent-soft: rgba(14, 116, 144, 0.11);
+  --accent-stroke: rgba(14, 116, 144, 0.5);
+  --accent-fg: #ffffff;
+
+  --text-primary: #1f2328;
+  --text-secondary: #555d66;
+  --text-muted: #707882;
+
+  --success: #11662d;
+  --warning: #925b00;
+  --error: #9d1c1c;
+  --win-close-hover: #c42b1c;
+
+  --shadow-popup: 0 10px 28px rgba(15, 23, 42, 0.14), 0 0 0 1px rgba(15, 23, 42, 0.09);
+}
+
+[data-density="compact"] {
+  --outer-pad-x: 8px;
+  --outer-pad-y: 6px;
+  --gap: 6px;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+button, input, select {
+  font-family: inherit;
+  color: inherit;
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 134, 148, 0.28);
+  border-radius: 99px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 134, 148, 0.45);
+}
+
+
+/* ── App Root Frame ──────────────────────────────────────────────────────── */
+#app {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+  background: var(--bg-app);
+  overflow: hidden;
+}
+
+/* ── 1. Custom Native Windows Titlebar (38px exact) ──────────────────────── */
+.titlebar {
+  height: var(--titlebar-h);
+  min-height: var(--titlebar-h);
+  background: var(--bg-titlebar);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  padding-left: 12px;
+  position: relative;
+  z-index: 60;
+}
+
+.tb-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.tb-center {
+  flex: 1;
+  min-width: 120px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tb-drag {
+  flex: 1;
+  height: 100%;
+  min-width: 10px;
+  cursor: default;
+}
+
+.project-capsule {
+  height: 29px;
+  min-width: 200px;
+  max-width: 440px;
+  width: clamp(200px, 34vw, 440px);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 9px;
+  border-radius: var(--radius-capsule);
+  background: var(--bg-capsule);
+  border: 1px solid var(--bg-capsule-stroke);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.project-capsule:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-strong);
+}
+.project-capsule .cap-title {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tb-right {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 100%;
+}
+
+.tb-studio-group,
+.tb-drive-group,
+.tb-actions-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+}
+.tb-actions-group {
+  gap: 2px;
+  padding: 0 6px 0 4px;
+}
+
+.tb-vdiv {
+  width: 1px;
+  height: 18px;
+  background: var(--separator);
+  margin: 0 4px;
+  flex-shrink: 0;
+}
+
+.icon-btn {
+  width: 28px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  position: relative;
+  transition: background 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+.icon-btn.lg {
+  width: 32px;
+  height: 28px;
+}
+.icon-btn:hover:not(:disabled) {
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
+}
+.icon-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.icon-btn:disabled {
+  opacity: 0.34;
+  cursor: not-allowed;
+}
+
+.tb-menu-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.tb-menu-btn:hover,
+.tb-menu-btn.open {
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
+}
+
+.status-pill {
+  height: 24px;
+  padding: 0 10px 0 8px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-pill);
+  border: 1px solid var(--separator);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+.status-pill:hover,
+.status-pill.active {
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+.status-pill.active {
+  border-color: var(--accent-stroke);
+}
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 2px rgba(255,255,255,0.06);
+}
+.dot-accent { background: var(--accent); box-shadow: 0 0 0 2px rgba(0,193,205,0.22); }
+.dot-success { background: var(--success); box-shadow: 0 0 0 2px rgba(110,224,138,0.22); }
+.dot-warning { background: var(--warning); box-shadow: 0 0 0 2px rgba(242,207,102,0.22); }
+.dot-error { background: var(--error); box-shadow: 0 0 0 2px rgba(255,142,142,0.22); }
+.dot-muted { background: var(--text-muted); }
+
+.tb-export-btn {
+  height: 24px;
+  padding: 0 11px;
+  border-radius: var(--radius-capsule);
+  border: none;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: filter 120ms ease;
+}
+.tb-export-btn:hover { filter: brightness(1.08); }
+
+.win-controls {
+  display: flex;
+  height: 100%;
+  margin-left: 2px;
+}
+.win-btn {
+  width: 46px;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 100ms ease, color 100ms ease;
+}
+.win-btn:hover { background: var(--bg-surface-hover); color: var(--text-primary); }
+.win-btn.close:hover { background: var(--win-close-hover); color: #ffffff; }
+
+/* ── 2. Workspace Tab Strip (hidden on EditingStudio & Browser) ──────────── */
+.tabstrip {
+  height: var(--tabstrip-h);
+  min-height: var(--tabstrip-h);
+  background: var(--bg-canvas);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+.tabstrip.hidden { display: none; }
+
+.ws-tab {
+  height: 25px;
+  padding: 0 7px 0 9px;
+  border-radius: var(--radius-capsule);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+.ws-tab:hover { background: var(--bg-surface-hover); color: var(--text-primary); }
+.ws-tab.active {
+  background: var(--bg-selection);
+  border-color: var(--accent-stroke);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.ws-tab.active svg { color: var(--accent); }
+.ws-tab-close {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+.ws-tab-close:hover { background: var(--bg-surface-hover); color: var(--text-primary); }
+
+/* ── 3. Main Shell Body (Sidebar + Central + Work Panel) ─────────────────── */
+.shell-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--bg-app);
+}
+
+/* ── Left Contextual Sidebar (205px Studio / 270px Workspace) ────────────── */
+.sidebar {
+  width: var(--sidebar-studio-w);
+  min-width: var(--sidebar-studio-w);
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  padding: 10px 10px 8px;
+  overflow: hidden;
+  flex-shrink: 0;
+  transition: width 140ms ease;
+}
+.sidebar.wide {
+  width: var(--sidebar-project-w);
+  min-width: var(--sidebar-project-w);
+}
+.sidebar.collapsed {
+  display: none;
+}
+
+.sb-header {
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.sb-brand-btn {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  cursor: pointer;
+}
+.sb-brand-btn:hover { background: var(--bg-surface-hover); }
+.sb-brand-btn span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sb-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.sb-square-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-capsule);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.sb-square-btn:hover { background: var(--bg-surface-hover); color: var(--text-primary); }
+.sb-square-btn.active { border-color: var(--accent); color: var(--accent); }
+
+.sb-search-wrap {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-capsule);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  flex-shrink: 0;
+}
+.sb-search-wrap:focus-within { border-color: var(--accent); }
+.sb-search-wrap input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  outline: none;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.sb-primary-btn {
+  margin-top: 6px;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-capsule);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 110ms ease, border-color 110ms ease;
+}
+.sb-primary-btn svg { color: var(--accent); flex-shrink: 0; }
+.sb-primary-btn span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sb-primary-btn:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-strong);
+}
+
+.sb-global-row {
+  margin-top: 6px;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  flex-shrink: 0;
+}
+.sb-global-btn {
+  height: 26px;
+  border-radius: var(--radius-capsule);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+.sb-global-btn:hover { background: var(--bg-surface-hover); color: var(--text-primary); }
+.sb-global-btn.active {
+  background: var(--bg-selection);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.sb-sep {
+  height: 1px;
+  background: var(--border-subtle);
+  margin: 7px 0 6px;
+  flex-shrink: 0;
+}
+
+.sb-section-head {
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px;
+  margin-bottom: 2px;
+  flex-shrink: 0;
+}
+.sb-section-title {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.sb-views-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.sb-row {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-capsule);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  position: relative;
+  text-align: left;
+  transition: background 100ms ease, color 100ms ease;
+}
+.sb-row:hover {
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
+}
+.sb-row.active {
+  background: var(--bg-selection);
+  border-color: var(--accent-stroke);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.sb-row.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 3px;
+  border-radius: 6px 0 0 6px;
+  background: var(--accent);
+}
+.sb-row.active .sb-row-icon { color: var(--accent); }
+.sb-row.active::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.sb-row-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sb-projects-head {
+  margin-top: 10px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 2px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.sb-projects-head .title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.sb-projects-head .count {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.sb-projects-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin-top: 3px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-right: 2px;
+}
+
+.sb-project-row {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 6px 0 9px;
+  border-radius: var(--radius-capsule);
+  border: 1px solid transparent;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  position: relative;
+  color: var(--text-secondary);
+  transition: background 100ms ease, color 100ms ease;
+}
+.sb-project-row:hover { background: var(--bg-surface-hover); color: var(--text-primary); }
+.sb-project-row.active {
+  background: var(--bg-selection);
+  border-color: var(--accent-stroke);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.sb-project-row.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 3px;
+  border-radius: 6px 0 0 6px;
+  background: var(--accent);
+}
+.sb-proj-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.sb-proj-folder {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.sb-proj-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sb-kebab {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.sb-project-row:hover .sb-kebab,
+.sb-project-row.active .sb-kebab {
+  opacity: 1;
+}
+.sb-kebab:hover { background: var(--bg-surface); color: var(--text-primary); }
+
+.sb-footer {
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+/* ── Main Content + Shared Dockable Work Panel Container ─────────────────── */
+.workspace-area {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  position: relative;
+}
+.workspace-area.dock-bottom {
+  flex-direction: column;
+}
+
+.central-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+
+/* ── Shared Work Panel (Right or Bottom) ─────────────────────────────────── */
+.work-panel {
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.workspace-area.dock-bottom .work-panel {
+  border-left: none;
+  border-top: 1px solid var(--border-subtle);
+}
+.work-panel.hidden { display: none; }
+.work-panel.expanded {
+  flex: 1 !important;
+  width: auto !important;
+  height: auto !important;
+  border: none;
+}
+
+.wp-header {
+  height: 34px;
+  min-height: 34px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px;
+  gap: 6px;
+}
+.wp-tabs {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  overflow-x: auto;
+  min-width: 0;
+}
+.wp-tab {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.wp-tab:hover { background: var(--bg-surface-hover); color: var(--text-primary); }
+.wp-tab.active {
+  background: var(--bg-selection);
+  border-color: var(--accent-stroke);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.wp-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+}
+
+/* ── Editing Studio Faithful Multi-Pane Geometry ─────────────────────────── */
+.studio-root {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 6px var(--outer-pad-x) 10px;
+  gap: 8px;
+  overflow: hidden;
+  background: var(--bg-app);
+}
+
+.studio-top-split {
+  flex: 1;
+  min-height: 240px;
+  display: grid;
+  grid-template-columns: minmax(270px, 31%) 1fr minmax(260px, 28%);
+  gap: 8px;
+  overflow: hidden;
+}
+
+.studio-island {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-panel);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Unified 38px Studio Left Tool Tab Bar (editing_studio_tab_bar.rs) */
+.studio-tabbar {
+  height: 38px;
+  min-height: 38px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--separator);
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+}
+.studio-tab {
+  padding: 0 11px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  position: relative;
+  transition: color 100ms ease, background 100ms ease;
+}
+.studio-tab:hover { color: var(--text-primary); background: var(--bg-surface-hover); }
+.studio-tab.active {
+  color: var(--accent);
+  font-weight: 700;
+}
+.studio-tab.active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--accent);
+}
+
+.studio-island-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px;
+}
+
+/* Center Video Preview Stage */
+.stage-head {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 10px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.stage-viewport {
+  flex: 1;
+  min-height: 0;
+  background: #0b0c0f;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  position: relative;
+}
+.stage-frame {
+  width: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: 16 / 9;
+  background: radial-gradient(circle at 50% 42%, #19202a 0%, #0e1015 72%);
+  border: 1px solid rgba(255,255,255,0.08);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-align: center;
+  padding: 16px;
+}
+.stage-frame.portrait {
+  aspect-ratio: 9 / 16;
+  width: auto;
+  height: 100%;
+}
+.stage-transport {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 12px;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* Flat Inspector Rows (flat_ui.rs) */
+.flat-section-title {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin: 10px 0 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+.flat-section-title.first {
+  margin-top: 2px;
+  padding-top: 0;
+  border-top: none;
+}
+.flat-row {
+  min-height: 26px;
+  display: grid;
+  grid-template-columns: 112px 1fr;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.flat-row .k { color: var(--text-muted); }
+.flat-row .v {
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Bottom Multitrack Timeline Chassis */
+.studio-timeline {
+  height: 220px;
+  min-height: 170px;
+  flex-shrink: 0;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-panel);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.tl-toolbar {
+  height: 32px;
+  padding: 0 10px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.tl-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+.tl-headers {
+  width: 156px;
+  border-right: 1px solid var(--border-subtle);
+  background: var(--bg-sidebar);
+  display: flex;
+  flex-direction: column;
+}
+.tl-track-head {
+  height: 38px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.tl-lanes {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-app);
+  position: relative;
+}
+.tl-ruler {
+  height: 22px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  display: flex;
+  align-items: center;
+  gap: 72px;
+  padding: 0 12px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+}
+.tl-lane {
+  height: 38px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  position: relative;
+}
+
+/* ── Scrollable Native Screens (Accueil agents, Paramètres, etc.) ────────── */
+.page-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px 24px;
+}
+
+.page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.page-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.page-sub {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-capsule);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background 110ms ease, border-color 110ms ease;
+}
+.btn:hover:not(:disabled) { background: var(--bg-surface-hover); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--accent-fg);
+  font-weight: 700;
+}
+.btn.primary:hover:not(:disabled) { filter: brightness(1.07); }
+.btn.sm { height: 26px; padding: 0 9px; font-size: 11.5px; }
+.btn.danger { color: var(--error); border-color: rgba(255,142,142,0.3); }
+
+/* Active Project Ribbon (home_dashboard_ui.rs) */
+.project-ribbon {
+  margin-top: 14px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius-card);
+  padding: 12px 16px;
+}
+.ribbon-eyebrow {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+}
+.ribbon-title {
+  font-size: 18px;
+  font-weight: 700;
+  margin: 3px 0 4px;
+}
+.ribbon-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.metrics-grid {
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(150px, 1fr));
+  gap: 10px;
+}
+.metric-card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  padding: 12px 14px;
+}
+.metric-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+.metric-val-row {
+  margin-top: 5px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.metric-val {
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.metric-detail {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.home-zones {
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.5fr;
+  gap: 12px;
+}
+@media (max-width: 1180px) {
+  .home-zones { grid-template-columns: 1fr 1fr; }
+  .metrics-grid { grid-template-columns: repeat(2, 1fr); }
+}
+
+.panel-card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  padding: 16px;
+}
+.panel-eyebrow {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+  text-transform: uppercase;
+}
+.panel-h2 {
+  margin: 2px 0 10px;
+  font-size: 16px;
+  font-weight: 700;
+}
+.empty-box {
+  background: var(--bg-surface);
+  border-radius: var(--radius-panel);
+  padding: 16px 14px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+/* Settings 2-Column Bento (workspace_screens_ui.rs + google_drive_ui.rs) */
+.settings-stack {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 1040px;
+}
+.setting-row {
+  display: grid;
+  grid-template-columns: 280px 1fr;
+  gap: 16px;
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+.setting-row:first-of-type { border-top: none; }
+.setting-k { font-weight: 600; font-size: 13px; }
+.setting-help { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
+.seg-group {
+  display: inline-flex;
+  background: var(--bg-app);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-capsule);
+  padding: 2px;
+  gap: 2px;
+}
+.seg-btn {
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.seg-btn.active {
+  background: var(--bg-selection);
+  color: var(--accent);
+  font-weight: 700;
+}
+.text-input {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-capsule);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  outline: none;
+}
+.text-input:focus { border-color: var(--accent); }
+
+/* ── Floating Popovers & Menus ───────────────────────────────────────────── */
+.popover-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+}
+.popover {
+  position: fixed;
+  z-index: 100;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-popup);
+  padding: 6px;
+  min-width: 220px;
+  max-height: 75vh;
+  overflow-y: auto;
+}
+.menu-section-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  padding: 6px 8px 4px;
+}
+.menu-item {
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 9px;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  text-align: left;
+}
+.menu-item:hover:not(:disabled) { background: var(--bg-surface-hover); }
+.menu-item:disabled { opacity: 0.45; cursor: not-allowed; }
+.menu-item.active { color: var(--accent); font-weight: 600; }
+.menu-sep { height: 1px; background: var(--border-subtle); margin: 5px 4px; }
+
+/* ── Library Drawer & Modals ─────────────────────────────────────────────── */
+.drawer-scrim {
+  position: fixed;
+  inset: var(--titlebar-h) 0 0 0;
+  background: rgba(0, 0, 0, 0.48);
+  z-index: 80;
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px 14px;
+}
+.library-drawer {
+  width: min(560px, 52vw);
+  background: var(--bg-panel);
+  border: 1px solid var(--accent-stroke);
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: var(--shadow-popup);
+}
+
+.modal-scrim {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.56);
+  z-index: 110;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.modal-card {
+  width: min(500px, 92vw);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  padding: 18px;
+  box-shadow: var(--shadow-popup);
+}
+
+.toast {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 130;
+  padding: 9px 14px;
+  border-radius: var(--radius-panel);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-popup);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.toast.success { border-color: rgba(110,224,138,0.45); }
+.toast.error { border-color: rgba(255,142,142,0.45); }
+
+.mono { font-family: var(--font-mono); }
+.muted { color: var(--text-muted); }
+.sec { color: var(--text-secondary); }
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+.badge.accent { background: var(--accent-soft); border-color: var(--accent-stroke); color: var(--accent); }
+.badge.success { color: var(--success); border-color: rgba(110,224,138,0.3); }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+(() => {
+  const params = new URLSearchParams(window.location.search);
+  const TOKEN = params.get('token') || '';
+  const WS_URL = params.get('ws') || `ws://${window.location.host}/ws`;
+  const RPC_URL = params.get('rpc') || `${window.location.origin}/api/rpc`;
+
+  let ws = null;
+  let seq = 0;
+  const pending = new Map();
+
+  function connectWs() {
+    if (ws && ws.readyState <= WebSocket.OPEN) return;
+    try {
+      const sock = new WebSocket(`${WS_URL}?token=${encodeURIComponent(TOKEN)}`);
+      sock.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(String(ev.data));
+          if (msg.id && pending.has(msg.id)) {
+            const p = pending.get(msg.id);
+            pending.delete(msg.id);
+            if (msg.ok) p.resolve(msg.result);
+            else p.reject(new Error(msg.error?.message || 'Erreur RPC'));
+          } else if (msg.event) {
+            handlePushEvent(msg.event, msg.payload);
+          }
+        } catch {}
+      };
+      sock.onclose = () => {
+        ws = null;
+        setTimeout(connectWs, 1200);
+      };
+      ws = sock;
+    } catch {}
+  }
+
+  async function rpc(method, payload = {}) {
+    const id = `r-${++seq}-${Date.now()}`;
+    const body = JSON.stringify({ id, method, params: payload });
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      return new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject });
+        ws.send(body);
+      });
+    }
+    const res = await fetch(RPC_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Ui-Token': TOKEN },
+      body,
+    });
+    const env = await res.json();
+    if (!env.ok) throw new Error(env.error?.message || 'Erreur RPC');
+    return env.result;
+  }
+
+  // Exact 10 Studio Views from editing_studio_editor_ui.rs (STUDIO_VIEWS)
+  const STUDIO_VIEWS = [
+    { id: 'montage_video', label: 'Montage vidéo', icon: 'production', detail: 'Rushs · coupes · titres · son' },
+    { id: 'reference_comparison', label: 'Comparaison', icon: 'layout', detail: 'Montage · exemples 1–4' },
+    { id: 'timeline', label: 'Timeline', icon: 'timeline', detail: 'Lecture · multipiste' },
+    { id: 'text_audio_workshop', label: 'Texte', icon: 'text', detail: 'Script · passages · revue' },
+    { id: 'audio_workshop', label: 'Audio', icon: 'mic', detail: 'Sources · mixage · ancres · pauses' },
+    { id: 'script_visuals', label: 'Visuels', icon: 'media', detail: 'Recherche · correspondance · synchronisation' },
+    { id: 'rhythm', label: 'Rythme', icon: 'timeline', detail: 'Habillage B-roll · teaser · séquenceur d’images' },
+    { id: 'code_artefacts', label: 'Code & Artefacts', icon: 'terminal', detail: 'Code de fabrication & hygiène disque' },
+    { id: 'frame_review', label: 'Frame sélectionnée', icon: 'frame', detail: 'Direction · commentaires' },
+    { id: 'video_review', label: 'Lecteur vidéo', icon: 'play', detail: 'Lecture · revue' },
+  ];
+
+  // Exact Composition Left Tabs (without Quiz — merged into Template in Option B)
+  const COMPOSITION_TABS = ['Séquences', 'Médias', 'Texte', 'Skills', 'Effects', 'Template', 'Bibliothèque'];
+
+  const WORK_PANEL_TABS = [
+    { id: 'home', label: 'Accueil', desc: 'Retrouver les vues et l’activité récente' },
+    { id: 'browser', label: 'Navigateur', desc: 'Ouvrir le navigateur intégré' },
+    { id: 'terminal', label: 'Terminal', desc: 'Accéder au shell système et aux services intégrés' },
+    { id: 'journal', label: 'Journal', desc: 'Suivre le journal des services' },
+    { id: 'ports', label: 'Ports', desc: 'Repérer les ports locaux actifs' },
+    { id: 'dossier', label: 'Dossier & Prompts', desc: 'Consulter le plan, les prompts et le script éditorial' },
+  ];
+
+  const SCREEN_META = {
+    editing_studio: { label: 'Studio de montage', icon: 'play' },
+    home: { label: 'Accueil agents', icon: 'home' },
+    agent_scripts: { label: 'Scripts agents', icon: 'scripts' },
+    production: { label: 'Nouvelle production', icon: 'production' },
+    settings: { label: 'Paramètres', icon: 'settings' },
+    browser: { label: 'Navigateur', icon: 'browser' },
+    motion: { label: 'Motion natif', icon: 'timeline' },
+    hyperframes_studio: { label: 'HyperFrames Studio', icon: 'play' },
+    import: { label: 'Importer les projets', icon: 'folder' },
+  };
+
+  const state = {
+    data: null,
+    screen: 'editing_studio',
+    lastNativeScreen: 'home',
+    browserReturnScreen: 'editing_studio',
+    studioView: 'montage_video',
+    studioToolTab: 'Médias',
+    studioAspect: '16:9',
+    hiddenStudioViews: new Set(),
+    openTabs: ['editing_studio'],
+    sidebarOpen: true,
+    sidebarSearchOpen: false,
+    sidebarSearchQuery: '',
+    projectsExpanded: true,
+    archivedExpanded: false,
+    libraryDrawerOpen: false,
+    libraryTab: 'compositions',
+    workPanelVisible: false,
+    workPanelDock: 'right',
+    workPanelExpanded: false,
+    workPanelWidth: 460,
+    workPanelHeight: 280,
+    workPanelOpenTabs: ['browser'],
+    workPanelActiveTab: 'browser',
+    popover: null, // { kind, x, y, extra }
+    createModalOpen: false,
+    createTitle: '',
+    createPreview: null,
+    createBusy: false,
+    syncingDrive: false,
+    driveProbeResult: null,
+    toast: null,
+  };
+
+  let toastTimer = null;
+  function notify(kind, text) {
+    state.toast = { kind, text };
+    render();
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { state.toast = null; render(); }, 3400);
+  }
+
+  function esc(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function svgIcon(name, size = 14) {
+    const paths = {
+      sidebar: '<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/>',
+      folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+      chevronDown: '<polyline points="6 9 12 15 18 9"/>',
+      chevronRight: '<polyline points="9 6 15 12 9 18"/>',
+      browser: '<circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+      context: '<circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>',
+      plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+      rightPanel: '<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="15" y1="4" x2="15" y2="20"/>',
+      bottomPanel: '<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="14" x2="21" y2="14"/>',
+      views: '<line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="11" cy="18" r="2" fill="currentColor"/>',
+      bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
+      search: '<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+      home: '<path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/>',
+      scripts: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>',
+      production: '<polygon points="12 2 15 9 22 9.5 16.5 14 18.5 21 12 17 5.5 21 7.5 14 2 9.5 9 9 12 2"/>',
+      settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+      layout: '<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/>',
+      timeline: '<line x1="3" y1="6" x2="21" y2="6"/><rect x="6" y="4" width="6" height="4" rx="1"/><line x1="3" y1="12" x2="21" y2="12"/><rect x="10" y="10" width="8" height="4" rx="1"/><line x1="3" y1="18" x2="21" y2="18"/><rect x="4" y="16" width="9" height="4" rx="1"/>',
+      text: '<polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/>',
+      mic: '<rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="22"/>',
+      media: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><polyline points="21 15 16 10 5 20"/>',
+      terminal: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>',
+      frame: '<rect x="4" y="4" width="16" height="16" rx="2"/><circle cx="12" cy="12" r="3"/>',
+      play: '<polygon points="6 4 20 12 6 20 6 4"/>',
+      bookmark: '<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>',
+      kebab: '<circle cx="12" cy="6" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="18" r="1.4" fill="currentColor"/>',
+      close: '<line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/>',
+      min: '<line x1="5" y1="12" x2="19" y2="12"/>',
+      max: '<rect x="5" y="5" width="14" height="14" rx="1"/>',
+      export: '<path d="M12 3v12"/><polyline points="7 8 12 3 17 8"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
+    };
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${paths[name] || ''}</svg>`;
+  }
+
+  function isFixedRightDock(screen) {
+    return screen === 'editing_studio' || screen === 'hyperframes_studio';
+  }
+
+  function effectiveDock() {
+    return isFixedRightDock(state.screen) ? 'right' : state.workPanelDock;
+  }
+
+  function applyTheme() {
+    if (!state.data) return;
+    const pref = state.data.settings.appearance;
+    const effective = pref === 'auto'
+      ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+      : pref;
+    document.documentElement.setAttribute('data-theme', effective);
+    document.documentElement.setAttribute('data-density', state.data.settings.density || 'standard');
+  }
+
+  function handlePushEvent(event, payload) {
+    if (event === 'projects.updated' && payload && payload.app) {
+      state.data = payload;
+      render();
+    } else if (event === 'settings.changed' && state.data) {
+      state.data.settings = payload;
+      applyTheme();
+      render();
+    } else if (event === 'drive.changed' && state.data) {
+      state.data.drive.config = payload.config;
+      state.data.drive.detection = payload.detection;
+      render();
+    } else if (event === 'layout.changed' && payload) {
+      state.workPanelVisible = !!payload.panelVisible;
+      state.workPanelDock = payload.panelDock || 'right';
+      state.workPanelExpanded = !!payload.panelExpanded;
+      render();
+    }
+  }
+
+  async function bootstrap() {
+    connectWs();
+    try {
+      const snap = await rpc('app.bootstrap');
+      state.data = snap;
+      const initialScreen = snap.navigation?.activeScreen || 'editing_studio';
+      state.screen = SCREEN_META[initialScreen] ? initialScreen : 'editing_studio';
+      state.studioView = snap.navigation?.activeStudioView || 'montage_video';
+      if (!state.openTabs.includes(state.screen)) state.openTabs.push(state.screen);
+      if (snap.layout) {
+        state.workPanelVisible = !!snap.layout.panelVisible;
+        state.workPanelDock = snap.layout.panelDock || 'bottom';
+        state.workPanelExpanded = !!snap.layout.panelExpanded;
+        state.workPanelWidth = snap.layout.panelWidth || 460;
+        state.workPanelHeight = snap.layout.panelHeight || 280;
+      }
+      applyTheme();
+      render();
+    } catch (err) {
+      notify('error', err.message || 'Connexion au pont Rust impossible.');
+    }
+  }
+
+  function openScreen(screen) {
+    if (!SCREEN_META[screen]) return;
+    if (screen === 'browser' && state.screen !== 'browser') {
+      state.browserReturnScreen = state.screen;
+    }
+    if (!['browser', 'editing_studio', 'hyperframes_studio'].includes(screen)) {
+      state.lastNativeScreen = screen;
+    }
+    state.screen = screen;
+    if (!state.openTabs.includes(screen)) state.openTabs.push(screen);
+    state.popover = null;
+    rpc('navigation.set_screen', { screen }).catch(() => {});
+    render();
+  }
+
+  function openStudioView(viewId) {
+    state.studioView = viewId;
+    state.screen = 'editing_studio';
+    if (!state.openTabs.includes('editing_studio')) state.openTabs.push('editing_studio');
+    state.popover = null;
+    rpc('navigation.set_studio_view', { view: viewId }).catch(() => {});
+    render();
+  }
+
+  function closeTab(screen) {
+    const idx = state.openTabs.indexOf(screen);
+    if (idx < 0) return;
+    state.openTabs.splice(idx, 1);
+    if (state.openTabs.length === 0) state.openTabs.push('home');
+    if (state.screen === screen) {
+      state.screen = state.openTabs[Math.min(idx, state.openTabs.length - 1)];
+      rpc('navigation.set_screen', { screen: state.screen }).catch(() => {});
+    }
+    render();
+  }
+
+  function persistLayout() {
+    rpc('layout.update', {
+      panelVisible: state.workPanelVisible,
+      panelDock: state.workPanelDock,
+      panelExpanded: state.workPanelExpanded,
+      panelWidth: state.workPanelWidth,
+      panelHeight: state.workPanelHeight,
+    }).catch(() => {});
+  }
+
+  function toggleWorkPanelDock(dock) {
+    if (state.screen === 'browser') return;
+    if (isFixedRightDock(state.screen)) {
+      if (dock !== 'right') return;
+      state.workPanelVisible = !state.workPanelVisible;
+      if (!state.workPanelVisible) state.workPanelExpanded = false;
+    } else if (state.workPanelDock === dock) {
+      state.workPanelVisible = !state.workPanelVisible;
+      if (!state.workPanelVisible) state.workPanelExpanded = false;
+    } else {
+      state.workPanelDock = dock;
+      state.workPanelVisible = true;
+      state.workPanelExpanded = false;
+    }
+    persistLayout();
+    render();
+  }
+
+  function openWorkPanelTab(tabId) {
+    if (state.screen === 'browser') openScreen(state.browserReturnScreen || 'editing_studio');
+    if (!state.workPanelOpenTabs.includes(tabId)) state.workPanelOpenTabs.push(tabId);
+    state.workPanelActiveTab = tabId;
+    state.workPanelVisible = true;
+    state.popover = null;
+    persistLayout();
+    render();
+  }
+
+  function togglePopover(kind, anchorEl, extra = null) {
+    if (state.popover && state.popover.kind === kind && (!extra || state.popover.extra?.id === extra?.id)) {
+      state.popover = null;
+      render();
+      return;
+    }
+    const r = anchorEl.getBoundingClientRect();
+    state.popover = { kind, x: r.left, right: r.right, y: r.bottom + 5, extra };
+    render();
+  }
+
+  // Keyboard shortcuts matching shell_ui.rs (Ctrl+J toggles shared work panel, Esc closes popovers)
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (state.popover || state.createModalOpen || state.libraryDrawerOpen) {
+        state.popover = null;
+        state.createModalOpen = false;
+        state.libraryDrawerOpen = false;
+        render();
+      }
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') {
+      e.preventDefault();
+      if (state.screen !== 'browser') {
+        state.workPanelVisible = !state.workPanelVisible;
+        if (!state.workPanelVisible) state.workPanelExpanded = false;
+        persistLayout();
+        render();
+      }
+    }
+  });
+
+  function renderTitlebar() {
+    const d = state.data;
+    const isStudio = state.screen === 'editing_studio';
+    const isBrowser = state.screen === 'browser';
+    const projTitle = d?.activeProject?.title || 'Aucun projet actif';
+    const driveReady = d?.drive?.detection?.api_v3_token_present || d?.drive?.detection?.configured_root_accessible;
+    const driveLabel = state.syncingDrive ? 'Drive · Synchro…' : (driveReady ? 'Drive · Prêt' : 'Drive · Config');
+    const driveDot = state.syncingDrive ? 'dot-warning' : (driveReady ? 'dot-success' : 'dot-muted');
+    const effDock = effectiveDock();
+    const rightActive = !isBrowser && state.workPanelVisible && effDock === 'right';
+    const bottomActive = !isBrowser && state.workPanelVisible && effDock === 'bottom';
+    const bottomDisabled = isFixedRightDock(state.screen);
+
+    return `
+      <header class="titlebar">
+        <div class="tb-left">
+          <button class="icon-btn lg ${state.sidebarOpen ? 'active' : ''}" data-act="toggle-sidebar" title="${state.sidebarOpen ? 'Masquer le panneau Projets' : 'Afficher le panneau Projets'}">
+            ${svgIcon('sidebar', 15)}
+          </button>
+          <button class="tb-menu-btn ${state.popover?.kind === 'app-menu' ? 'open' : ''}" data-pop="app-menu">Menu</button>
+        </div>
+
+        <div class="tb-center">
+          <div class="tb-drag" data-drag="1"></div>
+          <button class="project-capsule" data-act="toggle-sidebar" title="${esc(projTitle)}">
+            <span class="sec">${svgIcon('folder', 14)}</span>
+            <span class="cap-title">${esc(projTitle)}</span>
+            <span class="sec">${svgIcon('chevronDown', 12)}</span>
+          </button>
+          <div class="tb-drag" data-drag="1"></div>
+        </div>
+
+        <div class="tb-right">
+          ${isStudio ? `
+            <div class="tb-studio-group">
+              <button class="status-pill ${state.workPanelVisible && state.workPanelActiveTab === 'home' ? 'active' : ''}" data-act="open-copilote" title="Tâches et exécutions sur ce projet — ouvrir le panneau Copilote">
+                <span class="status-dot dot-muted"></span><span>Copilote</span>
+              </button>
+              <button class="status-pill" data-act="studio-status" title="État du montage : Enregistré">
+                <span class="status-dot dot-accent"></span><span>Enregistré</span>
+              </button>
+              <button class="icon-btn ${state.popover?.kind === 'studio-views' ? 'active' : ''}" data-pop="studio-views" title="Afficher ou masquer les vues du Studio">
+                ${svgIcon('views', 14)}
+              </button>
+              <button class="tb-export-btn" data-act="studio-export" title="Exporter le montage">
+                ${svgIcon('export', 12)}<span>Exporter</span>
+              </button>
+              <div class="tb-vdiv"></div>
+            </div>
+          ` : ''}
+
+          ${!isBrowser ? `
+            <div class="tb-drive-group">
+              <button class="status-pill ${state.popover?.kind === 'drive' ? 'active' : ''}" data-pop="drive" title="${esc(d?.drive?.detection?.summary || 'Google Drive')}">
+                <span class="status-dot ${driveDot}"></span><span>${driveLabel}</span>
+              </button>
+            </div>
+          ` : ''}
+
+          <div class="tb-actions-group">
+            <button class="icon-btn ${isBrowser ? 'active' : ''}" data-act="toggle-browser" title="${isBrowser ? 'Revenir à l’écran précédent' : 'Ouvrir le navigateur intégré'}">
+              ${svgIcon('browser', 14)}
+            </button>
+            ${!isBrowser ? `
+              <button class="icon-btn ${state.popover?.kind === 'context' ? 'active' : ''}" data-pop="context" title="Contexte actif">
+                ${svgIcon('context', 14)}
+              </button>
+              <button class="icon-btn ${state.popover?.kind === 'work-panel-add' ? 'active' : ''}" data-pop="work-panel-add" title="Ouvrir les onglets et outils du panneau partagé">
+                ${svgIcon('plus', 14)}
+              </button>
+              <button class="icon-btn ${rightActive ? 'active' : ''}" data-act="dock-right" title="${isFixedRightDock(state.screen) ? 'Afficher ou masquer le panneau partagé à droite du Studio.' : 'Afficher/masquer le panneau à droite'}">
+                ${svgIcon('rightPanel', 14)}
+              </button>
+              <button class="icon-btn ${bottomActive ? 'active' : ''}" data-act="dock-bottom" ${bottomDisabled ? 'disabled' : ''} title="${bottomDisabled ? 'L’ancrage inférieur est désactivé dans le Studio.' : 'Afficher/masquer le panneau inférieur'}">
+                ${svgIcon('bottomPanel', 14)}
+              </button>
+            ` : ''}
+          </div>
+          <div class="tb-vdiv"></div>
+
+          <div class="win-controls">
+            <button class="win-btn" data-win="minimize" title="Réduire la fenêtre">${svgIcon('min', 12)}</button>
+            <button class="win-btn" data-win="toggle_maximize" title="Agrandir / Restaurer la fenêtre">${svgIcon('max', 11)}</button>
+            <button class="win-btn close" data-win="close" title="Fermer la fenêtre">${svgIcon('close', 12)}</button>
+          </div>
+        </div>
+      </header>
+    `;
+  }
+
+  function renderTabstrip() {
+    // Exact shell_ui.rs rule: hidden on Windows when EditingStudio or Browser
+    const hidden = state.screen === 'editing_studio' || state.screen === 'browser';
+    return `
+      <div class="tabstrip ${hidden ? 'hidden' : ''}">
+        ${state.openTabs.map(sc => {
+          const meta = SCREEN_META[sc] || { label: sc, icon: 'folder' };
+          const active = state.screen === sc;
+          return `
+            <div class="ws-tab ${active ? 'active' : ''}" data-screen="${sc}">
+              ${svgIcon(meta.icon, 13)}
+              <span>${esc(meta.label)}</span>
+              <button class="ws-tab-close" data-close-tab="${sc}" title="Fermer l’onglet">${svgIcon('close', 10)}</button>
+            </div>
+          `;
+        }).join('')}
+        <button class="icon-btn" data-pop="new-tab" title="Ouvrir une vue ou un espace de travail">${svgIcon('plus', 13)}</button>
+      </div>
+    `;
+  }
+
+  function renderSidebar() {
+    const isStudio = state.screen === 'editing_studio';
+    const projects = state.data?.projects?.active || [];
+    const archived = state.data?.projects?.archived || [];
+    const activeId = state.data?.activeProject?.projectId || '';
+    const q = state.sidebarSearchQuery.trim().toLowerCase();
+
+    const filteredActive = projects.filter(p => !q || p.folder_id.toLowerCase().includes(q) || p.title.toLowerCase().includes(q));
+    const filteredArchived = archived.filter(p => !q || p.folder_id.toLowerCase().includes(q) || p.title.toLowerCase().includes(q));
+    const countLabel = q
+      ? `${filteredActive.length} résultat${filteredActive.length === 1 ? '' : 's'}`
+      : `${filteredActive.length} projet${filteredActive.length === 1 ? '' : 's'}`;
+
+    const visibleViews = STUDIO_VIEWS.filter(v => !state.hiddenStudioViews.has(v.id));
+
+    return `
+      <aside class="sidebar ${isStudio ? '' : 'wide'} ${state.sidebarOpen ? '' : 'collapsed'}">
+        <div class="sb-header">
+          <button class="sb-brand-btn" data-pop="section-selector" title="Section active : ${isStudio ? 'Studio de montage' : (state.screen === 'browser' ? 'Navigateur' : 'Atelier natif')}">
+            <span>Track Content</span>
+            ${svgIcon('chevronDown', 12)}
+          </button>
+          <div class="sb-header-actions">
+            <button class="sb-square-btn ${state.popover?.kind === 'messages' ? 'active' : ''}" data-pop="messages" title="Messages du Studio">
+              ${svgIcon('bell', 13)}
+            </button>
+            <button class="sb-square-btn ${state.sidebarSearchOpen ? 'active' : ''}" data-act="toggle-search" title="Rechercher un projet">
+              ${svgIcon('search', 13)}
+            </button>
+          </div>
+        </div>
+
+        ${state.sidebarSearchOpen ? `
+          <div class="sb-search-wrap">
+            <span class="muted">${svgIcon('search', 13)}</span>
+            <input id="sb-search-input" type="text" value="${esc(state.sidebarSearchQuery)}" placeholder="Rechercher par numéro ou titre…" />
+          </div>
+        ` : ''}
+
+        <button class="sb-primary-btn" data-pop="create-menu">
+          ${svgIcon('plus', 14)}
+          <span>Nouveau projet / montage</span>
+        </button>
+
+        <div class="sb-global-row">
+          <button class="sb-global-btn ${state.screen === 'home' ? 'active' : ''}" data-screen="home" title="Accueil agents">${svgIcon('home', 14)}</button>
+          <button class="sb-global-btn ${state.screen === 'agent_scripts' ? 'active' : ''}" data-screen="agent_scripts" title="Scripts agents">${svgIcon('scripts', 14)}</button>
+          <button class="sb-global-btn ${state.screen === 'production' ? 'active' : ''}" data-screen="production" title="Nouvelle production">${svgIcon('production', 14)}</button>
+          <button class="sb-global-btn ${state.screen === 'settings' ? 'active' : ''}" data-screen="settings" title="Paramètres">${svgIcon('settings', 14)}</button>
+        </div>
+
+        <div class="sb-sep"></div>
+
+        <div class="sb-section-head">
+          <span class="sb-section-title">Vues du Studio</span>
+          <button class="icon-btn" style="width:22px;height:20px" data-pop="studio-views" title="Afficher ou masquer les vues du Studio">
+            ${svgIcon('views', 12)}
+          </button>
+        </div>
+        <div class="sb-views-list">
+          ${visibleViews.map(v => {
+            const active = isStudio && state.studioView === v.id;
+            return `
+              <button class="sb-row ${active ? 'active' : ''}" data-studio-view="${v.id}" title="${esc(v.detail)}">
+                <span class="sb-row-icon">${svgIcon(v.icon, 14)}</span>
+                <span class="sb-row-label">${esc(v.label)}</span>
+              </button>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="sb-projects-head" data-act="toggle-projects-list">
+          ${svgIcon(state.projectsExpanded ? 'chevronDown' : 'chevronRight', 12)}
+          <span class="title">Projets</span>
+          <span class="count">${esc(countLabel)}</span>
+        </div>
+
+        ${state.projectsExpanded ? `
+          <div class="sb-projects-scroll">
+            ${filteredActive.length === 0 ? `<div class="muted" style="font-size:11.5px;padding:6px">Aucun projet trouvé</div>` : filteredActive.map(p => {
+              const active = p.project_id === activeId;
+              const dotClass = !p.draft_id ? 'dot-muted' : (p.link_status === 'verified' ? 'dot-accent' : 'dot-warning');
+              return `
+                <div class="sb-project-row ${active ? 'active' : ''}" data-activate-proj="${esc(p.project_id)}" title="${esc(p.title)}&#10;${esc(p.project_id)}">
+                  <span class="sb-proj-dot ${dotClass}"></span>
+                  <span class="sb-proj-folder">${esc(p.folder_id)}</span>
+                  <span class="sb-proj-title">${esc(p.title)}</span>
+                  <button class="sb-kebab" data-proj-kebab="${esc(p.project_id)}" title="Actions du projet">${svgIcon('kebab', 13)}</button>
+                </div>
+              `;
+            }).join('')}
+
+            ${filteredArchived.length > 0 ? `
+              <div class="sb-projects-head" style="margin-top:8px" data-act="toggle-archived-list">
+                ${svgIcon(state.archivedExpanded ? 'chevronDown' : 'chevronRight', 11)}
+                <span class="sec" style="font-size:11.5px;font-weight:600">Projets archivés</span>
+                <span class="count">${filteredArchived.length}</span>
+              </div>
+              ${state.archivedExpanded ? filteredArchived.map(p => `
+                <div class="sb-project-row" title="${esc(p.title)} · archivé">
+                  <span class="sb-proj-dot dot-muted"></span>
+                  <span class="sb-proj-folder">${esc(p.folder_id)}</span>
+                  <span class="sb-proj-title">${esc(p.title)}</span>
+                  <button class="sb-kebab" data-proj-kebab="${esc(p.project_id)}" title="Actions du projet">${svgIcon('kebab', 13)}</button>
+                </div>
+              `).join('') : ''}
+            ` : ''}
+          </div>
+        ` : '<div style="flex:1"></div>'}
+
+        ${isStudio ? `
+          <div class="sb-footer">
+            <button class="sb-row ${state.libraryDrawerOpen ? 'active' : ''}" data-act="toggle-library">
+              <span class="sb-row-icon">${svgIcon('bookmark', 14)}</span>
+              <span class="sb-row-label">Bibliothèque</span>
+            </button>
+          </div>
+        ` : ''}
+      </aside>
+    `;
+  }
+
+  function renderEditingStudio() {
+    const p = state.data?.activeProject || { title: 'Aucun projet actif', projectId: '', folderId: '', draftId: '' };
+    const viewMeta = STUDIO_VIEWS.find(v => v.id === state.studioView) || STUDIO_VIEWS[0];
+    const isPortrait = state.studioAspect === '9:16';
+
+    if (state.studioView === 'code_artefacts') {
+      return `
+        <div class="studio-root">
+          <div class="studio-top-split" style="grid-template-columns: 230px 1fr 310px;">
+            <div class="studio-island">
+              <div class="stage-head"><strong>Filtres & Zones</strong><span class="badge accent">Voie B</span></div>
+              <div class="studio-island-body" style="display:flex;flex-direction:column;gap:6px">
+                <div class="sb-section-title">Statut</div>
+                <button class="sb-row active"><span class="sb-row-label">Actifs & Protégés</span></button>
+                <button class="sb-row"><span class="sb-row-label">Sur timeline</span></button>
+                <button class="sb-row"><span class="sb-row-label">Temporaires libérables</span></button>
+                <div class="sb-sep"></div>
+                <div class="sb-section-title">Zones disque</div>
+                <div class="muted" style="font-size:12px;padding:4px 6px">media/ · work/ · docs/ · renders/</div>
+              </div>
+            </div>
+            <div class="studio-island">
+              <div class="stage-head">
+                <span style="font-weight:600">${esc(p.title)}</span>
+                <div style="display:flex;gap:6px;align-items:center">
+                  <span class="badge success">Stockage propre</span>
+                  <button class="btn sm" data-act="open-proj-explorer">Révéler dans l’Explorateur</button>
+                </div>
+              </div>
+              <div class="studio-island-body">
+                <div class="empty-box" style="margin-top:24px">
+                  Inventaire disque et artefacts du projet <strong>${esc(p.folderId || p.projectId)}</strong> — le scanner live <code>code_artifacts_scanner</code> sera relié dans le Lot 2.
+                </div>
+              </div>
+            </div>
+            <div class="studio-island">
+              <div class="stage-head"><strong>Stockage & Cycle de vie</strong></div>
+              <div class="studio-island-body">
+                <div class="flat-section-title first">Projet actif</div>
+                <div class="flat-row"><span class="k">Dossier</span><span class="v mono">${esc(p.folderId || '—')}</span></div>
+                <div class="flat-row"><span class="k">Liaison CapCut</span><span class="v mono">${esc(p.draftId || 'aucune')}</span></div>
+                <div style="margin-top:12px;display:flex;gap:6px">
+                  <button class="btn sm" data-act="open-proj-explorer">Révéler</button>
+                  <button class="btn sm" data-act="copy-project-id">Copier projectId</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    if (state.studioView === 'frame_review') {
+      return `
+        <div class="studio-root">
+          <div class="studio-top-split" style="grid-template-columns: 44% 1fr;">
+            <div style="display:flex;flex-direction:column;gap:8px;min-height:0">
+              <div class="studio-island" style="flex:1.5">
+                <div class="stage-head"><strong>Aperçu de la frame</strong><span class="muted" style="font-size:11.5px">${esc(p.title)}</span></div>
+                <div class="stage-viewport">
+                  <div class="stage-frame"><span class="sec">Direction visuelle & annotations frame par frame</span></div>
+                </div>
+              </div>
+              <div class="studio-island" style="flex:1">
+                <div class="stage-head"><strong>Commentaires</strong></div>
+                <div class="studio-island-body"><div class="empty-box">Aucun commentaire sélectionné sur la frame active.</div></div>
+              </div>
+            </div>
+            <div class="studio-island">
+              <div class="stage-head"><strong>Planche de conception</strong></div>
+              <div class="studio-island-body"><div class="empty-box" style="margin-top:24px">Planche des scènes et révisions de frames pour <strong>${esc(p.title)}</strong>.</div></div>
+            </div>
+          </div>
+          <div class="studio-timeline" style="height:185px">
+            <div class="tl-toolbar"><span>Timeline de conception</span><span class="mono">00:00.000</span></div>
+            <div class="tl-body">
+              <div class="tl-headers"><div class="tl-track-head">Scènes</div><div class="tl-track-head">Audio</div></div>
+              <div class="tl-lanes"><div class="tl-ruler"><span>00:00</span><span>00:10</span><span>00:20</span><span>00:30</span></div><div class="tl-lane"></div><div class="tl-lane"></div></div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    if (state.studioView === 'video_review') {
+      return `
+        <div class="studio-root">
+          <div class="studio-top-split" style="grid-template-columns: 1fr 380px;">
+            <div class="studio-island">
+              <div class="stage-head"><strong>Aperçu</strong><span class="muted" style="font-size:11.5px">16:9 · aperçu du rendu sélectionné</span></div>
+              <div class="stage-viewport">
+                <div class="stage-frame">
+                  <span style="font-weight:600">${esc(p.title)}</span>
+                  <span class="muted" style="font-size:12px">Lecteur de revue des rendus (branchement HyperFrames Lot 4)</span>
+                </div>
+              </div>
+            </div>
+            <div class="studio-island">
+              <div class="stage-head"><strong>Revue & Rendus</strong></div>
+              <div class="studio-island-body"><div class="empty-box">Sélectionne un rendu dans la Bibliothèque pour annoter image par image.</div></div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // Default faithful Montage vidéo / Timeline / Rythme / Ateliers 3-zone + bottom Timeline layout
+    return `
+      <div class="studio-root">
+        <div class="studio-top-split">
+          <div class="studio-island">
+            <div class="studio-tabbar">
+              ${COMPOSITION_TABS.map(tab => `
+                <button class="studio-tab ${state.studioToolTab === tab ? 'active' : ''}" data-tool-tab="${esc(tab)}">${esc(tab)}</button>
+              `).join('')}
+            </div>
+            <div class="studio-island-body">
+              ${state.studioToolTab === 'Template' ? `
+                <div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap">
+                  <span class="badge accent">Tous (5)</span>
+                  <span class="badge">Motion (2)</span>
+                  <span class="badge">Quiz (3)</span>
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                  <div class="panel-card" style="padding:10px"><div style="font-weight:600;font-size:12px">Quiz Scanner Dynamique</div><div class="muted" style="font-size:11px;margin-top:3px">9:16 + 16:9 split-screen</div></div>
+                  <div class="panel-card" style="padding:10px"><div style="font-weight:600;font-size:12px">Quiz Mosaïque Éclat</div><div class="muted" style="font-size:11px;margin-top:3px">Overlay transparent</div></div>
+                  <div class="panel-card" style="padding:10px"><div style="font-weight:600;font-size:12px">Quiz Scoreboard Express</div><div class="muted" style="font-size:11px;margin-top:3px">9:16 + 16:9 split-screen</div></div>
+                </div>
+              ` : `
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+                  <strong style="font-size:12.5px">${esc(state.studioToolTab)} · ${esc(viewMeta.label)}</strong>
+                  <span class="muted mono" style="font-size:11px">${esc(p.folderId || '')}</span>
+                </div>
+                <div class="empty-box">
+                  Panneau <strong>${esc(state.studioToolTab)}</strong> aligné sur la disposition réelle du Studio.<br/>
+                  <span class="muted" style="font-size:11.5px">Raccordement complet aux médias et clips dans le Lot 3.</span>
+                </div>
+              `}
+            </div>
+          </div>
+
+          <div class="studio-island">
+            <div class="stage-head">
+              <div style="display:flex;align-items:center;gap:8px">
+                <span style="font-weight:600;font-size:12px">${esc(viewMeta.label)}</span>
+                <span class="muted" style="font-size:11px">${esc(viewMeta.detail)}</span>
+              </div>
+              <div class="seg-group">
+                <button class="seg-btn ${!isPortrait ? 'active' : ''}" data-aspect="16:9" style="height:22px;padding:0 8px;font-size:11px">16:9</button>
+                <button class="seg-btn ${isPortrait ? 'active' : ''}" data-aspect="9:16" style="height:22px;padding:0 8px;font-size:11px">9:16</button>
+              </div>
+            </div>
+            <div class="stage-viewport">
+              <div class="stage-frame ${isPortrait ? 'portrait' : ''}">
+                <span class="badge accent">${isPortrait ? '1080 × 1920' : '1920 × 1080'} · HyperFrames</span>
+                <div style="font-weight:600;font-size:14px;margin-top:4px">${esc(p.title)}</div>
+                <div class="muted" style="font-size:11.5px">Surface de prévisualisation vidéo (pont native_playback Lot 4)</div>
+              </div>
+            </div>
+            <div class="stage-transport">
+              <span class="mono" style="font-size:11.5px;color:var(--accent)">00:00.000</span>
+              <div style="display:flex;gap:6px">
+                <button class="btn sm">${svgIcon('play', 12)} Lecture</button>
+              </div>
+              <span class="mono muted" style="font-size:11px">30.00 i/s</span>
+            </div>
+          </div>
+
+          <div class="studio-island">
+            <div class="stage-head">
+              <strong style="font-size:12px">Détails</strong>
+              <span class="muted" style="font-size:11px">Inspecteur</span>
+            </div>
+            <div class="studio-island-body">
+              <div class="flat-section-title first">Spécifications</div>
+              <div class="flat-row"><span class="k">Nom</span><span class="v" title="${esc(p.title)}">${esc(p.title)}</span></div>
+              <div class="flat-row">
+                <span class="k">Format & Ratio</span>
+                <div class="seg-group">
+                  <button class="seg-btn ${!isPortrait ? 'active' : ''}" data-aspect="16:9" style="height:22px;padding:0 7px;font-size:11px">16:9 Paysage</button>
+                  <button class="seg-btn ${isPortrait ? 'active' : ''}" data-aspect="9:16" style="height:22px;padding:0 7px;font-size:11px">9:16 Vertical</button>
+                </div>
+              </div>
+              <div class="flat-row"><span class="k">Résolution</span><span class="v">${isPortrait ? '1080 × 1920 px' : '1920 × 1080 px'}</span></div>
+              <div class="flat-row"><span class="k">Cadence</span><span class="v">30.00 i/s</span></div>
+              <div class="flat-row"><span class="k">Espace couleur</span><span class="v">Rec. 709 SDR</span></div>
+
+              <div class="flat-section-title">Ressources & Structure</div>
+              <div class="flat-row"><span class="k">Dossier canonique</span><span class="v mono">${esc(p.folderId || '—')}</span></div>
+              <div class="flat-row"><span class="k">projectId</span><span class="v mono">${esc(p.projectId || '—')}</span></div>
+              <div class="flat-row"><span class="k">draftId CapCut</span><span class="v mono">${esc(p.draftId || 'aucune liaison')}</span></div>
+              <div class="flat-row"><span class="k">Moteur de rendu</span><span class="v">HyperFrames (WebGL 2)</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="studio-timeline">
+          <div class="tl-toolbar">
+            <div style="display:flex;align-items:center;gap:10px">
+              <strong>Timeline multipiste</strong>
+              <span class="muted">Chronologie principale</span>
+            </div>
+            <span class="mono">00:00.000 / 00:00.000</span>
+          </div>
+          <div class="tl-body">
+            <div class="tl-headers">
+              <div class="tl-track-head" style="height:22px;font-size:10px;color:var(--text-muted)">PISTES</div>
+              <div class="tl-track-head"><span>V2 · Habillage</span><span class="muted">●</span></div>
+              <div class="tl-track-head"><span>V1 · Vidéo</span><span class="muted">●</span></div>
+              <div class="tl-track-head"><span>T1 · Titres / Quiz</span><span class="muted">●</span></div>
+              <div class="tl-track-head"><span>A1 · Voix off</span><span class="muted">●</span></div>
+            </div>
+            <div class="tl-lanes">
+              <div class="tl-ruler"><span>00:00</span><span>00:15</span><span>00:30</span><span>00:45</span><span>01:00</span><span>01:15</span></div>
+              <div class="tl-lane"></div>
+              <div class="tl-lane"></div>
+              <div class="tl-lane"></div>
+              <div class="tl-lane"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderHomeScreen() {
+    // 100% faithful to home_dashboard_ui.rs
+    const p = state.data?.activeProject;
+    const hasProj = !!(p && p.projectId);
+    return `
+      <div class="page-scroll">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">Espace de production des agents</h1>
+            <p class="page-sub">Prépare les plans, garde le contexte projet visible et retrouve chaque module de production.</p>
+          </div>
+          <button class="btn primary" ${hasProj ? '' : 'disabled'} data-screen="production">＋ Créer un plan agent</button>
+        </div>
+
+        <div class="project-ribbon">
+          <div class="ribbon-eyebrow">${hasProj ? 'PROJET ACTIF' : 'PROJET REQUIS'}</div>
+          <div class="ribbon-title">${esc(hasProj ? p.title : 'Aucun projet importé ou sélectionné.')}</div>
+          <div class="ribbon-meta">
+            <span>projectId · ${esc(p?.projectId || '—')}</span>
+            <span>draftId CapCut · ${esc(p?.draftId || 'aucune liaison')}</span>
+          </div>
+        </div>
+
+        <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn" data-act="open-projects-sidebar">Projets</button>
+          <button class="btn" data-screen="agent_scripts">Voir les exécutions</button>
+          <button class="btn" data-act="reload-bootstrap">Actualiser le suivi</button>
+        </div>
+
+        <div class="metrics-grid">
+          <div class="metric-card"><div class="metric-label">PLANS RÉCENTS</div><div class="metric-val-row"><span class="metric-val">0</span><span class="metric-detail">liés au projet actif</span></div></div>
+          <div class="metric-card"><div class="metric-label">EXÉCUTIONS</div><div class="metric-val-row"><span class="metric-val">0</span><span class="metric-detail">historique de scripts</span></div></div>
+          <div class="metric-card"><div class="metric-label">ACTIVES</div><div class="metric-val-row"><span class="metric-val">0</span><span class="metric-detail">en cours</span></div></div>
+          <div class="metric-card"><div class="metric-label">À REPRENDRE</div><div class="metric-val-row"><span class="metric-val">0</span><span class="metric-detail">erreurs non résolues</span></div></div>
+        </div>
+
+        <div class="home-zones">
+          <div class="panel-card">
+            <div class="panel-eyebrow">PLANIFICATION</div>
+            <h2 class="panel-h2">Plan et tâches</h2>
+            <div class="empty-box">Aucun plan enregistré pour ce projet. Les tâches apparaîtront ici après la création d’un plan.</div>
+            <div class="sb-sep" style="margin:14px 0"></div>
+            <div class="panel-eyebrow">ACTIVITÉ LOCALE</div>
+            <h2 class="panel-h2">Exécutions récentes</h2>
+            <div class="empty-box">Aucune exécution de script récente dans le périmètre actif.</div>
+            <div class="sb-sep" style="margin:14px 0"></div>
+            <div class="panel-eyebrow" style="color:var(--success)">À REPRENDRE · 0</div>
+            <h2 class="panel-h2">Échecs et validations à reprendre</h2>
+            <div class="empty-box">Aucun échec non résolu. Les anciennes tentatives restent dans l’historique.</div>
+          </div>
+
+          <div class="panel-card">
+            <h2 class="panel-h2" style="margin-top:0">Sites et médias</h2>
+            <p class="page-sub" style="margin-bottom:12px">Recherche de vidéos et d’images pour le projet actif.</p>
+            <div class="empty-box">Le navigateur intégré et les recherches médias partagent automatiquement le projet actif.</div>
+            <div style="margin-top:12px">
+              <button class="btn" data-act="toggle-browser">${svgIcon('browser', 14)} Ouvrir le navigateur intégré</button>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <h2 class="panel-h2" style="margin-top:0">Opérations et résultats</h2>
+            <p class="page-sub" style="margin-bottom:12px">Suivi consolidé des opérations du projet actif.</p>
+            <div class="empty-box">Aucune opération enregistrée dans la session courante.</div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderSettingsScreen() {
+    const d = state.data;
+    if (!d) return '<div class="page-scroll">Chargement…</div>';
+    const s = d.settings;
+    const drv = d.drive;
+    const ready = drv.detection.api_v3_token_present || drv.detection.configured_root_accessible;
+    return `
+      <div class="page-scroll">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">Paramètres</h1>
+            <p class="page-sub">Apparence, disposition, synchronisation Google Drive et informations locales.</p>
+          </div>
+          <button class="btn" data-act="reset-layout">Réinitialiser la disposition</button>
+        </div>
+
+        <div class="settings-stack">
+          <div class="panel-card">
+            <div class="panel-eyebrow">INTERFACE</div>
+            <h2 class="panel-h2">Apparence et disposition</h2>
+
+            <div class="setting-row">
+              <div><div class="setting-k">Thème de l’interface</div><div class="setting-help">Enregistré dans SQLite et partagé avec la coque.</div></div>
+              <div class="seg-group">
+                ${[['dark','Sombre'],['light','Clair'],['auto','Auto']].map(([v,lbl]) =>
+                  `<button class="seg-btn ${s.appearance === v ? 'active' : ''}" data-set-appearance="${v}">${lbl}</button>`
+                ).join('')}
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div><div class="setting-k">Densité</div><div class="setting-help">Ajuste les marges et espacements de la coque.</div></div>
+              <div class="seg-group">
+                ${[['standard','Standard'],['compact','Compact']].map(([v,lbl]) =>
+                  `<button class="seg-btn ${s.density === v ? 'active' : ''}" data-set-density="${v}">${lbl}</button>`
+                ).join('')}
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div><div class="setting-k">Onglets du navigateur intégré</div><div class="setting-help">Restaure les onglets ouverts au démarrage.</div></div>
+              <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
+                <input type="checkbox" id="chk-restore-tabs" ${s.browserRestoreTabs ? 'checked' : ''} />
+                <span>Restaurer les onglets à l’ouverture</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px">
+              <div>
+                <div class="panel-eyebrow">CLOUD & GEMINI</div>
+                <h2 class="panel-h2" style="margin-bottom:2px">Google Drive & Cloud</h2>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px">
+                <span class="badge ${ready ? 'success' : ''}">
+                  <span class="status-dot ${ready ? 'dot-success' : 'dot-muted'}"></span>
+                  ${esc(drv.detection.summary || (ready ? 'Connecté' : 'Non configuré'))}
+                </span>
+                <button class="btn sm" data-act="drive-probe">Tester</button>
+                <button class="btn sm primary" data-act="drive-sync" ${state.syncingDrive ? 'disabled' : ''}>${state.syncingDrive ? 'Synchro…' : 'Synchroniser'}</button>
+                <button class="btn sm" data-act="drive-open">Ouvrir sur Drive</button>
+              </div>
+            </div>
+            ${state.driveProbeResult ? `<div class="empty-box" style="text-align:left;margin-bottom:10px">${esc(state.driveProbeResult)}</div>` : ''}
+
+            <div class="setting-row">
+              <div><div class="setting-k">Synchronisation automatique</div><div class="setting-help">Garde le projet actif à jour pour Gemini.</div></div>
+              <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+                <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+                  <input type="checkbox" id="chk-drive-autosync" ${drv.config.auto_sync_enabled ? 'checked' : ''} />
+                  <span>Activer</span>
+                </label>
+                <span class="muted">Cadence :</span>
+                <input class="text-input mono" id="inp-drive-interval" type="number" min="30" step="30" style="width:92px" value="${drv.config.auto_sync_interval_secs}" />
+                <span class="muted">s</span>
+                <button class="btn sm" data-act="save-drive-config">Enregistrer</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div><div class="setting-k">Bascule de secours Drive Desktop</div><div class="setting-help">Prend le relais si l’API v3 est indisponible.</div></div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+                  <input type="checkbox" id="chk-drive-fallback" ${drv.config.fallback_to_desktop ? 'checked' : ''} />
+                  <span>Secours actif</span>
+                </label>
+                <input class="text-input mono" id="inp-drive-path" type="text" style="width:320px;max-width:100%" value="${esc(drv.config.desktop_root_path)}" placeholder="G:\\My Drive\\TrackContent" />
+              </div>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-eyebrow">SYSTÈME</div>
+            <h2 class="panel-h2">Informations locales</h2>
+            <div class="setting-row">
+              <div><div class="setting-k">Dossier de données Desktop</div><div class="setting-help">Base SQLite, préférences et caches locaux.</div></div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <span class="mono sec" style="font-size:11.5px">${esc(d.app.dataDir || '—')}</span>
+                <button class="btn sm" data-act="open-data-dir">Ouvrir le dossier</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-k">Version & Socle</div><div class="setting-help">Cohabitation UI v2 (WebView2) avec sauvegarde egui.</div></div>
+              <div class="mono sec" style="font-size:11.5px">v${esc(d.app.version)} · branche repli ${esc(d.app.backupBranch)} @ ${esc(d.app.backupCommit)}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderGenericScreen(screenId) {
+    const meta = SCREEN_META[screenId] || { label: screenId };
+    const p = state.data?.activeProject;
+    return `
+      <div class="page-scroll">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">${esc(meta.label)}</h1>
+            <p class="page-sub">Projet actif : <strong>${esc(p?.title || 'Aucun')}</strong></p>
+          </div>
+          <button class="btn" data-screen="editing_studio">Revenir au Studio de montage</button>
+        </div>
+        <div class="panel-card" style="margin-top:16px">
+          <div class="empty-box">
+            Surface <strong>${esc(meta.label)}</strong> intégrée dans la coque fidèle UI v2.<br/>
+            <span class="muted" style="font-size:12px">Tu peux basculer entre les onglets de travail, ouvrir le panneau partagé (Ctrl+J) ou revenir au Studio sans perdre le projet actif.</span>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderWorkPanel() {
+    const hidden = !state.workPanelVisible || state.screen === 'browser';
+    const dock = effectiveDock();
+    const styleSize = state.workPanelExpanded
+      ? ''
+      : (dock === 'right' ? `width:${state.workPanelWidth}px;` : `height:${state.workPanelHeight}px;`);
+    const activeTab = state.workPanelActiveTab;
+    const p = state.data?.activeProject;
+
+    let bodyHtml = '';
+    if (activeTab === 'home') {
+      bodyHtml = `
+        <div style="font-size:18px;font-weight:700">Votre espace de travail</div>
+        <div class="muted" style="font-size:12px;margin-bottom:12px">Accédez aux vues utiles et reprenez l’activité importante.</div>
+        <div class="panel-eyebrow" style="margin-bottom:6px">VUES</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-bottom:14px">
+          ${WORK_PANEL_TABS.filter(t => t.id !== 'home').map(t => `
+            <button class="panel-card" style="padding:9px 11px;text-align:left;cursor:pointer" data-wp-open="${t.id}">
+              <div style="font-weight:600;font-size:12.5px">${esc(t.label)}</div>
+              <div class="muted" style="font-size:10.5px;margin-top:2px">${esc(t.desc)}</div>
+            </button>
+          `).join('')}
+        </div>
+        <div class="panel-eyebrow" style="margin-bottom:6px">EN BREF</div>
+        <div class="panel-card" style="padding:10px">
+          <div class="metric-label">PROJET ACTIF</div>
+          <div style="font-weight:600;margin-top:3px">${esc(p?.title || 'Aucun projet sélectionné')}</div>
+          <div class="mono muted" style="font-size:10.5px;margin-top:2px">${esc(p?.projectId || '—')}</div>
+        </div>
+      `;
+    } else {
+      const meta = WORK_PANEL_TABS.find(t => t.id === activeTab) || { label: activeTab, desc: '' };
+      bodyHtml = `
+        <div style="font-weight:700;font-size:14px;margin-bottom:4px">${esc(meta.label)}</div>
+        <div class="muted" style="font-size:12px;margin-bottom:12px">${esc(meta.desc)}</div>
+        <div class="empty-box">Onglet partagé <strong>${esc(meta.label)}</strong> prêt dans le dock ${dock === 'right' ? 'droit' : 'inférieur'}.</div>
+      `;
+    }
+
+    return `
+      <section class="work-panel ${hidden ? 'hidden' : ''} ${state.workPanelExpanded ? 'expanded' : ''}" style="${styleSize}">
+        <div class="wp-header">
+          <div class="wp-tabs">
+            ${state.workPanelOpenTabs.map(tid => {
+              const meta = WORK_PANEL_TABS.find(t => t.id === tid) || { label: tid };
+              return `<button class="wp-tab ${activeTab === tid ? 'active' : ''}" data-wp-tab="${tid}">${esc(meta.label)}</button>`;
+            }).join('')}
+          </div>
+          <div style="display:flex;align-items:center;gap:2px">
+            <button class="icon-btn" data-act="wp-expand" title="${state.workPanelExpanded ? 'Restaurer la disposition côte à côte' : 'Agrandir le panneau'}">${svgIcon('max', 11)}</button>
+            <button class="icon-btn" data-act="wp-close" title="Masquer le panneau (Ctrl+J)">${svgIcon('close', 12)}</button>
+          </div>
+        </div>
+        <div class="wp-body">${bodyHtml}</div>
+      </section>
+    `;
+  }
+
+  function renderPopover() {
+    const pop = state.popover;
+    if (!pop) return '';
+    const rightAligned = ['studio-views', 'drive', 'context', 'work-panel-add'].includes(pop.kind);
+    const posStyle = rightAligned
+      ? `top:${Math.min(pop.y, window.innerHeight - 120)}px;right:${Math.max(8, window.innerWidth - pop.right)}px;`
+      : `top:${Math.min(pop.y, window.innerHeight - 120)}px;left:${Math.min(pop.x, window.innerWidth - 260)}px;`;
+
+    let inner = '';
+    if (pop.kind === 'app-menu') {
+      inner = `
+        <div class="menu-section-label">Fichier</div>
+        <button class="menu-item" data-screen="production">Nouvelle production</button>
+        <button class="menu-item" data-act="open-projects-sidebar">Projets</button>
+        <button class="menu-item" data-screen="import">Importer les projets</button>
+        <button class="menu-item" data-win="close">Quitter Track Content Desktop</button>
+        <div class="menu-sep"></div>
+        <div class="menu-section-label">Modifier</div>
+        <button class="menu-item" data-act="copy-project-id">Copier le projectId actif</button>
+        <button class="menu-item" data-act="copy-draft-id">Copier le draftId CapCut lié</button>
+        <div class="menu-sep"></div>
+        <div class="menu-section-label">Affichage</div>
+        <button class="menu-item" data-act="wp-toggle">Afficher / Masquer le panneau <span class="muted mono" style="font-size:11px">Ctrl+J</span></button>
+        <button class="menu-item" data-wp-open="terminal">Ouvrir l’onglet Terminal</button>
+        <button class="menu-item" data-screen="editing_studio">Studio de montage</button>
+        <button class="menu-item" data-screen="home">Accueil agents</button>
+        <button class="menu-item" data-screen="browser">Navigateur</button>
+        <button class="menu-item" data-screen="hyperframes_studio">HyperFrames Studio</button>
+        <button class="menu-item" data-screen="agent_scripts">Scripts agents</button>
+        <div class="menu-sep"></div>
+        <div class="menu-section-label">Aide</div>
+        <button class="menu-item" data-screen="settings">Paramètres et informations</button>
+      `;
+    } else if (pop.kind === 'section-selector') {
+      const cur = state.screen === 'editing_studio' ? 'studio' : (state.screen === 'browser' ? 'browser' : 'native');
+      inner = `
+        <button class="menu-item ${cur === 'native' ? 'active' : ''}" data-act="switch-native">Atelier natif ${cur === 'native' ? '· ACTIF' : ''}</button>
+        <button class="menu-item ${cur === 'studio' ? 'active' : ''}" data-screen="editing_studio">Studio de montage ${cur === 'studio' ? '· ACTIF' : ''}</button>
+        <button class="menu-item ${cur === 'browser' ? 'active' : ''}" data-screen="browser">Navigateur ${cur === 'browser' ? '· ACTIF' : ''}</button>
+      `;
+    } else if (pop.kind === 'create-menu') {
+      const hasProj = !!state.data?.activeProject?.projectId;
+      inner = `
+        <button class="menu-item" data-act="open-create-modal">Nouveau projet complet…</button>
+        <div class="menu-sep"></div>
+        <button class="menu-item" ${hasProj ? '' : 'disabled'} data-studio-view="montage_video">Nouveau montage vide</button>
+        <button class="menu-item" data-wp-open="dossier">Dossier & Prompts</button>
+      `;
+    } else if (pop.kind === 'studio-views') {
+      const visibleCount = STUDIO_VIEWS.length - state.hiddenStudioViews.size;
+      inner = `
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 8px 6px">
+          <strong>Vues du Studio</strong>
+          <span class="muted" style="font-size:11.5px">${visibleCount} visibles</span>
+        </div>
+        <div class="menu-sep"></div>
+        ${STUDIO_VIEWS.map(v => {
+          const checked = !state.hiddenStudioViews.has(v.id);
+          return `
+            <label class="menu-item" style="justify-content:flex-start">
+              <input type="checkbox" data-toggle-view="${v.id}" ${checked ? 'checked' : ''} />
+              <div>
+                <div style="font-size:12.5px">${esc(v.label)}</div>
+                <div class="muted" style="font-size:10.5px">${esc(v.detail)}</div>
+              </div>
+            </label>
+          `;
+        }).join('')}
+        <div class="menu-sep"></div>
+        <button class="menu-item" ${state.hiddenStudioViews.size ? '' : 'disabled'} data-act="reset-studio-views">Rétablir les règles automatiques</button>
+      `;
+    } else if (pop.kind === 'drive') {
+      const drv = state.data?.drive;
+      inner = `
+        <div style="padding:6px 8px">
+          <div class="panel-eyebrow">GOOGLE DRIVE</div>
+          <div style="font-weight:600;margin-top:3px">${esc(drv?.detection?.summary || 'État inconnu')}</div>
+          <div class="muted" style="font-size:11.5px;margin-top:3px">Synchro auto : ${drv?.config?.auto_sync_enabled ? `active (${drv.config.auto_sync_interval_secs} s)` : 'désactivée'}</div>
+        </div>
+        <div class="menu-sep"></div>
+        <button class="menu-item" data-act="drive-sync" ${state.syncingDrive ? 'disabled' : ''}>${state.syncingDrive ? 'Synchronisation en cours…' : 'Synchroniser maintenant'}</button>
+        <button class="menu-item" data-act="drive-open">Ouvrir sur Drive</button>
+        <button class="menu-item" data-screen="settings">Paramètres Drive…</button>
+      `;
+    } else if (pop.kind === 'context') {
+      const p = state.data?.activeProject;
+      const meta = SCREEN_META[state.screen] || { label: state.screen };
+      inner = `
+        <div style="padding:8px 10px;width:300px">
+          <div class="panel-eyebrow">CONTEXTE ACTIF</div>
+          <div style="font-size:15px;font-weight:700;margin-top:2px">${esc(meta.label)}</div>
+          <div class="menu-sep" style="margin:10px 0"></div>
+          <div class="panel-eyebrow">PROJET ACTIF</div>
+          <div style="font-weight:600;margin-top:4px">${esc(p?.title || 'Aucun projet actif.')}</div>
+          <div style="font-size:11.5px;margin-top:4px;color:${p?.draftId ? 'var(--success)' : 'var(--text-muted)'}">
+            ${p?.draftId ? 'Un projet CapCut est associé.' : 'Aucun projet CapCut associé.'}
+          </div>
+        </div>
+      `;
+    } else if (pop.kind === 'work-panel-add') {
+      inner = `
+        <div class="menu-section-label">Outils locaux</div>
+        <button class="menu-item" data-wp-open="browser">Navigateur intégré</button>
+        <button class="menu-item" data-wp-open="terminal">Terminal</button>
+        <button class="menu-item" data-wp-open="journal">Journal</button>
+        <button class="menu-item" data-wp-open="ports">Ports</button>
+        <button class="menu-item" data-wp-open="dossier">Dossier & Prompts</button>
+        <div class="menu-sep"></div>
+        <button class="menu-item" data-wp-open="terminal">Nouveau terminal</button>
+      `;
+    } else if (pop.kind === 'new-tab') {
+      inner = `
+        <div class="menu-section-label">Espaces principaux</div>
+        <button class="menu-item" data-screen="editing_studio">Studio de montage</button>
+        <button class="menu-item" data-screen="motion">Motion natif</button>
+        <button class="menu-item" data-screen="home">Accueil agents</button>
+        <button class="menu-item" data-screen="browser">Navigateur</button>
+        <button class="menu-item" data-screen="hyperframes_studio">HyperFrames Studio</button>
+        <button class="menu-item" data-screen="agent_scripts">Scripts agents</button>
+        <div class="menu-sep"></div>
+        <div class="menu-section-label">Vues de production</div>
+        <button class="menu-item" data-act="open-projects-sidebar">Projets</button>
+        <button class="menu-item" data-screen="production">Nouvelle production</button>
+      `;
+    } else if (pop.kind === 'messages') {
+      inner = `
+        <div style="padding:8px 10px;width:270px">
+          <div style="font-weight:700;margin-bottom:6px">Messages du Studio</div>
+          <div class="muted" style="font-size:12px">Aucun rendu ou avertissement en cours sur ce projet.</div>
+        </div>
+      `;
+    } else if (pop.kind === 'proj-kebab' && pop.extra?.project) {
+      const pr = pop.extra.project;
+      const isAct = pr.project_id === state.data?.activeProject?.projectId;
+      inner = `
+        ${pr.archived
+          ? `<button class="menu-item" disabled>Projet archivé</button>`
+          : (isAct ? `<button class="menu-item" disabled>Actif dans le Studio</button>` : `<button class="menu-item" data-activate-proj="${esc(pr.project_id)}">Ouvrir dans le Studio</button>`)
+        }
+        <button class="menu-item" data-open-folder="${esc(pr.folder_id)}">Ouvrir le dossier local</button>
+        <button class="menu-item" data-wp-open="dossier">Dossier & Prompts</button>
+        <div class="menu-sep"></div>
+        <button class="menu-item" disabled style="font-size:11px">${esc(pr.link_status === 'verified' ? `Liaison CapCut vérifiée · ${pr.draft_id || 'sans draftId'}` : `Liaison CapCut · ${pr.link_issue || 'à vérifier'}`)}</button>
+        <button class="menu-item" data-copy-text="${esc(pr.project_id)}">Copier le projectId</button>
+      `;
+    }
+
+    return `
+      <div class="popover-backdrop" data-act="close-popover"></div>
+      <div class="popover" style="${posStyle}">${inner}</div>
+    `;
+  }
+
+  function renderLibraryDrawer() {
+    if (!state.libraryDrawerOpen) return '';
+    return `
+      <div class="drawer-scrim" data-act="close-library">
+        <div class="library-drawer" onclick="event.stopPropagation()">
+          <div style="display:flex;align-items:center;justify-content:space-between">
+            <strong style="font-size:15px">Bibliothèque</strong>
+            <button class="btn sm" data-act="close-library">Fermer</button>
+          </div>
+          <div class="seg-group" style="align-self:flex-start">
+            <button class="seg-btn ${state.libraryTab === 'compositions' ? 'active' : ''}" data-lib-tab="compositions">Compositions</button>
+            <button class="seg-btn ${state.libraryTab === 'renders' ? 'active' : ''}" data-lib-tab="renders">Rendus</button>
+          </div>
+          <div class="empty-box" style="flex:1">
+            ${state.libraryTab === 'compositions' ? 'Compositions enregistrées du projet actif.' : 'Rendus vidéo exportés du projet actif.'}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderCreateModal() {
+    if (!state.createModalOpen) return '';
+    return `
+      <div class="modal-scrim" data-act="close-create-modal">
+        <div class="modal-card" onclick="event.stopPropagation()">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+            <strong style="font-size:15px">Nouveau projet complet</strong>
+            <button class="icon-btn" data-act="close-create-modal">${svgIcon('close', 13)}</button>
+          </div>
+          <div class="muted" style="font-size:12px;margin-bottom:10px">Création canonique en deux temps (prévisualisation puis création réelle dans le registre et CapCut).</div>
+          <input class="text-input" id="inp-create-title" style="width:100%" value="${esc(state.createTitle)}" placeholder="Titre du projet (ex. L’énigme de…)" />
+          ${state.createPreview ? `<pre class="mono" style="margin-top:10px;padding:10px;background:var(--bg-app);border-radius:6px;font-size:11px;max-height:180px;overflow:auto">${esc(JSON.stringify(state.createPreview, null, 2))}</pre>` : ''}
+          <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px">
+            <button class="btn" data-act="close-create-modal">Annuler</button>
+            <button class="btn" data-act="create-preview" ${state.createBusy ? 'disabled' : ''}>1. Prévisualiser</button>
+            <button class="btn primary" data-act="create-confirm" ${state.createBusy || !state.createTitle.trim() ? 'disabled' : ''}>2. Créer le projet</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function render() {
+    const dock = effectiveDock();
+    const central =
+      state.screen === 'editing_studio' ? renderEditingStudio() :
+      state.screen === 'home' ? renderHomeScreen() :
+      state.screen === 'settings' ? renderSettingsScreen() :
+      renderGenericScreen(state.screen);
+
+    document.getElementById('app').innerHTML = `
+      ${renderTitlebar()}
+      ${renderTabstrip()}
+      <div class="shell-body">
+        ${renderSidebar()}
+        <main class="workspace-area ${dock === 'bottom' ? 'dock-bottom' : 'dock-right'}">
+          <div class="central-stage" ${state.workPanelVisible && state.workPanelExpanded ? 'style="display:none"' : ''}>
+            ${central}
+          </div>
+          ${renderWorkPanel()}
+        </main>
+      </div>
+      ${renderPopover()}
+      ${renderLibraryDrawer()}
+      ${renderCreateModal()}
+      ${state.toast ? `<div class="toast ${state.toast.kind}">${esc(state.toast.text)}</div>` : ''}
+    `;
+
+    bindEvents();
+  }
+
+  function bindEvents() {
+    document.querySelectorAll('[data-drag]').forEach(el => {
+      el.addEventListener('mousedown', (e) => {
+        if (e.button === 0) rpc('window.command', { action: 'start_drag' }).catch(() => {});
+      });
+      el.addEventListener('dblclick', () => {
+        rpc('window.command', { action: 'toggle_maximize' }).catch(() => {});
+      });
+    });
+
+    document.querySelectorAll('[data-win]').forEach(el => {
+      el.addEventListener('click', () => {
+        rpc('window.command', { action: el.dataset.win }).catch(() => {});
+      });
+    });
+
+    document.querySelectorAll('[data-pop]').forEach(el => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        togglePopover(el.dataset.pop, el);
+      });
+    });
+
+    document.querySelectorAll('[data-screen]').forEach(el => {
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('[data-close-tab]')) return;
+        openScreen(el.dataset.screen);
+      });
+    });
+
+    document.querySelectorAll('[data-close-tab]').forEach(el => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeTab(el.dataset.closeTab);
+      });
+    });
+
+    document.querySelectorAll('[data-studio-view]').forEach(el => {
+      el.addEventListener('click', () => openStudioView(el.dataset.studioView));
+    });
+
+    document.querySelectorAll('[data-tool-tab]').forEach(el => {
+      el.addEventListener('click', () => {
+        if (el.dataset.toolTab === 'Bibliothèque') {
+          state.libraryDrawerOpen = true;
+        } else {
+          state.studioToolTab = el.dataset.toolTab;
+        }
+        render();
+      });
+    });
+
+    document.querySelectorAll('[data-aspect]').forEach(el => {
+      el.addEventListener('click', () => {
+        state.studioAspect = el.dataset.aspect;
+        render();
+      });
+    });
+
+    document.querySelectorAll('[data-wp-tab]').forEach(el => {
+      el.addEventListener('click', () => { state.workPanelActiveTab = el.dataset.wpTab; render(); });
+    });
+    document.querySelectorAll('[data-wp-open]').forEach(el => {
+      el.addEventListener('click', () => openWorkPanelTab(el.dataset.wpOpen));
+    });
+
+    document.querySelectorAll('[data-activate-proj]').forEach(el => {
+      el.addEventListener('click', async (e) => {
+        if (e.target.closest('[data-proj-kebab]')) return;
+        const pid = el.dataset.activateProj;
+        state.popover = null;
+        try {
+          await rpc('projects.activate', { projectId: pid });
+          await bootstrap();
+          openScreen('editing_studio');
+          notify('success', 'Projet actif mis à jour.');
+        } catch (err) {
+          notify('error', err.message);
+        }
+      });
+    });
+
+    document.querySelectorAll('[data-proj-kebab]').forEach(el => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const pid = el.dataset.projKebab;
+        const all = [...(state.data?.projects?.active || []), ...(state.data?.projects?.archived || [])];
+        const project = all.find(p => p.project_id === pid);
+        if (project) togglePopover('proj-kebab', el, { id: pid, project });
+      });
+    });
+
+    document.querySelectorAll('[data-open-folder]').forEach(el => {
+      el.addEventListener('click', async () => {
+        state.popover = null;
+        try {
+          await rpc('projects.open_explorer', { folderId: el.dataset.openFolder });
+        } catch (err) {
+          notify('error', err.message);
+        }
+        render();
+      });
+    });
+
+    document.querySelectorAll('[data-copy-text]').forEach(el => {
+      el.addEventListener('click', () => {
+        navigator.clipboard?.writeText(el.dataset.copyText).catch(() => {});
+        state.popover = null;
+        notify('info', 'Identifiant copié dans le presse-papiers.');
+      });
+    });
+
+    document.querySelectorAll('[data-toggle-view]').forEach(el => {
+      el.addEventListener('change', () => {
+        const vid = el.dataset.toggleView;
+        if (el.checked) state.hiddenStudioViews.delete(vid);
+        else state.hiddenStudioViews.add(vid);
+        render();
+      });
+    });
+
+    document.querySelectorAll('[data-set-appearance]').forEach(el => {
+      el.addEventListener('click', async () => {
+        try {
+          await rpc('settings.update', { appearance: el.dataset.setAppearance });
+        } catch (err) { notify('error', err.message); }
+      });
+    });
+
+    document.querySelectorAll('[data-set-density]').forEach(el => {
+      el.addEventListener('click', async () => {
+        try {
+          await rpc('settings.update', { density: el.dataset.setDensity });
+        } catch (err) { notify('error', err.message); }
+      });
+    });
+
+    const restoreChk = document.getElementById('chk-restore-tabs');
+    if (restoreChk) {
+      restoreChk.addEventListener('change', () => {
+        rpc('settings.update', { browserRestoreTabs: restoreChk.checked }).catch(err => notify('error', err.message));
+      });
+    }
+
+    const searchInp = document.getElementById('sb-search-input');
+    if (searchInp) {
+      searchInp.addEventListener('input', () => {
+        state.sidebarSearchQuery = searchInp.value;
+        const pos = searchInp.selectionStart;
+        render();
+        const next = document.getElementById('sb-search-input');
+        if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+      });
+    }
+
+    const createInp = document.getElementById('inp-create-title');
+    if (createInp) {
+      createInp.addEventListener('input', () => {
+        state.createTitle = createInp.value;
+      });
+    }
+
+    document.querySelectorAll('[data-lib-tab]').forEach(el => {
+      el.addEventListener('click', () => { state.libraryTab = el.dataset.libTab; render(); });
+    });
+
+    document.querySelectorAll('[data-act]').forEach(el => {
+      el.addEventListener('click', async () => {
+        const act = el.dataset.act;
+        if (act === 'toggle-sidebar') { state.sidebarOpen = !state.sidebarOpen; render(); }
+        else if (act === 'open-projects-sidebar') { state.sidebarOpen = true; state.projectsExpanded = true; state.popover = null; render(); }
+        else if (act === 'toggle-search') { state.sidebarSearchOpen = !state.sidebarSearchOpen; if (!state.sidebarSearchOpen) state.sidebarSearchQuery = ''; render(); document.getElementById('sb-search-input')?.focus(); }
+        else if (act === 'toggle-projects-list') { state.projectsExpanded = !state.projectsExpanded; render(); }
+        else if (act === 'toggle-archived-list') { state.archivedExpanded = !state.archivedExpanded; render(); }
+        else if (act === 'toggle-browser') {
+          if (state.screen === 'browser') openScreen(state.browserReturnScreen || 'editing_studio');
+          else openScreen('browser');
+        }
+        else if (act === 'switch-native') { openScreen(state.lastNativeScreen || 'home'); }
+        else if (act === 'open-copilote') { openWorkPanelTab('home'); }
+        else if (act === 'dock-right') { toggleWorkPanelDock('right'); }
+        else if (act === 'dock-bottom') { toggleWorkPanelDock('bottom'); }
+        else if (act === 'wp-toggle') { state.popover = null; state.workPanelVisible = !state.workPanelVisible; persistLayout(); render(); }
+        else if (act === 'wp-expand') { state.workPanelExpanded = !state.workPanelExpanded; persistLayout(); render(); }
+        else if (act === 'wp-close') { state.workPanelVisible = false; state.workPanelExpanded = false; persistLayout(); render(); }
+        else if (act === 'close-popover') { state.popover = null; render(); }
+        else if (act === 'toggle-library') { state.libraryDrawerOpen = !state.libraryDrawerOpen; render(); }
+        else if (act === 'close-library') { state.libraryDrawerOpen = false; render(); }
+        else if (act === 'reset-studio-views') { state.hiddenStudioViews.clear(); render(); }
+        else if (act === 'reset-layout') {
+          try { await rpc('layout.update', { reset: true }); notify('success', 'Disposition réinitialisée.'); }
+          catch (err) { notify('error', err.message); }
+        }
+        else if (act === 'copy-project-id') {
+          const pid = state.data?.activeProject?.projectId || '';
+          if (pid) navigator.clipboard?.writeText(pid).catch(() => {});
+          state.popover = null;
+          notify('info', pid ? 'projectId copié.' : 'Aucun projectId actif.');
+        }
+        else if (act === 'copy-draft-id') {
+          const did = state.data?.activeProject?.draftId || '';
+          if (did) navigator.clipboard?.writeText(did).catch(() => {});
+          state.popover = null;
+          notify('info', did ? 'draftId CapCut copié.' : 'Aucun draftId lié.');
+        }
+        else if (act === 'open-proj-explorer') {
+          const fid = state.data?.activeProject?.folderId;
+          if (fid) rpc('projects.open_explorer', { folderId: fid }).catch(err => notify('error', err.message));
+        }
+        else if (act === 'open-data-dir') {
+          rpc('system.open_data_dir').catch(err => notify('error', err.message));
+        }
+        else if (act === 'reload-bootstrap') {
+          await bootstrap();
+          notify('info', 'Suivi actualisé.');
+        }
+        else if (act === 'drive-probe') {
+          try {
+            const r = await rpc('drive.probe');
+            state.driveProbeResult = r.message || 'Connexion Drive validée.';
+            notify('success', 'Test Drive réussi.');
+            render();
+          } catch (err) {
+            state.driveProbeResult = err.message;
+            notify('error', err.message);
+            render();
+          }
+        }
+        else if (act === 'drive-sync') {
+          if (state.syncingDrive) return;
+          state.syncingDrive = true;
+          state.popover = null;
+          render();
+          try {
+            await rpc('drive.sync_now');
+            await bootstrap();
+            notify('success', 'Synchronisation Google Drive terminée.');
+          } catch (err) {
+            notify('error', err.message);
+          } finally {
+            state.syncingDrive = false;
+            render();
+          }
+        }
+        else if (act === 'drive-open') {
+          state.popover = null;
+          rpc('drive.open_target').catch(err => notify('error', err.message));
+          render();
+        }
+        else if (act === 'save-drive-config') {
+          try {
+            await rpc('drive.update_config', {
+              autoSyncEnabled: document.getElementById('chk-drive-autosync')?.checked,
+              autoSyncIntervalSecs: Number(document.getElementById('inp-drive-interval')?.value || 300),
+              fallbackToDesktop: document.getElementById('chk-drive-fallback')?.checked,
+              desktopRootPath: document.getElementById('inp-drive-path')?.value || '',
+            });
+            notify('success', 'Paramètres Google Drive enregistrés.');
+          } catch (err) { notify('error', err.message); }
+        }
+        else if (act === 'open-create-modal') {
+          state.popover = null;
+          state.createModalOpen = true;
+          state.createPreview = null;
+          render();
+          document.getElementById('inp-create-title')?.focus();
+        }
+        else if (act === 'close-create-modal') {
+          state.createModalOpen = false;
+          render();
+        }
+        else if (act === 'create-preview') {
+          if (!state.createTitle.trim()) return;
+          state.createBusy = true;
+          render();
+          try {
+            state.createPreview = await rpc('projects.preview_create', { title: state.createTitle.trim() });
+          } catch (err) { notify('error', err.message); }
+          finally { state.createBusy = false; render(); }
+        }
+        else if (act === 'create-confirm') {
+          if (!state.createTitle.trim()) return;
+          state.createBusy = true;
+          render();
+          try {
+            await rpc('projects.create', { title: state.createTitle.trim() });
+            state.createModalOpen = false;
+            state.createTitle = '';
+            state.createPreview = null;
+            await bootstrap();
+            openScreen('editing_studio');
+            notify('success', 'Projet créé et activé.');
+          } catch (err) { notify('error', err.message); }
+          finally { state.createBusy = false; render(); }
+        }
+        else if (act === 'studio-export') {
+          notify('info', 'Export vidéo HyperFrames — branchement prévu au Lot 4.');
+        }
+      });
+    });
+  }
+
+  bootstrap();
+})();
+</script>
+</body>
+</html>

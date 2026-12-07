@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1919" height="1087" viewBox="0 0 1919 1087">
-  <image href="baseline-browser-dock-user-capture.png" x="0" y="0" width="1919" height="1031" />
-  <line x1="0" y1="78" x2="1118" y2="78" stroke="#23d1ae" stroke-width="3" stroke-dasharray="12 8" />
-  <rect x="0" y="1031" width="1919" height="56" fill="#11191b" />
-  <text x="24" y="1055" fill="#e7f4ef" font-family="Segoe UI, Arial, sans-serif" font-size="18">Le voile local commence sous le shell; le dock Navigateur reste hors de sa portée.</text>
-  <text x="24" y="1077" fill="#9eb0aa" font-family="Segoe UI, Arial, sans-serif" font-size="13">Annotation de maquette hors produit. Basée sur la capture utilisateur, build non identifié.</text>
-</svg>

@@ -1,7 +1,6 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 use serde::{Deserialize, Serialize};
@@ -258,7 +257,7 @@ pub fn preview_frames(request_path: &str) -> Result<(), String> {
     let frame_times_json = serde_json::to_string(&frame_times_us)
         .map_err(|error| format!("Sérialisation des instants de preview impossible : {error}"))?;
 
-    let output = Command::new(&node_exe)
+    let output = crate::system_command::background_command(&node_exe)
         .current_dir(&distribution_root)
         .env("TRACK_CONTENT_DESKTOP_RUNTIME_DIR", &runtime_dir)
         .args([
@@ -424,8 +423,8 @@ fn build_preview_composition(
         let height = request.height.unwrap_or(960);
         if !(16..=3840).contains(&width)
             || !(16..=3840).contains(&height)
-            || width % 2 != 0
-            || height % 2 != 0
+            || !width.is_multiple_of(2)
+            || !height.is_multiple_of(2)
         {
             return Err("Les dimensions preview doivent être paires entre 16 et 3840 px.".into());
         }

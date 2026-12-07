@@ -1,11 +1,11 @@
-﻿param(
+param(
     [Parameter(Mandatory = $true)][int]$RootProcessId,
     [Parameter(Mandatory = $true)][string]$OutputPath,
     [ValidateRange(1, 60)][int]$IntervalSeconds = 5
 )
 $ErrorActionPreference = 'Stop'
 $outputFile = [IO.Path]::GetFullPath($OutputPath)
-if (Test-Path -LiteralPath $outputFile) { throw 'Le rapport existe déjà; aucun écrasement autorisé.' }
+if (Test-Path -LiteralPath $outputFile) { throw 'Le rapport existe deja; aucun ecrasement autorise.' }
 $root = Get-CimInstance Win32_Process -Filter "ProcessId = $RootProcessId"
 if (-not $root) { throw 'Processus racine absent.' }
 $rootCreated = $root.CreationDate.ToUniversalTime().ToString('o')
@@ -64,7 +64,7 @@ $report = [ordered]@{
     observedFrom = $observedAt.ToString('o'); observedUntil = $completedAt.ToString('o')
     intervalSeconds = $IntervalSeconds; logicalProcessors = $logicalProcessors
     measurement = 'sampled-process-tree'; measuresWholeRun = $false
-    limitations = @('Observation seulement à partir de observedFrom.', 'Processus terminés entre deux échantillons possiblement absents.', 'Somme des working sets: pages partagées possiblement comptées plusieurs fois.', 'Pics échantillonnés, pas maxima matériels garantis.', 'Durée totale inconnue sans horodatages du gestionnaire de scripts.')
+    limitations = @('Observation seulement a partir de observedFrom.', 'Processus termines entre deux echantillons possiblement absents.', 'Somme des working sets: pages partagees possiblement comptees plusieurs fois.', 'Pics echantillonnes, pas maxima materiels garantis.', 'Duree totale inconnue sans horodatages du gestionnaire de scripts.')
     sampledPeakWorkingSetBytes = ($samples | Measure-Object workingSetBytes -Maximum).Maximum
     sampledPeakPrivateBytes = ($samples | Measure-Object privateBytes -Maximum).Maximum
     sampledPeakCpuPercentOfMachine = ($samples | Measure-Object cpuPercentOfMachine -Maximum).Maximum
@@ -79,4 +79,4 @@ try {
     $bytes = [Text.UTF8Encoding]::new($false).GetBytes($encoded)
     $stream.Write($bytes, 0, $bytes.Length)
 } finally { $stream.Dispose() }
-Write-Output "Rapport d'échantillonnage enregistré : $outputFile"
+Write-Output "Rapport d'echantillonnage enregistre : $outputFile"

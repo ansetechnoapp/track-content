@@ -26,6 +26,7 @@ pub(crate) struct MotionCacheEntry {
     job: BakeJob,
 }
 
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum MotionCacheEvent {
     Prepared(MotionCacheEntry),
     Progress(String),

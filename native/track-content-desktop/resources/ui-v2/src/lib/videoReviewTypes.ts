@@ -1,0 +1,202 @@
+/**
+ * Types de la Vue 10 « Lecteur vidéo », alignés sur `editing_studio::store`
+ * (`Render`, `Version`, `Comment`, `CommentDraft`, `CorrectionBatch`,
+ * `CorrectionItem`) et `editing_studio::media::FrameIndex`.
+ */
+
+/** `ReviewFilter` — 5 onglets exacts de `review_panel_ui`. */
+export type ReviewFilter = 'all' | 'needs_correction' | 'in_progress' | 'to_verify' | 'resolved';
+
+/** `studio_comments.status`. */
+export type CommentStatus =
+  | 'needs_correction'
+  | 'sent'
+  | 'in_progress'
+  | 'to_verify'
+  | 'resolved'
+  | 'blocked'
+  | 'withdrawn';
+
+/** Modes du lecteur (`Cadre` / `100 %`). */
+export type FitMode = 'fit' | 'actual';
+
+export interface RenderVersion {
+  version_id: string;
+  render_id: string;
+  version_number: number;
+  previous_version_id: string | null;
+  storage_path: string;
+  sha256: string;
+  duration_us: number;
+  width: number;
+  height: number;
+  frame_count: number;
+  fps_num: number;
+  fps_den: number;
+  time_base_num: number;
+  time_base_den: number;
+  codec: string;
+  origin: string;
+  artifact_id: string | null;
+  correction_batch_id: string | null;
+  created_at_ms: number;
+}
+
+export interface RenderSummary {
+  render_id: string;
+  project_id: string;
+  name: string;
+  created_at_ms: number;
+  latest_version: RenderVersion | null;
+  open_comment_count: number;
+}
+
+export interface CorrectionItem {
+  batch_id: string;
+  comment_id: string;
+  comment_revision: number;
+  result_status: string | null;
+  explanation: string | null;
+  verification_frame_index: number | null;
+  verification_pts: number | null;
+  verification_time_us: number | null;
+  blocked_reason: string | null;
+  batch_status: string;
+  agent_id: string | null;
+  lease_expires_at_ms: number | null;
+}
+
+export interface ReviewComment {
+  comment_id: string;
+  version_id: string;
+  frame_index: number;
+  pts: number;
+  time_base_num: number;
+  time_base_den: number;
+  timestamp_us: number;
+  proof_path: string;
+  proof_sha256: string;
+  body: string;
+  status: CommentStatus;
+  revision: number;
+  selected_for_batch: boolean;
+  created_at_ms: number;
+  updated_at_ms: number;
+  correction?: CorrectionItem | null;
+}
+
+/** `PreparedProof` — ancre figée par l’extraction FFmpeg exacte. */
+export interface PreparedProof {
+  proofPath: string;
+  proofSha256: string;
+  frameIndex: number;
+  pts: number;
+  timeBaseNum: number;
+  timeBaseDen: number;
+  timestampUs: number;
+}
+
+/** `CommentDraft` relu depuis `studio_drafts`. */
+export interface CommentDraftRecord {
+  project_id: string;
+  version_id: string;
+  frame_index: number;
+  pts: number;
+  time_base_num: number;
+  time_base_den: number;
+  timestamp_us: number;
+  proof_path: string;
+  proof_sha256: string;
+  body: string;
+  updated_at_ms: number;
+}
+
+/** `FrameIndex` aplati : une suite exacte de `timestamp_us` par image. */
+export interface FrameIndexSnapshot {
+  fpsNum: number;
+  fpsDen: number;
+  timeBaseNum: number;
+  timeBaseDen: number;
+  durationUs: number;
+  frameCount: number;
+  timestampsUs: number[];
+}
+
+export interface VideoReviewState {
+  renders: RenderSummary[];
+  renderId: string;
+  versions: RenderVersion[];
+  versionId: string;
+  comments: ReviewComment[];
+  draft: CommentDraftRecord | null;
+  frameIndex: FrameIndexSnapshot | null;
+  frameIndexError: string | null;
+  frameIndexPending: boolean;
+  storagePath: string | null;
+  thumbnails: Record<string, string>;
+}
+
+export interface CorrectionReview {
+  sourceVersionId: string;
+  sourceComment: ReviewComment;
+  targetVersionId: string;
+  verificationTimeUs: number;
+  explanation: string | null;
+  resultStatus: string | null;
+  batchId: string;
+}
+
+export interface CommentHistoryRow {
+  revision: number;
+  body: string;
+  createdAtMs: number;
+}
+
+export interface FrameIndexReadyPayload {
+  projectId: string;
+  versionId: string;
+  ok: boolean;
+  frameIndex?: FrameIndexSnapshot;
+  error?: string;
+}
+
+export interface ImportFinishedPayload {
+  projectId: string;
+  ok: boolean;
+  version?: RenderVersion;
+  error?: string;
+}
+
+export interface ShareInstantReceipt {
+  folder: string;
+  manifestPath: string;
+  summaryPath: string;
+  clipboardText: string;
+  targetLabel: string;
+}
+
+/** Mode d'affichage du lecteur de revue. */
+export type ReviewCompareMode = 'single' | 'wipe' | 'side_by_side';
+
+/** Mode de boucle du lecteur de revue. */
+export type ReviewLoopMode = 'off' | 'all' | 'comment';
+
+/** Outil d'annotation visuelle actif sur le lecteur. */
+export type ReviewAnnotationTool = 'none' | 'pin' | 'box';
+
+/** Annotation visuelle ancrée en pourcentage (0..100) du cadre vidéo. */
+export type ReviewFrameAnnotation =
+  | {
+      kind: 'pin';
+      xPct: number;
+      yPct: number;
+      color: string;
+    }
+  | {
+      kind: 'box';
+      xPct: number;
+      yPct: number;
+      wPct: number;
+      hPct: number;
+      color: string;
+    };

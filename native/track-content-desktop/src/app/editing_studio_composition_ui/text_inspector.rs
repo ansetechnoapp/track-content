@@ -1014,11 +1014,10 @@ fn show_animation_tab(ui: &mut egui::Ui, ctx: &egui::Context, workspace: &mut St
         }
     }
 
-    if frames_changed && matches!(click, AnimationClick::Idle) {
-        if let Some(recipe) = active_recipe {
+    if frames_changed && matches!(click, AnimationClick::Idle)
+        && let Some(recipe) = active_recipe {
             apply_recipe(workspace, &clip_id, recipe, frames, target);
         }
-    }
 }
 
 fn recipe_matches(recipe: TextRecipe, filter: usize, search: &str) -> bool {

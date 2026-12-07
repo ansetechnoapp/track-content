@@ -1,0 +1,366 @@
+<script lang="ts">
+  import Icon from '../../Icon.svelte';
+  import { studio } from '../../../lib/studio.svelte';
+  import {
+    framingModeForClip,
+    isClipTrackLocked,
+    resolveFramingTargetIds,
+    type FramingMode,
+  } from './previewHelpers';
+  import PreviewGuidesMenu from './PreviewGuidesMenu.svelte';
+  import {
+    DEFAULT_PREVIEW_OVERLAY_PREFS,
+    type PreviewOverlayPrefs,
+    type ViewportZoomValue,
+  } from './previewTransformHelpers';
+
+  let {
+    compactMode = false,
+    expandedMode = false,
+    rhythmView = false,
+    stageWidthPx = 640,
+    onSnapshot,
+    overlayPrefs = DEFAULT_PREVIEW_OVERLAY_PREFS,
+    zoom = 'fit',
+    panActive = false,
+    hasPanOffset = false,
+    onUpdateOverlayPrefs,
+    onChangeZoom,
+    onTogglePan,
+    onResetView,
+  }: {
+    compactMode?: boolean;
+    expandedMode?: boolean;
+    rhythmView?: boolean;
+    stageWidthPx?: number;
+    onSnapshot: () => void;
+    overlayPrefs?: PreviewOverlayPrefs;
+    zoom?: ViewportZoomValue;
+    panActive?: boolean;
+    hasPanOffset?: boolean;
+    onUpdateOverlayPrefs?: (patch: Partial<PreviewOverlayPrefs>) => void;
+    onChangeZoom?: (zoom: ViewportZoomValue) => void;
+    onTogglePan?: () => void;
+    onResetView?: () => void;
+  } = $props();
+
+  let headerEl = $state<HTMLElement | null>(null);
+  let headerWidthPx = $state(640);
+  let framingOpen = $state(false);
+  let formatOpen = $state(false);
+  let solidColor = $state('#0b2030');
+  let customW = $state(1920);
+  let customH = $state(1080);
+  let sharingSelection = $state(false);
+
+  const comp = $derived(studio.activeComp);
+
+  $effect(() => {
+    if (!headerEl) return;
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width;
+      if (w && w > 0) headerWidthPx = w;
+    });
+    ro.observe(headerEl);
+    return () => ro.disconnect();
+  });
+
+  $effect(() => {
+    if (comp) {
+      customW = comp.width;
+      customH = comp.height;
+    }
+  });
+
+  const FORMAT_CHOICES: Array<'16:9' | '9:16'> = ['16:9', '9:16'];
+  const FRAMING_CHOICES = [
+    { mode: 'fit', label: 'Ajuster' },
+    { mode: 'fill', label: 'Remplir' },
+    { mode: 'blur', label: 'Flou d’arrière-plan' },
+    { mode: 'solid_color', label: 'Couleur unie' },
+  ] as const;
+
+  const formatLabel = $derived.by(() => {
+    if (!comp) return 'Perso.';
+    const ratio = String(comp.aspect_ratio ?? '');
+    if (ratio === '16:9' || ratio === '9:16') return ratio;
+    if (comp.width === 1920 && comp.height === 1080) return '16:9';
+    if (comp.width === 1080 && comp.height === 1920) return '9:16';
+    return 'Perso.';
+  });
+
+  const effectiveBarWidth = $derived(headerWidthPx || stageWidthPx);
+
+  const showResolutionBadge = $derived(
+    Boolean(comp) && (expandedMode || effectiveBarWidth >= (compactMode ? 430 : 520)),
+  );
+
+  const formatTooltip = $derived(
+    comp
+      ? `Résolution actuelle : ${comp.width} × ${comp.height} px · Change le canevas, les gabarits et le rendu final.`
+      : 'Change le canevas, les gabarits et le rendu final.',
+  );
+
+  const previewTitle = $derived.by(() => {
+    if (!comp) return 'Aperçu du montage';
+    if (compactMode) return effectiveBarWidth < 310 ? comp.name : `Lecteur · ${comp.name}`;
+    const named =
+      expandedMode || studio.compositions.length > 1 || comp.name.startsWith('Chronologie');
+    return named ? `Lecteur · ${comp.name}` : 'Aperçu du montage';
+  });
+
+  const framingTargetIds = $derived(resolveFramingTargetIds(comp, studio.selectedClipId));
+
+  const framingMode = $derived.by<FramingMode | null>(() => {
+    if (!comp || framingTargetIds.length === 0) return null;
+    const modes = framingTargetIds.map((id) => framingModeForClip(comp, id));
+    return modes.every((mode) => mode === modes[0]) ? modes[0] : null;
+  });
+
+  const framingLabel = $derived(
+    framingMode ? (FRAMING_CHOICES.find((c) => c.mode === framingMode)?.label ?? 'Mixte') : 'Mixte',
+  );
+
+  const framingScopeClipId = $derived(
+    comp && studio.selectedClipId && framingTargetIds.length === 1 ? studio.selectedClipId : null,
+  );
+
+  const anyTargetTrackLocked = $derived(
+    framingTargetIds.some((id) => isClipTrackLocked(comp, id)),
+  );
+
+  const framingTooltip = $derived.by(() => {
+    if (framingTargetIds.length === 0) {
+      return 'Ajoute une vidéo, une image ou un Quiz pour choisir son adaptation au cadre.';
+    }
+    if (anyTargetTrackLocked) {
+      return 'Déverrouille les pistes vidéo ciblées pour modifier le cadrage.';
+    }
+    if (framingScopeClipId) {
+      return 'Ajuster conserve toute l’image. Remplir recadre uniformément. Flou remplit le cadre avec une copie floutée; Couleur unie utilise la couleur choisie.';
+    }
+    return 'Applique le cadrage à toutes les vidéos, images et clips Quiz. Sélectionne un élément pour ne modifier que celui-ci.';
+  });
+
+  $effect(() => {
+    const clipId = framingScopeClipId;
+    if (!clipId) return;
+    const value = comp?.canvas_background_colors?.[clipId];
+    if (value) solidColor = value;
+  });
+
+  const shareSelectionLabel = $derived.by(() => {
+    const count = studio.shareSelectionEnabled ? 0 : studio.shareTargets.length;
+    return count > 0 ? `Partager cette sélection · ${count}` : 'Partager cette sélection';
+  });
+
+  const canShareSelection = $derived(
+    Boolean(comp) &&
+      (studio.shareTargets.length > 0 || Boolean(studio.selectedClipId)) &&
+      !sharingSelection,
+  );
+
+  async function applyCustomFormat(): Promise<void> {
+    const w = Math.max(360, Math.min(3840, Math.round(Number(customW) || 1920) & ~1));
+    const h = Math.max(360, Math.min(3840, Math.round(Number(customH) || 1080) & ~1));
+    formatOpen = false;
+    await studio.setAspectRatio('custom', w, h);
+  }
+
+  async function handleShareSelection(): Promise<void> {
+    if (!canShareSelection) return;
+    sharingSelection = true;
+    try {
+      await studio.shareSelection();
+    } finally {
+      sharingSelection = false;
+    }
+  }
+
+  function handleWindowKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape' && (formatOpen || framingOpen)) {
+      formatOpen = false;
+      framingOpen = false;
+    }
+  }
+</script>
+
+<svelte:window onkeydown={handleWindowKeydown} />
+
+<header class="stage-head" bind:this={headerEl}>
+  <div class="stage-head-group">
+    <span class="stage-title">{previewTitle}</span>
+    {#if comp && showResolutionBadge}
+      <span class="badge accent mono" style="font-size:10.5px;">{comp.width} × {comp.height}</span>
+    {/if}
+
+    <div class="stage-pop-anchor">
+      <button
+        type="button"
+        class="stage-combo"
+        title={formatTooltip}
+        disabled={!comp}
+        onclick={() => {
+          formatOpen = !formatOpen;
+          framingOpen = false;
+        }}
+      >
+        {formatLabel} ▾
+      </button>
+      {#if formatOpen}
+        <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+        <div class="popover-backdrop" onclick={() => (formatOpen = false)}></div>
+        <div class="stage-dropdown" style="width:236px;">
+          {#each FORMAT_CHOICES as choice (choice)}
+            <button
+              type="button"
+              class="menu-item"
+              class:active={formatLabel === choice}
+              onclick={() => {
+                formatOpen = false;
+                if (formatLabel !== choice) void studio.setAspectRatio(choice);
+              }}
+            >
+              <span>{choice}</span>
+            </button>
+          {/each}
+          <div class="menu-sep"></div>
+          <div class="menu-section-label">Dimensions personnalisées</div>
+          <div class="stage-custom-format-row">
+            <input
+              type="number"
+              min="360"
+              max="3840"
+              step="2"
+              aria-label="Largeur"
+              bind:value={customW}
+            />
+            <span class="muted">×</span>
+            <input
+              type="number"
+              min="360"
+              max="3840"
+              step="2"
+              aria-label="Hauteur"
+              bind:value={customH}
+            />
+            <button
+              type="button"
+              class="stage-custom-apply"
+              onclick={() => void applyCustomFormat()}
+            >
+              Appliquer
+            </button>
+          </div>
+          <div class="menu-sep"></div>
+          <div class="menu-section-label">Change le canevas, les gabarits et le rendu final.</div>
+        </div>
+      {/if}
+    </div>
+
+    <div class="stage-pop-anchor">
+      <button
+        type="button"
+        class="stage-combo"
+        title={framingTooltip}
+        disabled={framingTargetIds.length === 0 || anyTargetTrackLocked}
+        onclick={() => {
+          framingOpen = !framingOpen;
+          formatOpen = false;
+        }}
+      >
+        {framingLabel} ▾
+      </button>
+      {#if framingOpen}
+        <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+        <div class="popover-backdrop" onclick={() => (framingOpen = false)}></div>
+        <div class="stage-dropdown" style="width:214px;">
+          {#each FRAMING_CHOICES as choice (choice.mode)}
+            <button
+              type="button"
+              class="menu-item"
+              class:active={framingMode === choice.mode}
+              onclick={() => {
+                framingOpen = false;
+                if (framingMode !== choice.mode && !anyTargetTrackLocked) {
+                  void studio.setFraming(
+                    choice.mode,
+                    choice.mode === 'solid_color' ? solidColor : undefined,
+                  );
+                }
+              }}
+            >
+              <span>{choice.label}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+
+    {#if framingScopeClipId && framingMode === 'solid_color'}
+      <input
+        type="color"
+        class="stage-color"
+        title="Couleur du fond uni"
+        disabled={anyTargetTrackLocked}
+        bind:value={solidColor}
+        onchange={() => void studio.setFraming('solid_color', solidColor)}
+      />
+    {/if}
+  </div>
+
+  <div class="stage-head-group">
+    {#if rhythmView && !expandedMode}
+      <button
+        type="button"
+        class="btn xs"
+        disabled={!canShareSelection}
+        title="Créer un dossier local dans agent-context-shares/ et copier ses références"
+        onclick={() => void handleShareSelection()}
+      >
+        {sharingSelection ? 'Partage…' : shareSelectionLabel}
+      </button>
+    {/if}
+
+    {#if !compactMode && onUpdateOverlayPrefs && onChangeZoom && onTogglePan && onResetView}
+      <PreviewGuidesMenu
+        prefs={overlayPrefs}
+        {zoom}
+        {panActive}
+        {hasPanOffset}
+        onUpdatePrefs={onUpdateOverlayPrefs}
+        {onChangeZoom}
+        {onTogglePan}
+        {onResetView}
+      />
+    {/if}
+
+    {#if !compactMode}
+      <div
+        class="stage-quality-wrap"
+        title="Qualité d’aperçu (n’affecte pas l’export final)"
+      >
+        <Icon name="gauge" size={13} />
+        <select
+          class="stage-quality-select"
+          aria-label="Qualité d’aperçu"
+          bind:value={studio.previewQuality}
+        >
+          <option value="full">100%</option>
+          <option value="half">1/2</option>
+          <option value="quarter">1/4</option>
+        </select>
+      </div>
+    {/if}
+
+    <button
+      type="button"
+      class="icon-btn"
+      disabled={!comp}
+      title="Capturer l’image courante en PNG"
+      onclick={onSnapshot}
+    >
+      <Icon name="camera" size={14} />
+    </button>
+  </div>
+</header>

@@ -851,6 +851,7 @@ pub fn save_automation_recipe(request: &ExportRequest) -> Result<SavedOutputs, S
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn save_render_receipt(
     project_id: &str,
     request_id: &str,

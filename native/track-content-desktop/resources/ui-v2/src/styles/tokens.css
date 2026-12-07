@@ -1,0 +1,180 @@
+/* Track Content Desktop UI v2 — Design Tokens
+ * Calibré sur ui_theme.rs & studio_shell_theme.rs, avec les 3 améliorations autorisées :
+ * 1. Typographie DirectWrite/ClearType nette
+ * 2. Physique d'interaction douce + ombres multi-couches
+ * 3. Îlots séparés par contraste de surfaces et gouttières nettes (sans bordures 1px omniprésentes)
+ *    + cyan adouci (#22b8cf) en mode sombre avec contraste >= 4.5:1.
+ */
+
+:root,
+[data-theme="dark"] {
+  --bg-app: #111215;
+  --bg-titlebar: #181a1f;
+  --bg-sidebar: #15171c;
+  --bg-canvas: #141519;
+  --bg-panel: #1b1d23;
+  --bg-surface: #22242c;
+  --bg-surface-hover: #2a2d37;
+  --bg-capsule: #252832;
+  --bg-capsule-stroke: rgba(255, 255, 255, 0.08);
+  --bg-selection: rgba(34, 184, 207, 0.14);
+  --bg-pill: #23262f;
+
+  /* Alias sémantiques partagés par tous les écrans (Accueil, Scripts, Production, Paramètres) */
+  --bg-subtle: #20232b;
+  --bg-elevated: #242730;
+  --bg-hover: #2a2d37;
+  --bg-code: #14161c;
+  --surface-1: #1b1d23;
+  --surface-2: #22252e;
+  --border: rgba(255, 255, 255, 0.1);
+  --text: #eef0f5;
+
+  --border-subtle: rgba(255, 255, 255, 0.055);
+  --border-strong: rgba(255, 255, 255, 0.12);
+  --separator: rgba(255, 255, 255, 0.08);
+
+  /* Cyan adouci (remplace le #00c1cd brut d'egui) */
+  --accent: #22b8cf;
+  --accent-hover: #36c6dc;
+  --accent-soft: rgba(34, 184, 207, 0.14);
+  --accent-stroke: rgba(34, 184, 207, 0.48);
+  --accent-fg: #052227;
+
+  --text-primary: #eef0f5;
+  --text-secondary: #adb1bf;
+  --text-muted: #7b8091;
+
+  --success: #66d98a;
+  --success-soft: rgba(102, 217, 138, 0.14);
+  --warning: #f0ca5c;
+  --warning-soft: rgba(240, 202, 92, 0.14);
+  --error: #ff8585;
+  --error-soft: rgba(255, 133, 133, 0.14);
+  --win-close-hover: #c42b1c;
+
+  --shadow-capsule: 0 1px 2px rgba(0, 0, 0, 0.24), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-island: 0 2px 10px rgba(0, 0, 0, 0.24), 0 1px 2px rgba(0, 0, 0, 0.18);
+  --shadow-popup: 0 16px 38px rgba(0, 0, 0, 0.56), 0 4px 12px rgba(0, 0, 0, 0.34), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --shadow-floating: 0 22px 52px rgba(0, 0, 0, 0.62), 0 6px 16px rgba(0, 0, 0, 0.36);
+
+  --radius-sm: 5px;
+  --radius-capsule: 7px;
+  --radius-panel: 10px;
+  --radius-card: 11px;
+  --radius-pill: 99px;
+
+  --titlebar-h: 38px;
+  --tabstrip-h: 34px;
+  --sidebar-studio-w: 205px;
+  --sidebar-project-w: 270px;
+  --outer-pad-x: 10px;
+  --outer-pad-y: 8px;
+  --gap: 8px;
+
+  --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --font-ui: 'Segoe UI Variable', 'Segoe UI', Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
+}
+
+[data-theme="light"] {
+  --bg-app: #eaedf2;
+  --bg-titlebar: #eef1f5;
+  --bg-sidebar: #f6f8fb;
+  --bg-canvas: #edf0f4;
+  --bg-panel: #ffffff;
+  --bg-surface: #f3f5f8;
+  --bg-surface-hover: #e3e8ef;
+  --bg-capsule: #ffffff;
+  --bg-capsule-stroke: rgba(15, 23, 42, 0.1);
+  --bg-selection: rgba(14, 116, 144, 0.12);
+  --bg-pill: #ffffff;
+
+  /* Alias sémantiques en thème clair (supprime les replis sombres illisibles) */
+  --bg-subtle: #f3f5f8;
+  --bg-elevated: #f6f8fb;
+  --bg-hover: #e3e8ef;
+  --bg-code: #f1f4f8;
+  --surface-1: #ffffff;
+  --surface-2: #f3f5f8;
+  --border: rgba(15, 23, 42, 0.13);
+  --text: #1c2026;
+
+  --border-subtle: rgba(15, 23, 42, 0.08);
+  --border-strong: rgba(15, 23, 42, 0.16);
+  --separator: rgba(15, 23, 42, 0.1);
+
+  --accent: #0f7b96;
+  --accent-hover: #0c6980;
+  --accent-soft: rgba(15, 123, 150, 0.12);
+  --accent-stroke: rgba(15, 123, 150, 0.45);
+  --accent-fg: #ffffff;
+
+  --text-primary: #1c2026;
+  --text-secondary: #525b66;
+  --text-muted: #6f7885;
+
+  --success: #157337;
+  --success-soft: rgba(21, 115, 55, 0.11);
+  --warning: #996100;
+  --warning-soft: rgba(153, 97, 0, 0.11);
+  --error: #b42323;
+  --error-soft: rgba(180, 35, 35, 0.1);
+  --win-close-hover: #c42b1c;
+
+  --shadow-capsule: 0 1px 2px rgba(15, 23, 42, 0.07), inset 0 0 0 1px rgba(15, 23, 42, 0.09);
+  --shadow-island: 0 2px 8px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-popup: 0 14px 32px rgba(15, 23, 42, 0.16), 0 4px 10px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(15, 23, 42, 0.08);
+  --shadow-floating: 0 20px 44px rgba(15, 23, 42, 0.2), 0 6px 14px rgba(15, 23, 42, 0.08);
+}
+
+[data-density="compact"] {
+  --outer-pad-x: 6px;
+  --outer-pad-y: 6px;
+  --gap: 6px;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.4;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: subpixel-antialiased;
+  user-select: none;
+}
+
+button, input, select, textarea {
+  font-family: inherit;
+  color: inherit;
+}
+
+input, textarea {
+  user-select: text;
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 134, 148, 0.28);
+  border-radius: 99px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 134, 148, 0.45);
+}

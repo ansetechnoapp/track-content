@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [string] $PackageRoot = $PSScriptRoot,
     [string] $LocalAppDataRoot = $env:LOCALAPPDATA,
@@ -23,7 +23,7 @@ function Assert-ContainedPath([string] $Root, [string] $Candidate) {
     $fullRoot = [IO.Path]::GetFullPath($Root).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
     $fullCandidate = [IO.Path]::GetFullPath($Candidate)
     if (-not $fullCandidate.StartsWith($fullRoot, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "Chemin hors du dossier autorisé : $fullCandidate"
+        throw "Chemin hors du dossier autorise : $fullCandidate"
     }
     return $fullCandidate
 }
@@ -32,15 +32,15 @@ function Set-CefRuntimeSandboxReadAccess([string] $PackageStage) {
     $cefRuntime = Assert-ContainedPath $PackageStage (Join-Path $PackageStage 'runtime\cef\154.0.34')
     $helper = Join-Path $cefRuntime 'track-content-browser.exe'
     if (-not (Test-Path -LiteralPath $helper -PathType Leaf)) {
-        throw 'Le composant bootstrap CEF manque avant la préparation de son accès sandbox.'
+        throw 'Le composant bootstrap CEF manque avant la preparation de son acces sandbox.'
     }
     $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
     $ace = '*S-1-15-2-2:(OI)(CI)(RX)'
     & $icacls $cefRuntime /grant $ace /T /Q | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Impossible de préparer les droits de lecture/exécution du runtime CEF pour son sandbox LPAC.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Impossible de preparer les droits de lecture/execution du runtime CEF pour son sandbox LPAC.' }
     $helperAcl = & $icacls $helper 2>&1
     if ($LASTEXITCODE -ne 0 -or ($helperAcl -join "`n") -notmatch '(?:\*?S-1-15-2-2|ALL RESTRICTED APPLICATION PACKAGES).*?(?:\(I\))?\(RX\)') {
-        throw 'Les droits LPAC en lecture/exécution du bootstrap CEF ne sont pas vérifiés.'
+        throw 'Les droits LPAC en lecture/execution du bootstrap CEF ne sont pas verifies.'
     }
 }
 
@@ -49,7 +49,7 @@ function Get-RunningInstallProcesses([string] $InstallRoot) {
     try {
         $processes = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop)
     } catch {
-        throw "Impossible de vérifier les processus avant l’installation ou la mise à jour; opération annulée par sécurité : $($_.Exception.Message)"
+        throw "Impossible de verifier les processus avant l'installation ou la mise a jour; operation annulee par securite : $($_.Exception.Message)"
     }
 
     return @($processes | Where-Object {
@@ -72,16 +72,16 @@ function Assert-NoRunningInstallProcesses([string] $InstallRoot) {
     if ($runningProcesses.Count -eq 0) { return }
 
     $details = @($runningProcesses | ForEach-Object {
-        "PID $($_.ProcessId) — $($_.ExecutablePath)"
+        "PID $($_.ProcessId) -- $($_.ExecutablePath)"
     }) -join [Environment]::NewLine
-    throw "Track Content Desktop est encore ouvert depuis le dossier à remplacer :`n$details`nFerme l’application puis relance l’installation ou la mise à jour. Aucun fichier n’a été modifié."
+    throw "Track Content Desktop est encore ouvert depuis le dossier a remplacer :`n$details`nFerme l'application puis relance l'installation ou la mise a jour. Aucun fichier n'a ete modifie."
 }
 
 if ([string]::IsNullOrWhiteSpace($LocalAppDataRoot) -or -not [IO.Path]::IsPathRooted($LocalAppDataRoot)) {
-    throw 'LOCALAPPDATA doit désigner un dossier absolu du compte courant.'
+    throw 'LOCALAPPDATA doit designer un dossier absolu du compte courant.'
 }
 if ([string]::IsNullOrWhiteSpace($env:USERPROFILE) -or -not [IO.Path]::IsPathRooted($env:USERPROFILE)) {
-    throw 'USERPROFILE doit désigner le dossier absolu du profil courant pour le stockage Desktop.'
+    throw 'USERPROFILE doit designer le dossier absolu du profil courant pour le stockage Desktop.'
 }
 $package = (Resolve-Path -LiteralPath $PackageRoot).Path
 $manifestPath = Join-Path $package 'desktop-package.json'
@@ -94,7 +94,7 @@ if ($manifest.schemaVersion -ne 1 -or [string]::IsNullOrWhiteSpace([string]$mani
 }
 $launcherManifestEntry = @($manifest.files | Where-Object { $_.path -eq $manifest.launcher })
 if ($launcherManifestEntry.Count -ne 1) {
-    throw 'Le manifeste doit contrôler le fichier du lanceur.'
+    throw 'Le manifeste doit controler le fichier du lanceur.'
 }
 
 foreach ($entry in $manifest.files) {
@@ -119,7 +119,7 @@ if ($fullProgramsRoot.StartsWith($package.TrimEnd('\') + '\', [StringComparison]
     throw 'Le dossier source ne peut pas contenir Programs, cible de cette installation.'
 }
 $oldInstall = Get-Item -LiteralPath $installRoot -Force -ErrorAction SilentlyContinue
-if ($oldInstall -and $oldInstall.LinkType) { throw 'Le dossier installé est un lien; remplacement refusé.' }
+if ($oldInstall -and $oldInstall.LinkType) { throw 'Le dossier installe est un lien; remplacement refuse.' }
 New-Item -ItemType Directory -Path $programsRoot -Force | Out-Null
 $stage = Join-Path $programsRoot ('.TrackContentDesktop-' + [guid]::NewGuid().ToString('N'))
 $backup = Join-Path $programsRoot ('.TrackContentDesktop-backup-' + [guid]::NewGuid().ToString('N'))
@@ -128,9 +128,9 @@ try {
     New-Item -ItemType Directory -Path $stage | Out-Null
     $copyArguments = @($package, $stage, '/E', '/COPY:DAT', '/R:1', '/W:1', '/NP', '/NFL', '/NDL', '/NJH', '/NJS', '/XJ', '/SL')
     & robocopy.exe @copyArguments | Out-Null
-    if ($LASTEXITCODE -ge 8) { throw "Copie du paquet vers le dossier temporaire échouée (robocopy $LASTEXITCODE)." }
+    if ($LASTEXITCODE -ge 8) { throw "Copie du paquet vers le dossier temporaire echouee (robocopy $LASTEXITCODE)." }
     if (-not (Test-Path -LiteralPath (Join-Path $stage $manifest.launcher) -PathType Leaf)) {
-        throw 'Copie du lanceur incomplète.'
+        throw 'Copie du lanceur incomplete.'
     }
     Set-CefRuntimeSandboxReadAccess $stage
     Assert-NoRunningInstallProcesses $installRoot
@@ -161,5 +161,5 @@ if (-not $SkipShortcut) {
     $shortcut.Save()
 }
 
-Write-Output "Installation terminée : $installRoot"
-Write-Output "Données conservées séparément : $dataRoot"
+Write-Output "Installation terminee : $installRoot"
+Write-Output "Donnees conservees separement : $dataRoot"

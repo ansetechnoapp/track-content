@@ -120,6 +120,7 @@ impl BakeJob {
     /// Prepares a content-addressed bake of `normalized` inside
     /// `<composition folder>/.cache/<cache_dir>`. The composition must already carry the
     /// project and composition ids of the folder it is written to.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare(
         normalized: &Composition,
         manifest_bytes: Vec<u8>,

@@ -87,7 +87,7 @@ pub(crate) fn detect_scene_change_times_in_range(
             continue;
         }
         let source_us = (seconds * 1_000_000.0).round() as i64;
-        if source_times_us.last().map_or(true, |previous| {
+        if source_times_us.last().is_none_or(|previous| {
             source_us.saturating_sub(*previous) >= MIN_SCENE_GAP_US
         }) {
             source_times_us.push(source_us);

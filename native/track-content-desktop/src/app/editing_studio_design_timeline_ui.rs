@@ -304,6 +304,7 @@ pub(super) fn design_timeline_panel_ui(
         });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_timeline_canvas(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -622,6 +623,7 @@ fn draw_ruler(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_frame_clips(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -981,6 +983,7 @@ fn draw_overlay_clips(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_shared_playhead(
     ui: &mut egui::Ui,
     workspace: &mut StudioWorkspace,

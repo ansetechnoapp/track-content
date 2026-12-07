@@ -400,6 +400,7 @@ fn draw_toolbar_right_controls<T: ?Sized>(
 
 /// Helper prêt à l'emploi pour les vues opérant sur `workspace.composition`
 /// (socle complet, Texte et Audio) : barre commune + îlot contextuel optionnel.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_composition_toolbar(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -642,6 +643,7 @@ pub(super) fn unified_major_step(span_seconds: f64, viewport_width: f32, fps: f6
 
 /// Peint les graduations `MM:SS.mmm` et la grille verticale continue pour
 /// une règle alignée sur `origin_x` à l'échelle `pixels_per_second`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn paint_unified_ruler_ticks(
     ui: &egui::Ui,
     ctx: &egui::Context,

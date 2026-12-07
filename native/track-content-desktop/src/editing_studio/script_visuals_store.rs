@@ -1606,6 +1606,193 @@ impl StudioStore {
     }
 }
 
+pub(crate) fn hydrate_operation(
+    operation: &mut ScriptVisualTransferOperation,
+    operation_id: &str,
+    request_sha256: &str,
+    reserved_asset_id: &str,
+    status: &str,
+) {
+    if operation.operation_id.is_empty() {
+        operation.operation_id = operation_id.to_owned();
+    }
+    if operation.request_sha256.is_empty() && !request_sha256.is_empty() {
+        operation.request_sha256 = request_sha256.to_owned();
+    }
+    if operation.reserved_asset_id.is_empty() {
+        operation.reserved_asset_id = reserved_asset_id.to_owned();
+    }
+    operation.status = match status {
+        "prepared" => ScriptVisualTransferOperationStatus::Prepared,
+        "committed" => ScriptVisualTransferOperationStatus::Committed,
+        "cancelled" => ScriptVisualTransferOperationStatus::Cancelled,
+        "undone" => ScriptVisualTransferOperationStatus::Undone,
+        _ => ScriptVisualTransferOperationStatus::Reconcile,
+    };
+}
+
+pub(crate) fn record_transfer_receipt(
+    transaction: &Transaction<'_>,
+    receipt: &ScriptVisualTransferReceipt,
+) -> Result<(), String> {
+    receipt.validate_for(
+        &receipt.project_id,
+        &receipt.document_id,
+        &receipt.placement_id,
+    )?;
+    let payload = serde_json::to_string(receipt)
+        .map_err(|error| format!("Impossible de préparer le reçu de transfert : {error}"))?;
+    let operation_row = transaction
+        .query_row(
+            "SELECT request_sha256, reserved_asset_id, reserved_clip_id, status, operation_json
+             FROM studio_script_visual_transfer_operations
+             WHERE operation_id = ?1 AND project_id = ?2 AND document_id = ?3
+               AND placement_id = ?4 AND status = 'prepared'",
+            params![
+                receipt.operation_id,
+                receipt.project_id,
+                receipt.document_id,
+                receipt.placement_id
+            ],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|error| format!("Impossible de vérifier l’intention du transfert : {error}"))?;
+    let Some((request_sha256, reserved_asset_id, reserved_clip_id, status, operation_payload)) =
+        operation_row
+    else {
+        return Err(
+            "L’intention durable du transfert est absente ou n’est plus reprenable.".into(),
+        );
+    };
+    let mut operation: ScriptVisualTransferOperation = serde_json::from_str(&operation_payload)
+        .map_err(|error| format!("L’intention du transfert est illisible : {error}"))?;
+    hydrate_operation(
+        &mut operation,
+        &receipt.operation_id,
+        &request_sha256,
+        &reserved_asset_id,
+        &status,
+    );
+    if operation.request_sha256 != receipt.request_sha256
+        || operation.reserved_asset_id != receipt.asset_id
+        || operation.reserved_clip_id != receipt.clip_id
+        || operation.request
+            != receipt
+                .request_snapshot
+                .clone()
+                .unwrap_or(operation.request.clone())
+        || operation.provenance != receipt.provenance
+        || operation.applied_start_us != receipt.placement_start_us
+        || operation.applied_end_us != receipt.placement_end_us
+        || operation.applied_source_in_us != receipt.source_in_us
+        || reserved_clip_id != receipt.clip_id
+    {
+        return Err("Le reçu ne correspond pas à l’intention et aux identifiants réservés.".into());
+    }
+    let existing_placement_receipt = transaction
+        .query_row(
+            "SELECT operation_id FROM studio_script_visual_transfers
+             WHERE project_id = ?1 AND document_id = ?2 AND placement_id = ?3
+             LIMIT 1",
+            params![
+                receipt.project_id,
+                receipt.document_id,
+                receipt.placement_id
+            ],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|error| {
+            format!("Impossible de vérifier les reçus antérieurs du placement : {error}")
+        })?;
+    if let Some(operation_id) = existing_placement_receipt {
+        return Err(format!(
+            "Un reçu existe déjà pour ce placement (opération {}). La seconde insertion a été annulée.",
+            operation_id
+        ));
+    }
+    transaction
+        .execute(
+            "INSERT INTO studio_script_visual_transfers
+               (operation_id, placement_id, project_id, document_id, target_composition_id,
+                target_composition_revision, receipt_json, committed_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                receipt.operation_id,
+                receipt.placement_id,
+                receipt.project_id,
+                receipt.document_id,
+                receipt.composition_id,
+                i64::try_from(receipt.composition_revision_after)
+                    .map_err(|_| "La révision du reçu de transfert est invalide.")?,
+                payload,
+                receipt.committed_at_ms
+            ],
+        )
+        .map_err(|error| format!("Impossible d’enregistrer le reçu du transfert : {error}"))?;
+    operation.status = ScriptVisualTransferOperationStatus::Committed;
+    operation.worker_pid = None;
+    operation.worker_token = None;
+    operation.updated_at_ms = receipt.committed_at_ms;
+    let updated_payload = serde_json::to_string(&operation)
+        .map_err(|error| format!("Impossible de terminer l’intention du transfert : {error}"))?;
+    let changed = transaction
+        .execute(
+            "UPDATE studio_script_visual_transfer_operations
+             SET status = 'committed', updated_at_ms = ?4, operation_json = ?5,
+                 worker_pid = NULL, worker_token = NULL
+             WHERE operation_id = ?1 AND project_id = ?2 AND document_id = ?3 AND status = 'prepared'",
+            params![receipt.operation_id, receipt.project_id, receipt.document_id, operation.updated_at_ms, updated_payload],
+        )
+        .map_err(|error| format!("Impossible de valider l’opération du transfert : {error}"))?;
+    if changed != 1 {
+        return Err("L’opération n’est plus préparée; le transfert est annulé.".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn is_transfer_worker_alive(process_id: u32) -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{
+            Foundation::CloseHandle,
+            System::Threading::{GetExitCodeProcess, OpenProcess},
+        };
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+        const STILL_ACTIVE: u32 = 259;
+        // SAFETY: The process handle is opened for query-only access and closed below.
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process_id);
+            if handle.is_null() {
+                return false;
+            }
+            let mut exit_code = 0u32;
+            let alive =
+                GetExitCodeProcess(handle, &mut exit_code) != 0 && exit_code == STILL_ACTIVE;
+            CloseHandle(handle);
+            alive
+        }
+    }
+    #[cfg(unix)]
+    {
+        std::path::Path::new(&format!("/proc/{process_id}")).exists()
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = process_id;
+        false
+    }
+}
+
 #[cfg(test)]
 mod agent_import_tests {
     use super::*;
@@ -2110,192 +2297,5 @@ mod agent_import_tests {
 
         drop(store);
         let _ = std::fs::remove_dir_all(root);
-    }
-}
-
-pub(crate) fn hydrate_operation(
-    operation: &mut ScriptVisualTransferOperation,
-    operation_id: &str,
-    request_sha256: &str,
-    reserved_asset_id: &str,
-    status: &str,
-) {
-    if operation.operation_id.is_empty() {
-        operation.operation_id = operation_id.to_owned();
-    }
-    if operation.request_sha256.is_empty() && !request_sha256.is_empty() {
-        operation.request_sha256 = request_sha256.to_owned();
-    }
-    if operation.reserved_asset_id.is_empty() {
-        operation.reserved_asset_id = reserved_asset_id.to_owned();
-    }
-    operation.status = match status {
-        "prepared" => ScriptVisualTransferOperationStatus::Prepared,
-        "committed" => ScriptVisualTransferOperationStatus::Committed,
-        "cancelled" => ScriptVisualTransferOperationStatus::Cancelled,
-        "undone" => ScriptVisualTransferOperationStatus::Undone,
-        _ => ScriptVisualTransferOperationStatus::Reconcile,
-    };
-}
-
-pub(crate) fn record_transfer_receipt(
-    transaction: &Transaction<'_>,
-    receipt: &ScriptVisualTransferReceipt,
-) -> Result<(), String> {
-    receipt.validate_for(
-        &receipt.project_id,
-        &receipt.document_id,
-        &receipt.placement_id,
-    )?;
-    let payload = serde_json::to_string(receipt)
-        .map_err(|error| format!("Impossible de préparer le reçu de transfert : {error}"))?;
-    let operation_row = transaction
-        .query_row(
-            "SELECT request_sha256, reserved_asset_id, reserved_clip_id, status, operation_json
-             FROM studio_script_visual_transfer_operations
-             WHERE operation_id = ?1 AND project_id = ?2 AND document_id = ?3
-               AND placement_id = ?4 AND status = 'prepared'",
-            params![
-                receipt.operation_id,
-                receipt.project_id,
-                receipt.document_id,
-                receipt.placement_id
-            ],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                ))
-            },
-        )
-        .optional()
-        .map_err(|error| format!("Impossible de vérifier l’intention du transfert : {error}"))?;
-    let Some((request_sha256, reserved_asset_id, reserved_clip_id, status, operation_payload)) =
-        operation_row
-    else {
-        return Err(
-            "L’intention durable du transfert est absente ou n’est plus reprenable.".into(),
-        );
-    };
-    let mut operation: ScriptVisualTransferOperation = serde_json::from_str(&operation_payload)
-        .map_err(|error| format!("L’intention du transfert est illisible : {error}"))?;
-    hydrate_operation(
-        &mut operation,
-        &receipt.operation_id,
-        &request_sha256,
-        &reserved_asset_id,
-        &status,
-    );
-    if operation.request_sha256 != receipt.request_sha256
-        || operation.reserved_asset_id != receipt.asset_id
-        || operation.reserved_clip_id != receipt.clip_id
-        || operation.request
-            != receipt
-                .request_snapshot
-                .clone()
-                .unwrap_or(operation.request.clone())
-        || operation.provenance != receipt.provenance
-        || operation.applied_start_us != receipt.placement_start_us
-        || operation.applied_end_us != receipt.placement_end_us
-        || operation.applied_source_in_us != receipt.source_in_us
-        || reserved_clip_id != receipt.clip_id
-    {
-        return Err("Le reçu ne correspond pas à l’intention et aux identifiants réservés.".into());
-    }
-    let existing_placement_receipt = transaction
-        .query_row(
-            "SELECT operation_id FROM studio_script_visual_transfers
-             WHERE project_id = ?1 AND document_id = ?2 AND placement_id = ?3
-             LIMIT 1",
-            params![
-                receipt.project_id,
-                receipt.document_id,
-                receipt.placement_id
-            ],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()
-        .map_err(|error| {
-            format!("Impossible de vérifier les reçus antérieurs du placement : {error}")
-        })?;
-    if let Some(operation_id) = existing_placement_receipt {
-        return Err(format!(
-            "Un reçu existe déjà pour ce placement (opération {}). La seconde insertion a été annulée.",
-            operation_id
-        ));
-    }
-    transaction
-        .execute(
-            "INSERT INTO studio_script_visual_transfers
-               (operation_id, placement_id, project_id, document_id, target_composition_id,
-                target_composition_revision, receipt_json, committed_at_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![
-                receipt.operation_id,
-                receipt.placement_id,
-                receipt.project_id,
-                receipt.document_id,
-                receipt.composition_id,
-                i64::try_from(receipt.composition_revision_after)
-                    .map_err(|_| "La révision du reçu de transfert est invalide.")?,
-                payload,
-                receipt.committed_at_ms
-            ],
-        )
-        .map_err(|error| format!("Impossible d’enregistrer le reçu du transfert : {error}"))?;
-    operation.status = ScriptVisualTransferOperationStatus::Committed;
-    operation.worker_pid = None;
-    operation.worker_token = None;
-    operation.updated_at_ms = receipt.committed_at_ms;
-    let updated_payload = serde_json::to_string(&operation)
-        .map_err(|error| format!("Impossible de terminer l’intention du transfert : {error}"))?;
-    let changed = transaction
-        .execute(
-            "UPDATE studio_script_visual_transfer_operations
-             SET status = 'committed', updated_at_ms = ?4, operation_json = ?5,
-                 worker_pid = NULL, worker_token = NULL
-             WHERE operation_id = ?1 AND project_id = ?2 AND document_id = ?3 AND status = 'prepared'",
-            params![receipt.operation_id, receipt.project_id, receipt.document_id, operation.updated_at_ms, updated_payload],
-        )
-        .map_err(|error| format!("Impossible de valider l’opération du transfert : {error}"))?;
-    if changed != 1 {
-        return Err("L’opération n’est plus préparée; le transfert est annulé.".into());
-    }
-    Ok(())
-}
-
-pub(crate) fn is_transfer_worker_alive(process_id: u32) -> bool {
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::{
-            Foundation::CloseHandle,
-            System::Threading::{GetExitCodeProcess, OpenProcess},
-        };
-        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
-        const STILL_ACTIVE: u32 = 259;
-        // SAFETY: The process handle is opened for query-only access and closed below.
-        unsafe {
-            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process_id);
-            if handle == std::ptr::null_mut() {
-                return false;
-            }
-            let mut exit_code = 0u32;
-            let alive =
-                GetExitCodeProcess(handle, &mut exit_code) != 0 && exit_code == STILL_ACTIVE;
-            CloseHandle(handle);
-            alive
-        }
-    }
-    #[cfg(unix)]
-    {
-        std::path::Path::new(&format!("/proc/{process_id}")).exists()
-    }
-    #[cfg(not(any(windows, unix)))]
-    {
-        let _ = process_id;
-        false
     }
 }

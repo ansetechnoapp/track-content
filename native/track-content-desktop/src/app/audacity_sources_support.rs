@@ -19,7 +19,9 @@ const MAX_AUDACITY_RUN_FILES_JSON_BYTES: usize = 1024 * 1024;
 const MAX_AUDACITY_FALLBACK_LOG_ENTRIES: usize = 32;
 const MAX_AUDACITY_FALLBACK_LOG_MESSAGE_BYTES: usize = 4096;
 
-fn audacity_stdout_json(run: &Value) -> Result<Option<Value>, String> {
+/// Extraction du JSON stdout d'un run Audacity, partagée avec le pont UI v2
+/// (lecture de la liaison persistée depuis l'historique des runs).
+pub(crate) fn audacity_stdout_json(run: &Value) -> Result<Option<Value>, String> {
     let script_id = run
         .get("scriptId")
         .and_then(Value::as_str)
@@ -244,7 +246,9 @@ impl AudacityUiIoState {
     }
 }
 
-fn validate_audacity_project_path(path: &str) -> Result<std::path::PathBuf, String> {
+/// Validation locale d'un chemin `.aup3`, partagée avec le pont UI v2
+/// (`ui_bridge::studio_audio`) pour ne pas dupliquer la règle.
+pub(crate) fn validate_audacity_project_path(path: &str) -> Result<std::path::PathBuf, String> {
     let path_ref = Path::new(path);
     let metadata = std::fs::symlink_metadata(path_ref)
         .map_err(|error| format!("Impossible de vérifier le fichier Audacity : {error}"))?;
@@ -943,10 +947,8 @@ impl TrackContentApp {
             if !self.send_script_request("module-action.approve", "approve", payload) {
                 self.audacity.io.error = self.shell.error.clone();
             }
-        } else {
-            if !self.send_script_request("module-action.run", "run", payload) {
-                self.audacity.io.error = self.shell.error.clone();
-            }
+        } else if !self.send_script_request("module-action.run", "run", payload) {
+            self.audacity.io.error = self.shell.error.clone();
         }
     }
 
@@ -1737,8 +1739,8 @@ impl TrackContentApp {
                 || task.project_context_generation != self.audacity.io.project_context_generation
                 || task.project_context_key != self.audacity_project_context_key(&task.project_id)
             {
-                if task.kind == AudacityUiIoKind::RegisterResult {
-                    if let Some(run_id) = task.item_id.as_ref() {
+                if task.kind == AudacityUiIoKind::RegisterResult
+                    && let Some(run_id) = task.item_id.as_ref() {
                         let message = match result {
                             Ok(AudacityUiIoResult::RegistrationSaved(saved))
                                 if saved.project_id == task.project_id
@@ -1754,7 +1756,6 @@ impl TrackContentApp {
                             .registration_errors
                             .insert((task.project_id.clone(), run_id.clone()), message);
                     }
-                }
                 continue;
             }
             if task.kind == AudacityUiIoKind::ValidateProjectPath

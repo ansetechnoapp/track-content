@@ -543,6 +543,7 @@ impl Component {
         self.last_bounds
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn start_with_surface_policy(
         parent_window: u64,
         bounds: Bounds,
@@ -592,6 +593,7 @@ impl Component {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn start_with_options(
         parent_window: u64,
         bounds: Bounds,
@@ -1190,13 +1192,12 @@ impl Component {
             self.presentation_error_reported = false;
             self.last_presentation_request = Instant::now();
         }
-        if visible && let Some(window) = self.window {
-            if !embedded(window as HWND, self.parent as HWND, self.pid) {
+        if visible && let Some(window) = self.window
+            && !embedded(window as HWND, self.parent as HWND, self.pid) {
                 return Err("La vue CEF n’est plus le composant enfant attendu.".into());
             }
             // CEF's UI thread owns position and size together. Do not race its
             // Bounds command with another asynchronous SetWindowPos here.
-        }
         Ok(())
     }
 

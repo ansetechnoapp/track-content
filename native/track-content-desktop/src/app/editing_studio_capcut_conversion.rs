@@ -930,12 +930,11 @@ impl TrackContentApp {
                 if let Some(notice) = message.output.notice {
                     self.shell.notice = Some(notice);
                 }
-                if message.output.project_id.as_deref() == Some(self.shell.project_id.as_str()) {
-                    if let Some((operations, artifacts)) = message.output.lists {
+                if message.output.project_id.as_deref() == Some(self.shell.project_id.as_str())
+                    && let Some((operations, artifacts)) = message.output.lists {
                         self.shell.operations = operations;
                         self.shell.artifacts = artifacts;
                     }
-                }
             }
             Err(TryRecvError::Empty) => {
                 self.workspaces.editing_studio_ui.capcut_caption.worker_rx = Some(receiver);

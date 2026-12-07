@@ -58,6 +58,7 @@ impl Default for BrowserTabRail {
 }
 
 impl BrowserTabRail {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -91,6 +92,7 @@ impl BrowserTabRail {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn show_navigator(
         &mut self,
         ui: &mut egui::Ui,
@@ -126,6 +128,7 @@ impl BrowserTabRail {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn show_navigator_dock(
         &mut self,
         ui: &mut egui::Ui,
@@ -748,6 +751,7 @@ impl BrowserTabRail {
         (viewport_rect, actions)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_page_rows(
         &mut self,
         list: &mut egui::Ui,
@@ -877,6 +881,7 @@ impl BrowserTabRail {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_session_folder(
         &mut self,
         list: &mut egui::Ui,
@@ -940,6 +945,7 @@ impl BrowserTabRail {
             .on_hover_text(format!("{folder_name} · {count} {suffix}"));
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_page_row(
         &mut self,
         list: &mut egui::Ui,
@@ -983,6 +989,7 @@ impl BrowserTabRail {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn session_controls(
         &mut self,
         rail: &mut egui::Ui,
@@ -1302,6 +1309,10 @@ impl BrowserTabRail {
         }
     }
 
+    pub(super) fn set_dock_overlay_open(&mut self, open: bool) {
+        self.dock_overlay_open = open;
+    }
+
     pub(super) fn close_dock_overlay(&mut self) {
         self.dock_overlay_open = false;
         self.session_menu_open = false;
@@ -1309,6 +1320,14 @@ impl BrowserTabRail {
         self.open_page_menu = None;
         // Keep the embedded child hidden for the close frame; the next closed-dock
         // frame clears this after the overlay has stopped being painted.
+    }
+
+    pub(super) fn set_principal_view(&mut self, principal: bool) {
+        self.principal_view = principal;
+    }
+
+    pub(super) fn principal_view_is_open(&self) -> bool {
+        self.principal_view
     }
 
     #[cfg(feature = "gui-diagnostics")]
@@ -1546,6 +1565,7 @@ fn navigator_identity_header(ui: &mut egui::Ui) {
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn page_row(
     ui: &mut egui::Ui,
     page: &PageInfo,
@@ -2185,9 +2205,11 @@ mod tests {
     #[test]
     fn resizing_tracks_cumulative_drag_and_keeps_width_after_release() {
         let ctx = egui::Context::default();
-        let mut rail = BrowserTabRail::default();
         // Start below MAX_WIDTH and on the splitter's center so the drag stays captured.
-        rail.width = (MIN_WIDTH + MAX_WIDTH) * 0.5;
+        let mut rail = BrowserTabRail {
+            width: (MIN_WIDTH + MAX_WIDTH) * 0.5,
+            ..BrowserTabRail::default()
+        };
         let initial_viewport = draw(&ctx, &mut rail, vec![]);
         let start = egui::pos2(
             initial_viewport.left() - SPLITTER_WIDTH * 0.5,

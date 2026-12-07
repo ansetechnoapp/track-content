@@ -382,11 +382,10 @@ impl Workspace {
                     // generation's metadata event confirms the source recovered.
                     self.player_error = None;
                     self.player_dimensions = Some((video_width, video_height));
-                    if let Some((version_id, seconds)) = self.pending_seek_after_load.take() {
-                        if version_id == self.version_id {
+                    if let Some((version_id, seconds)) = self.pending_seek_after_load.take()
+                        && version_id == self.version_id {
                             let _ = self.player.command("seek", Some(seconds.min(duration)));
                         }
-                    }
                 }
                 PlayerEvent::Error { code, message, .. } => {
                     self.player_error = Some(
@@ -420,18 +419,6 @@ impl Workspace {
                 PlayerEvent::Paused { .. } => self.is_playing = false,
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod index_result_tests {
-    use super::index_result_is_current;
-
-    #[test]
-    fn same_version_result_from_previous_a_b_a_selection_is_stale() {
-        assert!(!index_result_is_current("version-a", 1, "version-a", 3));
-        assert!(index_result_is_current("version-a", 3, "version-a", 3));
-        assert!(!index_result_is_current("version-a", 3, "version-b", 3));
     }
 }
 
@@ -479,4 +466,16 @@ pub(super) fn decode_proof_preview(
         size,
         image.as_raw(),
     ))
+}
+
+#[cfg(test)]
+mod index_result_tests {
+    use super::index_result_is_current;
+
+    #[test]
+    fn same_version_result_from_previous_a_b_a_selection_is_stale() {
+        assert!(!index_result_is_current("version-a", 1, "version-a", 3));
+        assert!(index_result_is_current("version-a", 3, "version-a", 3));
+        assert!(!index_result_is_current("version-a", 3, "version-b", 3));
+    }
 }

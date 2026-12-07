@@ -811,8 +811,8 @@ impl TrackContentApp {
         self.hyperframes.progress_poll_at = Instant::now() + Duration::from_millis(400);
         let generation = self.hyperframes.io.next_generation(
             HyperFramesIoKind::ReadProgress,
-            &project_id,
-            Some(&run_id),
+            project_id,
+            Some(run_id),
         );
         let project_id = project_id.to_owned();
         let run_id = run_id.to_owned();
@@ -1025,13 +1025,11 @@ impl TrackContentApp {
                         });
                         if saved.script_id == "hyperframes.render"
                             && saved.operation_status == "completed"
-                        {
-                            if let Some(artifact) = self
+                            && let Some(artifact) = self
                                 .hyperframes_mp4_artifact_for_run(&saved.project_id, &saved.run_id)
                             {
                                 self.start_artifact_job(&artifact, ArtifactAction::Video);
                             }
-                        }
                     }
                 }
                 Ok(HyperFramesUiIoResult::Progress(progress))

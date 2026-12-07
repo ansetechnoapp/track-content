@@ -164,7 +164,6 @@ pub(super) fn sequencer_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
                 .clicked()
             {
                 decompose_sequencer_to_clips(workspace, &instance);
-                return;
             }
         });
 
@@ -284,7 +283,6 @@ pub(super) fn sequencer_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
 
             if ui.small_button("🔄 Recalculer la distribution").clicked() {
                 recalculate_instance_timing(workspace, &instance.instance_id);
-                return;
             }
         });
 

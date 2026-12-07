@@ -112,16 +112,18 @@ mod tests {
 
     #[test]
     fn switching_to_an_empty_profile_after_exit_keeps_other_profiles_tabs() {
-        let mut browser = FlowBrowser::default();
         let mut catalog = browser_sessions::Catalog::default();
         let research = catalog.create("Recherche").unwrap();
         let empty = catalog.create("Nouveau compte").unwrap();
-        browser.session_catalog = Some(catalog);
-        browser.pages = vec![
-            cached_page(41, "https://example.org/personal", "default"),
-            cached_page(42, "https://example.org/research", &research.id),
-        ];
-        browser.active_page_id = Some(42);
+        let mut browser = FlowBrowser {
+            session_catalog: Some(catalog),
+            pages: vec![
+                cached_page(41, "https://example.org/personal", "default"),
+                cached_page(42, "https://example.org/research", &research.id),
+            ],
+            active_page_id: Some(42),
+            ..FlowBrowser::default()
+        };
 
         browser.switch_browser_session(&empty.id).unwrap();
 
@@ -138,12 +140,14 @@ mod tests {
 
     #[test]
     fn opening_in_a_profile_during_recovery_keeps_cached_and_queued_tabs() {
-        let mut browser = FlowBrowser::default();
         let mut catalog = browser_sessions::Catalog::default();
         let research = catalog.create("Recherche").unwrap();
-        browser.session_catalog = Some(catalog);
-        browser.pages = vec![cached_page(41, "https://example.org/kept", "default")];
-        browser.active_page_id = Some(41);
+        let mut browser = FlowBrowser {
+            session_catalog: Some(catalog),
+            pages: vec![cached_page(41, "https://example.org/kept", "default")],
+            active_page_id: Some(41),
+            ..FlowBrowser::default()
+        };
         browser
             .open_page_in_session("https://example.org/first", &research.id)
             .unwrap();
@@ -164,11 +168,13 @@ mod tests {
 
     #[test]
     fn a_missing_cached_profile_refuses_recovery_without_replacing_it() {
-        let mut browser = FlowBrowser::default();
-        browser.session_catalog = Some(browser_sessions::Catalog::default());
         let missing_profile = "731f4165-c4b5-488e-9d15-3fda5023c183";
-        browser.pages = vec![cached_page(41, "https://example.org/kept", missing_profile)];
-        browser.active_page_id = Some(41);
+        let mut browser = FlowBrowser {
+            session_catalog: Some(browser_sessions::Catalog::default()),
+            pages: vec![cached_page(41, "https://example.org/kept", missing_profile)],
+            active_page_id: Some(41),
+            ..FlowBrowser::default()
+        };
         let generation = browser.session_generation;
 
         assert!(

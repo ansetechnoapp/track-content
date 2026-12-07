@@ -27,6 +27,7 @@ mod migration;
 mod migration_tests;
 mod motion;
 mod motion_templates;
+#[allow(clippy::duplicate_mod)]
 mod offscreen_renderer_contract;
 mod planner;
 mod project_coordinator;
@@ -42,7 +43,9 @@ mod storage;
 pub(crate) mod system_command;
 mod terminal;
 mod tool_catalog;
+mod ui_bridge;
 mod ui_theme;
+mod ui_v2;
 mod webview_host;
 mod work_panel;
 mod worker;
@@ -117,66 +120,60 @@ fn report_agent_cli_error(command: Option<&str>, message: &str) {
     eprintln!("{}", agent_cli_error_response(command, message));
 }
 
-#[cfg(test)]
-mod error_contract_tests {
-    use super::agent_cli_error_response;
-    use serde_json::json;
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LaunchMode {
+    UiV2 { dev_url: Option<String> },
+    LegacyEgui,
+    Cli(Vec<String>),
+}
 
-    #[test]
-    fn cli_error_adapter_preserves_versioned_codes_messages_and_retryability() {
-        assert_eq!(
-            agent_cli_error_response(
-                Some("tasks"),
-                "AGENT_TASK_ALREADY_CLAIMED:  tâche déjà attribuée "
-            ),
-            json!({
-                "schema_version": 1,
-                "ok": false,
-                "command": "tasks",
-                "error": {
-                    "code": "task_claimed",
-                    "message": "tâche déjà attribuée",
-                    "retryable": true
-                }
-            })
-        );
-        assert_eq!(
-            agent_cli_error_response(
-                Some("tasks"),
-                "AGENT_TASK_CLAIM_INVALID: signature incorrecte"
-            ),
-            json!({
-                "schema_version": 1,
-                "ok": false,
-                "command": "tasks",
-                "error": {
-                    "code": "invalid_task_claim",
-                    "message": "signature incorrecte",
-                    "retryable": false
-                }
-            })
-        );
-        assert_eq!(
-            agent_cli_error_response(None, "argument inconnu"),
-            json!({
-                "schema_version": 1,
-                "ok": false,
-                "command": null,
-                "error": {
-                    "code": "command_failed",
-                    "message": "argument inconnu",
-                    "retryable": null
-                }
-            })
-        );
+fn resolve_launch_mode(args: &[String]) -> LaunchMode {
+    let ui_egui_requested = args
+        .iter()
+        .any(|argument| argument == "--ui=egui" || argument == "--ui-egui");
+    let ui_v2_requested = args
+        .iter()
+        .any(|argument| argument == "--ui=v2" || argument == "--ui-v2");
+    let dev_url = args.iter().find_map(|argument| {
+        argument
+            .strip_prefix("--ui-v2-dev-url=")
+            .map(str::to_owned)
+    });
+    let remaining: Vec<String> = args
+        .iter()
+        .filter(|argument| {
+            !matches!(
+                argument.as_str(),
+                "--ui=v2" | "--ui-v2" | "--ui=egui" | "--ui-egui"
+            ) && !argument.starts_with("--ui-v2-dev-url=")
+        })
+        .cloned()
+        .collect();
+
+    if ui_v2_requested && !ui_egui_requested {
+        LaunchMode::UiV2 { dev_url }
+    } else if remaining.is_empty() {
+        LaunchMode::LegacyEgui
+    } else {
+        LaunchMode::Cli(remaining)
     }
 }
 
 fn main() -> eframe::Result {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(windows)]
-    attach_console_for_interactive_cli(&args);
-    if args.first().is_some_and(|argument| argument == "--project-artifacts-cli") {
+    attach_console_for_interactive_cli(&raw_args);
+
+    let args = match resolve_launch_mode(&raw_args) {
+        LaunchMode::UiV2 { dev_url } => return ui_v2::run(dev_url),
+        LaunchMode::LegacyEgui => Vec::new(),
+        LaunchMode::Cli(cli_args) => cli_args,
+    };
+
+    if args
+        .first()
+        .is_some_and(|argument| argument == "--project-artifacts-cli")
+    {
         if let Err(error) = editing_studio::run_code_artifacts_cli(&args[1..]) {
             eprintln!("{error}");
             std::process::exit(1);
@@ -311,5 +308,86 @@ fn attach_console_for_interactive_cli(args: &[String]) {
         unsafe {
             AttachConsole(ATTACH_PARENT_PROCESS);
         }
+    }
+}
+
+#[cfg(test)]
+mod error_contract_tests {
+    use super::{LaunchMode, agent_cli_error_response, resolve_launch_mode};
+    use serde_json::json;
+
+    #[test]
+    fn cli_error_adapter_preserves_versioned_codes_messages_and_retryability() {
+        assert_eq!(
+            agent_cli_error_response(
+                Some("tasks"),
+                "AGENT_TASK_ALREADY_CLAIMED: tâche déjà attribuée "
+            ),
+            json!({
+                "schema_version": 1,
+                "ok": false,
+                "command": "tasks",
+                "error": {
+                    "code": "task_claimed",
+                    "message": "tâche déjà attribuée",
+                    "retryable": true
+                }
+            })
+        );
+        assert_eq!(
+            agent_cli_error_response(
+                Some("tasks"),
+                "AGENT_TASK_CLAIM_INVALID: signature incorrecte"
+            ),
+            json!({
+                "schema_version": 1,
+                "ok": false,
+                "command": "tasks",
+                "error": {
+                    "code": "invalid_task_claim",
+                    "message": "signature incorrecte",
+                    "retryable": false
+                }
+            })
+        );
+        assert_eq!(
+            agent_cli_error_response(None, "argument inconnu"),
+            json!({
+                "schema_version": 1,
+                "ok": false,
+                "command": null,
+                "error": {
+                    "code": "command_failed",
+                    "message": "argument inconnu",
+                    "retryable": null
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn egui_is_default_with_ui_v2_opt_in_and_cli_preserved() {
+        assert_eq!(resolve_launch_mode(&[]), LaunchMode::LegacyEgui);
+        assert_eq!(
+            resolve_launch_mode(&["--ui=egui".to_owned()]),
+            LaunchMode::LegacyEgui
+        );
+        assert_eq!(
+            resolve_launch_mode(&["--ui=v2".to_owned()]),
+            LaunchMode::UiV2 { dev_url: None }
+        );
+        assert_eq!(
+            resolve_launch_mode(&[
+                "--ui=v2".to_owned(),
+                "--ui-v2-dev-url=http://127.0.0.1:5173".to_owned()
+            ]),
+            LaunchMode::UiV2 {
+                dev_url: Some("http://127.0.0.1:5173".to_owned())
+            }
+        );
+        assert_eq!(
+            resolve_launch_mode(&["projects".to_owned(), "list".to_owned()]),
+            LaunchMode::Cli(vec!["projects".to_owned(), "list".to_owned()])
+        );
     }
 }

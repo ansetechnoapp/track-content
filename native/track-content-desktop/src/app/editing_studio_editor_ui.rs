@@ -561,6 +561,7 @@ pub(super) fn apply_studio_theme(ui: &mut egui::Ui) {
     apply_visuals(ui.style_mut(), bound);
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_editor_workspace(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -1181,6 +1182,7 @@ fn frame_review_layout(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn frame_review_timeline_split(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -1650,6 +1652,7 @@ fn video_review_layout(
         .filter(|rect| rect.is_positive())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn video_review_stage_panel(
     ui: &mut egui::Ui,
     _ctx: &egui::Context,

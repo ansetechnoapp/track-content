@@ -823,6 +823,7 @@ impl TrackContentApp {
         self.start_motion_request_validation(&context.id, &context.command, context.payload);
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn start_script_artifact_action(
         &mut self,
         run_id: &str,
@@ -1850,8 +1851,8 @@ impl TrackContentApp {
                 None
             }
         });
-        if let Some((run_id, project_id)) = active_run {
-            if Instant::now() >= self.scripts.next_status_poll {
+        if let Some((run_id, project_id)) = active_run
+            && Instant::now() >= self.scripts.next_status_poll {
                 self.send_script_request(
                     "scripts.status",
                     "status",
@@ -1859,7 +1860,6 @@ impl TrackContentApp {
                 );
                 self.scripts.next_status_poll = Instant::now() + Duration::from_millis(800);
             }
-        }
         self.poll_agent_scripts_run(ctx);
     }
 

@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param([string] $LocalAppDataRoot = $env:LOCALAPPDATA)
 
 $ErrorActionPreference = 'Stop'
@@ -17,7 +17,7 @@ function Get-RunningInstallProcesses([string] $InstallRoot) {
     try {
         $processes = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop)
     } catch {
-        throw "Impossible de vérifier les processus avant la désinstallation; opération annulée par sécurité : $($_.Exception.Message)"
+        throw "Impossible de verifier les processus avant la desinstallation; operation annulee par securite : $($_.Exception.Message)"
     }
 
     return @($processes | Where-Object {
@@ -40,29 +40,29 @@ function Assert-NoRunningInstallProcesses([string] $InstallRoot) {
     if ($runningProcesses.Count -eq 0) { return }
 
     $details = @($runningProcesses | ForEach-Object {
-        "PID $($_.ProcessId) — $($_.ExecutablePath)"
+        "PID $($_.ProcessId) -- $($_.ExecutablePath)"
     }) -join [Environment]::NewLine
-    throw "Track Content Desktop est encore ouvert depuis le dossier à désinstaller :`n$details`nFerme l’application puis relance la désinstallation. Aucun fichier n’a été supprimé."
+    throw "Track Content Desktop est encore ouvert depuis le dossier a desinstaller :`n$details`nFerme l'application puis relance la desinstallation. Aucun fichier n'a ete supprime."
 }
 
 if ([string]::IsNullOrWhiteSpace($LocalAppDataRoot) -or -not [IO.Path]::IsPathRooted($LocalAppDataRoot)) {
-    throw 'LOCALAPPDATA doit désigner un dossier absolu du compte courant.'
+    throw 'LOCALAPPDATA doit designer un dossier absolu du compte courant.'
 }
 if ([string]::IsNullOrWhiteSpace($env:USERPROFILE) -or -not [IO.Path]::IsPathRooted($env:USERPROFILE)) {
-    throw 'USERPROFILE doit désigner le dossier absolu du profil courant pour localiser les données Desktop conservées.'
+    throw 'USERPROFILE doit designer le dossier absolu du profil courant pour localiser les donnees Desktop conservees.'
 }
 $dataRoot = Join-Path $env:USERPROFILE '.track-content\TrackContent\Desktop'
 $programsRoot = [IO.Path]::GetFullPath((Join-Path $LocalAppDataRoot 'Programs'))
 $installRoot = [IO.Path]::GetFullPath((Join-Path $programsRoot 'Track Content Desktop'))
 if (-not $installRoot.StartsWith($programsRoot.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
-    throw 'Chemin de désinstallation hors du dossier Programs du compte courant.'
+    throw 'Chemin de desinstallation hors du dossier Programs du compte courant.'
 }
 Assert-NoRunningInstallProcesses $installRoot
 $item = Get-Item -LiteralPath $installRoot -Force -ErrorAction SilentlyContinue
 if ($item) {
-    if ($item.LinkType) { throw 'Le dossier cible est un lien; suppression refusée.' }
+    if ($item.LinkType) { throw 'Le dossier cible est un lien; suppression refusee.' }
     Remove-Item -LiteralPath $installRoot -Recurse -Force
 }
 $shortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Track Content Desktop.lnk'
 if (Test-Path -LiteralPath $shortcut -PathType Leaf) { Remove-Item -LiteralPath $shortcut -Force }
-Write-Output "Application désinstallée. Données conservées : $dataRoot"
+Write-Output "Application desinstallee. Donnees conservees : $dataRoot"

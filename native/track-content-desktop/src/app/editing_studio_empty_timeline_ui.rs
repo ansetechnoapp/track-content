@@ -117,12 +117,12 @@ fn paint_track_row(
             row_rect.height(),
         ),
     );
-    let header_fill = if reference || index % 2 == 0 {
+    let header_fill = if reference || index.is_multiple_of(2) {
         PANEL()
     } else {
         GUTTER()
     };
-    let canvas_fill = if index % 2 == 0 { CANVAS() } else { PANEL() };
+    let canvas_fill = if index.is_multiple_of(2) { CANVAS() } else { PANEL() };
     let painter = ui.painter_at(row_rect);
     painter.rect_filled(header_rect, egui::CornerRadius::ZERO, header_fill);
     painter.rect_filled(canvas_rect, egui::CornerRadius::ZERO, canvas_fill);

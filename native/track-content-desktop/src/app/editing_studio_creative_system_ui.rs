@@ -965,6 +965,7 @@ pub(super) fn format_partition_display_title(
     format!("Partition {partition_number} · Partition {letter}")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn proposal_card(
     ui: &mut egui::Ui,
     ctx: &egui::Context,

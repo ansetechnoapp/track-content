@@ -866,7 +866,7 @@ mod tests {
             &payload,
             Destination::NewTrack {
                 insert_after: None,
-                requested_track_id: Some("copied-v1".into()),
+                requested_track_id: Some("copied-v1"),
             },
             TrackPasteTiming::PreserveOriginalTimecodes,
             0,

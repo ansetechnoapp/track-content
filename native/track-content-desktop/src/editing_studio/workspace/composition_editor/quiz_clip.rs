@@ -374,7 +374,7 @@ impl CompositionEditorState {
             .get("durationSeconds")
             .and_then(serde_json::Value::as_u64)
             .and_then(|seconds| u32::try_from(seconds).ok())
-            .unwrap_or_else(|| (instance.duration_us / 1_000_000) as u32);
+            .unwrap_or((instance.duration_us / 1_000_000) as u32);
         if !(crate::quiz_video::MIN_DURATION_SECONDS..=crate::quiz_video::MAX_DURATION_SECONDS)
             .contains(&duration_seconds)
             || instance.duration_us != i64::from(duration_seconds) * 1_000_000

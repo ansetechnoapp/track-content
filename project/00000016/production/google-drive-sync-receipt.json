@@ -8,6 +8,7 @@
   "conflict_policy": "skip",
   "remote_folder_display": "https://drive.google.com/drive/folders/1oZRORNxdC3eLlADcBNZVf59sKDE9IfAj",
   "pushed_files": [
+    "docs/gemini_bridge/context/media-catalog.json",
     "docs/gemini_bridge/context/timeline-snapshot.json",
     "docs/gemini_bridge/context/timeline-summary.md"
   ],
@@ -16,5 +17,5 @@
   "skipped_conflicts": [],
   "gemini_index_written": true,
   "receipt_path": null,
-  "synced_at_ms": 1796292665802
+  "synced_at_ms": 1796456051712
 }

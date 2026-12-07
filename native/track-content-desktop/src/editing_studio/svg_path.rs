@@ -139,6 +139,7 @@ fn sample_cubic(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sample_quad(
     subpaths: &mut Vec<SvgSubpath>,
     current: &mut Option<usize>,

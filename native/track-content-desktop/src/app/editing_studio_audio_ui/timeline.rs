@@ -483,7 +483,7 @@ pub(super) fn audio_timeline_panel(
                         / pixels_per_second.max(0.1) as f64;
                 paint_ruler_scrub_indicator(
                     ui,
-                    &ui.painter(),
+                    ui.painter(),
                     ruler_rect,
                     timeline_rect,
                     pointer_pos,
@@ -714,6 +714,7 @@ fn audio_timeline_items(workspace: &StudioWorkspace, row: usize) -> Vec<AudioTim
 
 // ── Règle adaptative ────────────────────────────────────────────────────────
 
+#[allow(clippy::too_many_arguments)]
 fn draw_ruler(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -768,15 +769,14 @@ fn draw_playhead_handle(
     if ruler_resp.dragged() {
         ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
     }
-    if ruler_resp.clicked() || ruler_resp.dragged() {
-        if let Some(pos) = ruler_resp.interact_pointer_pos() {
+    if (ruler_resp.clicked() || ruler_resp.dragged())
+        && let Some(pos) = ruler_resp.interact_pointer_pos() {
             let time_at_x = ((pos.x - ruler_rect.left()) as f64 / pixels_per_second as f64
                 * 1_000_000.0)
                 .round() as i64;
             set_playhead(workspace, time_at_x.max(0));
             ctx.request_repaint();
         }
-    }
 }
 
 // ── Fondus (fade-in / fade-out) ─────────────────────────────────────────────

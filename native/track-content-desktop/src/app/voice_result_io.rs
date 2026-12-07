@@ -53,6 +53,7 @@ enum VoiceResultUiEffect {
 }
 
 /// Background registration for completed TTS runs used by Montage vidéo.
+#[derive(Default)]
 pub(super) struct VoiceTtsResultIoState {
     worker_tx: Option<Sender<VoiceResultIoRequest>>,
     worker_rx: Option<Receiver<VoiceResultIoReply>>,
@@ -64,20 +65,6 @@ pub(super) struct VoiceTtsResultIoState {
     ui_context: Option<egui::Context>,
 }
 
-impl Default for VoiceTtsResultIoState {
-    fn default() -> Self {
-        Self {
-            worker_tx: None,
-            worker_rx: None,
-            pending: HashMap::new(),
-            seen_runs: HashSet::new(),
-            active_project_id: String::new(),
-            project_generation: 0,
-            next_id: 0,
-            ui_context: None,
-        }
-    }
-}
 
 impl TrackContentApp {
     fn ensure_voice_result_worker(&mut self, ctx: &egui::Context) -> Result<(), String> {
@@ -311,15 +298,14 @@ impl TrackContentApp {
                                     if output.operation.status == "completed"
                                         && script_id == "audio.tts-preflight"
                                     {
-                                        if let Some(receipt) = receipt.as_ref() {
-                                            if request_id.as_deref()
+                                        if let Some(receipt) = receipt.as_ref()
+                                            && request_id.as_deref()
                                                 == Some(self.voice.tts_request_id.as_str())
                                                 && voice_tts_preflight_request_id(receipt)
                                                     == Some(self.voice.tts_request_id.as_str())
                                             {
                                                 self.voice.tts_preflight = Some(receipt.clone());
                                             }
-                                        }
                                     } else if script_id == "audio.tts-generate"
                                         && output.operation.status == "completed"
                                     {

@@ -254,11 +254,9 @@ pub(super) fn render_content(
             && panel.preview.listened
             && !panel.test_approved
             && !busy
-        {
-            if ui.button("Valider l’essai").clicked() {
+            && ui.button("Valider l’essai").clicked() {
                 let _ = approve_test_result(state, panel);
             }
-        }
         if !candidate_mode
             && panel.test_approved
             && state.approved_result_purpose == Some(Purpose::Test)

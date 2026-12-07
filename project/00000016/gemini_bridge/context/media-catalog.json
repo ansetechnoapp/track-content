@@ -4,8 +4,8 @@
   "project_id": "projet-93c33ff9-7199-4c6b-9bac-4342b2502069",
   "project_title": "L'énigme de Chevaline : 8 minutes, 25 douilles, 0 mobile",
   "total_assets": 32,
-  "used_assets": 29,
-  "unused_assets": 3,
+  "used_assets": 30,
+  "unused_assets": 2,
   "contact_sheet_generated": true,
   "items": [
     {
@@ -17,8 +17,8 @@
       "width": 0,
       "height": 0,
       "duration_seconds": 29.36,
-      "usage_count": 0,
-      "used": false
+      "usage_count": 1,
+      "used": true
     },
     {
       "index": 2,

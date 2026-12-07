@@ -477,7 +477,9 @@ fn read_bounded_and_signal<R: Read>(
 
 fn terminate_scheduled_process(
     child: &mut std::process::Child,
+    #[allow(clippy::type_complexity)]
     stdout_reader: Option<thread::JoinHandle<std::io::Result<(Vec<u8>, bool)>>>,
+    #[allow(clippy::type_complexity)]
     stderr_reader: Option<thread::JoinHandle<std::io::Result<(Vec<u8>, bool)>>>,
 ) {
     let _ = terminate_scheduled_process_with_diagnostics(child, stdout_reader, stderr_reader);
@@ -485,7 +487,9 @@ fn terminate_scheduled_process(
 
 fn terminate_scheduled_process_with_diagnostics(
     child: &mut std::process::Child,
+    #[allow(clippy::type_complexity)]
     stdout_reader: Option<thread::JoinHandle<std::io::Result<(Vec<u8>, bool)>>>,
+    #[allow(clippy::type_complexity)]
     stderr_reader: Option<thread::JoinHandle<std::io::Result<(Vec<u8>, bool)>>>,
 ) -> Vec<String> {
     let mut diagnostics = Vec::new();
@@ -520,13 +524,11 @@ fn terminate_scheduled_process_with_diagnostics(
                     false
                 }
             };
-            if !stopped_tree {
-                if let Err(error) = child.kill() {
-                    if child.try_wait().ok().flatten().is_none() {
+            if !stopped_tree
+                && let Err(error) = child.kill()
+                    && child.try_wait().ok().flatten().is_none() {
                         diagnostics.push(format!("arrêt direct du processus impossible : {error}"));
                     }
-                }
-            }
         }
         #[cfg(not(windows))]
         {
@@ -1817,8 +1819,7 @@ mod tests {
                 buffer[..3].copy_from_slice(b"abc");
                 return Ok(3);
             }
-            Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
+            Err(std::io::Error::other(
                 "injected read failure",
             ))
         }

@@ -302,7 +302,7 @@ fn format_bytes(bytes: u64) -> String {
 }
 
 fn format_timecode(time_us: i64) -> String {
-    let milliseconds = (time_us.max(0) / 1_000).min(i64::MAX);
+    let milliseconds = time_us.max(0) / 1_000;
     format!(
         "{:02}:{:02}:{:02}.{:03}",
         milliseconds / 3_600_000,

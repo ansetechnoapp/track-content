@@ -95,11 +95,10 @@ impl TimelineRecapConfig {
         if !RECAP_DURATIONS_US.contains(&self.duration_us) {
             return Err("La durée du teaser doit être de 2, 3 ou 5 secondes.".to_owned());
         }
-        if let RecapScope::SpecificTrack { track_id } = &self.scope {
-            if track_id.trim().is_empty() {
+        if let RecapScope::SpecificTrack { track_id } = &self.scope
+            && track_id.trim().is_empty() {
                 return Err("La piste ciblée par le teaser est manquante.".to_owned());
             }
-        }
         Ok(())
     }
 }

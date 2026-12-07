@@ -179,7 +179,7 @@ pub struct RunPlan {
     pub worker_pid: Option<u32>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct RunSummary {
     pub run_id: String,
     pub project_id: Option<String>,

@@ -1,6 +1,7 @@
 use super::*;
 use crate::editing_studio::{TrackPasteTiming, TrackTransferMode, TrackTransferTarget};
 
+#[allow(clippy::too_many_arguments)]
 pub(in crate::app) fn interact(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -711,6 +712,7 @@ fn control_response(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(in crate::app) fn paint_icons(
     painter: &egui::Painter,
     left: f32,

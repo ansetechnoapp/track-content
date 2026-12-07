@@ -60,14 +60,13 @@ impl DesktopFolderBackend {
                 return Err(format!("Chemin distant invalide : {relative_path}"));
             }
             current.push(segment);
-            if let Ok(meta) = fs::symlink_metadata(&current) {
-                if meta.file_type().is_symlink() {
+            if let Ok(meta) = fs::symlink_metadata(&current)
+                && meta.file_type().is_symlink() {
                     return Err(format!(
                         "Lien symbolique interdit dans le dossier Drive : {}",
                         current.display()
                     ));
                 }
-            }
         }
         Ok(current)
     }
@@ -85,15 +84,14 @@ impl DriveSyncBackend for DesktopFolderBackend {
                 self.root_dir.display()
             ));
         }
-        if let Some(parent) = self.root_dir.parent() {
-            if parent.is_dir() {
+        if let Some(parent) = self.root_dir.parent()
+            && parent.is_dir() {
                 return Ok(format!(
                     "Parent Drive monté accessible ({}) ; le dossier {} sera créé à la première synchronisation.",
                     parent.display(),
                     self.root_dir.display()
                 ));
             }
-        }
         Err(format!(
             "Dossier Google Drive inaccessible : {}. Vérifie que Google Drive pour ordinateur est démarré et que le lecteur est monté.",
             self.root_dir.display()

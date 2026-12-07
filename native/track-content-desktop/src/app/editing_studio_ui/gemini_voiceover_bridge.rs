@@ -573,11 +573,10 @@ impl TrackContentApp {
                     input_sha256: worker_input_sha256,
                     result,
                 };
-                if let Err(send_error) = tx.send(message) {
-                    if let Ok((input_path, _)) = send_error.0.result {
+                if let Err(send_error) = tx.send(message)
+                    && let Ok((input_path, _)) = send_error.0.result {
                         let _ = fs::remove_file(input_path);
                     }
-                }
                 worker_ctx.request_repaint();
             });
         if let Err(error) = spawn {
@@ -641,15 +640,14 @@ impl TrackContentApp {
                     project_id == message.project_id && composition_id == message.composition_id
                 });
         if !request_matches || !signature_matches || !context_matches {
-            if let Ok((input_path, _)) = &message.result {
-                if let Err(cleanup_error) = cleanup_gemini_temporary_input_async(input_path.clone())
+            if let Ok((input_path, _)) = &message.result
+                && let Err(cleanup_error) = cleanup_gemini_temporary_input_async(input_path.clone())
                 {
                     self.fail_gemini_voiceover(format!(
                         "Le contexte Gemini a changé pendant l’écriture; aucun plan n’a été lancé. Le nettoyage temporaire n’a pas démarré : {cleanup_error}"
                     ));
                     return;
                 }
-            }
             self.fail_gemini_voiceover(
                 "Le texte, le projet, la composition ou la requête a changé pendant l’écriture temporaire; aucun plan Gemini n’a été lancé.".to_owned(),
             );
@@ -684,14 +682,13 @@ impl TrackContentApp {
                         .gemini_voiceover
                         .input_path
                         .take();
-                    if let Some(input_path) = input_path {
-                        if let Err(error) = cleanup_gemini_temporary_input_async(input_path) {
+                    if let Some(input_path) = input_path
+                        && let Err(error) = cleanup_gemini_temporary_input_async(input_path) {
                             self.fail_gemini_voiceover(format!(
                                 "Le contexte Gemini a changé avant le plan; aucun script n’a été lancé. Le nettoyage temporaire n’a pas démarré : {error}"
                             ));
                             return;
                         }
-                    }
                     self.fail_gemini_voiceover(
                         "Le contexte Gemini a changé avant le plan; aucun script n’a été lancé."
                             .to_owned(),

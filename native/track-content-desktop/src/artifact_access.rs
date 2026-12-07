@@ -133,14 +133,13 @@ pub fn export_controlled(
         output.sync_all().map_err(|e| e.to_string())
     })();
     drop(output);
-    if let Err(reason) = &result {
-        if let Err(cleanup) = std::fs::remove_file(destination) {
+    if let Err(reason) = &result
+        && let Err(cleanup) = std::fs::remove_file(destination) {
             return Err(format!(
                 "{reason} Copie incomplète à retirer : {} ({cleanup}).",
                 destination.display()
             ));
         }
-    }
     result
 }
 
@@ -154,10 +153,10 @@ pub fn image(
 }
 
 fn decode_registered_image(path: &Path, expected_sha256: &str) -> Result<egui::ColorImage, String> {
-    let metadata = std::fs::metadata(&path)
+    let metadata = std::fs::metadata(path)
         .map_err(|error| format!("Impossible de lire l’image Desktop : {error}"))?;
     ensure_preview_bytes_within_limit(metadata.len())?;
-    let file = std::fs::File::open(&path)
+    let file = std::fs::File::open(path)
         .map_err(|error| format!("Impossible d’ouvrir l’image Desktop : {error}"))?;
     let mut bytes = Vec::with_capacity(metadata.len().min(MAX_PREVIEW_BYTES) as usize);
     file.take(MAX_PREVIEW_BYTES + 1)

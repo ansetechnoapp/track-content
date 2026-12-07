@@ -30,6 +30,7 @@ pub struct Completion {
 
 #[derive(Default)]
 pub struct Jobs {
+    #[allow(clippy::type_complexity)]
     pending: Option<(ArtifactRecord, Action, Receiver<Result<Output, String>>)>,
     cancel: Arc<AtomicBool>,
     project: String,

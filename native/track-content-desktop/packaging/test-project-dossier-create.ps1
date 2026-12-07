@@ -32,7 +32,7 @@ try {
     $env:TRACK_CONTENT_RESOURCE_LEASE = $null
     $env:TRACK_RESOURCE_SCHEDULER_DIR = Join-Path $dataRoot 'resource-scheduler'
     & $node --test $test
-    if ($LASTEXITCODE -ne 0) { throw "Le smoke test de création/reprise projet a échoué (code $LASTEXITCODE)." }
+    if ($LASTEXITCODE -ne 0) { throw "Le smoke test de creation/reprise projet a echoue (code $LASTEXITCODE)." }
 } finally {
     foreach ($name in $names) {
         $value = $oldEnvironment[$name]

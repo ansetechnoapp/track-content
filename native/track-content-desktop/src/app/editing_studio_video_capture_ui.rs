@@ -156,8 +156,8 @@ pub(super) fn video_capture_board_ui(
         let can_extract = workspace.video_capture.selected_video_path.is_some()
             && !workspace.video_capture.is_extracting;
         let extract_btn = ui.add_enabled(can_extract, egui::Button::new("⟳ Extraire les frames"));
-        if extract_btn.clicked() {
-            if let Some(video_path) = workspace.video_capture.selected_video_path.clone() {
+        if extract_btn.clicked()
+            && let Some(video_path) = workspace.video_capture.selected_video_path.clone() {
                 workspace.video_capture.is_extracting = true;
                 workspace.video_capture.error = None;
                 workspace.video_capture.status = Some("Extraction des captures en cours…".into());
@@ -184,7 +184,6 @@ pub(super) fn video_capture_board_ui(
                     }
                 }
             }
-        }
 
         if workspace.video_capture.is_extracting {
             ui.spinner();
@@ -211,8 +210,8 @@ pub(super) fn video_capture_board_ui(
                     .color(egui::Color32::from_rgb(255, 155, 155)),
             ),
         );
-        if purge_btn.clicked() {
-            if let Some(video_path) = &workspace.video_capture.selected_video_path {
+        if purge_btn.clicked()
+            && let Some(video_path) = &workspace.video_capture.selected_video_path {
                 let kept_hashes: Vec<String> = workspace
                     .video_capture
                     .frames
@@ -246,7 +245,6 @@ pub(super) fn video_capture_board_ui(
                         Some("Cache des captures vidé (frames commentées conservées).".into());
                 }
             }
-        }
     });
 
     if let Some(err) = &workspace.video_capture.error {

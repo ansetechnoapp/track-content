@@ -106,14 +106,16 @@ mod tests {
     #[test]
     fn manual_handoff_during_shutdown_keeps_the_restore_plan() {
         use super::super::{FlowBrowser, PageState};
-        let mut browser = FlowBrowser::default();
-        browser.controlled = true;
-        browser.closing_started = Some(std::time::Instant::now());
-        browser.resume_picker_after_mode_switch = true;
-        browser.startup_pages = vec![PageState {
-            url: "https://www.pexels.com/fr-fr/".into(),
-            session_id: "default".into(),
-        }];
+        let mut browser = FlowBrowser {
+            controlled: true,
+            closing_started: Some(std::time::Instant::now()),
+            resume_picker_after_mode_switch: true,
+            startup_pages: vec![PageState {
+                url: "https://www.pexels.com/fr-fr/".into(),
+                session_id: "default".into(),
+            }],
+            ..FlowBrowser::default()
+        };
         let pages = browser.startup_pages.clone();
 
         browser.switch_mode(false).unwrap();

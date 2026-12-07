@@ -708,9 +708,7 @@ impl TrackContentApp {
             if let Some((width, height)) = entry.dimensions {
                 ui.small(format!("{width} × {height}"));
             }
-            let date = (entry.created_at_ms > 0)
-                .then(|| super::format_timestamp(entry.created_at_ms))
-                .unwrap_or_else(|| "date indisponible".to_owned());
+            let date = if entry.created_at_ms > 0 { super::format_timestamp(entry.created_at_ms) } else { "date indisponible".to_owned() };
             ui.small(format!("{date} · {}", entry.source));
             let (status, verification_date) = if entry.external {
                 ("Source externe · copie locale non vérifiée", None)

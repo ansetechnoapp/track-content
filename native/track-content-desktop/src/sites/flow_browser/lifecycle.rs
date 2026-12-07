@@ -166,15 +166,17 @@ mod tests {
 
     #[test]
     fn an_overlay_keeps_the_pending_browser_start_current() {
-        let mut browser = FlowBrowser::default();
-        browser.session_generation = 7;
         let (_sender, receiver) = mpsc::sync_channel(1);
         let canceled = Arc::new(AtomicBool::new(false));
-        browser.startup_task = Some(SessionStartTask {
-            generation: 7,
-            cancel: Arc::clone(&canceled),
-            receiver,
-        });
+        let mut browser = FlowBrowser {
+            session_generation: 7,
+            startup_task: Some(SessionStartTask {
+                generation: 7,
+                cancel: Arc::clone(&canceled),
+                receiver,
+            }),
+            ..FlowBrowser::default()
+        };
         browser
             .poll_session_start(true, &eframe::egui::Context::default())
             .unwrap();
@@ -200,27 +202,29 @@ mod tests {
 
     #[test]
     fn selecting_a_cached_tab_reopens_all_urls_in_their_original_profiles() {
-        let mut browser = FlowBrowser::default();
         let mut catalog = browser_sessions::Catalog::default();
         let profile = catalog.create("Recherche test").unwrap();
-        browser.session_catalog = Some(catalog);
-        browser.pages = vec![
-            PageInfo {
-                id: 41,
-                title: "Page personnelle".into(),
-                url: "https://example.org/first".into(),
-                session_id: "default".into(),
-                target_id: None,
-            },
-            PageInfo {
-                id: 42,
-                title: "Recherche".into(),
-                url: "https://example.org/second".into(),
-                session_id: profile.id.clone(),
-                target_id: None,
-            },
-        ];
-        browser.active_page_id = Some(42);
+        let mut browser = FlowBrowser {
+            session_catalog: Some(catalog),
+            pages: vec![
+                PageInfo {
+                    id: 41,
+                    title: "Page personnelle".into(),
+                    url: "https://example.org/first".into(),
+                    session_id: "default".into(),
+                    target_id: None,
+                },
+                PageInfo {
+                    id: 42,
+                    title: "Recherche".into(),
+                    url: "https://example.org/second".into(),
+                    session_id: profile.id.clone(),
+                    target_id: None,
+                },
+            ],
+            active_page_id: Some(42),
+            ..FlowBrowser::default()
+        };
         browser.activate_page(42).unwrap();
         assert!(browser.pending_open);
         assert_eq!(browser.startup_pages.len(), 2);
@@ -233,18 +237,20 @@ mod tests {
 
     #[test]
     fn a_new_tab_during_recovery_preserves_existing_pages_and_selected_profile() {
-        let mut browser = FlowBrowser::default();
         let mut catalog = browser_sessions::Catalog::default();
         let profile = catalog.create("Recherche test").unwrap();
-        browser.session_catalog = Some(catalog);
-        browser.pages = vec![PageInfo {
-            id: 73,
-            title: "Recherche".into(),
-            url: "https://example.org/kept".into(),
-            session_id: profile.id.clone(),
-            target_id: None,
-        }];
-        browser.active_page_id = Some(73);
+        let mut browser = FlowBrowser {
+            session_catalog: Some(catalog),
+            pages: vec![PageInfo {
+                id: 73,
+                title: "Recherche".into(),
+                url: "https://example.org/kept".into(),
+                session_id: profile.id.clone(),
+                target_id: None,
+            }],
+            active_page_id: Some(73),
+            ..FlowBrowser::default()
+        };
         browser.new_page().unwrap();
         assert_eq!(browser.startup_pages.len(), 2);
         assert_eq!(browser.startup_pages[0].url, "https://example.org/kept");

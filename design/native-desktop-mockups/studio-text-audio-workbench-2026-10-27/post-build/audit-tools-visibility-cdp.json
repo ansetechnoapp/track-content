@@ -1,9 +1,0 @@
-{
-  "surface": "tools",
-  "target_id": "A3A9259A4463CCB0AE2D3C0F6668A4B5",
-  "method": "Runtime.evaluate",
-  "params": {
-    "expression": "({visibility:document.visibilityState,hidden:document.hidden,url:location.href})",
-    "returnByValue": true
-  }
-}

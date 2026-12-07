@@ -1153,147 +1153,6 @@ fn seconds_to_microseconds(seconds: f64) -> Result<i64, String> {
     Ok(microseconds.round() as i64)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::editing_studio::CompositionEditorState;
-    use crate::editing_studio::{Composition, CompositionAsset, CompositionAssetKind, VideoClip};
-
-    #[test]
-    fn defaults_match_the_former_speech_review_workflow() {
-        let state = CompositionSpeechState::default();
-        assert_eq!(state.sensitivity, "normal");
-        assert!(!state.keep_ambiguous);
-        assert!(state.merge_short_gaps);
-    }
-
-    #[test]
-    fn category_changed_during_source_verification_updates_pending_apply() {
-        let mut state = CompositionSpeechState::default();
-        state.state = CompositionSpeechJobState::VerifyingSource;
-        state.review = Some(SpeechAnalysisReview {
-            segments: vec![SpeechReviewSegment {
-                start_us: 1_000_000,
-                end_us: 2_000_000,
-                text: "bonjour".into(),
-                reason: "parole confirmée".into(),
-                confidence: Some(0.9),
-                category: Some(SpeechTrackCategory::SpeechNoHumanDetected),
-            }],
-            warnings: Vec::new(),
-            visual_status: "used".into(),
-            engine: "test".into(),
-            duration_seconds: 3.0,
-        });
-        state.pending_apply = Some(vec![ReviewedSpeechInterval {
-            start_us: 1_000_000,
-            end_us: 2_000_000,
-            category: Some(SpeechTrackCategory::SpeechNoHumanDetected),
-        }]);
-
-        state.set_category(0, SpeechTrackCategory::SpeechHumanVisible);
-
-        assert_eq!(
-            state.reviewed_intervals().unwrap()[0].category,
-            Some(SpeechTrackCategory::SpeechHumanVisible)
-        );
-        assert_eq!(
-            state.pending_apply.as_ref().unwrap()[0].category,
-            Some(SpeechTrackCategory::SpeechHumanVisible)
-        );
-    }
-
-    #[test]
-    fn navigation_requires_the_bound_source_occurrence_to_remain_current() {
-        let mut composition = Composition::blank("project", "speech navigation");
-        composition.assets.push(CompositionAsset {
-            asset_id: "asset".into(),
-            kind: CompositionAssetKind::Video,
-            name: "source.mp4".into(),
-            path: "C:/media/source.mp4".into(),
-            sha256: "a".repeat(64),
-            duration_us: 10_000_000,
-            width: 1920,
-            height: 1080,
-            fps_num: 30,
-            fps_den: 1,
-            waveform_path: None,
-        });
-        composition.video_clips.push(VideoClip {
-            clip_id: "source-clip".into(),
-            asset_id: "asset".into(),
-            track_id: "track-1".into(),
-            start_us: 3_000_000,
-            source_in_us: 1_000_000,
-            duration_us: 4_000_000,
-        });
-        composition
-            .video_playback_rates
-            .insert("source-clip".into(), 1.5);
-
-        let binding = AnalysisBinding {
-            operation_id: "operation".into(),
-            operation_directory: PathBuf::new(),
-            project_id: "project".into(),
-            composition_id: composition.composition_id.clone(),
-            clip_id: "source-clip".into(),
-            asset_id: "asset".into(),
-            source_path: "C:/media/source.mp4".into(),
-            source_sha256: "a".repeat(64),
-            sensitivity: "normal".into(),
-            keep_ambiguous: false,
-            merge_short_gaps: true,
-            clip: ClipBinding {
-                start_us: 3_000_000,
-                source_in_us: 1_000_000,
-                duration_us: 4_000_000,
-                asset_duration_us: 10_000_000,
-                playback_rate: 1.5,
-                fps_num: 30,
-                fps_den: 1,
-            },
-        };
-        let mut state = CompositionSpeechState::default();
-        state.binding = Some(binding);
-        state.sensitivity = "normal".into();
-        let mut editor = CompositionEditorState::default();
-        editor.project_id = "project".into();
-        editor.active = Some(composition);
-        editor.selected_clip_id = Some("source-clip".into());
-
-        let segment = SpeechReviewSegment {
-            start_us: 1_500_000,
-            end_us: 2_000_000,
-            text: "bonjour".into(),
-            reason: "parole confirmée".into(),
-            confidence: Some(0.9),
-            category: Some(SpeechTrackCategory::SpeechNoHumanDetected),
-        };
-
-        assert!(state.source_is_current(&editor, "project"));
-        assert!(state.result_is_current(&editor, "project"));
-        state.sensitivity = "agressif".into();
-        assert!(!state.result_is_current(&editor, "project"));
-        state.sensitivity = "normal".into();
-        state.keep_ambiguous = true;
-        assert!(!state.result_is_current(&editor, "project"));
-        state.keep_ambiguous = false;
-        state.merge_short_gaps = false;
-        assert!(!state.result_is_current(&editor, "project"));
-        assert_eq!(
-            state.timeline_position_for(&editor, "project", &segment),
-            Some(3_500_000)
-        );
-
-        editor.active.as_mut().unwrap().video_clips[0].start_us += 1;
-        assert!(!state.source_is_current(&editor, "project"));
-        assert_eq!(
-            state.timeline_position_for(&editor, "project", &segment),
-            None
-        );
-    }
-}
-
 struct ReportCleanupGuard {
     report: PathBuf,
     artifact_root: PathBuf,
@@ -1456,4 +1315,145 @@ fn terminate_process_tree(child: &mut Child) {
         }
     }
     let _ = child.wait();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::editing_studio::CompositionEditorState;
+    use crate::editing_studio::{Composition, CompositionAsset, CompositionAssetKind, VideoClip};
+
+    #[test]
+    fn defaults_match_the_former_speech_review_workflow() {
+        let state = CompositionSpeechState::default();
+        assert_eq!(state.sensitivity, "normal");
+        assert!(!state.keep_ambiguous);
+        assert!(state.merge_short_gaps);
+    }
+
+    #[test]
+    fn category_changed_during_source_verification_updates_pending_apply() {
+        let mut state = CompositionSpeechState::default();
+        state.state = CompositionSpeechJobState::VerifyingSource;
+        state.review = Some(SpeechAnalysisReview {
+            segments: vec![SpeechReviewSegment {
+                start_us: 1_000_000,
+                end_us: 2_000_000,
+                text: "bonjour".into(),
+                reason: "parole confirmée".into(),
+                confidence: Some(0.9),
+                category: Some(SpeechTrackCategory::SpeechNoHumanDetected),
+            }],
+            warnings: Vec::new(),
+            visual_status: "used".into(),
+            engine: "test".into(),
+            duration_seconds: 3.0,
+        });
+        state.pending_apply = Some(vec![ReviewedSpeechInterval {
+            start_us: 1_000_000,
+            end_us: 2_000_000,
+            category: Some(SpeechTrackCategory::SpeechNoHumanDetected),
+        }]);
+
+        state.set_category(0, SpeechTrackCategory::SpeechHumanVisible);
+
+        assert_eq!(
+            state.reviewed_intervals().unwrap()[0].category,
+            Some(SpeechTrackCategory::SpeechHumanVisible)
+        );
+        assert_eq!(
+            state.pending_apply.as_ref().unwrap()[0].category,
+            Some(SpeechTrackCategory::SpeechHumanVisible)
+        );
+    }
+
+    #[test]
+    fn navigation_requires_the_bound_source_occurrence_to_remain_current() {
+        let mut composition = Composition::blank("project", "speech navigation");
+        composition.assets.push(CompositionAsset {
+            asset_id: "asset".into(),
+            kind: CompositionAssetKind::Video,
+            name: "source.mp4".into(),
+            path: "C:/media/source.mp4".into(),
+            sha256: "a".repeat(64),
+            duration_us: 10_000_000,
+            width: 1920,
+            height: 1080,
+            fps_num: 30,
+            fps_den: 1,
+            waveform_path: None,
+        });
+        composition.video_clips.push(VideoClip {
+            clip_id: "source-clip".into(),
+            asset_id: "asset".into(),
+            track_id: "track-1".into(),
+            start_us: 3_000_000,
+            source_in_us: 1_000_000,
+            duration_us: 4_000_000,
+        });
+        composition
+            .video_playback_rates
+            .insert("source-clip".into(), 1.5);
+
+        let binding = AnalysisBinding {
+            operation_id: "operation".into(),
+            operation_directory: PathBuf::new(),
+            project_id: "project".into(),
+            composition_id: composition.composition_id.clone(),
+            clip_id: "source-clip".into(),
+            asset_id: "asset".into(),
+            source_path: "C:/media/source.mp4".into(),
+            source_sha256: "a".repeat(64),
+            sensitivity: "normal".into(),
+            keep_ambiguous: false,
+            merge_short_gaps: true,
+            clip: ClipBinding {
+                start_us: 3_000_000,
+                source_in_us: 1_000_000,
+                duration_us: 4_000_000,
+                asset_duration_us: 10_000_000,
+                playback_rate: 1.5,
+                fps_num: 30,
+                fps_den: 1,
+            },
+        };
+        let mut state = CompositionSpeechState::default();
+        state.binding = Some(binding);
+        state.sensitivity = "normal".into();
+        let mut editor = CompositionEditorState::default();
+        editor.project_id = "project".into();
+        editor.active = Some(composition);
+        editor.selected_clip_id = Some("source-clip".into());
+
+        let segment = SpeechReviewSegment {
+            start_us: 1_500_000,
+            end_us: 2_000_000,
+            text: "bonjour".into(),
+            reason: "parole confirmée".into(),
+            confidence: Some(0.9),
+            category: Some(SpeechTrackCategory::SpeechNoHumanDetected),
+        };
+
+        assert!(state.source_is_current(&editor, "project"));
+        assert!(state.result_is_current(&editor, "project"));
+        state.sensitivity = "agressif".into();
+        assert!(!state.result_is_current(&editor, "project"));
+        state.sensitivity = "normal".into();
+        state.keep_ambiguous = true;
+        assert!(!state.result_is_current(&editor, "project"));
+        state.keep_ambiguous = false;
+        state.merge_short_gaps = false;
+        assert!(!state.result_is_current(&editor, "project"));
+        assert_eq!(
+            state.timeline_position_for(&editor, "project", &segment),
+            Some(3_500_000)
+        );
+
+        editor.active.as_mut().unwrap().video_clips[0].start_us += 1;
+        assert!(!state.source_is_current(&editor, "project"));
+        assert_eq!(
+            state.timeline_position_for(&editor, "project", &segment),
+            None
+        );
+    }
 }

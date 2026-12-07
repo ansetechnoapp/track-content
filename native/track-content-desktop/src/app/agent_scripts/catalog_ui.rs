@@ -185,11 +185,9 @@ impl TrackContentApp {
                                     "☆"
                                 })
                                 .clicked()
-                            {
-                                if !self.agent_scripts.favorites.remove(&id) {
+                                && !self.agent_scripts.favorites.remove(&id) {
                                     self.agent_scripts.favorites.insert(id.clone());
                                 }
-                            }
                         });
                         ui.indent(("agent-scripts-row", &id), |ui| {
                             ui.small(format!("{family} · risque {risk}"));

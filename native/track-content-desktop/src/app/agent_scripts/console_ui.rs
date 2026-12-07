@@ -269,13 +269,11 @@ impl TrackContentApp {
                 collect_artifact_paths(outputs, &mut artifact_paths);
             }
             for entry in &logs {
-                if entry.get("stream").and_then(Value::as_str) == Some("stdout") {
-                    if let Some(message) = entry.get("message").and_then(Value::as_str) {
-                        if let Ok(receipt) = serde_json::from_str::<Value>(message) {
+                if entry.get("stream").and_then(Value::as_str) == Some("stdout")
+                    && let Some(message) = entry.get("message").and_then(Value::as_str)
+                        && let Ok(receipt) = serde_json::from_str::<Value>(message) {
                             collect_artifact_paths(&receipt, &mut artifact_paths);
                         }
-                    }
-                }
             }
             artifact_paths.sort();
             artifact_paths.dedup();

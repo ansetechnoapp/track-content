@@ -653,27 +653,23 @@ impl TrackContentApp {
                         }
                     }
                 }
-                if self.capcut.notes_scope == loaded.notes_scope {
-                    match loaded.notes_raw.as_deref() {
-                        Some(raw) => match serde_json::from_str::<BTreeMap<u64, String>>(raw) {
-                            Ok(notes) => {
-                                self.capcut.cut_notes = notes;
-                                self.capcut.cut_note = self
-                                    .capcut
-                                    .cut_notes
-                                    .get(&self.capcut.cut_selected)
-                                    .cloned()
-                                    .unwrap_or_default();
-                            }
-                            Err(error) => {
-                                self.capcut.audit_error = Some(format!(
-                                    "Les remarques CapCut locales sont illisibles : {error}"
-                                ))
-                            }
-                        },
-                        None => {}
-                    }
-                }
+                if self.capcut.notes_scope == loaded.notes_scope
+                    && let Some(raw) = loaded.notes_raw.as_deref() { match serde_json::from_str::<BTreeMap<u64, String>>(raw) {
+                        Ok(notes) => {
+                            self.capcut.cut_notes = notes;
+                            self.capcut.cut_note = self
+                                .capcut
+                                .cut_notes
+                                .get(&self.capcut.cut_selected)
+                                .cloned()
+                                .unwrap_or_default();
+                        }
+                        Err(error) => {
+                            self.capcut.audit_error = Some(format!(
+                                "Les remarques CapCut locales sont illisibles : {error}"
+                            ))
+                        }
+                    } }
             }
             "capcut.templates.saved" => {
                 let Ok(templates) =
@@ -1975,7 +1971,7 @@ impl TrackContentApp {
                     );
                 }
                 Database::open()?.set_setting_text(&scope, &raw)?;
-                Ok(Box::new((scope.clone(), result_raw.clone(), cut.clone())))
+                Ok(Box::new((scope.clone(), result_raw.clone(), cut)))
             },
         );
     }

@@ -336,7 +336,7 @@ impl TrackContentApp {
         let studio_content_rect = ui.max_rect();
         install_fonts(ctx);
         let central_panel_rect =
-            egui::Frame::central_panel(&ui.style()).outer_rect(studio_content_rect);
+            egui::Frame::central_panel(ui.style()).outer_rect(studio_content_rect);
         ui.painter()
             .rect_filled(ui.max_rect(), egui::CornerRadius::ZERO, APP_BG());
         super::editing_studio_editor_ui::apply_studio_theme(ui);
@@ -406,11 +406,9 @@ impl TrackContentApp {
             && projects
                 .iter()
                 .any(|project| project.project_id == self.shell.project_id && !project.archived)
-        {
-            if workspace.use_project(&self.shell.project_id) {
+            && workspace.use_project(&self.shell.project_id) {
                 workspace.refresh(true);
             }
-        }
         workspace.ensure_design_board_loaded_for_availability();
         #[cfg(not(windows))]
         let mut selected_project = workspace.project_id.clone();
@@ -2465,11 +2463,11 @@ impl TrackContentApp {
                 && editor.audio_tts_project_id == self.shell.project_id
                 && composition.is_some_and(|composition| {
                     composition.project_id == self.shell.project_id
-                        && project_result.as_ref().map_or(true, |_| {
+                        && project_result.as_ref().is_none_or(|_| {
                             composition.composition_id
                                 == self.workspaces.editing_studio_ui.audio_tts_composition_id
                         })
-                        && project_result.as_ref().map_or(true, |result| {
+                        && project_result.as_ref().is_none_or(|result| {
                             super::editing_studio_audio_ui::project_audio_clip_id(
                                 composition,
                                 &result.audio.sha256,

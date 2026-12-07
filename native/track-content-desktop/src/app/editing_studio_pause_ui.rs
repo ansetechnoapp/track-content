@@ -152,14 +152,13 @@ pub(super) fn pause_review_panel(ui: &mut egui::Ui, workspace: &mut Workspace) {
                     .fill(PANEL_HEADER())
                     .stroke(egui::Stroke::new(1.0, SEPARATOR())),
             );
-            if analyze.clicked() {
-                if let Err(error) = state.start_analysis(
+            if analyze.clicked()
+                && let Err(error) = state.start_analysis(
                     &workspace.composition,
                     &workspace.project_id,
                 ) {
                     state.error = Some(error);
                 }
-            }
             if running {
                 ui.add_space(5.0);
                 ui.horizontal(|ui| {
@@ -340,14 +339,13 @@ pub(super) fn pause_review_panel(ui: &mut egui::Ui, workspace: &mut Workspace) {
                     .fill(if can_apply { ACCENT() } else { PANEL_HEADER() })
                     .stroke(egui::Stroke::new(1.0, SEPARATOR())),
             );
-            if apply.clicked() {
-                if let Err(error) = state.request_apply(
+            if apply.clicked()
+                && let Err(error) = state.request_apply(
                     &workspace.composition,
                     &workspace.project_id,
                 ) {
                     state.error = Some(error);
                 }
-            }
             if full_clip_removal && !state.full_clip_removal_confirmed() {
                 ui.small("Confirme le retrait complet avant d’appliquer ces coupes.");
             } else if !can_apply

@@ -163,9 +163,9 @@ fn parse_record(bytes: &[u8]) -> Result<SessionRecord, String> {
     if bytes.len() > 8192 {
         return Err("Session navigateur trop grande; fichier conservé.".into());
     }
-    let record: SessionRecord = serde_json::from_slice(&bytes)
+    let record: SessionRecord = serde_json::from_slice(bytes)
         .map_err(|e| format!("Session navigateur illisible; fichier conservé : {e}"))?;
-    if !matches!(record.schema_version, 3 | 4 | 5)
+    if !matches!(record.schema_version, 3..=5)
         || record.process_id == 0
         || record.process_created_at == 0
         || (record.schema_version >= 5
@@ -588,14 +588,12 @@ impl FlowBrowser {
                                         CatalogAction::Rename(id) => ("rename", id),
                                     };
                                     let mut action_error = None;
-                                    if kind == "create" {
-                                        if let Some(session) = &self.session {
-                                            if let Err(error) =
-                                                session.component.register_session(&session_id)
-                                            {
-                                                action_error = Some(error);
-                                            }
-                                        }
+                                    if kind == "create"
+                                        && let Some(session) = &self.session
+                                        && let Err(error) =
+                                            session.component.register_session(&session_id)
+                                    {
+                                        action_error = Some(error);
                                     }
                                     self.catalog_action_result = Some(match action_error {
                                         Some(error) => Err(error),
@@ -1038,16 +1036,58 @@ impl FlowBrowser {
         self.refresh_download_project_context(&self.active_project_id.clone());
     }
 
-    #[cfg(feature = "gui-diagnostics")]
     pub fn diagnostic_state(&self) -> serde_json::Value {
+        let (selected_count, picking, download_retry_available, connected, phase_busy) =
+            match self.controller.as_ref() {
+                Some(controller) => (
+                    controller.state.selection_ids.as_ref().map_or(0, |ids| ids.len()),
+                    controller.state.phase.picking(),
+                    controller.state.download_retry_available,
+                    controller.state.connected,
+                    controller.state.phase.busy(),
+                ),
+                None => (0, false, false, false, false),
+            };
+        let target_project = self.target_project.as_ref().map(|target| {
+            serde_json::json!({
+                "projectId": target.project_id,
+                "title": target.title,
+                "importBlockReason": target.import_block_reason
+            })
+        });
+        let presentation_phase = self
+            .session
+            .as_ref()
+            .map(|session| session.component.presentation_phase())
+            .unwrap_or(embed::protocol::PresentationPhase::Hidden);
         serde_json::json!({
             "controlled": self.controlled,
             "pending_open": self.pending_open,
             "closing": self.closing_started.is_some(),
+            "closingTimedOut": self.closing_started.is_some_and(|started| started.elapsed() >= CLOSE_TIMEOUT),
             "requested_url": self.requested_url,
             "status": self.status,
             "has_session": self.session.is_some(),
-            "has_controller": self.controller.is_some()
+            "has_controller": self.controller.is_some(),
+            "nativeNavigationReady": self.native_navigation_ready(),
+            "navigationReady": self.navigation_ready(),
+            "navigationLocked": self.navigation_locked(),
+            "controlsReady": self.controls_ready(),
+            "picking": picking,
+            "selectedCount": selected_count,
+            "downloadRetryAvailable": download_retry_available,
+            "presentationPhase": presentation_phase,
+            "presentationError": self.error_feedback,
+            "controllerNotice": self.controller.as_ref().map(|controller| controller.state.notice.clone()).filter(|v| !v.is_empty()),
+            "controllerError": self.controller.as_ref().and_then(|controller| controller.state.error.clone()),
+            "targetProject": target_project,
+            "pendingImport": self.controller.as_ref().and_then(|controller| controller.state.pending_import.as_ref()).map(|pending| serde_json::json!({
+                "projectId": pending.project_id,
+                "operationId": pending.operation_id
+            })),
+            "importReport": self.controller.as_ref().and_then(|controller| controller.state.import_report.clone()),
+            "busy": phase_busy,
+            "connected": connected
         })
     }
 
@@ -1186,7 +1226,7 @@ impl FlowBrowser {
                         );
                         self.apply_native_download_effects();
                         self.target_project = Some(context.target);
-                        self.refresh_download_project_context(&project_id);
+                        self.refresh_download_project_context(project_id);
                     }
                 }
                 Ok(Some(Err(error))) | Err(error) => {
@@ -1205,16 +1245,15 @@ impl FlowBrowser {
             if !same_selection {
                 self.import_after_project_choice = None;
                 self.status = "La sélection a changé ou a été réinitialisée. Vérifie les médias, puis relance l’import.".to_owned();
-            } else if self.has_current_project_context() {
-                if let (Some(controller), Some(project)) =
+            } else if self.has_current_project_context()
+                && let (Some(controller), Some(project)) =
                     (self.controller.as_mut(), self.project.as_ref())
-                {
-                    controller.send(controller::Command::ImportDeferred {
-                        project: project.clone(),
-                        expected_selection_ids: selection_ids.clone(),
-                    })?;
-                    self.import_after_project_choice = None;
-                }
+            {
+                controller.send(controller::Command::ImportDeferred {
+                    project: project.clone(),
+                    expected_selection_ids: selection_ids.clone(),
+                })?;
+                self.import_after_project_choice = None;
             }
         }
 
@@ -1814,6 +1853,15 @@ impl FlowBrowser {
                 .controller
                 .as_ref()
                 .is_some_and(|c| c.state.connected && !c.state.phase.busy())
+    }
+    pub fn toggle_media_picker(&mut self) -> Result<(), String> {
+        let controller = self.controller.as_mut().ok_or("Le contrôleur Flow n’est pas prêt.")?;
+        let next = !controller.state.phase.picking();
+        controller.send(controller::Command::Picker(next))
+    }
+    pub fn retry_downloads(&mut self) -> Result<(), String> {
+        let controller = self.controller.as_mut().ok_or("Le contrôleur Flow n’est pas prêt.")?;
+        controller.send(controller::Command::RetryDownloads)
     }
     pub fn import_busy(&self) -> bool {
         self.native_downloads.busy()
@@ -2445,6 +2493,7 @@ impl FlowBrowser {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn sync(
         &mut self,
         ctx: &egui::Context,
@@ -2510,12 +2559,11 @@ impl FlowBrowser {
             self.closing_error = Some(error.clone());
             return Err(error);
         }
-        if let Err(error) = startup_result {
-            return Err(error);
-        }
+        startup_result?;
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn sync_session(
         &mut self,
         ctx: &egui::Context,
@@ -2690,14 +2738,12 @@ impl FlowBrowser {
         if !restore_pending
             && let Some(url) = self.pending_navigation_url.clone()
             && let Some(page_id) = active_page_id
-        {
-            if let Some(session) = self.session.as_mut() {
-                session.component.navigate(page_id, url.clone())?;
-                self.requested_url = url;
-                self.pending_navigation_url = None;
-                self.pending_open = false;
-                self.set_status("Navigation ouverte dans la session CEF préparée.");
-            }
+            && let Some(session) = self.session.as_mut() {
+            session.component.navigate(page_id, url.clone())?;
+            self.requested_url = url;
+            self.pending_navigation_url = None;
+            self.pending_open = false;
+            self.set_status("Navigation ouverte dans la session CEF préparée.");
         }
         self.persist_pages(false)?;
         let current_project_context = self.has_current_project_context();
@@ -2839,32 +2885,34 @@ mod tests {
     };
 
     fn failed_five_page_startup() -> FlowBrowser {
-        let mut browser = FlowBrowser::default();
-        browser.startup_pages = vec![
-            PageState {
-                url: "https://example.org/one".to_owned(),
-                session_id: DEFAULT_SESSION_ID.to_owned(),
-            },
-            PageState {
-                url: "https://example.org/two".to_owned(),
-                session_id: "work".to_owned(),
-            },
-            PageState {
-                url: "https://example.org/three".to_owned(),
-                session_id: DEFAULT_SESSION_ID.to_owned(),
-            },
-            PageState {
-                url: "https://example.org/four".to_owned(),
-                session_id: "research".to_owned(),
-            },
-            PageState {
-                url: "https://example.org/five".to_owned(),
-                session_id: "work".to_owned(),
-            },
-        ];
-        browser.startup_active_index = 3;
-        browser.requested_url = "https://example.org/four".to_owned();
-        browser.restore_on_next_open = false;
+        let mut browser = FlowBrowser {
+            startup_pages: vec![
+                PageState {
+                    url: "https://example.org/one".to_owned(),
+                    session_id: DEFAULT_SESSION_ID.to_owned(),
+                },
+                PageState {
+                    url: "https://example.org/two".to_owned(),
+                    session_id: "work".to_owned(),
+                },
+                PageState {
+                    url: "https://example.org/three".to_owned(),
+                    session_id: DEFAULT_SESSION_ID.to_owned(),
+                },
+                PageState {
+                    url: "https://example.org/four".to_owned(),
+                    session_id: "research".to_owned(),
+                },
+                PageState {
+                    url: "https://example.org/five".to_owned(),
+                    session_id: "work".to_owned(),
+                },
+            ],
+            startup_active_index: 3,
+            requested_url: "https://example.org/four".to_owned(),
+            restore_on_next_open: false,
+            ..FlowBrowser::default()
+        };
         assert!(browser.schedule_startup_retry());
         browser.pending_open = false;
         browser.set_error_feedback("Chromium startup failed again");
@@ -2955,19 +3003,21 @@ mod tests {
 
     #[test]
     fn flow_import_requires_a_verified_context_for_the_active_project() {
-        let mut browser = FlowBrowser::default();
-        browser.active_project_id = "project-a".to_owned();
-        browser.project = Some(media_import::Project {
-            project_id: "project-a".to_owned(),
-            title: "Project A".to_owned(),
-            revision: Some(4),
-            draft_id: Some("draft-a".to_owned()),
-        });
-        browser.target_project = Some(media_import::ProjectTarget {
-            project_id: "project-a".to_owned(),
-            title: "Project A".to_owned(),
-            import_block_reason: None,
-        });
+        let mut browser = FlowBrowser {
+            active_project_id: "project-a".to_owned(),
+            project: Some(media_import::Project {
+                project_id: "project-a".to_owned(),
+                title: "Project A".to_owned(),
+                revision: Some(4),
+                draft_id: Some("draft-a".to_owned()),
+            }),
+            target_project: Some(media_import::ProjectTarget {
+                project_id: "project-a".to_owned(),
+                title: "Project A".to_owned(),
+                import_block_reason: None,
+            }),
+            ..FlowBrowser::default()
+        };
         assert!(browser.has_current_project_context());
 
         browser.project_poll_error = Some("registry unavailable".to_owned());
@@ -3019,11 +3069,13 @@ mod tests {
 
     #[test]
     fn failed_snapshot_load_preserves_the_file_and_unblocks_requested_url() {
-        let mut browser = FlowBrowser::default();
-        browser.session_generation = 7;
-        browser.snapshot_restore_generation = Some(7);
-        browser.restore_on_next_open = false;
-        browser.pending_open = true;
+        let mut browser = FlowBrowser {
+            session_generation: 7,
+            snapshot_restore_generation: Some(7),
+            restore_on_next_open: false,
+            pending_open: true,
+            ..FlowBrowser::default()
+        };
         browser.apply_snapshot_io_result(SnapshotIoResult {
             request: SnapshotIoRequest::Load { generation: 7 },
             result: Err("permission denied".into()),
@@ -3097,24 +3149,26 @@ mod tests {
 
     #[test]
     fn mode_change_during_startup_preserves_restored_tabs_until_cef_reports_pages() {
-        let mut browser = FlowBrowser::default();
-        browser.pending_open = true;
-        browser.requested_url = "https://example.org/active".to_owned();
-        browser.startup_pages = vec![
-            PageState {
-                url: "https://example.org/first".to_owned(),
-                session_id: DEFAULT_SESSION_ID.to_owned(),
-            },
-            PageState {
-                url: "https://example.org/second".to_owned(),
-                session_id: DEFAULT_SESSION_ID.to_owned(),
-            },
-            PageState {
-                url: "https://example.org/active".to_owned(),
-                session_id: "work".to_owned(),
-            },
-        ];
-        browser.startup_active_index = 2;
+        let mut browser = FlowBrowser {
+            pending_open: true,
+            requested_url: "https://example.org/active".to_owned(),
+            startup_pages: vec![
+                PageState {
+                    url: "https://example.org/first".to_owned(),
+                    session_id: DEFAULT_SESSION_ID.to_owned(),
+                },
+                PageState {
+                    url: "https://example.org/second".to_owned(),
+                    session_id: DEFAULT_SESSION_ID.to_owned(),
+                },
+                PageState {
+                    url: "https://example.org/active".to_owned(),
+                    session_id: "work".to_owned(),
+                },
+            ],
+            startup_active_index: 2,
+            ..FlowBrowser::default()
+        };
 
         browser.switch_mode(true).unwrap();
 

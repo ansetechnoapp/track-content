@@ -314,8 +314,8 @@ impl TrackContentApp {
             right.timestamp_ms.cmp(&left.timestamp_ms)
         });
 
-        if self.shell.operations_selection.is_empty() {
-            if let Some(run_id) = self
+        if self.shell.operations_selection.is_empty()
+            && let Some(run_id) = self
                 .scripts
                 .run
                 .as_ref()
@@ -324,7 +324,6 @@ impl TrackContentApp {
             {
                 self.shell.operations_selection = format!("script:{run_id}");
             }
-        }
 
         ui.small(format!(
             "{} entrée(s) affichée(s) · {} plan(s) natif(s) · {} script(s) dans le périmètre actif",

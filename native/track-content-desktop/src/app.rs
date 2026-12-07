@@ -4,6 +4,10 @@ mod agent_audio_tts;
 mod agent_audio_analysis_live;
 #[path = "app/agent_context_share.rs"]
 mod agent_context_share;
+pub(crate) use agent_context_share::{
+    ComparisonExampleTarget, ComparisonShareReceipt, share_comparison_bundle_sync,
+    share_composition_selection_sync, share_review_instant_sync,
+};
 #[path = "app/agent_scripts/mod.rs"]
 mod agent_scripts;
 #[path = "app/agent_runtime_input.rs"]
@@ -43,7 +47,7 @@ mod application_shutdown;
 #[path = "app/artifact_preview_ui.rs"]
 mod artifact_preview_ui;
 #[path = "app/audacity_sources_support.rs"]
-mod audacity_sources_support;
+pub(crate) mod audacity_sources_support;
 #[path = "app/capcut_motion_templates_ui.rs"]
 mod capcut_motion_templates_ui;
 #[path = "app/capcut_support.rs"]
@@ -191,7 +195,7 @@ const VIDEO_PREVIEW_FPS: u64 = 15;
 const VIDEO_PREVIEW_DURATION_MS: u64 = 5_000;
 #[cfg(test)]
 const VIDEO_PREVIEW_LAST_FRAME_MS: u64 =
-    VIDEO_PREVIEW_DURATION_MS - (1_000 + VIDEO_PREVIEW_FPS - 1) / VIDEO_PREVIEW_FPS;
+    VIDEO_PREVIEW_DURATION_MS - 1_000_u64.div_ceil(VIDEO_PREVIEW_FPS);
 
 fn read_video_rgba_frame(reader: &mut impl Read, frame: &mut [u8]) -> std::io::Result<bool> {
     let mut filled = 0;
@@ -262,7 +266,7 @@ impl VideoPreviewPlayer {
 
     fn last_seek_ms(&self) -> u64 {
         self.active_duration_ms()
-            .saturating_sub((1_000 + VIDEO_PREVIEW_FPS - 1) / VIDEO_PREVIEW_FPS)
+            .saturating_sub(1_000_u64.div_ceil(VIDEO_PREVIEW_FPS))
     }
 }
 
@@ -1214,6 +1218,7 @@ fn voice_tts_batch_result_artifacts(
     Ok(artifacts)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn voice_tts_result_artifacts(
     result: &Value,
     project_id: &str,
@@ -2267,14 +2272,13 @@ impl eframe::App for TrackContentApp {
             self.artifacts.image_preview_artifact_id.clear();
             self.artifacts.image_preview_tool_id.clear();
         }
-        if self.artifacts.io.audio_project_mismatch(&self.shell.project_id) {
-            if let Err(error) = self.close_artifact_audio_preview() {
+        if self.artifacts.io.audio_project_mismatch(&self.shell.project_id)
+            && let Err(error) = self.close_artifact_audio_preview() {
                 self.artifacts.audio_preview_name = None;
                 self.artifacts.audio_preview_error = Some(format!(
                     "Aperçu audio du projet précédent fermé : {error}"
                 ));
             }
-        }
         if self.shell.screen != Screen::EditingStudio
             || self.workspaces.editing_studio_ui.view != app_state::EditingStudioView::AudioWorkshop
         {
@@ -2544,8 +2548,8 @@ impl eframe::App for TrackContentApp {
         let mut studio_player_rect = None;
         let mut hyperframes_browser_rect = None;
         let mut studio_project_picker_open = false;
-        if self.shell.screen != Screen::Browser {
-            if let Some(panel) = self.render_work_panel(ctx, &mut sites_browser_rect) {
+        if self.shell.screen != Screen::Browser
+            && let Some(panel) = self.render_work_panel(ctx, &mut sites_browser_rect) {
                 if let Some(width) = panel.resized_width {
                     self.shell.layout_preferences.set_panel_width(width);
                     self.mark_layout_preferences_dirty();
@@ -2563,7 +2567,6 @@ impl eframe::App for TrackContentApp {
                     self.refresh_operations();
                 }
             }
-        }
         if self.shell.screen == Screen::Browser || !self.workspaces.panel.expanded {
             let workspace_frame = match self.shell.screen {
                 Screen::Browser => egui::Frame::new()
@@ -2866,11 +2869,9 @@ impl eframe::App for TrackContentApp {
             && !audio_workspace_open
             && self.artifacts.audio_preview_name.is_some()
             && (self.artifacts.audio_preview_loading || self.artifacts.audio_player.is_open())
-        {
-            if let Err(error) = self.close_artifact_audio_preview() {
+            && let Err(error) = self.close_artifact_audio_preview() {
                 eprintln!("Échec de fermeture de l’aperçu audio Desktop : {error}");
             }
-        }
         self.flush_layout_preferences(ctx);
         self.prepare_studio_render_surface(ctx, frame);
         self.sync_active_tab_from_screen();

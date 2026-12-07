@@ -1,5 +1,7 @@
+mod limits;
+mod scope;
+
 use std::{
-    collections::HashSet,
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -16,16 +18,18 @@ use eframe::egui;
 use serde_json::{Value, json};
 
 use super::Workspace;
-use crate::agent_runtime::contract::{
-    STUDIO_PREVIEW_AUTO_DURATION_US, STUDIO_PREVIEW_AUTO_THRESHOLD_US, STUDIO_PREVIEW_MAX_RANGE_US,
-    STUDIO_PREVIEW_RANGE_UNSPECIFIED_US,
+#[cfg(test)]
+use crate::agent_runtime::contract::STUDIO_PREVIEW_RANGE_UNSPECIFIED_US;
+use crate::editing_studio::{Composition, CompositionRenderEngine, Version};
+#[cfg(test)]
+use limits::preview_encoded_dimensions;
+use limits::{
+    preview_encoded_dimensions_with_limit, resolve_preview_range, safe_component, safe_file_stem,
+    validate_preview_range, validate_render_limits, validate_render_limits_for_duration,
 };
-use crate::editing_studio::{Composition, CompositionRenderEngine, MotionAnchorKind, Version};
+use scope::{has_visible_visual_content, scope_preview_composition};
 
-const MAX_RENDER_SECONDS: f64 = 3_600.0;
-const MAX_RENDER_FRAMES: u128 = 216_000;
-const MAX_RENDER_BYTES: f64 = 24.0 * 1024.0 * 1024.0 * 1024.0;
-
+#[derive(Default)]
 pub struct CompositionRenderState {
     pub status: Option<CompositionRenderStatus>,
     // A worker may still be cancelling after the active project changes.
@@ -163,6 +167,7 @@ impl QueuedCompositionSnapshot {
 }
 
 #[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)]
 enum RenderWorkerResult {
     Published(Version),
     Preview,
@@ -172,208 +177,6 @@ enum RenderWorkerResult {
 struct PreviewHandle {
     pub run_id: String,
     pub report_path: PathBuf,
-}
-
-impl Default for CompositionRenderState {
-    fn default() -> Self {
-        Self {
-            status: None,
-            status_project_id: None,
-            receiver: None,
-            command_sender: None,
-            manifest_path: None,
-            raw_path: None,
-            output_path: None,
-            report_path: None,
-            worker_report_path: None,
-            composition: None,
-            preview_spec: None,
-            preview_edit_revision: None,
-            cancelled: None,
-            pending_full_render: None,
-            finalizing: false,
-            finalization_fallback: None,
-            residual_artifacts: Vec::new(),
-        }
-    }
-}
-
-fn scope_preview_composition(
-    composition: &Composition,
-    track_ids: &[String],
-) -> Result<Composition, String> {
-    if track_ids.is_empty() {
-        return Err("Sélectionne au moins une piste pour le rendu test.".into());
-    }
-    if track_ids.iter().any(|track_id| {
-        !composition
-            .tracks
-            .iter()
-            .any(|track| track.track_id == *track_id)
-    }) {
-        return Err("Une piste du périmètre In/Out n’existe plus dans le montage actif.".into());
-    }
-    let mut scoped = composition.clone();
-    for track in &mut scoped.tracks {
-        if !track_ids.iter().any(|track_id| track_id == &track.track_id) {
-            track.visible = false;
-            track.muted = true;
-        }
-    }
-    let is_in_scope = |track_id: &str| {
-        track_ids
-            .iter()
-            .any(|selected| selected.as_str() == track_id)
-    };
-    // Disabled clips are dropped rather than flagged: every renderer, current or legacy, then
-    // excludes them without having to understand `disabled_clip_ids`.
-    scoped
-        .video_clips
-        .retain(|clip| is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id));
-    scoped
-        .image_clips
-        .retain(|clip| is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id));
-    scoped
-        .text_clips
-        .retain(|clip| is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id));
-    scoped
-        .graphic_clips
-        .retain(|clip| is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id));
-    scoped
-        .quiz_clips
-        .retain(|clip| is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id));
-    scoped
-        .audio_clips
-        .retain(|clip| is_in_scope(&clip.track_id) && !composition.clip_is_disabled(&clip.clip_id));
-    scoped.image_sequencers.retain(|instance| {
-        is_in_scope(&instance.track_id) && !composition.clip_is_disabled(&instance.instance_id)
-    });
-    scoped.disabled_clip_ids.clear();
-
-    let video_clip_ids = scoped
-        .video_clips
-        .iter()
-        .map(|clip| clip.clip_id.clone())
-        .collect::<HashSet<_>>();
-    let visual_clip_ids = scoped
-        .video_clips
-        .iter()
-        .map(|clip| clip.clip_id.clone())
-        .chain(scoped.image_clips.iter().map(|clip| clip.clip_id.clone()))
-        .chain(scoped.quiz_clips.iter().map(|clip| clip.clip_id.clone()))
-        .collect::<HashSet<_>>();
-    let clip_ids = scoped
-        .video_clips
-        .iter()
-        .map(|clip| clip.clip_id.clone())
-        .chain(scoped.image_clips.iter().map(|clip| clip.clip_id.clone()))
-        .chain(scoped.text_clips.iter().map(|clip| clip.clip_id.clone()))
-        .chain(scoped.graphic_clips.iter().map(|clip| clip.clip_id.clone()))
-        .chain(scoped.quiz_clips.iter().map(|clip| clip.clip_id.clone()))
-        .chain(scoped.audio_clips.iter().map(|clip| clip.clip_id.clone()))
-        .chain(
-            scoped
-                .image_sequencers
-                .iter()
-                .map(|instance| instance.instance_id.clone()),
-        )
-        .collect::<HashSet<_>>();
-    scoped
-        .video_playback_rates
-        .retain(|clip_id, _| video_clip_ids.contains(clip_id));
-    scoped
-        .video_fit_modes
-        .retain(|clip_id, _| video_clip_ids.contains(clip_id));
-    scoped
-        .source_audio_muted_clip_ids
-        .retain(|clip_id| video_clip_ids.contains(clip_id));
-    scoped
-        .visual_fit_modes
-        .retain(|clip_id, _| visual_clip_ids.contains(clip_id));
-    scoped
-        .canvas_background_modes
-        .retain(|clip_id, _| visual_clip_ids.contains(clip_id));
-    scoped
-        .canvas_background_colors
-        .retain(|clip_id, _| visual_clip_ids.contains(clip_id));
-    scoped
-        .clip_effects
-        .retain(|clip_id, _| visual_clip_ids.contains(clip_id));
-    scoped
-        .clip_blend_modes
-        .retain(|clip_id, _| visual_clip_ids.contains(clip_id));
-    scoped
-        .clip_masks
-        .retain(|clip_id, _| visual_clip_ids.contains(clip_id));
-    for group in &mut scoped.transform_groups {
-        group
-            .member_clip_ids
-            .retain(|member_id| visual_clip_ids.contains(member_id));
-    }
-    scoped
-        .transform_groups
-        .retain(|group| !group.member_clip_ids.is_empty());
-    let group_ids = scoped
-        .transform_groups
-        .iter()
-        .map(|group| group.group_id.clone())
-        .collect::<HashSet<_>>();
-    scoped
-        .keyframes
-        .retain(|keyframe| clip_ids.contains(&keyframe.clip_id) || group_ids.contains(&keyframe.clip_id));
-    scoped
-        .text_audio
-        .treatments
-        .retain(|treatment| clip_ids.contains(&treatment.clip_id));
-    scoped
-        .text_audio
-        .decorations
-        .retain(|decoration| clip_ids.contains(&decoration.clip_id));
-    scoped
-        .text_audio
-        .audio
-        .retain(|treatment| clip_ids.contains(&treatment.clip_id));
-    scoped
-        .text_audio
-        .animations
-        .retain(|animation| clip_ids.contains(&animation.clip_id));
-    for passage in &mut scoped.text_audio.passages {
-        passage
-            .linked_clip_ids
-            .retain(|clip_id| clip_ids.contains(clip_id));
-    }
-    scoped.text_audio.motion_elements.retain(|element| {
-        element.anchor.kind != MotionAnchorKind::Clip
-            || element
-                .anchor
-                .clip_id
-                .as_ref()
-                .is_some_and(|clip_id| clip_ids.contains(clip_id))
-    });
-    Ok(scoped)
-}
-
-fn has_visible_visual_content(composition: &Composition) -> bool {
-    composition
-        .tracks
-        .iter()
-        .filter(|track| track.visible)
-        .any(|track| {
-            composition.video_clips.iter().any(|clip| {
-                clip.track_id == track.track_id && !composition.clip_is_disabled(&clip.clip_id)
-            }) || composition.image_clips.iter().any(|clip| {
-                clip.track_id == track.track_id && !composition.clip_is_disabled(&clip.clip_id)
-            }) || composition.text_clips.iter().any(|clip| {
-                clip.track_id == track.track_id && !composition.clip_is_disabled(&clip.clip_id)
-            }) || composition.graphic_clips.iter().any(|clip| {
-                clip.track_id == track.track_id && !composition.clip_is_disabled(&clip.clip_id)
-            }) || composition.quiz_clips.iter().any(|clip| {
-                clip.track_id == track.track_id && !composition.clip_is_disabled(&clip.clip_id)
-            }) || composition.image_sequencers.iter().any(|instance| {
-                instance.track_id == track.track_id
-                    && !composition.clip_is_disabled(&instance.instance_id)
-            })
-        })
 }
 
 impl CompositionRenderState {
@@ -751,9 +554,7 @@ impl CompositionRenderState {
     }
 
     fn preview_stale_reason(&self, workspace: &Workspace) -> Option<String> {
-        if self.preview_spec.is_none() {
-            return None;
-        }
+        self.preview_spec.as_ref()?;
         let (Some(started), Some(started_edit_revision)) =
             (self.composition.as_ref(), self.preview_edit_revision)
         else {
@@ -1391,6 +1192,7 @@ fn resolve_preview_session_id(project_id: &str) -> Result<String, String> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn preview_snapshot_is_current(
     started: &Composition,
     started_edit_revision: u64,
@@ -1559,10 +1361,9 @@ fn finalize_render(
     cancelled: bool,
 ) -> FinalizedRender {
     let mut residual_artifacts = Vec::new();
-    if matches!(result, Ok(RenderWorkerResult::Preview)) {
-        if let Err(error) = publish_preview_report(&job, &mut residual_artifacts) {
-            result = Err(error);
-        }
+    if matches!(result, Ok(RenderWorkerResult::Preview))
+        && let Err(error) = publish_preview_report(&job, &mut residual_artifacts) {
+        result = Err(error);
     }
 
     let succeeded = result.is_ok();
@@ -2134,227 +1935,6 @@ fn supervise_render_process(
     Ok(RenderWorkerResult::Published(version))
 }
 
-fn safe_component(value: &str) -> Result<String, String> {
-    if value.is_empty()
-        || value.len() > 120
-        || !value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-    {
-        return Err(
-            "L’identifiant du projet ou du montage ne peut pas former un chemin sûr.".into(),
-        );
-    }
-    Ok(value.to_owned())
-}
-
-fn validate_render_limits(composition: &Composition, is_preview: bool) -> Result<(), String> {
-    validate_render_limits_for_duration(composition, is_preview, None)
-}
-
-fn validate_render_limits_for_duration(
-    composition: &Composition,
-    is_preview: bool,
-    rendered_duration_us: Option<i64>,
-) -> Result<(), String> {
-    if composition.render_engine == CompositionRenderEngine::Hyperframes
-        && composition
-            .video_clips
-            .iter()
-            .any(|clip| (composition.video_playback_rate(&clip.clip_id) - 1.0).abs() > f64::EPSILON)
-    {
-        return Err(
-            "HyperFrames ne prend pas encore en charge la vitesse variable des clips vidéo.".into(),
-        );
-    }
-    if composition.render_engine == CompositionRenderEngine::Hyperframes
-        && composition.audio_clips.len() > 48
-    {
-        return Err("HyperFrames accepte au plus 48 clips audio sources par rendu.".into());
-    }
-    if !is_preview
-        && composition.render_engine == CompositionRenderEngine::PixiWebcodecs
-        && !composition.text_audio.motion_elements.is_empty()
-    {
-        return Err(
-            "L’export final avec motion design reste bloqué jusqu’à la validation visuelle du parcours PixiJS/WebGL 2/WebCodecs.".into(),
-        );
-    }
-    let width = composition.width;
-    let height = composition.height;
-    let minimum_side = if is_preview { 2 } else { 360 };
-    let maximum_side = if is_preview { 8192 } else { 3840 };
-    if width < minimum_side
-        || height < minimum_side
-        || width > maximum_side
-        || height > maximum_side
-        || (!is_preview && (width % 2 != 0 || height % 2 != 0))
-    {
-        let mode = if is_preview {
-            "La source de l’aperçu"
-        } else {
-            "La résolution du rendu final"
-        };
-        let constraint = if is_preview {
-            "doit avoir des côtés entiers"
-        } else {
-            "doit être paire et avoir des côtés"
-        };
-        return Err(format!(
-            "{mode} {constraint} compris entre {minimum_side} et {maximum_side} px."
-        ));
-    }
-
-    let fps_num = composition.fps_num;
-    let fps_den = composition.fps_den;
-    let fps = f64::from(fps_num) / f64::from(fps_den);
-    if fps_num == 0 || fps_den == 0 || !fps.is_finite() || fps < 1.0 || fps > 60.0 {
-        return Err(
-            "La cadence du rendu doit être comprise entre 1 et 60 images par seconde.".into(),
-        );
-    }
-
-    let duration_us = rendered_duration_us
-        .unwrap_or_else(|| composition.duration_us())
-        .max(0) as u128;
-    let denominator = 1_000_000_u128 * u128::from(fps_den);
-    let numerator = duration_us * u128::from(fps_num);
-    let frame_count = numerator.div_ceil(denominator);
-    let duration_seconds = frame_count as f64 * f64::from(fps_den) / f64::from(fps_num);
-    if frame_count == 0 || frame_count > MAX_RENDER_FRAMES || duration_seconds > MAX_RENDER_SECONDS
-    {
-        return Err("La durée du rendu doit être comprise entre une image et 60 minutes.".into());
-    }
-
-    let (encoded_width, encoded_height) = if is_preview {
-        preview_encoded_dimensions_with_limit(
-            width,
-            height,
-            composition
-                .text_audio
-                .creative
-                .cost_profile
-                .preview_short_side_px(),
-        )?
-    } else {
-        (width, height)
-    };
-    let estimated_video_bytes =
-        f64::from(encoded_width) * f64::from(encoded_height) * fps * 0.24 * duration_seconds / 8.0
-            * 1.25;
-    if !estimated_video_bytes.is_finite() || estimated_video_bytes > MAX_RENDER_BYTES * 0.8 {
-        return Err("Le flux H.264 temporaire estimé dépasserait la limite de 24 Gio. Réduis la résolution ou la durée du montage.".into());
-    }
-
-    let mut video_clips = composition.video_clips.iter().collect::<Vec<_>>();
-    video_clips.sort_by(|left, right| {
-        left.track_id
-            .cmp(&right.track_id)
-            .then_with(|| left.start_us.cmp(&right.start_us))
-            .then_with(|| left.duration_us.cmp(&right.duration_us))
-    });
-    for pair in video_clips.windows(2) {
-        if pair[0].track_id == pair[1].track_id
-            && pair[1].start_us < pair[0].start_us.saturating_add(pair[0].duration_us)
-        {
-            return Err(
-                "La composition contient des clips vidéo qui se chevauchent; déplace-les avant le rendu."
-                    .into(),
-            );
-        }
-    }
-    Ok(())
-}
-
-/// Règle jumelle de `tools/render-dimensions.mjs` : mise à l’échelle uniforme,
-/// sans agrandissement, petit côté plafonné par le profil (360/450/540 px), grand côté à 3840 px,
-/// sortie paire. Refuse les sources extrêmes si l’arrondi demanderait un
-/// agrandissement pour atteindre le minimum encodable de 2 px.
-#[cfg(test)]
-fn preview_encoded_dimensions(width: u32, height: u32) -> Result<(u32, u32), String> {
-    preview_encoded_dimensions_with_limit(width, height, 360)
-}
-
-fn preview_encoded_dimensions_with_limit(
-    width: u32,
-    height: u32,
-    max_short_side_px: u32,
-) -> Result<(u32, u32), String> {
-    if width < 2 || height < 2 || width > 8192 || height > 8192 {
-        return Err("La source de l’aperçu doit mesurer entre 2 et 8192 px par côté.".into());
-    }
-    let short_side = f64::from(width.min(height));
-    let long_side = f64::from(width.max(height));
-    let scale = (f64::from(max_short_side_px) / short_side)
-        .min(3840.0 / long_side)
-        .min(1.0);
-    let scaled_width = f64::from(width) * scale;
-    let scaled_height = f64::from(height) * scale;
-    if scaled_width < 2.0 || scaled_height < 2.0 {
-        return Err(
-            "L’aperçu ne peut pas respecter le ratio source tout en gardant au moins 2 px par côté.".into(),
-        );
-    }
-    let even_nearest_without_upscale = |scaled: f64, source: u32| {
-        let nearest = (scaled / 2.0).round() * 2.0;
-        (nearest as u32).min((source / 2) * 2)
-    };
-    let encoded = (
-        even_nearest_without_upscale(scaled_width, width),
-        even_nearest_without_upscale(scaled_height, height),
-    );
-    if encoded.0 < 2 || encoded.1 < 2 || encoded.0 > 3840 || encoded.1 > 3840 {
-        return Err(
-            "L’aperçu ne peut pas respecter le ratio source dans les dimensions encodables.".into(),
-        );
-    }
-    Ok(encoded)
-}
-
-fn resolve_preview_range(
-    composition: &Composition,
-    preview: &mut PreviewSpec,
-) -> Result<(), String> {
-    if preview.start_us == STUDIO_PREVIEW_RANGE_UNSPECIFIED_US
-        && preview.end_us == STUDIO_PREVIEW_RANGE_UNSPECIFIED_US
-    {
-        let duration_us = composition.duration_us();
-        if duration_us <= STUDIO_PREVIEW_AUTO_THRESHOLD_US {
-            return Err(
-                "Indique une plage de preview; l’aperçu automatique de 180 secondes est réservé aux compositions de plus de 10 minutes.".into(),
-            );
-        }
-        preview.start_us = 0;
-        preview.end_us = duration_us.min(STUDIO_PREVIEW_AUTO_DURATION_US);
-    }
-    Ok(())
-}
-
-fn validate_preview_range(composition: &Composition, preview: &PreviewSpec) -> Result<(), String> {
-    if preview.start_us < 0
-        || preview.end_us <= preview.start_us
-        || preview.end_us.saturating_sub(preview.start_us) > STUDIO_PREVIEW_MAX_RANGE_US
-        || preview.source_duration_us != composition.duration_us()
-        || preview.end_us > preview.source_duration_us
-    {
-        return Err(
-            "Le preview doit rester dans la composition et couvrir de 1 à 180 secondes.".into(),
-        );
-    }
-    if preview.frame_times_us.len() > 120
-        || preview
-            .frame_times_us
-            .iter()
-            .any(|time| *time < preview.start_us || *time >= preview.end_us)
-    {
-        return Err(
-            "Les images ciblées doivent rester dans la plage et ne pas dépasser 120 instants."
-                .into(),
-        );
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod preview_freshness_tests {
     use super::{
@@ -2423,13 +2003,15 @@ mod preview_freshness_tests {
 
     #[test]
     fn render_status_is_visible_only_for_its_project() {
-        let mut render = super::CompositionRenderState::default();
-        render.status_project_id = Some("project-a".into());
-        render.status = Some(super::CompositionRenderStatus {
-            message: "Le rendu a échoué.".into(),
-            error: Some("Détail de l’échec.".into()),
-            ..super::CompositionRenderStatus::default()
-        });
+        let render = super::CompositionRenderState {
+            status_project_id: Some("project-a".into()),
+            status: Some(super::CompositionRenderStatus {
+                message: "Le rendu a échoué.".into(),
+                error: Some("Détail de l’échec.".into()),
+                ..super::CompositionRenderStatus::default()
+            }),
+            ..super::CompositionRenderState::default()
+        };
 
         assert!(render.status_for_project("project-a").is_some());
         assert!(render.status_for_project("project-b").is_none());
@@ -2438,25 +2020,27 @@ mod preview_freshness_tests {
 
     #[test]
     fn renderer_ownership_requires_exact_active_preview_not_final_render() {
-        let mut render = super::CompositionRenderState::default();
         let mut composition = Composition::blank("project-a", "Preview");
         composition.composition_id = "composition-a".into();
         composition.revision = 7;
-        render.status_project_id = Some("project-a".into());
-        render.status = Some(super::CompositionRenderStatus {
-            run_id: "run-a".into(),
-            running: true,
-            ..super::CompositionRenderStatus::default()
-        });
-        render.composition = Some(composition);
-        render.preview_spec = Some(PreviewSpec {
-            desktop_session_id: "session-a".into(),
-            start_us: 0,
-            end_us: 1_000_000,
-            source_duration_us: 1_000_000,
-            frame_times_us: Vec::new(),
-            track_ids: None,
-        });
+        let mut render = super::CompositionRenderState {
+            status_project_id: Some("project-a".into()),
+            status: Some(super::CompositionRenderStatus {
+                run_id: "run-a".into(),
+                running: true,
+                ..super::CompositionRenderStatus::default()
+            }),
+            composition: Some(composition),
+            preview_spec: Some(PreviewSpec {
+                desktop_session_id: "session-a".into(),
+                start_us: 0,
+                end_us: 1_000_000,
+                source_duration_us: 1_000_000,
+                frame_times_us: Vec::new(),
+                track_ids: None,
+            }),
+            ..super::CompositionRenderState::default()
+        };
 
         assert!(render.is_active_preview_for_project("project-a", "run-a"));
         assert!(render.active_preview_matches("project-a", "composition-a", 7, "run-a"));
@@ -2682,13 +2266,15 @@ mod preview_freshness_tests {
 
     #[test]
     fn active_render_from_another_project_is_still_reported() {
-        let mut render = super::CompositionRenderState::default();
-        render.status_project_id = Some("project-a".into());
-        render.status = Some(super::CompositionRenderStatus {
-            running: true,
-            message: "Annulation du rendu…".into(),
-            ..super::CompositionRenderStatus::default()
-        });
+        let render = super::CompositionRenderState {
+            status_project_id: Some("project-a".into()),
+            status: Some(super::CompositionRenderStatus {
+                running: true,
+                message: "Annulation du rendu…".into(),
+                ..super::CompositionRenderStatus::default()
+            }),
+            ..super::CompositionRenderState::default()
+        };
 
         assert!(render.running_for_other_project("project-b"));
         assert!(!render.running_for_other_project("project-a"));
@@ -2696,13 +2282,15 @@ mod preview_freshness_tests {
 
     #[test]
     fn rejected_start_does_not_replace_a_running_render_status() {
-        let mut render = super::CompositionRenderState::default();
-        render.status_project_id = Some("project-a".into());
-        render.status = Some(super::CompositionRenderStatus {
-            running: true,
-            message: "Préparation du rendu…".into(),
-            ..super::CompositionRenderStatus::default()
-        });
+        let mut render = super::CompositionRenderState {
+            status_project_id: Some("project-a".into()),
+            status: Some(super::CompositionRenderStatus {
+                running: true,
+                message: "Préparation du rendu…".into(),
+                ..super::CompositionRenderStatus::default()
+            }),
+            ..super::CompositionRenderState::default()
+        };
 
         render.set_start_error(
             "Un rendu est déjà en cours dans ce Studio.".into(),
@@ -3170,7 +2758,8 @@ mod work_area_preview_scope_tests {
             duration_us: 2_000_000,
         });
 
-        let preview = scope_preview_composition(&composition, &[video_track_id.clone()]).unwrap();
+        let preview =
+            scope_preview_composition(&composition, std::slice::from_ref(&video_track_id)).unwrap();
 
         assert!(preview.tracks[0].visible);
         assert!(!preview.tracks[1].visible);
@@ -3503,7 +3092,9 @@ mod work_area_preview_scope_tests {
 
         composition.video_clips[1].duration_us = 5_000_000;
         let source_duration_us = composition.duration_us();
-        let scoped = scope_preview_composition(&composition, &[selected_track_id.clone()]).unwrap();
+        let scoped =
+            scope_preview_composition(&composition, std::slice::from_ref(&selected_track_id))
+                .unwrap();
         assert_eq!(scoped.video_clips.len(), 1);
         assert!(scoped.audio_clips.is_empty());
         assert_eq!(scoped.duration_us(), 2_000_000);
@@ -3530,18 +3121,5 @@ mod work_area_preview_scope_tests {
         let audio_limit_error =
             validate_render_limits_for_duration(&composition, false, None).unwrap_err();
         assert!(audio_limit_error.contains("48 clips audio"));
-    }
-}
-
-fn safe_file_stem(value: &str) -> String {
-    let stem = value
-        .chars()
-        .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
-        .take(64)
-        .collect::<String>();
-    if stem.is_empty() {
-        "montage".into()
-    } else {
-        stem
     }
 }

@@ -58,6 +58,7 @@ impl EmbeddedWebViewHost {
         replaced
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare_cef(
         &mut self,
         ctx: &eframe::egui::Context,

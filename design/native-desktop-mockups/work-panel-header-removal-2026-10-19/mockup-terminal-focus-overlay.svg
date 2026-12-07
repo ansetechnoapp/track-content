@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1028" viewBox="0 0 1920 1028">
-  <!-- Enlarger/restaurer, placé entre Effacer et Démarrer/Arrêter. -->
-  <rect x="1856" y="95" width="28" height="28" rx="2" fill="#e6e6e6" stroke="#a6afab"/>
-  <g fill="none" stroke="#4e6061" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M1868.4 104.2h-3.8v3.4 M1871.6 104.2h3.8v3.4 M1864.6 110.4v3.4h3.8 M1875.4 110.4v3.4h-3.8"/>
-  </g>
-</svg>

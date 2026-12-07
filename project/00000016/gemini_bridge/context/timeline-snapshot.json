@@ -8,8 +8,8 @@
     {
       "composition_id": "de77dfcf-61b8-49c2-9d62-4d0d590c64fd",
       "name": "Chronologie 01",
-      "width": 1080,
-      "height": 1920,
+      "width": 1920,
+      "height": 1080,
       "fps_num": 60,
       "fps_den": 1,
       "duration_seconds": 942.97,
@@ -163,6 +163,38 @@
         {
           "track_id": "a9f0e87f-f6d1-48fa-a714-0b5a49ecd7c8",
           "name": "template/quiz-mosaic-pop/V_Options",
+          "visible": true,
+          "muted": false,
+          "locked": false,
+          "clip_count": 9
+        },
+        {
+          "track_id": "8635dfaa-91a4-4071-95d0-25718a653f38",
+          "name": "template/quiz-scoreboard-express/V_Fond",
+          "visible": true,
+          "muted": false,
+          "locked": false,
+          "clip_count": 1
+        },
+        {
+          "track_id": "11305b6e-3450-4100-a1c8-fb4adab9d1ad",
+          "name": "template/quiz-scoreboard-express/V_Scoreboard",
+          "visible": true,
+          "muted": false,
+          "locked": false,
+          "clip_count": 4
+        },
+        {
+          "track_id": "c62073dc-aa4d-4b91-9fff-ac3106a5c554",
+          "name": "template/quiz-scoreboard-express/V_Question",
+          "visible": true,
+          "muted": false,
+          "locked": false,
+          "clip_count": 2
+        },
+        {
+          "track_id": "a45520c8-b392-4f98-9621-d9b40c655e15",
+          "name": "template/quiz-scoreboard-express/V_Options",
           "visible": true,
           "muted": false,
           "locked": false,
@@ -1047,6 +1079,62 @@
           "bold": true
         },
         {
+          "clip_id": "a3b2a959-ac5e-4e93-9566-dc4871971ea3",
+          "track_name": "template/quiz-scoreboard-express/V_Fond",
+          "start_seconds": 0.0,
+          "duration_seconds": 9.0,
+          "start_tc": "00:00.000",
+          "end_tc": "00:09.000",
+          "text": "",
+          "x_percent": 50.0,
+          "y_percent": 50.0,
+          "font_size_px": 8.0,
+          "color_hex": "#FFFFFF",
+          "bold": false
+        },
+        {
+          "clip_id": "5445f1ec-9976-4eb9-9fbc-f0f5aeb3bb75",
+          "track_name": "template/quiz-scoreboard-express/V_Scoreboard",
+          "start_seconds": 0.0,
+          "duration_seconds": 9.0,
+          "start_tc": "00:00.000",
+          "end_tc": "00:09.000",
+          "text": "SCOREBOARD · MANCHE 01",
+          "x_percent": 26.0,
+          "y_percent": 11.0,
+          "font_size_px": 18.0,
+          "color_hex": "#FFFFFF",
+          "bold": true
+        },
+        {
+          "clip_id": "241577d3-9320-49e6-a8df-76cdbd1da36d",
+          "track_name": "template/quiz-scoreboard-express/V_Scoreboard",
+          "start_seconds": 0.12,
+          "duration_seconds": 8.88,
+          "start_tc": "00:00.120",
+          "end_tc": "00:09.000",
+          "text": "+100 PTS",
+          "x_percent": 74.0,
+          "y_percent": 11.0,
+          "font_size_px": 20.0,
+          "color_hex": "#140B1A",
+          "bold": true
+        },
+        {
+          "clip_id": "dc5b735a-05d9-413b-9e7c-f7a9f4d6d63b",
+          "track_name": "template/quiz-scoreboard-express/V_Question",
+          "start_seconds": 0.25,
+          "duration_seconds": 8.75,
+          "start_tc": "00:00.250",
+          "end_tc": "00:09.000",
+          "text": "Quel pays remporte cette manche express ?",
+          "x_percent": 74.0,
+          "y_percent": 24.0,
+          "font_size_px": 32.0,
+          "color_hex": "#FFF7FF",
+          "bold": true
+        },
+        {
           "clip_id": "ca04fabc-748a-45a2-9b92-731a34ecc049",
           "track_name": "template/agent-tree-minimal/V_Typo_Serif",
           "start_seconds": 0.3,
@@ -1075,6 +1163,20 @@
           "bold": true
         },
         {
+          "clip_id": "203d23b1-eea5-4a4e-a382-7d2825462173",
+          "track_name": "template/quiz-scoreboard-express/V_Scoreboard",
+          "start_seconds": 0.4,
+          "duration_seconds": 8.6,
+          "start_tc": "00:00.400",
+          "end_tc": "00:09.000",
+          "text": "",
+          "x_percent": 26.0,
+          "y_percent": 54.0,
+          "font_size_px": 8.0,
+          "color_hex": "#FFFFFF",
+          "bold": false
+        },
+        {
           "clip_id": "text-motion-chev-title-01",
           "track_name": "Titres & indices",
           "start_seconds": 0.45,
@@ -1087,6 +1189,20 @@
           "font_size_px": 78.0,
           "color_hex": "#F5F1E8",
           "bold": true
+        },
+        {
+          "clip_id": "caf7e8b6-00d7-46b6-ae8c-0ba9a5272d39",
+          "track_name": "template/quiz-scoreboard-express/V_Scoreboard",
+          "start_seconds": 0.45,
+          "duration_seconds": 8.55,
+          "start_tc": "00:00.450",
+          "end_tc": "00:09.000",
+          "text": "",
+          "x_percent": 26.0,
+          "y_percent": 54.0,
+          "font_size_px": 8.0,
+          "color_hex": "#FFFFFF",
+          "bold": false
         },
         {
           "clip_id": "343a3f60-e01d-47e8-9dd9-10b6b101f0fb",
@@ -1145,6 +1261,20 @@
           "bold": true
         },
         {
+          "clip_id": "b01601bb-bf1c-4cd4-a5fb-81085cf3ead4",
+          "track_name": "template/quiz-scoreboard-express/V_Options",
+          "start_seconds": 1.3,
+          "duration_seconds": 4.4,
+          "start_tc": "00:01.300",
+          "end_tc": "00:05.700",
+          "text": "A  |  Sénégal",
+          "x_percent": 74.0,
+          "y_percent": 40.0,
+          "font_size_px": 24.0,
+          "color_hex": "#FFFFFF",
+          "bold": true
+        },
+        {
           "clip_id": "41d535d9-c818-448b-8b92-e95eb07bce49",
           "track_name": "template/quiz-mosaic-pop/V_Options",
           "start_seconds": 1.4,
@@ -1154,6 +1284,20 @@
           "text": "A · Ghana",
           "x_percent": 73.0,
           "y_percent": 38.0,
+          "font_size_px": 24.0,
+          "color_hex": "#FFFFFF",
+          "bold": true
+        },
+        {
+          "clip_id": "ea52c842-a8a6-4bff-8828-1a3521ed55f4",
+          "track_name": "template/quiz-scoreboard-express/V_Options",
+          "start_seconds": 1.48,
+          "duration_seconds": 4.22,
+          "start_tc": "00:01.480",
+          "end_tc": "00:05.700",
+          "text": "B  |  Mali",
+          "x_percent": 74.0,
+          "y_percent": 52.0,
           "font_size_px": 24.0,
           "color_hex": "#FFFFFF",
           "bold": true
@@ -1173,6 +1317,20 @@
           "bold": true
         },
         {
+          "clip_id": "2f47bdc8-8a50-4f1b-8222-87aff9c15ab0",
+          "track_name": "template/quiz-scoreboard-express/V_Options",
+          "start_seconds": 1.66,
+          "duration_seconds": 4.04,
+          "start_tc": "00:01.660",
+          "end_tc": "00:05.700",
+          "text": "C  |  Cameroun",
+          "x_percent": 74.0,
+          "y_percent": 64.0,
+          "font_size_px": 24.0,
+          "color_hex": "#FFFFFF",
+          "bold": true
+        },
+        {
           "clip_id": "00fefa2e-4621-409f-b069-ea8c2dc38775",
           "track_name": "template/quiz-mosaic-pop/V_Options",
           "start_seconds": 1.9,
@@ -1184,6 +1342,20 @@
           "y_percent": 62.0,
           "font_size_px": 24.0,
           "color_hex": "#FFFFFF",
+          "bold": true
+        },
+        {
+          "clip_id": "66f09541-f3fd-4a9f-9254-aa0964b2c710",
+          "track_name": "template/quiz-scoreboard-express/V_Options",
+          "start_seconds": 2.5,
+          "duration_seconds": 3.2,
+          "start_tc": "00:02.500",
+          "end_tc": "00:05.700",
+          "text": "CHRONO EXPRESS",
+          "x_percent": 74.0,
+          "y_percent": 76.0,
+          "font_size_px": 19.0,
+          "color_hex": "#ff7b54",
           "bold": true
         },
         {
@@ -1201,6 +1373,20 @@
           "bold": true
         },
         {
+          "clip_id": "237b62c2-fd0b-4177-ba37-77c9afcf1722",
+          "track_name": "template/quiz-scoreboard-express/V_Options",
+          "start_seconds": 2.7,
+          "duration_seconds": 1.0,
+          "start_tc": "00:02.700",
+          "end_tc": "00:03.700",
+          "text": "03",
+          "x_percent": 74.0,
+          "y_percent": 86.0,
+          "font_size_px": 40.0,
+          "color_hex": "#FFFFFF",
+          "bold": true
+        },
+        {
           "clip_id": "26aac08b-bfaa-47bd-8d37-ea1bb2b6d584",
           "track_name": "template/quiz-mosaic-pop/V_Options",
           "start_seconds": 2.8,
@@ -1212,6 +1398,20 @@
           "y_percent": 85.0,
           "font_size_px": 40.0,
           "color_hex": "#ee5b4d",
+          "bold": true
+        },
+        {
+          "clip_id": "5a36c9c7-7603-4a11-b879-f5bf06589857",
+          "track_name": "template/quiz-scoreboard-express/V_Options",
+          "start_seconds": 3.7,
+          "duration_seconds": 1.0,
+          "start_tc": "00:03.700",
+          "end_tc": "00:04.700",
+          "text": "02",
+          "x_percent": 74.0,
+          "y_percent": 86.0,
+          "font_size_px": 40.0,
+          "color_hex": "#ff7b54",
           "bold": true
         },
         {
@@ -1268,6 +1468,20 @@
           "y_percent": 50.0,
           "font_size_px": 18.0,
           "color_hex": "#F4F3EF",
+          "bold": true
+        },
+        {
+          "clip_id": "08896287-d8d2-4b92-9e97-3a476628de24",
+          "track_name": "template/quiz-scoreboard-express/V_Options",
+          "start_seconds": 4.7,
+          "duration_seconds": 1.0,
+          "start_tc": "00:04.700",
+          "end_tc": "00:05.700",
+          "text": "01",
+          "x_percent": 74.0,
+          "y_percent": 86.0,
+          "font_size_px": 40.0,
+          "color_hex": "#9e7bff",
           "bold": true
         },
         {
@@ -1369,6 +1583,20 @@
           "bold": false
         },
         {
+          "clip_id": "2a9c2f93-0fa4-48a7-ab33-1e59c295b755",
+          "track_name": "template/quiz-scoreboard-express/V_Options",
+          "start_seconds": 5.7,
+          "duration_seconds": 3.3,
+          "start_tc": "00:05.700",
+          "end_tc": "00:09.000",
+          "text": "VERDICT · Sénégal  (+100 PTS)",
+          "x_percent": 74.0,
+          "y_percent": 54.0,
+          "font_size_px": 22.0,
+          "color_hex": "#140B1A",
+          "bold": true
+        },
+        {
           "clip_id": "c8cd8228-75ef-467e-8254-db816fefe0a2",
           "track_name": "template/quiz-mosaic-pop/V_Options",
           "start_seconds": 5.8,
@@ -1397,6 +1625,20 @@
           "bold": false
         },
         {
+          "clip_id": "9224a948-2e7d-4e65-b37b-c16428daf6cb",
+          "track_name": "template/quiz-scoreboard-express/V_Options",
+          "start_seconds": 6.25,
+          "duration_seconds": 2.75,
+          "start_tc": "00:06.250",
+          "end_tc": "00:09.000",
+          "text": "Trois bandes verticales verte, jaune et rouge avec une étoile verte centrale.",
+          "x_percent": 74.0,
+          "y_percent": 73.0,
+          "font_size_px": 18.0,
+          "color_hex": "#FFF7FF",
+          "bold": false
+        },
+        {
           "clip_id": "e7f35878-dcd9-49c2-ac82-79890bc763ab",
           "track_name": "template/quiz-mosaic-pop/V_Options",
           "start_seconds": 6.35,
@@ -1422,6 +1664,20 @@
           "y_percent": 92.0,
           "font_size_px": 18.0,
           "color_hex": "#f8c84e",
+          "bold": true
+        },
+        {
+          "clip_id": "3a20dfe2-4c5c-48ed-b7bd-ae72d1391e0a",
+          "track_name": "template/quiz-scoreboard-express/V_Question",
+          "start_seconds": 7.4,
+          "duration_seconds": 1.6,
+          "start_tc": "00:07.400",
+          "end_tc": "00:09.000",
+          "text": "Note ton score en commentaire !",
+          "x_percent": 74.0,
+          "y_percent": 92.0,
+          "font_size_px": 18.0,
+          "color_hex": "#ff7b54",
           "bold": true
         },
         {
@@ -2699,8 +2955,8 @@
           }
         ],
         "visual_gaps": [],
-        "used_asset_count": 29,
-        "unused_asset_count": 3
+        "used_asset_count": 30,
+        "unused_asset_count": 2
       }
     },
     {
@@ -2710,8 +2966,8 @@
       "height": 1080,
       "fps_num": 60,
       "fps_den": 1,
-      "duration_seconds": 0.0,
-      "duration_tc": "00:00.000",
+      "duration_seconds": 40.91,
+      "duration_tc": "00:40.910",
       "render_engine": "PixiJS / WebGL 2 / WebCodecs",
       "tracks": [
         {
@@ -2721,19 +2977,45 @@
           "muted": false,
           "locked": false,
           "clip_count": 0
+        },
+        {
+          "track_id": "track-a36670cb-943d-49cb-9a58-0543ba60d077",
+          "name": "Piste 2",
+          "visible": true,
+          "muted": false,
+          "locked": false,
+          "clip_count": 1
         }
       ],
       "markers": [],
-      "audio_clips": [],
+      "audio_clips": [
+        {
+          "clip_id": "clip-1420ef9cb6fc49e7a6401aa7a0cd36e4",
+          "track_name": "Piste 2",
+          "asset_name": "voicebooking-guy-partition-a.wav",
+          "kind": "Voix off",
+          "start_seconds": 11.55,
+          "duration_seconds": 29.36,
+          "start_tc": "00:11.550",
+          "end_tc": "00:40.910",
+          "narration_text": ""
+        }
+      ],
       "visual_clips": [],
       "text_clips": [],
       "script": null,
       "timed_passages": [],
       "rhythm_audit": {
         "long_static_holds": [],
-        "visual_gaps": [],
-        "used_asset_count": 29,
-        "unused_asset_count": 3
+        "visual_gaps": [
+          {
+            "start_tc": "00:11.550",
+            "end_tc": "00:40.910",
+            "duration_seconds": 29.36
+          }
+        ],
+        "used_asset_count": 30,
+        "unused_asset_count": 2
       }
     },
     {
@@ -2765,8 +3047,8 @@
       "rhythm_audit": {
         "long_static_holds": [],
         "visual_gaps": [],
-        "used_asset_count": 29,
-        "unused_asset_count": 3
+        "used_asset_count": 30,
+        "unused_asset_count": 2
       }
     },
     {
@@ -3985,8 +4267,8 @@
             "duration_seconds": 831.697
           }
         ],
-        "used_asset_count": 29,
-        "unused_asset_count": 3
+        "used_asset_count": 30,
+        "unused_asset_count": 2
       }
     },
     {
@@ -4018,8 +4300,8 @@
       "rhythm_audit": {
         "long_static_holds": [],
         "visual_gaps": [],
-        "used_asset_count": 29,
-        "unused_asset_count": 3
+        "used_asset_count": 30,
+        "unused_asset_count": 2
       }
     }
   ]

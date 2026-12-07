@@ -147,13 +147,11 @@ fn deliver_input_frame(
     agents.injected_this_frame = false;
     if !agents.input_started
         && let Some((request, _)) = &agents.pending_input
-    {
-        if let crate::agent_runtime::contract::Command::Input {
+        && let crate::agent_runtime::contract::Command::Input {
             expected_destination,
             ..
         } = &request.command
-        {
-            if expected_destination != destination {
+            && expected_destination != destination {
                 let (request, _) = agents.pending_input.take().expect("checked pending input");
                 agents.input_frames.clear();
                 agents.queue_completion(
@@ -162,8 +160,6 @@ fn deliver_input_frame(
                 );
                 return;
             }
-        }
-    }
     if let Some(events) = agents.input_frames.pop_front() {
         agents.input_started = true;
         agents.injected_this_frame = true;
@@ -174,11 +170,10 @@ fn deliver_input_frame(
             raw.modifiers = modifiers;
         }
         raw.events.extend(events);
-        if agents.input_frames.is_empty() {
-            if let Some((_, applied_frame)) = &mut agents.pending_input {
+        if agents.input_frames.is_empty()
+            && let Some((_, applied_frame)) = &mut agents.pending_input {
                 *applied_frame = agents.frame_serial;
             }
-        }
         ctx.request_repaint();
     }
 }

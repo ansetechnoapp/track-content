@@ -1,0 +1,345 @@
+<script lang="ts">
+  import { onDestroy } from 'svelte';
+  import Icon from '../Icon.svelte';
+  import StudioPreviewStage from './StudioPreviewStage.svelte';
+  import ReferenceSlotCard from './ReferenceSlotCard.svelte';
+  import StudioTimelineStrip from './StudioTimelineStrip.svelte';
+  import { comparison } from '../../lib/comparison.svelte';
+  import { app } from '../../lib/state.svelte';
+  import { studio } from '../../lib/studio.svelte';
+  import { tooltip } from '../../lib/tooltip';
+
+  let rootEl = $state<HTMLElement | null>(null);
+  let rootHeight = $state(900);
+  let verticalDrag = $state<{ startX: number; startRatio: number } | null>(null);
+  let horizontalDrag = $state<{ startY: number; startHeight: number } | null>(null);
+
+  const effectiveTimelineHeight = $derived.by(() => {
+    const maxForViewport = Math.max(185, Math.min(460, rootHeight - 250));
+    return Math.max(185, Math.min(maxForViewport, Math.round(comparison.timelineHeight)));
+  });
+
+  $effect(() => {
+    if (!rootEl) return;
+    const observer = new ResizeObserver((entries) => {
+      const height = entries[0]?.contentRect.height;
+      if (height && height > 0) rootHeight = height;
+    });
+    observer.observe(rootEl);
+    return () => observer.disconnect();
+  });
+
+  $effect(() => {
+    void app.activeProject.projectId;
+    void studio.activeCompId;
+    void comparison.refreshCatalog();
+  });
+
+  onDestroy(() => {
+    comparison.deactivateView();
+  });
+
+  function startVertical(event: PointerEvent): void {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    verticalDrag = { startX: event.clientX, startRatio: comparison.splitRatio };
+    try {
+      (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    } catch {
+      // ignore
+    }
+  }
+
+  function moveVertical(event: PointerEvent): void {
+    if (!verticalDrag || !rootEl) return;
+    const width = Math.max(1, rootEl.getBoundingClientRect().width - 10);
+    const delta = (event.clientX - verticalDrag.startX) / width;
+    comparison.splitRatio = Math.max(0.30, Math.min(0.70, verticalDrag.startRatio + delta));
+  }
+
+  function stopVertical(event?: PointerEvent): void {
+    if (event) {
+      try {
+        (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
+      } catch {
+        // ignore
+      }
+    }
+    verticalDrag = null;
+  }
+
+  function startHorizontal(event: PointerEvent): void {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    horizontalDrag = { startY: event.clientY, startHeight: effectiveTimelineHeight };
+    try {
+      (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    } catch {
+      // ignore
+    }
+  }
+
+  function moveHorizontal(event: PointerEvent): void {
+    if (!horizontalDrag) return;
+    const delta = horizontalDrag.startY - event.clientY;
+    const maxForViewport = Math.max(185, Math.min(460, rootHeight - 250));
+    comparison.timelineHeight = Math.max(185, Math.min(maxForViewport, horizontalDrag.startHeight + delta));
+  }
+
+  function stopHorizontal(event?: PointerEvent): void {
+    if (event) {
+      try {
+        (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
+      } catch {
+        // ignore
+      }
+    }
+    horizontalDrag = null;
+  }
+
+  function setVisibleCount(count: number): void {
+    comparison.setVisibleCount(count);
+  }
+</script>
+
+<svelte:window
+  onblur={() => {
+    verticalDrag = null;
+    horizontalDrag = null;
+  }}
+/>
+
+<div class="cmp-root" bind:this={rootEl}>
+  <div class="cmp-bar">
+    <div class="cmp-bar-group">
+      <div class="cmp-visible-count" aria-label="Nombre de lecteurs exemples">
+        <span>EXEMPLES</span>
+        {#each [1, 2, 3, 4] as count (count)}
+          <button
+            type="button"
+            class:active={comparison.visibleCount === count}
+            use:tooltip={`Afficher ${count} lecteur${count > 1 ? 's' : ''} exemple${count > 1 ? 's' : ''}`}
+            onclick={() => setVisibleCount(count)}
+          >
+            {count}
+          </button>
+        {/each}
+      </div>
+      <button
+        type="button"
+        class="cmp-action"
+        disabled={comparison.catalogLoading}
+        use:tooltip={'Actualiser la liste des vidéos de référence et du montage'}
+        onclick={() => void comparison.refreshCatalog()}
+      >
+        <Icon name="refresh" size={12} />
+        <span>Médias</span>
+      </button>
+    </div>
+
+    <span class="cmp-sep" aria-hidden="true"></span>
+
+    <div class="cmp-bar-group">
+      <button
+        type="button"
+        class="cmp-action"
+        class:active={comparison.montageArmed}
+        use:tooltip={{
+          label: 'Lier le lecteur Montage',
+          detail: 'Pilote aussi le Montage avec Lire sélection et ±1 image',
+        }}
+        onclick={() => (comparison.montageArmed = !comparison.montageArmed)}
+      >
+        <Icon name="link" size={12} />
+        <span>Montage</span>
+      </button>
+      <label
+        class="cmp-check"
+        use:tooltip={'Coupe automatiquement le son du Montage dès qu’un exemple est écouté'}
+      >
+        <input
+          type="checkbox"
+          bind:checked={comparison.muteMontageOnExampleAudio}
+          onchange={() => comparison.syncAudioMuteState()}
+        />
+        <span>Couper Montage en solo</span>
+      </label>
+    </div>
+
+    <span class="cmp-sep" aria-hidden="true"></span>
+
+    <div class="cmp-bar-group">
+      <button
+        type="button"
+        class="cmp-action"
+        class:active={comparison.anyArmedPlaying}
+        disabled={!comparison.anyArmed}
+        use:tooltip={comparison.anyArmed
+          ? 'Lire ou mettre en pause les lecteurs liés'
+          : 'Clique sur Montage ou Lier sur un exemple pour piloter la sélection'}
+        onclick={() => void comparison.playPauseArmed()}
+      >
+        <Icon name={comparison.anyArmedPlaying ? 'pause' : 'play'} size={12} />
+        <span>{comparison.anyArmedPlaying ? 'Pause sélection' : 'Lire sélection'}</span>
+      </button>
+      <button
+        type="button"
+        class="cmp-action icon-only"
+        disabled={!comparison.anyArmed}
+        use:tooltip={'Reculer d’une image sur chaque lecteur lié'}
+        onclick={() => comparison.stepArmedFrames(-1)}
+      >
+        <Icon name="stepBack" size={12} />
+      </button>
+      <button
+        type="button"
+        class="cmp-action icon-only"
+        disabled={!comparison.anyArmed}
+        use:tooltip={'Avancer d’une image sur chaque lecteur lié'}
+        onclick={() => comparison.stepArmedFrames(1)}
+      >
+        <Icon name="stepForward" size={12} />
+      </button>
+    </div>
+
+    <span class="cmp-sep" aria-hidden="true"></span>
+
+    <div class="cmp-bar-group">
+      <button
+        type="button"
+        class="cmp-action"
+        class:active={comparison.allPlaying}
+        disabled={!comparison.canPlayAll}
+        use:tooltip={comparison.allPlaying
+          ? 'Mettre en pause le Montage et tous les exemples'
+          : 'Lire ensemble le Montage et tous les exemples chargés'}
+        onclick={() => {
+          if (comparison.allPlaying) comparison.pauseAll();
+          else void comparison.playAllLoaded();
+        }}
+      >
+        <Icon name={comparison.allPlaying ? 'pause' : 'play'} size={12} />
+        <span>{comparison.allPlaying ? 'Tout pause' : 'Tout lire'}</span>
+      </button>
+    </div>
+
+    <div class="cmp-bar-spacer"></div>
+
+    <button
+      type="button"
+      class="cmp-action cmp-share-btn"
+      disabled={!comparison.anyLoaded || comparison.sharingBusy}
+      use:tooltip={comparison.anyLoaded
+        ? 'Capturer l’image du Montage et des exemples chargés pour l’agent'
+        : 'Charge au moins une vidéo exemple pour copier une comparaison'}
+      onclick={() => void comparison.shareComparison()}
+    >
+      <Icon name="camera" size={13} />
+      <span>{comparison.sharingBusy ? 'Capture…' : 'Copier comparaison'}</span>
+    </button>
+  </div>
+
+  {#if comparison.catalogError}
+    <div class="cmp-share-feedback error" role="alert">
+      <span>Catalogue indisponible : {comparison.catalogError}</span>
+      <button type="button" class="btn xs" onclick={() => (comparison.catalogError = null)}>
+        Fermer
+      </button>
+    </div>
+  {/if}
+
+  {#if comparison.shareReceipt || comparison.shareError}
+    <div class="cmp-share-feedback" class:error={!!comparison.shareError} role="status">
+      <span class="cmp-share-text">
+        {#if comparison.shareError}
+          {comparison.shareError}
+        {:else}
+          Dossier créé : {comparison.shareReceipt?.folder}
+        {/if}
+      </span>
+      <div class="cmp-bar-group">
+        {#if comparison.shareReceipt}
+          <button type="button" class="btn xs" onclick={() => void comparison.shareComparison()}>
+            Copier à nouveau
+          </button>
+        {/if}
+        <button
+          type="button"
+          class="btn xs"
+          onclick={() => {
+            comparison.shareReceipt = null;
+            comparison.shareError = null;
+          }}
+        >
+          Fermer
+        </button>
+      </div>
+    </div>
+  {/if}
+
+  <div
+    class="cmp-upper"
+    style="grid-template-columns: minmax(260px, {comparison.splitRatio}fr) 10px minmax(260px, {1 - comparison.splitRatio}fr);"
+  >
+    <section class="cmp-montage">
+      <StudioPreviewStage compactMode={true} />
+    </section>
+
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <div
+      class="cmp-v-resizer"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Redimensionner le lecteur Montage et les exemples"
+      title="Glisser pour redimensionner · Double-clic pour réinitialiser"
+      onpointerdown={startVertical}
+      onpointermove={moveVertical}
+      onpointerup={stopVertical}
+      onpointercancel={stopVertical}
+      ondblclick={() => (comparison.splitRatio = 0.45)}
+    ></div>
+
+    <section class="cmp-examples">
+      <div
+        class="cmp-grid"
+        class:focused={comparison.focusedSlot !== null || comparison.visibleCount === 1}
+        class:multi-grid={comparison.focusedSlot === null && comparison.visibleCount >= 3}
+      >
+        {#if comparison.focusedSlot !== null}
+          <ReferenceSlotCard index={comparison.focusedSlot} />
+        {:else}
+          {#each Array.from({ length: comparison.visibleCount }, (_, i) => i) as index (index)}
+            <ReferenceSlotCard {index} />
+          {/each}
+          {#if comparison.visibleCount === 3}
+            <button
+              type="button"
+              class="cmp-slot-empty"
+              onclick={() => setVisibleCount(4)}
+            >
+              Emplacement 4 · passer à 4 lecteurs
+            </button>
+          {/if}
+        {/if}
+      </div>
+    </section>
+  </div>
+
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div
+    class="cmp-h-resizer"
+    role="separator"
+    aria-orientation="horizontal"
+    aria-label="Redimensionner la hauteur de la timeline"
+    title="Glisser pour redimensionner · Double-clic pour réinitialiser"
+    onpointerdown={startHorizontal}
+    onpointermove={moveHorizontal}
+    onpointerup={stopHorizontal}
+    onpointercancel={stopHorizontal}
+    ondblclick={() => (comparison.timelineHeight = 238)}
+  ></div>
+
+  <div class="cmp-timeline" style="height:{effectiveTimelineHeight}px">
+    <StudioTimelineStrip timelineHeightPx={effectiveTimelineHeight} />
+  </div>
+</div>

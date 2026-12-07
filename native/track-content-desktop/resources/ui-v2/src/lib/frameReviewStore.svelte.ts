@@ -1,0 +1,258 @@
+import { bridge } from './ipc';
+import { app } from './state.svelte';
+import { studio } from './studio.svelte';
+import type {
+  DesignBoard,
+  DesignComment,
+  FrameReviewRightTab,
+  TimelineImageEntry,
+  TimelineTrackSummary,
+  VideoCaptureFrame,
+  VideoCaptureSource,
+  DesignCommentKind,
+  DesignAnchor,
+} from './frameReviewTypes';
+
+export class FrameReviewStore {
+  rightTab = $state<FrameReviewRightTab>('timeline_images');
+  board = $state<DesignBoard | null>(null);
+  comments = $state<DesignComment[]>([]);
+  staleCache = $state(false);
+  loading = $state(false);
+  error = $state<string | null>(null);
+  selectedRevisionId = $state('');
+  selectedFrameId = $state('');
+  draftKind = $state<DesignCommentKind>('note');
+  draftAnchor = $state<DesignAnchor>({ type: 'general' });
+  draftText = $state('');
+  draftSaved = $state(false);
+  timelineEntries = $state<TimelineImageEntry[]>([]);
+  timelineTracks = $state<TimelineTrackSummary[]>([]);
+  selectedTrackId = $state('');
+  visibleTracksOnly = $state(false);
+  timelineSort = $state<'chronological' | 'by_track'>('chronological');
+  timelineQuery = $state('');
+  gridZoom = $state(1);
+  selectedTimelineItem = $state<TimelineImageEntry | null>(null);
+  markerLabelDraft = $state('');
+  captureSources = $state<VideoCaptureSource[]>([]);
+  selectedVideoPath = $state('');
+  captureMode = $state<'intelligent' | 'every_second'>('intelligent');
+  captureFrames = $state<VideoCaptureFrame[]>([]);
+  selectedCaptureIndex = $state<number | null>(null);
+  totalCacheBytes = $state(0);
+  extracting = $state(false);
+  zoom = $state(1);
+  comparing = $state(false);
+  splitRatio = $state(0.42);
+  timelineHeight = $state(270);
+
+  get projectId(): string {
+    return app.data?.activeProject.projectId ?? '';
+  }
+
+  get selectedRevision() {
+    for (const scene of this.board?.scenes ?? []) {
+      for (const frame of scene.frames) {
+        const found = frame.revisions.find((revision) => revision.revision_id === this.selectedRevisionId);
+        if (found) return found;
+        if (frame.frame_id === this.selectedFrameId) return frame.current;
+      }
+    }
+    return null;
+  }
+
+  async refresh(): Promise<void> {
+    if (!this.projectId) return;
+    this.loading = true;
+    this.error = null;
+    try {
+      await Promise.all([this.refreshBoard(), this.refreshTimeline(), this.refreshSources()]);
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : 'Chargement impossible.';
+    } finally {
+      this.loading = false;
+    }
+  }
+
+  async refreshBoard(): Promise<void> {
+    const result = await bridge.call<{ board: DesignBoard; staleCache: boolean }>('studio.design.board', {
+      projectId: this.projectId,
+    });
+    this.board = result.board;
+    this.staleCache = result.staleCache;
+    if (!this.selectedFrameId && result.board.scenes.length > 0) {
+      const first = result.board.scenes[0].frames[0];
+      if (first) {
+        this.selectedFrameId = first.frame_id;
+        this.selectedRevisionId = first.current.revision_id;
+      }
+    }
+    if (this.selectedRevisionId) await this.refreshComments();
+  }
+
+  async refreshComments(): Promise<void> {
+    if (!this.selectedRevisionId) {
+      this.comments = [];
+      return;
+    }
+    const result = await bridge.call<{ comments: DesignComment[] }>('studio.design.comments', {
+      projectId: this.projectId,
+      revisionId: this.selectedRevisionId,
+    });
+    this.comments = result.comments;
+  }
+
+  async refreshTimeline(): Promise<void> {
+    const result = await bridge.call<{
+      entries: TimelineImageEntry[];
+      tracks: TimelineTrackSummary[];
+    }>('studio.frame_review.timeline_images.list', {
+      projectId: this.projectId,
+      compositionId: studio.activeCompId || undefined,
+      trackId: this.selectedTrackId,
+      visibleTracksOnly: this.visibleTracksOnly,
+      sort: this.timelineSort,
+      query: this.timelineQuery,
+    });
+    this.timelineEntries = result.entries;
+    this.timelineTracks = result.tracks;
+    if (result.entries.length === 0) {
+      this.selectedTimelineItem = null;
+    } else if (
+      !this.selectedTimelineItem ||
+      !result.entries.some((entry) => entry.item_key === this.selectedTimelineItem?.item_key)
+    ) {
+      this.selectedTimelineItem = result.entries[0];
+    }
+  }
+
+  async addMarkerForSelected(): Promise<void> {
+    const item = this.selectedTimelineItem;
+    const compId = studio.activeCompId;
+    if (!item || !compId) return;
+    const label = this.markerLabelDraft.trim() || item.asset_name || 'Repère';
+    try {
+      await bridge.call('studio.composition.add_marker', {
+        projectId: this.projectId,
+        compositionId: compId,
+        timeUs: item.start_us,
+        label,
+      });
+      this.markerLabelDraft = '';
+      app.notify('success', `Marqueur « ${label} » ajouté.`);
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : 'Ajout de marqueur impossible.';
+    }
+  }
+
+  async refreshSources(): Promise<void> {
+    const result = await bridge.call<{ sources: VideoCaptureSource[] }>(
+      'studio.frame_review.captures.sources',
+      { projectId: this.projectId },
+    );
+    this.captureSources = result.sources;
+    if (!this.selectedVideoPath && result.sources[0]) {
+      this.selectedVideoPath = result.sources[0].path;
+      await this.refreshCaptures();
+    }
+  }
+
+  async refreshCaptures(): Promise<void> {
+    if (!this.selectedVideoPath) return;
+    const result = await bridge.call<{
+      total_cache_bytes: number;
+      frames: VideoCaptureFrame[];
+    }>('studio.frame_review.captures.list', {
+      projectId: this.projectId,
+      videoPath: this.selectedVideoPath,
+    });
+    this.totalCacheBytes = result.total_cache_bytes;
+    this.captureFrames = result.frames;
+    if (result.frames.length > 0 && this.selectedCaptureIndex === null) {
+      this.selectedCaptureIndex = 0;
+    }
+  }
+
+  async extractCaptures(): Promise<void> {
+    if (!this.selectedVideoPath) return;
+    this.extracting = true;
+    this.error = null;
+    try {
+      const result = await bridge.call<{
+        total_cache_bytes: number;
+        frames: VideoCaptureFrame[];
+      }>('studio.frame_review.captures.extract', {
+        projectId: this.projectId,
+        videoPath: this.selectedVideoPath,
+        mode: this.captureMode,
+      });
+      this.totalCacheBytes = result.total_cache_bytes;
+      this.captureFrames = result.frames;
+      if (result.frames.length > 0) this.selectedCaptureIndex = 0;
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : 'Extraction impossible.';
+    } finally {
+      this.extracting = false;
+    }
+  }
+
+  async purgeCaptures(): Promise<void> {
+    if (!this.selectedVideoPath) return;
+    const keptHashes = this.captureFrames.filter((frame) => frame.has_comment).map((frame) => frame.sha256);
+    await bridge.call('studio.frame_review.captures.purge', {
+      projectId: this.projectId,
+      videoPath: this.selectedVideoPath,
+      keptHashes,
+    });
+    await this.refreshCaptures();
+  }
+
+  async saveDraft(): Promise<void> {
+    if (!this.projectId || !this.selectedRevisionId) return;
+    await bridge.call('studio.design.save_draft', {
+      projectId: this.projectId,
+      revisionId: this.selectedRevisionId,
+      kind: this.draftKind,
+      anchor: this.draftAnchor,
+      text: this.draftText,
+      body: this.draftText,
+    });
+    this.draftSaved = true;
+  }
+
+  async publishComment(): Promise<void> {
+    if (!this.projectId || !this.selectedRevisionId || this.draftText.trim() === '') return;
+    await bridge.call('studio.design.publish_comment', {
+      projectId: this.projectId,
+      revisionId: this.selectedRevisionId,
+      kind: this.draftKind,
+      anchor: this.draftAnchor,
+      body: this.draftText,
+    });
+    this.draftText = '';
+    await this.refreshBoard();
+  }
+
+  async resolveComment(commentId: string, resolved: boolean): Promise<void> {
+    await bridge.call('studio.design.resolve_comment', {
+      projectId: this.projectId,
+      commentId,
+      resolved,
+    });
+    await this.refreshComments();
+  }
+
+  async approveBoard(): Promise<void> {
+    await bridge.call('studio.design.approve_board', { projectId: this.projectId });
+    await this.refreshBoard();
+  }
+
+  selectRevision(frameId: string, revisionId: string): void {
+    this.selectedFrameId = frameId;
+    this.selectedRevisionId = revisionId;
+    void this.refreshComments();
+  }
+}
+
+export const frameReview = new FrameReviewStore();

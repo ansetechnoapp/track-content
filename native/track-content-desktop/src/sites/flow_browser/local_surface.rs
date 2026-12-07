@@ -64,6 +64,7 @@ fn profile_lock_timeout_message(timeout: Duration) -> String {
     )
 }
 
+#[derive(Default)]
 pub(crate) struct CefLocalSurface {
     profile: Option<PathBuf>,
     policy: Option<embed::protocol::SurfacePolicy>,
@@ -88,26 +89,9 @@ struct PendingOpen {
     offscreen_renderer_enabled: bool,
 }
 
-impl Default for CefLocalSurface {
-    fn default() -> Self {
-        Self {
-            profile: None,
-            policy: None,
-            offscreen_renderer_enabled: false,
-            component: None,
-            start_receiver: None,
-            start_cancel: None,
-            exit_receiver: None,
-            events: VecDeque::new(),
-            error: None,
-            restart_blocked: false,
-            closing: false,
-            pending_open: None,
-        }
-    }
-}
 
 impl CefLocalSurface {
+    #[allow(clippy::too_many_arguments)]
     pub fn open(
         &mut self,
         ctx: &egui::Context,
@@ -199,6 +183,7 @@ impl CefLocalSurface {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn launch(
         &mut self,
         ctx: &egui::Context,
@@ -291,7 +276,7 @@ impl CefLocalSurface {
                     drop(config_file);
                     alive.store(false, Ordering::Release);
                     let _ = exited.send(exit_detail);
-                    return Ok(());
+                    Ok(())
                 })();
                 if let Err(error) = result {
                     let _ = started.send(Err(error));
@@ -354,8 +339,8 @@ impl CefLocalSurface {
             }
         }
 
-        if let Some(component) = self.component.as_mut() {
-            if component.process_is_alive() {
+        if let Some(component) = self.component.as_mut()
+            && component.process_is_alive() {
                 if let Err(error) = component.poll() {
                     self.error = Some(error.clone());
                     return Err(error);
@@ -364,7 +349,6 @@ impl CefLocalSurface {
                     embed::queue_surface_event(&mut self.events, event);
                 }
             }
-        }
 
         if let Some(exit_detail) = self.poll_exit() {
             let unexpected_exit = !self.closing;
@@ -435,7 +419,7 @@ impl CefLocalSurface {
 
     pub fn failure(&self) -> Option<&str> {
         self.restart_blocked
-            .then(|| self.error.as_deref())
+            .then_some(self.error.as_deref())
             .flatten()
     }
 

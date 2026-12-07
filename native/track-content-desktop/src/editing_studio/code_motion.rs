@@ -292,15 +292,14 @@ pub fn validate_code_motion(spec: &CodeMotionSpec) -> Result<(), String> {
                 .into(),
         );
     }
-    if compact.contains("import") {
-        if spec.engine != CodeMotionEngine::ThreeLocal
+    if compact.contains("import")
+        && (spec.engine != CodeMotionEngine::ThreeLocal
             || compact.matches("import").count() != compact.matches("import*as").count()
             || compact.replace("from\"three\"", "").replace("from'three'", "").contains("from\"")
-            || compact.replace("from\"three\"", "").replace("from'three'", "").contains("from'")
+            || compact.replace("from\"three\"", "").replace("from'three'", "").contains("from'"))
         {
             return Err("Seul un import statique local du bundle three est autorisé.".into());
         }
-    }
     Ok(())
 }
 

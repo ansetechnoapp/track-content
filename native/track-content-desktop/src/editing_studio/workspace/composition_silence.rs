@@ -51,6 +51,40 @@ pub struct SilenceAnalysisReview {
     pub total_removed_us: i64,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SilenceAnalysisParams {
+    pub threshold_db: f64,
+    pub minimum_silence_seconds: f64,
+    pub edge_padding_seconds: f64,
+}
+
+impl SilenceAnalysisParams {
+    pub(crate) fn validate(self) -> Result<(), String> {
+        self.normalized().map(|_| ())
+    }
+
+    fn normalized(self) -> Result<(f64, i64, i64), String> {
+        if !self.threshold_db.is_finite() || !(-60.0..=-6.0).contains(&self.threshold_db) {
+            return Err("Le seuil doit être compris entre −60 et −6 dB.".into());
+        }
+        if !self.minimum_silence_seconds.is_finite()
+            || !(0.20..=5.0).contains(&self.minimum_silence_seconds)
+        {
+            return Err("La durée minimale doit être comprise entre 0,20 et 5 s.".into());
+        }
+        if !self.edge_padding_seconds.is_finite()
+            || !(0.0..=0.50).contains(&self.edge_padding_seconds)
+        {
+            return Err("La marge aux bords doit être comprise entre 0 et 0,50 s.".into());
+        }
+        Ok((
+            self.threshold_db,
+            (self.minimum_silence_seconds * 1_000_000.0).round() as i64,
+            (self.edge_padding_seconds * 1_000_000.0).round() as i64,
+        ))
+    }
+}
+
 enum WorkerMessage {
     Finished(Result<SilenceAnalysisReview, String>),
 }
@@ -101,23 +135,12 @@ impl Default for CompositionSilenceState {
 
 impl CompositionSilenceState {
     fn normalized_settings(&self) -> Result<(f64, i64, i64), String> {
-        let threshold_db = self.threshold_db;
-        let minimum_seconds = self.minimum_silence_seconds;
-        let padding_seconds = self.edge_padding_seconds;
-        if !threshold_db.is_finite() || !(-60.0..=-6.0).contains(&threshold_db) {
-            return Err("Le seuil doit être compris entre −60 et −6 dB.".into());
+        SilenceAnalysisParams {
+            threshold_db: self.threshold_db,
+            minimum_silence_seconds: self.minimum_silence_seconds,
+            edge_padding_seconds: self.edge_padding_seconds,
         }
-        if !minimum_seconds.is_finite() || !(0.20..=5.0).contains(&minimum_seconds) {
-            return Err("La durée minimale doit être comprise entre 0,20 et 5 s.".into());
-        }
-        if !padding_seconds.is_finite() || !(0.0..=0.50).contains(&padding_seconds) {
-            return Err("La marge aux bords doit être comprise entre 0 et 0,50 s.".into());
-        }
-        Ok((
-            threshold_db,
-            (minimum_seconds * 1_000_000.0).round() as i64,
-            (padding_seconds * 1_000_000.0).round() as i64,
-        ))
+        .normalized()
     }
 
     pub fn is_running(&self) -> bool {
@@ -252,86 +275,17 @@ impl CompositionSilenceState {
             .selected_clip_id
             .as_deref()
             .ok_or("Sélectionne d’abord un clip audio ou vidéo dans la timeline.")?;
-        let (asset_id, clip_start_us, source_in_us, clip_duration_us, playback_rate) =
-            if let Some(clip) = composition
-                .audio_clips
-                .iter()
-                .find(|clip| clip.clip_id == clip_id)
-            {
-                (
-                    clip.asset_id.clone(),
-                    composition.effective_audio_clip_start_us(&clip.clip_id, clip.start_us),
-                    clip.source_in_us,
-                    clip.duration_us,
-                    1.0,
-                )
-            } else if let Some(clip) = composition
-                .video_clips
-                .iter()
-                .find(|clip| clip.clip_id == clip_id)
-            {
-                (
-                    clip.asset_id.clone(),
-                    clip.start_us,
-                    clip.source_in_us,
-                    clip.duration_us,
-                    composition.video_playback_rate(clip_id),
-                )
-            } else {
-                return Err("Seuls les clips audio et vidéo peuvent être analysés.".into());
-            };
-        let asset = composition
-            .asset(&asset_id)
-            .ok_or("Le fichier source du clip sélectionné est introuvable.")?;
-        if !matches!(
-            asset.kind,
-            CompositionAssetKind::Audio | CompositionAssetKind::Video
-        ) {
-            return Err("Le média sélectionné ne contient pas de piste audio exploitable.".into());
-        }
-        if clip_duration_us <= 0
-            || source_in_us < 0
-            || asset.duration_us <= 0
-            || !playback_rate.is_finite()
-            || !(0.25..=4.0).contains(&playback_rate)
-            || composition.fps_num == 0
-            || composition.fps_den == 0
-        {
-            return Err("Les bornes ou la vitesse du clip sont invalides.".into());
-        }
-        let source_duration_us = if asset.kind == CompositionAssetKind::Video {
-            crate::editing_studio::scale_video_time_us(clip_duration_us, playback_rate)
-        } else {
-            clip_duration_us
-        };
-        if source_duration_us <= 0
-            || source_in_us.saturating_add(source_duration_us) > asset.duration_us
-        {
-            return Err("La portion source du clip dépasse la durée du média.".into());
-        }
-        if asset.sha256.len() != 64 || !asset.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err("L’empreinte du média sélectionné est invalide.".into());
-        }
-        let (threshold_db, minimum_silence_us, edge_padding_us) = self.normalized_settings()?;
-        let binding = SilenceBinding {
-            project_id: project_id.to_owned(),
-            composition_id: composition.composition_id.clone(),
-            clip_id: clip_id.to_owned(),
-            asset_id,
-            source_path: asset.path.clone(),
-            source_sha256: asset.sha256.to_ascii_lowercase(),
-            clip_start_us,
-            source_in_us,
-            clip_duration_us,
-            source_duration_us,
-            playback_rate,
-            fps_num: composition.fps_num,
-            fps_den: composition.fps_den,
-            edit_revision: editor.edit_revision(),
-            threshold_db,
-            minimum_silence_us,
-            edge_padding_us,
-        };
+        let binding = silence_binding(
+            composition,
+            project_id,
+            clip_id,
+            SilenceAnalysisParams {
+                threshold_db: self.threshold_db,
+                minimum_silence_seconds: self.minimum_silence_seconds,
+                edge_padding_seconds: self.edge_padding_seconds,
+            },
+            editor.edit_revision(),
+        )?;
         let ffmpeg_source_path =
             crate::script_bridge::external_process_path(Path::new(&binding.source_path));
         let ffmpeg_source_path = ffmpeg_source_path.to_string_lossy().into_owned();
@@ -778,6 +732,156 @@ impl CompositionSilenceState {
         self.progress.clear();
         self.error = None;
     }
+}
+
+fn silence_binding(
+    composition: &Composition,
+    project_id: &str,
+    clip_id: &str,
+    params: SilenceAnalysisParams,
+    edit_revision: u64,
+) -> Result<SilenceBinding, String> {
+    if composition.project_id != project_id {
+        return Err("Le montage actif appartient à un autre projet.".into());
+    }
+    let (asset_id, clip_start_us, source_in_us, clip_duration_us, playback_rate) =
+        if let Some(clip) = composition
+            .audio_clips
+            .iter()
+            .find(|clip| clip.clip_id == clip_id)
+        {
+            (
+                clip.asset_id.clone(),
+                composition.effective_audio_clip_start_us(&clip.clip_id, clip.start_us),
+                clip.source_in_us,
+                clip.duration_us,
+                1.0,
+            )
+        } else if let Some(clip) = composition
+            .video_clips
+            .iter()
+            .find(|clip| clip.clip_id == clip_id)
+        {
+            (
+                clip.asset_id.clone(),
+                clip.start_us,
+                clip.source_in_us,
+                clip.duration_us,
+                composition.video_playback_rate(clip_id),
+            )
+        } else {
+            return Err("Seuls les clips audio et vidéo peuvent être analysés.".into());
+        };
+    let asset = composition
+        .asset(&asset_id)
+        .ok_or("Le fichier source du clip sélectionné est introuvable.")?;
+    if !matches!(
+        asset.kind,
+        CompositionAssetKind::Audio | CompositionAssetKind::Video
+    ) {
+        return Err("Le média sélectionné ne contient pas de piste audio exploitable.".into());
+    }
+    if clip_duration_us <= 0
+        || source_in_us < 0
+        || asset.duration_us <= 0
+        || !playback_rate.is_finite()
+        || !(0.25..=4.0).contains(&playback_rate)
+        || composition.fps_num == 0
+        || composition.fps_den == 0
+    {
+        return Err("Les bornes ou la vitesse du clip sont invalides.".into());
+    }
+    let source_duration_us = if asset.kind == CompositionAssetKind::Video {
+        crate::editing_studio::scale_video_time_us(clip_duration_us, playback_rate)
+    } else {
+        clip_duration_us
+    };
+    if source_duration_us <= 0
+        || source_in_us.saturating_add(source_duration_us) > asset.duration_us
+    {
+        return Err("La portion source du clip dépasse la durée du média.".into());
+    }
+    if asset.sha256.len() != 64 || !asset.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("L’empreinte du média sélectionné est invalide.".into());
+    }
+    let (threshold_db, minimum_silence_us, edge_padding_us) = params.normalized()?;
+    Ok(SilenceBinding {
+        project_id: project_id.to_owned(),
+        composition_id: composition.composition_id.clone(),
+        clip_id: clip_id.to_owned(),
+        asset_id,
+        source_path: asset.path.clone(),
+        source_sha256: asset.sha256.to_ascii_lowercase(),
+        clip_start_us,
+        source_in_us,
+        clip_duration_us,
+        source_duration_us,
+        playback_rate,
+        fps_num: composition.fps_num,
+        fps_den: composition.fps_den,
+        edit_revision,
+        threshold_db,
+        minimum_silence_us,
+        edge_padding_us,
+    })
+}
+
+pub(crate) fn run_clip_silence_analysis(
+    composition: &Composition,
+    project_id: &str,
+    clip_id: &str,
+    params: SilenceAnalysisParams,
+    cancelled: &AtomicBool,
+) -> Result<SilenceAnalysisReview, String> {
+    let binding = silence_binding(
+        composition,
+        project_id,
+        clip_id,
+        params,
+        composition.revision,
+    )?;
+    let ffmpeg_source_path =
+        crate::script_bridge::external_process_path(Path::new(&binding.source_path))
+            .to_string_lossy()
+            .into_owned();
+    analyze_silence(&binding, &ffmpeg_source_path, cancelled)
+}
+
+pub(crate) fn validate_clip_silence_analysis(
+    composition: &Composition,
+    project_id: &str,
+    clip_id: &str,
+    params: SilenceAnalysisParams,
+) -> Result<(), String> {
+    silence_binding(
+        composition,
+        project_id,
+        clip_id,
+        params,
+        composition.revision,
+    )
+    .map(|_| ())
+}
+
+pub(crate) fn verify_clip_silence_source(
+    composition: &Composition,
+    project_id: &str,
+    clip_id: &str,
+    params: SilenceAnalysisParams,
+    cancelled: &AtomicBool,
+) -> Result<(), String> {
+    let binding = silence_binding(
+        composition,
+        project_id,
+        clip_id,
+        params,
+        composition.revision,
+    )?;
+    verify_source_hash(
+        Path::new(&binding.source_path),
+        &binding.source_sha256,
+        cancelled,
+    )
 }
 
 /// Returns the timeline positions immediately after detected voiceover pauses.
@@ -1240,7 +1344,67 @@ impl super::Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_completed_silence_ends, voice_analysis_source_slice};
+    use super::{SilenceAnalysisParams, parse_completed_silence_ends, voice_analysis_source_slice};
+
+    #[test]
+    fn silence_analysis_params_enforce_supported_bounds() {
+        let valid = SilenceAnalysisParams {
+            threshold_db: -36.0,
+            minimum_silence_seconds: 0.60,
+            edge_padding_seconds: 0.12,
+        };
+        assert!(valid.validate().is_ok());
+        assert!(
+            SilenceAnalysisParams {
+                threshold_db: -60.0,
+                minimum_silence_seconds: 0.20,
+                edge_padding_seconds: 0.0,
+            }
+            .validate()
+            .is_ok()
+        );
+        assert!(
+            SilenceAnalysisParams {
+                threshold_db: -6.0,
+                minimum_silence_seconds: 5.0,
+                edge_padding_seconds: 0.50,
+            }
+            .validate()
+            .is_ok()
+        );
+        for invalid in [
+            SilenceAnalysisParams {
+                threshold_db: -60.1,
+                ..valid
+            },
+            SilenceAnalysisParams {
+                threshold_db: -5.9,
+                ..valid
+            },
+            SilenceAnalysisParams {
+                minimum_silence_seconds: 0.19,
+                ..valid
+            },
+            SilenceAnalysisParams {
+                minimum_silence_seconds: 5.01,
+                ..valid
+            },
+            SilenceAnalysisParams {
+                edge_padding_seconds: -0.01,
+                ..valid
+            },
+            SilenceAnalysisParams {
+                edge_padding_seconds: 0.51,
+                ..valid
+            },
+            SilenceAnalysisParams {
+                threshold_db: f64::NAN,
+                ..valid
+            },
+        ] {
+            assert!(invalid.validate().is_err());
+        }
+    }
 
     #[test]
     fn voice_analysis_reads_only_the_requested_timeline_overlap() {

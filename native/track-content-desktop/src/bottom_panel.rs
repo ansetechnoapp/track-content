@@ -205,6 +205,7 @@ fn parse_netstat_line(line: &str) -> Option<ListeningPort> {
     })
 }
 
+#[derive(Default)]
 pub struct UtilityViews {
     ports: PortMonitor,
     ports_loaded: bool,
@@ -224,14 +225,6 @@ pub(crate) struct AgentPortEntry {
     pub pid: u32,
 }
 
-impl Default for UtilityViews {
-    fn default() -> Self {
-        Self {
-            ports: PortMonitor::default(),
-            ports_loaded: false,
-        }
-    }
-}
 
 impl UtilityViews {
     /// Copies the last completed port scan; it does not launch a refresh.

@@ -48,11 +48,10 @@ fn refresh_design_button(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
 }
 
 fn design_error_controls(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
-    if workspace.design.draft_save_error.is_none() {
-        if let Some(error) = &workspace.design.error {
+    if workspace.design.draft_save_error.is_none()
+        && let Some(error) = &workspace.design.error {
             ui.colored_label(ERROR(), error);
         }
-    }
     if let Some(error) = workspace.design.draft_save_error.clone() {
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(
@@ -679,16 +678,14 @@ fn new_comment_form_ui(
             revision.revision_number,
             scene_frame_title(workspace.design.board.as_ref(), revision)
         ));
-    } else if workspace.video_capture.active {
-        if let Some(idx) = workspace.video_capture.selected_frame_index {
-            if let Some(frame) = workspace.video_capture.frames.get(idx) {
+    } else if workspace.video_capture.active
+        && let Some(idx) = workspace.video_capture.selected_frame_index
+            && let Some(frame) = workspace.video_capture.frames.get(idx) {
                 ui.small(format!(
                     "{} · Frame #{}",
                     frame.timecode_str, frame.frame_number
                 ));
             }
-        }
-    }
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         if ui
@@ -764,11 +761,10 @@ fn new_comment_form_ui(
                 .clicked()
             {
                 if workspace.video_capture.active {
-                    if let Some(idx) = workspace.video_capture.selected_frame_index {
-                        if let Some(frame) = workspace.video_capture.frames.get_mut(idx) {
+                    if let Some(idx) = workspace.video_capture.selected_frame_index
+                        && let Some(frame) = workspace.video_capture.frames.get_mut(idx) {
                             frame.has_comment = true;
                         }
-                    }
                     workspace.video_capture.status =
                         Some("Remarque enregistrée sur la capture vidéo.".into());
                     workspace.design.draft_text.clear();
@@ -827,14 +823,12 @@ fn comment_card(ui: &mut egui::Ui, workspace: &mut StudioWorkspace, comment: &De
                             egui::Button::new("Demander une nouvelle correction"),
                         )
                         .clicked()
-                    {
-                        if workspace.design.rework_comment_id.as_deref()
+                        && workspace.design.rework_comment_id.as_deref()
                             != Some(&comment.comment_id)
                         {
                             workspace.design.rework_comment_id = Some(comment.comment_id.clone());
                             workspace.design.rework_text.clear();
                         }
-                    }
                 });
                 if workspace.design.rework_comment_id.as_deref() == Some(&comment.comment_id) {
                     let response = ui.add_enabled(
@@ -874,8 +868,8 @@ fn comment_card(ui: &mut egui::Ui, workspace: &mut StudioWorkspace, comment: &De
                         }
                     });
                 }
-            } else if comment.kind == DesignCommentKind::Note && comment.status == "open" {
-                if ui
+            } else if comment.kind == DesignCommentKind::Note && comment.status == "open"
+                && ui
                     .add_enabled(
                         !workspace.design_mutation_locked(),
                         egui::Button::new("Résoudre la remarque"),
@@ -888,7 +882,6 @@ fn comment_card(ui: &mut egui::Ui, workspace: &mut StudioWorkspace, comment: &De
                         comment.revision,
                     );
                 }
-            }
         });
     ui.add_space(4.0);
 }
@@ -1228,6 +1221,7 @@ pub(super) fn board_inline_ui(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn scene_lane(
     ui: &mut egui::Ui,
     workspace: &mut StudioWorkspace,
@@ -1336,6 +1330,7 @@ fn scene_lane(
         });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn frame_card(
     ui: &mut egui::Ui,
     workspace: &mut StudioWorkspace,

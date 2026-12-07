@@ -12,6 +12,7 @@ struct ProjectAudioResultsMessage {
     result: Result<Vec<ProjectAudioResult>, String>,
 }
 
+#[derive(Default)]
 pub(crate) struct ProjectAudioResultsState {
     pub(crate) loaded_project_id: String,
     pub(crate) results: Vec<ProjectAudioResult>,
@@ -21,18 +22,6 @@ pub(crate) struct ProjectAudioResultsState {
     expanded: bool,
 }
 
-impl Default for ProjectAudioResultsState {
-    fn default() -> Self {
-        Self {
-            loaded_project_id: String::new(),
-            results: Vec::new(),
-            loading: false,
-            error: None,
-            receiver: None,
-            expanded: false,
-        }
-    }
-}
 
 pub(super) fn render_project_audio_results(
     ui: &mut egui::Ui,

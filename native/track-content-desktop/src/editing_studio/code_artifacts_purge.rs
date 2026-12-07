@@ -97,7 +97,7 @@ pub(crate) fn classify_project_artifact_at(
         return Err(format!("Artefact absent du scan du projet : {path}"));
     }
     append_lifecycle_event(
-        &roots,
+        roots,
         ArtifactLifecycleEvent {
             event_id: event_id("role"),
             timestamp_ms: now_ms(),
@@ -180,6 +180,7 @@ fn validate_live_purge_state(project_id: &str, status: &serde_json::Value) -> Re
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn delete_artifact_direct(
     project_id: &str,
     relative_path: &str,
@@ -222,6 +223,7 @@ pub fn delete_artifact_direct(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn delete_artifact_direct_at<F, G, H>(
     roots: &ProjectArtifactRoots,
     relative_path: &str,
@@ -733,7 +735,7 @@ fn now_ms() -> i64 {
 }
 
 fn format_timecode(time_us: i64) -> String {
-    let milliseconds = (time_us.max(0) / 1_000).min(i64::MAX);
+    let milliseconds = time_us.max(0) / 1_000;
     let hours = milliseconds / 3_600_000;
     let minutes = (milliseconds / 60_000) % 60;
     let seconds = (milliseconds / 1_000) % 60;

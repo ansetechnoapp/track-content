@@ -75,13 +75,13 @@ impl Ink {
         let border = style
             .border_color_hex
             .as_deref()
-            .and_then(|hex| parse_color(hex))
+            .and_then(parse_color)
             .map(|[r, g, b]| egui::Color32::from_rgb(r, g, b))
             .unwrap_or(text_color);
         let surface = style
             .background_color_hex
             .as_deref()
-            .and_then(|hex| parse_color(hex))
+            .and_then(parse_color)
             .map(|[r, g, b]| egui::Color32::from_rgb(r, g, b))
             .unwrap_or(DARK_SURFACE);
         Self {
@@ -177,6 +177,7 @@ fn typewriter_text(text: &str, intro_progress: f32) -> Option<String> {
 }
 
 /// Dessine le motif procédural dans la boîte du clip.
+#[allow(clippy::too_many_arguments)]
 pub fn paint(
     painter: &egui::Painter,
     rect: egui::Rect,
@@ -585,7 +586,7 @@ fn neural_mesh(painter: &egui::Painter, rect: egui::Rect, ink: &Ink, progress: f
                 if seed > live {
                     continue;
                 }
-                let pulse = 0.18 + 0.5 * ((progress * 4.0 + seed * 6.28).sin().abs());
+                let pulse = 0.18 + 0.5 * ((progress * 4.0 + seed * std::f32::consts::TAU).sin().abs());
                 painter.line_segment(
                     [*from, *to],
                     ink.stroke(fade(ink.accent, pulse * live), 0.7),
@@ -732,7 +733,7 @@ mod tests {
         let middle = odometer_text("47,152,463,253", 0.5).unwrap();
         assert_eq!(middle.chars().filter(|ch| *ch == ',').count(), 3);
         assert_eq!(middle.chars().filter(|ch| ch.is_ascii_digit()).count(), 11);
-        assert!(middle < "47,152,463,253".to_owned());
+        assert!(middle.as_str() < "47,152,463,253");
         assert_eq!(
             odometer_text("47,152,463,253", 1.0).unwrap(),
             "47,152,463,253"
