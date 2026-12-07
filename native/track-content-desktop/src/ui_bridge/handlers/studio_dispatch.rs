@@ -5,7 +5,7 @@ use crate::ui_bridge::{
     motion,
     protocol::PushEvent,
     render_controller, studio_assets, studio_audio, studio_comparison, studio_data,
-    studio_frame_review, studio_rhythm, studio_text_audio, studio_timeline_ops,
+    studio_frame_review, studio_motion_ops, studio_rhythm, studio_text_audio, studio_timeline_ops,
     studio_video_review, studio_visuals, workspace_data,
 };
 use serde_json::{Value, json};
@@ -31,6 +31,48 @@ pub(super) fn dispatch(
         }
         "studio.views.reset_overrides" => {
             shell_handlers::handle_studio_view_reset_overrides(pid, events)
+        }
+        "studio.composition.toggle_template_collapse" => {
+            studio_motion_ops::handle_composition_toggle_template_collapse(pid, params)
+        }
+        "studio.composition.add_graphic" => {
+            studio_motion_ops::handle_composition_add_graphic(pid, params)
+        }
+        "studio.composition.update_graphic" => {
+            studio_motion_ops::handle_composition_update_graphic(pid, params)
+        }
+        "studio.composition.set_clip_mask" => {
+            studio_motion_ops::handle_composition_set_clip_mask(pid, params)
+        }
+        "studio.composition.align_clips" => {
+            studio_motion_ops::handle_composition_align_clips(pid, params)
+        }
+        "studio.composition.upsert_transform_group" => {
+            studio_motion_ops::handle_composition_upsert_transform_group(pid, params)
+        }
+        "studio.composition.delete_transform_group" => {
+            studio_motion_ops::handle_composition_delete_transform_group(pid, params)
+        }
+        "studio.composition.batch_update_keyframes" => {
+            studio_motion_ops::handle_composition_batch_update_keyframes(pid, params)
+        }
+        "studio.composition.import_svg_graphic" => {
+            studio_motion_ops::handle_composition_import_svg_graphic(pid, params)
+        }
+        "studio.composition.combine_graphics" => {
+            studio_motion_ops::handle_composition_combine_graphics(pid, params)
+        }
+        "studio.composition.bake_audio_reactive" => {
+            studio_motion_ops::handle_composition_bake_audio_reactive(pid, params)
+        }
+        "studio.composition.apply_camera_25d" => {
+            studio_motion_ops::handle_composition_apply_camera_25d(pid, params)
+        }
+        "studio.composition.export_motion_scene_json" => {
+            studio_motion_ops::handle_composition_export_motion_scene_json(pid, params)
+        }
+        "studio.composition.apply_motion_scene_json" => {
+            studio_motion_ops::handle_composition_apply_motion_scene_json(pid, params)
         }
         "studio.composition.export" => {
             let cid = params

@@ -9,6 +9,12 @@
   import PreviewGuidesOverlay from './preview/PreviewGuidesOverlay.svelte';
   import PreviewHeaderBar from './preview/PreviewHeaderBar.svelte';
   import PreviewTransformOverlay from './preview/PreviewTransformOverlay.svelte';
+  import MotionVectorCanvasOverlay from './motion-workspace/MotionVectorCanvasOverlay.svelte';
+  import MotionMaskOverlay from './motion-workspace/MotionMaskOverlay.svelte';
+  import MotionPathOverlay from './motion-workspace/MotionPathOverlay.svelte';
+  import { applyCamera25dTransform, type LiveCamera25dPreview } from './motion-workspace/motionSuperpowersHelpers';
+  import { motionWorkspace } from '../../lib/motionWorkspace.svelte';
+  import type { CompositionClipMask, VectorRigSpec } from '../../lib/types';
   import PreviewTransportBar from './preview/PreviewTransportBar.svelte';
   import {
     buildAudioPlaybackSpecs,
@@ -18,6 +24,11 @@
     fitModeForClip,
   } from './preview/previewHelpers';
   import { previewLive } from './preview/previewLiveState.svelte';
+  import {
+    computeClipMaskCssParts,
+    evaluateEffectiveClipTransform,
+    renderVectorRigToSvgMarkup,
+  } from './preview/previewVectorRig';
   import {
     buildStageCanvasBoxes,
     captureStageFramePng,
@@ -40,11 +51,29 @@
     compactMode = false,
     expandedTimeline = false,
     rhythmView = false,
+    motionWorkspaceMode = false,
+    wireframeMode = false,
+    soloTrackIds = new Set<string>(),
+    activeCanvasTool = 'select',
+    liveVectorRigOverride = null,
+    liveMaskOverride = null,
+    showMotionPath = true,
+    liveCamera25d = null,
+    onCanvasToolPointerDown,
   }: {
     expandedMode?: boolean;
     compactMode?: boolean;
     expandedTimeline?: boolean;
     rhythmView?: boolean;
+    motionWorkspaceMode?: boolean;
+    wireframeMode?: boolean;
+    soloTrackIds?: Set<string>;
+    activeCanvasTool?: string;
+    liveVectorRigOverride?: { clipId: string; rig: VectorRigSpec } | null;
+    liveMaskOverride?: { clipId: string; mask: CompositionClipMask } | null;
+    showMotionPath?: boolean;
+    liveCamera25d?: LiveCamera25dPreview | null;
+    onCanvasToolPointerDown?: (coords: { xPercent: number; yPercent: number; shiftKey: boolean }) => void;
   } = $props();
 
   let stageFrameEl = $state<HTMLElement | null>(null);
@@ -109,7 +138,7 @@
   }
 
   function handleViewportPointerDown(e: PointerEvent) {
-    if (e.button === 1 || (e.button === 0 && (panToolActive || e.altKey))) {
+    if (e.button === 1 || (e.button === 0 && (effectivePanTool || e.altKey))) {
       e.preventDefault();
       const target = e.currentTarget as HTMLElement;
       try {
@@ -132,7 +161,7 @@
       };
       const onUp = () => {
         isPanning = false;
-        if (moved || panToolActive) {
+        if (moved || effectivePanTool) {
           suppressNextFrameClick = true;
           window.setTimeout(() => (suppressNextFrameClick = false), 80);
         }
@@ -192,6 +221,7 @@
       comp.video_clips.length +
         comp.image_clips.length +
         comp.text_clips.length +
+        comp.graphic_clips.length +
         comp.quiz_clips.length +
         comp.audio_clips.length >
         0,
@@ -203,7 +233,22 @@
       comp.audio_clips.length > 0 &&
       comp.video_clips.length === 0 &&
       comp.image_clips.length === 0 &&
-      comp.text_clips.length === 0,
+      comp.text_clips.length === 0 &&
+      comp.graphic_clips.length === 0 &&
+      comp.quiz_clips.length === 0,
+  );
+
+  const isDrawToolActive = $derived(
+    motionWorkspaceMode && activeCanvasTool === 'text'
+  );
+  const isVectorOverlayActive = $derived(
+    motionWorkspaceMode && interactiveCanvas && ['shape', 'pen', 'node'].includes(activeCanvasTool)
+  );
+  const isMaskOverlayActive = $derived(
+    motionWorkspaceMode && interactiveCanvas && activeCanvasTool === 'mask'
+  );
+  const effectivePanTool = $derived(
+    panToolActive || (motionWorkspaceMode && activeCanvasTool === 'hand')
   );
 
   const trackCount = $derived(comp?.tracks.length ?? 0);
@@ -239,6 +284,7 @@
 
     for (const v of comp.video_clips) {
       if (disabledIds.has(v.clip_id) || !visibleTrackIds.has(v.track_id)) continue;
+      if (soloTrackIds.size > 0 && !soloTrackIds.has(v.track_id)) continue;
       if (isActiveAtPlayhead(t, v.start_us, v.duration_us)) {
         const asset = comp.assets.find((a) => a.asset_id === v.asset_id);
         if (asset?.path) {
@@ -257,6 +303,7 @@
     }
     for (const im of comp.image_clips) {
       if (disabledIds.has(im.clip_id) || !visibleTrackIds.has(im.track_id)) continue;
+      if (soloTrackIds.size > 0 && !soloTrackIds.has(im.track_id)) continue;
       if (isActiveAtPlayhead(t, im.start_us, im.duration_us)) {
         const asset = comp.assets.find((a) => a.asset_id === im.asset_id);
         if (asset?.path) {
@@ -284,6 +331,7 @@
     return comp.graphic_clips
       .filter((g) => {
         if (disabledIds.has(g.clip_id) || !visibleTrackIds.has(g.track_id)) return false;
+        if (soloTrackIds.size > 0 && !soloTrackIds.has(g.track_id)) return false;
         if (!isActiveAtPlayhead(t, g.start_us, g.duration_us)) return false;
         return studio.evaluateProperty(g.clip_id, 'Opacity', Math.max(0, t - g.start_us)) > 0.005;
       })
@@ -296,6 +344,7 @@
     return comp.text_clips
       .filter((tx) => {
         if (disabledIds.has(tx.clip_id) || !visibleTrackIds.has(tx.track_id)) return false;
+        if (soloTrackIds.size > 0 && !soloTrackIds.has(tx.track_id)) return false;
         if (!isActiveAtPlayhead(t, tx.start_us, tx.duration_us)) return false;
         return studio.evaluateProperty(tx.clip_id, 'Opacity', Math.max(0, t - tx.start_us)) > 0.005;
       })
@@ -308,6 +357,7 @@
     return comp.quiz_clips.filter(
       (q) =>
         !disabledIds.has(q.clip_id) &&
+        (soloTrackIds.size === 0 || soloTrackIds.has(q.track_id)) &&
         visibleTrackIds.has(q.track_id) &&
         isActiveAtPlayhead(t, q.start_us, q.duration_us),
     );
@@ -334,32 +384,56 @@
 
   function layerTransformStyle(layer: StageVisualLayer): string {
     const localUs = Math.max(0, studio.playheadUs - layer.startUs);
-    const sx = resolveDraftNumber(liveTransformDraft, layer.clipId, 'scaleX', studio.evaluateProperty(layer.clipId, 'ScaleX', localUs));
-    const sy = resolveDraftNumber(liveTransformDraft, layer.clipId, 'scaleY', studio.evaluateProperty(layer.clipId, 'ScaleY', localUs));
-    const px = resolveDraftNumber(liveTransformDraft, layer.clipId, 'posX', studio.evaluateProperty(layer.clipId, 'PositionX', localUs)) * stageScale;
-    const py = resolveDraftNumber(liveTransformDraft, layer.clipId, 'posY', studio.evaluateProperty(layer.clipId, 'PositionY', localUs)) * stageScale;
-    const rot = resolveDraftNumber(liveTransformDraft, layer.clipId, 'rotationDeg', studio.evaluateProperty(layer.clipId, 'RotationDegrees', localUs));
-    const op = studio.evaluateProperty(layer.clipId, 'Opacity', localUs);
+    const eff = evaluateEffectiveClipTransform(comp, layer.clipId, localUs, studio.playheadUs, (id, prop, t) =>
+      studio.evaluateProperty(id, prop === 'Rotation' ? 'RotationDegrees' : prop, t)
+    );
+    const cam = liveCamera25d?.enabled ? applyCamera25dTransform(eff, layer.trackId, liveCamera25d) : eff;
+    const sx = resolveDraftNumber(liveTransformDraft, layer.clipId, 'scaleX', cam.scaleX);
+    const sy = resolveDraftNumber(liveTransformDraft, layer.clipId, 'scaleY', cam.scaleY);
+    const px = resolveDraftNumber(liveTransformDraft, layer.clipId, 'posX', cam.posX) * stageScale;
+    const py = resolveDraftNumber(liveTransformDraft, layer.clipId, 'posY', cam.posY) * stageScale;
+    const rot = resolveDraftNumber(liveTransformDraft, layer.clipId, 'rotationDeg', cam.rotationDeg);
+    const op = eff.opacity;
     const vars = comp?.clip_visual_variations?.[layer.clipId];
     const flipX = vars?.flip_horizontal ? -1 : 1;
     const cropScale = vars?.reframe_crop ? 1.04 : 1.0;
     const slowZoom = computeSlowZoomScale(comp, layer.clipId, localUs, layer.durationUs);
     const fx = computeClipEffectsStyle(comp, layer.clipId);
+    const effectiveMask =
+      liveMaskOverride?.clipId === layer.clipId
+        ? liveMaskOverride.mask
+        : comp?.clip_masks?.[layer.clipId];
+    const maskParts = computeClipMaskCssParts(effectiveMask);
+    const mergedFilter = [fx.filter !== 'none' ? fx.filter : '', maskParts.extraFilter ?? '']
+      .filter(Boolean)
+      .join(' ');
     const z = trackZIndex(layer.trackId);
-    return `z-index:${z}; transform: translate(${px}px, ${py}px) rotate(${rot}deg) scale(${sx * flipX * cropScale * slowZoom}, ${sy * cropScale * slowZoom}); opacity: ${op};${fx.filter !== 'none' ? ` filter: ${fx.filter};` : ''}${fx.mixBlendMode !== 'normal' ? ` mix-blend-mode: ${fx.mixBlendMode};` : ''}`;
+    return `z-index:${z}; transform: translate(${px}px, ${py}px) rotate(${rot}deg) scale(${sx * flipX * cropScale * slowZoom}, ${sy * cropScale * slowZoom}); opacity: ${op};${mergedFilter ? ` filter: ${mergedFilter};` : ''}${fx.mixBlendMode !== 'normal' ? ` mix-blend-mode: ${fx.mixBlendMode};` : ''}${maskParts.css}`;
   }
 
   function overlayKeyframeStyle(clipId: string, startUs: number, trackId: string): string {
     const localUs = Math.max(0, studio.playheadUs - startUs);
-    const sx = resolveDraftNumber(liveTransformDraft, clipId, 'scaleX', studio.evaluateProperty(clipId, 'ScaleX', localUs));
-    const sy = resolveDraftNumber(liveTransformDraft, clipId, 'scaleY', studio.evaluateProperty(clipId, 'ScaleY', localUs));
-    const px = resolveDraftNumber(liveTransformDraft, clipId, 'posX', studio.evaluateProperty(clipId, 'PositionX', localUs)) * stageScale;
-    const py = resolveDraftNumber(liveTransformDraft, clipId, 'posY', studio.evaluateProperty(clipId, 'PositionY', localUs)) * stageScale;
-    const rot = resolveDraftNumber(liveTransformDraft, clipId, 'rotationDeg', studio.evaluateProperty(clipId, 'RotationDegrees', localUs));
-    const op = studio.evaluateProperty(clipId, 'Opacity', localUs);
+    const eff = evaluateEffectiveClipTransform(comp, clipId, localUs, studio.playheadUs, (id, prop, t) =>
+      studio.evaluateProperty(id, prop === 'Rotation' ? 'RotationDegrees' : prop, t)
+    );
+    const cam = liveCamera25d?.enabled ? applyCamera25dTransform(eff, trackId, liveCamera25d) : eff;
+    const sx = resolveDraftNumber(liveTransformDraft, clipId, 'scaleX', cam.scaleX);
+    const sy = resolveDraftNumber(liveTransformDraft, clipId, 'scaleY', cam.scaleY);
+    const px = resolveDraftNumber(liveTransformDraft, clipId, 'posX', cam.posX) * stageScale;
+    const py = resolveDraftNumber(liveTransformDraft, clipId, 'posY', cam.posY) * stageScale;
+    const rot = resolveDraftNumber(liveTransformDraft, clipId, 'rotationDeg', cam.rotationDeg);
+    const op = eff.opacity;
     const fx = computeClipEffectsStyle(comp, clipId);
+    const effectiveMask =
+      liveMaskOverride?.clipId === clipId
+        ? liveMaskOverride.mask
+        : comp?.clip_masks?.[clipId];
+    const maskParts = computeClipMaskCssParts(effectiveMask);
+    const mergedFilter = [fx.filter !== 'none' ? fx.filter : '', maskParts.extraFilter ?? '']
+      .filter(Boolean)
+      .join(' ');
     const z = trackZIndex(trackId);
-    return `z-index:${z}; opacity:${op}; transform: translate(calc(-50% + ${px}px), calc(-50% + ${py}px)) rotate(${rot}deg) scale(${sx}, ${sy});${fx.filter !== 'none' ? ` filter: ${fx.filter};` : ''}${fx.mixBlendMode !== 'normal' ? ` mix-blend-mode: ${fx.mixBlendMode};` : ''}`;
+    return `z-index:${z}; opacity:${op}; transform: translate(calc(-50% + ${px}px), calc(-50% + ${py}px)) rotate(${rot}deg) scale(${sx}, ${sy});${mergedFilter ? ` filter: ${mergedFilter};` : ''}${fx.mixBlendMode !== 'normal' ? ` mix-blend-mode: ${fx.mixBlendMode};` : ''}${maskParts.css}`;
   }
 
   const textTreatmentMap = $derived.by(() => {
@@ -467,7 +541,14 @@
     audioEngine.setMonitorDim(studio.monitorDim);
   });
 
-  const audioSpecs = $derived(buildAudioPlaybackSpecs(comp, (p) => bridge.mediaUrl(p)));
+  const audioSpecs = $derived.by(() => {
+    const specs = buildAudioPlaybackSpecs(comp, (p) => bridge.mediaUrl(p));
+    if (!comp || soloTrackIds.size === 0) return specs;
+    const allowedIds = new Set(
+      comp.audio_clips.filter((c) => soloTrackIds.has(c.track_id)).map((c) => c.clip_id),
+    );
+    return specs.filter((s) => allowedIds.has(s.id));
+  });
 
   $effect(() => {
     if (isSuspendedByExpanded) return;
@@ -692,7 +773,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="stage-viewport"
-  class:is-pan-ready={panToolActive && !isPanning}
+  class:is-pan-ready={effectivePanTool && !isPanning}
   class:is-panning={isPanning}
   onwheel={handleViewportWheel}
   onpointerdown={handleViewportPointerDown}
@@ -710,13 +791,27 @@
         bind:this={stageFrameEl}
         class="stage-frame {ratioClass}"
         class:is-interactive={interactiveCanvas}
+        class:is-tool-draw={isDrawToolActive}
+        class:is-wireframe={wireframeMode}
         class:alpha-checkerboard={overlayPrefs.alphaCheckerboard && activeBgMode !== 'solid_color' && activeBgMode !== 'solidcolor'}
+        onpointerdown={(e) => {
+          if (isDrawToolActive && onCanvasToolPointerDown && e.button === 0 && !e.altKey && stageFrameEl) {
+            const rect = stageFrameEl.getBoundingClientRect();
+            const xPercent = Math.max(0, Math.min(100, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100));
+            const yPercent = Math.max(0, Math.min(100, ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100));
+            e.preventDefault();
+            e.stopPropagation();
+            suppressNextFrameClick = true;
+            setTimeout(() => { suppressNextFrameClick = false; }, 80);
+            onCanvasToolPointerDown({ xPercent, yPercent, shiftKey: e.shiftKey });
+          }
+        }}
         onclick={() => {
-          if (panToolActive || suppressNextFrameClick || editingTextClipId) return;
+          if (effectivePanTool || suppressNextFrameClick || editingTextClipId || isDrawToolActive || isVectorOverlayActive || isMaskOverlayActive) return;
           studio.togglePlay();
         }}
         ondblclick={() => {
-          if (panToolActive || editingTextClipId) return;
+          if (effectivePanTool || editingTextClipId || isDrawToolActive || isVectorOverlayActive || isMaskOverlayActive) return;
           if (!expandedMode) studio.expandedPreviewOpen = true;
         }}
         style={ratioClass === 'custom'
@@ -841,23 +936,31 @@
           {/if}
 
           {#each activeGraphics as g (g.clip_id)}
-            {@const gLeft = liveTransformDraft?.clipId === g.clip_id && liveTransformDraft.xPercent !== undefined ? liveTransformDraft.xPercent : g.x_percent}
-            {@const gTop = liveTransformDraft?.clipId === g.clip_id && liveTransformDraft.yPercent !== undefined ? liveTransformDraft.yPercent : g.y_percent}
-            <div
-              data-clip-id={g.clip_id}
-              class="stage-graphic-overlay"
-              style="
-                left:{gLeft}%;
-                top:{gTop}%;
-                color:{g.color_hex};
-                {overlayKeyframeStyle(g.clip_id, g.start_us, g.track_id)}
-                {boxStyleCss(g.box_style, stageScale)}
-              "
-            >
-              {#if g.placeholder_label}
-                <span>{g.placeholder_label}</span>
-              {/if}
-            </div>
+              {@const gLeft = liveTransformDraft?.clipId === g.clip_id && liveTransformDraft.xPercent !== undefined ? liveTransformDraft.xPercent : g.x_percent}
+              {@const gTop = liveTransformDraft?.clipId === g.clip_id && liveTransformDraft.yPercent !== undefined ? liveTransformDraft.yPercent : g.y_percent}
+              {@const gLocalUs = Math.max(0, studio.playheadUs - g.start_us)}
+              {@const gProg = g.duration_us > 0 ? Math.min(1, gLocalUs / g.duration_us) : 0}
+              {@const gIntro = Math.min(1, gLocalUs / Math.min(500_000, Math.max(1, g.duration_us * 0.35)))}
+              {@const activeRig = liveVectorRigOverride?.clipId === g.clip_id ? liveVectorRigOverride.rig : g.box_style?.vector_rig}
+              <div
+                data-clip-id={g.clip_id}
+                class="stage-graphic-overlay"
+                style="
+                  left:{gLeft}%;
+                  top:{gTop}%;
+                  color:{g.color_hex};
+                  {overlayKeyframeStyle(g.clip_id, g.start_us, g.track_id)}
+                  {boxStyleCss(g.box_style, stageScale)}
+                  {activeRig ? `width:${g.box_style?.width_percent ?? 28}%;height:${g.box_style?.height_percent ?? 28}%;background:transparent;border:none;` : ''}
+                "
+              >
+                {#if activeRig}
+                  {@html renderVectorRigToSvgMarkup(activeRig, g.color_hex, gProg, gIntro)}
+                {/if}
+                {#if g.placeholder_label}
+                  <span>{g.placeholder_label}</span>
+                {/if}
+              </div>
           {/each}
 
           {#each activeTexts as tx (tx.clip_id)}
@@ -913,7 +1016,36 @@
           />
         </div>
 
-        {#if interactiveCanvas && !panToolActive}
+        {#if wireframeMode && interactiveCanvas}
+          <div class="stage-wireframe-layer">
+            {#each canvasBoxes as box (box.clipId)}
+              {@const clipLabel = studio.allClips.find((c) => c.clipId === box.clipId)?.label ?? box.kind}
+              <button
+                type="button"
+                class="stage-wireframe-box"
+                style="left:{(box.centerX / Math.max(1, comp.width)) * 100}%; top:{(box.centerY / Math.max(1, comp.height)) * 100}%; width:{(box.width / Math.max(1, comp.width)) * 100}%; height:{(box.height / Math.max(1, comp.height)) * 100}%; transform: translate(-50%, -50%) rotate({box.rotationDeg}deg);"
+                onclick={(e) => {
+                  e.stopPropagation();
+                  studio.selectClip(box.clipId);
+                }}
+              >
+                <span class="stage-wireframe-tag">{clipLabel}</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
+
+        {#if isVectorOverlayActive && comp}
+          <MotionVectorCanvasOverlay {comp} {stageFrameEl} activeTool={activeCanvasTool} />
+        {/if}
+        {#if motionWorkspaceMode && interactiveCanvas && showMotionPath && (studio.selectedClipId || motionWorkspace.selectedGroupId) && !isVectorOverlayActive && !isMaskOverlayActive && comp}
+          <MotionPathOverlay {comp} {stageFrameEl} clipId={motionWorkspace.selectedGroupId ?? studio.selectedClipId!} />
+        {/if}
+        {#if isMaskOverlayActive && comp}
+          <MotionMaskOverlay {comp} {stageFrameEl} selectedBox={selectedCanvasBox} />
+        {/if}
+
+        {#if interactiveCanvas && !effectivePanTool && !isDrawToolActive && !isVectorOverlayActive && !isMaskOverlayActive}
           <PreviewTransformOverlay
             {comp}
             {stageFrameEl}
@@ -946,46 +1078,3 @@
   <ExpandedPreviewScrubber {fps} />
 {/if}
 <PreviewTransportBar {expandedMode} {expandedTimeline} {compactMode} {fps} />
-
-<style>
-  .expanded-controls-bar {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
-    padding: 8px 10px;
-    background: var(--bg-surface);
-    border-bottom: 1px solid var(--separator);
-  }
-  .stage-empty {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 100%;
-    height: 100%;
-    border-radius: var(--radius-clip, 8px);
-    background: var(--player-bg, #0b0d12);
-    color: var(--text-muted);
-    font-size: 12.5px;
-  }
-  .stage-graphic-overlay {
-    position: absolute;
-    transform: translate(-50%, -50%);
-    pointer-events: none;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 11px;
-    font-weight: 600;
-  }
-  .stage-quiz-card {
-    position: absolute;
-    pointer-events: none;
-    max-width: 78%;
-    padding: 12px 16px;
-    border-radius: 10px;
-    border: 2px solid var(--accent);
-    text-align: center;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  }
-</style>

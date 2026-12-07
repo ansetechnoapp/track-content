@@ -545,6 +545,153 @@ export interface ImageClip {
   auto_timing?: boolean;
 }
 
+export type ClipMaskShape = 'rectangle' | 'rounded_rect' | 'ellipse';
+
+export interface CompositionClipMask {
+  shape: ClipMaskShape;
+  x_percent: number;
+  y_percent: number;
+  width_percent: number;
+  height_percent: number;
+  corner_radius_px: number;
+  feather_px: number;
+  invert: boolean;
+}
+
+export interface ClipTransformGroup {
+  group_id: string;
+  name: string;
+  member_clip_ids: string[];
+}
+
+export type RigNumber =
+  | number
+  | {
+      from: number;
+      to: number;
+      phase?: 'intro' | 'progress' | 'outro';
+      easing?: 'linear' | 'ease_out' | 'snappy' | 'spring';
+    }
+  | {
+      base: number;
+      amp: number;
+      freq?: number;
+      phase_offset?: number;
+    };
+
+export type VectorRigElement =
+  | {
+      kind: 'rect';
+      x?: RigNumber;
+      y?: RigNumber;
+      w: RigNumber;
+      h: RigNumber;
+      rx?: number;
+      fill?: string | null;
+      stroke?: string | null;
+      stroke_width?: number;
+      alpha?: RigNumber;
+    }
+  | {
+      kind: 'circle';
+      cx: RigNumber;
+      cy: RigNumber;
+      r: RigNumber;
+      fill?: string | null;
+      stroke?: string | null;
+      stroke_width?: number;
+      alpha?: RigNumber;
+    }
+  | {
+      kind: 'line';
+      x1: RigNumber;
+      y1: RigNumber;
+      x2: RigNumber;
+      y2: RigNumber;
+      stroke?: string | null;
+      stroke_width?: number;
+      alpha?: RigNumber;
+    }
+  | {
+      kind: 'grid';
+      x?: number;
+      y?: number;
+      w?: number;
+      h?: number;
+      cols: number;
+      rows: number;
+      gap?: number;
+      rx?: number;
+      fill?: string | null;
+      wave_fill?: string | null;
+      center_fill?: string | null;
+      settle_fill?: string | null;
+      active_fill?: string | null;
+      active_col?: number | null;
+      active_row?: number | null;
+      wave_speed?: number;
+    }
+  | {
+      kind: 'bars';
+      x?: number;
+      y?: number;
+      w?: number;
+      h?: number;
+      count: number;
+      gap?: number;
+      orientation?: string;
+      mode?: string;
+      fill?: string | null;
+      track_fill?: string | null;
+      rx?: number;
+      values?: number[];
+    }
+  | {
+      kind: 'nodes';
+      x?: number;
+      y?: number;
+      w?: number;
+      h?: number;
+      count: number;
+      orientation?: string;
+      node_rx?: number;
+      fill?: string | null;
+      stroke?: string | null;
+      accent?: string | null;
+      pulse_speed?: number;
+    }
+  | {
+      kind: 'viewfinder';
+      corner_size?: number;
+      stroke?: string | null;
+      stroke_width?: number;
+      rec_dot?: boolean;
+    }
+  | {
+      kind: 'split_backdrop';
+      split_percent?: number;
+      orientation?: string;
+      left_color?: string | null;
+      right_color?: string | null;
+    }
+  | {
+      kind: 'path';
+      d: string;
+      view_box?: [number, number, number, number] | null;
+      fill?: string | null;
+      stroke?: string | null;
+      stroke_width?: number;
+      line_cap?: 'round' | 'butt' | 'square';
+      trim_start?: RigNumber;
+      trim_end?: RigNumber;
+      alpha?: RigNumber;
+    };
+
+export interface VectorRigSpec {
+  version: number;
+  elements: VectorRigElement[];
+}
+
 export interface TextClipBoxStyle {
   width_percent?: number | null;
   height_percent?: number | null;
@@ -556,6 +703,7 @@ export interface TextClipBoxStyle {
   padding_y_px?: number | null;
   procedural_flag_pattern?: string | null;
   procedural_pattern?: string | null;
+  vector_rig?: VectorRigSpec | null;
 }
 
 export interface TextClip {
@@ -714,6 +862,8 @@ export interface Composition {
   visual_fit_modes?: Record<string, string>;
   canvas_background_modes?: Record<string, string>;
   canvas_background_colors?: Record<string, string>;
+  clip_masks?: Record<string, CompositionClipMask>;
+  transform_groups?: ClipTransformGroup[];
 }
 
 export interface HubMediaItem {

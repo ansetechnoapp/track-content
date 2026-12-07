@@ -1,5 +1,6 @@
 <script lang="ts">
   import { flushSync } from 'svelte';
+  import { motionWorkspace } from '../../lib/motionWorkspace.svelte';
   import TimelineChronologiesBar from './timeline/TimelineChronologiesBar.svelte';
   import TimelineContextMenu from './timeline/TimelineContextMenu.svelte';
   import TimelineModals from './timeline/TimelineModals.svelte';
@@ -60,8 +61,9 @@
   let {
     expandedTimeline = false,
     rhythmView = false,
+    motionMode = false,
     timelineHeightPx: controlledTimelineHeight,
-  }: { expandedTimeline?: boolean; rhythmView?: boolean; timelineHeightPx?: number } = $props();
+  }: { expandedTimeline?: boolean; rhythmView?: boolean; motionMode?: boolean; timelineHeightPx?: number } = $props();
 
   $effect(() => {
     if (!rhythmView && studio.shareSelectionEnabled) {
@@ -137,7 +139,20 @@
   });
 
   const frameStepSec = $derived(fps > 0 ? 1 / fps : 1 / 30);
-  const hiddenTrackIds = $derived(studio.foldedTemplateHiddenTrackIds());
+  const hiddenTrackIds = $derived.by(() => {
+    const base = studio.foldedTemplateHiddenTrackIds();
+    const merged = new Set(base);
+    if (motionMode && motionWorkspace.hideShyTracks && motionWorkspace.shyTrackIds.length > 0) {
+      for (const id of motionWorkspace.shyTrackIds) merged.add(id);
+    }
+    if (motionMode && motionWorkspace.isolationContext) {
+      const allowed = new Set(motionWorkspace.isolationContext.trackIds);
+      for (const tr of comp?.tracks ?? []) {
+        if (!allowed.has(tr.track_id)) merged.add(tr.track_id);
+      }
+    }
+    return merged;
+  });
   const visibleTrackCount = $derived(
     (comp?.tracks ?? []).filter((track) => !hiddenTrackIds.has(track.track_id)).length,
   );
@@ -1060,6 +1075,7 @@
         <TimelineTrackHeaders
           {comp}
           {hiddenTrackIds}
+          showSoloControls={motionMode}
           bind:selectedTrackId
           bind:ctxMenu
           bind:renameModal
@@ -1070,11 +1086,11 @@
 
         <TimelineTracksArea
           {comp}
+          {hiddenTrackIds}
           {laneWidthPx}
           {pxPerSec}
           {fps}
           {rulerTicks}
-          {hiddenTrackIds}
           {disabledSet}
           {mutedSourceSet}
           {linkedClipIds}

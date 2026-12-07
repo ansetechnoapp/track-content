@@ -11,7 +11,7 @@ export interface StudioView {
 export const STUDIO_VIEWS: StudioView[] = [
   { id: 'montage_video', label: 'Montage vidéo', icon: 'production', detail: 'Rushs · coupes · titres · son' },
   { id: 'reference_comparison', label: 'Comparaison', icon: 'layout', detail: 'Montage · exemples 1–4' },
-  { id: 'timeline', label: 'Timeline', icon: 'timeline', detail: 'Lecture · multipiste' },
+  { id: 'timeline', label: 'Timeline', icon: 'timeline', detail: 'Motion · Vector · Courbes · Masques' },
   { id: 'text_audio_workshop', label: 'Texte', icon: 'text', detail: 'Script · passages · revue' },
   { id: 'audio_workshop', label: 'Audio', icon: 'mic', detail: 'Sources · mixage · ancres · pauses' },
   { id: 'script_visuals', label: 'Visuels', icon: 'media', detail: 'Recherche · correspondance · synchronisation' },

@@ -50,6 +50,7 @@ pub(crate) const SCHEMAS: &[SchemaFile] = &[
     schema!("hyperframes-response.v1.schema.json"),
     schema!("media-catalog-request.v1.schema.json"),
     schema!("motion-export-request.v1.schema.json"),
+    schema!("motion-scene-patch.v1.schema.json"),
     schema!("script-visual-agent-import.v1.schema.json"),
     schema!("script-visual-edit.v1.schema.json"),
     schema!("script-visual-transfer.v1.schema.json"),

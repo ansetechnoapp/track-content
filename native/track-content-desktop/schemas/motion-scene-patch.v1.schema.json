@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/motion-scene-patch.v1.schema.json",
+  "title": "MotionScenePatchV1",
+  "description": "Contrat JSON Agent-First pour exporter et appliquer des patches atomiques sur une scène Motion & Vector Track Content.",
+  "type": "object",
+  "required": ["schema_version"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "motion-scene-patch.v1"
+    },
+    "composition_meta": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "composition_id": { "type": "string" },
+        "name": { "type": "string" },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "fps_num": { "type": "integer", "minimum": 1 },
+        "fps_den": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "graphics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["start_us", "duration_us", "label", "color_hex", "x_percent", "y_percent", "box_style"],
+        "additionalProperties": true,
+        "properties": {
+          "clip_id": { "type": "string" },
+          "track_id": { "type": "string" },
+          "start_us": { "type": "integer", "minimum": 0 },
+          "duration_us": { "type": "integer", "minimum": 1 },
+          "label": { "type": "string" },
+          "color_hex": { "type": "string" },
+          "x_percent": { "type": "number" },
+          "y_percent": { "type": "number" },
+          "box_style": { "type": "object" }
+        }
+      }
+    },
+    "masks": {
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "null" },
+          {
+            "type": "object",
+            "required": ["shape", "x_percent", "y_percent", "width_percent", "height_percent"],
+            "additionalProperties": true,
+            "properties": {
+              "shape": { "type": "string", "enum": ["rectangle", "rounded_rect", "ellipse"] },
+              "x_percent": { "type": "number" },
+              "y_percent": { "type": "number" },
+              "width_percent": { "type": "number" },
+              "height_percent": { "type": "number" },
+              "corner_radius_px": { "type": "number" },
+              "feather_px": { "type": "number" },
+              "invert": { "type": "boolean" }
+            }
+          }
+        ]
+      }
+    },
+    "transform_groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "member_clip_ids"],
+        "additionalProperties": true,
+        "properties": {
+          "group_id": { "type": "string" },
+          "name": { "type": "string" },
+          "member_clip_ids": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        }
+      }
+    },
+    "keyframes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["clip_id"],
+        "additionalProperties": false,
+        "properties": {
+          "clip_id": { "type": "string" },
+          "remove": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["property", "frame"],
+              "properties": {
+                "property": { "type": "string" },
+                "frame": { "type": "integer", "minimum": 0 }
+              }
+            }
+          },
+          "upsert": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["property", "frame", "value"],
+              "properties": {
+                "property": { "type": "string" },
+                "frame": { "type": "integer", "minimum": 0 },
+                "value": { "type": "number" },
+                "interpolation": { "type": "string", "enum": ["Linear", "Hold", "CubicBezier", "linear", "hold", "cubic_bezier"] },
+                "x1": { "type": "number" },
+                "y1": { "type": "number" },
+                "x2": { "type": "number" },
+                "y2": { "type": "number" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

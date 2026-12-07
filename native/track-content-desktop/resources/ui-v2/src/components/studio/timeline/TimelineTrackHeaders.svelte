@@ -7,10 +7,13 @@
     type RenameModalState,
   } from './timelineHelpers';
   import { studio, type ExtendedComposition } from '../../../lib/studio.svelte';
+  import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
+  import { tooltip } from '../../../lib/tooltip';
 
   let {
     comp,
     hiddenTrackIds,
+    showSoloControls = false,
     selectedTrackId = $bindable<string | null>(null),
     ctxMenu = $bindable<CtxMenuState>(null),
     renameModal = $bindable<RenameModalState>(null),
@@ -20,6 +23,7 @@
   }: {
     comp: ExtendedComposition;
     hiddenTrackIds: Set<string>;
+    showSoloControls?: boolean;
     selectedTrackId: string | null;
     ctxMenu: CtxMenuState;
     renameModal: RenameModalState;
@@ -27,6 +31,31 @@
     createTrackDropArmed?: boolean;
     nextTrackLabel?: string;
   } = $props();
+
+  function getMasterInstanceForTrack(trackId: string) {
+    const instances = comp.template_instances ?? [];
+    if (instances.length === 0) return null;
+    const trackClipIds = new Set<string>();
+    for (const c of comp.video_clips) if (c.track_id === trackId) trackClipIds.add(c.clip_id);
+    for (const c of comp.image_clips) if (c.track_id === trackId) trackClipIds.add(c.clip_id);
+    for (const c of comp.text_clips) if (c.track_id === trackId) trackClipIds.add(c.clip_id);
+    for (const c of comp.graphic_clips) if (c.track_id === trackId) trackClipIds.add(c.clip_id);
+    for (const c of comp.audio_clips) if (c.track_id === trackId) trackClipIds.add(c.clip_id);
+    return instances.find((inst) => trackClipIds.has(inst.master_clip_id)) ?? null;
+  }
+
+  function getTrackFamily(track: { track_id: string; name: string }): 'template' | 'audio' | 'visual' | 'empty' {
+    if (getMasterInstanceForTrack(track.track_id) || track.name.startsWith('template/')) return 'template';
+    const hasVisual =
+      comp.video_clips.some((c) => c.track_id === track.track_id) ||
+      comp.image_clips.some((c) => c.track_id === track.track_id) ||
+      comp.text_clips.some((c) => c.track_id === track.track_id) ||
+      comp.graphic_clips.some((c) => c.track_id === track.track_id) ||
+      comp.quiz_clips.some((c) => c.track_id === track.track_id);
+    if (hasVisual) return 'visual';
+    if (comp.audio_clips.some((c) => c.track_id === track.track_id)) return 'audio';
+    return 'empty';
+  }
 
   let dragTrackId = $state<string | null>(null);
   let dragOverTrack = $state<{ trackId: string; position: 'above' | 'below' } | null>(null);
@@ -68,11 +97,20 @@
 <div class="tl-headers">
   {#each comp.tracks as track, tIdx (track.track_id)}
     {@const vis = trackControlsVisibility(comp, track)}
+    {@const masterInstance = getMasterInstanceForTrack(track.track_id)}
+    {@const trackFamily = getTrackFamily(track)}
+    {@const audioAboveVisual = trackFamily === 'audio' && comp.tracks.slice(tIdx + 1).some((tr) => {
+      const f = getTrackFamily(tr);
+      return f === 'visual' || f === 'template';
+    })}
     {@const isOverAbove = dragOverTrack?.trackId === track.track_id && dragOverTrack.position === 'above'}
     {@const isOverBelow = dragOverTrack?.trackId === track.track_id && dragOverTrack.position === 'below'}
     {#if !hiddenTrackIds.has(track.track_id)}
       <div
         class="tl-track-head"
+        class:family-visual={trackFamily === 'visual'}
+        class:family-audio={trackFamily === 'audio'}
+        class:family-template={trackFamily === 'template'}
         role="button"
         tabindex="0"
         draggable="true"
@@ -103,6 +141,32 @@
         }}
       >
         <span class="tl-track-grip" title="Glisser pour réordonner la piste" aria-hidden="true">⋮⋮</span>
+        {#if masterInstance}
+          <button
+            type="button"
+            class="track-btn"
+            use:tooltip={masterInstance.is_collapsed ? 'Déplier les sous-pistes du gabarit' : 'Replier les sous-pistes du gabarit'}
+            onclick={(e) => {
+              e.stopPropagation();
+              void motionWorkspace.toggleTemplateCollapse(masterInstance.instance_id);
+            }}
+          >
+            <Icon name={masterInstance.is_collapsed ? 'chevronRight' : 'chevronDown'} size={11} />
+          </button>
+          {#if showSoloControls}
+            <button
+              type="button"
+              class="track-btn"
+              use:tooltip={'Isoler la pré-composition du gabarit'}
+              onclick={(e) => {
+                e.stopPropagation();
+                void motionWorkspace.enterTemplateIsolation(masterInstance.instance_id);
+              }}
+            >
+              <Icon name="expand" size={11} />
+            </button>
+          {/if}
+        {/if}
         <span
           class="track-name"
           role="button"
@@ -121,7 +185,41 @@
         >
           {track.name}
         </span>
+        {#if audioAboveVisual}
+          <span
+            style="color:var(--warning); display:inline-flex;"
+            use:tooltip={'Piste audio au-dessus de pistes visuelles (haut = premier plan en pile Z)'}
+          >
+            <Icon name="alertTriangle" size={11} />
+          </span>
+        {/if}
         <div style="display:flex; gap:1px;">
+          {#if showSoloControls}
+            <button
+              type="button"
+              class="tl-solo-btn"
+              class:active={motionWorkspace.soloTrackIds.includes(track.track_id)}
+              use:tooltip={'Solo de piste'}
+              onclick={(e) => {
+                e.stopPropagation();
+                motionWorkspace.toggleSoloTrack(track.track_id);
+              }}
+            >
+              S
+            </button>
+            <button
+              type="button"
+              class="tl-shy-btn"
+              class:active={motionWorkspace.isTrackShy(track.track_id)}
+              use:tooltip={'Marquer la piste comme Shy (secondaire)'}
+              onclick={(e) => {
+                e.stopPropagation();
+                motionWorkspace.toggleShyTrack(track.track_id);
+              }}
+            >
+              H
+            </button>
+          {/if}
           <button
             class="icon-btn"
             style="width:20px; height:20px;"

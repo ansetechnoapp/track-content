@@ -26,6 +26,7 @@
   const PANEL_MENU_ITEMS = [
     { tab: 'Médias', label: 'Médias', hint: 'Afficher ou masquer les médias de la composition' },
     { tab: 'Texte', label: 'Texte', hint: 'Afficher ou masquer les textes de la composition' },
+    { tab: 'Effects', label: 'Effets', hint: 'Afficher ou masquer les effets vidéo de la composition' },
     { tab: 'Template', label: 'Templates', hint: 'Afficher ou masquer les gabarits motion, titres, quiz et leurs briques' },
     { tab: 'Skills', label: 'Skills', hint: 'Afficher ou masquer le catalogue des skills motion design' },
     { tab: 'Séquences', label: 'Séquences & Calques', hint: 'Afficher ou masquer les séquences narratives et les calques du montage' },

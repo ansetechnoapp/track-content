@@ -9,6 +9,7 @@
   import LibraryDrawer from './components/studio/LibraryDrawer.svelte';
   import ExpandedPreviewModal from './components/studio/ExpandedPreviewModal.svelte';
   import StudioMontageView from './components/studio/StudioMontageView.svelte';
+  import StudioMotionWorkspace from './components/studio/motion-workspace/StudioMotionWorkspace.svelte';
   import StudioComparisonView from './components/studio/StudioComparisonView.svelte';
   import StudioTextAudioView from './components/studio/text/StudioTextAudioView.svelte';
   import StudioAudioView from './components/studio/audio/StudioAudioView.svelte';
@@ -94,14 +95,10 @@
     >
       {#if !app.data}
         <div class="boot-center">Connexion au moteur Rust Track Content…</div>
-      {:else if app.screen === 'editing_studio' && (app.studioView === 'montage_video' || app.studioView === 'timeline' || app.studioView === 'rhythm')}
-        <StudioMontageView
-          mode={app.studioView === 'timeline'
-            ? 'timeline'
-            : app.studioView === 'rhythm'
-              ? 'rhythm'
-              : 'montage'}
-        />
+      {:else if app.screen === 'editing_studio' && app.studioView === 'timeline'}
+        <StudioMotionWorkspace />
+      {:else if app.screen === 'editing_studio' && (app.studioView === 'montage_video' || app.studioView === 'rhythm')}
+        <StudioMontageView mode={app.studioView === 'rhythm' ? 'rhythm' : 'montage'} />
       {:else if app.screen === 'editing_studio' && app.studioView === 'reference_comparison'}
         <StudioComparisonView />
       {:else if app.screen === 'editing_studio' && app.studioView === 'text_audio_workshop'}

@@ -7,6 +7,7 @@ import {
   isClipTrackLocked,
   renderCompositeFrameToPng,
 } from './previewHelpers';
+import { evaluateEffectiveClipTransform } from './previewVectorRig';
 import {
   computeFittedMediaBaseSize,
   type ClipCanvasBox,
@@ -68,36 +69,12 @@ export function buildStageCanvasBoxes(opts: {
 
   for (const layer of activeVisualLayers) {
     const localUs = Math.max(0, playheadUs - layer.startUs);
-    const sx = resolveDraftNumber(
-      liveTransformDraft,
-      layer.clipId,
-      'scaleX',
-      evaluateProperty(layer.clipId, 'ScaleX', localUs),
-    );
-    const sy = resolveDraftNumber(
-      liveTransformDraft,
-      layer.clipId,
-      'scaleY',
-      evaluateProperty(layer.clipId, 'ScaleY', localUs),
-    );
-    const px = resolveDraftNumber(
-      liveTransformDraft,
-      layer.clipId,
-      'posX',
-      evaluateProperty(layer.clipId, 'PositionX', localUs),
-    );
-    const py = resolveDraftNumber(
-      liveTransformDraft,
-      layer.clipId,
-      'posY',
-      evaluateProperty(layer.clipId, 'PositionY', localUs),
-    );
-    const rot = resolveDraftNumber(
-      liveTransformDraft,
-      layer.clipId,
-      'rotationDeg',
-      evaluateProperty(layer.clipId, 'RotationDegrees', localUs),
-    );
+    const eff = evaluateEffectiveClipTransform(comp, layer.clipId, localUs, playheadUs, evaluateProperty);
+    const sx = resolveDraftNumber(liveTransformDraft, layer.clipId, 'scaleX', eff.scaleX);
+    const sy = resolveDraftNumber(liveTransformDraft, layer.clipId, 'scaleY', eff.scaleY);
+    const px = resolveDraftNumber(liveTransformDraft, layer.clipId, 'posX', eff.posX);
+    const py = resolveDraftNumber(liveTransformDraft, layer.clipId, 'posY', eff.posY);
+    const rot = resolveDraftNumber(liveTransformDraft, layer.clipId, 'rotationDeg', eff.rotationDeg);
     const el =
       layer.kind === 'video'
         ? videoRefs[layer.clipId]
@@ -156,36 +133,12 @@ export function buildStageCanvasBoxes(opts: {
     defH: number,
   ) => {
     const localUs = Math.max(0, playheadUs - startUs);
-    const sx = resolveDraftNumber(
-      liveTransformDraft,
-      clipId,
-      'scaleX',
-      evaluateProperty(clipId, 'ScaleX', localUs),
-    );
-    const sy = resolveDraftNumber(
-      liveTransformDraft,
-      clipId,
-      'scaleY',
-      evaluateProperty(clipId, 'ScaleY', localUs),
-    );
-    const px = resolveDraftNumber(
-      liveTransformDraft,
-      clipId,
-      'posX',
-      evaluateProperty(clipId, 'PositionX', localUs),
-    );
-    const py = resolveDraftNumber(
-      liveTransformDraft,
-      clipId,
-      'posY',
-      evaluateProperty(clipId, 'PositionY', localUs),
-    );
-    const rot = resolveDraftNumber(
-      liveTransformDraft,
-      clipId,
-      'rotationDeg',
-      evaluateProperty(clipId, 'RotationDegrees', localUs),
-    );
+    const eff = evaluateEffectiveClipTransform(comp, clipId, localUs, playheadUs, evaluateProperty);
+    const sx = resolveDraftNumber(liveTransformDraft, clipId, 'scaleX', eff.scaleX);
+    const sy = resolveDraftNumber(liveTransformDraft, clipId, 'scaleY', eff.scaleY);
+    const px = resolveDraftNumber(liveTransformDraft, clipId, 'posX', eff.posX);
+    const py = resolveDraftNumber(liveTransformDraft, clipId, 'posY', eff.posY);
+    const rot = resolveDraftNumber(liveTransformDraft, clipId, 'rotationDeg', eff.rotationDeg);
     const curXPct =
       liveTransformDraft?.clipId === clipId && liveTransformDraft.xPercent !== undefined
         ? liveTransformDraft.xPercent
@@ -282,6 +235,7 @@ export function captureStageFramePng(opts: {
     blurBgElement: blurBgEl,
     visualLayers: activeVisualLayers.map((layer) => {
       const localUs = Math.max(0, playheadUs - layer.startUs);
+      const eff = evaluateEffectiveClipTransform(comp, layer.clipId, localUs, playheadUs, evaluateProperty);
       const fx = computeClipEffectsStyle(comp, layer.clipId);
       const vars = comp.clip_visual_variations?.[layer.clipId];
       const cropScale = vars?.reframe_crop ? 1.04 : 1.0;
@@ -295,12 +249,12 @@ export function captureStageFramePng(opts: {
         kind: layer.kind,
         element: el,
         fitMode: fitModeForClip(comp, layer.clipId),
-        posX: (evaluateProperty(layer.clipId, 'PositionX', localUs) / Math.max(1, comp.width)) * 100,
-        posY: (evaluateProperty(layer.clipId, 'PositionY', localUs) / Math.max(1, comp.height)) * 100,
-        scaleX: evaluateProperty(layer.clipId, 'ScaleX', localUs) * cropScale * slowZoom,
-        scaleY: evaluateProperty(layer.clipId, 'ScaleY', localUs) * cropScale * slowZoom,
-        rotationDeg: evaluateProperty(layer.clipId, 'RotationDegrees', localUs),
-        opacity: evaluateProperty(layer.clipId, 'Opacity', localUs),
+        posX: (eff.posX / Math.max(1, comp.width)) * 100,
+        posY: (eff.posY / Math.max(1, comp.height)) * 100,
+        scaleX: eff.scaleX * cropScale * slowZoom,
+        scaleY: eff.scaleY * cropScale * slowZoom,
+        rotationDeg: eff.rotationDeg,
+        opacity: eff.opacity,
         flipX: Boolean(vars?.flip_horizontal),
         filter: fx.filter,
         mixBlendMode: fx.mixBlendMode,
@@ -308,6 +262,7 @@ export function captureStageFramePng(opts: {
     }),
     graphicLayers: activeGraphics.map((g) => {
       const localUs = Math.max(0, playheadUs - g.start_us);
+      const eff = evaluateEffectiveClipTransform(comp, g.clip_id, localUs, playheadUs, evaluateProperty);
       return {
         clipId: g.clip_id,
         label: g.placeholder_label || '',
@@ -315,16 +270,17 @@ export function captureStageFramePng(opts: {
         yPercent: g.y_percent,
         colorHex: g.color_hex,
         style: g.box_style,
-        posX: (evaluateProperty(g.clip_id, 'PositionX', localUs) / Math.max(1, comp.width)) * 100,
-        posY: (evaluateProperty(g.clip_id, 'PositionY', localUs) / Math.max(1, comp.height)) * 100,
-        scaleX: evaluateProperty(g.clip_id, 'ScaleX', localUs),
-        scaleY: evaluateProperty(g.clip_id, 'ScaleY', localUs),
-        rotationDeg: evaluateProperty(g.clip_id, 'RotationDegrees', localUs),
-        opacity: evaluateProperty(g.clip_id, 'Opacity', localUs),
+        posX: (eff.posX / Math.max(1, comp.width)) * 100,
+        posY: (eff.posY / Math.max(1, comp.height)) * 100,
+        scaleX: eff.scaleX,
+        scaleY: eff.scaleY,
+        rotationDeg: eff.rotationDeg,
+        opacity: eff.opacity,
       };
     }),
     textLayers: activeTexts.map((tx) => {
       const localUs = Math.max(0, playheadUs - tx.start_us);
+      const eff = evaluateEffectiveClipTransform(comp, tx.clip_id, localUs, playheadUs, evaluateProperty);
       return {
         clipId: tx.clip_id,
         text: tx.text,
@@ -335,12 +291,12 @@ export function captureStageFramePng(opts: {
         colorHex: tx.color_hex,
         align: tx.alignment,
         style: tx.box_style,
-        posX: (evaluateProperty(tx.clip_id, 'PositionX', localUs) / Math.max(1, comp.width)) * 100,
-        posY: (evaluateProperty(tx.clip_id, 'PositionY', localUs) / Math.max(1, comp.height)) * 100,
-        scaleX: evaluateProperty(tx.clip_id, 'ScaleX', localUs),
-        scaleY: evaluateProperty(tx.clip_id, 'ScaleY', localUs),
-        rotationDeg: evaluateProperty(tx.clip_id, 'RotationDegrees', localUs),
-        opacity: evaluateProperty(tx.clip_id, 'Opacity', localUs),
+        posX: (eff.posX / Math.max(1, comp.width)) * 100,
+        posY: (eff.posY / Math.max(1, comp.height)) * 100,
+        scaleX: eff.scaleX,
+        scaleY: eff.scaleY,
+        rotationDeg: eff.rotationDeg,
+        opacity: eff.opacity,
       };
     }),
     quizLayers: activeQuizzes.map((q) => ({

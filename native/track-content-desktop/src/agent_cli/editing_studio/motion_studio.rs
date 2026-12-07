@@ -125,6 +125,18 @@ pub fn capabilities() -> Result<(), String> {
                 ]
             }
         ],
+        "motion_workspace_v2": {
+            "schema_version": "motion-scene-patch.v1",
+            "schema_path": "schemas/motion-scene-patch.v1.schema.json",
+            "rpc_methods": [
+                "studio.composition.import_svg_graphic",
+                "studio.composition.combine_graphics",
+                "studio.composition.bake_audio_reactive",
+                "studio.composition.apply_camera_25d",
+                "studio.composition.export_motion_scene_json",
+                "studio.composition.apply_motion_scene_json"
+            ]
+        },
         "recommended_agent_loop": [
             "1. Choisir le niveau minimal adapté (Natif -> VectorRig -> CodeMotion/GSAP/Three -> Externe).",
             "2. Valider la spec avant insertion : `editing-studio motion validate <spec.json>`.",

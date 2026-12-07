@@ -799,8 +799,12 @@ pub fn handle_composition_update_clip_extended(
     let clip_id = required_str(params, "clipId")?;
 
     mutate_composition(project_id, composition_id, |composition| {
-        if !composition.clip_exists(clip_id) {
-            return Err("Clip introuvable dans cette composition.".to_owned());
+        let is_transform_group = composition
+            .transform_groups
+            .iter()
+            .any(|group| group.group_id == clip_id);
+        if !composition.clip_exists(clip_id) && !is_transform_group {
+            return Err("Clip ou groupe de transformation introuvable dans cette composition.".to_owned());
         }
         if let Some(track_id) = composition.track_id_for_clip(clip_id)
             && composition.track_is_locked(track_id)
@@ -855,11 +859,17 @@ pub fn handle_composition_update_clip_extended(
                 .ok_or_else(|| "Propriété d’animation requise.".to_owned())?;
             let property = parse_animation_property(prop_str)?;
             let frame = rm_obj.get("frame").and_then(Value::as_u64).unwrap_or(0) as u32;
-            composition.apply_timeline_edit(&TimelineEdit::RemoveKeyframe {
-                clip_id: clip_id.to_owned(),
-                property,
-                frame,
-            })?;
+            if is_transform_group {
+                composition
+                    .keyframes
+                    .retain(|k| !(k.clip_id == clip_id && k.property == property && k.frame == frame));
+            } else {
+                composition.apply_timeline_edit(&TimelineEdit::RemoveKeyframe {
+                    clip_id: clip_id.to_owned(),
+                    property,
+                    frame,
+                })?;
+            }
         }
 
         if let Some(clip) = composition.video_clips.iter_mut().find(|c| c.clip_id == clip_id)
@@ -1088,7 +1098,7 @@ fn parse_variation(raw: &str) -> Result<ClipVisualVariation, String> {
     }
 }
 
-fn parse_animation_property(raw: &str) -> Result<AnimationProperty, String> {
+pub(crate) fn parse_animation_property(raw: &str) -> Result<AnimationProperty, String> {
     match raw {
         "PositionX" | "position_x" => Ok(AnimationProperty::PositionX),
         "PositionY" | "position_y" => Ok(AnimationProperty::PositionY),

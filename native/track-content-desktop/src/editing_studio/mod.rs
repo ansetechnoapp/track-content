@@ -18,7 +18,7 @@ pub mod image_sequencer;
 mod media;
 mod motion_template_builder;
 mod native_playback;
-mod peak_profile;
+pub mod peak_profile;
 mod player;
 mod reference_players;
 mod scene_detection;

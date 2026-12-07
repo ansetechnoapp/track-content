@@ -262,7 +262,7 @@ export class StudioState {
     writeStoredWidth(INSPECTOR_WIDTH_STORAGE_KEY, inspector);
   }
 
-  toggleTimelineWorkspacePanel(tab: 'Médias' | 'Texte' | 'Séquences' | 'Skills' | 'Template'): void {
+  toggleTimelineWorkspacePanel(tab: 'Médias' | 'Texte' | 'Effects' | 'Séquences' | 'Skills' | 'Template'): void {
     if (this.timelineWorkspaceOpen && this.leftTab === tab) {
       this.timelineWorkspaceOpen = false;
       return;

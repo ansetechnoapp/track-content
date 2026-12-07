@@ -338,6 +338,11 @@ pub fn handle_composition_add_text(
                 .filter(|value| crate::editing_studio::parse_color(value).is_some())
                 .unwrap_or("#FFFFFF")
                 .to_owned();
+            let x_percent = params
+                .get("xPercent")
+                .and_then(Value::as_f64)
+                .unwrap_or(50.0)
+                .clamp(5.0, 95.0) as f32;
             let y_percent = params
                 .get("yPercent")
                 .and_then(Value::as_f64)
@@ -352,7 +357,7 @@ pub fn handle_composition_add_text(
                 text: text.to_owned(),
                 font_size_px,
                 color_hex,
-                x_percent: 50.0,
+                x_percent,
                 y_percent,
                 alignment: TextAlignment::Center,
                 bold,

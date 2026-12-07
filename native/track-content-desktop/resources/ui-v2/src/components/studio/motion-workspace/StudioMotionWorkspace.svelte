@@ -1,0 +1,234 @@
+<script lang="ts">
+  import StudioPreviewStage from '../StudioPreviewStage.svelte';
+  import StudioTimelineStrip from '../StudioTimelineStrip.svelte';
+  import TabMedia from '../TabMedia.svelte';
+  import TabText from '../TabText.svelte';
+  import TabEffects from '../TabEffects.svelte';
+  import TabTemplate from '../TabTemplate.svelte';
+  import TabSkills from '../TabSkills.svelte';
+  import TabSequences from '../TabSequences.svelte';
+  import MotionToolRail from './MotionToolRail.svelte';
+  import MotionCanvasRibbon from './MotionCanvasRibbon.svelte';
+  import MotionRightInspector from './MotionRightInspector.svelte';
+  import MotionDopeSheetPanel from './MotionDopeSheetPanel.svelte';
+  import MotionCurvePanel from './MotionCurvePanel.svelte';
+  import { studio } from '../../../lib/studio.svelte';
+  import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
+
+  let rootHeight = $state(800);
+  const bottomHeightPx = $derived(
+    studio.timelineHeightOverride ?? Math.max(180, Math.min(460, Math.round(rootHeight * 0.34)))
+  );
+
+  function startVerticalResize(e: PointerEvent): void {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = bottomHeightPx;
+    const onMove = (ev: PointerEvent) => {
+      studio.setTimelineHeightOverride(Math.max(160, Math.min(520, startH + (startY - ev.clientY))));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }
+
+  $effect(() => {
+    motionWorkspace.syncCompositionContext(
+      studio.data?.projectId ?? null,
+      studio.activeComp?.composition_id ?? null
+    );
+  });
+
+  function handleCanvasToolPointerDown(coords: {
+    xPercent: number;
+    yPercent: number;
+    shiftKey: boolean;
+  }): void {
+    const tool = motionWorkspace.activeTool;
+    if (tool === 'text') {
+      void motionWorkspace.createTextAt(coords.xPercent, coords.yPercent, coords.shiftKey);
+    }
+  }
+
+  function handleKeyDown(e: KeyboardEvent): void {
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+    if (e.key === 'Escape' && motionWorkspace.isolationContext && motionWorkspace.activeTool !== 'pen') {
+      e.preventDefault();
+      motionWorkspace.exitIsolation();
+      return;
+    }
+
+    if (e.altKey) {
+      if (e.key === 'w' || e.key === 'W') {
+        e.preventDefault();
+        motionWorkspace.wireframeMode = !motionWorkspace.wireframeMode;
+        return;
+      }
+      const altTools: Record<string, typeof motionWorkspace.activeTool> = {
+        '1': 'select',
+        '2': 'node',
+        '3': 'anchor',
+        '4': 'shape',
+        '5': 'pen',
+        '6': 'text',
+        '7': 'mask',
+        '8': 'hand',
+      };
+      if (altTools[e.key]) {
+        e.preventDefault();
+        motionWorkspace.activeTool = altTools[e.key];
+        if (altTools[e.key] === 'anchor' && studio.selectedClipId) {
+          void motionWorkspace.alignSelectedClips('center_h');
+          void motionWorkspace.alignSelectedClips('center_v');
+        }
+        return;
+      }
+    }
+    if (e.shiftKey && e.key === 'F3') {
+      e.preventDefault();
+      motionWorkspace.timelineMode =
+        motionWorkspace.timelineMode === 'graph' ? 'tracks' : 'graph';
+      return;
+    }
+    if (e.key === 'F9' && (motionWorkspace.timelineMode === 'dopesheet' || motionWorkspace.timelineMode === 'graph')) {
+      e.preventDefault();
+      const target = motionWorkspace.selectedGroupId ?? studio.selectedClipId;
+      if (target) {
+        void motionWorkspace.applyEasyEaseToSelection(target);
+      }
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+    const k = e.key.toLowerCase();
+    if (k === 'u') {
+      if (motionWorkspace.timelineMode === 'dopesheet') {
+        motionWorkspace.filterAnimatedOnly = !motionWorkspace.filterAnimatedOnly;
+      } else {
+        motionWorkspace.activeTool = 'shape';
+      }
+    } else if (k === 't') {
+      motionWorkspace.activeTool = 'text';
+    } else if (k === 'g') {
+      motionWorkspace.activeTool = 'mask';
+    }
+  }
+</script>
+
+<svelte:window onkeydown={handleKeyDown} />
+
+<div class="motion-workspace-shell" bind:clientHeight={rootHeight}>
+  <div class="motion-workspace-top">
+    <MotionToolRail />
+
+    {#if motionWorkspace.leftDrawerTab}
+      <div class="motion-left-drawer-wrap">
+        {#if motionWorkspace.leftDrawerTab === 'Médias'}
+          <TabMedia />
+        {:else if motionWorkspace.leftDrawerTab === 'Texte'}
+          <TabText />
+        {:else if motionWorkspace.leftDrawerTab === 'Effects'}
+          <TabEffects />
+        {:else if motionWorkspace.leftDrawerTab === 'Template'}
+          <TabTemplate />
+        {:else if motionWorkspace.leftDrawerTab === 'Skills'}
+          <TabSkills />
+        {:else if motionWorkspace.leftDrawerTab === 'Séquences'}
+          <TabSequences />
+        {/if}
+      </div>
+    {/if}
+
+    <div class="motion-center-column">
+      <MotionCanvasRibbon />
+      <div class="motion-stage-wrap">
+        <StudioPreviewStage
+          expandedTimeline={true}
+          motionWorkspaceMode={true}
+          wireframeMode={motionWorkspace.wireframeMode}
+          soloTrackIds={motionWorkspace.effectiveSoloTrackSet}
+          activeCanvasTool={motionWorkspace.activeTool}
+          liveVectorRigOverride={motionWorkspace.liveVectorRigOverride}
+          liveMaskOverride={motionWorkspace.liveMaskOverride}
+          showMotionPath={motionWorkspace.showMotionPath}
+          liveCamera25d={motionWorkspace.liveCamera25d}
+          onCanvasToolPointerDown={handleCanvasToolPointerDown}
+        />
+      </div>
+    </div>
+
+    {#if motionWorkspace.rightInspectorOpen}
+      <MotionRightInspector />
+    {/if}
+  </div>
+
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="row-resizer" onpointerdown={startVerticalResize}></div>
+
+  <div class="motion-workspace-bottom" style="flex: 0 0 {bottomHeightPx}px;">
+    <div class="motion-bottom-modebar">
+      <button
+        type="button"
+        class="motion-tab-btn"
+        class:active={motionWorkspace.timelineMode === 'tracks'}
+        onclick={() => (motionWorkspace.timelineMode = 'tracks')}
+      >
+        Pistes
+      </button>
+      <button
+        type="button"
+        class="motion-tab-btn"
+        class:active={motionWorkspace.timelineMode === 'dopesheet'}
+        onclick={() => (motionWorkspace.timelineMode = 'dopesheet')}
+      >
+        Dope Sheet
+      </button>
+      <button
+        type="button"
+        class="motion-tab-btn"
+        class:active={motionWorkspace.timelineMode === 'graph'}
+        onclick={() => (motionWorkspace.timelineMode = 'graph')}
+      >
+        Courbes (Maj+F3)
+      </button>
+      <div class="motion-modebar-spacer"></div>
+      {#if motionWorkspace.shyTrackIds.length > 0}
+        <button
+          type="button"
+          class="motion-mini-btn"
+          class:active={motionWorkspace.hideShyTracks}
+          onclick={() => (motionWorkspace.hideShyTracks = !motionWorkspace.hideShyTracks)}
+        >
+          {motionWorkspace.hideShyTracks ? 'Afficher Shy' : 'Masquer Shy'} ({motionWorkspace.shyTrackIds.length})
+        </button>
+      {/if}
+      <span class="motion-modebar-target">
+        Cible : {motionWorkspace.selectedGroupId
+          ? `NULL · ${(studio.activeComp?.transform_groups ?? []).find((g) => g.group_id === motionWorkspace.selectedGroupId)?.name ?? 'Groupe'}`
+          : (studio.selectedClip?.label ?? 'Aucun')}
+      </span>
+    </div>
+
+    <div class="motion-bottom-content">
+      {#if motionWorkspace.timelineMode === 'tracks'}
+        <StudioTimelineStrip expandedTimeline={true} motionMode={true} timelineHeightPx={Math.max(140, bottomHeightPx - 28)} />
+      {:else if motionWorkspace.timelineMode === 'dopesheet'}
+        <MotionDopeSheetPanel />
+      {:else}
+        <MotionCurvePanel />
+      {/if}
+    </div>
+  </div>
+</div>
