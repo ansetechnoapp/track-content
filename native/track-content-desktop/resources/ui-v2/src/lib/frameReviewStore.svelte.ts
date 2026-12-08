@@ -13,6 +13,17 @@ import type {
   DesignAnchor,
 } from './frameReviewTypes';
 
+const CACHE_FRESH_MS = 20_000;
+
+interface FrameReviewCacheEntry {
+  board: DesignBoard | null;
+  staleCache: boolean;
+  timelineEntries: TimelineImageEntry[];
+  timelineTracks: TimelineTrackSummary[];
+  captureSources: VideoCaptureSource[];
+  fetchedAt: number;
+}
+
 export class FrameReviewStore {
   rightTab = $state<FrameReviewRightTab>('timeline_images');
   board = $state<DesignBoard | null>(null);
@@ -47,6 +58,11 @@ export class FrameReviewStore {
   splitRatio = $state(0.42);
   timelineHeight = $state(270);
 
+  private cache = new Map<string, FrameReviewCacheEntry>();
+  private activeKey = '';
+  private inFlightKey: string | null = null;
+  private inFlightPromise: Promise<void> | null = null;
+
   get projectId(): string {
     return app.data?.activeProject.projectId ?? '';
   }
@@ -62,17 +78,80 @@ export class FrameReviewStore {
     return null;
   }
 
-  async refresh(): Promise<void> {
-    if (!this.projectId) return;
-    this.loading = true;
-    this.error = null;
-    try {
-      await Promise.all([this.refreshBoard(), this.refreshTimeline(), this.refreshSources()]);
-    } catch (error) {
-      this.error = error instanceof Error ? error.message : 'Chargement impossible.';
-    } finally {
-      this.loading = false;
+  private saveCache(key: string): void {
+    this.cache.set(key, {
+      board: this.board,
+      staleCache: this.staleCache,
+      timelineEntries: this.timelineEntries,
+      timelineTracks: this.timelineTracks,
+      captureSources: this.captureSources,
+      fetchedAt: Date.now(),
+    });
+  }
+
+  async ensureLoaded(
+    projectId = this.projectId,
+    compositionId = studio.activeCompId,
+    force = false,
+  ): Promise<void> {
+    const pid = projectId.trim();
+    if (!pid) return;
+    const key = `${pid}::${compositionId || ''}`;
+    const cached = this.cache.get(key);
+    if (key !== this.activeKey) {
+      this.activeKey = key;
+      this.error = null;
+      if (cached) {
+        this.board = cached.board;
+        this.staleCache = cached.staleCache;
+        this.timelineEntries = cached.timelineEntries;
+        this.timelineTracks = cached.timelineTracks;
+        this.captureSources = cached.captureSources;
+        if (
+          cached.timelineEntries.length > 0 &&
+          (!this.selectedTimelineItem ||
+            !cached.timelineEntries.some((entry) => entry.item_key === this.selectedTimelineItem?.item_key))
+        ) {
+          this.selectedTimelineItem = cached.timelineEntries[0];
+        }
+      }
     }
+
+    if (!force && cached && Date.now() - cached.fetchedAt < CACHE_FRESH_MS) {
+      return;
+    }
+    if (this.inFlightPromise && this.inFlightKey === key) {
+      return await this.inFlightPromise;
+    }
+
+    const run = (async () => {
+      this.loading = true;
+      this.error = null;
+      try {
+        await Promise.all([this.refreshBoard(), this.refreshTimeline(), this.refreshSources()]);
+        if (this.activeKey === key) {
+          this.saveCache(key);
+        }
+      } catch (error) {
+        if (this.activeKey === key) {
+          this.error = error instanceof Error ? error.message : 'Chargement impossible.';
+        }
+      } finally {
+        if (this.inFlightKey === key) {
+          this.inFlightKey = null;
+          this.inFlightPromise = null;
+        }
+        this.loading = false;
+      }
+    })();
+
+    this.inFlightKey = key;
+    this.inFlightPromise = run;
+    await run;
+  }
+
+  async refresh(): Promise<void> {
+    await this.ensureLoaded(this.projectId, studio.activeCompId, true);
   }
 
   async refreshBoard(): Promise<void> {

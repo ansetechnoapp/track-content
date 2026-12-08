@@ -4,11 +4,12 @@ import type { HyperframesStateSnapshot, HyperframesViewportRect } from './types'
 export class HyperframesStore {
   snapshot = $state<HyperframesStateSnapshot | null>(null);
   private started = false;
+  private followUpTimer: number | null = null;
 
   init(): void {
+    void this.refresh();
     if (this.started) return;
     this.started = true;
-    void this.refresh();
     bridge.onEvent((event, payload) => {
       if (event === 'hyperframes.state.updated' && payload && typeof payload === 'object') {
         this.snapshot = payload as HyperframesStateSnapshot;
@@ -22,6 +23,14 @@ export class HyperframesStore {
     } catch {
       // The Rust workspace remains authoritative.
     }
+  }
+
+  private scheduleFollowUpRefresh(): void {
+    if (this.followUpTimer !== null) window.clearTimeout(this.followUpTimer);
+    this.followUpTimer = window.setTimeout(() => {
+      this.followUpTimer = null;
+      void this.refresh();
+    }, 100);
   }
 
   syncViewport(
@@ -39,19 +48,31 @@ export class HyperframesStore {
   }
 
   startOrRetry(projectId: string): void {
-    void bridge.call('hyperframes.start', { projectId }).catch(() => undefined);
+    void bridge
+      .call('hyperframes.start', { projectId })
+      .then(() => this.scheduleFollowUpRefresh())
+      .catch(() => undefined);
   }
 
   reload(): void {
-    void bridge.call('hyperframes.reload').catch(() => undefined);
+    void bridge
+      .call('hyperframes.reload')
+      .then(() => this.scheduleFollowUpRefresh())
+      .catch(() => undefined);
   }
 
   back(): void {
-    void bridge.call('hyperframes.back').catch(() => undefined);
+    void bridge
+      .call('hyperframes.back')
+      .then(() => this.scheduleFollowUpRefresh())
+      .catch(() => undefined);
   }
 
   forward(): void {
-    void bridge.call('hyperframes.forward').catch(() => undefined);
+    void bridge
+      .call('hyperframes.forward')
+      .then(() => this.scheduleFollowUpRefresh())
+      .catch(() => undefined);
   }
 }
 

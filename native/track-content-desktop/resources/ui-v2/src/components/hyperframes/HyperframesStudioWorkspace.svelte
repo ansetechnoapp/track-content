@@ -31,11 +31,12 @@
       app.popover !== null ||
       app.createModalOpen ||
       app.sidebarHoverOpen;
+    const rect = rectFromSlot();
     const visible =
       app.screen === 'hyperframes_studio' &&
       !app.workPanelExpanded &&
-      rectFromSlot() !== null;
-    hyperframes.syncViewport(visible, rectFromSlot(), overlayOccluding, useSharedErrorFeedback);
+      rect !== null;
+    hyperframes.syncViewport(visible, rect, overlayOccluding, useSharedErrorFeedback);
   }
 
   onMount(() => {
@@ -55,10 +56,16 @@
 
   $effect(() => {
     app.screen;
+    app.sidebarOpen;
     app.popover;
     app.createModalOpen;
     app.sidebarHoverOpen;
+    app.workPanelVisible;
     app.workPanelExpanded;
+    app.workPanelWidth;
+    app.workPanelDock;
+    hyperframes.snapshot?.connected;
+    hyperframes.snapshot?.error;
     requestAnimationFrame(syncViewport);
   });
 
@@ -66,8 +73,8 @@
   const busy = $derived(hfState?.starting || hfState?.checking || false);
   const startEnabled = $derived(
     !busy &&
-    !!app.activeProject.projectId &&
-    !(hfState?.connected && !hfState.error),
+      !!app.activeProject.projectId &&
+      !(hfState?.connected && !hfState.error),
   );
   const startHint = $derived(
     !app.activeProject.projectId
@@ -146,7 +153,7 @@
 
 <style>
   .hyperframes-workspace { height:100%; display:flex; flex-direction:column; min-width:0; }
-  .hf-header { min-height:48px; border-bottom:1px solid var(--border-subtle); display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 12px; }
+  .hf-header { flex:0 0 auto; min-height:48px; box-sizing:border-box; border-bottom:1px solid var(--border-subtle); display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 12px; }
   .hf-title-row { display:flex; align-items:center; gap:10px; min-width:0; }
   .hf-title-row h1 { font-size:16px; margin:0; white-space:nowrap; }
   .hf-title-row code { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text-secondary); font-size:11px; }
@@ -158,7 +165,7 @@
   .hf-icon:first-of-type { width:34px; }
   button:disabled { opacity:.45; cursor:not-allowed; }
   .hf-separator { width:1px; height:24px; background:var(--border-subtle); margin:0 5px; }
-  .hf-notice { min-height:24px; padding:4px 12px; font-size:12px; color:var(--text-secondary); border-bottom:1px solid var(--border-subtle); }
+  .hf-notice { flex:0 0 auto; min-height:24px; padding:4px 12px; font-size:12px; color:var(--text-secondary); border-bottom:1px solid var(--border-subtle); }
   .hf-viewport-slot { flex:1; min-height:220px; display:grid; place-items:center; background:transparent; }
   .hf-card { width:min(440px, calc(100% - 32px)); height:min(272px, calc(100% - 32px)); min-height:220px; border:1px solid var(--border-subtle); border-radius:12px; background:var(--bg-panel); display:flex; flex-direction:column; align-items:center; justify-content:flex-start; padding-top:28px; box-sizing:border-box; text-align:center; }
   .hf-symbol { width:56px; height:56px; border-radius:50%; display:grid; place-items:center; font-size:26px; line-height:1; }

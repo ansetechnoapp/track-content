@@ -103,6 +103,10 @@ impl Default for Workspace {
 
 #[cfg(windows)]
 impl Workspace {
+    pub fn is_ready_for_viewport(&self) -> bool {
+        self.connected && self.error.is_none()
+    }
+
     pub fn snapshot(&self) -> serde_json::Value {
         let status_badge = if self.starting {
             "starting"
@@ -525,7 +529,10 @@ impl Workspace {
 
         let surface = crate::webview_host::Surface::HyperframesStudio;
         if host.has_view(surface) {
-            if visible && let Err(error) = host.activate_cef(surface) {
+            if visible
+                && self.is_ready_for_viewport()
+                && let Err(error) = host.activate_cef(surface)
+            {
                 self.set_error(error);
             }
             if self.back_requested {
@@ -553,7 +560,7 @@ impl Workspace {
             if let Err(error) = host.sync_cef(
                 surface,
                 ctx,
-                visible && !self.overlay_open && rect.is_some(),
+                visible && !self.overlay_open && rect.is_some() && self.is_ready_for_viewport(),
                 rect,
                 ctx.pixels_per_point(),
             ) {
@@ -795,16 +802,17 @@ impl Workspace {
                 self.update_current_url();
                 self.connected = true;
                 self.error = None;
-                if self.refresh_after_probe && visible
+                if self.refresh_after_probe
+                    && visible
                     && host.has_view(crate::webview_host::Surface::HyperframesStudio)
-                        && let Err(error) =
-                            host.reload(crate::webview_host::Surface::HyperframesStudio)
-                        {
-                            self.set_notice(
-                                format!("HyperFrames Studio n’a pas pu être rechargé : {error}"),
-                                true,
-                            );
-                        }
+                    && let Err(error) =
+                        host.reload(crate::webview_host::Surface::HyperframesStudio)
+                {
+                    self.set_notice(
+                        format!("HyperFrames Studio n’a pas pu être rechargé : {error}"),
+                        true,
+                    );
+                }
                 self.refresh_after_probe = false;
             }
             Err(error) => {

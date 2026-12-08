@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { untrack } from 'svelte';
   import StudioTimelineStrip from '../StudioTimelineStrip.svelte';
   import { frameReview } from '../../../lib/frameReviewStore.svelte';
   import { app } from '../../../lib/state.svelte';
@@ -21,15 +21,11 @@
     frameReview.timelineTracks.reduce((count, track) => count + track.image_count, 0),
   );
 
-  onMount(() => {
-    void frameReview.refresh();
-  });
-
   $effect(() => {
     const pid = app.activeProject.projectId;
     const cid = studio.activeCompId;
-    if (pid && cid) {
-      void frameReview.refreshTimeline();
+    if (pid) {
+      untrack(() => void frameReview.ensureLoaded(pid, cid));
     }
   });
 

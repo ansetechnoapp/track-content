@@ -2,6 +2,10 @@
 use std::time::{Duration, Instant};
 
 pub(super) const PREPARING_TIMEOUT: Duration = Duration::from_secs(5);
+// Keep safety-net re-probing sparse (2.5s) so it never races CEF's internal 16ms
+// WindowReady loop by bumping presentation_revision and dropping in-flight Visible ACKs.
+pub(super) const PREPARING_REASSERT_INTERVAL: Duration = Duration::from_millis(2_500);
+pub(super) const PREPARING_REASSERT_MAX_WINDOW: Duration = Duration::from_secs(10);
 
 pub(super) fn preparing_time_remaining(
     started_at: Option<Instant>,
@@ -38,6 +42,24 @@ pub(super) fn should_reassert(
         && !parent_minimized
         && !has_error
         && elapsed >= Duration::from_millis(750)
+}
+
+/// Re-probes `Bounds` at a sparse safety-net cadence while CEF stays in `Preparing`
+/// without racing its internal 16ms `WindowReady` loop.
+pub(super) fn should_poll_preparing(
+    requested_visible: bool,
+    is_preparing: bool,
+    parent_exposed: bool,
+    has_error: bool,
+    preparing_elapsed: Option<Duration>,
+    since_last_request: Duration,
+) -> bool {
+    requested_visible
+        && is_preparing
+        && parent_exposed
+        && !has_error
+        && since_last_request >= PREPARING_REASSERT_INTERVAL
+        && preparing_elapsed.is_some_and(|elapsed| elapsed <= PREPARING_REASSERT_MAX_WINDOW)
 }
 
 #[cfg(test)]
@@ -117,6 +139,50 @@ mod tests {
             false,
             false,
             Duration::from_millis(750)
+        ));
+    }
+
+    #[test]
+    fn preparing_phase_polls_at_sparse_cadence_until_window_expires() {
+        assert!(!should_poll_preparing(
+            true,
+            true,
+            true,
+            false,
+            Some(Duration::from_secs(3)),
+            Duration::from_millis(2_499)
+        ));
+        assert!(should_poll_preparing(
+            true,
+            true,
+            true,
+            false,
+            Some(Duration::from_secs(3)),
+            Duration::from_millis(2_500)
+        ));
+        assert!(!should_poll_preparing(
+            true,
+            true,
+            true,
+            false,
+            Some(PREPARING_REASSERT_MAX_WINDOW + Duration::from_millis(1)),
+            Duration::from_secs(3)
+        ));
+        assert!(!should_poll_preparing(
+            true,
+            true,
+            true,
+            true,
+            Some(Duration::from_secs(3)),
+            Duration::from_secs(3)
+        ));
+        assert!(!should_poll_preparing(
+            false,
+            true,
+            true,
+            false,
+            Some(Duration::from_secs(3)),
+            Duration::from_secs(3)
         ));
     }
 }

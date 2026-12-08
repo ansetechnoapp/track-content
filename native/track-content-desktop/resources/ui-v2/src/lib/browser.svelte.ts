@@ -11,7 +11,7 @@ export class BrowserStore {
   showReportDetails = $state(false);
   mediaGalleryModal = $state<{ projectId: string; operationId: string | null } | null>(null);
   private started = false;
-  private refreshTimer: number | null = null;
+  private followUpTimer: number | null = null;
 
   init(): void {
     if (this.started) return;
@@ -64,7 +64,16 @@ export class BrowserStore {
   }
 
   call(method: string, params: Record<string, unknown> = {}): void {
-    void bridge.call(method, params).catch(() => undefined);
+    void bridge
+      .call(method, params)
+      .then(() => {
+        if (this.followUpTimer !== null) window.clearTimeout(this.followUpTimer);
+        this.followUpTimer = window.setTimeout(() => {
+          this.followUpTimer = null;
+          void this.refresh();
+        }, 80);
+      })
+      .catch(() => undefined);
   }
 
   startNameEditor(name = ''): void {

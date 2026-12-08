@@ -25,6 +25,16 @@
   import { app } from './lib/state.svelte';
   import { studio } from './lib/studio.svelte';
   import { browser } from './lib/browser.svelte';
+  import { codeArtefacts } from './lib/codeArtefactsStore.svelte';
+
+  $effect(() => {
+    const pid = app.activeProject.projectId;
+    if (pid) {
+      codeArtefacts.prefetchProject(pid, 3_000);
+    } else {
+      codeArtefacts.cancelPrefetch();
+    }
+  });
 
   onMount(() => {
     app.init();
@@ -76,6 +86,7 @@
     window.addEventListener('keydown', onKeydown);
     window.addEventListener('wheel', onWindowWheel, { passive: false });
     return () => {
+      codeArtefacts.cancelPrefetch();
       window.removeEventListener('keydown', onKeydown);
       window.removeEventListener('wheel', onWindowWheel);
     };
@@ -139,12 +150,13 @@
   <ExpandedPreviewModal />
 {/if}
 
-<!-- Toast automatique CONTEXTE ACTIF (3 s au changement de projet/écran) -->
-{#if app.contextToast}
+<!-- Toast automatique CONTEXTE ACTIF (ancré en bas à droite pour ne jamais masquer les actions d'en-tête ni les vues CEF) -->
+{#if app.contextToast && !app.isBrowser && app.screen !== 'hyperframes_studio'}
   <button
     type="button"
     class="context-auto-toast clickable"
-    role="status"
+    class:above-toast={Boolean(app.toast)}
+    aria-live="polite"
     onclick={(event) => {
       app.contextToast = null;
       app.openPopover('context', event.currentTarget);

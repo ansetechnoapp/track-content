@@ -1,6 +1,8 @@
 <script lang="ts">
   import Icon from '../../Icon.svelte';
   import { bridge } from '../../../lib/ipc';
+  import { app } from '../../../lib/state.svelte';
+  import { studio } from '../../../lib/studio.svelte';
   import { videoReview } from '../../../lib/videoReviewStore.svelte';
   import VideoReviewAnnotationLayer from './VideoReviewAnnotationLayer.svelte';
 
@@ -90,13 +92,24 @@
   });
 
   function handleViewportClick() {
-    if (videoReview.annotationTool !== 'none' || wiping) return;
+    if (!mediaUrl || videoReview.annotationTool !== 'none' || wiping) return;
     videoReview.togglePlay();
   }
 
   function handleViewportDblClick() {
-    if (videoReview.annotationTool !== 'none' || wiping) return;
+    if (!mediaUrl || videoReview.annotationTool !== 'none' || wiping) return;
     videoReview.toggleStageFullscreen();
+  }
+
+  function openRenderLibrary(e: MouseEvent) {
+    e.stopPropagation();
+    studio.libraryTab = 'renders';
+    studio.libraryDrawerOpen = true;
+  }
+
+  function openMontageView(e: MouseEvent) {
+    e.stopPropagation();
+    app.openStudioView('montage_video');
   }
 
   function startWipeDrag(e: PointerEvent) {
@@ -170,7 +183,30 @@
   ondblclick={handleViewportDblClick}
 >
   {#if !mediaUrl}
-    <div class="vr-empty-stage">Sélectionnez ou présentez un rendu</div>
+    <div class="vr-empty-stage">
+      <div class="vr-empty-card">
+        <div class="vr-empty-icon" aria-hidden="true">
+          <Icon name="film" size={22} />
+        </div>
+        <div class="vr-empty-title">Sélectionnez ou présentez un rendu</div>
+        <p class="vr-empty-desc">
+          {videoReview.renders.length > 0
+            ? 'Choisissez un rendu dans la barre ci-dessus ou ouvrez la bibliothèque du projet.'
+            : 'Aucun rendu enregistré pour ce projet. Ouvrez la bibliothèque pour en ajouter un ou exportez depuis Montage vidéo.'}
+        </p>
+        <div class="vr-empty-actions">
+          <button type="button" class="btn sm primary" onclick={openRenderLibrary}>
+            <Icon name="bookmark" size={12} />
+            <span>Ouvrir la bibliothèque · Rendus ({videoReview.renders.length})</span>
+          </button>
+          {#if videoReview.renders.length === 0}
+            <button type="button" class="btn sm" onclick={openMontageView}>
+              <span>Aller à Montage vidéo</span>
+            </button>
+          {/if}
+        </div>
+      </div>
+    </div>
   {:else if videoReview.compareMode === 'wipe' && compareMediaUrl}
     <div bind:this={wipeWrapEl} class="vr-wipe-wrap">
       <!-- svelte-ignore a11y_media_has_caption -->
@@ -296,3 +332,45 @@
     <div class="vr-stage-error" role="alert">{videoReview.frameIndexError}</div>
   {/if}
 </div>
+
+<style>
+  .vr-empty-card {
+    max-width: 380px;
+    padding: 20px 22px;
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--bg-panel) 88%, transparent);
+    box-shadow: var(--shadow-island);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 10px;
+  }
+  .vr-empty-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    display: grid;
+    place-items: center;
+  }
+  .vr-empty-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text-primary);
+  }
+  .vr-empty-desc {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--text-secondary);
+  }
+  .vr-empty-actions {
+    margin-top: 4px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+  }
+</style>

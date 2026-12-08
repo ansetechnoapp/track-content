@@ -26,7 +26,7 @@ use windows_sys::Win32::{
     },
 };
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Insets {
     pub left: i32,
     pub top: i32,
@@ -44,15 +44,45 @@ struct Reading {
 }
 struct Reader {
     readings: std::sync::Arc<Mutex<HashMap<usize, Reading>>>,
+    verified_fallbacks: std::sync::Arc<Mutex<HashMap<(u32, bool), Insets>>>,
     requests: mpsc::SyncSender<usize>,
 }
 static READER: OnceLock<Reader> = OnceLock::new();
 static POPUPS: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
 
+fn rescale_insets(mut value: Insets, current_dpi: u32) -> Insets {
+    if current_dpi > 0 && value.dpi > 0 && current_dpi != value.dpi {
+        let scale = |n: i32| (n as f64 * current_dpi as f64 / value.dpi as f64).round() as i32;
+        value.left = scale(value.left);
+        value.right = scale(value.right);
+        value.top = scale(value.top);
+        value.bottom = scale(value.bottom);
+        value.dpi = current_dpi;
+    }
+    value
+}
+
+fn lookup_verified_fallback(
+    fallbacks: &HashMap<(u32, bool), Insets>,
+    current_dpi: u32,
+    page_only: bool,
+) -> Option<Insets> {
+    if let Some(&exact) = fallbacks.get(&(current_dpi, page_only)) {
+        return Some(rescale_insets(exact, current_dpi));
+    }
+    fallbacks
+        .iter()
+        .find(|((_, cached_page_only), _)| *cached_page_only == page_only)
+        .map(|(_, &insets)| rescale_insets(insets, current_dpi))
+}
+
 pub fn get(window: windows_sys::Win32::Foundation::HWND) -> Option<Insets> {
     let reader = READER.get_or_init(|| {
         let readings = std::sync::Arc::new(Mutex::new(HashMap::<usize, Reading>::new()));
+        let verified_fallbacks =
+            std::sync::Arc::new(Mutex::new(HashMap::<(u32, bool), Insets>::new()));
         let cache = readings.clone();
+        let fallback_cache = verified_fallbacks.clone();
         let (requests, receiver) = mpsc::sync_channel::<usize>(32);
         std::thread::spawn(move || {
             // SAFETY: This thread owns all its COM interfaces and never blocks
@@ -82,6 +112,11 @@ pub fn get(window: windows_sys::Win32::Foundation::HWND) -> Option<Insets> {
                                 (cache.get_mut(&window), value)
                             {
                                 reading.insets = Some(value);
+                                if value.dpi > 0
+                                    && let Ok(mut fallbacks) = fallback_cache.lock()
+                                {
+                                    fallbacks.insert((value.dpi, page_only), value);
+                                }
                             }
                         }
                     }
@@ -89,7 +124,11 @@ pub fn get(window: windows_sys::Win32::Foundation::HWND) -> Option<Insets> {
                 CoUninitialize();
             }
         });
-        Reader { readings, requests }
+        Reader {
+            readings,
+            verified_fallbacks,
+            requests,
+        }
     });
     let mut readings = reader.readings.lock().ok()?;
     if readings.len() > 64 {
@@ -112,18 +151,19 @@ pub fn get(window: windows_sys::Win32::Foundation::HWND) -> Option<Insets> {
         reading.requested = Instant::now();
         let _ = reader.requests.try_send(window);
     }
-    reading.insets.map(|mut value| {
-        let current_dpi = unsafe { GetDpiForWindow(window as _) };
-        if current_dpi > 0 && value.dpi > 0 && current_dpi != value.dpi {
-            let scale = |n: i32| (n as f64 * current_dpi as f64 / value.dpi as f64).round() as i32;
-            value.left = scale(value.left);
-            value.right = scale(value.right);
-            value.top = scale(value.top);
-            value.bottom = scale(value.bottom);
-            value.dpi = current_dpi;
-        }
-        value
-    })
+    let page_only = reading.popup || reading.fullscreen;
+    let current_dpi = unsafe { GetDpiForWindow(window as _) };
+    if let Some(value) = reading.insets {
+        return Some(rescale_insets(value, current_dpi));
+    }
+    // Warm fallback: once any Chrome window in this process has measured its real
+    // toolbar insets at this DPI, reuse those verified metrics immediately on new
+    // tabs/sessions while the per-HWND UIA probe completes asynchronously.
+    reader
+        .verified_fallbacks
+        .lock()
+        .ok()
+        .and_then(|fallbacks| lookup_verified_fallback(&fallbacks, current_dpi, page_only))
 }
 
 pub fn timed_out(window: windows_sys::Win32::Foundation::HWND) -> bool {
@@ -280,4 +320,33 @@ unsafe fn renderer_rect(window: windows_sys::Win32::Foundation::HWND) -> Option<
         );
     }
     rect
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Insets, lookup_verified_fallback, rescale_insets};
+    use std::collections::HashMap;
+
+    #[test]
+    fn fallback_reuses_same_mode_insets_and_rescales_for_dpi() {
+        let base = Insets {
+            left: 8,
+            top: 40,
+            right: 8,
+            bottom: 8,
+            bookmark_bar_visible: true,
+            dpi: 96,
+        };
+        let mut fallbacks = HashMap::new();
+        fallbacks.insert((96, false), base);
+
+        assert_eq!(lookup_verified_fallback(&fallbacks, 96, false), Some(base));
+        assert_eq!(lookup_verified_fallback(&fallbacks, 96, true), None);
+
+        let scaled = lookup_verified_fallback(&fallbacks, 144, false).unwrap();
+        assert_eq!(scaled.left, 12);
+        assert_eq!(scaled.top, 60);
+        assert_eq!(scaled.dpi, 144);
+        assert_eq!(rescale_insets(base, 144), scaled);
+    }
 }

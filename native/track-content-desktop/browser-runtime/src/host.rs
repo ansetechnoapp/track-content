@@ -14,11 +14,20 @@ use std::{
     fs::File,
     io::Read,
     sync::{RwLock, mpsc},
+    time::{Duration, Instant},
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsWindow};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetWindowThreadProcessId, IsWindow, IsWindowVisible, SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow,
+};
 static PEER_CLOSED: AtomicBool = AtomicBool::new(false);
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static CLOSE_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// Maximum time a newly created tab may stay masked in `Preparing` while
+/// waiting for Chromium's `on_load_end` callback. Pages with streaming media,
+/// redirects, anti-bot challenges, or slow third-party resources must still
+/// reveal Chrome's native toolbar and loading state instead of deadlocking.
+const FIRST_LOAD_PRESENTATION_GRACE: Duration = Duration::from_millis(1_200);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ActiveOffscreenRendererAuthorization {
@@ -44,6 +53,7 @@ struct State {
     page_order: Vec<i32>,
     page_sessions: HashMap<i32, String>,
     first_load_completed: HashSet<i32>,
+    page_created_at: HashMap<i32, Instant>,
     contexts: crate::session_contexts::SessionContexts,
     active_page_id: Option<i32>,
     restore_target: Option<(usize, usize)>,
@@ -250,6 +260,7 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
             page_order: Vec::new(),
             page_sessions: HashMap::new(),
             first_load_completed: HashSet::new(),
+            page_created_at: HashMap::new(),
             contexts: crate::session_contexts::SessionContexts::default(),
             active_page_id: None,
             restore_target: startup_restore,
@@ -843,6 +854,58 @@ fn presentation_phase_for_page(
     }
 }
 
+fn first_load_grace_expired(created_at: Option<Instant>, now: Instant) -> bool {
+    created_at.is_some_and(|created| {
+        now.saturating_duration_since(created) >= FIRST_LOAD_PRESENTATION_GRACE
+    })
+}
+
+fn is_meaningful_page_ready_title(title: &str, url: &str) -> bool {
+    let title = title.trim();
+    let url = url.trim();
+    !title.is_empty()
+        && !url.is_empty()
+        && url != "about:blank"
+        && title != "about:blank"
+        && !title.starts_with("__TRACK_CONTENT_BOOKMARK_RESULT__:")
+        && !title.eq_ignore_ascii_case(url)
+}
+
+fn mark_page_ready(browser: &Browser, invalidate_metrics: bool) {
+    let page_id = browser.identifier();
+    let newly_ready = STATE.with(|state| {
+        state.borrow_mut().as_mut().is_some_and(|state| {
+            state.page_sessions.contains_key(&page_id)
+                && state.first_load_completed.insert(page_id)
+        })
+    });
+    if !newly_ready {
+        return;
+    }
+    if invalidate_metrics && let Some(host) = browser.host() {
+        crate::native_metrics::invalidate(host.window_handle().0 as _);
+    }
+    let presentation = STATE.with(|state| {
+        state
+            .borrow()
+            .as_ref()
+            .map(|state| (state.config.bounds, state.visible, state.active_page_id))
+    });
+    if let Some((bounds, visible, active_page_id)) = presentation {
+        let phase = show_active(bounds, visible);
+        if visible
+            && active_page_id == Some(page_id)
+            && phase == Some(PresentationPhase::Preparing)
+        {
+            let _ = post_delayed_task(
+                ThreadId::UI,
+                Some(&mut WindowReady::new(page_id, false)),
+                32,
+            );
+        }
+    }
+}
+
 fn show_active(bounds: Bounds, visible: bool) -> Option<PresentationPhase> {
     let (revision, failed_revision) = STATE.with(|state| {
         state
@@ -859,9 +922,21 @@ fn show_active(bounds: Bounds, visible: bool) -> Option<PresentationPhase> {
     let visible = visible && failed_revision != Some(revision);
     let selected = active_id();
     let first_load_completed = STATE.with(|state| {
-        state.borrow().as_ref().is_some_and(|state| {
-            selected.is_some_and(|page_id| state.first_load_completed.contains(&page_id))
-        })
+        let mut state = state.borrow_mut();
+        let Some(state) = state.as_mut() else {
+            return false;
+        };
+        let Some(page_id) = selected else {
+            return false;
+        };
+        if state.first_load_completed.contains(&page_id) {
+            return true;
+        }
+        if first_load_grace_expired(state.page_created_at.get(&page_id).copied(), Instant::now()) {
+            state.first_load_completed.insert(page_id);
+            return true;
+        }
+        false
     });
     let selected_window = active()
         .and_then(|browser| browser.host())
@@ -878,10 +953,11 @@ fn show_active(bounds: Bounds, visible: bool) -> Option<PresentationPhase> {
             crate::page_targets::ensure(&browser);
         }
         let window = browser.host().map(|host| host.window_handle().0);
-        if crate::native_chrome::enabled() && !updated.insert(window) {
+        let has_valid_window = window.is_some_and(|handle| !handle.is_null());
+        if crate::native_chrome::enabled() && has_valid_window && !updated.insert(window) {
             continue;
         }
-        let is_active = if crate::native_chrome::enabled() {
+        let is_active = if crate::native_chrome::enabled() && has_valid_window {
             window == selected_window
         } else {
             Some(browser.identifier()) == selected
@@ -942,6 +1018,44 @@ fn report_presentation(revision: u64, phase: PresentationPhase) {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ChildVisibilitySync {
+    call_cef_show: bool,
+    call_cef_hide: bool,
+    call_win32_show: bool,
+    call_win32_hide: bool,
+}
+
+fn phase_for_unready_native_window(requested_phase: PresentationPhase) -> PresentationPhase {
+    if requested_phase == PresentationPhase::Hidden {
+        PresentationPhase::Hidden
+    } else {
+        PresentationPhase::Preparing
+    }
+}
+
+fn reconcile_native_child_visibility(
+    want_visible: bool,
+    cef_visible: bool,
+    win32_visible: bool,
+) -> ChildVisibilitySync {
+    if want_visible {
+        ChildVisibilitySync {
+            call_cef_show: !cef_visible,
+            call_cef_hide: false,
+            call_win32_show: !win32_visible,
+            call_win32_hide: false,
+        }
+    } else {
+        ChildVisibilitySync {
+            call_cef_show: false,
+            call_cef_hide: cef_visible,
+            call_win32_show: false,
+            call_win32_hide: win32_visible,
+        }
+    }
+}
+
 fn update_view(
     mut browser: Browser,
     bounds: Bounds,
@@ -959,7 +1073,7 @@ fn update_view(
         };
         let child = host.window_handle().0 as windows_sys::Win32::Foundation::HWND;
         if child.is_null() {
-            return Ok(PresentationPhase::Hidden);
+            return Ok(phase_for_unready_native_window(requested_phase));
         }
         if requested_phase == PresentationPhase::Hidden {
             return crate::native_chrome::display(
@@ -1043,14 +1157,27 @@ fn update_view(
         if let Some(parent) = parent {
             crate::placement::apply(parent as _, child, bounds)?;
         }
-        if (window.is_visible() != 0) != (requested_phase == PresentationPhase::Visible) {
-            if requested_phase == PresentationPhase::Hidden {
-                window.hide();
-            } else {
-                if requested_phase == PresentationPhase::Visible {
-                    window.show();
-                } else {
-                    window.hide();
+        let want_visible = requested_phase == PresentationPhase::Visible;
+        let cef_visible = window.is_visible() != 0;
+        let win32_visible = !child.is_null() && unsafe { IsWindowVisible(child) != 0 };
+        let sync = reconcile_native_child_visibility(want_visible, cef_visible, win32_visible);
+        if sync.call_cef_show {
+            window.show();
+        } else if sync.call_cef_hide {
+            window.hide();
+        }
+        if !child.is_null() {
+            let post_win32_visible = unsafe { IsWindowVisible(child) != 0 };
+            if sync.call_win32_show && !post_win32_visible {
+                // SAFETY: Child HWND belongs to this CEF UI thread; restores WS_VISIBLE
+                // immediately if the UI v2 compositor hid it asynchronously on screen switch.
+                unsafe {
+                    ShowWindow(child, SW_SHOWNOACTIVATE);
+                }
+            } else if sync.call_win32_hide && post_win32_visible {
+                // SAFETY: Child HWND belongs to this CEF UI thread.
+                unsafe {
+                    ShowWindow(child, SW_HIDE);
                 }
             }
         }
@@ -1247,7 +1374,17 @@ wrap_task! {
                         true
                     });
                     if accepted {
-                        show_active(*bounds, *visible);
+                        let phase = show_active(*bounds, *visible);
+                        if *visible
+                            && phase == Some(PresentationPhase::Preparing)
+                            && let Some(active_page) = active_id()
+                        {
+                            let _ = post_delayed_task(
+                                ThreadId::UI,
+                                Some(&mut WindowReady::new(active_page, false)),
+                                32,
+                            );
+                        }
                     }
                 }
                 Command::RegisterSession { session_id } => {
@@ -1558,9 +1695,31 @@ wrap_task! {
             if !window_matches_owner && !crate::host::ipc_connected() {
                 close_runtime(true);
             } else {
-                if window_matches_owner && crate::native_chrome::enabled() {
-                    let config = STATE.with(|s| s.borrow().as_ref().map(|s| (s.config.bounds, s.visible)));
-                    if let Some((bounds, visible)) = config { show_active(bounds, visible); }
+                if window_matches_owner {
+                    let config = STATE.with(|s| {
+                        s.borrow().as_ref().map(|s| {
+                            let first_load_ready = s
+                                .active_page_id
+                                .is_some_and(|id| s.first_load_completed.contains(&id));
+                            (s.config.bounds, s.visible, first_load_ready)
+                        })
+                    });
+                    if let Some((bounds, visible, first_load_ready)) = config {
+                        if crate::native_chrome::enabled() {
+                            show_active(bounds, visible);
+                        } else if let Some(mut browser) = active()
+                            && let Some(view) = browser_view_get_for_browser(Some(&mut browser))
+                            && let Some(window) = view.window()
+                        {
+                            let child =
+                                window.window_handle().0 as windows_sys::Win32::Foundation::HWND;
+                            let win32_visible =
+                                !child.is_null() && unsafe { IsWindowVisible(child) != 0 };
+                            if win32_visible != (visible && first_load_ready) {
+                                show_active(bounds, visible);
+                            }
+                        }
+                    }
                 }
                 // The child viewport follows its native parent automatically;
                 // live resizing arrives via Bounds. Keep this lifecycle watch
@@ -2009,27 +2168,7 @@ wrap_load_handler! {
         ) {
             let (Some(browser), Some(frame)) = (browser, frame) else { return; };
             if frame.is_main() == 0 { return; }
-            let page_id = browser.identifier();
-            let newly_ready = STATE.with(|state| {
-                state
-                    .borrow_mut()
-                    .as_mut()
-                    .is_some_and(|state| state.first_load_completed.insert(page_id))
-            });
-            if newly_ready {
-                if let Some(host) = browser.host() {
-                    crate::native_metrics::invalidate(host.window_handle().0 as _);
-                }
-                let presentation = STATE.with(|state| {
-                    state
-                        .borrow()
-                        .as_ref()
-                        .map(|state| (state.config.bounds, state.visible))
-                });
-                if let Some((bounds, visible)) = presentation {
-                    show_active(bounds, visible);
-                }
-            }
+            mark_page_ready(browser, true);
         }
 
         fn on_loading_state_change(
@@ -2046,6 +2185,14 @@ wrap_load_handler! {
                     can_go_back: can_go_back != 0,
                     can_go_forward: can_go_forward != 0,
                 });
+                if is_loading == 0
+                    && browser.main_frame().is_some_and(|frame| {
+                        let url = CefString::from(&frame.url()).to_string();
+                        !url.is_empty() && url != "about:blank"
+                    })
+                {
+                    mark_page_ready(browser, false);
+                }
             }
         }
     }
@@ -2238,7 +2385,15 @@ wrap_display_handler! {
                     }
                 }
             }
+            let main_url = browser
+                .main_frame()
+                .map(|frame| CefString::from(&frame.url()).to_string())
+                .unwrap_or_default();
+            let title_ready = is_meaningful_page_ready_title(&title, &main_url);
             emit_page_metadata(browser, Some(title));
+            if title_ready {
+                mark_page_ready(browser, false);
+            }
         }
     }
 }
@@ -2293,67 +2448,67 @@ fn bookmark_operation_script(
     let url = serde_json::to_string(url.unwrap_or_default()).map_err(|error| error.to_string())?;
     let folder_title = serde_json::to_string("site content").map_err(|error| error.to_string())?;
     let script = r#"((rid,operation,folderTitle,title,url,occurrence)=>{
-      const finish=(status,value)=>{document.title=`__TRACK_CONTENT_BOOKMARK_RESULT__:${rid}:${status}:${value}`;};
-      const callApi=(method,...args)=>new Promise((resolve,reject)=>{
-        chrome.bookmarks[method](...args,value=>{
-          const error=chrome.runtime?.lastError;
-          error?reject(error):resolve(value);
-        });
-      });
-      const ensureFolder=async()=>{
-        const roots=await callApi("getTree");
-        const topChildren=roots?.[0]?.children||[];
-        const other=topChildren.find(node=>node.id==="2"||node.title==="Other bookmarks"||node.title==="Autres favoris");
-        if(!other)throw Error("other_root_missing");
-        let folder=(other.children||[]).find(node=>node.type==="folder"&&node.title?.trim().toLocaleLowerCase()===folderTitle.toLocaleLowerCase());
-        const bookmarkBar=topChildren.find(node=>node.id==="1"||node.title==="Bookmarks bar"||node.title==="Barre de favoris");
-        const legacyFolders=[
-          ...(other.children||[]).filter(node=>node.type==="folder"&&node.title==="Track Content"),
-          ...(bookmarkBar?.children||[]).filter(node=>node.type==="folder"&&node.title==="Track Content")
-        ];
-        const mergeLegacyFolder=async(legacy,target)=>{
-          const children=await callApi("getChildren",legacy.id);
-          for(const child of children||[]){
-            const targetChildren=await callApi("getChildren",target.id);
-            await callApi("move",child.id,{parentId:target.id,index:targetChildren.length});
-          }
-          await callApi("remove",legacy.id);
-        };
-        if(folder){
-          if(folder.title!==folderTitle)folder=await callApi("update",folder.id,{title:folderTitle});
-          for(const legacy of legacyFolders){
-            if(legacy.id!==folder.id)await mergeLegacyFolder(legacy,folder);
-          }
-          return folder;
-        }
-        if(legacyFolders.length){
-          const [legacy,...remaining]=legacyFolders;
-          const alreadyInOther=(other.children||[]).some(node=>node.id===legacy.id);
-          if(!alreadyInOther)await callApi("move",legacy.id,{parentId:other.id,index:(other.children||[]).length});
-          folder=await callApi("update",legacy.id,{title:folderTitle});
-          for(const extra of remaining)await mergeLegacyFolder(extra,folder);
-          return folder;
-        }
-        return await callApi("create",{parentId:other.id,title:folderTitle});
-      };
-      const run=async()=>{
-        try{
-          if(location.href!=="chrome://bookmarks/"&&location.href!=="chrome://bookmarks")throw Error("manager_not_open");
-          if(!globalThis.chrome?.bookmarks)throw Error("bookmark_api_unavailable");
-          const folder=await ensureFolder();
-          if(operation==="ensure"){finish("ok",folder.id);return;}
-          const children=await callApi("getChildren",folder.id);
-          const duplicates=(children||[]).filter(node=>node.title===title&&node.url===url);
-          if(duplicates[occurrence]){finish("ok",duplicates[occurrence].id);return;}
-          const created=await callApi("create",{parentId:folder.id,index:(children||[]).length,title,url});
-          finish("ok",created.id);
-        }catch(error){
-          const code=["manager_not_open","bookmark_api_unavailable","other_root_missing"].includes(error?.message)?error.message:"api_error";
-          finish("err",code);
-        }
-      };
-      globalThis.__trackContentBookmarkQueue=(globalThis.__trackContentBookmarkQueue||Promise.resolve()).then(run).catch(()=>finish("err","api_error"));
-    })(__REQUEST_ID__,__OPERATION__,__FOLDER_TITLE__,__TITLE__,__URL__,__OCCURRENCE__);"#;
+const finish=(status,value)=>{document.title=`__TRACK_CONTENT_BOOKMARK_RESULT__:${rid}:${status}:${value}`;};
+const callApi=(method,...args)=>new Promise((resolve,reject)=>{
+chrome.bookmarks[method](...args,value=>{
+const error=chrome.runtime?.lastError;
+error?reject(error):resolve(value);
+});
+});
+const ensureFolder=async()=>{
+const roots=await callApi("getTree");
+const topChildren=roots?.[0]?.children||[];
+const other=topChildren.find(node=>node.id==="2"||node.title==="Other bookmarks"||node.title==="Autres favoris");
+if(!other)throw Error("other_root_missing");
+let folder=(other.children||[]).find(node=>node.type==="folder"&&node.title?.trim().toLocaleLowerCase()===folderTitle.toLocaleLowerCase());
+const bookmarkBar=topChildren.find(node=>node.id==="1"||node.title==="Bookmarks bar"||node.title==="Barre de favoris");
+const legacyFolders=[
+...(other.children||[]).filter(node=>node.type==="folder"&&node.title==="Track Content"),
+...(bookmarkBar?.children||[]).filter(node=>node.type==="folder"&&node.title==="Track Content")
+];
+const mergeLegacyFolder=async(legacy,target)=>{
+const children=await callApi("getChildren",legacy.id);
+for(const child of children||[]){
+const targetChildren=await callApi("getChildren",target.id);
+await callApi("move",child.id,{parentId:target.id,index:targetChildren.length});
+}
+await callApi("remove",legacy.id);
+};
+if(folder){
+if(folder.title!==folderTitle)folder=await callApi("update",folder.id,{title:folderTitle});
+for(const legacy of legacyFolders){
+if(legacy.id!==folder.id)await mergeLegacyFolder(legacy,folder);
+}
+return folder;
+}
+if(legacyFolders.length){
+const [legacy,...remaining]=legacyFolders;
+const alreadyInOther=(other.children||[]).some(node=>node.id===legacy.id);
+if(!alreadyInOther)await callApi("move",legacy.id,{parentId:other.id,index:(other.children||[]).length});
+folder=await callApi("update",legacy.id,{title:folderTitle});
+for(const extra of remaining)await mergeLegacyFolder(extra,folder);
+return folder;
+}
+return await callApi("create",{parentId:other.id,title:folderTitle});
+};
+const run=async()=>{
+try{
+if(location.href!=="chrome://bookmarks/"&&location.href!=="chrome://bookmarks")throw Error("manager_not_open");
+if(!globalThis.chrome?.bookmarks)throw Error("bookmark_api_unavailable");
+const folder=await ensureFolder();
+if(operation==="ensure"){finish("ok",folder.id);return;}
+const children=await callApi("getChildren",folder.id);
+const duplicates=(children||[]).filter(node=>node.title===title&&node.url===url);
+if(duplicates[occurrence]){finish("ok",duplicates[occurrence].id);return;}
+const created=await callApi("create",{parentId:folder.id,index:(children||[]).length,title,url});
+finish("ok",created.id);
+}catch(error){
+const code=["manager_not_open","bookmark_api_unavailable","other_root_missing"].includes(error?.message)?error.message:"api_error";
+finish("err",code);
+}
+};
+globalThis.__trackContentBookmarkQueue=(globalThis.__trackContentBookmarkQueue||Promise.resolve()).then(run).catch(()=>finish("err","api_error"));
+})(__REQUEST_ID__,__OPERATION__,__FOLDER_TITLE__,__TITLE__,__URL__,__OCCURRENCE__);"#;
     Ok(script
         .replace("__REQUEST_ID__", &request_id)
         .replace("__OPERATION__", operation)
@@ -2382,9 +2537,9 @@ wrap_life_span_handler! {
             if browsers().len() >= MAX_PAGES
                 || STATE.with(|state| state.borrow().as_ref().is_some_and(|state| state.restore_target.is_some()))
                 || target_url.is_some_and(|target| {
-                let target = target.to_string();
-                !target.is_empty() && !valid_url(&target)
-            }) {
+                    let target = target.to_string();
+                    !target.is_empty() && !valid_url(&target)
+                }) {
                 return 1;
             }
             if let Some(client) = client {
@@ -2437,7 +2592,7 @@ wrap_life_span_handler! {
                 // independent profile restore as an extra browser tab.
                 let within_budget = STATE.with(|state| {
                     state.borrow_mut().as_mut().is_some_and(|state| {
-                        state.unexpected_creations.accept(std::time::Instant::now())
+                        state.unexpected_creations.accept(Instant::now())
                     })
                 });
                 if within_budget {
@@ -2478,8 +2633,8 @@ wrap_life_span_handler! {
                         }
                     }
                     (BrowserAdmission::NewPage, None) => {
-                    s.page_order.push(identifier);
-                    if self.select_new || s.active_page_id.is_none() { s.active_page_id = Some(identifier); }
+                        s.page_order.push(identifier);
+                        if self.select_new || s.active_page_id.is_none() { s.active_page_id = Some(identifier); }
                     }
                     (BrowserAdmission::IgnoreUnrequested, _) => {
                         accepted = false;
@@ -2490,6 +2645,7 @@ wrap_life_span_handler! {
                 if accepted {
                     s.browsers.push(browser.clone());
                     s.page_sessions.insert(identifier, session_id.clone());
+                    s.page_created_at.insert(identifier, Instant::now());
                 }
                 let restore_order = if restore_complete {
                     s.page_order.iter().filter_map(|id| s.page_sessions.get(id).map(|session_id| (*id, session_id.clone()))).collect()
@@ -2558,6 +2714,7 @@ wrap_life_span_handler! {
                 if let Some(state) = state.borrow_mut().as_mut() {
                     state.page_sessions.remove(&identifier);
                     state.first_load_completed.remove(&identifier);
+                    state.page_created_at.remove(&identifier);
                 }
             });
             emit(Event::PageClosed { page_id: identifier, session_id: closed_session.clone() });
@@ -2581,13 +2738,16 @@ wrap_life_span_handler! {
 #[cfg(test)]
 mod tests {
     use super::{
-        ActiveOffscreenRendererAuthorization, BeginRestoreOutcome, BrowserAdmission, Event,
-        RestoreProgress, SurfacePolicy, assign_restore_slot, before_download_decision,
-        begin_restore, classify_browser_creation, download_blocked_event, navigation_allowed,
-        offscreen_navigation_allowed, offscreen_render_url_active, offscreen_render_url_allowed,
-        presentation_phase_for_page, surface_can_download, surface_download_path,
-        validate_surface_policy,
+        ActiveOffscreenRendererAuthorization, BeginRestoreOutcome, BrowserAdmission,
+        ChildVisibilitySync, Event, FIRST_LOAD_PRESENTATION_GRACE, RestoreProgress, SurfacePolicy,
+        assign_restore_slot, before_download_decision, begin_restore, classify_browser_creation,
+        download_blocked_event, first_load_grace_expired, is_meaningful_page_ready_title,
+        navigation_allowed, offscreen_navigation_allowed, offscreen_render_url_active,
+        offscreen_render_url_allowed, phase_for_unready_native_window,
+        presentation_phase_for_page, reconcile_native_child_visibility, surface_can_download,
+        surface_download_path, validate_surface_policy,
     };
+    use std::time::{Duration, Instant};
 
     const VALID_OFFSCREEN_RENDER_ROUTE: &str = "http://127.0.0.1:17384/?token=0123456789abcdef0123456789abcdef0123456789abcdef&projectId=00000001&compositionId=123e4567-e89b-12d3-a456-426614174000&revision=1&runId=123e4567-e89b-12d3-a456-426614174001&renderMode=cef_osr&tcRenderer=1";
     const VALID_CANVAS_RENDER_ROUTE: &str = "http://127.0.0.1:17384/?token=0123456789abcdef0123456789abcdef0123456789abcdef&projectId=00000001&runId=agent-run-123e4567-e89b-12d3-a456-426614174000&renderer=canvas-webcodecs&action=render&renderMode=cef_osr&tcRenderer=1";
@@ -2646,6 +2806,102 @@ mod tests {
             presentation_phase_for_page(true, true, true),
             crate::protocol::PresentationPhase::Visible
         );
+    }
+
+    #[test]
+    fn unready_native_window_stays_preparing_when_visible_is_requested() {
+        assert_eq!(
+            phase_for_unready_native_window(crate::protocol::PresentationPhase::Hidden),
+            crate::protocol::PresentationPhase::Hidden
+        );
+        assert_eq!(
+            phase_for_unready_native_window(crate::protocol::PresentationPhase::Preparing),
+            crate::protocol::PresentationPhase::Preparing
+        );
+        assert_eq!(
+            phase_for_unready_native_window(crate::protocol::PresentationPhase::Visible),
+            crate::protocol::PresentationPhase::Preparing
+        );
+    }
+
+    #[test]
+    fn native_child_visibility_heals_win32_hide_drift_even_when_cef_views_thinks_visible() {
+        assert_eq!(
+            reconcile_native_child_visibility(true, true, false),
+            ChildVisibilitySync {
+                call_cef_show: false,
+                call_cef_hide: false,
+                call_win32_show: true,
+                call_win32_hide: false,
+            }
+        );
+        assert_eq!(
+            reconcile_native_child_visibility(true, false, false),
+            ChildVisibilitySync {
+                call_cef_show: true,
+                call_cef_hide: false,
+                call_win32_show: true,
+                call_win32_hide: false,
+            }
+        );
+        assert_eq!(
+            reconcile_native_child_visibility(false, false, true),
+            ChildVisibilitySync {
+                call_cef_show: false,
+                call_cef_hide: false,
+                call_win32_show: false,
+                call_win32_hide: true,
+            }
+        );
+        assert_eq!(
+            reconcile_native_child_visibility(true, true, true),
+            ChildVisibilitySync {
+                call_cef_show: false,
+                call_cef_hide: false,
+                call_win32_show: false,
+                call_win32_hide: false,
+            }
+        );
+    }
+
+    #[test]
+    fn first_load_grace_period_unlocks_slow_tabs_after_deadline() {
+        let created = Instant::now();
+        assert!(!first_load_grace_expired(None, created));
+        assert!(!first_load_grace_expired(
+            Some(created),
+            created + FIRST_LOAD_PRESENTATION_GRACE - Duration::from_millis(1)
+        ));
+        assert!(first_load_grace_expired(
+            Some(created),
+            created + FIRST_LOAD_PRESENTATION_GRACE
+        ));
+    }
+
+    #[test]
+    fn meaningful_page_title_unlocks_ready_state_except_blank_or_internal_receipts() {
+        assert!(is_meaningful_page_ready_title(
+            "Google",
+            "https://www.google.com/"
+        ));
+        assert!(is_meaningful_page_ready_title(
+            "Forest, Flyover - Pixabay",
+            "https://pixabay.com/videos/forest-flyover-1234/"
+        ));
+        assert!(!is_meaningful_page_ready_title("", "https://www.google.com/"));
+        assert!(!is_meaningful_page_ready_title("Google", "about:blank"));
+        assert!(!is_meaningful_page_ready_title(
+            "about:blank",
+            "https://www.google.com/"
+        ));
+        assert!(!is_meaningful_page_ready_title(
+            "https://www.google.com/",
+            "https://www.google.com/"
+        ));
+        assert!(!is_meaningful_page_ready_title(
+            "__TRACK_CONTENT_BOOKMARK_RESULT__:req-1:ok:42",
+            "chrome://bookmarks/"
+        ));
     }
 
     #[test]

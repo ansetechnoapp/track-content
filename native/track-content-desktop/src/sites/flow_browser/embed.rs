@@ -688,21 +688,21 @@ impl Component {
             &executable,
             CREATE_SUSPENDED,
         )
-            .arg(format!("--track-browser-config={}", config_path.display()))
-            .current_dir(
-                executable
-                    .parent()
-                    .ok_or("Runtime navigateur introuvable.")?,
-            )
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(log)
-            .spawn()
-            .map_err(|e| {
-                alive.store(false, Ordering::Release);
-                let _ = sender.try_send(Command::Close);
-                e.to_string()
-            })?;
+        .arg(format!("--track-browser-config={}", config_path.display()))
+        .current_dir(
+            executable
+                .parent()
+                .ok_or("Runtime navigateur introuvable.")?,
+        )
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(log)
+        .spawn()
+        .map_err(|e| {
+            alive.store(false, Ordering::Release);
+            let _ = sender.try_send(Command::Close);
+            e.to_string()
+        })?;
         let pid = child.id();
         if let Err(error) = job.assign_child(&child) {
             return Err(browser_job::terminate_spawned_child(
@@ -1155,22 +1155,35 @@ impl Component {
         };
         let visible = visible && rect.is_some();
         // A hidden acknowledgement can arrive during native startup/restore
-        // while the workspace still requests a visible page. Without a fresh
-        // Bounds revision, the old code waited for a resize or route change.
-        // Reassert only for an exposed parent and without a native error; menus,
-        // minimized windows and deliberately hidden viewports keep their mask.
+        // while the workspace still requests a visible page, and a Preparing
+        // acknowledgement can persist while `native_metrics` finishes off-thread
+        // measurement after a tab/session switch. Reassert only for an exposed
+        // parent without a native error; menus, minimized windows and
+        // deliberately hidden viewports keep their mask.
         let parent = self.parent as HWND;
         // SAFETY: Read-only queries of the host HWND verified when CEF started.
         let (parent_visible, parent_minimized) =
             unsafe { (IsWindowVisible(parent) != 0, IsIconic(parent) != 0) };
-        let reassert = super::presentation::should_reassert(
+        let now = Instant::now();
+        let since_last_request = self.last_presentation_request.elapsed();
+        let reassert_hidden = super::presentation::should_reassert(
             visible,
             self.presentation_phase == PresentationPhase::Hidden,
             parent_visible,
             parent_minimized,
             self.presentation_error.is_some(),
-            self.last_presentation_request.elapsed(),
+            since_last_request,
         );
+        let poll_preparing = super::presentation::should_poll_preparing(
+            visible,
+            self.presentation_phase == PresentationPhase::Preparing,
+            parent_visible && !parent_minimized,
+            self.presentation_error.is_some(),
+            self.presentation_preparing_since
+                .map(|started| now.saturating_duration_since(started)),
+            since_last_request,
+        );
+        let reassert = reassert_hidden || poll_preparing;
         if next != self.last_bounds || visible != self.visible || reassert {
             self.presentation_revision = self.presentation_revision.wrapping_add(1).max(1);
             self.send(Command::Bounds {
@@ -1192,12 +1205,14 @@ impl Component {
             self.presentation_error_reported = false;
             self.last_presentation_request = Instant::now();
         }
-        if visible && let Some(window) = self.window
-            && !embedded(window as HWND, self.parent as HWND, self.pid) {
-                return Err("La vue CEF n’est plus le composant enfant attendu.".into());
-            }
-            // CEF's UI thread owns position and size together. Do not race its
-            // Bounds command with another asynchronous SetWindowPos here.
+        if visible
+            && let Some(window) = self.window
+            && !embedded(window as HWND, self.parent as HWND, self.pid)
+        {
+            return Err("La vue CEF n’est plus le composant enfant attendu.".into());
+        }
+        // CEF's UI thread owns position and size together. Do not race its
+        // Bounds command with another asynchronous SetWindowPos here.
         Ok(())
     }
 

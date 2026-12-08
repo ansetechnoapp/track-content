@@ -39,6 +39,12 @@ impl EmbeddedWebViewHost {
                 .is_some_and(crate::sites::CefLocalSurface::has_view)
     }
 
+    pub fn cef_window_identity(&self, surface: Surface) -> Option<(usize, u32)> {
+        self.cef_views
+            .get(&surface)
+            .and_then(crate::sites::CefLocalSurface::window_identity)
+    }
+
     pub fn view(&self, surface: Surface) -> Option<&wry::WebView> {
         self.wry_view(surface)
     }

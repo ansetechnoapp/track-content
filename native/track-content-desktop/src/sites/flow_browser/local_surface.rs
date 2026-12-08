@@ -89,7 +89,6 @@ struct PendingOpen {
     offscreen_renderer_enabled: bool,
 }
 
-
 impl CefLocalSurface {
     #[allow(clippy::too_many_arguments)]
     pub fn open(
@@ -340,15 +339,16 @@ impl CefLocalSurface {
         }
 
         if let Some(component) = self.component.as_mut()
-            && component.process_is_alive() {
-                if let Err(error) = component.poll() {
-                    self.error = Some(error.clone());
-                    return Err(error);
-                }
-                for event in component.take_surface_events() {
-                    embed::queue_surface_event(&mut self.events, event);
-                }
+            && component.process_is_alive()
+        {
+            if let Err(error) = component.poll() {
+                self.error = Some(error.clone());
+                return Err(error);
             }
+            for event in component.take_surface_events() {
+                embed::queue_surface_event(&mut self.events, event);
+            }
+        }
 
         if let Some(exit_detail) = self.poll_exit() {
             let unexpected_exit = !self.closing;
@@ -401,6 +401,15 @@ impl CefLocalSurface {
 
     pub fn has_view(&self) -> bool {
         !self.closing && (self.component.is_some() || self.start_receiver.is_some())
+    }
+
+    pub fn window_identity(&self) -> Option<(usize, u32)> {
+        if self.closing {
+            return None;
+        }
+        let component = self.component.as_ref()?;
+        let window = component.window?;
+        Some((window, component.pid))
     }
 
     pub fn url(&self) -> Option<&str> {

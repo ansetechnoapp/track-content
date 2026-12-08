@@ -6,6 +6,17 @@ mod window_drag;
 use crate::ui_bridge::{UiBridgeServer, protocol::WindowCommand};
 use eframe::egui;
 
+/// Enforces strict screen ownership for the Sites CEF browser viewport across
+/// all 9 screens so a stale `screen` rect can never leak outside `browser` and
+/// a stale `dock` rect can never leak into `browser` or `hyperframes_studio`.
+fn browser_screen_allows_mode(active_screen: &str, mode: &str) -> bool {
+    match mode {
+        "screen" => active_screen == "browser",
+        "dock" => active_screen != "browser" && active_screen != "hyperframes_studio",
+        _ => false,
+    }
+}
+
 pub fn run(dev_url: Option<String>) -> eframe::Result {
     let bridge = match UiBridgeServer::start() {
         Ok(server) => server,
@@ -47,6 +58,7 @@ struct UiV2HostApp {
     webview_host: crate::webview_host::EmbeddedWebViewHost,
     hyperframes_state: crate::ui_bridge::hyperframes::SharedHyperframesHostState,
     last_active_project_id: String,
+    last_active_screen: String,
     #[cfg(windows)]
     web_context: Option<wry::WebContext>,
     #[cfg(windows)]
@@ -75,6 +87,7 @@ impl UiV2HostApp {
             webview_host: crate::webview_host::EmbeddedWebViewHost::default(),
             hyperframes_state,
             last_active_project_id: String::new(),
+            last_active_screen: String::new(),
             #[cfg(windows)]
             web_context,
             #[cfg(windows)]
@@ -161,6 +174,16 @@ impl eframe::App for UiV2HostApp {
         // Read in-memory session state instead of opening SQLite 30x/sec on the UI thread.
         let active_project_id = self.bridge.active_project_id();
         let active_screen = self.bridge.active_screen();
+        if active_screen != self.last_active_screen {
+            self.last_active_screen = active_screen.clone();
+            #[cfg(windows)]
+            if self.webview.is_some() {
+                // Immediately clear cutouts and hide any foreign CEF child on
+                // the very first frame of a screen transition before polling.
+                self.cef_compositor
+                    .sync(frame, cef_compositor::CefCompositorTarget::None);
+            }
+        }
         if active_project_id != self.last_active_project_id {
             self.last_active_project_id = active_project_id.clone();
             self.hyperframes_workspace
@@ -194,15 +217,20 @@ impl eframe::App for UiV2HostApp {
             }
         }
 
+        // Pump all embedded CEF surfaces (HyperFrames Studio, CanvasRenderer, closing views)
+        // every frame so IPC events, navigation states, and clean shutdowns never stall.
+        #[cfg(windows)]
+        self.webview_host.poll_all_cef(ctx);
+
         let _ = self.sites_workspace.poll(ctx, &active_project_id);
         for command in self.bridge.drain_browser_commands() {
             self.sites_workspace.execute_browser_ui_command(ctx, command);
         }
         let viewport_request = self.bridge.browser_viewport_request();
-        let browser_screen_allows = active_screen == "browser" || viewport_request.mode == "dock";
+        let browser_screen_allows =
+            browser_screen_allows_mode(&active_screen, &viewport_request.mode);
         let viewport_visible = browser_screen_allows
             && viewport_request.visible
-            && viewport_request.mode != "hidden"
             && !viewport_request.overlay_occluding;
         let viewport_rect = viewport_request.rect.as_ref().map(|rect| {
             egui::Rect::from_min_size(
@@ -250,16 +278,21 @@ impl eframe::App for UiV2HostApp {
         #[cfg(not(windows))]
         let _ = (&hyperframes_rect, hyperframes_visible);
 
-        if viewport_visible || active_screen == "browser" || viewport_request.mode == "dock" {
+        if viewport_visible || active_screen == "browser" || browser_screen_allows {
             let snapshot = self.sites_workspace.browser_snapshot();
             self.bridge.update_browser_snapshot(snapshot);
         }
-        if hyperframes_visible || active_screen == "hyperframes_studio" {
+        // Keep HyperFrames snapshot continuously current in memory so entering
+        // HyperFrames Studio never flashes a stale "EN ATTENTE" badge.
+        {
             let hyperframes_snapshot = self.hyperframes_workspace.snapshot();
-            self.hyperframes_state
+            let mut state = self
+                .hyperframes_state
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .snapshot = hyperframes_snapshot;
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if state.snapshot != hyperframes_snapshot {
+                state.snapshot = hyperframes_snapshot;
+            }
         }
 
         let host_rect = ctx.content_rect();
@@ -272,10 +305,28 @@ impl eframe::App for UiV2HostApp {
                 let _ = view.set_bounds(crate::webview_host::browser_bounds(host_rect));
                 self.last_rect = Some(host_rect);
             }
-            // Carve a Win32 GDI cutout in the WebView2 host child and raise the active CEF
-            // viewport above it whenever CEF is expected to be visible.
-            self.cef_compositor
-                .sync(frame, viewport_visible || hyperframes_visible);
+            // Carve a Win32 GDI cutout strictly for the single authorized CEF surface
+            // and demote any other visible CEF sibling below WebView2.
+            let hf_identity = self
+                .webview_host
+                .cef_window_identity(crate::webview_host::Surface::HyperframesStudio);
+            let cef_target = if hyperframes_visible
+                && self.hyperframes_workspace.is_ready_for_viewport()
+            {
+                match hf_identity {
+                    Some((hwnd, pid)) => {
+                        cef_compositor::CefCompositorTarget::ExactChild { hwnd, pid }
+                    }
+                    None => cef_compositor::CefCompositorTarget::None,
+                }
+            } else if viewport_visible {
+                cef_compositor::CefCompositorTarget::SitesViewport {
+                    exclude_pid: hf_identity.map(|(_, pid)| pid),
+                }
+            } else {
+                cef_compositor::CefCompositorTarget::None
+            };
+            self.cef_compositor.sync(frame, cef_target);
             if let Some(error) = &self.init_error {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     ui.heading("Track Content Desktop — UI v2");
@@ -301,5 +352,43 @@ impl eframe::App for UiV2HostApp {
             12
         };
         ctx.request_repaint_after(std::time::Duration::from_millis(repaint_ms));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::browser_screen_allows_mode;
+
+    #[test]
+    fn browser_viewport_mode_is_strictly_scoped_across_all_screens() {
+        let non_cef_screens = [
+            "editing_studio",
+            "home",
+            "agent_scripts",
+            "production",
+            "settings",
+            "motion",
+            "import",
+        ];
+
+        assert!(browser_screen_allows_mode("browser", "screen"));
+        assert!(!browser_screen_allows_mode("browser", "dock"));
+        assert!(!browser_screen_allows_mode("browser", "hidden"));
+
+        assert!(!browser_screen_allows_mode("hyperframes_studio", "screen"));
+        assert!(!browser_screen_allows_mode("hyperframes_studio", "dock"));
+        assert!(!browser_screen_allows_mode("hyperframes_studio", "hidden"));
+
+        for screen in non_cef_screens {
+            assert!(
+                !browser_screen_allows_mode(screen, "screen"),
+                "stale full-screen browser rect must not leak onto {screen}"
+            );
+            assert!(
+                browser_screen_allows_mode(screen, "dock"),
+                "docked WorkPanel browser must remain allowed on {screen}"
+            );
+            assert!(!browser_screen_allows_mode(screen, "hidden"));
+        }
     }
 }

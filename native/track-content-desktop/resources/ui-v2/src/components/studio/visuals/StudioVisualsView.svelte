@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { untrack } from 'svelte';
   import StudioPreviewStage from '../StudioPreviewStage.svelte';
   import VisualsTimeline from './VisualsTimeline.svelte';
   import {
@@ -7,6 +7,7 @@
     candidatePreviewUrl as helperCandidatePreviewUrl,
     resolveDefaultTransferTrackId,
   } from './visualsTimelineHelpers';
+  import { app } from '../../../lib/state.svelte';
   import { visuals } from '../../../lib/visualsStore.svelte';
   import { studio } from '../../../lib/studio.svelte';
   import { bridge } from '../../../lib/ipc';
@@ -41,13 +42,12 @@
   const selectedPassage = $derived(passages.find((item) => item.passage_id === visuals.selectedPassageId) ?? null);
   const selectedPlacement = $derived(placements.find((item) => item.placement_id === visuals.selectedPlacementId) ?? null);
 
-  onMount(() => {
-    void visuals.refresh();
-  });
-
   $effect(() => {
+    const projectId = app.activeProject.projectId;
     const compositionId = studio.activeCompId;
-    if (compositionId) void visuals.refresh();
+    if (projectId) {
+      untrack(() => void visuals.ensureLoaded(projectId, compositionId));
+    }
   });
 
   $effect(() => {

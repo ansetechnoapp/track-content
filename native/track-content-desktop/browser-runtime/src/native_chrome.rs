@@ -45,6 +45,12 @@ pub fn configure_startup(line: &mut cef::CommandLine) {
         Some(&CefString::from("profile-directory")),
         Some(&CefString::from("Default")),
     );
+    // The Desktop shell owns tab restoration; suppress Chrome's crash-restore
+    // bubble and first-run prompts so unsolicited restore windows do not fight
+    // our explicit startup restore plan.
+    line.append_switch(Some(&CefString::from("disable-session-crashed-bubble")));
+    line.append_switch(Some(&CefString::from("hide-crash-restore-bubble")));
+    line.append_switch(Some(&CefString::from("no-first-run")));
     // CEF owns the run loop rather than Chrome's first-idle/session-restore
     // milestones. Bound M154's native startup fence so its BEST_EFFORT bookmark
     // writer can run while the component is alive. Keep Chromium's own writer.

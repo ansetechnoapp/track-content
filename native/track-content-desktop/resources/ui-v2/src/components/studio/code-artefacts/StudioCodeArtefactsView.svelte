@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { app } from '../../../lib/state.svelte';
   import { studio } from '../../../lib/studio.svelte';
   import { codeArtefacts as s } from '../../../lib/codeArtefactsStore.svelte';
@@ -10,7 +10,6 @@
   import CodeArtefactsPurgeModal from './CodeArtefactsPurgeModal.svelte';
   let root = $state<HTMLElement | null>(null);
   let width = $state(1100);
-  let currentProject = '';
   let timelineHeight = 250;
   onMount(() => {
     s.start();
@@ -19,8 +18,8 @@
     return ()=>{observer.disconnect();s.stop();};
   });
   $effect(() => {
-    const project=app.activeProject.projectId;
-    if(project!==currentProject){currentProject=project;s.snapshot=null;s.selectedArtifactId=null;s.error=null;s.notice=null;void s.scan(true);}
+    const project = app.activeProject.projectId;
+    untrack(() => s.activateProject(project));
   });
   onDestroy(()=>s.stop());
 </script>
@@ -59,5 +58,3 @@
   {/if}
 </div>
 <CodeArtefactsPurgeModal />
-
-

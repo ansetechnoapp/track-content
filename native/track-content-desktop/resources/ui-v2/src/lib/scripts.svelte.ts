@@ -75,6 +75,7 @@ class AgentScriptsStore {
   artifactOpenStatus = $state<string | null>(null);
 
   #initialized = false;
+  #loadInFlight: Promise<void> | null = null;
   #schedulerTimer: ReturnType<typeof setTimeout> | null = null;
   #runsTimer: ReturnType<typeof setTimeout> | null = null;
   #schedulerError = false;
@@ -172,9 +173,31 @@ class AgentScriptsStore {
 
   async ensureLoaded(): Promise<void> {
     this.#lastObservedProjectId = this.activeProjectId;
-    if (!this.#initialized) {
-      this.#initialized = true;
+    if (this.#initialized && this.catalog.length > 0) {
+      return;
+    }
+    if (this.#loadInFlight) {
+      return await this.#loadInFlight;
+    }
+    const run = (async () => {
       await this.refreshAll();
+      if (this.catalog.length === 0 && this.requestError) {
+        // Cold start of the local Node script-bridge can briefly timeout on first visit;
+        // perform one quiet retry before surfacing a persistent error banner.
+        await new Promise((resolve) => setTimeout(resolve, 1_200));
+        await this.refreshAll();
+      }
+      if (this.catalog.length > 0) {
+        this.#initialized = true;
+      }
+    })();
+    this.#loadInFlight = run;
+    try {
+      await run;
+    } finally {
+      if (this.#loadInFlight === run) {
+        this.#loadInFlight = null;
+      }
     }
   }
 
@@ -189,6 +212,10 @@ class AgentScriptsStore {
       const res = await rpc<{ scripts?: AgentScriptDefinition[] }>('scripts.catalog', {});
       const list = Array.isArray(res?.scripts) ? res.scripts : Array.isArray(res) ? (res as AgentScriptDefinition[]) : [];
       this.catalog = list;
+      if (list.length > 0) {
+        this.#initialized = true;
+        this.requestError = null;
+      }
       if (!this.selectedScriptId && list.length > 0) {
         this.selectScript(list[0].id, false);
       }
@@ -208,6 +235,9 @@ class AgentScriptsStore {
       });
       const list = Array.isArray(res?.runs) ? res.runs : Array.isArray(res) ? (res as AgentScriptRun[]) : [];
       this.history = list;
+      if (this.catalog.length > 0) {
+        this.requestError = null;
+      }
       if (this.run) {
         const updated = list.find((r: AgentScriptRun) => r.runId === this.run?.runId);
         if (updated) {

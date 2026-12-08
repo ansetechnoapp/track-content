@@ -3,7 +3,10 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 const WINDOW: Duration = Duration::from_secs(5);
-const MAX_UNREQUESTED: usize = 8;
+// Must exceed MAX_PAGES (32) so Chromium's own profile session replay after an
+// unclean shutdown (e.g. 10-32 saved tabs) is closed cleanly without tripping
+// the runaway-loop kill switch.
+const MAX_UNREQUESTED: usize = 40;
 
 #[derive(Default)]
 pub(crate) struct UnexpectedBrowserBurst {
@@ -43,6 +46,15 @@ mod tests {
             assert!(!guard.accept(now));
         }
         assert_eq!(guard.recent.len(), MAX_UNREQUESTED);
+    }
+
+    #[test]
+    fn full_max_pages_profile_replay_does_not_trip_runaway_guard() {
+        let mut guard = UnexpectedBrowserBurst::default();
+        let now = Instant::now();
+        for _ in 0..crate::protocol::MAX_PAGES {
+            assert!(guard.accept(now));
+        }
     }
 
     #[test]

@@ -8,6 +8,7 @@ import {
 } from './codeArtefactsTypes';
 
 const PREFS = 'tc_ui_v2_code_artefacts_prefs';
+const CACHE_FRESH_MS = 30_000;
 const EMPTY_PREFS = { showTimeline: false, sort: 'size_desc' as ArtifactSortOrder };
 function readPrefs() {
   try { return { ...EMPTY_PREFS, ...(JSON.parse(localStorage.getItem(PREFS) ?? '{}') as Partial<typeof EMPTY_PREFS>) }; }
@@ -60,7 +61,11 @@ export class CodeArtefactsStore {
   previewLoading = $state(false);
   pendingDeletePaths = $state<string[]>([]);
   private timer: number | null = null;
+  private prefetchTimer: number | null = null;
   private scanBusy = false;
+  private inFlightScan: { projectId: string; promise: Promise<void> } | null = null;
+  private loadedProjectId = '';
+  private cacheByProject = new Map<string, { snapshot: ProjectCodeArtifactsSnapshot; scannedAt: number }>();
 
   get projectId() { return app.activeProject.projectId.trim(); }
   get selectedArtifact() { return this.snapshot?.artifacts.find((a) => a.id === this.selectedArtifactId) ?? null; }
@@ -112,24 +117,131 @@ export class CodeArtefactsStore {
       orphans: rows.filter((a) => a.status.status === 'orphan_unreferenced').length };
   }
 
+  /**
+   * Silent background warm-up scheduled shortly after a project becomes active
+   * so even the very first visit to Code & Artefacts opens instantaneously.
+   */
+  prefetchProject(projectId: string, delayMs = 3_000): void {
+    this.cancelPrefetch();
+    const pid = projectId.trim();
+    if (!pid) return;
+    const cached = this.cacheByProject.get(pid);
+    if (cached && Date.now() - cached.scannedAt < CACHE_FRESH_MS) return;
+    if (this.inFlightScan?.projectId === pid) return;
+    this.prefetchTimer = window.setTimeout(() => {
+      this.prefetchTimer = null;
+      if (document.visibilityState !== 'visible') return;
+      if (this.projectId !== pid) return;
+      if (this.scanBusy || this.purging || this.classifying || app.renderStatus.running) return;
+      const latest = this.cacheByProject.get(pid);
+      if (latest && Date.now() - latest.scannedAt < CACHE_FRESH_MS) return;
+      void this.runScan(pid, false, true);
+    }, delayMs);
+  }
+
+  cancelPrefetch(): void {
+    if (this.prefetchTimer !== null) {
+      window.clearTimeout(this.prefetchTimer);
+      this.prefetchTimer = null;
+    }
+  }
+
+  /**
+   * Stale-While-Revalidate activation per project:
+   * - Returning to an already scanned project renders instantaneously from memory (0 ms).
+   * - Revalidates silently in background only when cache is older than CACHE_FRESH_MS.
+   */
+  activateProject(projectId: string): void {
+    const pid = projectId.trim();
+    if (!pid) {
+      this.cancelPrefetch();
+      this.loadedProjectId = '';
+      this.snapshot = null;
+      this.selectedArtifactId = null;
+      this.previewContents = null;
+      this.previewTooLarge = false;
+      this.error = null;
+      this.notice = null;
+      return;
+    }
+    this.cancelPrefetch();
+    const cached = this.cacheByProject.get(pid);
+    const sameProject = pid === this.loadedProjectId;
+    if (sameProject && this.snapshot) {
+      if (!cached || Date.now() - cached.scannedAt >= CACHE_FRESH_MS) {
+        void this.scan(false);
+      }
+      return;
+    }
+    this.loadedProjectId = pid;
+    this.selectedArtifactId = null;
+    this.previewContents = null;
+    this.previewTooLarge = false;
+    this.error = null;
+    this.notice = null;
+    if (cached) {
+      this.snapshot = cached.snapshot;
+      if (Date.now() - cached.scannedAt >= CACHE_FRESH_MS) {
+        void this.scan(false);
+      }
+      return;
+    }
+    this.snapshot = null;
+    void this.scan(false);
+  }
+
   start(): void {
     this.stop();
-    void this.scan(true);
-    this.timer = window.setInterval(() => { if (document.visibilityState === 'visible' && !this.purging && !this.classifying) void this.scan(false); }, 30_000);
+    this.timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && !this.purging && !this.classifying) {
+        void this.scan(false);
+      }
+    }, CACHE_FRESH_MS);
   }
   stop(): void { if (this.timer !== null) window.clearInterval(this.timer); this.timer = null; }
   setShowTimeline(value: boolean) { this.showTimeline = value; this.persistPrefs(); }
   setSort(value: ArtifactSortOrder) { this.sortOrder = value; this.persistPrefs(); }
   private persistPrefs() { localStorage.setItem(PREFS, JSON.stringify({ showTimeline: this.showTimeline, sort: this.sortOrder })); }
   async scan(force = false): Promise<void> {
-    if (!this.projectId || this.scanBusy || this.purging || this.classifying) return;
-    this.scanBusy = true; this.isScanning = true; this.error = null;
-    try {
-      const snapshot = await bridge.call<ProjectCodeArtifactsSnapshot>('studio.code_artefacts.scan', { projectId: this.projectId, force });
-      this.snapshot = snapshot;
-      if (this.selectedArtifactId && !snapshot.artifacts.some((a) => a.id === this.selectedArtifactId)) this.select(null);
-    } catch (error) { this.error = error instanceof Error ? error.message : 'Scan des artefacts impossible.'; }
-    finally { this.isScanning = false; this.scanBusy = false; }
+    const targetProjectId = this.projectId;
+    if (!targetProjectId || this.purging || this.classifying) return;
+    if (this.inFlightScan?.projectId === targetProjectId && !force) {
+      this.isScanning = true;
+      await this.inFlightScan.promise;
+      return;
+    }
+    await this.runScan(targetProjectId, force, false);
+  }
+  private async runScan(targetProjectId: string, force: boolean, silent: boolean): Promise<void> {
+    if (!targetProjectId || this.scanBusy || this.purging || this.classifying) return;
+    this.scanBusy = true;
+    if (!silent) {
+      this.isScanning = true;
+      this.error = null;
+    }
+    const task = (async () => {
+      try {
+        const snapshot = await bridge.call<ProjectCodeArtifactsSnapshot>('studio.code_artefacts.scan', { projectId: targetProjectId, force });
+        this.cacheByProject.set(targetProjectId, { snapshot, scannedAt: Date.now() });
+        if (this.projectId !== targetProjectId) return;
+        this.loadedProjectId = targetProjectId;
+        this.snapshot = snapshot;
+        if (this.selectedArtifactId && !snapshot.artifacts.some((a) => a.id === this.selectedArtifactId)) this.select(null);
+      } catch (error) {
+        const viewActive = app.isStudio && app.studioView === 'code_artefacts';
+        if ((!silent || viewActive) && this.projectId === targetProjectId) {
+          this.error = error instanceof Error ? error.message : 'Scan des artefacts impossible.';
+        }
+      } finally {
+        this.isScanning = false;
+        this.scanBusy = false;
+        if (this.inFlightScan?.projectId === targetProjectId) {
+          this.inFlightScan = null;
+        }
+      }
+    })();
+    this.inFlightScan = { projectId: targetProjectId, promise: task };
+    await task;
   }
   select(id: string | null) { this.selectedArtifactId = id; this.previewContents = null; this.previewTooLarge = false; if (id) { const a=this.selectedArtifact; if(a?.is_code) void this.loadPreview(a.relative_project_path); } }
   async loadPreview(relativePath: string) {
@@ -139,8 +251,16 @@ export class CodeArtefactsStore {
     finally { this.previewLoading=false; }
   }
   async classifyRole(relativePath: string, role: ArtifactCreativeRole) {
+    const targetProjectId = this.projectId;
     this.classifying=true; this.error=null;
-    try { const r=await bridge.call<{ snapshot: ProjectCodeArtifactsSnapshot }>('studio.code_artefacts.classify', { projectId:this.projectId, relativePath, creativeRole:role }); this.snapshot=r.snapshot; this.notice='Rôle créatif enregistré dans le journal du projet.'; }
+    try {
+      const r=await bridge.call<{ snapshot: ProjectCodeArtifactsSnapshot }>('studio.code_artefacts.classify', { projectId: targetProjectId, relativePath, creativeRole:role });
+      this.cacheByProject.set(targetProjectId, { snapshot: r.snapshot, scannedAt: Date.now() });
+      if (this.projectId === targetProjectId) {
+        this.snapshot=r.snapshot;
+        this.notice='Rôle créatif enregistré dans le journal du projet.';
+      }
+    }
     catch(error) { this.error=error instanceof Error?error.message:'Classification impossible.'; }
     finally { this.classifying=false; }
   }

@@ -13,7 +13,16 @@
   } from '../lib/catalog';
 
   const pop = $derived(app.popover);
-  const popAlign = $derived(pop ? (pop.align ?? (app.isRightAligned(pop.kind) ? 'end' : 'start')) : 'start');
+  const popAlign = $derived.by<'start' | 'end'>(() => {
+    if (!pop) return 'start';
+    // When triggered from the right WorkPanel header (below the 38px titlebar),
+    // align 'start' so the OUTILS LOCAUX menu stays inside the right panel
+    // instead of spilling leftwards over the Montage Video preview tabs.
+    if (pop.kind === 'work-panel-add' && (pop.anchorTop ?? 0) >= 42) {
+      return 'start';
+    }
+    return pop.align ?? (app.isRightAligned(pop.kind) ? 'end' : 'start');
+  });
   const stylePos = $derived.by(() => {
     if (!pop) return '';
     if (popAlign === 'end') {
@@ -53,6 +62,7 @@
         if (pop.kind === 'context') app.onContextPopoverLeave();
       }}
       role="menu"
+      tabindex="-1"
     >
       {#if pop.kind === 'app-menu'}
         <details class="menu-submenu" open>

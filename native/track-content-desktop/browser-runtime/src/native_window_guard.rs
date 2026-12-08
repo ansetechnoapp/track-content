@@ -162,6 +162,8 @@ pub fn suspend(window: HWND) {
     }
 }
 
+/// Diagnostic accessor for the guarded presentation phase of a Chrome HWND.
+#[allow(dead_code)]
 pub fn phase(window: HWND) -> Option<PresentationPhase> {
     STATE.with(|state| {
         state

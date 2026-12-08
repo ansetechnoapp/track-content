@@ -35,6 +35,8 @@ export const VISUALS_LAYOUT = {
   compactBelow: 876,
 } as const;
 
+const CACHE_FRESH_MS = 15_000;
+
 export class VisualsStore {
   state = $state<VisualsStatePayload | null>(null);
   loading = $state(false);
@@ -59,43 +61,120 @@ export class VisualsStore {
   researchTrackLocked = $state(false);
   researchTrackVisible = $state(true);
 
-  async refresh(): Promise<void> {
-    const projectId = app.activeProject.projectId;
-    if (!projectId) return;
-    this.loading = true;
-    this.error = null;
-    try {
-      const response = await bridge.call<VisualsStatePayload>('studio.visuals.state', {
-        projectId,
-        compositionId: studio.activeCompId,
-      });
-      this.state = response;
-      if (!this.selectedCandidateId) this.selectedCandidateId = response.document.candidates[0]?.candidate_id ?? null;
-      if (
-        this.selectedPassageId &&
-        !response.document.passages.some((p) => p.passage_id === this.selectedPassageId)
-      ) {
-        this.selectedPassageId = null;
-      }
-      if (!this.selectedPassageId) this.selectedPassageId = response.document.passages[0]?.passage_id ?? null;
-      if (
-        this.selectedPlacementId &&
-        !response.document.placements.some((p) => p.placement_id === this.selectedPlacementId)
-      ) {
-        this.selectedPlacementId = null;
-      }
-      if (!this.selectedPlacementId && response.document.placements.length > 0) {
-        this.selectedPlacementId = response.document.placements[0]?.placement_id ?? null;
-      }
-      const tracks = studio.activeComp?.tracks ?? [];
-      if (!this.targetTrackId || !tracks.some((t) => t.track_id === this.targetTrackId)) {
-        this.targetTrackId = resolveDefaultTransferTrackId(studio.activeComp);
-      }
-    } catch (error) {
-      this.error = error instanceof Error ? error.message : String(error);
-    } finally {
-      this.loading = false;
+  private cache = new Map<string, { payload: VisualsStatePayload; fetchedAt: number }>();
+  private activeKey = '';
+  private inFlightKey: string | null = null;
+  private inFlightPromise: Promise<void> | null = null;
+
+  private cacheKey(projectId: string, compositionId: string): string {
+    return `${projectId}::${compositionId}`;
+  }
+
+  private hydrateResponse(response: VisualsStatePayload): void {
+    this.state = response;
+    if (
+      this.selectedCandidateId &&
+      !response.document.candidates.some((c) => c.candidate_id === this.selectedCandidateId)
+    ) {
+      this.selectedCandidateId = null;
     }
+    if (!this.selectedCandidateId) {
+      this.selectedCandidateId = response.document.candidates[0]?.candidate_id ?? null;
+    }
+    if (
+      this.selectedPassageId &&
+      !response.document.passages.some((p) => p.passage_id === this.selectedPassageId)
+    ) {
+      this.selectedPassageId = null;
+    }
+    if (!this.selectedPassageId) {
+      this.selectedPassageId = response.document.passages[0]?.passage_id ?? null;
+    }
+    if (
+      this.selectedPlacementId &&
+      !response.document.placements.some((p) => p.placement_id === this.selectedPlacementId)
+    ) {
+      this.selectedPlacementId = null;
+    }
+    if (!this.selectedPlacementId && response.document.placements.length > 0) {
+      this.selectedPlacementId = response.document.placements[0]?.placement_id ?? null;
+    }
+    const tracks = studio.activeComp?.tracks ?? [];
+    if (!this.targetTrackId || !tracks.some((t) => t.track_id === this.targetTrackId)) {
+      this.targetTrackId = resolveDefaultTransferTrackId(studio.activeComp);
+    }
+  }
+
+  /**
+   * Stale-While-Revalidate loader: returns cached visuals instantaneously (0 ms)
+   * when revisiting the same project/composition and deduplicates concurrent RPCs.
+   */
+  async ensureLoaded(
+    projectId = app.activeProject.projectId,
+    compositionId = studio.activeCompId,
+    force = false,
+  ): Promise<void> {
+    const pid = projectId.trim();
+    if (!pid) {
+      this.activeKey = '';
+      this.state = null;
+      return;
+    }
+    const cid = compositionId || '';
+    const key = this.cacheKey(pid, cid);
+    const cached = this.cache.get(key);
+    const switched = key !== this.activeKey;
+    if (switched) {
+      this.activeKey = key;
+      this.error = null;
+      if (cached) {
+        this.hydrateResponse(cached.payload);
+      } else {
+        this.state = null;
+      }
+    } else if (!this.state && cached) {
+      this.hydrateResponse(cached.payload);
+    }
+
+    if (!force && cached && Date.now() - cached.fetchedAt < CACHE_FRESH_MS) {
+      return;
+    }
+    if (this.inFlightPromise && this.inFlightKey === key) {
+      return await this.inFlightPromise;
+    }
+
+    const run = (async () => {
+      this.loading = true;
+      this.error = null;
+      try {
+        const response = await bridge.call<VisualsStatePayload>('studio.visuals.state', {
+          projectId: pid,
+          compositionId: cid || undefined,
+        });
+        this.cache.set(key, { payload: response, fetchedAt: Date.now() });
+        if (this.activeKey === key) {
+          this.hydrateResponse(response);
+        }
+      } catch (error) {
+        if (this.activeKey === key) {
+          this.error = error instanceof Error ? error.message : String(error);
+        }
+      } finally {
+        if (this.inFlightKey === key) {
+          this.inFlightKey = null;
+          this.inFlightPromise = null;
+        }
+        this.loading = false;
+      }
+    })();
+
+    this.inFlightKey = key;
+    this.inFlightPromise = run;
+    await run;
+  }
+
+  async refresh(): Promise<void> {
+    await this.ensureLoaded(app.activeProject.projectId, studio.activeCompId, true);
   }
 
   async apply(operations: ScriptVisualEdit[]): Promise<void> {

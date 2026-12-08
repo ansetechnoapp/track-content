@@ -1400,17 +1400,26 @@
 
 .context-auto-toast {
   position: fixed;
-  top: 46px;
+  top: auto;
+  bottom: 16px;
   right: 16px;
   z-index: 125;
-  width: 300px;
-  padding: 10px 12px;
+  width: 286px;
+  padding: 9px 12px;
   border-radius: var(--radius-panel);
+  border: 1px solid var(--border-subtle);
   background: var(--bg-panel);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
   box-shadow: var(--shadow-popup), inset 3px 0 0 var(--accent);
   display: flex;
   flex-direction: column;
   gap: 2px;
+  transition: bottom 140ms var(--ease-smooth);
+}
+.context-auto-toast.above-toast {
+  bottom: 62px;
 }
 
 .mono { font-family: var(--font-mono); }

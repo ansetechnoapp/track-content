@@ -1,0 +1,16 @@
+{
+    "state":  "idle",
+    "updatedAt":  "2026-12-08T12:43:32+01:00",
+    "pid":  17588,
+    "mode":  "Scoped",
+    "filesIncluded":  4,
+    "activeScope":  [
+                        "native/track-content-desktop/browser-runtime/src/host.rs",
+                        "native/track-content-desktop/browser-runtime/src/session_contexts.rs",
+                        "native/track-content-desktop/browser-runtime/src/placement.rs",
+                        "native/track-content-desktop/src/sites/flow_browser/local_surface.rs"
+                    ],
+    "snapshotSha256":  "e9ab50933163cd7a7d54058378a8614111ecf509fb986551ce5c67868fdec30a",
+    "lastBundle":  "tc_v1.42.0_cef_hyperframes_swr_cache_and_ux_fixes.zip",
+    "lastStatus":  "SUCCES"
+}
