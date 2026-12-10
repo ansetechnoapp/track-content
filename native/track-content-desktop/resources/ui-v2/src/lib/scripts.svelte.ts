@@ -535,15 +535,29 @@ class AgentScriptsStore {
       }
     }
     this.inputs = merged;
-    app.screen = 'agent_scripts';
+    app.openScreen('agent_scripts');
   }
 
   openForRun(run: AgentScriptRun): void {
     this.run = run;
     this.selectedRunId = run.runId;
     this.tab = 'console';
-    app.screen = 'agent_scripts';
+    app.openScreen('agent_scripts');
     void this.refreshSelectedRun();
+  }
+
+  openForActiveProject(scriptId?: string): void {
+    this.scope = 'active_project';
+    if (scriptId && this.catalog.some((s) => s.id === scriptId)) {
+      this.selectScript(scriptId, true);
+    }
+    app.openScreen('agent_scripts');
+    void this.ensureLoaded().then(() => {
+      if (scriptId && this.catalog.some((s) => s.id === scriptId)) {
+        this.selectScript(scriptId, true);
+      }
+      void this.refreshRuns();
+    });
   }
 
   startTimers(): void {

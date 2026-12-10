@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import Icon from '../../Icon.svelte';
+  import { app } from '../../../lib/state.svelte';
   import { studio } from '../../../lib/studio.svelte';
   import { videoReview, formatTimestamp } from '../../../lib/videoReviewStore.svelte';
   import VideoReviewCompareViewport from './VideoReviewCompareViewport.svelte';
@@ -203,6 +204,27 @@
 
   {#if hasVersion}
     <VideoReviewScrubber />
+  {:else if videoReview.renders.length === 0}
+    <div class="vr-empty-cta">
+      <p class="vr-empty-msg">
+        Aucun rendu vidéo disponible pour ce projet. Lancez un export depuis le Studio pour réviser et annoter vos versions ici.
+      </p>
+      <div class="vr-empty-actions">
+        <button type="button" class="btn sm primary" onclick={() => app.openStudioView('montage_video')}>
+          Ouvrir Montage vidéo
+        </button>
+        <button
+          type="button"
+          class="btn sm"
+          onclick={() => {
+            studio.libraryTab = 'renders';
+            studio.libraryDrawerOpen = true;
+          }}
+        >
+          Ouvrir Bibliothèque › Rendus
+        </button>
+      </div>
+    </div>
   {/if}
 
   <div class="vr-controls">
@@ -576,5 +598,28 @@
   }
   .mono {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .vr-empty-cta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px dashed var(--separator);
+    border-radius: 10px;
+    background: var(--bg-surface);
+  }
+  .vr-empty-msg {
+    margin: 0;
+    font-size: 12px;
+    color: var(--text-secondary);
+    flex: 1;
+    min-width: 220px;
+  }
+  .vr-empty-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 </style>

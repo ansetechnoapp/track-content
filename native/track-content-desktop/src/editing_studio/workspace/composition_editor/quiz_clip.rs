@@ -1,6 +1,7 @@
 use super::*;
 
 impl CompositionEditorState {
+    #[cfg(test)]
     pub fn drop_quiz_template_on_track(
         &mut self,
         template_id: &str,
@@ -102,6 +103,7 @@ impl CompositionEditorState {
         true
     }
 
+    #[cfg(test)]
     pub fn preview_quiz_template_drop(
         &self,
         template_id: &str,
@@ -155,6 +157,7 @@ impl CompositionEditorState {
         ))
     }
 
+    #[cfg(test)]
     pub fn update_template_instance_parameters(
         &mut self,
         instance_id: &str,
@@ -216,6 +219,7 @@ impl CompositionEditorState {
         true
     }
 
+    #[cfg(test)]
     pub fn set_template_instance_collapsed(&mut self, instance_id: &str, collapsed: bool) -> bool {
         if self.read_only() {
             self.reject_read_only_edit();
@@ -240,6 +244,7 @@ impl CompositionEditorState {
     }
 
     /// Calques masqués sur la timeline tant que leur gabarit reste plié : tous sauf le calque maître.
+    #[cfg(test)]
     pub fn folded_template_member_ids(&self) -> HashSet<String> {
         self.active
             .as_ref()
@@ -260,42 +265,7 @@ impl CompositionEditorState {
             .unwrap_or_default()
     }
 
-    pub fn detach_template_instance(&mut self, instance_id: &str) -> bool {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return false;
-        }
-        let Some(mut candidate) = self.active.clone() else {
-            return false;
-        };
-        let Some(instance) = candidate
-            .template_instances
-            .iter()
-            .find(|instance| instance.instance_id == instance_id)
-            .cloned()
-        else {
-            self.error = Some("Le gabarit sélectionné n’existe plus.".into());
-            return false;
-        };
-        candidate
-            .template_instances
-            .retain(|entry| entry.instance_id != instance_id);
-        for group in &mut candidate.linked_clip_groups {
-            group.retain(|clip_id| !instance.member_clip_ids.contains(clip_id));
-        }
-        candidate.normalize_linked_clip_groups();
-        if let Err(error) = candidate.validate() {
-            self.error = Some(error);
-            return false;
-        }
-
-        self.snapshot_undo();
-        self.active = Some(candidate);
-        self.mark_changed();
-        self.notice = Some("Gabarit détaché; les calques natifs restent sur la timeline.".into());
-        true
-    }
-
+    #[cfg(test)]
     pub fn restore_quiz_template_as_single_clip(&mut self, instance_id: &str) -> bool {
         if self.read_only() {
             self.reject_read_only_edit();
@@ -616,6 +586,7 @@ impl CompositionEditorState {
         true
     }
 
+    #[cfg(test)]
     pub fn update_quiz_clip(&mut self, mut updated: QuizClip, edit_key: &str) -> bool {
         if self.read_only() {
             self.reject_read_only_edit();
@@ -1478,6 +1449,7 @@ fn set_quiz_image_transform(
     }
 }
 
+#[cfg(test)]
 fn legacy_quiz_flag_country(flag: Option<&str>) -> &'static str {
     match flag.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("ghana") => "ghana",

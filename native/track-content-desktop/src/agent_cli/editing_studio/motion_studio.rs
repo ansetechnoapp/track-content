@@ -20,6 +20,15 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio motion capabilities",
     "editing-studio motion validate <spec-or-request.json>",
     "editing-studio motion preview-frames <request.json>",
+    "editing-studio motion scene-export <project-id> <composition-id>",
+    "editing-studio motion scene-apply <request.json>",
+    "editing-studio motion bake-audio-reactive <request.json>",
+    "editing-studio motion camera-25d <request.json>",
+    "editing-studio motion import-svg <request.json>",
+    "editing-studio motion combine-graphics <request.json>",
+    "editing-studio motion align-clips <request.json>",
+    "editing-studio motion upsert-transform-group <request.json>",
+    "editing-studio motion batch-keyframes <request.json>",
 ];
 
 const DEFAULT_PREVIEW_DURATION_US: i64 = 2_000_000;
@@ -552,5 +561,286 @@ mod tests {
                 .runtime_version,
             "gsap-3.14.2"
         );
+    }
+}
+
+pub fn handle_motion_cli(args: &[String]) -> Result<(), String> {
+    use crate::ui_bridge::studio_motion_ops as ops;
+
+    let read_json_val = |path: &str| -> Result<Value, String> {
+        let raw = fs::read_to_string(path).map_err(|e| format!("Lecture {path} : {e}"))?;
+        serde_json::from_str(&raw).map_err(|e| format!("JSON invalide {path} : {e}"))
+    };
+    let get_str = |v: &Value, a: &str, b: &str| -> Option<String> {
+        v.get(a).or_else(|| v.get(b)).and_then(Value::as_str).map(str::to_owned)
+    };
+    let get_i64 = |v: &Value, a: &str, b: &str| -> Option<i64> {
+        v.get(a).or_else(|| v.get(b)).and_then(Value::as_i64)
+    };
+    let get_f32 = |v: &Value, a: &str, b: &str| -> Option<f32> {
+        v.get(a).or_else(|| v.get(b)).and_then(Value::as_f64).map(|x| x as f32)
+    };
+    let get_str_vec = |v: &Value, a: &str, b: &str| -> Vec<String> {
+        v.get(a)
+            .or_else(|| v.get(b))
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+            .unwrap_or_default()
+    };
+
+    let apply_op = |req_path: &str,
+                    op: &dyn Fn(&mut Composition, &Value) -> Result<Value, String>|
+     -> Result<(), String> {
+        let req = read_json_val(req_path)?;
+        let pid = get_str(&req, "project_id", "projectId").unwrap_or_default();
+        let cid = get_str(&req, "composition_id", "compositionId").unwrap_or_default();
+        let rev = req
+            .get("expected_revision")
+            .or_else(|| req.get("expectedRevision"))
+            .and_then(Value::as_u64)
+            .ok_or_else(|| "expected_revision est requis.".to_owned())?;
+        let mut store = StudioStore::open()?;
+        let mut comp = store
+            .list_compositions(&pid)?
+            .into_iter()
+            .find(|c| c.composition_id == cid)
+            .ok_or_else(|| format!("Composition introuvable : {cid}"))?;
+        if comp.revision != rev {
+            return Err(format!("STALE_REVISION: attendu {rev}, courant {}", comp.revision));
+        }
+        let detail = op(&mut comp, &req)?;
+        comp.validate()?;
+        let saved = store.save_composition(&comp)?;
+        crate::ui_bridge::cli_notify::notify_composition_changed(
+            &pid,
+            &saved.composition_id,
+            saved.revision,
+            false,
+        );
+        print_json(&json!({
+            "ok": true,
+            "composition_id": saved.composition_id,
+            "revision": saved.revision,
+            "detail": detail,
+        }))
+    };
+
+    match args {
+        [sub, pid, cid] if sub == "scene-export" => {
+            let store = StudioStore::open()?;
+            let comp = store
+                .list_compositions(pid)?
+                .into_iter()
+                .find(|c| c.composition_id == *cid)
+                .ok_or_else(|| format!("Composition introuvable : {cid}"))?;
+            let scene = ops::build_motion_scene_json(&comp);
+            print_json(&json!({
+                "project_id": pid,
+                "composition_id": comp.composition_id,
+                "revision": comp.revision,
+                "scene": scene,
+            }))
+        }
+        [sub, p] if sub == "scene-apply" => apply_op(p, &|comp, req| {
+            let patch = req.get("patch").unwrap_or(req);
+            ops::apply_motion_scene_json(comp, patch)
+        }),
+        [sub, p] if sub == "bake-audio-reactive" => apply_op(p, &|comp, req| {
+            let target_clip_id = get_str(req, "target_clip_id", "targetClipId")
+                .ok_or_else(|| "target_clip_id requis.".to_owned())?;
+            let audio_clip_id = get_str(req, "audio_clip_id", "audioClipId")
+                .ok_or_else(|| "audio_clip_id requis.".to_owned())?;
+            let audio_clip = comp
+                .audio_clips
+                .iter()
+                .find(|c| c.clip_id == audio_clip_id)
+                .ok_or_else(|| format!("Clip audio introuvable : {audio_clip_id}"))?;
+            let asset = comp
+                .assets
+                .iter()
+                .find(|a| a.asset_id == audio_clip.asset_id)
+                .ok_or_else(|| format!("Asset audio introuvable : {}", audio_clip.asset_id))?;
+            let profile = crate::editing_studio::peak_profile::load_or_build(
+                Path::new(&asset.path),
+                audio_clip.duration_us,
+            )?;
+            let opts = ops::AudioReactiveBakeOptions {
+                property: get_str(req, "property", "property")
+                    .unwrap_or_else(|| "scale_x".to_owned()),
+                amplitude: req
+                    .get("amplitude")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.25),
+                base_value: req
+                    .get("base_value")
+                    .or_else(|| req.get("baseValue"))
+                    .and_then(Value::as_f64),
+                smoothing: req
+                    .get("smoothing")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.35),
+                threshold: req
+                    .get("threshold")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.05),
+                step_frames: req
+                    .get("step_frames")
+                    .or_else(|| req.get("stepFrames"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(2) as u32,
+                replace_existing: req
+                    .get("replace_existing")
+                    .or_else(|| req.get("replaceExisting"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true),
+            };
+            let count = ops::apply_bake_audio_reactive(comp, &target_clip_id, &audio_clip_id, &profile, &opts)?;
+            Ok(json!({ "keyframes_written": count }))
+        }),
+        [sub, p] if sub == "camera-25d" => apply_op(p, &|comp, req| {
+            let opts = ops::Camera25dOptions {
+                start_us: get_i64(req, "start_us", "startUs").unwrap_or(0),
+                duration_us: get_i64(req, "duration_us", "durationUs").unwrap_or(2_000_000),
+                zoom: req.get("zoom").and_then(Value::as_f64).unwrap_or(1.12),
+                pan_x: req.get("pan_x").or_else(|| req.get("panX")).and_then(Value::as_f64).unwrap_or(0.0),
+                pan_y: req.get("pan_y").or_else(|| req.get("panY")).and_then(Value::as_f64).unwrap_or(0.0),
+                tilt_deg: req.get("tilt_deg").or_else(|| req.get("tiltDeg")).and_then(Value::as_f64).unwrap_or(0.0),
+                easing: get_str(req, "easing", "easing").unwrap_or_else(|| "ease_in_out".to_owned()),
+                track_depths: parse_track_depths(req),
+                clip_ids: {
+                    let ids = get_str_vec(req, "clip_ids", "clipIds");
+                    if ids.is_empty() { None } else { Some(ids) }
+                },
+            };
+            let count = ops::apply_camera_25d(comp, &opts)?;
+            Ok(json!({ "clips_affected": count }))
+        }),
+        [sub, p] if sub == "import-svg" => apply_op(p, &|comp, req| {
+            let markup = if let Some(m) = get_str(req, "svg_markup", "svgMarkup") {
+                m
+            } else if let Some(svg_path) = get_str(req, "svg_path", "svgPath") {
+                let path = Path::new(&svg_path);
+                if !crate::project_media_paths::is_allowed_media_path(path) {
+                    return Err(format!("Chemin SVG refusé : {svg_path}"));
+                }
+                fs::read_to_string(path).map_err(|e| format!("Lecture SVG {svg_path} : {e}"))?
+            } else {
+                return Err("svg_markup ou svg_path requis.".to_owned());
+            };
+            let clip_id = get_str(req, "clip_id", "clipId")
+                .unwrap_or_else(|| format!("svg-{}", comp.graphic_clips.len() + 1));
+            let label = get_str(req, "label", "label").unwrap_or_else(|| "SVG".to_owned());
+            let start_us = get_i64(req, "start_us", "startUs").unwrap_or(0);
+            let duration_us = get_i64(req, "duration_us", "durationUs").unwrap_or(3_000_000);
+            let x_percent = get_f32(req, "x_percent", "xPercent").unwrap_or(50.0);
+            let y_percent = get_f32(req, "y_percent", "yPercent").unwrap_or(50.0);
+            let width_percent = get_f32(req, "width_percent", "widthPercent");
+            let height_percent = get_f32(req, "height_percent", "heightPercent");
+            let requested_track = get_str(req, "track_id", "trackId");
+            let count = ops::apply_import_svg_graphic(
+                comp,
+                clip_id.clone(),
+                &markup,
+                label,
+                start_us,
+                duration_us,
+                x_percent,
+                y_percent,
+                width_percent,
+                height_percent,
+                requested_track,
+            )?;
+            Ok(json!({ "clip_id": clip_id, "elements": count }))
+        }),
+        [sub, p] if sub == "combine-graphics" => apply_op(p, &|comp, req| {
+            let clip_ids = get_str_vec(req, "clip_ids", "clipIds");
+            let operation = get_str(req, "operation", "operation")
+                .unwrap_or_else(|| "merge".to_owned());
+            let new_clip_id = get_str(req, "new_clip_id", "newClipId")
+                .unwrap_or_else(|| format!("combined-{}", comp.graphic_clips.len() + 1));
+            ops::apply_combine_graphics(comp, &clip_ids, &operation, new_clip_id.clone())?;
+            Ok(json!({ "new_clip_id": new_clip_id }))
+        }),
+        [sub, p] if sub == "align-clips" => apply_op(p, &|comp, req| {
+            let clip_ids = get_str_vec(req, "clip_ids", "clipIds");
+            let alignment = get_str(req, "alignment", "alignment")
+                .ok_or_else(|| "alignment requis.".to_owned())?;
+            let playhead_us = get_i64(req, "playhead_us", "playheadUs").unwrap_or(0);
+            ops::apply_align_clips(comp, &clip_ids, &alignment, playhead_us)?;
+            Ok(json!({ "aligned": clip_ids.len() }))
+        }),
+        [sub, p] if sub == "upsert-transform-group" => apply_op(p, &|comp, req| {
+            let group_id = get_str(req, "group_id", "groupId");
+            let name = get_str(req, "name", "name");
+            let member_clip_ids = get_str_vec(req, "member_clip_ids", "memberClipIds");
+            let gid = ops::apply_upsert_transform_group(
+                comp,
+                group_id.as_deref(),
+                name.as_deref(),
+                &member_clip_ids,
+            )?;
+            Ok(json!({ "group_id": gid }))
+        }),
+        [sub, p] if sub == "batch-keyframes" => apply_op(p, &|comp, req| {
+            let clip_id = get_str(req, "clip_id", "clipId")
+                .ok_or_else(|| "clip_id requis.".to_owned())?;
+            let remove = req.get("remove").and_then(Value::as_array).cloned().unwrap_or_default();
+            let upsert = req.get("upsert").and_then(Value::as_array).cloned().unwrap_or_default();
+            ops::apply_batch_update_keyframes(comp, &clip_id, &remove, &upsert)?;
+            Ok(json!({ "updated": true }))
+        }),
+        _ => Err("Usage: editing-studio motion <scene-export|scene-apply|bake-audio-reactive|camera-25d|import-svg|combine-graphics|align-clips|upsert-transform-group|batch-keyframes>".to_owned()),
+    }
+}
+
+fn parse_track_depths(req: &Value) -> std::collections::HashMap<String, f64> {
+    req.get("track_depths")
+        .or_else(|| req.get("trackDepths"))
+        .and_then(Value::as_object)
+        .map(|obj| {
+            obj.iter()
+                .filter_map(|(k, v)| v.as_f64().filter(|n| n.is_finite()).map(|n| (k.clone(), n)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod c3_tests {
+    #[test]
+    fn cli_motion_scene_export_and_apply_roundtrip() {
+        let mut comp = crate::editing_studio::Composition::blank("proj-c3", "comp-c3");
+        comp.composition_id = "comp-c3".to_owned();
+        let scene = crate::ui_bridge::studio_motion_ops::build_motion_scene_json(&comp);
+        assert_eq!(
+            scene.get("schema_version").and_then(serde_json::Value::as_str),
+            Some("motion-scene-patch.v1")
+        );
+        let applied = crate::ui_bridge::studio_motion_ops::apply_motion_scene_json(&mut comp, &scene)
+            .expect("apply_motion_scene_json roundtrip");
+        assert!(applied.is_object());
+        let err = super::handle_motion_cli(&[]).unwrap_err();
+        assert!(err.contains("scene-export"));
+        assert!(err.contains("scene-apply"));
+    }
+
+    #[test]
+    fn parse_track_depths_handles_snake_camel_non_finite_and_absent() {
+        let snake = serde_json::json!({
+            "track_depths": { "bg": 0.25, "fg": 1.5 }
+        });
+        let parsed_snake = super::parse_track_depths(&snake);
+        assert_eq!(parsed_snake.get("bg").copied(), Some(0.25));
+        assert_eq!(parsed_snake.get("fg").copied(), Some(1.5));
+
+        let camel = serde_json::json!({
+            "trackDepths": { "mid": 0.75, "bad": "nan", "nullv": null }
+        });
+        let parsed_camel = super::parse_track_depths(&camel);
+        assert_eq!(parsed_camel.len(), 1);
+        assert_eq!(parsed_camel.get("mid").copied(), Some(0.75));
+
+        let absent = serde_json::json!({});
+        assert!(super::parse_track_depths(&absent).is_empty());
     }
 }

@@ -15,8 +15,8 @@ fn is_scene_category(category: &str) -> bool {
 }
 
 /// Les gabarits motion, titres et quiz restent des calques natifs : le studio ne plie que leurs lignes de timeline.
+#[cfg(test)]
 impl CompositionEditorState {
-    #[allow(dead_code)]
     pub fn motion_template_catalogue() -> Vec<TemplateManifest> {
         all_manifests()
             .unwrap_or_default()
@@ -60,50 +60,6 @@ impl CompositionEditorState {
                 if relaid_out > 1 { "s" } else { "" },
             ));
         }
-        true
-    }
-
-    /// Recale une instance de gabarit sur le format courant (16:9 ou 9:16) en conservant
-    /// ses paramètres, ses images-clés manuelles, sa pliure et la visibilité de son fond.
-    pub fn relayout_template_instance_for_current_aspect_ratio(
-        &mut self,
-        instance_id: &str,
-    ) -> bool {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return false;
-        }
-        let Some(mut candidate) = self.active.clone() else {
-            return false;
-        };
-        let Some((template_id, start_us)) = candidate
-            .template_instances
-            .iter()
-            .find(|instance| instance.instance_id == instance_id)
-            .map(|instance| (instance.template_id.clone(), instance.start_us))
-        else {
-            self.error = Some("Ce gabarit n’existe plus dans le montage.".into());
-            return false;
-        };
-        let empty = serde_json::Map::new();
-        if let Err(error) = apply_template(
-            &mut candidate,
-            &template_id,
-            start_us,
-            &empty,
-            Some(instance_id),
-        ) {
-            self.error = Some(error);
-            return false;
-        }
-        if let Err(error) = candidate.validate() {
-            self.error = Some(error);
-            return false;
-        }
-        self.snapshot_undo();
-        self.active = Some(candidate);
-        self.mark_changed();
-        self.notice = Some("Mise en page du gabarit adaptée au format courant.".into());
         true
     }
 
@@ -395,64 +351,6 @@ impl CompositionEditorState {
         self.selected_clip_id = None;
         self.selected_clip_ids.clear();
         self.notice = Some("Gabarit retiré du montage.".into());
-        true
-    }
-
-    /// Isole un composant : masque les autres pistes du gabarit en un seul état d’annulation.
-    pub fn isolate_motion_template_component(
-        &mut self,
-        instance_id: &str,
-        component_track_name: &str,
-    ) -> bool {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return false;
-        }
-        let Some(mut candidate) = self.active.clone() else {
-            return false;
-        };
-        match candidate.isolate_template_component(instance_id, component_track_name) {
-            Ok(true) => {
-                self.snapshot_undo();
-                self.active = Some(candidate);
-                self.mark_changed();
-                self.notice = Some(format!(
-                    "Composant « {component_track_name} » isolé dans le gabarit."
-                ));
-                true
-            }
-            Ok(false) => false,
-            Err(error) => {
-                self.error = Some(error);
-                false
-            }
-        }
-    }
-
-    /// Retire un seul composant du gabarit : ses calques, sa piste et ses métadonnées.
-    pub fn remove_motion_template_component(
-        &mut self,
-        instance_id: &str,
-        component_track_name: &str,
-    ) -> bool {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return false;
-        }
-        let Some(mut candidate) = self.active.clone() else {
-            return false;
-        };
-        if let Err(error) = candidate.remove_template_component(instance_id, component_track_name) {
-            self.error = Some(error);
-            return false;
-        }
-        self.snapshot_undo();
-        self.active = Some(candidate);
-        self.selected_clip_id = None;
-        self.selected_clip_ids.clear();
-        self.notice = Some(format!(
-            "Composant « {component_track_name} » retiré du gabarit."
-        ));
         true
     }
 

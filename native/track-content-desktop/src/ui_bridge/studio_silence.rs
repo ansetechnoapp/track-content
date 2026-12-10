@@ -24,6 +24,116 @@ pub struct SilenceJobManager {
     hub: Option<Arc<EventHub>>,
 }
 
+impl SilenceJobManager {
+    pub fn latest_summary_for_project(&self, project_id: &str) -> Value {
+        let jobs_guard = self
+            .jobs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut non_terminal: Option<Arc<SilenceJob>> = None;
+        let mut fallback: Option<Arc<SilenceJob>> = None;
+        for job in jobs_guard.values() {
+            if job.project_id != project_id {
+                continue;
+            }
+            let status = job
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .status();
+            if matches!(status, "analyzing" | "cancelling" | "ready" | "applying") {
+                non_terminal = Some(job.clone());
+                break;
+            }
+            fallback = Some(job.clone());
+        }
+        drop(jobs_guard);
+
+        if let Some(job) = non_terminal.or(fallback) {
+            let snap = self.snapshot(&job);
+            let status = snap
+                .get("status")
+                .and_then(|v| v.as_str())
+                .unwrap_or("idle");
+            let raw_ranges = snap
+                .get("ranges")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let normalized_ranges: Vec<Value> = raw_ranges
+                .iter()
+                .enumerate()
+                .map(|(idx, r)| {
+                    let start_us = r
+                        .get("startUs")
+                        .or_else(|| r.get("start_us"))
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0);
+                    let end_us = r
+                        .get("endUs")
+                        .or_else(|| r.get("end_us"))
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0);
+                    let duration_us = r
+                        .get("durationUs")
+                        .or_else(|| r.get("duration_us"))
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or_else(|| (end_us - start_us).max(0));
+                    let included = r
+                        .get("included")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(true);
+                    json!({
+                        "index": r.get("index").and_then(|v| v.as_u64()).unwrap_or(idx as u64),
+                        "start_us": start_us,
+                        "end_us": end_us,
+                        "duration_us": duration_us,
+                        "included": included,
+                    })
+                })
+                .collect();
+            let ranges_count = normalized_ranges.len();
+            return json!({
+                "running": matches!(status, "analyzing" | "applying"),
+                "cancelling": status == "cancelling",
+                "status": status,
+                "job_id": snap.get("jobId").cloned().unwrap_or(Value::Null),
+                "composition_id": snap.get("compositionId").cloned().unwrap_or(Value::Null),
+                "linked_clip_id": snap.get("clipId").cloned().unwrap_or(Value::Null),
+                "threshold_db": snap.get("thresholdDb").cloned().unwrap_or_else(|| json!(-36.0)),
+                "minimum_silence_seconds": snap.get("minimumSilenceSeconds").cloned().unwrap_or_else(|| json!(0.6)),
+                "edge_padding_seconds": snap.get("edgePaddingSeconds").cloned().unwrap_or_else(|| json!(0.12)),
+                "result_current": status == "ready",
+                "full_clip_removal_requires_confirmation": snap.get("fullClipRemovalRequiresConfirmation").cloned().unwrap_or(Value::Bool(false)),
+                "selected_total_us": snap.get("selectedRemovedUs").cloned().unwrap_or_else(|| json!(0)),
+                "ranges_count": ranges_count,
+                "ranges": normalized_ranges,
+                "blockers": snap.get("blockers").cloned().unwrap_or_else(|| json!([])),
+                "error": snap.get("error").cloned().unwrap_or(Value::Null),
+            });
+        }
+
+        json!({
+            "running": false,
+            "cancelling": false,
+            "status": "idle",
+            "job_id": null,
+            "composition_id": null,
+            "linked_clip_id": null,
+            "threshold_db": -36.0,
+            "minimum_silence_seconds": 0.6,
+            "edge_padding_seconds": 0.12,
+            "result_current": false,
+            "full_clip_removal_requires_confirmation": false,
+            "selected_total_us": 0,
+            "ranges_count": 0,
+            "ranges": [],
+            "blockers": [],
+            "error": null,
+        })
+    }
+}
+
 struct SilenceJob {
     id: String,
     project_id: String,
@@ -698,5 +808,47 @@ mod tests {
                 .sum::<i64>(),
             3_000_000
         );
+    }
+
+    #[test]
+    fn latest_summary_for_project_reads_ready_job_camel_case_fields() {
+        use super::*;
+        let mgr = SilenceJobManager::new(None);
+        let mut included = BTreeSet::new();
+        included.insert(0usize);
+        let params = SilenceAnalysisParams {
+            threshold_db: -32.0,
+            minimum_silence_seconds: 0.5,
+            edge_padding_seconds: 0.1,
+        };
+        let review = SilenceAnalysisReview {
+            ranges: vec![(1_000_000, 2_500_000)],
+            total_removed_us: 1_500_000,
+        };
+        let comp = video_composition();
+        let comp_id = comp.composition_id.clone();
+        let job = Arc::new(SilenceJob {
+            id: "job-123".to_owned(),
+            project_id: "proj-1".to_owned(),
+            composition: comp,
+            clip_id: "clip-1".to_owned(),
+            params,
+            cancellation: Arc::new(AtomicBool::new(false)),
+            included_ranges: Mutex::new(included),
+            state: Mutex::new(SilenceJobState::Ready(review)),
+        });
+        mgr.jobs.lock().unwrap().insert("job-123".to_owned(), job);
+
+        let summary = mgr.latest_summary_for_project("proj-1");
+        assert_eq!(summary["status"], "ready");
+        assert_eq!(summary["job_id"], "job-123");
+        assert_eq!(summary["composition_id"], comp_id);
+        assert_eq!(summary["linked_clip_id"], "clip-1");
+        assert_eq!(summary["threshold_db"], -32.0);
+        assert_eq!(summary["result_current"], true);
+        assert_eq!(summary["ranges_count"], 1);
+        assert_eq!(summary["selected_total_us"], 1_500_000);
+        assert_eq!(summary["ranges"][0]["start_us"], 1_000_000);
+        assert_eq!(summary["ranges"][0]["end_us"], 2_500_000);
     }
 }

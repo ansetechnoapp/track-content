@@ -1,31 +1,62 @@
 impl CompositionEditorState {
-    pub fn waveform_texture(&self, asset_id: &str) -> Option<&egui::TextureHandle> {
-        self.waveform_textures.get(asset_id)
+    fn start_save(&mut self) {
+        if self.saving {
+            return;
+        }
+        let Some(composition) = self.active.clone() else {
+            return;
+        };
+        let project_id = self.project_id.clone();
+        if project_id.is_empty() || composition.project_id != project_id {
+            return;
+        }
+        let composition_id = composition.composition_id.clone();
+        let edit_revision = self.edit_revision;
+        #[cfg(test)]
+        let (tx, rx) = mpsc::channel();
+        self.saving = true;
+        self.saving_revision = Some(edit_revision);
+        #[cfg(test)]
+        {
+            self.save_rx = Some(rx);
+        }
+        let spawned = thread::Builder::new()
+            .name("studio-composition-save".into())
+            .spawn(move || {
+                let result =
+                    StudioStore::open().and_then(|mut store| store.save_composition(&composition));
+                #[cfg(test)]
+                let _ = tx.send(CompositionSaveMessage {
+                    project_id,
+                    composition_id,
+                    edit_revision,
+                    result,
+                });
+                #[cfg(not(test))]
+                let _ = (project_id, composition_id, result);
+            });
+        if let Err(error) = spawned {
+            self.saving = false;
+            self.saving_revision = None;
+            #[cfg(test)]
+            {
+                self.save_rx = None;
+            }
+            self.dirty = true;
+            self.error = Some(format!(
+                "Impossible de lancer la sauvegarde du montage : {error}"
+            ));
+        }
     }
+}
 
-    /// Crêtes vectorielles du média, prêtes à échantillonner par le timeline ;
-    /// `None` tant que le calcul d’arrière-plan court ou s’il a échoué.
-    pub fn peak_profile(&self, asset_id: &str) -> Option<&PeakProfile> {
-        self.peak_profiles.get(asset_id)
-    }
-
-    pub fn asset_path_status_checked(&self, asset_id: &str, path: &str) -> bool {
-        self.asset_path_statuses
-            .get(asset_id)
-            .is_some_and(|(checked_path, _)| checked_path == path)
-    }
-
+#[cfg(test)]
+impl CompositionEditorState {
     pub fn asset_path_unavailable(&self, asset_id: &str, path: &str) -> Option<(bool, String)> {
         self.asset_path_statuses
             .get(asset_id)
             .filter(|(checked_path, _)| checked_path == path)
             .and_then(|(_, unavailable)| unavailable.clone())
-    }
-
-    fn media_path_check_retry_blocked(&self, path: &str) -> bool {
-        self.media_path_retry_after
-            .get(path)
-            .is_some_and(|retry_after| *retry_after > Instant::now())
     }
 
     fn note_media_path_check_timeout(&mut self, path: &str) {
@@ -35,7 +66,7 @@ impl CompositionEditorState {
         );
     }
 
-    fn poll_asset_path_scan(&mut self, ctx: &egui::Context) {
+    fn poll_asset_path_scan(&mut self, ctx: &crate::host_window::HostWakeup) {
         let Some(rx) = &self.asset_path_scan_rx else {
             return;
         };
@@ -101,508 +132,7 @@ impl CompositionEditorState {
         }
     }
 
-    pub fn refresh_asset_path_status(&mut self, assets: &[CompositionAsset], ctx: &egui::Context) {
-        if assets.is_empty() || self.asset_path_scan_rx.is_some() {
-            return;
-        }
-        if self
-            .asset_path_scan_at
-            .is_some_and(|checked_at| checked_at.elapsed() < Duration::from_secs(3))
-        {
-            return;
-        }
-        let Some(composition) = self.active.as_ref() else {
-            return;
-        };
-        let project_id = self.project_id.clone();
-        let composition_id = composition.composition_id.clone();
-        let now = Instant::now();
-        self.media_path_retry_after
-            .retain(|_, retry_after| *retry_after > now);
-        let mut paths = Vec::new();
-        for asset in assets {
-            if self.media_path_check_retry_blocked(&asset.path) {
-                self.asset_path_statuses.insert(
-                    asset.asset_id.clone(),
-                    (
-                        asset.path.clone(),
-                        Some((
-                            false,
-                            "La vérification du chemin a expiré; nouvelle tentative différée."
-                                .into(),
-                        )),
-                    ),
-                );
-                continue;
-            }
-            paths.push((
-                asset.asset_id.clone(),
-                asset.path.clone(),
-                asset.sha256.clone(),
-                self.asset_path_fingerprints.get(&asset.asset_id).cloned(),
-            ));
-        }
-        if paths.is_empty() {
-            self.asset_path_scan_at = Some(now);
-            return;
-        }
-        let (tx, rx) = mpsc::channel();
-        self.asset_path_scan_rx = Some(rx);
-        self.asset_path_scan_at = Some(Instant::now());
-        let ctx = ctx.clone();
-        if let Err(error) = thread::Builder::new()
-            .name("studio-composition-media-path-scan".into())
-            .spawn(move || {
-                let next = AtomicUsize::new(0);
-                let worker_count = paths.len().min(2);
-                thread::scope(|scope| {
-                    for _ in 0..worker_count {
-                        let tx = tx.clone();
-                        let ctx = ctx.clone();
-                        let project_id = project_id.clone();
-                        let composition_id = composition_id.clone();
-                        let paths = &paths;
-                        let next = &next;
-                        scope.spawn(move || {
-                            loop {
-                                let index = next.fetch_add(1, Ordering::Relaxed);
-                                let Some((asset_id, path, sha256, previous)) =
-                                    paths.get(index).cloned()
-                                else {
-                                    break;
-                                };
-                                let check = inspect_media_asset(&path, &sha256, previous.as_ref());
-                                if tx
-                                    .send(AssetPathScanMessage {
-                                        project_id: project_id.clone(),
-                                        composition_id: composition_id.clone(),
-                                        results: vec![(asset_id, path, check)],
-                                        complete: false,
-                                    })
-                                    .is_err()
-                                {
-                                    break;
-                                }
-                                ctx.request_repaint();
-                            }
-                        });
-                    }
-                });
-                let _ = tx.send(AssetPathScanMessage {
-                    project_id,
-                    composition_id,
-                    results: Vec::new(),
-                    complete: true,
-                });
-                ctx.request_repaint();
-            })
-        {
-            self.asset_path_scan_rx = None;
-            self.asset_path_scan_at = Some(Instant::now());
-            self.error = Some(format!(
-                "Impossible de vérifier les chemins des médias : {error}"
-            ));
-        }
-    }
-
-    pub fn video_preview_texture(&self, preview_id: &str) -> Option<&egui::TextureHandle> {
-        self.video_preview_textures.get(preview_id)
-    }
-
-    pub fn video_preview_error(&self, preview_id: &str) -> Option<&str> {
-        self.video_preview_errors
-            .get(preview_id)
-            .map(String::as_str)
-    }
-
-    pub fn request_video_preview(
-        &mut self,
-        preview_id: &str,
-        path: &str,
-        frame_index: u64,
-        ctx: &egui::Context,
-    ) {
-        if self.video_preview_attempted.contains(preview_id)
-            || self.video_preview_errors.contains_key(preview_id)
-            || self.video_preview_rx.is_some()
-        {
-            return;
-        }
-        let preview_id = preview_id.to_owned();
-        let path = PathBuf::from(path);
-        let (tx, rx) = mpsc::channel();
-        self.video_preview_rx = Some(rx);
-        self.video_preview_attempted.insert(preview_id.clone());
-        let worker_preview_id = preview_id.clone();
-        let ctx = ctx.clone();
-        if let Err(error) = thread::Builder::new()
-            .name("studio-video-thumbnail".into())
-            .spawn(move || {
-                let result = read_video_preview(&path, frame_index);
-                let _ = tx.send(VideoPreviewMessage {
-                    asset_id: worker_preview_id,
-                    result,
-                });
-                ctx.request_repaint();
-            })
-        {
-            self.video_preview_rx = None;
-            self.video_preview_attempted.remove(&preview_id);
-            self.video_preview_errors.insert(
-                preview_id,
-                format!("Impossible de préparer la vignette vidéo : {error}"),
-            );
-        }
-    }
-
-    pub fn request_image_preview(&mut self, asset_id: &str, path: &str, ctx: &egui::Context) {
-        if self.video_preview_attempted.contains(asset_id)
-            || self.video_preview_errors.contains_key(asset_id)
-            || self.video_preview_rx.is_some()
-        {
-            return;
-        }
-        let asset_id = asset_id.to_owned();
-        let path = PathBuf::from(path);
-        let (tx, rx) = mpsc::channel();
-        self.video_preview_rx = Some(rx);
-        self.video_preview_attempted.insert(asset_id.clone());
-        let worker_asset_id = asset_id.clone();
-        let ctx = ctx.clone();
-        if let Err(error) = thread::Builder::new()
-            .name("studio-image-thumbnail".into())
-            .spawn(move || {
-                let result = read_image_preview(&path);
-                let _ = tx.send(VideoPreviewMessage {
-                    asset_id: worker_asset_id,
-                    result,
-                });
-                ctx.request_repaint();
-            })
-        {
-            self.video_preview_rx = None;
-            self.video_preview_attempted.remove(&asset_id);
-            self.video_preview_errors.insert(
-                asset_id,
-                format!("Impossible de préparer la vignette image : {error}"),
-            );
-        }
-    }
-
-    fn poll_video_preview(&mut self, ctx: &egui::Context) {
-        let Some(rx) = &self.video_preview_rx else {
-            return;
-        };
-        match rx.try_recv() {
-            Ok(message) => {
-                self.video_preview_rx = None;
-                match message.result {
-                    Ok(image) => {
-                        self.video_preview_errors.remove(&message.asset_id);
-                        self.video_preview_textures.insert(
-                            message.asset_id,
-                            ctx.load_texture(
-                                "studio-video-thumbnail",
-                                image,
-                                egui::TextureOptions::LINEAR,
-                            ),
-                        );
-                    }
-                    Err(error) => {
-                        self.video_preview_errors.insert(message.asset_id, error);
-                    }
-                }
-                ctx.request_repaint();
-            }
-            Err(TryRecvError::Disconnected) => {
-                self.video_preview_rx = None;
-                ctx.request_repaint();
-            }
-            Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(150)),
-        }
-    }
-
-    pub fn request_waveform_preview(&mut self, asset_id: &str, path: &str, ctx: &egui::Context) {
-        if self.waveform_attempted.contains(asset_id) || self.waveform_rx.is_some() {
-            return;
-        }
-        let asset_id = asset_id.to_owned();
-        let path = PathBuf::from(path);
-        let (tx, rx) = mpsc::channel();
-        self.waveform_rx = Some(rx);
-        self.waveform_attempted.insert(asset_id.clone());
-        let worker_asset_id = asset_id.clone();
-        let ctx = ctx.clone();
-        thread::Builder::new()
-            .name("studio-waveform-preview".into())
-            .spawn(move || {
-                let result = read_waveform_preview(&path);
-                let _ = tx.send(WaveformPreviewMessage {
-                    asset_id: worker_asset_id,
-                    result,
-                });
-                ctx.request_repaint();
-            })
-            .map_err(|error| {
-                self.waveform_rx = None;
-                self.waveform_attempted.remove(&asset_id);
-                self.error = Some(format!("Impossible de charger la forme d’onde : {error}"));
-            })
-            .ok();
-    }
-
-    fn poll_waveform(&mut self, ctx: &egui::Context) {
-        let Some(rx) = &self.waveform_rx else { return };
-        match rx.try_recv() {
-            Ok(message) => {
-                self.waveform_rx = None;
-                match message.result {
-                    Ok(image) => {
-                        self.waveform_textures.insert(
-                            message.asset_id,
-                            ctx.load_texture(
-                                "studio-audio-waveform",
-                                image,
-                                egui::TextureOptions::LINEAR,
-                            ),
-                        );
-                    }
-                    Err(error) => self.error = Some(error),
-                }
-                ctx.request_repaint();
-            }
-            Err(TryRecvError::Disconnected) => {
-                self.waveform_rx = None;
-                self.error = Some("Le chargement de la forme d’onde s’est interrompu.".into());
-            }
-            Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(150)),
-        }
-    }
-
-    /// Demande le profil de crêtes d’un média audio. Un seul calcul court à la
-    /// fois : les autres clips le réclament à la frame suivante, quand celui-ci
-    /// a rendu son résultat.
-    pub fn request_peak_profile(
-        &mut self,
-        asset_id: &str,
-        path: &str,
-        duration_us: i64,
-        ctx: &egui::Context,
-    ) {
-        if self.peak_attempted.contains(asset_id)
-            || self.peak_rx.is_some()
-            || !(1..=peak_profile::MAX_PEAK_PROFILE_DURATION_US).contains(&duration_us)
-        {
-            return;
-        }
-        let asset_id = asset_id.to_owned();
-        let path = PathBuf::from(path);
-        let (tx, rx) = mpsc::channel();
-        self.peak_rx = Some(rx);
-        self.peak_attempted.insert(asset_id.clone());
-        let worker_asset_id = asset_id.clone();
-        let ctx = ctx.clone();
-        thread::Builder::new()
-            .name("studio-peak-profile".into())
-            .spawn(move || {
-                let result = peak_profile::load_or_build(&path, duration_us);
-                let _ = tx.send(PeakProfileMessage {
-                    asset_id: worker_asset_id,
-                    result,
-                });
-                ctx.request_repaint();
-            })
-            .map_err(|error| {
-                self.peak_rx = None;
-                self.peak_attempted.remove(&asset_id);
-                self.error = Some(format!("Impossible de calculer les crêtes : {error}"));
-            })
-            .ok();
-    }
-
-    fn poll_peaks(&mut self, ctx: &egui::Context) {
-        let Some(rx) = &self.peak_rx else { return };
-        match rx.try_recv() {
-            Ok(message) => {
-                self.peak_rx = None;
-                // Un échec se tait : le timeline garde le corps plein du clip
-                // et le média marqué n’est pas ressassé à chaque rendu.
-                if let Ok(profile) = message.result {
-                    self.peak_profiles.insert(message.asset_id, profile);
-                    ctx.request_repaint();
-                }
-            }
-            Err(TryRecvError::Disconnected) => self.peak_rx = None,
-            Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(150)),
-        }
-    }
-
-    fn start_save(&mut self) {
-        if self.saving {
-            return;
-        }
-        let Some(composition) = self.active.clone() else {
-            return;
-        };
-        let project_id = self.project_id.clone();
-        if project_id.is_empty() || composition.project_id != project_id {
-            return;
-        }
-        let composition_id = composition.composition_id.clone();
-        let edit_revision = self.edit_revision;
-        let (tx, rx) = mpsc::channel();
-        self.saving = true;
-        self.saving_revision = Some(edit_revision);
-        self.save_rx = Some(rx);
-        let spawned = thread::Builder::new()
-            .name("studio-composition-save".into())
-            .spawn(move || {
-                let result =
-                    StudioStore::open().and_then(|mut store| store.save_composition(&composition));
-                let _ = tx.send(CompositionSaveMessage {
-                    project_id,
-                    composition_id,
-                    edit_revision,
-                    result,
-                });
-            });
-        if let Err(error) = spawned {
-            self.saving = false;
-            self.saving_revision = None;
-            self.save_rx = None;
-            self.dirty = true;
-            self.error = Some(format!(
-                "Impossible de lancer la sauvegarde du montage : {error}"
-            ));
-        }
-    }
-
-    fn request_file_import(&mut self, intent: ImportIntent, ctx: &egui::Context) {
-        if self.loading || self.load_failed || self.active.is_none() {
-            self.error =
-                Some("Attends la fin du chargement du montage avant d’importer un média.".into());
-            return;
-        }
-        if self.media_import_pending() {
-            self.error = Some("Attends la fin de l’enregistrement ou de l’import en cours.".into());
-            return;
-        }
-        if self.project_id.trim().is_empty() {
-            self.error = Some("Sélectionne un projet avant d’importer un média.".into());
-            return;
-        }
-        self.open_media_file_dialog(intent, self.active_track_id(), None, ctx);
-    }
-
-    fn open_media_file_dialog(
-        &mut self,
-        intent: ImportIntent,
-        target_track_id: Option<String>,
-        replacement_asset_id: Option<String>,
-        ctx: &egui::Context,
-    ) {
-        if self.media_import_pending() {
-            self.error = Some("Attends la fin de l’enregistrement ou de l’import en cours.".into());
-            return;
-        }
-        if self.project_id.trim().is_empty() {
-            self.error = Some("Sélectionne un projet avant d’importer un média.".into());
-            return;
-        }
-        let (tx, rx) = mpsc::channel();
-        self.file_dialog_rx = Some(rx);
-        self.file_dialog_intent = Some(intent);
-        self.file_dialog_track_id = target_track_id;
-        self.file_dialog_context = replacement_asset_id.as_ref().and_then(|asset_id| {
-            let composition = self.active.as_ref()?;
-            let asset = composition.asset(asset_id)?;
-            Some(FileDialogContext {
-                project_id: self.project_id.clone(),
-                composition_id: composition.composition_id.clone(),
-                source: replacement_source_identity(asset),
-            })
-        });
-        if replacement_asset_id.is_some() && self.file_dialog_context.is_none() {
-            self.file_dialog_rx = None;
-            self.file_dialog_intent = None;
-            self.file_dialog_track_id = None;
-            self.error =
-                Some("Aucun montage actif ne peut recevoir le média de remplacement.".into());
-            return;
-        }
-        let ctx = ctx.clone();
-        let spawned = thread::Builder::new()
-            .name("studio-composition-file-dialog".into())
-            .spawn(move || {
-                let replacing = replacement_asset_id.is_some();
-                let dialog = rfd::FileDialog::new().set_title(match (replacing, intent) {
-                    (false, ImportIntent::AnyMedia) => "Importer des médias dans le montage",
-                    (false, ImportIntent::Image) => "Ajouter une image fixe au montage",
-                    (false, ImportIntent::Video) => "Ajouter une vidéo au montage",
-                    (false, ImportIntent::OpenToonzAnimation) => "Importer une animation OpenToonz",
-                    (false, ImportIntent::Audio(_)) => "Ajouter un média audio au montage",
-                    (true, ImportIntent::Image) => "Choisir l’image de remplacement",
-                    (true, ImportIntent::Video) => "Choisir la vidéo de remplacement",
-                    (true, ImportIntent::OpenToonzAnimation) => {
-                        "Choisir le rendu OpenToonz de remplacement"
-                    }
-                    (true, ImportIntent::Audio(_)) => "Choisir le média audio de remplacement",
-                    (true, ImportIntent::AnyMedia) => "Choisir le média de remplacement",
-                });
-                let picked: Vec<PathBuf> = match intent {
-                    ImportIntent::AnyMedia => {
-                        let mut extensions = super::super::media::supported_image_extensions();
-                        extensions
-                            .extend(["mp4", "aac", "flac", "m4a", "mp3", "ogg", "opus", "wav"]);
-                        let filtered = dialog.add_filter("Vidéos, audios et photos", &extensions);
-                        if replacing {
-                            filtered.pick_file().into_iter().collect()
-                        } else {
-                            filtered.pick_files().unwrap_or_default()
-                        }
-                    }
-                    ImportIntent::Image => dialog
-                        .add_filter(
-                            "Images fixes",
-                            &super::super::media::supported_image_extensions(),
-                        )
-                        .pick_file()
-                        .into_iter()
-                        .collect(),
-                    ImportIntent::Video => dialog
-                        .add_filter("Vidéo MP4 H.264", &["mp4"])
-                        .pick_file()
-                        .into_iter()
-                        .collect(),
-                    ImportIntent::OpenToonzAnimation => dialog
-                        .add_filter("Animation OpenToonz WebM VP9 avec alpha", &["webm"])
-                        .pick_file()
-                        .into_iter()
-                        .collect(),
-                    ImportIntent::Audio(_) => dialog
-                        .add_filter(
-                            "Audio",
-                            &["aac", "flac", "m4a", "mp3", "ogg", "opus", "wav"],
-                        )
-                        .pick_file()
-                        .into_iter()
-                        .collect(),
-                };
-                let _ = tx.send(picked);
-                ctx.request_repaint();
-            });
-        if let Err(error) = spawned {
-            self.file_dialog_rx = None;
-            self.file_dialog_intent = None;
-            self.file_dialog_track_id = None;
-            self.file_dialog_context = None;
-            self.error = Some(format!(
-                "Impossible d’ouvrir le sélecteur de médias : {error}"
-            ));
-        }
-    }
-
-    fn poll_file_dialog(&mut self, ctx: &egui::Context) {
+    fn poll_file_dialog(&mut self, ctx: &crate::host_window::HostWakeup) {
         let Some(rx) = &self.file_dialog_rx else {
             return;
         };
@@ -705,7 +235,7 @@ impl CompositionEditorState {
         replacement_source: Option<ReplacementSourceIdentity>,
         insert_on_timeline: bool,
         expected_source_sha256: Option<String>,
-        ctx: &egui::Context,
+        ctx: &crate::host_window::HostWakeup,
     ) {
         let Some(composition) = self.active.as_ref() else {
             return;
@@ -721,7 +251,7 @@ impl CompositionEditorState {
         let kind = match intent {
             ImportIntent::AnyMedia => unreachable!("AnyMedia must be resolved before import"),
             ImportIntent::Image => CompositionAssetKind::Image,
-            ImportIntent::Video | ImportIntent::OpenToonzAnimation => CompositionAssetKind::Video,
+            ImportIntent::Video => CompositionAssetKind::Video,
             ImportIntent::Audio(_) => CompositionAssetKind::Audio,
         };
         let (tx, rx) = mpsc::channel();
@@ -774,61 +304,7 @@ impl CompositionEditorState {
         }
     }
 
-    fn poll_recording(&mut self, ctx: &egui::Context) {
-        let Some(event) = self.timeline_tools.poll_recording(ctx) else {
-            return;
-        };
-        match event {
-            RecordingEvent::Started(device) => {
-                self.notice = Some(format!("Enregistrement en cours · {device}"));
-            }
-            RecordingEvent::Finished {
-                project_id,
-                composition_id,
-                track_id,
-                start_us,
-                result,
-            } => match result {
-                Ok(Some(path))
-                    if project_id == self.project_id
-                        && self
-                            .active
-                            .as_ref()
-                            .is_some_and(|active| active.composition_id == composition_id) =>
-                {
-                    if self.import_rx.is_some() || self.file_dialog_rx.is_some() {
-                        let _ = std::fs::remove_file(path);
-                        self.error = Some(
-                            "La voix off a été enregistrée, mais un autre import est en cours."
-                                .into(),
-                        );
-                    } else {
-                        self.start_asset_import_at(
-                            path,
-                            ImportIntent::Audio(AudioClipKind::Voiceover),
-                            Some(start_us),
-                            Some(track_id),
-                            true,
-                            None,
-                            true,
-                            None,
-                            ctx,
-                        );
-                    }
-                }
-                Ok(Some(path)) => {
-                    let _ = std::fs::remove_file(path);
-                }
-                Ok(None) => self.notice = None,
-                Err(error) => {
-                    self.notice = None;
-                    self.error = Some(error);
-                }
-            },
-        }
-    }
-
-    fn poll_asset_import(&mut self, ctx: &egui::Context) {
+    fn poll_asset_import(&mut self, ctx: &crate::host_window::HostWakeup) {
         let Some(rx) = &self.import_rx else { return };
         match rx.try_recv() {
             Ok(message) => {
@@ -1125,11 +601,7 @@ impl CompositionEditorState {
                     previous.composition_id == next.composition_id
                         && previous.revision == next.revision
                 });
-        let share_notice = {
-            let selection = self.timeline_tools.share_selection_mut();
-            selection.invalidate_for_context_change();
-            selection.take_notice()
-        };
+        self.notice = None;
         self.timeline_drag = None;
         self.timeline_drag_history = None;
         self.pending_missing_asset_removal = None;
@@ -1150,11 +622,7 @@ impl CompositionEditorState {
             .and_then(|composition| composition.tracks.first())
             .map(|track| track.track_id.clone());
         self.playhead_us = 0;
-        self.work_area = None;
         self.dirty = false;
-        if share_notice.is_some() {
-            self.notice = share_notice;
-        }
         self.edit_revision = 0;
         self.load_failed = false;
         self.undo.clear();
@@ -1162,50 +630,15 @@ impl CompositionEditorState {
         self.undo_edit_deadline = None;
         self.undo_edit_key = None;
         if !preserve_previews {
-            self.video_preview_textures.clear();
-            self.video_preview_attempted.clear();
-            self.video_preview_errors.clear();
             self.asset_path_statuses.clear();
             self.asset_path_fingerprints.clear();
             self.asset_path_scan_at = None;
-            self.waveform_textures.clear();
-            self.waveform_attempted.clear();
-            self.peak_profiles.clear();
-            self.peak_attempted.clear();
         }
-        self.video_preview_rx = None;
         self.asset_path_scan_rx = None;
-        self.waveform_rx = None;
-        self.peak_rx = None;
     }
 }
 
-fn limit_texture_cache<K: Eq + std::hash::Hash>(
-    textures: &mut HashMap<K, egui::TextureHandle>,
-    max_bytes: usize,
-    preferred: Option<&K>,
-) {
-    let mut entries = std::mem::take(textures).into_iter().collect::<Vec<_>>();
-    entries.sort_by_key(|(key, texture)| {
-        let [width, height] = texture.size();
-        let estimated_bytes = width.saturating_mul(height).saturating_mul(4);
-        (
-            !preferred.is_some_and(|preferred| preferred == key),
-            estimated_bytes,
-        )
-    });
-
-    let mut used_bytes = 0usize;
-    for (key, texture) in entries {
-        let [width, height] = texture.size();
-        let estimated_bytes = width.saturating_mul(height).saturating_mul(4);
-        if estimated_bytes <= max_bytes.saturating_sub(used_bytes) {
-            used_bytes = used_bytes.saturating_add(estimated_bytes);
-            textures.insert(key, texture);
-        }
-    }
-}
-
+#[cfg(test)]
 fn timeline_clip_data(composition: &Composition, clip_id: &str) -> Option<TimelineClipData> {
     composition
         .video_clips
@@ -1263,6 +696,7 @@ fn timeline_clip_data(composition: &Composition, clip_id: &str) -> Option<Timeli
         })
 }
 
+#[cfg(test)]
 fn timeline_clip_track_id(clip: &TimelineClipData) -> &str {
     match clip {
         TimelineClipData::Video(clip) => &clip.track_id,
@@ -1275,6 +709,7 @@ fn timeline_clip_track_id(clip: &TimelineClipData) -> &str {
     }
 }
 
+#[cfg(test)]
 fn timeline_clip_id(clip: &TimelineClipData) -> &str {
     match clip {
         TimelineClipData::Video(clip) => &clip.clip_id,
@@ -1287,6 +722,7 @@ fn timeline_clip_id(clip: &TimelineClipData) -> &str {
     }
 }
 
+#[cfg(test)]
 fn timeline_clip_bounds(clip: &TimelineClipData) -> (i64, i64) {
     match clip {
         TimelineClipData::Video(clip) => (clip.start_us, clip.duration_us),
@@ -1299,6 +735,7 @@ fn timeline_clip_bounds(clip: &TimelineClipData) -> (i64, i64) {
     }
 }
 
+#[cfg(test)]
 fn image_sequencer_drag_bounds(
     original_start_us: i64,
     original_duration_us: i64,
@@ -1341,6 +778,7 @@ fn image_sequencer_drag_bounds(
     }
 }
 
+#[cfg(test)]
 fn sequence_range_conflict(
     composition: &Composition,
     track_id: &str,
@@ -1361,6 +799,7 @@ fn sequence_range_conflict(
     })
 }
 
+#[cfg(test)]
 fn timeline_drag_range_overlaps_sequence(
     composition: &Composition,
     drag: &TimelineDrag,
@@ -1546,6 +985,7 @@ fn timeline_drag_range_overlaps_sequence(
     false
 }
 
+#[cfg(test)]
 fn snap_timeline_drag_delta(
     composition: &Composition,
     drag: &TimelineDrag,
@@ -1621,6 +1061,7 @@ fn snap_timeline_drag_delta(
     )
 }
 
+#[cfg(test)]
 fn move_linked_group(
     composition: &mut Composition,
     drag: &TimelineDrag,
@@ -1678,6 +1119,7 @@ fn move_linked_group(
     true
 }
 
+#[cfg(test)]
 fn linked_group_move_delta(
     composition: &Composition,
     drag: &TimelineDrag,
@@ -1821,6 +1263,7 @@ fn linked_group_move_delta(
         .min_by_key(|delta| (delta.abs_diff(requested_delta_us), delta.abs_diff(0)))
 }
 
+#[cfg(test)]
 fn frame_duration_us(fps_num: u32, fps_den: u32) -> i64 {
     if fps_num == 0 || fps_den == 0 {
         return 33_334;
@@ -1832,6 +1275,7 @@ fn frame_duration_us(fps_num: u32, fps_den: u32) -> i64 {
         .max(1)
 }
 
+#[cfg(test)]
 fn quantize_delta_to_frame(delta_us: i64, fps_num: u32, fps_den: u32) -> i64 {
     if fps_num == 0 || fps_den == 0 {
         return delta_us;
@@ -1840,6 +1284,7 @@ fn quantize_delta_to_frame(delta_us: i64, fps_num: u32, fps_den: u32) -> i64 {
     (frame * 1_000_000.0 * fps_den.max(1) as f64 / fps_num.max(1) as f64).round() as i64
 }
 
+#[cfg(test)]
 trait TimelineMutableClip {
     fn set_timeline_values(
         &mut self,
@@ -1852,6 +1297,7 @@ trait TimelineMutableClip {
     );
 }
 
+#[cfg(test)]
 impl TimelineMutableClip for VideoClip {
     fn set_timeline_values(
         &mut self,
@@ -1868,6 +1314,7 @@ impl TimelineMutableClip for VideoClip {
     }
 }
 
+#[cfg(test)]
 impl TimelineMutableClip for TextClip {
     fn set_timeline_values(
         &mut self,
@@ -1883,6 +1330,7 @@ impl TimelineMutableClip for TextClip {
     }
 }
 
+#[cfg(test)]
 impl TimelineMutableClip for GraphicClip {
     fn set_timeline_values(
         &mut self,
@@ -1898,6 +1346,7 @@ impl TimelineMutableClip for GraphicClip {
     }
 }
 
+#[cfg(test)]
 impl TimelineMutableClip for AudioClip {
     fn set_timeline_values(
         &mut self,
@@ -1914,6 +1363,7 @@ impl TimelineMutableClip for AudioClip {
     }
 }
 
+#[cfg(test)]
 impl TimelineMutableClip for ImageClip {
     fn set_timeline_values(
         &mut self,
@@ -1930,6 +1380,7 @@ impl TimelineMutableClip for ImageClip {
     }
 }
 
+#[cfg(test)]
 impl TimelineMutableClip for QuizClip {
     fn set_timeline_values(
         &mut self,
@@ -1964,6 +1415,7 @@ impl TimelineMutableClip for QuizClip {
     }
 }
 
+#[cfg(test)]
 fn snap_to_frame(time_us: i64, fps_num: u32, fps_den: u32) -> i64 {
     if fps_num == 0 || fps_den == 0 {
         return time_us.max(0);
@@ -1972,6 +1424,7 @@ fn snap_to_frame(time_us: i64, fps_num: u32, fps_den: u32) -> i64 {
     (frame * 1_000_000.0 * fps_den as f64 / fps_num as f64).round() as i64
 }
 
+#[cfg(test)]
 fn apply_timeline_change<T: TimelineMutableClip>(
     clip: &mut T,
     original_start_us: i64,
@@ -2039,6 +1492,7 @@ fn apply_timeline_change<T: TimelineMutableClip>(
     );
 }
 
+#[cfg(test)]
 fn apply_text_timeline_change(
     clip: &mut TextClip,
     original: &TextClip,
@@ -2122,6 +1576,7 @@ fn apply_text_timeline_change(
     }
 }
 
+#[cfg(test)]
 fn apply_video_timeline_change(
     clip: &mut VideoClip,
     original: &VideoClip,
@@ -2224,6 +1679,7 @@ fn apply_video_timeline_change(
     }
 }
 
+#[cfg(test)]
 fn nearest_video_start(clips: &[VideoClip], requested_us: i64, duration_us: i64) -> Option<i64> {
     let blockers = clips
         .iter()
@@ -2237,6 +1693,7 @@ fn nearest_video_start(clips: &[VideoClip], requested_us: i64, duration_us: i64)
     nearest_unblocked_start(&blockers, requested_us, duration_us)
 }
 
+#[cfg(test)]
 fn nearest_unblocked_start(
     blockers: &[(i64, i64)],
     requested_us: i64,
@@ -2271,6 +1728,7 @@ fn nearest_unblocked_start(
         .min_by_key(|start_us| (start_us.abs_diff(requested_us), *start_us))
 }
 
+#[cfg(test)]
 fn nearest_track_insert_start(
     composition: &Composition,
     track_id: &str,
@@ -2288,6 +1746,7 @@ fn nearest_track_insert_start(
     )
 }
 
+#[cfg(test)]
 pub fn track_content_role(composition: &Composition, track_id: &str) -> TrackContentRole {
     let has_visual = composition
         .video_clips
@@ -2322,6 +1781,7 @@ pub fn track_content_role(composition: &Composition, track_id: &str) -> TrackCon
     }
 }
 
+#[cfg(test)]
 fn track_all_clip_blockers(composition: &Composition, track_id: &str) -> Vec<(i64, i64)> {
     let mut blockers = Vec::new();
     for clip in &composition.video_clips {
@@ -2386,6 +1846,7 @@ fn track_all_clip_blockers(composition: &Composition, track_id: &str) -> Vec<(i6
     blockers
 }
 
+#[cfg(test)]
 fn track_range_is_free(
     composition: &Composition,
     track_id: &str,
@@ -2398,10 +1859,12 @@ fn track_range_is_free(
         .any(|(blocker_start, blocker_end)| start_us < blocker_end && end_us > blocker_start)
 }
 
+#[cfg(test)]
 fn track_accepts_role(actual: TrackContentRole, wanted: TrackContentRole) -> bool {
     matches!(actual, TrackContentRole::Empty) || actual == wanted
 }
 
+#[cfg(test)]
 fn track_is_compatible(
     composition: &Composition,
     track_id: &str,
@@ -2411,6 +1874,7 @@ fn track_is_compatible(
         && track_accepts_role(track_content_role(composition, track_id), wanted_role)
 }
 
+#[cfg(test)]
 fn resolve_or_create_capcut_track(
     composition: &mut Composition,
     preferred_track_id: Option<&str>,
@@ -2476,14 +1940,17 @@ fn resolve_or_create_capcut_track(
         .min_by_key(|(_, start_us)| (start_us.abs_diff(requested_us), *start_us))
 }
 
+#[cfg(test)]
 struct MediaMetadataWorkerPermit;
 
+#[cfg(test)]
 impl Drop for MediaMetadataWorkerPermit {
     fn drop(&mut self) {
         ACTIVE_MEDIA_METADATA_WORKERS.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
+#[cfg(test)]
 enum MediaMetadataResult {
     Found(std::fs::Metadata),
     Missing,
@@ -2493,6 +1960,7 @@ enum MediaMetadataResult {
     Saturated,
 }
 
+#[cfg(test)]
 fn acquire_media_metadata_worker() -> Option<MediaMetadataWorkerPermit> {
     let mut active = ACTIVE_MEDIA_METADATA_WORKERS.load(Ordering::Acquire);
     loop {
@@ -2511,6 +1979,7 @@ fn acquire_media_metadata_worker() -> Option<MediaMetadataWorkerPermit> {
     }
 }
 
+#[cfg(test)]
 fn read_media_metadata(path: &str, timeout: Duration) -> MediaMetadataResult {
     let Some(permit) = acquire_media_metadata_worker() else {
         return MediaMetadataResult::Saturated;
@@ -2540,6 +2009,7 @@ fn read_media_metadata(path: &str, timeout: Duration) -> MediaMetadataResult {
     }
 }
 
+#[cfg(test)]
 fn inspect_media_asset(
     path: &str,
     expected_sha256: &str,
@@ -2642,6 +2112,7 @@ fn inspect_media_asset(
     }
 }
 
+#[cfg(test)]
 fn fingerprint_imported_asset(asset: &CompositionAsset) -> Option<AssetPathFingerprint> {
     let metadata = std::fs::metadata(&asset.path).ok()?;
     if !metadata.is_file() {
@@ -2656,6 +2127,7 @@ fn fingerprint_imported_asset(asset: &CompositionAsset) -> Option<AssetPathFinge
     })
 }
 
+#[cfg(test)]
 fn replacement_source_identity(asset: &CompositionAsset) -> ReplacementSourceIdentity {
     ReplacementSourceIdentity {
         asset_id: asset.asset_id.clone(),
@@ -2665,6 +2137,7 @@ fn replacement_source_identity(asset: &CompositionAsset) -> ReplacementSourceIde
     }
 }
 
+#[cfg(test)]
 fn asset_matches_identity(asset: &CompositionAsset, source: &ReplacementSourceIdentity) -> bool {
     asset.asset_id == source.asset_id
         && asset.path == source.path
@@ -2677,6 +2150,7 @@ fn video_insert_start(clips: &[VideoClip], requested_us: i64, duration_us: i64) 
     nearest_video_start(clips, requested_us, duration_us)
 }
 
+#[cfg(test)]
 fn video_insert_start_for_track(
     composition: &Composition,
     track_id: &str,
@@ -2686,6 +2160,7 @@ fn video_insert_start_for_track(
     nearest_track_insert_start(composition, track_id, requested_us, duration_us, true)
 }
 
+#[cfg(test)]
 fn build_imported_asset_composition(
     composition: &Composition,
     asset: &CompositionAsset,
@@ -2693,7 +2168,6 @@ fn build_imported_asset_composition(
     track_id: &str,
     requested_start_us: i64,
 ) -> Result<(Composition, String, i64, bool), String> {
-    let is_opentoonz = matches!(intent, ImportIntent::OpenToonzAnimation);
     use crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US;
     let duration_us = match intent {
         ImportIntent::AnyMedia => unreachable!("AnyMedia must be resolved before import"),
@@ -2709,9 +2183,7 @@ fn build_imported_asset_composition(
                 .max(frame_duration_us)
                 .min(MAX_COMPOSITION_DURATION_US)
         }
-        ImportIntent::Video | ImportIntent::OpenToonzAnimation | ImportIntent::Audio(_) => {
-            asset.duration_us
-        }
+        ImportIntent::Video | ImportIntent::Audio(_) => asset.duration_us,
     };
     if duration_us <= 0 || duration_us > MAX_COMPOSITION_DURATION_US {
         return Err("La durée du média dépasse les six heures autorisées.".into());
@@ -2726,44 +2198,21 @@ fn build_imported_asset_composition(
     } else {
         bounded_request
     };
-    let (insertion_track_id, resolved_start_us) = if is_opentoonz {
-        let Some(track_id) = candidate.add_track() else {
-            return Err(
-                "Le montage a atteint sa limite de pistes; l’animation n’a pas été ajoutée.".into(),
-            );
-        };
-        if let Some(track) = candidate
-            .tracks
-            .iter_mut()
-            .find(|track| track.track_id == track_id)
-        {
-            track.name = "Personnage".into();
-        }
-        let index = candidate
-            .track_index(&track_id)
-            .ok_or_else(|| "La piste d’animation n’a pas pu être créée.".to_owned())?;
-        let character_track = candidate.tracks.remove(index);
-        candidate.tracks.insert(0, character_track);
-        (track_id, normalized_request)
-    } else {
-        let role = match intent {
-            ImportIntent::AnyMedia => unreachable!("AnyMedia must be resolved before import"),
-            ImportIntent::Image | ImportIntent::Video => TrackContentRole::Visual,
-            ImportIntent::Audio(_) => TrackContentRole::Audio,
-            ImportIntent::OpenToonzAnimation => unreachable!(),
-        };
-        resolve_or_create_capcut_track(
-            &mut candidate,
-            Some(track_id),
-            role,
-            normalized_request,
-            duration_us,
-        )
-        .ok_or_else(|| {
-            "Aucune piste compatible disponible; le nombre maximal de pistes est atteint."
-                .to_owned()
-        })?
+    let role = match intent {
+        ImportIntent::AnyMedia => unreachable!("AnyMedia must be resolved before import"),
+        ImportIntent::Image | ImportIntent::Video => TrackContentRole::Visual,
+        ImportIntent::Audio(_) => TrackContentRole::Audio,
     };
+    let (insertion_track_id, resolved_start_us) = resolve_or_create_capcut_track(
+        &mut candidate,
+        Some(track_id),
+        role,
+        normalized_request,
+        duration_us,
+    )
+    .ok_or_else(|| {
+        "Aucune piste compatible disponible; le nombre maximal de pistes est atteint.".to_owned()
+    })?;
     let start_us = if matches!(intent, ImportIntent::Audio(AudioClipKind::Voiceover)) {
         nearest_voiceover_candidate_start(
             &candidate,
@@ -2813,7 +2262,7 @@ fn build_imported_asset_composition(
                 auto_timing: false,
             });
         }
-        ImportIntent::Video | ImportIntent::OpenToonzAnimation => {
+        ImportIntent::Video => {
             if candidate.should_adopt_first_visual_media_canvas() {
                 (candidate.width, candidate.height) =
                     crate::editing_studio::composition_canvas_size(asset.width, asset.height);
@@ -2853,6 +2302,7 @@ fn build_imported_asset_composition(
     Ok((candidate, clip_id, start_us, start_us != normalized_request))
 }
 
+#[cfg(test)]
 fn build_replaced_voiceover_candidate(
     composition: &Composition,
     asset: &CompositionAsset,
@@ -2938,6 +2388,7 @@ fn build_replaced_voiceover_candidate(
     ))
 }
 
+#[cfg(test)]
 fn nearest_voiceover_candidate_start(
     composition: &Composition,
     track_id: &str,
@@ -2999,9 +2450,10 @@ fn nearest_voiceover_candidate_start(
     nearest_unblocked_start(&blockers, requested_us, duration_us)
 }
 
+#[cfg(test)]
 fn remove_imported_asset(asset: CompositionAsset) {
     let path = PathBuf::from(asset.path);
-    let peaks = peak_profile::cache_path(&path);
+    let peaks = crate::editing_studio::peak_profile::cache_path(&path);
     let waveform = asset.waveform_path.map(PathBuf::from);
     thread::spawn(move || {
         let _ = std::fs::remove_file(path);
@@ -3012,97 +2464,6 @@ fn remove_imported_asset(asset: CompositionAsset) {
     });
 }
 
-fn read_waveform_preview(path: &std::path::Path) -> Result<egui::ColorImage, String> {
-    const MAX_WAVEFORM_BYTES: u64 = 8 * 1024 * 1024;
-    let resolved =
-        crate::project_media_paths::resolve_existing_media_path(path.to_string_lossy().as_ref());
-    if !resolved.is_file() {
-        return Err("La forme d’onde est introuvable.".into());
-    }
-    if !crate::project_media_paths::is_allowed_media_path(&resolved) {
-        return Err("La forme d’onde se trouve hors d'un emplacement autorisé.".into());
-    }
-    let metadata = std::fs::metadata(&resolved)
-        .map_err(|error| format!("Impossible de vérifier la forme d’onde : {error}"))?;
-    if metadata.len() > MAX_WAVEFORM_BYTES {
-        return Err("La forme d’onde dépasse la limite de 8 Mio.".into());
-    }
-    let bytes = std::fs::read(&resolved)
-        .map_err(|error| format!("Impossible de lire la forme d’onde : {error}"))?;
-    let image = image::load_from_memory(&bytes)
-        .map_err(|error| format!("La forme d’onde est illisible : {error}"))?
-        .thumbnail(1400, 96)
-        .to_rgba8();
-    Ok(egui::ColorImage::from_rgba_unmultiplied(
-        [image.width() as usize, image.height() as usize],
-        image.as_raw(),
-    ))
-}
-
-fn read_video_preview(
-    path: &std::path::Path,
-    frame_index: u64,
-) -> Result<egui::ColorImage, String> {
-    let resolved =
-        crate::project_media_paths::resolve_existing_media_path(path.to_string_lossy().as_ref());
-    if !resolved.is_file() {
-        return Err("Le média vidéo est introuvable.".into());
-    }
-    if !crate::project_media_paths::is_allowed_media_path(&resolved) {
-        return Err("Le média vidéo se trouve hors d'un emplacement autorisé.".into());
-    }
-    let bytes = crate::editing_studio::extract_frame_png(&resolved, frame_index)?;
-    let image = image::load_from_memory(&bytes)
-        .map_err(|error| format!("La vignette vidéo est illisible : {error}"))?
-        .thumbnail(320, 180)
-        .to_rgba8();
-    Ok(egui::ColorImage::from_rgba_unmultiplied(
-        [image.width() as usize, image.height() as usize],
-        image.as_raw(),
-    ))
-}
-
-pub(crate) fn read_image_preview_scaled(
-    path: &std::path::Path,
-    max_dimension: u32,
-) -> Result<egui::ColorImage, String> {
-    let resolved =
-        crate::project_media_paths::resolve_existing_media_path(path.to_string_lossy().as_ref());
-    if !resolved.is_file() {
-        return Err("Le média image est introuvable.".into());
-    }
-    if !crate::project_media_paths::is_allowed_media_path(&resolved) {
-        return Err("Le média image se trouve hors d'un emplacement autorisé.".into());
-    }
-    let is_svg = resolved
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"));
-    if is_svg {
-        const MAX_SVG_PREVIEW_BYTES: u64 = 20 * 1024 * 1024;
-        let metadata = std::fs::metadata(&resolved)
-            .map_err(|error| format!("Impossible de lire la taille du SVG : {error}"))?;
-        if metadata.len() > MAX_SVG_PREVIEW_BYTES {
-            return Err("Le SVG dépasse la limite d’aperçu de 20 Mio.".into());
-        }
-        let bytes = std::fs::read(&resolved)
-            .map_err(|error| format!("La vignette SVG est illisible : {error}"))?;
-        return crate::artifact_access::decode_svg_bytes(&bytes);
-    }
-    let image = image::open(&resolved)
-        .map_err(|error| format!("La vignette image est illisible : {error}"))?
-        .thumbnail(max_dimension, max_dimension)
-        .to_rgba8();
-    Ok(egui::ColorImage::from_rgba_unmultiplied(
-        [image.width() as usize, image.height() as usize],
-        image.as_raw(),
-    ))
-}
-
-fn read_image_preview(path: &std::path::Path) -> Result<egui::ColorImage, String> {
-    read_image_preview_scaled(path, 320)
-}
-
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -3111,6 +2472,7 @@ fn now_ms() -> i64 {
         .min(i64::MAX as u128) as i64
 }
 
+#[cfg(test)]
 fn composition_payload_matches(left: &Composition, right: &Composition) -> bool {
     let mut left = left.clone();
     let mut right = right.clone();
@@ -3121,6 +2483,7 @@ fn composition_payload_matches(left: &Composition, right: &Composition) -> bool 
     left == right
 }
 
+#[cfg(test)]
 fn asset_drop_frame_rate(composition: &Composition, asset: &CompositionAsset) -> (u32, u32) {
     if asset.kind == CompositionAssetKind::Video
         && composition.video_clips.is_empty()

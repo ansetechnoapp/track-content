@@ -5,7 +5,7 @@ mod browser_job;
 pub(crate) mod protocol;
 use super::super::browser_tabs::PageState;
 use super::windows;
-use eframe::egui;
+use crate::host_window::HostRect;
 use protocol::{
     Bounds, Command, Config, DipRect, Event, MAX_MESSAGE, MAX_PAGES, PageId, StartupRestore,
     SurfacePolicy,
@@ -321,11 +321,11 @@ pub(super) fn embedded(window: HWND, parent: HWND, pid: u32) -> bool {
 
 fn bounds(
     parent: HWND,
-    rect: egui::Rect,
+    rect: HostRect,
     pixels_per_point: f32,
     local_tools_menu_open: bool,
-    popup_rect: Option<egui::Rect>,
-    trigger_rect: Option<egui::Rect>,
+    popup_rect: Option<HostRect>,
+    trigger_rect: Option<HostRect>,
 ) -> Result<Bounds, String> {
     let mut client = RECT::default();
     // egui positions are logical points. CEF's Views bounds are DIPs, while the
@@ -340,45 +340,47 @@ fn bounds(
         return Err("Échelle de la fenêtre Track Content indisponible.".into());
     }
     let scale = dpi as f32 / 96.0;
-    let left = (rect.min.x * pixels_per_point)
+    let left = (rect.left * pixels_per_point)
         .round()
         .clamp(0.0, client.right as f32);
-    let top = (rect.min.y * pixels_per_point)
+    let top = (rect.top * pixels_per_point)
         .round()
         .clamp(0.0, client.bottom as f32);
-    let right = (rect.max.x * pixels_per_point)
+    let right = (rect.right() * pixels_per_point)
         .round()
         .clamp(left, client.right as f32);
-    let bottom = (rect.max.y * pixels_per_point)
+    let bottom = (rect.bottom() * pixels_per_point)
         .round()
         .clamp(top, client.bottom as f32);
-    let viewport_rect = egui::Rect::from_min_max(
-        egui::pos2(left / pixels_per_point, top / pixels_per_point),
-        egui::pos2(right / pixels_per_point, bottom / pixels_per_point),
+    let viewport_rect = HostRect::from_min_max(
+        left / pixels_per_point,
+        top / pixels_per_point,
+        right / pixels_per_point,
+        bottom / pixels_per_point,
     );
     let occlusion = popup_rect.and_then(|popup| {
         let overlap = viewport_rect.intersect(popup);
-        if overlap.width() <= 0.0 || overlap.height() <= 0.0 {
+        if !overlap.is_positive() {
             return None;
         }
         Some(DipRect {
-            x: (((overlap.min.x - viewport_rect.min.x) * pixels_per_point) / scale).round() as i32,
-            y: (((overlap.min.y - viewport_rect.min.y) * pixels_per_point) / scale).round() as i32,
-            width: (((overlap.width() * pixels_per_point) / scale).round() as i32).max(1),
-            height: (((overlap.height() * pixels_per_point) / scale).round() as i32).max(1),
+            x: (((overlap.left - viewport_rect.left) * pixels_per_point) / scale).round() as i32,
+            y: (((overlap.top - viewport_rect.top) * pixels_per_point) / scale).round() as i32,
+            width: (((overlap.width * pixels_per_point) / scale).round() as i32).max(1),
+            height: (((overlap.height * pixels_per_point) / scale).round() as i32).max(1),
         })
     });
     let trigger_rect = trigger_rect.and_then(|trigger| {
-        let left = (trigger.min.x * pixels_per_point)
+        let left = (trigger.left * pixels_per_point)
             .round()
             .clamp(0.0, client.right as f32);
-        let top = (trigger.min.y * pixels_per_point)
+        let top = (trigger.top * pixels_per_point)
             .round()
             .clamp(0.0, client.bottom as f32);
-        let right = (trigger.max.x * pixels_per_point)
+        let right = (trigger.right() * pixels_per_point)
             .round()
             .clamp(left, client.right as f32);
-        let bottom = (trigger.max.y * pixels_per_point)
+        let bottom = (trigger.bottom() * pixels_per_point)
             .round()
             .clamp(top, client.bottom as f32);
         (right > left && bottom > top).then_some(DipRect {
@@ -401,7 +403,7 @@ fn bounds(
 
 pub(super) fn initial_bounds(
     parent: HWND,
-    rect: egui::Rect,
+    rect: HostRect,
     pixels_per_point: f32,
 ) -> Result<Bounds, String> {
     bounds(parent, rect, pixels_per_point, false, None, None)
@@ -456,6 +458,7 @@ pub(super) struct Component {
     presentation_error: Option<String>,
     presentation_error_reported: bool,
     last_presentation_request: Instant,
+    #[cfg(test)]
     attempt_log_directory: PathBuf,
 }
 
@@ -754,6 +757,7 @@ impl Component {
                 presentation_error: None,
                 presentation_error_reported: false,
                 last_presentation_request: Instant::now(),
+                #[cfg(test)]
                 attempt_log_directory,
             },
             child,
@@ -857,14 +861,6 @@ impl Component {
 
     pub fn navigation_state(&self, page_id: PageId) -> Option<(bool, bool, bool)> {
         self.navigation_states.get(&page_id).copied()
-    }
-
-    pub fn active_target_id(&self) -> Option<&str> {
-        let active = self.active_page_id?;
-        self.pages
-            .iter()
-            .find(|page| page.id == active)
-            .and_then(|page| page.target_id.as_deref())
     }
 
     pub fn restore_pending(&self) -> bool {
@@ -1131,11 +1127,11 @@ impl Component {
     pub fn sync(
         &mut self,
         visible: bool,
-        rect: Option<egui::Rect>,
+        rect: Option<HostRect>,
         pixels_per_point: f32,
         local_tools_menu_open: bool,
-        popup_rect: Option<egui::Rect>,
-        trigger_rect: Option<egui::Rect>,
+        popup_rect: Option<HostRect>,
+        trigger_rect: Option<HostRect>,
     ) -> Result<(), String> {
         let next = if let Some(rect) = rect {
             bounds(
@@ -1220,46 +1216,6 @@ impl Component {
         self.presentation_phase
     }
 
-    pub fn presentation_preparing_time_remaining(&self) -> Option<Duration> {
-        (self.presentation_phase == PresentationPhase::Preparing)
-            .then(|| {
-                super::presentation::preparing_time_remaining(
-                    self.presentation_preparing_since,
-                    Instant::now(),
-                )
-            })
-            .flatten()
-    }
-
-    pub fn presentation_error(&self) -> Option<&str> {
-        self.presentation_error.as_deref()
-    }
-
-    pub fn retry_presentation(&mut self) -> Result<(), String> {
-        if !self.visible {
-            return Err("Le viewport CEF est masqué.".into());
-        }
-        let now = Instant::now();
-        let presentation_revision = self.presentation_revision.wrapping_add(1).max(1);
-        if let Err(error) = self.send(Command::Bounds {
-            bounds: self.last_bounds,
-            visible: true,
-            presentation_revision,
-        }) {
-            self.set_presentation_phase(PresentationPhase::Hidden);
-            self.presentation_error = Some(error.clone());
-            self.presentation_error_reported = true;
-            return Err(error);
-        }
-        self.presentation_revision = presentation_revision;
-        self.presentation_phase = PresentationPhase::Preparing;
-        self.presentation_preparing_since = Some(now);
-        self.presentation_error = None;
-        self.presentation_error_reported = false;
-        self.last_presentation_request = now;
-        Ok(())
-    }
-
     fn set_presentation_phase(&mut self, phase: PresentationPhase) {
         if phase == PresentationPhase::Preparing {
             self.presentation_preparing_since
@@ -1278,10 +1234,12 @@ impl Component {
         .map(str::to_owned)
     }
 
+    #[cfg(test)]
     pub fn presentation_revision(&self) -> u64 {
         self.presentation_revision
     }
 
+    #[cfg(test)]
     pub fn attempt_log_directory(&self) -> &Path {
         &self.attempt_log_directory
     }

@@ -1,13 +1,12 @@
 use super::{
-    BrowserErrorMessage, BrowserErrorPersistence, BrowserErrorSource,
-    IntegratedBrowserErrorSource, ProjectMediaCategory, SiteJobFailureCode, SiteRequest, SitesPollResult,
+    ProjectMediaCategory, SiteJobFailureCode, SiteRequest, SitesPollResult,
     SupervisorFailurePersist, ValidatedAction, Workspace, blocked_navigation_message,
     claim_next_job, classify_supervisor_failure_row, cleanup_after_failure,
     cleanup_partial_downloads, clear_recovered_flow_poll_error, combine_secondary_error,
     enqueue_validated, existing_request_response, get_job, hash_existing_download,
     host_allowed, normalize_navigation_url, read_search_result, recover_interrupted,
     reset_jobs_for_project_change, row_to_site_job, runtime_status, safe_media_url,
-    safe_url_label, should_show_browser_retry, site_project_exists, sites_job_claim_allowed,
+    safe_url_label, site_project_exists, sites_job_claim_allowed,
     sites_poll_matches_project, supervisor_failure_is_recorded, transition_job_in_database,
     media_category_for_mime, site_media_filename, validate_action, write_stream_to_staging,
 };
@@ -41,92 +40,6 @@ fn provider_media_names_and_categories_follow_the_hub_contract() {
         site_media_filename("pixabay", "1028:unsafe", ProjectMediaCategory::Images, "jpg"),
         site_media_filename("pixabay", "1028/unsafe", ProjectMediaCategory::Images, "jpg")
     );
-}
-
-#[test]
-fn integrated_surface_feedback_keeps_source_and_resolution_semantics() {
-    let mut sites = Workspace::default();
-    let message = "Erreur de rendu vidéo.".to_owned();
-
-    sites.push_integrated_browser_error_event(
-        IntegratedBrowserErrorSource::HyperframesStudio,
-        message.clone(),
-    );
-    assert!(!sites.push_integrated_browser_error_event(
-        IntegratedBrowserErrorSource::HyperframesStudio,
-        message.clone(),
-    ));
-    assert_eq!(
-        sites
-            .browser_error_messages()
-            .iter()
-            .filter(|candidate| candidate.message == message)
-            .count(),
-        1
-    );
-
-    let visible = sites.visible_browser_error_messages().0;
-    assert!(
-        visible
-            .iter()
-            .any(|entry| entry.display_text().starts_with("HyperFrames Studio"))
-    );
-    sites.dismiss_browser_errors(&visible);
-    assert!(
-        !sites
-            .visible_browser_error_messages()
-            .0
-            .iter()
-            .any(|entry| entry.source == BrowserErrorSource::HyperframesStudio)
-    );
-
-    sites.replace_integrated_browser_error_state(
-        IntegratedBrowserErrorSource::HyperframesStudio,
-        Vec::new(),
-    );
-    sites.replace_integrated_browser_error_state(
-        IntegratedBrowserErrorSource::HyperframesStudio,
-        [message],
-    );
-    assert!(
-        sites
-            .visible_browser_error_messages()
-            .0
-            .iter()
-            .any(|entry| entry.source == BrowserErrorSource::HyperframesStudio)
-    );
-}
-
-#[test]
-fn browser_retry_is_offered_only_for_visible_retryable_flow_errors() {
-    let navigator_error = BrowserErrorMessage {
-        source: BrowserErrorSource::Navigator,
-        key: "nav-event".to_owned(),
-        message: "Navigation interrompue.".to_owned(),
-        persistence: BrowserErrorPersistence::Event,
-    };
-    let flow_error = BrowserErrorMessage {
-        source: BrowserErrorSource::Flow,
-        key: "flow-start".to_owned(),
-        message: "Le navigateur Flow ne peut pas démarrer.".to_owned(),
-        persistence: BrowserErrorPersistence::Active,
-    };
-
-    assert!(!should_show_browser_retry(
-        true,
-        std::slice::from_ref(&flow_error.message),
-        std::slice::from_ref(&navigator_error),
-    ));
-    assert!(should_show_browser_retry(
-        true,
-        std::slice::from_ref(&flow_error.message),
-        std::slice::from_ref(&flow_error),
-    ));
-    assert!(!should_show_browser_retry(
-        false,
-        std::slice::from_ref(&flow_error.message),
-        std::slice::from_ref(&flow_error),
-    ));
 }
 
 #[cfg(windows)]

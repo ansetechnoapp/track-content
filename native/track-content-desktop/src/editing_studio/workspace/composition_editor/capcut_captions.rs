@@ -106,37 +106,6 @@ pub(super) fn capcut_caption_candidate(
     Ok((candidate, track_id))
 }
 
-impl super::CompositionEditorState {
-    /// Adds every detected CapCut caption on a new native text track as one undoable edit.
-    pub fn import_capcut_captions(
-        &mut self,
-        captions: &[(String, f64, f64)],
-    ) -> Result<String, String> {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return Err(self
-                .error
-                .clone()
-                .unwrap_or_else(|| "Le montage est temporairement en lecture seule.".into()));
-        }
-        if self.loading || self.saving || self.media_import_pending() {
-            return Err(
-                "Attends la fin du chargement, de l’enregistrement ou de l’import en cours.".into(),
-            );
-        }
-        let composition = self
-            .active
-            .as_ref()
-            .ok_or_else(|| "Aucun montage actif ne peut recevoir les légendes.".to_owned())?;
-        let (candidate, track_id) = capcut_caption_candidate(composition, captions)?;
-
-        self.snapshot_undo();
-        self.active = Some(candidate);
-        self.mark_changed();
-        Ok(track_id)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

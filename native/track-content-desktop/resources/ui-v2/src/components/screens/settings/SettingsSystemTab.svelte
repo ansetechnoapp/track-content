@@ -1,11 +1,14 @@
 <script lang="ts">
   import { app } from '../../../lib/state.svelte';
   import { settingsStore } from '../../../lib/settings.svelte';
+  import SettingsAgentHealthCard from './SettingsAgentHealthCard.svelte';
 
   const project = $derived(app.data?.activeProject);
   const dataDir = $derived(app.data?.app.dataDir ?? '');
   const version = $derived(app.data?.app.version ?? '—');
 </script>
+
+<SettingsAgentHealthCard />
 
 <div class="panel-card">
   <div class="panel-eyebrow">Projet</div>
@@ -75,12 +78,6 @@
       <span class="k">Mode UI</span>
       <span class="v mono">v2 (WebView2 + Svelte 5)</span>
     </div>
-    <div class="id-row">
-      <span class="k">Sauvegarde egui</span>
-      <span class="v mono">
-        {app.data?.app.backupBranch ?? '—'} ({app.data?.app.backupCommit ?? '—'})
-      </span>
-    </div>
   </div>
 </div>
 
@@ -101,12 +98,12 @@
     justify-content: space-between;
     gap: 10px;
     padding: 8px 0;
-    border-top: 1px solid var(--border, rgba(148, 163, 184, 0.14));
+    border-top: 1px solid var(--separator);
     flex-wrap: wrap;
     font-size: 12px;
   }
   .k {
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-muted);
     min-width: 160px;
   }
   .v {

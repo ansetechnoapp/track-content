@@ -7,10 +7,11 @@ Point d'entrée unique de la documentation technique dans `native/track-content-
 ## 1. Référence architecture & maintenance (prioritaire)
 | Document | Rôle |
 | :--- | :--- |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Cartographie complète des couches Rust, UI v2, CEF, Agent-First, Drive et Packaging. |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Cartographie complète des couches Rust (`src/services/` inclus), UI v2, CEF, Agent-First, Drive et Packaging. |
+| [agent-first-evolution/MASTER-PLAN.md](agent-first-evolution/MASTER-PLAN.md) | Plan directeur Agent-First & évolution post-`egui` (lots E1, E2, A1…). |
 | [maintenance-roadmap.md](maintenance-roadmap.md) | Plan de maintenance autonome : nettoyage intelligent, pipeline Clippy vert, découpage des monolithes. |
 | [../README.md](../README.md) | Présentation générale, démarrage local et commandes principales du dépôt desktop. |
-| [ui-v2-migration.md](ui-v2-migration.md) | Suivi de migration UI v2 (`--ui=v2`) et portes de parité 1:1 `egui` <-> Svelte 5. |
+| [ui-v2-migration.md](ui-v2-migration.md) | Journal historique clôturé de la migration `egui` -> UI v2 (remplacé par `MASTER-PLAN.md`). |
 | [rust-quality-reform.md](rust-quality-reform.md) | Réforme qualité Rust, conventions de modularité et réduction de dette technique. |
 
 ---

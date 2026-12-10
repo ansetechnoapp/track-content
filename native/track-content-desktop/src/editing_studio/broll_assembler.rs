@@ -91,6 +91,7 @@ pub struct PreparedBrollAssembly {
     pub copied_paths: Vec<PathBuf>,
 }
 
+#[cfg(test)]
 impl PreparedBrollAssembly {
     pub(crate) fn discard_uncommitted_copies(&self) {
         for path in &self.copied_paths {

@@ -4,7 +4,6 @@
 use super::api_v3::GoogleDriveApiV3Backend;
 use super::backend::DriveSyncBackend;
 use super::desktop_folder::DesktopFolderBackend;
-use super::editing_bridge;
 use super::engine;
 use super::oauth;
 use super::scope::ProjectLocalRoots;
@@ -12,7 +11,9 @@ use super::types::{
     ConflictPolicy, DriveBackendKind, DriveProjectSyncState, GoogleDriveConfig, SyncApplyReport,
     SyncDirection, SyncPlan,
 };
-use super::{load_config, load_project_state, save_project_state};
+#[cfg(test)]
+use super::save_project_state;
+#[cfg(test)]
 use crate::storage::Database;
 
 pub struct ResolvedBackend {
@@ -21,21 +22,17 @@ pub struct ResolvedBackend {
     pub fallback_reason: Option<String>,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug)]
 #[allow(clippy::large_enum_variant)]
 pub enum AutoSyncOutcome {
-    Disabled,
-    NotReady,
     UpToDate {
-        backend: DriveBackendKind,
-        used_fallback: bool,
         unchanged_count: usize,
         conflict_count: usize,
     },
     Synced {
         report: SyncApplyReport,
         used_fallback: bool,
-        fallback_reason: Option<String>,
     },
 }
 
@@ -202,43 +199,7 @@ pub fn apply_with_fallback(
     }
 }
 
-/// Runs a single safe automatic sync cycle for the given project folder:
-/// - Does nothing if auto-sync is disabled or no backend is ready.
-/// - Refreshes the lightweight Gemini editing context pack before planning.
-/// - Applies clean pushes and pulls automatically with `ConflictPolicy::Skip`
-///   so conflicts and `Info.md` are never overwritten silently.
-pub fn run_auto_sync_cycle(folder_id: &str) -> Result<AutoSyncOutcome, String> {
-    let mut database = Database::open()?;
-    let config = load_config(&database)?;
-    if !config.auto_sync_enabled {
-        return Ok(AutoSyncOutcome::Disabled);
-    }
-
-    let api_ready = is_api_v3_ready(&config);
-    let desktop_ready = !config.desktop_root_path.trim().is_empty()
-        && DesktopFolderBackend::new(&config.desktop_root_path)
-            .and_then(|b| b.probe())
-            .is_ok();
-    let any_ready = match config.backend {
-        DriveBackendKind::ApiV3 => api_ready || (config.fallback_to_desktop && desktop_ready),
-        DriveBackendKind::DesktopFolder => {
-            desktop_ready || (config.fallback_to_desktop && api_ready)
-        }
-    };
-    if !any_ready {
-        return Ok(AutoSyncOutcome::NotReady);
-    }
-
-    let state = load_project_state(&database, folder_id)?;
-    let roots = ProjectLocalRoots::discover_for_folder(folder_id)?;
-    let direction = config.default_direction;
-    if direction != SyncDirection::PullOnly {
-        let _ = editing_bridge::refresh_project_editing_context(&roots, &config.scope);
-    }
-
-    run_auto_sync_with_roots(&mut database, &roots, &config, state.as_ref(), direction)
-}
-
+#[cfg(test)]
 fn run_auto_sync_with_roots(
     database: &mut Database,
     roots: &ProjectLocalRoots,
@@ -246,18 +207,16 @@ fn run_auto_sync_with_roots(
     state: Option<&DriveProjectSyncState>,
     direction: SyncDirection,
 ) -> Result<AutoSyncOutcome, String> {
-    let (plan, used_fallback, fallback_reason) =
+    let (plan, used_fallback, _fallback_reason) =
         plan_with_fallback(roots, config, state, direction)?;
     if plan.push_count == 0 && plan.pull_count == 0 {
         return Ok(AutoSyncOutcome::UpToDate {
-            backend: plan.backend,
-            used_fallback,
             unchanged_count: plan.unchanged_count,
             conflict_count: plan.conflict_count,
         });
     }
 
-    let (report, next_state, apply_fallback, apply_reason) = apply_with_fallback(
+    let (report, next_state, apply_fallback, _apply_reason) = apply_with_fallback(
         roots,
         config,
         state,
@@ -269,7 +228,6 @@ fn run_auto_sync_with_roots(
     Ok(AutoSyncOutcome::Synced {
         report,
         used_fallback: used_fallback || apply_fallback,
-        fallback_reason: apply_reason.or(fallback_reason),
     })
 }
 

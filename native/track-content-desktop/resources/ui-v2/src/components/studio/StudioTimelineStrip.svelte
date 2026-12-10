@@ -1,6 +1,11 @@
 <script lang="ts">
   import { flushSync } from 'svelte';
   import { motionWorkspace } from '../../lib/motionWorkspace.svelte';
+  import {
+    timelineViewport,
+    TIMELINE_MIN_PX_PER_SEC,
+    TIMELINE_MAX_PX_PER_SEC,
+  } from '../../lib/studio/timelineViewport.svelte';
   import TimelineChronologiesBar from './timeline/TimelineChronologiesBar.svelte';
   import TimelineContextMenu from './timeline/TimelineContextMenu.svelte';
   import TimelineModals from './timeline/TimelineModals.svelte';
@@ -72,10 +77,38 @@
     }
   });
 
-  const MIN_PX_PER_SEC = 1;
-  const MAX_PX_PER_SEC = 1200;
+  const MIN_PX_PER_SEC = TIMELINE_MIN_PX_PER_SEC;
+  const MAX_PX_PER_SEC = TIMELINE_MAX_PX_PER_SEC;
 
-  let pxPerSec = $state(48);
+  let pxPerSec = $state(timelineViewport.pxPerSec);
+  let lastSyncedPxPerSec = timelineViewport.pxPerSec;
+  let scrollRestored = false;
+
+  $effect(() => {
+    const shared = timelineViewport.pxPerSec;
+    if (shared !== lastSyncedPxPerSec) {
+      lastSyncedPxPerSec = shared;
+      pxPerSec = shared;
+    }
+  });
+
+  $effect(() => {
+    if (pxPerSec !== lastSyncedPxPerSec) {
+      const clamped = timelineViewport.setPxPerSec(pxPerSec);
+      lastSyncedPxPerSec = clamped;
+      if (pxPerSec !== clamped) pxPerSec = clamped;
+    }
+  });
+
+  $effect(() => {
+    if (tracksScrollEl && !scrollRestored) {
+      scrollRestored = true;
+      if (timelineViewport.scrollLeft > 0) {
+        tracksScrollEl.scrollLeft = timelineViewport.scrollLeft;
+        syncHorizontalScroll();
+      }
+    }
+  });
   let rulerViewportEl = $state<HTMLElement | null>(null);
   let tracksScrollEl = $state<HTMLElement | null>(null);
   let ctxMenu = $state<CtxMenuState>(null);
@@ -329,6 +362,9 @@
   function syncHorizontalScroll(): void {
     if (rulerViewportEl && tracksScrollEl) {
       rulerViewportEl.scrollLeft = tracksScrollEl.scrollLeft;
+    }
+    if (tracksScrollEl) {
+      timelineViewport.setScrollLeft(tracksScrollEl.scrollLeft);
     }
   }
 

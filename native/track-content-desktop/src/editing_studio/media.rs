@@ -41,6 +41,7 @@ pub(super) fn image_media_format(extension: &str) -> Option<&'static ImageMediaF
     })
 }
 
+#[cfg(test)]
 pub(super) fn supported_image_extensions() -> Vec<&'static str> {
     IMAGE_MEDIA_FORMATS
         .iter()
@@ -97,6 +98,7 @@ impl FrameIndex {
         self.points.get(usize::try_from(index).ok()?).copied()
     }
 
+    #[cfg(test)]
     pub fn nearest(&self, seconds: f64) -> Option<FramePoint> {
         if self.points.is_empty() || !seconds.is_finite() {
             return None;

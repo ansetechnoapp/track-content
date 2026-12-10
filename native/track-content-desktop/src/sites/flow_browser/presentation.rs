@@ -1,12 +1,16 @@
 //! Presentation recovery and the visible preparation deadline for the CEF viewport.
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(test)]
+use std::time::Instant;
 
+#[cfg(test)]
 pub(super) const PREPARING_TIMEOUT: Duration = Duration::from_secs(5);
 // Keep safety-net re-probing sparse (2.5s) so it never races CEF's internal 16ms
 // WindowReady loop by bumping presentation_revision and dropping in-flight Visible ACKs.
 pub(super) const PREPARING_REASSERT_INTERVAL: Duration = Duration::from_millis(2_500);
 pub(super) const PREPARING_REASSERT_MAX_WINDOW: Duration = Duration::from_secs(10);
 
+#[cfg(test)]
 pub(super) fn preparing_time_remaining(
     started_at: Option<Instant>,
     now: Instant,

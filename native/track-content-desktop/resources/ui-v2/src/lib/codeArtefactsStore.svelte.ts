@@ -65,7 +65,32 @@ export class CodeArtefactsStore {
   private scanBusy = false;
   private inFlightScan: { projectId: string; promise: Promise<void> } | null = null;
   private loadedProjectId = '';
-  private cacheByProject = new Map<string, { snapshot: ProjectCodeArtifactsSnapshot; scannedAt: number }>();
+  private cacheByProject = new Map<string, { snapshot: ProjectCodeArtifactsSnapshot; scannedAt: number; compositionRevision: number }>();
+  private eventSubscribed = false;
+
+  private initRealtimeSync(): void {
+    if (this.eventSubscribed) return;
+    this.eventSubscribed = true;
+    bridge.onEvent((event, payload) => {
+      if (event !== 'studio.composition.updated') return;
+      const msg = (payload && typeof payload === 'object' ? payload : {}) as { projectId?: string };
+      if (msg.projectId) {
+        this.cacheByProject.delete(msg.projectId);
+      } else {
+        this.cacheByProject.clear();
+      }
+      if (
+        (!msg.projectId || msg.projectId === app.activeProject.projectId) &&
+        app.isStudio &&
+        app.studioView === 'code_artefacts' &&
+        !this.purging &&
+        !this.classifying &&
+        !studio.timelineDragActive
+      ) {
+        void this.scan(false);
+      }
+    });
+  }
 
   get projectId() { return app.activeProject.projectId.trim(); }
   get selectedArtifact() { return this.snapshot?.artifacts.find((a) => a.id === this.selectedArtifactId) ?? null; }
@@ -122,11 +147,13 @@ export class CodeArtefactsStore {
    * so even the very first visit to Code & Artefacts opens instantaneously.
    */
   prefetchProject(projectId: string, delayMs = 3_000): void {
+    this.initRealtimeSync();
     this.cancelPrefetch();
     const pid = projectId.trim();
     if (!pid) return;
     const cached = this.cacheByProject.get(pid);
-    if (cached && Date.now() - cached.scannedAt < CACHE_FRESH_MS) return;
+    const currentRev = studio.activeComp?.revision ?? -1;
+    if (cached && cached.compositionRevision === currentRev && Date.now() - cached.scannedAt < CACHE_FRESH_MS) return;
     if (this.inFlightScan?.projectId === pid) return;
     this.prefetchTimer = window.setTimeout(() => {
       this.prefetchTimer = null;
@@ -134,7 +161,7 @@ export class CodeArtefactsStore {
       if (this.projectId !== pid) return;
       if (this.scanBusy || this.purging || this.classifying || app.renderStatus.running) return;
       const latest = this.cacheByProject.get(pid);
-      if (latest && Date.now() - latest.scannedAt < CACHE_FRESH_MS) return;
+      if (latest && latest.compositionRevision === (studio.activeComp?.revision ?? -1) && Date.now() - latest.scannedAt < CACHE_FRESH_MS) return;
       void this.runScan(pid, false, true);
     }, delayMs);
   }
@@ -152,6 +179,7 @@ export class CodeArtefactsStore {
    * - Revalidates silently in background only when cache is older than CACHE_FRESH_MS.
    */
   activateProject(projectId: string): void {
+    this.initRealtimeSync();
     const pid = projectId.trim();
     if (!pid) {
       this.cancelPrefetch();
@@ -166,9 +194,10 @@ export class CodeArtefactsStore {
     }
     this.cancelPrefetch();
     const cached = this.cacheByProject.get(pid);
+    const currentRev = studio.activeComp?.revision ?? -1;
     const sameProject = pid === this.loadedProjectId;
     if (sameProject && this.snapshot) {
-      if (!cached || Date.now() - cached.scannedAt >= CACHE_FRESH_MS) {
+      if (!cached || cached.compositionRevision !== currentRev || Date.now() - cached.scannedAt >= CACHE_FRESH_MS) {
         void this.scan(false);
       }
       return;
@@ -181,7 +210,7 @@ export class CodeArtefactsStore {
     this.notice = null;
     if (cached) {
       this.snapshot = cached.snapshot;
-      if (Date.now() - cached.scannedAt >= CACHE_FRESH_MS) {
+      if (cached.compositionRevision !== currentRev || Date.now() - cached.scannedAt >= CACHE_FRESH_MS) {
         void this.scan(false);
       }
       return;
@@ -222,7 +251,7 @@ export class CodeArtefactsStore {
     const task = (async () => {
       try {
         const snapshot = await bridge.call<ProjectCodeArtifactsSnapshot>('studio.code_artefacts.scan', { projectId: targetProjectId, force });
-        this.cacheByProject.set(targetProjectId, { snapshot, scannedAt: Date.now() });
+        this.cacheByProject.set(targetProjectId, { snapshot, scannedAt: Date.now(), compositionRevision: studio.activeComp?.revision ?? -1 });
         if (this.projectId !== targetProjectId) return;
         this.loadedProjectId = targetProjectId;
         this.snapshot = snapshot;
@@ -255,7 +284,7 @@ export class CodeArtefactsStore {
     this.classifying=true; this.error=null;
     try {
       const r=await bridge.call<{ snapshot: ProjectCodeArtifactsSnapshot }>('studio.code_artefacts.classify', { projectId: targetProjectId, relativePath, creativeRole:role });
-      this.cacheByProject.set(targetProjectId, { snapshot: r.snapshot, scannedAt: Date.now() });
+      this.cacheByProject.set(targetProjectId, { snapshot: r.snapshot, scannedAt: Date.now(), compositionRevision: studio.activeComp?.revision ?? -1 });
       if (this.projectId === targetProjectId) {
         this.snapshot=r.snapshot;
         this.notice='Rôle créatif enregistré dans le journal du projet.';

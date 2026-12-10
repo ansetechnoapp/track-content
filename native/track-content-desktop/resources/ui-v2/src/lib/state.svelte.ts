@@ -1,12 +1,46 @@
 import { bridge, type BridgeConnection } from './ipc';
 import {
+  applyShellPushEvent,
+  type AgentMessageEntry,
+} from './state/shellPushHandlers';
+import {
+  activateProjectAction,
+  confirmCreateAction,
+  driveOpenAction,
+  driveProbeAction,
+  driveSyncAction,
+  loadDossierAction,
+  loadDossierListAction,
+  openMediaInWorkPanelAction,
+  openProjectFolderAction,
+  pickAndOpenMediaInWorkPanelAction,
+  previewCreateAction,
+  resetLayoutAction,
+  resetStudioViewsAction,
+  saveDriveConfigAction,
+  setAppearanceAction,
+  setBrowserRestoreTabsAction,
+  setDensityAction,
+  setProjectArchivedAction,
+  toggleStudioViewAction,
+} from './state/shellActions';
+import {
   EDITING_EXPORT_VIEWS,
   STUDIO_VIEWS,
   isFixedRightDock,
   isScreenId,
   screenMeta,
 } from './catalog';
+import {
+  ACTIVITY_DRAWER_ORDER,
+  drawerForScreen,
+  isActivityBarPosition,
+  isActivityDrawerId,
+} from './activityBar';
 import type {
+  ActivityBarPosition,
+  ActivityBarState,
+  ActivityDrawerId,
   Appearance,
   BootstrapData,
   Density,
@@ -68,6 +102,19 @@ export class AppState {
   projectsExpanded = $state(true);
   archivedExpanded = $state(false);
 
+  // Barre d'activité (style VS Code : bottom | side | top | hidden)
+  activityBarPosition = $state<ActivityBarPosition>('bottom');
+  activityDrawer = $state<ActivityDrawerId>('studio');
+  activityBarHiddenDrawers = $state<ActivityDrawerId[]>([]);
+  activityBarShowBadges = $state(true);
+  drawerScrollPositions = $state<Record<ActivityDrawerId, number>>({
+    studio: 0,
+    projects: 0,
+    agents: 0,
+    workspaces: 0,
+    activity: 0,
+  });
+
   // Panneau de travail partagé (défaut 500px droite / 300px bas, aligné egui)
   workPanelVisible = $state(false);
   workPanelDock = $state<DockSide>('right');
@@ -90,16 +137,18 @@ export class AppState {
   // Popovers, modales, toasts
   popover = $state<PopoverState | null>(null);
   createModalOpen = $state(false);
+  commandPaletteOpen = $state(false);
   createTitle = $state('');
   createPreview = $state<Record<string, unknown> | null>(null);
   createBusy = $state(false);
   syncingDrive = $state(false);
   driveProbeResult = $state<string | null>(null);
   toast = $state<{ kind: ToastKind; text: string } | null>(null);
-  contextToast = $state<{ title: string; subtitle: string; detail: string } | null>(null);
+  workPanelMedia = $state<{ path: string; name: string; kind: 'video' | 'image' | 'audio' | 'file' } | null>(null);
+  agentMessages = $state<AgentMessageEntry[]>([]);
+  projectsScreenTab = $state<'projects' | 'media' | 'import'>('projects');
 
   private toastTimer: number | null = null;
-  private contextToastTimer: number | null = null;
   private layoutTimer: number | null = null;
   private sidebarHoverTimer: number | null = null;
   private contextHoverOpenTimer: number | null = null;
@@ -175,6 +224,99 @@ export class AppState {
 
   get visibleStudioViews() {
     return STUDIO_VIEWS.filter((view) => this.isStudioViewVisible(view.id));
+  }
+
+  isActivityDrawerVisible(drawerId: ActivityDrawerId): boolean {
+    return !this.activityBarHiddenDrawers.includes(drawerId);
+  }
+
+  get visibleActivityDrawers(): ActivityDrawerId[] {
+    return ACTIVITY_DRAWER_ORDER.filter((id) => this.isActivityDrawerVisible(id));
+  }
+
+  applyActivityBarLayout(ab?: Partial<ActivityBarState> | null): void {
+    if (!ab || typeof ab !== 'object') return;
+    if (typeof ab.position === 'string' && isActivityBarPosition(ab.position)) {
+      this.activityBarPosition = ab.position;
+    }
+    if (Array.isArray(ab.hiddenDrawers)) {
+      const validHidden = ab.hiddenDrawers.filter(
+        (id): id is ActivityDrawerId => typeof id === 'string' && isActivityDrawerId(id),
+      );
+      this.activityBarHiddenDrawers =
+        validHidden.length >= ACTIVITY_DRAWER_ORDER.length
+          ? validHidden.filter((id) => id !== 'studio')
+          : validHidden;
+    }
+    if (typeof ab.showBadges === 'boolean') {
+      this.activityBarShowBadges = ab.showBadges;
+    }
+    if (
+      typeof ab.activeDrawer === 'string' &&
+      isActivityDrawerId(ab.activeDrawer) &&
+      !this.activityBarHiddenDrawers.includes(ab.activeDrawer)
+    ) {
+      this.activityDrawer = ab.activeDrawer;
+    } else if (!this.isActivityDrawerVisible(this.activityDrawer)) {
+      this.activityDrawer = this.visibleActivityDrawers[0] ?? 'studio';
+    }
+  }
+
+  setActivityBarPosition(position: ActivityBarPosition): void {
+    this.activityBarPosition = position;
+    this.closePopover();
+    this.persistLayout();
+  }
+
+  selectActivityDrawer(drawer: ActivityDrawerId, fromActivityBar = false): void {
+    if (!this.isActivityDrawerVisible(drawer)) {
+      this.activityBarHiddenDrawers = this.activityBarHiddenDrawers.filter((id) => id !== drawer);
+    }
+    if (
+      fromActivityBar &&
+      this.activityBarPosition === 'side' &&
+      this.sidebarOpen &&
+      this.activityDrawer === drawer
+    ) {
+      this.toggleSidebar();
+      return;
+    }
+    this.activityDrawer = drawer;
+    this.sidebarOpen = true;
+    this.sidebarHoverOpen = false;
+    this.sidebarHoverSuppressed = false;
+    this.persistLayout();
+  }
+
+  toggleActivityDrawerVisibility(drawer: ActivityDrawerId): void {
+    const currentlyVisible = this.isActivityDrawerVisible(drawer);
+    if (currentlyVisible) {
+      if (this.visibleActivityDrawers.length <= 1) {
+        this.notify('info', 'Au moins un tiroir doit rester visible.');
+        return;
+      }
+      this.activityBarHiddenDrawers = [...this.activityBarHiddenDrawers, drawer];
+      if (this.activityDrawer === drawer) {
+        this.activityDrawer = this.visibleActivityDrawers[0] ?? 'studio';
+      }
+    } else {
+      this.activityBarHiddenDrawers = this.activityBarHiddenDrawers.filter((id) => id !== drawer);
+    }
+    this.persistLayout();
+  }
+
+  setActivityBarShowBadges(show: boolean): void {
+    this.activityBarShowBadges = show;
+    this.persistLayout();
+  }
+
+  resetActivityBar(): void {
+    this.activityBarPosition = 'bottom';
+    this.activityDrawer = 'studio';
+    this.activityBarHiddenDrawers = [];
+    this.activityBarShowBadges = true;
+    this.persistLayout();
+    this.notify('success', 'Barre d’activité réinitialisée.');
   }
 
   get unresolvedIssueCount(): number {
@@ -267,6 +409,7 @@ export class AppState {
         this.workPanelExpanded = Boolean(snapshot.layout.panelExpanded);
         this.workPanelWidth = Math.min(840, Math.max(330, snapshot.layout.panelWidth || 500));
         this.workPanelHeight = Math.min(660, Math.max(170, snapshot.layout.panelHeight || 300));
+        this.applyActivityBarLayout(snapshot.layout.activityBar);
       }
       if (snapshot.studioViewOverrides && typeof snapshot.studioViewOverrides === 'object') {
         this.studioViewOverrides = snapshot.studioViewOverrides;
@@ -275,6 +418,7 @@ export class AppState {
         this.renderStatus = snapshot.renderStatus;
       }
       this.applyTheme();
+      this.syncActivityDrawerToScreen();
       const nextPid = snapshot.activeProject.projectId;
       void this.refreshHomeSummary();
       void this.refreshDiagnostics();
@@ -305,66 +449,21 @@ export class AppState {
   }
 
   async loadDossierList(): Promise<void> {
-    try {
-      const res = await bridge.call<{ dossiers: DossierSummary[] }>('dossier.list');
-      this.dossierList = res.dossiers ?? [];
-    } catch {
-      this.dossierList = [];
-    }
+    return loadDossierListAction(this);
   }
 
   async loadDossier(folderId?: string): Promise<void> {
-    const target = (folderId ?? this.activeProject.folderId).trim();
-    if (!target) {
-      this.dossierView = null;
-      this.dossierError = 'Aucun dossier projet actif.';
-      return;
-    }
-    this.dossierLoading = true;
-    this.dossierError = null;
-    try {
-      this.dossierView = await bridge.call<DossierView>('dossier.load', { folderId: target });
-    } catch (error) {
-      this.dossierView = null;
-      this.dossierError = error instanceof Error ? error.message : 'Chargement dossier impossible.';
-    } finally {
-      this.dossierLoading = false;
-    }
+    return loadDossierAction(this, folderId);
   }
 
   private handlePushEvent(event: string, payload: unknown): void {
-    if (event === 'projects.updated' && payload && typeof payload === 'object') {
-      this.data = payload as BootstrapData;
-      this.applyTheme();
-      void this.refreshHomeSummary();
-      return;
-    }
-    if (event === 'settings.changed' && this.data && payload && typeof payload === 'object') {
-      this.data.settings = payload as BootstrapData['settings'];
-      this.applyTheme();
-      return;
-    }
-    if (event === 'drive.changed' && this.data && payload && typeof payload === 'object') {
-      const drive = payload as Pick<BootstrapData['drive'], 'config' | 'detection'>;
-      this.data.drive.config = drive.config;
-      this.data.drive.detection = drive.detection;
-      return;
-    }
-    if (event === 'layout.changed' && payload && typeof payload === 'object') {
-      const layout = payload as BootstrapData['layout'];
-      this.workPanelVisible = Boolean(layout.panelVisible);
-      this.workPanelDock = layout.panelDock === 'bottom' ? 'bottom' : 'right';
-      this.workPanelExpanded = Boolean(layout.panelExpanded);
-      this.workPanelWidth = Math.min(840, Math.max(330, layout.panelWidth || this.workPanelWidth));
-      this.workPanelHeight = Math.min(660, Math.max(170, layout.panelHeight || this.workPanelHeight));
-      return;
-    }
-    if (event === 'studio.views.changed' && payload && typeof payload === 'object') {
-      this.studioViewOverrides = payload as StudioViewOverrides;
-      return;
-    }
-    if (event === 'studio.render.changed' && payload && typeof payload === 'object') {
-      this.renderStatus = payload as RenderStatus;
+    applyShellPushEvent(this, event, payload);
+  }
+
+  syncActivityDrawerToScreen(): void {
+    const targetDrawer = drawerForScreen(this.screen);
+    if (targetDrawer && this.isActivityDrawerVisible(targetDrawer)) {
+      this.activityDrawer = targetDrawer;
     }
   }
 
@@ -389,50 +488,39 @@ export class AppState {
     }, 3400);
   }
 
-  showContextToast(reason: string): void {
-    const meta = this.currentScreenMeta;
-    const project = this.activeProject.title || 'Aucun projet actif';
-    const link = this.activeProject.draftId ? `CapCut lié (${this.activeProject.draftId.slice(0, 8)}…)` : 'Sans liaison CapCut';
-    this.contextToast = {
-      title: 'CONTEXTE ACTIF',
-      subtitle: `${meta.label} · ${project}`,
-      detail: `${reason} — ${link}`,
-    };
-    if (this.contextToastTimer !== null) window.clearTimeout(this.contextToastTimer);
-    this.contextToastTimer = window.setTimeout(() => {
-      this.contextToast = null;
-    }, 3000);
-  }
-
   // ── Navigation ─────────────────────────────────────────────────────────────
   openScreen(screen: string): void {
     if (!isScreenId(screen)) return;
-    const changed = this.screen !== screen;
+    if (screen === 'import') {
+      this.openProjectsTab('import');
+      return;
+    }
     if (screen === 'browser' && this.screen !== 'browser') this.browserReturnScreen = this.screen;
     if (screen !== 'browser' && screen !== 'editing_studio' && screen !== 'hyperframes_studio') {
       this.lastNativeScreen = screen;
     }
     this.screen = screen;
     if (!this.openTabs.includes(screen)) this.openTabs = [...this.openTabs, screen];
+    this.syncActivityDrawerToScreen();
     this.closePopover();
     this.bumpPanelUsage(screen);
     void bridge.call('navigation.set_screen', { screen }).catch(() => undefined);
-    if (changed) this.showContextToast('Changement d’écran');
+  }
+
+  openProjectsTab(tab: 'projects' | 'media' | 'import'): void {
+    this.projectsScreenTab = tab;
+    this.openScreen('projects');
   }
 
   openStudioView(viewId: string): void {
-    const changed = this.screen !== 'editing_studio' || this.studioView !== viewId;
     this.studioView = viewId;
     this.screen = 'editing_studio';
     if (!this.openTabs.includes('editing_studio')) {
       this.openTabs = [...this.openTabs, 'editing_studio'];
     }
+    this.syncActivityDrawerToScreen();
     this.closePopover();
     void bridge.call('navigation.set_studio_view', { view: viewId }).catch(() => undefined);
-    if (changed) {
-      const label = STUDIO_VIEWS.find((v) => v.id === viewId)?.label ?? viewId;
-      this.showContextToast(`Vue Studio · ${label}`);
-    }
   }
 
   closeTab(screen: ScreenId): void {
@@ -442,6 +530,7 @@ export class AppState {
     this.openTabs = next.length > 0 ? next : ['home'];
     if (this.screen === screen) {
       this.screen = this.openTabs[Math.min(index, this.openTabs.length - 1)];
+      this.syncActivityDrawerToScreen();
       void bridge.call('navigation.set_screen', { screen: this.screen }).catch(() => undefined);
     }
   }
@@ -505,13 +594,23 @@ export class AppState {
   }
 
   openProjectsSidebar(): void {
+    if (!this.isActivityDrawerVisible('projects')) {
+      this.activityBarHiddenDrawers = this.activityBarHiddenDrawers.filter((id) => id !== 'projects');
+    }
+    this.activityDrawer = 'projects';
     this.sidebarOpen = true;
     this.sidebarHoverOpen = false;
     this.projectsExpanded = true;
     this.closePopover();
+    this.persistLayout();
   }
 
   toggleSearch(): void {
+    if (this.activityDrawer !== 'projects') {
+      this.openProjectsSidebar();
+      this.sidebarSearchOpen = true;
+      return;
+    }
     this.sidebarSearchOpen = !this.sidebarSearchOpen;
     if (!this.sidebarSearchOpen) this.sidebarSearchQuery = '';
   }
@@ -526,42 +625,11 @@ export class AppState {
 
   // ── Visibilité des vues du Studio (persistée SQLite) ───────────────────────
   async toggleStudioView(viewId: string): Promise<void> {
-    const nextVisible = !this.isStudioViewVisible(viewId);
-    const key = this.activeProject.projectId || '_global';
-    this.studioViewOverrides = {
-      ...this.studioViewOverrides,
-      [key]: { ...(this.studioViewOverrides[key] ?? {}), [viewId]: nextVisible },
-    };
-    if (!nextVisible && this.studioView === viewId) {
-      const firstVisible = this.visibleStudioViews[0];
-      if (firstVisible) this.openStudioView(firstVisible.id);
-    }
-    try {
-      const updated = await bridge.call<StudioViewOverrides>('studio.views.set_override', {
-        projectId: this.activeProject.projectId,
-        viewId,
-        visible: nextVisible,
-      });
-      this.studioViewOverrides = updated;
-    } catch (error) {
-      this.notify('error', error instanceof Error ? error.message : 'Sauvegarde des vues impossible.');
-    }
+    return toggleStudioViewAction(this, viewId);
   }
 
   async resetStudioViews(): Promise<void> {
-    const key = this.activeProject.projectId || '_global';
-    const next = { ...this.studioViewOverrides };
-    delete next[key];
-    this.studioViewOverrides = next;
-    try {
-      const updated = await bridge.call<StudioViewOverrides>('studio.views.reset_overrides', {
-        projectId: this.activeProject.projectId,
-      });
-      this.studioViewOverrides = updated;
-      this.notify('success', 'Règles automatiques des vues rétablies.');
-    } catch (error) {
-      this.notify('error', error instanceof Error ? error.message : 'Réinitialisation impossible.');
-    }
+    return resetStudioViewsAction(this);
   }
 
   // ── Panneau de travail partagé ─────────────────────────────────────────────
@@ -583,6 +651,12 @@ export class AppState {
           panelExpanded: this.workPanelExpanded,
           panelWidth: Math.round(this.workPanelWidth),
           panelHeight: Math.round(this.workPanelHeight),
+          activityBar: {
+            position: this.activityBarPosition,
+            activeDrawer: this.activityDrawer,
+            hiddenDrawers: [...this.activityBarHiddenDrawers],
+            showBadges: this.activityBarShowBadges,
+          },
         })
         .catch(() => undefined);
     }, 160);
@@ -758,6 +832,28 @@ export class AppState {
     };
   }
 
+  openPopoverAtPoint(
+    kind: PopoverKind,
+    x: number,
+    y: number,
+    extra: PopoverState['extra'] = null,
+    align: 'start' | 'end' = 'start',
+  ): void {
+    this.popover = {
+      kind,
+      left: Math.max(8, Math.min(x, window.innerWidth - 260)),
+      right: Math.max(8, window.innerWidth - x),
+      top: Math.min(y + 4, window.innerHeight - 140),
+      align,
+      anchorTop: y,
+      anchorBottom: y,
+      anchorLeft: x,
+      anchorRight: x,
+      extra,
+      transient: false,
+    };
+  }
+
   isRightAligned(kind: PopoverKind): boolean {
     return RIGHT_ALIGNED_POPOVERS.includes(kind);
   }
@@ -770,27 +866,27 @@ export class AppState {
 
   // ── Projets ────────────────────────────────────────────────────────────────
   async activateProject(projectId: string): Promise<void> {
-    const target = this.archivedProjects.find((p) => p.project_id === projectId);
-    if (target?.archived) return;
-    this.closePopover();
-    try {
-      await bridge.call('projects.activate', { projectId });
-      await this.bootstrap();
-      this.openScreen('editing_studio');
-      this.showContextToast('Projet actif changé');
-      this.notify('success', 'Projet actif mis à jour.');
-    } catch (error) {
-      this.notify('error', error instanceof Error ? error.message : 'Activation impossible.');
-    }
+    return activateProjectAction(this, projectId);
+  }
+
+  async setProjectArchived(projectId: string, archived: boolean): Promise<void> {
+    return setProjectArchivedAction(this, projectId, archived);
+  }
+
+  async pickAndOpenMediaInWorkPanel(): Promise<void> {
+    return pickAndOpenMediaInWorkPanelAction(this);
+  }
+
+  async openMediaInWorkPanel(
+    path: string,
+    name?: string,
+    kind?: 'video' | 'image' | 'audio' | 'file',
+  ): Promise<void> {
+    return openMediaInWorkPanelAction(this, path, name, kind);
   }
 
   openProjectFolder(folderId: string): void {
-    this.closePopover();
-    void bridge
-      .call('projects.open_explorer', { folderId })
-      .catch((error: unknown) =>
-        this.notify('error', error instanceof Error ? error.message : 'Ouverture impossible.'),
-      );
+    openProjectFolderAction(this, folderId);
   }
 
   copyText(text: string, message: string): void {
@@ -801,73 +897,32 @@ export class AppState {
 
   // ── Réglages ───────────────────────────────────────────────────────────────
   async setAppearance(appearance: Appearance): Promise<void> {
-    try {
-      await bridge.call('settings.update', { appearance });
-    } catch (error) {
-      this.notify('error', error instanceof Error ? error.message : 'Réglage impossible.');
-    }
+    return setAppearanceAction(this, appearance);
   }
 
   async setDensity(density: Density): Promise<void> {
-    try {
-      await bridge.call('settings.update', { density });
-    } catch (error) {
-      this.notify('error', error instanceof Error ? error.message : 'Réglage impossible.');
-    }
+    return setDensityAction(this, density);
   }
 
   async setBrowserRestoreTabs(value: boolean): Promise<void> {
-    try {
-      await bridge.call('settings.update', { browserRestoreTabs: value });
-    } catch (error) {
-      this.notify('error', error instanceof Error ? error.message : 'Réglage impossible.');
-    }
+    return setBrowserRestoreTabsAction(this, value);
   }
 
   async resetLayout(): Promise<void> {
-    try {
-      await bridge.call('layout.update', { reset: true });
-      this.notify('success', 'Disposition réinitialisée.');
-    } catch (error) {
-      this.notify('error', error instanceof Error ? error.message : 'Réinitialisation impossible.');
-    }
+    return resetLayoutAction(this);
   }
 
   // ── Google Drive ───────────────────────────────────────────────────────────
   async driveProbe(): Promise<void> {
-    try {
-      const result = await bridge.call<{ message?: string }>('drive.probe');
-      this.driveProbeResult = result?.message || 'Connexion Drive validée.';
-      this.notify('success', 'Test Drive réussi.');
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Test Drive impossible.';
-      this.driveProbeResult = message;
-      this.notify('error', message);
-    }
+    return driveProbeAction(this);
   }
 
   async driveSync(): Promise<void> {
-    if (this.syncingDrive) return;
-    this.syncingDrive = true;
-    this.closePopover();
-    try {
-      await bridge.call('drive.sync_now');
-      await this.bootstrap();
-      this.notify('success', 'Synchronisation Google Drive terminée.');
-    } catch (error) {
-      this.notify('error', error instanceof Error ? error.message : 'Synchronisation impossible.');
-    } finally {
-      this.syncingDrive = false;
-    }
+    return driveSyncAction(this);
   }
 
   driveOpen(): void {
-    this.closePopover();
-    void bridge
-      .call('drive.open_target')
-      .catch((error: unknown) =>
-        this.notify('error', error instanceof Error ? error.message : 'Ouverture impossible.'),
-      );
+    driveOpenAction(this);
   }
 
   async saveDriveConfig(config: {
@@ -876,12 +931,7 @@ export class AppState {
     fallbackToDesktop: boolean;
     desktopRootPath: string;
   }): Promise<void> {
-    try {
-      await bridge.call('drive.update_config', config);
-      this.notify('success', 'Paramètres Google Drive enregistrés.');
-    } catch (error) {
-      this.notify('error', error instanceof Error ? error.message : 'Enregistrement impossible.');
-    }
+    return saveDriveConfigAction(this, config);
   }
 
   openDataDir(): void {
@@ -908,38 +958,26 @@ export class AppState {
     this.createModalOpen = false;
   }
 
+  openCommandPalette(): void {
+    this.closePopover();
+    this.commandPaletteOpen = true;
+  }
+
+  closeCommandPalette(): void {
+    this.commandPaletteOpen = false;
+  }
+
+  toggleCommandPalette(): void {
+    if (this.commandPaletteOpen) this.closeCommandPalette();
+    else this.openCommandPalette();
+  }
+
   async previewCreate(): Promise<void> {
-    const title = this.createTitle.trim();
-    if (!title) return;
-    this.createBusy = true;
-    try {
-      this.createPreview = await bridge.call<Record<string, unknown>>('projects.preview_create', {
-        title,
-      });
-    } catch (error) {
-      this.notify('error', error instanceof Error ? error.message : 'Prévisualisation impossible.');
-    } finally {
-      this.createBusy = false;
-    }
+    return previewCreateAction(this);
   }
 
   async confirmCreate(): Promise<void> {
-    const title = this.createTitle.trim();
-    if (!title) return;
-    this.createBusy = true;
-    try {
-      await bridge.call('projects.create', { title });
-      this.createModalOpen = false;
-      this.createTitle = '';
-      this.createPreview = null;
-      await this.bootstrap();
-      this.openScreen('editing_studio');
-      this.notify('success', 'Projet créé et activé.');
-    } catch (error) {
-      this.notify('error', error instanceof Error ? error.message : 'Création impossible.');
-    } finally {
-      this.createBusy = false;
-    }
+    return confirmCreateAction(this);
   }
 }
 

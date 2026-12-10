@@ -7,7 +7,7 @@
 use super::protocol::PushEvent;
 use super::ws::EventHub;
 use crate::editing_studio::{CompositionRenderStatus, StudioStore, Workspace as StudioWorkspace};
-use eframe::egui;
+use crate::host_window::HostWakeup;
 use serde_json::{Value, json};
 use std::sync::{
     Arc, Mutex,
@@ -34,6 +34,8 @@ enum RenderCommand {
 pub struct RenderController {
     tx: Mutex<Option<Sender<RenderCommand>>>,
     hub: Option<Arc<EventHub>>,
+    cached_status: Arc<Mutex<Value>>,
+    subrender_state: Arc<Mutex<Value>>,
 }
 
 impl RenderController {
@@ -41,7 +43,81 @@ impl RenderController {
         Self {
             tx: Mutex::new(None),
             hub,
+            cached_status: Arc::new(Mutex::new(idle_status_json(""))),
+            subrender_state: Arc::new(Mutex::new(json!({
+                "pending": false,
+                "active": false,
+                "asset": Value::Null,
+            }))),
         }
+    }
+
+    pub fn cached_status_snapshot(&self, project_id: &str) -> Value {
+        let guard = self
+            .cached_status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let cached_pid = guard
+            .get("projectId")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        let running = guard
+            .get("running")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        if !running && cached_pid != project_id {
+            return idle_status_json(project_id);
+        }
+        guard.clone()
+    }
+
+    pub fn record_subrender_request(&self, project_id: &str, start_us: i64, end_us: i64) {
+        let mut guard = self
+            .subrender_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = json!({
+            "pending": true,
+            "active": false,
+            "project_id": project_id,
+            "start_us": start_us,
+            "end_us": end_us,
+            "asset": Value::Null,
+        });
+    }
+
+    pub fn clear_subrender(&self, project_id: &str) {
+        let mut guard = self
+            .subrender_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = json!({
+            "pending": false,
+            "active": false,
+            "project_id": project_id,
+            "start_us": 0,
+            "end_us": 0,
+            "asset": Value::Null,
+        });
+    }
+
+    pub fn subrender_snapshot(&self, project_id: &str) -> Value {
+        let guard = self
+            .subrender_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let cached_pid = guard
+            .get("project_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        if !cached_pid.is_empty() && cached_pid != project_id {
+            return json!({
+                "pending": false,
+                "active": false,
+                "asset": Value::Null,
+            });
+        }
+        guard.clone()
     }
 
     fn sender(&self) -> Result<Sender<RenderCommand>, String> {
@@ -54,9 +130,10 @@ impl RenderController {
         }
         let (tx, rx) = mpsc::channel::<RenderCommand>();
         let hub = self.hub.clone();
+        let cached_status = self.cached_status.clone();
         thread::Builder::new()
             .name("ui-v2-render-worker".to_owned())
-            .spawn(move || render_worker_loop(rx, hub))
+            .spawn(move || render_worker_loop(rx, hub, cached_status))
             .map_err(|error| format!("Impossible de lancer le contrôleur de rendu : {error}"))?;
         *guard = Some(tx.clone());
         Ok(tx)
@@ -146,9 +223,13 @@ impl RenderController {
     }
 }
 
-fn render_worker_loop(rx: mpsc::Receiver<RenderCommand>, hub: Option<Arc<EventHub>>) {
+fn render_worker_loop(
+    rx: mpsc::Receiver<RenderCommand>,
+    hub: Option<Arc<EventHub>>,
+    cached_status: Arc<Mutex<Value>>,
+) {
     let mut workspace = StudioWorkspace::default();
-    let headless_ctx = egui::Context::default();
+    let headless_ctx = HostWakeup::noop();
     let mut last_broadcast = String::new();
 
     loop {
@@ -166,6 +247,9 @@ fn render_worker_loop(rx: mpsc::Receiver<RenderCommand>, hub: Option<Arc<EventHu
             }) => {
                 let res = start_on_workspace(&mut workspace, &project_id, &composition_id);
                 if let Ok(ref payload) = res {
+                    *cached_status
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = payload.clone();
                     broadcast_if_changed(&hub, payload, &mut last_broadcast);
                 }
                 let _ = reply.send(res);
@@ -173,6 +257,9 @@ fn render_worker_loop(rx: mpsc::Receiver<RenderCommand>, hub: Option<Arc<EventHu
             Ok(RenderCommand::Cancel { reply }) => {
                 workspace.cancel_composition_render();
                 let payload = serialize_workspace_status(&workspace, &workspace.project_id);
+                *cached_status
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = payload.clone();
                 broadcast_if_changed(&hub, &payload, &mut last_broadcast);
                 let _ = reply.send(payload);
             }
@@ -189,6 +276,9 @@ fn render_worker_loop(rx: mpsc::Receiver<RenderCommand>, hub: Option<Arc<EventHu
         {
             workspace.poll_composition_render(&headless_ctx);
             let payload = serialize_workspace_status(&workspace, &workspace.project_id);
+            *cached_status
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = payload.clone();
             broadcast_if_changed(&hub, &payload, &mut last_broadcast);
         }
     }
@@ -270,14 +360,26 @@ fn idle_status_json(project_id: &str) -> Value {
 pub fn handle_work_area_subrender(
     project_id: &str,
     params: &serde_json::Value,
+    context: &super::handlers::BridgeContext,
     events: &mut Vec<super::protocol::PushEvent>,
 ) -> Result<serde_json::Value, (&'static str, String)> {
     let pid = project_id.trim();
     if pid.is_empty() {
         return Err(("invalid_params", "Aucun projet actif".to_owned()));
     }
-    let start_us = params.get("start_us").and_then(|v| v.as_i64()).unwrap_or(0);
-    let end_us = params.get("end_us").and_then(|v| v.as_i64()).unwrap_or(0);
+    let start_us = params
+        .get("start_us")
+        .or_else(|| params.get("inUs"))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let end_us = params
+        .get("end_us")
+        .or_else(|| params.get("outUs"))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    context
+        .render_controller
+        .record_subrender_request(pid, start_us, end_us);
     events.push(super::protocol::PushEvent::new(
         "studio.work_area.subrender_requested",
         serde_json::json!({ "project_id": pid, "start_us": start_us, "end_us": end_us }),

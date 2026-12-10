@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
   import WorkPanelDossier from './WorkPanelDossier.svelte';
+  import WorkPanelMediaViewer from './WorkPanelMediaViewer.svelte';
   import NavigatorWorkspace from './browser/NavigatorWorkspace.svelte';
   import { bridge } from '../lib/ipc';
   import { app } from '../lib/state.svelte';
@@ -23,7 +24,6 @@
     { id: 'journal', label: 'Journal', icon: 'file' },
     { id: 'ports', label: 'Ports', icon: 'views' },
     { id: 'terminal', label: 'Terminal', icon: 'terminal' },
-    { id: 'artifact_preview', label: 'Aperçu vidéo', icon: 'play' },
     { id: 'media_viewer', label: 'Visionneuse média', icon: 'image' },
   ];
 
@@ -165,6 +165,27 @@
           {/each}
         </div>
 
+        {#if app.agentMessages.length > 0}
+          <div class="wp-section-label">Messages des agents</div>
+          <div class="wp-agent-messages" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px;">
+            {#each app.agentMessages.slice(0, 5) as msg, idx (msg.message_id ?? idx)}
+              <div class="empty-box" style="text-align:left;padding:8px 10px;">
+                <div style="font-size:11px;font-weight:700;color:var(--accent);">{msg.agent_id || 'Agent'}</div>
+                {#if msg.text}
+                  <div style="font-size:12px;color:var(--text);margin-top:2px;">{msg.text}</div>
+                {/if}
+                {#if msg.links && msg.links.length > 0}
+                  <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;">
+                    {#each msg.links as link (link.url)}
+                      <a href={link.url} target="_blank" rel="noreferrer" class="wp-link-btn">{link.label}</a>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
+            {/each}
+          </div>
+        {/if}
+
         <div class="wp-section-label">En bref</div>
         <div class="wp-section-head">
           <span class="wp-section-label">Activité récente</span>
@@ -255,17 +276,8 @@
           </form>
         {/each}
 
-      {:else if app.workPanelActiveTab === 'artifact_preview'}
-        <div class="wp-section-head">
-          <span class="wp-section-label">Aperçu vidéo</span>
-        </div>
-        <div class="empty-box">Sélectionnez un artefact vidéo pour l’aperçu dans le panneau partagé.</div>
-
-      {:else if app.workPanelActiveTab === 'media_viewer'}
-        <div class="wp-section-head">
-          <span class="wp-section-label">Visionneuse média</span>
-        </div>
-        <div class="empty-box">Sélectionnez une image ou une vidéo pour l’inspecter ici.</div>
+      {:else if app.workPanelActiveTab === 'artifact_preview' || app.workPanelActiveTab === 'media_viewer'}
+        <WorkPanelMediaViewer />
 
       {:else if app.workPanelActiveTab === 'journal'}
         <div class="wp-section-head">

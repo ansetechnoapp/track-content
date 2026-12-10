@@ -136,14 +136,6 @@ pub fn load_project_audio_results(project_id: &str) -> Result<Vec<ProjectAudioRe
     Ok(results)
 }
 
-pub fn record_project_audio_approval(
-    result: &ProjectAudioResult,
-    project_id: &str,
-    composition_id: &str,
-) -> Result<ProjectAudioReviewDecision, String> {
-    record_project_audio_decision(result, project_id, composition_id, "approved")
-}
-
 /// Persists a Studio audio review decision (`pending`, `approved`, or `rejected`)
 /// against the verified project audio receipt on disk.
 pub fn record_project_audio_decision(
@@ -189,81 +181,6 @@ pub fn record_project_audio_decision(
         audio_sha256: result.audio.sha256.clone(),
         composition_id: composition_id.to_owned(),
         decision: decision_value.to_owned(),
-        decided_at: format!(
-            "{:020}",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_err(|error| format!("Horloge système indisponible : {error}"))?
-                .as_nanos()
-        ),
-    };
-    write_review_decision(&result.receipt_path, &decision)?;
-    Ok(decision)
-}
-
-pub fn verify_project_audio_approval(
-    result: &ProjectAudioResult,
-    project_id: &str,
-    composition_id: &str,
-) -> Result<(), String> {
-    if result.project_id != project_id {
-        return Err("Le rendu appartient à un autre projet.".to_owned());
-    }
-    let root = crate::project_root::discover_canonical_project_root()?;
-    let projects = crate::project_registry_sync::read_canonical_projects(&[])?;
-    let project = projects
-        .into_iter()
-        .find(|project| project.project_id == project_id && !project.archived)
-        .ok_or_else(|| {
-            "Le projet du reçu n’est plus actif dans le registre canonique.".to_owned()
-        })?;
-    let project_folder = canonical_regular_directory(&root.join(&project.folder_id), &root)?;
-    let current = load_one_result(
-        &result.receipt_path,
-        &project_folder,
-        project_id,
-        &project.folder_id,
-    )?;
-    if current.request_id != result.request_id || current.audio.sha256 != result.audio.sha256 {
-        return Err(
-            "Le rendu a changé depuis son écoute; actualise la liste et écoute-le à nouveau."
-                .to_owned(),
-        );
-    }
-    let decisions = read_review_decisions(
-        &result.receipt_path,
-        project_id,
-        &result.request_id,
-        &result.audio.sha256,
-    )?;
-    let approved = decisions
-        .iter()
-        .max_by(|left, right| left.decided_at.cmp(&right.decided_at))
-        .is_some_and(|decision| {
-            decision.decision == "approved" && decision.composition_id == composition_id
-        });
-    if !approved {
-        return Err(
-            "La validation Studio ne correspond plus à ce projet, ce montage et ce MP3.".to_owned(),
-        );
-    }
-    Ok(())
-}
-
-pub fn record_project_audio_insertion(
-    result: &ProjectAudioResult,
-    project_id: &str,
-    composition_id: &str,
-) -> Result<ProjectAudioReviewDecision, String> {
-    verify_project_audio_approval(result, project_id, composition_id)?;
-    let decision = ProjectAudioReviewDecision {
-        format: REVIEW_FORMAT.to_owned(),
-        schema_version: 1,
-        project_id: project_id.to_owned(),
-        request_id: result.request_id.clone(),
-        audio_sha256: result.audio.sha256.clone(),
-        composition_id: composition_id.to_owned(),
-        decision: "inserted".to_owned(),
         decided_at: format!(
             "{:020}",
             SystemTime::now()

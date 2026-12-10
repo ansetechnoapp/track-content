@@ -739,6 +739,7 @@ fn split_passage_into_beats(
 /// Copies the research track (`candidates`, referenced `passages`, and active
 /// `placements`) from `source` into `target` so a research track can be copied
 /// from one chronology to another and vice versa.
+#[cfg(test)]
 pub fn copy_visual_research_to_document(
     source: &ScriptVisualDocument,
     target: &mut ScriptVisualDocument,

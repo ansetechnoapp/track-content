@@ -1,9 +1,11 @@
 //! Embedded local HTTP/1.1 + WebSocket bridge serving UI v2 assets, secure media streaming, and Rust RPC.
 
 pub mod handlers;
+pub mod inspect;
 pub mod drive;
 pub mod home;
 pub mod browser;
+pub(crate) mod cli_notify;
 pub mod hyperframes;
 pub mod protocol;
 pub mod studio_audio;
@@ -59,10 +61,45 @@ pub struct UiBridgeServer {
     browser_state: SharedBrowserHostState,
     hyperframes_state: SharedHyperframesHostState,
     shutdown: Arc<AtomicBool>,
+    session_file: Option<PathBuf>,
 }
 
 impl UiBridgeServer {
+    pub fn ui_live_state_snapshot(&self) -> serde_json::Value {
+        self.context
+            .ui_live_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn context_render_status(&self, project_id: &str) -> serde_json::Value {
+        self.context
+            .render_controller
+            .cached_status_snapshot(project_id)
+    }
+
+    pub fn context_subrender_status(&self, project_id: &str) -> serde_json::Value {
+        self.context
+            .render_controller
+            .subrender_snapshot(project_id)
+    }
+
+    pub fn context_silence_summary(&self, project_id: &str) -> serde_json::Value {
+        self.context
+            .silence_jobs
+            .latest_summary_for_project(project_id)
+    }
+
     pub fn start() -> Result<Self, String> {
+        Self::start_with_options(true)
+    }
+
+    pub fn start_ephemeral() -> Result<Self, String> {
+        Self::start_with_options(false)
+    }
+
+    fn start_with_options(write_session_file: bool) -> Result<Self, String> {
         let listener = TcpListener::bind(("127.0.0.1", 0))
             .map_err(|error| format!("Impossible de démarrer le serveur UI v2 : {error}"))?;
         listener
@@ -113,7 +150,7 @@ impl UiBridgeServer {
             })
             .map_err(|error| format!("Impossible de lancer le thread UI v2 : {error}"))?;
 
-        Ok(Self {
+        let mut server = Self {
             port,
             token,
             context,
@@ -122,7 +159,12 @@ impl UiBridgeServer {
             browser_state,
             hyperframes_state,
             shutdown,
-        })
+            session_file: None,
+        };
+        if write_session_file {
+            server.session_file = write_ui_v2_session_receipt(port, &server.token, &server.entry_url(None));
+        }
+        Ok(server)
     }
 
     pub fn entry_url(&self, dev_url: Option<&str>) -> String {
@@ -158,6 +200,57 @@ impl UiBridgeServer {
             .clone()
     }
 
+    pub fn session_snapshot(&self) -> handlers::BridgeSessionState {
+        self.context
+            .session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn context(&self) -> Arc<handlers::BridgeContext> {
+        Arc::clone(&self.context)
+    }
+
+    pub fn hub(&self) -> Arc<EventHub> {
+        self.context
+            .hub
+            .as_ref()
+            .expect("UiBridgeServer hub")
+            .clone()
+    }
+
+    pub fn native_audio(&self) -> crate::ui_v2::native_audio_host::SharedNativeAudioHost {
+        Arc::clone(&self.context.native_audio)
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    pub fn take_ui_live_ack(&self, request_id: &str) -> Option<Result<serde_json::Value, String>> {
+        self.context
+            .ui_live_acks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(request_id)
+    }
+
+    pub fn has_ws_clients(&self) -> bool {
+        self.context
+            .hub
+            .as_ref()
+            .is_some_and(|hub| hub.client_count() > 0)
+    }
+
+    pub fn set_agent_live_status(&self, status: serde_json::Value) {
+        *self
+            .context
+            .agent_live_status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = status;
+    }
+
     pub fn drain_window_commands(&self) -> Vec<WindowCommand> {
         self.window_rx.try_iter().collect()
     }
@@ -190,6 +283,66 @@ impl UiBridgeServer {
 impl Drop for UiBridgeServer {
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::Release);
+        if let Some(path) = self.session_file.take() {
+            remove_ui_v2_session_receipt_if_owned(&path, std::process::id(), self.port);
+        }
+    }
+}
+
+/// Runs the local UI v2 HTTP/WS bridge without opening a native window.
+/// Prints a single JSON line with connection details on stdout and stays alive until stdin closes.
+pub fn run_bridge_only(dev_url: Option<String>) -> Result<(), String> {
+    let server = UiBridgeServer::start_ephemeral()?;
+    let entry_url = server.entry_url(dev_url.as_deref());
+    let payload = serde_json::json!({
+        "schema_version": 1,
+        "ok": true,
+        "pid": std::process::id(),
+        "port": server.port,
+        "token": server.token,
+        "entry_url": entry_url,
+    });
+    println!("{payload}");
+    let _ = std::io::stdout().flush();
+
+    let mut stdin = std::io::stdin().lock();
+    let mut buf = [0u8; 64];
+    loop {
+        match stdin.read(&mut buf) {
+            Ok(0) => break,
+            Ok(_) => continue,
+            Err(_) => break,
+        }
+    }
+    Ok(())
+}
+
+fn write_ui_v2_session_receipt(port: u16, token: &str, entry_url: &str) -> Option<PathBuf> {
+    let root = crate::desktop_data::root().ok()?;
+    let path = root.join("ui-v2-session.json");
+    let payload = serde_json::json!({
+        "schema_version": 1,
+        "pid": std::process::id(),
+        "port": port,
+        "token": token,
+        "entry_url": entry_url,
+    });
+    let bytes = serde_json::to_vec_pretty(&payload).ok()?;
+    let _ = fs::write(&path, bytes);
+    Some(path)
+}
+
+fn remove_ui_v2_session_receipt_if_owned(path: &Path, pid: u32, port: u16) {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return;
+    };
+    let same_pid = value.get("pid").and_then(serde_json::Value::as_u64) == Some(u64::from(pid));
+    let same_port = value.get("port").and_then(serde_json::Value::as_u64) == Some(u64::from(port));
+    if same_pid && same_port {
+        let _ = fs::remove_file(path);
     }
 }
 
@@ -351,7 +504,7 @@ fn handle_connection(
             return;
         }
         let raw_media_path = query_param(query, "path").unwrap_or_default();
-        serve_local_media(&mut out, &raw_media_path, &range_header);
+        serve_local_media(&mut out, &raw_media_path, &range_header, &context);
         return;
     }
 
@@ -367,6 +520,93 @@ fn handle_connection(
             return;
         }
         handle_media_drop_upload(&mut reader, &mut out, query, content_length, &hub);
+        return;
+    }
+
+    if method == "POST" && path == "/api/internal/notify" {
+        if header_token != expected_token {
+            let _ = write_http_response(
+                &mut out,
+                403,
+                "Forbidden",
+                "application/json; charset=utf-8",
+                br#"{"ok":false,"error":{"code":"forbidden","message":"Jeton invalide"}}"#,
+            );
+            return;
+        }
+        if content_length > 64 * 1024 {
+            let _ = write_http_response(
+                &mut out,
+                413,
+                "Payload Too Large",
+                "application/json; charset=utf-8",
+                br#"{"ok":false,"error":{"code":"too_large","message":"Notification trop volumineuse"}}"#,
+            );
+            return;
+        }
+        let mut body = vec![0u8; content_length as usize];
+        if reader.read_exact(&mut body).is_err() {
+            let _ = write_http_response(
+                &mut out,
+                400,
+                "Bad Request",
+                "application/json; charset=utf-8",
+                br#"{"ok":false,"error":{"code":"bad_request","message":"Corps de notification invalide"}}"#,
+            );
+            return;
+        }
+        if let Ok(payload) = serde_json::from_slice::<serde_json::Value>(&body) {
+            let event_name = payload
+                .get("event")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let deleted = payload
+                .get("deleted")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let project_id = payload
+                .get("projectId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let composition_id = payload
+                .get("compositionId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if event_name == "studio.composition.updated"
+                && !deleted
+                && !project_id.trim().is_empty()
+                && !composition_id.trim().is_empty()
+            {
+                context
+                    .native_audio
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .invalidate_composition(composition_id);
+                if let Ok(store) = crate::editing_studio::StudioStore::open()
+                    && let Ok(list) = store.list_compositions(project_id)
+                    && let Some(composition) = list.into_iter().find(|c| c.composition_id == composition_id)
+                {
+                    hub.broadcast(&protocol::PushEvent::new(
+                        "studio.composition.updated",
+                        serde_json::json!({
+                            "projectId": project_id,
+                            "composition": composition,
+                            "source": "cli",
+                        }),
+                    ));
+                }
+            } else if !event_name.trim().is_empty() {
+                hub.broadcast(&protocol::PushEvent::new(&event_name, payload));
+            }
+        }
+        let _ = write_http_response(
+            &mut out,
+            200,
+            "OK",
+            "application/json; charset=utf-8",
+            br#"{"ok":true}"#,
+        );
         return;
     }
 
@@ -586,9 +826,14 @@ fn sanitize_drop_filename(raw: &str) -> String {
     }
 }
 
-fn serve_local_media(stream: &mut TcpStream, raw_path: &str, range_header: &str) {
+fn serve_local_media(
+    stream: &mut TcpStream,
+    raw_path: &str,
+    range_header: &str,
+    context: &BridgeContext,
+) {
     let resolved = crate::project_media_paths::resolve_existing_media_path(raw_path);
-    if !resolved.is_file() || !is_allowed_ui_media_path(&resolved) {
+    if !resolved.is_file() || !is_allowed_ui_media_path(&resolved, context) {
         let _ = write_http_response(
             stream,
             404,
@@ -662,8 +907,11 @@ fn serve_local_media(stream: &mut TcpStream, raw_path: &str, range_header: &str)
     let _ = stream.flush();
 }
 
-fn is_allowed_ui_media_path(path: &Path) -> bool {
+pub(crate) fn is_allowed_ui_media_path(path: &Path, context: &BridgeContext) -> bool {
     if crate::project_media_paths::is_allowed_media_path(path) {
+        return true;
+    }
+    if context.is_picked_media_path(path) {
         return true;
     }
     if let Ok(canonical) = path.canonicalize()
@@ -970,5 +1218,80 @@ mod tests {
         let mut media_resp = String::new();
         media_stream.read_to_string(&mut media_resp).unwrap();
         assert!(media_resp.contains("403 Forbidden"));
+    }
+
+    #[test]
+    fn internal_notify_rejects_missing_token_and_broadcasts_valid_event() {
+        let server = UiBridgeServer::start_ephemeral().expect("start ephemeral bridge");
+        let body = r#"{"event":"projects.updated","projectId":"proj-1","source":"cli"}"#;
+
+        let mut bad_stream =
+            TcpStream::connect(("127.0.0.1", server.port)).expect("connect bad notify");
+        let bad_req = format!(
+            "POST /api/internal/notify HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        bad_stream.write_all(bad_req.as_bytes()).unwrap();
+        let mut bad_resp = String::new();
+        bad_stream.read_to_string(&mut bad_resp).unwrap();
+        assert!(bad_resp.contains("403 Forbidden"));
+
+        let rx = server.hub().subscribe();
+        let mut ok_stream =
+            TcpStream::connect(("127.0.0.1", server.port)).expect("connect ok notify");
+        let ok_req = format!(
+            "POST /api/internal/notify HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Ui-Token: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            server.token,
+            body.len()
+        );
+        ok_stream.write_all(ok_req.as_bytes()).unwrap();
+        let mut ok_resp = String::new();
+        ok_stream.read_to_string(&mut ok_resp).unwrap();
+        assert!(ok_resp.contains("200 OK"));
+        assert!(ok_resp.contains(r#""ok":true"#));
+        let pushed = rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("expected PushEvent on EventHub");
+        assert!(pushed.contains("projects.updated"));
+        assert!(pushed.contains("proj-1"));
+    }
+
+    #[test]
+    fn desktop_inspect_rpc_returns_structured_host_state() {
+        let server = UiBridgeServer::start_ephemeral().expect("start ephemeral bridge");
+        let req = crate::ui_bridge::protocol::RpcRequest {
+            id: "test-inspect".to_owned(),
+            method: "desktop.inspect".to_owned(),
+            params: serde_json::json!({}),
+        };
+        let (resp, _events) = handlers::dispatch(&req, &server.context);
+        assert!(resp.ok);
+        let result = resp.result.expect("desktop.inspect result");
+        assert_eq!(result["schema_version"], 1);
+        assert_eq!(result["ui_host"], "ui_v2_tao");
+        assert_eq!(result["bridge_port"], server.port);
+        assert!(result.get("active_screen").is_some());
+        assert!(result.get("native_audio").is_some());
+    }
+
+    #[test]
+    fn open_media_file_rejects_paths_outside_allowed_roots() {
+        let tmp_path = std::env::temp_dir().join(format!(
+            "track_content_s1_sandbox_{}.mp4",
+            std::process::id()
+        ));
+        std::fs::write(&tmp_path, b"dummy").expect("write temp file");
+        let server = UiBridgeServer::start_ephemeral().expect("start ephemeral bridge");
+        let req = crate::ui_bridge::protocol::RpcRequest {
+            id: "test-open-media-forbidden".to_owned(),
+            method: "work_panel.open_media_file".to_owned(),
+            params: serde_json::json!({ "path": tmp_path.to_string_lossy() }),
+        };
+        let (resp, _events) = handlers::dispatch(&req, &server.context);
+        assert!(!resp.ok);
+        let err = resp.error.expect("expected error");
+        assert_eq!(err.code, "forbidden_path");
+        assert!(!server.context.is_picked_media_path(&tmp_path));
+        let _ = std::fs::remove_file(&tmp_path);
     }
 }

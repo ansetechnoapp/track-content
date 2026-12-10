@@ -11,7 +11,7 @@ export interface StudioView {
 export const STUDIO_VIEWS: StudioView[] = [
   { id: 'montage_video', label: 'Montage vidéo', icon: 'production', detail: 'Rushs · coupes · titres · son' },
   { id: 'reference_comparison', label: 'Comparaison', icon: 'layout', detail: 'Montage · exemples 1–4' },
-  { id: 'timeline', label: 'Timeline', icon: 'timeline', detail: 'Motion · Vector · Courbes · Masques' },
+  { id: 'timeline', label: 'Motion & Vector', icon: 'timeline', detail: 'Motion · Vector · Courbes · Masques' },
   { id: 'text_audio_workshop', label: 'Texte', icon: 'text', detail: 'Script · passages · revue' },
   { id: 'audio_workshop', label: 'Audio', icon: 'mic', detail: 'Sources · mixage · ancres · pauses' },
   { id: 'script_visuals', label: 'Visuels', icon: 'media', detail: 'Recherche · correspondance · synchronisation' },
@@ -19,6 +19,19 @@ export const STUDIO_VIEWS: StudioView[] = [
   { id: 'code_artefacts', label: 'Code & Artefacts', icon: 'terminal', detail: 'Code de fabrication & hygiène disque' },
   { id: 'frame_review', label: 'Frame sélectionnée', icon: 'frame', detail: 'Direction · commentaires' },
   { id: 'video_review', label: 'Lecteur vidéo', icon: 'play', detail: 'Lecture · revue' },
+];
+
+export interface StudioViewPhase {
+  id: 'prepare' | 'edit' | 'review' | 'clean';
+  label: string;
+  viewIds: readonly string[];
+}
+
+export const STUDIO_VIEW_PHASES: readonly StudioViewPhase[] = [
+  { id: 'prepare', label: 'Préparer', viewIds: ['text_audio_workshop', 'audio_workshop', 'script_visuals', 'rhythm'] },
+  { id: 'edit', label: 'Monter & Animer', viewIds: ['montage_video', 'timeline'] },
+  { id: 'review', label: 'Contrôler', viewIds: ['reference_comparison', 'frame_review', 'video_review'] },
+  { id: 'clean', label: 'Nettoyer', viewIds: ['code_artefacts'] },
 ];
 
 export const RHYTHM_TABS = [
@@ -355,6 +368,7 @@ export const WORK_PANEL_TABS: WorkPanelTab[] = [
   { id: 'journal', label: 'Journal', desc: 'Suivre le journal des services' },
   { id: 'ports', label: 'Ports', desc: 'Repérer les ports locaux actifs' },
   { id: 'dossier', label: 'Dossier & Prompts', desc: 'Consulter le plan, les prompts et le script éditorial' },
+  { id: 'media_viewer', label: 'Visionneuse média', desc: 'Inspecter une vidéo, image ou audio locale' },
 ];
 
 export const SCREEN_META: Record<ScreenId, { label: string; icon: string }> = {
@@ -364,7 +378,7 @@ export const SCREEN_META: Record<ScreenId, { label: string; icon: string }> = {
   production: { label: 'Nouvelle production', icon: 'production' },
   settings: { label: 'Paramètres', icon: 'settings' },
   browser: { label: 'Navigateur', icon: 'browser' },
-  motion: { label: 'Motion natif', icon: 'timeline' },
+  motion: { label: 'Bibliothèque Motion', icon: 'timeline' },
   hyperframes_studio: { label: 'HyperFrames Studio', icon: 'play' },
   projects: { label: 'Projets & Médias', icon: 'folder' },
   import: { label: 'Importer les projets', icon: 'folder' },

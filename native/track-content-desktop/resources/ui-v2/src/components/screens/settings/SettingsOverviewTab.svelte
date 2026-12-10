@@ -242,15 +242,16 @@
     font-weight: 600;
     padding: 3px 9px;
     border-radius: 999px;
-    background: rgba(148, 163, 184, 0.16);
+    background: var(--bg-surface);
+    color: var(--text-secondary);
   }
   .badge.ok {
-    background: rgba(34, 197, 94, 0.16);
-    color: #4ade80;
+    background: var(--success-soft);
+    color: var(--success);
   }
   .badge.warn {
-    background: rgba(245, 158, 11, 0.16);
-    color: #fbbf24;
+    background: var(--warning-soft);
+    color: var(--warning);
   }
   .kv-list {
     display: flex;
@@ -265,7 +266,7 @@
     font-size: 12px;
   }
   .k {
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-muted);
   }
   .v {
     text-align: right;
@@ -279,7 +280,7 @@
     padding: 8px 0;
     font-size: 13px;
     cursor: pointer;
-    border-top: 1px solid var(--border, rgba(148, 163, 184, 0.14));
+    border-top: 1px solid var(--separator);
   }
   .btn-row {
     display: flex;
@@ -292,12 +293,12 @@
   }
   .setting-label {
     font-size: 12px;
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-muted);
     margin-bottom: 6px;
   }
   .seg-group {
     display: inline-flex;
-    border: 1px solid var(--border, rgba(148, 163, 184, 0.25));
+    border: 1px solid var(--separator);
     border-radius: 8px;
     overflow: hidden;
   }
@@ -310,8 +311,8 @@
     cursor: pointer;
   }
   .seg-item.active {
-    background: var(--accent, #3b82f6);
-    color: #fff;
+    background: var(--accent);
+    color: var(--accent-fg);
   }
   .project-row {
     display: flex;
@@ -332,13 +333,13 @@
     font-size: 11px;
     padding: 4px 10px;
     border-radius: 999px;
-    border: 1px solid var(--border, rgba(148, 163, 184, 0.25));
-    background: var(--surface-2, rgba(15, 23, 42, 0.5));
+    border: 1px solid var(--separator);
+    background: var(--bg-surface);
     color: inherit;
     cursor: pointer;
   }
   .pill:hover {
-    border-color: var(--accent, #3b82f6);
+    border-color: var(--accent);
   }
   .data-dir-row {
     display: flex;
@@ -347,7 +348,7 @@
     flex-wrap: wrap;
     font-size: 12px;
     padding-top: 10px;
-    border-top: 1px solid var(--border, rgba(148, 163, 184, 0.14));
+    border-top: 1px solid var(--separator);
   }
   .path {
     flex: 1;

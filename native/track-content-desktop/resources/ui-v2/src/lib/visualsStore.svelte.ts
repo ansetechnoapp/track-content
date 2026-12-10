@@ -61,7 +61,35 @@ export class VisualsStore {
   researchTrackLocked = $state(false);
   researchTrackVisible = $state(true);
 
-  private cache = new Map<string, { payload: VisualsStatePayload; fetchedAt: number }>();
+  private cache = new Map<string, { payload: VisualsStatePayload; fetchedAt: number; compositionRevision: number }>();
+  private eventSubscribed = false;
+
+  private currentCompositionRevision(): number {
+    return studio.activeComp?.revision ?? -1;
+  }
+
+  private initRealtimeSync(): void {
+    if (this.eventSubscribed) return;
+    this.eventSubscribed = true;
+    bridge.onEvent((event, payload) => {
+      if (event !== 'studio.composition.updated') return;
+      const msg = (payload && typeof payload === 'object' ? payload : {}) as { projectId?: string };
+      for (const [k, v] of this.cache.entries()) {
+        if (!msg.projectId || k.startsWith(`${msg.projectId}::`)) {
+          this.cache.set(k, { ...v, compositionRevision: -1 });
+        }
+      }
+      if (
+        (!msg.projectId || msg.projectId === app.activeProject.projectId) &&
+        app.isStudio &&
+        app.studioView === 'script_visuals' &&
+        !this.busy &&
+        !studio.timelineDragActive
+      ) {
+        void this.ensureLoaded(app.activeProject.projectId, studio.activeCompId, true);
+      }
+    });
+  }
   private activeKey = '';
   private inFlightKey: string | null = null;
   private inFlightPromise: Promise<void> | null = null;
@@ -121,6 +149,7 @@ export class VisualsStore {
       return;
     }
     const cid = compositionId || '';
+    this.initRealtimeSync();
     const key = this.cacheKey(pid, cid);
     const cached = this.cache.get(key);
     const switched = key !== this.activeKey;
@@ -136,7 +165,8 @@ export class VisualsStore {
       this.hydrateResponse(cached.payload);
     }
 
-    if (!force && cached && Date.now() - cached.fetchedAt < CACHE_FRESH_MS) {
+    const currentRev = this.currentCompositionRevision();
+    if (!force && cached && cached.compositionRevision === currentRev && Date.now() - cached.fetchedAt < CACHE_FRESH_MS) {
       return;
     }
     if (this.inFlightPromise && this.inFlightKey === key) {
@@ -151,7 +181,7 @@ export class VisualsStore {
           projectId: pid,
           compositionId: cid || undefined,
         });
-        this.cache.set(key, { payload: response, fetchedAt: Date.now() });
+        this.cache.set(key, { payload: response, fetchedAt: Date.now(), compositionRevision: this.currentCompositionRevision() });
         if (this.activeKey === key) {
           this.hydrateResponse(response);
         }

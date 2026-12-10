@@ -827,7 +827,7 @@ pub fn handle_share_instant(project_id: &str, params: &Value) -> RpcResult {
         "video_review.share",
         "Le timecode exact de cette image n’est pas disponible.".to_owned(),
     ))?;
-    let receipt = crate::app::share_review_instant_sync(
+    let receipt = crate::services::context_share::share_review_instant_sync(
         &project_title,
         project_id,
         &render_id,

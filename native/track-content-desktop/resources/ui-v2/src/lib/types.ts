@@ -16,6 +16,16 @@ export type DockSide = 'right' | 'bottom';
 export type Appearance = 'dark' | 'light' | 'auto';
 export type Density = 'standard' | 'compact';
 
+export type ActivityBarPosition = 'bottom' | 'side' | 'top' | 'hidden';
+export type ActivityDrawerId = 'studio' | 'projects' | 'agents' | 'workspaces' | 'activity';
+
+export interface ActivityBarState {
+  position: ActivityBarPosition;
+  activeDrawer: ActivityDrawerId;
+  hiddenDrawers: ActivityDrawerId[];
+  showBadges: boolean;
+}
+
 export interface ProjectRow {
   folder_id: string;
   project_id: string;
@@ -33,6 +43,7 @@ export interface LayoutState {
   panelExpanded: boolean;
   panelWidth: number;
   panelHeight: number;
+  activityBar?: ActivityBarState;
 }
 
 export interface ActiveProject {
@@ -165,8 +176,6 @@ export interface BootstrapData {
     name: string;
     version: string;
     uiMode: string;
-    backupBranch: string;
-    backupCommit: string;
     dataDir: string;
     bridgePort?: number;
   };
@@ -482,7 +491,9 @@ export type PopoverKind =
   | 'work-panel-add'
   | 'new-tab'
   | 'messages'
-  | 'proj-kebab';
+  | 'proj-kebab'
+  | 'activity-bar-menu'
+  | 'activity-bar-overflow';
 
 export interface PopoverState {
   kind: PopoverKind;
@@ -494,7 +505,7 @@ export interface PopoverState {
   anchorBottom?: number;
   anchorLeft?: number;
   anchorRight?: number;
-  extra: { id: string; project: ProjectRow } | null;
+  extra: { id?: string; project?: ProjectRow; overflowDrawers?: ActivityDrawerId[] } | null;
   transient?: boolean;
 }
 

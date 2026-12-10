@@ -121,10 +121,16 @@ pub fn read_canonical_projects_for_display_at(
         let title = info_value(&contents, "- Titre exact du projet");
         let draft = info_value(&contents, "- Identifiant CapCut (`draftId`)");
         let draft_id = (!draft.is_empty()).then_some(draft);
-        let archived = info_value(&contents, "- État de la liaison")
-            .to_lowercase()
-            .starts_with("studio archivé")
-            || info_value(&contents, "- Statut du projet").to_lowercase() == "archivé";
+        let explicit_status = info_value(&contents, "- Statut du projet").to_lowercase();
+        let archived = if explicit_status == "actif" {
+            false
+        } else if explicit_status == "archivé" {
+            true
+        } else {
+            info_value(&contents, "- État de la liaison")
+                .to_lowercase()
+                .starts_with("studio archivé")
+        };
         candidates.push(ProjectRegistryProjection {
             folder_id,
             project_id,
@@ -522,4 +528,29 @@ pub fn apply_request(request: ProjectionRequest) -> Result<ProjectRegistrySyncRe
         &request.source_fingerprint,
         &request.projects,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_canonical_projects_for_display_at;
+
+    #[test]
+    fn explicit_active_status_overrides_historical_archived_link_state() {
+        let tmp_root = std::env::temp_dir().join(format!(
+            "track_content_s1_unarchive_{}",
+            std::process::id()
+        ));
+        let proj_dir = tmp_root.join("20261209");
+        std::fs::create_dir_all(&proj_dir).expect("create temp project dir");
+        std::fs::write(
+            proj_dir.join("Info.md"),
+            "# Demo\n- Identifiant Studio (`projectId`) : proj-1\n- Titre exact du projet : Demo\n- État de la liaison : Studio archivé (ancien)\n- Statut du projet : actif\n",
+        )
+        .expect("write Info.md");
+
+        let (rows, _) = read_canonical_projects_for_display_at(&tmp_root, &[]).expect("read");
+        assert_eq!(rows.len(), 1);
+        assert!(!rows[0].archived);
+        let _ = std::fs::remove_dir_all(&tmp_root);
+    }
 }

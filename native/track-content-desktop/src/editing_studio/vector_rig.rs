@@ -103,57 +103,6 @@ impl RigNumber {
             ))
         }
     }
-
-    pub fn evaluate(&self, progress: f32, intro: f32) -> f32 {
-        let p = progress.clamp(0.0, 1.0);
-        let i = intro.clamp(0.0, 1.0);
-        match self {
-            Self::Constant(v) => *v,
-            Self::Range {
-                from,
-                to,
-                phase,
-                easing,
-            } => {
-                let raw = match phase {
-                    RigPhase::Intro => i,
-                    RigPhase::Progress => p,
-                    RigPhase::Outro => ((p - 0.72) / 0.28).clamp(0.0, 1.0),
-                };
-                let eased = apply_easing(*easing, raw);
-                from + (to - from) * eased
-            }
-            Self::Wave {
-                base,
-                amp,
-                freq,
-                phase_offset,
-            } => base + amp * ((p * std::f32::consts::TAU * freq) + phase_offset).sin(),
-        }
-    }
-}
-
-fn apply_easing(easing: RigEasing, t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    match easing {
-        RigEasing::Linear => t,
-        RigEasing::EaseOut => {
-            let inv = 1.0 - t;
-            1.0 - inv * inv * inv
-        }
-        RigEasing::Snappy => {
-            let inv = 1.0 - t;
-            1.0 - inv * inv * inv * inv
-        }
-        RigEasing::Spring => {
-            if t >= 1.0 {
-                1.0
-            } else {
-                let decay = (-6.0 * t).exp();
-                (1.0 - decay * (t * 14.0).cos()).clamp(0.0, 1.15)
-            }
-        }
-    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]

@@ -1062,6 +1062,7 @@ impl Composition {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn create_sequence(&mut self, sequence_id: &str, name: &str) -> Result<(), String> {
         self.apply_sequence_edit(&SequenceEdit::Create {
             sequence_id: sequence_id.to_owned(),
@@ -1069,6 +1070,7 @@ impl Composition {
         })
     }
 
+    #[cfg(test)]
     pub fn add_clip_to_sequence(&mut self, sequence_id: &str, clip_id: &str) -> Result<(), String> {
         self.apply_sequence_edit(&SequenceEdit::AddClip {
             sequence_id: sequence_id.to_owned(),
@@ -1076,6 +1078,7 @@ impl Composition {
         })
     }
 
+    #[cfg(test)]
     pub fn reorder_sequence_clip(
         &mut self,
         sequence_id: &str,
@@ -1089,8 +1092,7 @@ impl Composition {
         })
     }
 
-    /// Reorders one narrative member and optionally places it on another track
-    /// as a single validated composition change.
+    #[cfg(test)]
     pub fn move_sequence_clip(
         &mut self,
         sequence_id: &str,
@@ -1107,9 +1109,7 @@ impl Composition {
         })
     }
 
-    /// Moves a narrative member to a time and track while keeping the whole
-    /// sequence contiguous. The member's requested start is translated back
-    /// into the sequence's anchor before validation.
+    #[cfg(test)]
     pub fn move_sequence_clip_to(
         &mut self,
         sequence_id: &str,
@@ -2696,6 +2696,7 @@ impl Composition {
     }
 
     /// Calculates the nearest unblocked start time for a given range on an audio track.
+    #[cfg(test)]
     pub fn nearest_unblocked_audio_start(
         &self,
         track_id: &str,
@@ -2715,6 +2716,7 @@ impl Composition {
     /// Atomically inserts a generated TTS MP3 audio clip as Voiceover on the specified track.
     /// Adjusts start time if overlapping existing clips at requested playhead, preserves narration text,
     /// and returns (clip_id, actual_start_us, adjusted).
+    #[cfg(test)]
     pub fn insert_tts_clip(
         &mut self,
         asset: CompositionAsset,

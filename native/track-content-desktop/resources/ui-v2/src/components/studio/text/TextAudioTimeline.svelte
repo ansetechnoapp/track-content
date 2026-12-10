@@ -2,6 +2,11 @@
   import { flushSync } from 'svelte';
   import { app } from '../../../lib/state.svelte';
   import { studio } from '../../../lib/studio.svelte';
+  import {
+    timelineViewport,
+    TIMELINE_MIN_PX_PER_SEC,
+    TIMELINE_MAX_PX_PER_SEC,
+  } from '../../../lib/studio/timelineViewport.svelte';
   import { TEXT_AUDIO_LAYOUT, textAudio } from '../../../lib/textAudio.svelte';
   import {
     attachNonPassiveWheel,
@@ -39,8 +44,17 @@
   let dropActive = $state(false);
   let micArmed = $state(false);
 
-  const zoom = $derived(textAudio.timelineZoom);
-  const pxPerSecond = $derived(100 * zoom);
+  const pxPerSecond = $derived(timelineViewport.pxPerSec);
+  let laneScrollRestored = false;
+  $effect(() => {
+    if (laneEl && !laneScrollRestored) {
+      laneScrollRestored = true;
+      if (timelineViewport.scrollLeft > 0) {
+        laneEl.scrollLeft = timelineViewport.scrollLeft;
+        syncRulerScroll();
+      }
+    }
+  });
   const rows = $derived(textAudio.rows);
   const passages = $derived(textAudio.passages);
   const composition = $derived(studio.activeComp);
@@ -70,6 +84,9 @@
   function syncRulerScroll(): void {
     if (rulerViewportEl && laneEl) {
       rulerViewportEl.scrollLeft = laneEl.scrollLeft;
+    }
+    if (laneEl) {
+      timelineViewport.setScrollLeft(laneEl.scrollLeft);
     }
   }
   const selectedPassage = $derived(textAudio.selectedPassage);
@@ -143,6 +160,7 @@
     const originalDuration = item.durationUs;
     let nextStart = originalStart;
     let nextDuration = originalDuration;
+    studio.setTimelineDragActive(true);
     const onMove = (ev: PointerEvent) => {
       const snap = studio.autoSnap ? TEXT_AUDIO_LAYOUT.snappingPx : 0;
       const deltaPx = ev.clientX - startX;
@@ -164,10 +182,21 @@
       element.style.left = `${(nextStart / 1_000_000) * pxPerSecond}px`;
       element.style.width = `${(nextDuration / 1_000_000) * pxPerSecond}px`;
     };
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onCancel);
+      studio.setTimelineDragActive(false);
       element.style.cursor = '';
+    };
+    const onCancel = () => {
+      cleanup();
+      element.style.left = `${(originalStart / 1_000_000) * pxPerSecond}px`;
+      element.style.width = `${Math.max(16, (originalDuration / 1_000_000) * pxPerSecond)}px`;
+    };
+    const onPointerUp = () => {
+      cleanup();
       if (nextStart === originalStart && nextDuration === originalDuration) return;
       void studio.moveOrTrimClip(item.clipId, {
         startUs: Math.round(nextStart),
@@ -175,7 +204,9 @@
       });
     };
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('blur', onCancel);
   }
 
   function openPassageMenu(event: MouseEvent, passage: ScriptPassage): void {
@@ -239,9 +270,8 @@
   }
 
   function fitZoom(): void {
-    const viewportPx = Math.max(240, (laneEl?.clientWidth ?? 900) - headWidth - 24);
-    const totalSec = Math.max(5, durationUs / 1_000_000);
-    textAudio.setZoom(viewportPx / (totalSec * 100));
+    const viewportPx = Math.max(240, (laneEl?.clientWidth ?? 900) - headWidth);
+    timelineViewport.fitDuration(durationUs, viewportPx);
     if (laneEl) {
       laneEl.scrollLeft = 0;
       syncRulerScroll();
@@ -262,10 +292,10 @@
       );
       const oldPx = pxPerSecond;
       const anchorSec = (laneEl.scrollLeft + pointerX) / oldPx;
+      let newPx = oldPx;
       flushSync(() => {
-        textAudio.setZoom(textAudio.timelineZoom * factor);
+        newPx = timelineViewport.setPxPerSec(oldPx * factor);
       });
-      const newPx = 100 * textAudio.timelineZoom;
       laneEl.scrollLeft = Math.max(0, anchorSec * newPx - pointerX);
       syncRulerScroll();
     } else if (
@@ -312,13 +342,13 @@
     micActive={micArmed}
     onMic={toggleMic}
     showPreviewAxis={false}
-    zoomValue={zoom}
-    zoomMin={TEXT_AUDIO_LAYOUT.zoomMin}
-    zoomMax={TEXT_AUDIO_LAYOUT.zoomMax}
-    zoomLabel={`${zoom.toFixed(1)}×`}
-    onZoomOut={() => textAudio.setZoom(zoom / 1.4)}
-    onZoomIn={() => textAudio.setZoom(zoom * 1.4)}
-    onZoomChange={(next) => textAudio.setZoom(next)}
+    zoomValue={pxPerSecond}
+    zoomMin={TIMELINE_MIN_PX_PER_SEC}
+    zoomMax={TIMELINE_MAX_PX_PER_SEC}
+    zoomLabel={`${Math.round((pxPerSecond / 48) * 100)} %`}
+    onZoomOut={() => timelineViewport.setPxPerSec(pxPerSecond / 1.4)}
+    onZoomIn={() => timelineViewport.setPxPerSec(pxPerSecond * 1.4)}
+    onZoomChange={(next) => timelineViewport.setPxPerSec(next)}
     onFit={fitZoom}
     contextualIsland={selectedPassage || selectedClip ? selectionIsland : undefined}
   />

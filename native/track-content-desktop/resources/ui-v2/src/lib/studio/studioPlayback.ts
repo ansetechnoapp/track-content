@@ -49,7 +49,7 @@ export function hasActiveWorkArea(workArea: { inUs: number | null; outUs: number
 
 export class StudioPlaybackController {
   private playbackRaf: number | null = null;
-  private playbackLastTs = 0;
+  private playbackLastTs: number | null = null;
   private reverseRaf: number | null = null;
   private reverseRate = 1;
 
@@ -171,12 +171,17 @@ export class StudioPlaybackController {
       host.playbackSeekNonce += 1;
     }
     host.playing = true;
-    this.playbackLastTs = performance.now();
+    this.playbackLastTs = null;
     const tick = (now: number) => {
       if (!host.playing) return;
-      const dtMs = Math.min(100, Math.max(0, now - this.playbackLastTs));
+      const rate = Number.isFinite(host.playbackRate) && host.playbackRate > 0 ? host.playbackRate : 1;
+      const dtMs =
+        this.playbackLastTs === null
+          ? 16.67
+          : Math.min(100, Math.max(0, now - this.playbackLastTs));
       this.playbackLastTs = now;
-      const next = host.playheadUs + dtMs * 1000 * host.playbackRate;
+      const baseUs = Number.isFinite(host.playheadUs) ? host.playheadUs : 0;
+      const next = baseUs + dtMs * 1000 * rate;
       const curLimit = host.durationUs > 0 ? host.durationUs : 10_000_000;
       const liveWorkLoop = host.loopMode === 'work_area' && hasActiveWorkArea(host.workArea);
       if (liveWorkLoop && next >= host.workArea.outUs!) {
@@ -201,6 +206,7 @@ export class StudioPlaybackController {
 
   pause(host: StudioPlaybackHost): void {
     host.playing = false;
+    this.playbackLastTs = null;
     if (this.playbackRaf !== null) {
       window.cancelAnimationFrame(this.playbackRaf);
       this.playbackRaf = null;

@@ -6,7 +6,6 @@ use super::{
         saved_parent_identity_matches,
     },
 };
-use eframe::Frame;
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
@@ -31,7 +30,7 @@ use windows_sys::Win32::{
         IsWindowVisible, PostMessageW, WM_CLOSE,
     },
 };
-use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use wry::raw_window_handle::HasWindowHandle;
 
 pub(super) fn last_error(context: &str) -> String {
     format!("{context} : {}", std::io::Error::last_os_error())
@@ -683,14 +682,8 @@ fn same_executable(first: &Path, second: &Path) -> Result<bool, String> {
         .eq_ignore_ascii_case(&second.to_string_lossy()))
 }
 
-pub(super) fn owner_window(frame: &Frame) -> Result<HWND, String> {
-    let handle = frame
-        .window_handle()
-        .map_err(|error| format!("Fenêtre Track Content inaccessible : {error}"))?;
-    match handle.as_raw() {
-        RawWindowHandle::Win32(handle) => Ok(handle.hwnd.get() as HWND),
-        _ => Err("Le composant navigateur exige une fenêtre Windows.".to_owned()),
-    }
+pub(super) fn owner_window(window: &dyn HasWindowHandle) -> Result<HWND, String> {
+    crate::host_window::win32_hwnd(window)
 }
 
 #[cfg(test)]

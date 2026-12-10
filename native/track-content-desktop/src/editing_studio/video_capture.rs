@@ -42,37 +42,6 @@ pub struct VideoCaptureFrame {
     pub has_comment: bool,
 }
 
-#[derive(Clone, Debug)]
-pub struct VideoCaptureState {
-    pub active: bool,
-    pub selected_video_path: Option<PathBuf>,
-    pub selected_video_name: Option<String>,
-    pub mode: VideoCaptureMode,
-    pub frames: Vec<VideoCaptureFrame>,
-    pub selected_frame_index: Option<usize>,
-    pub total_cache_bytes: u64,
-    pub is_extracting: bool,
-    pub status: Option<String>,
-    pub error: Option<String>,
-}
-
-impl Default for VideoCaptureState {
-    fn default() -> Self {
-        Self {
-            active: false,
-            selected_video_path: None,
-            selected_video_name: None,
-            mode: VideoCaptureMode::Intelligent,
-            frames: Vec::new(),
-            selected_frame_index: None,
-            total_cache_bytes: 0,
-            is_extracting: false,
-            status: None,
-            error: None,
-        }
-    }
-}
-
 pub fn capture_cache_dir(project_id: &str, video_path: &Path) -> Result<PathBuf, String> {
     let desktop_root = crate::desktop_data::root()?;
     let video_stem = video_path

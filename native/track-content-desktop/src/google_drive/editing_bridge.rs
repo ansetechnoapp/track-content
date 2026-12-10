@@ -63,61 +63,6 @@ pub struct ProposalImportReceipt {
     pub skipped_notes: Vec<String>,
 }
 
-impl DiscoveredGeminiProposal {
-    pub fn stats_line(&self) -> String {
-        let mut parts = Vec::new();
-        if self.text_clip_count > 0 {
-            parts.push(format!("{} titre(s)", self.text_clip_count));
-        }
-        if self.image_placement_count > 0 {
-            parts.push(format!("{} image(s)", self.image_placement_count));
-        }
-        if self.video_placement_count > 0 {
-            parts.push(format!("{} vidéo(s)", self.video_placement_count));
-        }
-        if self.marker_count > 0 {
-            parts.push(format!("{} marqueur(s)", self.marker_count));
-        }
-        if parts.is_empty() {
-            "Aucun élément".to_owned()
-        } else {
-            parts.join(" · ")
-        }
-    }
-}
-
-impl ProposalImportReceipt {
-    pub fn feedback_summary(&self) -> String {
-        let mut parts = Vec::new();
-        if self.text_clips_added > 0 {
-            parts.push(format!("+{} titre(s)", self.text_clips_added));
-        }
-        if self.image_clips_added > 0 {
-            parts.push(format!("+{} image(s)", self.image_clips_added));
-        }
-        if self.video_clips_added > 0 {
-            parts.push(format!("+{} vidéo(s)", self.video_clips_added));
-        }
-        if self.markers_added > 0 {
-            parts.push(format!("+{} marqueur(s)", self.markers_added));
-        }
-        let detail = if parts.is_empty() {
-            String::new()
-        } else {
-            format!(" ({})", parts.join(", "))
-        };
-        let skipped = if self.skipped_notes.is_empty() {
-            String::new()
-        } else {
-            format!(" · {} élément(s) ignoré(s)", self.skipped_notes.len())
-        };
-        format!(
-            "Chronologie « {} » créée dans le Studio{detail}{skipped}.",
-            self.composition_name
-        )
-    }
-}
-
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GeminiEditingProposal {

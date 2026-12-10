@@ -73,14 +73,6 @@ impl CreativeCostProfile {
         }
     }
 
-    pub fn max_active_motion_elements(self) -> usize {
-        match self {
-            Self::Light => 24,
-            Self::Balanced => 64,
-            Self::Cinematic => 128,
-        }
-    }
-
     pub fn max_depth_text_layers(self) -> usize {
         match self {
             Self::Light => 2,

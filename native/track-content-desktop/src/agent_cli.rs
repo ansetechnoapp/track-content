@@ -15,7 +15,7 @@ mod media_catalog;
 mod motion;
 mod projects;
 mod results;
-mod schemas;
+pub(crate) mod schemas;
 mod shortcuts;
 mod speech_review;
 
@@ -45,7 +45,26 @@ pub fn run(args: &[String]) -> Result<(), String> {
         _ => (false, args),
     };
     COMPACT_OUTPUT.store(compact, Ordering::Relaxed);
-    dispatch(command_args)
+    let started = std::time::Instant::now();
+    let result = dispatch(command_args);
+    let skip_log = matches!(
+        command_args,
+        [a, b, ..] if a == "agent" && b == "history"
+    ) || matches!(command_args, [a, ..] if a == "help" || a == "--help" || a == "-h")
+        || command_args.is_empty();
+    if !skip_log {
+        let (command_id, domain) = crate::agent_registry::resolve_cli_command_id(command_args);
+        let err = result.as_ref().err().cloned();
+        crate::agent_registry::history::record_cli_action(
+            &command_id,
+            &domain,
+            None,
+            result.is_ok(),
+            err,
+            started.elapsed().as_millis() as i64,
+        );
+    }
+    result
 }
 
 fn dispatch(args: &[String]) -> Result<(), String> {
@@ -53,6 +72,15 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         return desktop::dispatch(&args[1..]);
     }
     match args {
+        [command, action] if command == "settings" && action == "show" => {
+            let val = crate::ui_bridge::inspect::handle_settings_show()
+                .map_err(|(_, msg)| msg)?;
+            print_json(&val)
+        }
+        [command, action, rest @ ..] if command == "settings" && action == "update" => {
+            let val = crate::ui_bridge::inspect::handle_settings_update_cli(rest)?;
+            print_json(&val)
+        }
         [command, action] if command == "agent" && action == "context" => {
             projects::print_agent_context(None)
         }
@@ -65,6 +93,18 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         [command, action, module_id] if command == "agent" && action == "capabilities" => {
             print_agent_capabilities(Some(module_id))
         }
+        [command, action] if command == "agent" && action == "index" => {
+            print_json(&crate::agent_registry::cli_index()?)
+        }
+        [command, action, rest @ ..] if command == "agent" && action == "search" => {
+            print_json(&crate::agent_registry::cli_search(rest)?)
+        }
+        [command, action, rest @ ..] if command == "agent" && action == "suggest" => {
+            print_json(&crate::agent_registry::cli_suggest(rest)?)
+        }
+        [command, action, rest @ ..] if command == "agent" && action == "history" => {
+            print_json(&crate::agent_registry::cli_history(rest)?)
+        }
         [command, action] if command == "agent" && action == "shortcuts" => shortcuts::print(),
         [command, group, action] if command == "agent" && group == "schema" && action == "list" => {
             schemas::list()
@@ -73,6 +113,9 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             if command == "agent" && group == "schema" && action == "show" =>
         {
             schemas::show(identifier)
+        }
+        [command, group, rest @ ..] if command == "editing-studio" && group == "audio" => {
+            editing_studio::audio_ops::handle_audio_cli(rest)
         }
         [command, action, project_id, offset, limit]
             if command == "editing-studio" && action == "renders" =>
@@ -383,6 +426,9 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         {
             editing_studio::motion_preview_frames(request_path)
         }
+        [command, group, rest @ ..] if command == "editing-studio" && group == "motion" => {
+            editing_studio::motion_studio::handle_motion_cli(rest)
+        }
         [command, group, action, project_id]
             if command == "editing-studio" && group == "code-artefacts" && action == "scan" =>
         {
@@ -573,6 +619,12 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         }
         [command, action, request_path] if command == "projects" && action == "sync-apply" => {
             projects::apply_registry_sync(request_path)
+        }
+        [command, action, project_id] if command == "projects" && action == "archive" => {
+            projects::set_archived(project_id, true)
+        }
+        [command, action, project_id] if command == "projects" && action == "unarchive" => {
+            projects::set_archived(project_id, false)
         }
         [command, action] if command == "projects" && action == "list" => {
             projects::list_native_projects(0, 25)
@@ -999,6 +1051,10 @@ const AGENT_SCHEMA_COMMANDS: &[&str] = &[
 
 const AGENT_DISCOVERY_COMMANDS: &[&str] = &[
     "agent capabilities [module-id]",
+    "agent index",
+    "agent search [query] [filters]",
+    "agent suggest [--project-id <id>]",
+    "agent history [--limit <n>]",
     "agent shortcuts",
     "agent schema list",
     "desktop capabilities",
@@ -1112,16 +1168,29 @@ fn print_tool(tool_id: &str) -> Result<(), String> {
 
 fn print_help() {
     println!(
-        "Desktop live: desktop status | desktop capabilities | desktop command <request.json> | desktop result <request_id> | desktop events <session_id> <after_event_id> [wait_ms]"
+        "Desktop live: desktop status | desktop inspect [--depth summary|full] [--domains <list>] | settings show | desktop capabilities | desktop command <request.json> | desktop result <request_id> | desktop cancel <request_id> | desktop events <session_id> <after_event_id> [wait_ms]"
     );
     eprintln!(
         "Track Content native agent commands:\n\
          --compact <command>  (emit compact JSON for the command)\n\
          agent context [project-id]\n\
          agent capabilities [module-id]\n\
+         agent index\n\
+         agent search [query] [--domain <d>] [--category <c>] [--surface <s>] [--risk <r>] [--executable-now] [--limit <n>]\n\
+         agent suggest [--project-id <id>] [--agent-id <id>] [--limit <n>]\n\
+         agent history [--agent-id <id>] [--limit <n>]\n\
          agent schema list\n\
          agent schema show <schema-id-or-filename>\n\
          agent shortcuts\n\
+         desktop inspect [--depth summary|full] [--domains <list>]\n\
+         settings show\n\
+         editing-studio timeline cut-candidates|preview <request.json>\n\
+         editing-studio template search|index [query]\n\
+         editing-studio text-audio capabilities|show|check|edit|preview|review|propose|proposal show|apply-proposal|retain-proposal|discard-proposal\n\
+         editing-studio motion capabilities|validate|preview-frames\n\
+         editing-studio code-artefacts scan|classify|purge\n\
+         editing-studio script-visuals check <project-id>\n\
+         speech validate|export|separation-plan <request.json>\n\
          projects sync\n\
          projects sync-apply <request.json>\n\
          projects list\n\

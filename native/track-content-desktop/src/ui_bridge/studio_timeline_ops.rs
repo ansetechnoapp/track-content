@@ -1716,7 +1716,7 @@ pub fn handle_composition_share_selection(
                 format!("Composition {composition_id} introuvable."),
             )
         })?;
-    let receipt = crate::app::share_composition_selection_sync(
+    let receipt = crate::services::context_share::share_composition_selection_sync(
         project_title,
         &composition,
         targets,

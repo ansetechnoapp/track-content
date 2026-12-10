@@ -91,6 +91,7 @@
     "scripts:doctor": "node scripts/doctor.mjs",
     "desktop:sync-motion-catalog": "node --import tsx/esm tools/generate-motion-template-catalog.mjs",
     "desktop:package-build": "node native/track-content-desktop/packaging/build-desktop-package.mjs",
+    "ui:capture": "node tools/ui-v2-capture.mjs",
     "scripts:resources": "node tools/agent-script-manager.mjs quick resources",
     "scripts:find": "node tools/agent-script-manager.mjs search",
     "scripts:preflight": "node tools/agent-script-manager.mjs quick preflight",

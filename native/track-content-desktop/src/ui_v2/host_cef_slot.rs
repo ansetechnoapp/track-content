@@ -1,0 +1,359 @@
+//! Conteneur Win32 léger appartenant au thread UI hôte (`tao`) pour isoler
+//! et masquer/afficher HyperFrames CEF de manière 100 % synchrone (< 0,1 ms).
+
+#[cfg(windows)]
+use std::num::NonZeroIsize;
+#[cfg(windows)]
+use std::sync::OnceLock;
+
+#[cfg(windows)]
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+#[cfg(windows)]
+use windows_sys::Win32::Graphics::Gdi::HRGN;
+#[cfg(windows)]
+use wry::raw_window_handle::{
+    HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
+};
+
+#[cfg(windows)]
+use super::cef_compositor::PixelRect;
+
+#[cfg(windows)]
+const HOST_CEF_SLOT_CLASS: &str = "TrackContent.HostCefSlot";
+
+#[cfg(windows)]
+const WS_CHILD: u32 = 0x4000_0000;
+#[cfg(windows)]
+const WS_CLIPCHILDREN: u32 = 0x0200_0000;
+#[cfg(windows)]
+const WS_CLIPSIBLINGS: u32 = 0x0400_0000;
+#[cfg(windows)]
+const SW_HIDE: i32 = 0;
+#[cfg(windows)]
+const SW_SHOWNOACTIVATE: i32 = 4;
+#[cfg(windows)]
+const SWP_NOSIZE: u32 = 0x0001;
+#[cfg(windows)]
+const SWP_NOMOVE: u32 = 0x0002;
+#[cfg(windows)]
+const SWP_NOZORDER: u32 = 0x0004;
+#[cfg(windows)]
+const SWP_NOACTIVATE: u32 = 0x0010;
+#[cfg(windows)]
+const SWP_NOOWNERZORDER: u32 = 0x0200;
+#[cfg(windows)]
+const WM_ERASEBKGND: u32 = 0x0014;
+#[cfg(windows)]
+const HWND_TOP: HWND = std::ptr::null_mut();
+
+#[cfg(windows)]
+#[repr(C)]
+struct WndClassW {
+    style: u32,
+    lpfn_wnd_proc: Option<unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT>,
+    cb_cls_extra: i32,
+    cb_wnd_extra: i32,
+    h_instance: *mut core::ffi::c_void,
+    h_icon: *mut core::ffi::c_void,
+    h_cursor: *mut core::ffi::c_void,
+    hbr_background: *mut core::ffi::c_void,
+    lpsz_menu_name: *const u16,
+    lpsz_class_name: *const u16,
+}
+
+#[cfg(windows)]
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn RegisterClassW(lp_wnd_class: *const WndClassW) -> u16;
+    fn CreateWindowExW(
+        dw_ex_style: u32,
+        lp_class_name: *const u16,
+        lp_window_name: *const u16,
+        dw_style: u32,
+        x: i32,
+        y: i32,
+        n_width: i32,
+        n_height: i32,
+        h_wnd_parent: HWND,
+        h_menu: *mut core::ffi::c_void,
+        h_instance: *mut core::ffi::c_void,
+        lp_param: *const core::ffi::c_void,
+    ) -> HWND;
+    fn DefWindowProcW(h_wnd: HWND, msg: u32, w_param: WPARAM, l_param: LPARAM) -> LRESULT;
+    fn DestroyWindow(h_wnd: HWND) -> i32;
+    fn IsWindow(h_wnd: HWND) -> i32;
+    fn IsWindowVisible(h_wnd: HWND) -> i32;
+    fn IsIconic(h_wnd: HWND) -> i32;
+    fn ShowWindow(h_wnd: HWND, n_cmd_show: i32) -> i32;
+    fn SetWindowPos(
+        h_wnd: HWND,
+        h_wnd_insert_after: HWND,
+        x: i32,
+        y: i32,
+        cx: i32,
+        cy: i32,
+        u_flags: u32,
+    ) -> i32;
+    fn SetWindowRgn(h_wnd: HWND, h_rgn: HRGN, b_redraw: i32) -> i32;
+    fn GetClientRect(h_wnd: HWND, lp_rect: *mut RECT) -> i32;
+}
+
+#[cfg(windows)]
+#[link(name = "gdi32")]
+unsafe extern "system" {
+    fn CreateRectRgn(x1: i32, y1: i32, x2: i32, y2: i32) -> HRGN;
+    fn DeleteObject(h_obj: HRGN) -> i32;
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn host_cef_slot_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    w_param: WPARAM,
+    l_param: LPARAM,
+) -> LRESULT {
+    if msg == WM_ERASEBKGND {
+        return 1;
+    }
+    unsafe { DefWindowProcW(hwnd, msg, w_param, l_param) }
+}
+
+#[cfg(windows)]
+fn to_wide_null(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(windows)]
+fn ensure_slot_class_registered() {
+    static REGISTERED: OnceLock<()> = OnceLock::new();
+    REGISTERED.get_or_init(|| {
+        let class_name = to_wide_null(HOST_CEF_SLOT_CLASS);
+        let wc = WndClassW {
+            style: 0,
+            lpfn_wnd_proc: Some(host_cef_slot_wnd_proc),
+            cb_cls_extra: 0,
+            cb_wnd_extra: 0,
+            h_instance: std::ptr::null_mut(),
+            h_icon: std::ptr::null_mut(),
+            h_cursor: std::ptr::null_mut(),
+            hbr_background: std::ptr::null_mut(),
+            lpsz_menu_name: std::ptr::null(),
+            lpsz_class_name: class_name.as_ptr(),
+        };
+        unsafe {
+            let _ = RegisterClassW(&wc);
+        }
+    });
+}
+
+#[cfg(windows)]
+fn extract_parent_hwnd(parent: &dyn HasWindowHandle) -> Option<HWND> {
+    let handle = parent.window_handle().ok()?;
+    match handle.as_raw() {
+        RawWindowHandle::Win32(win32) => Some(win32.hwnd.get() as HWND),
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn parent_is_exposed(parent: &dyn HasWindowHandle) -> bool {
+    let Some(hwnd) = extract_parent_hwnd(parent) else {
+        return false;
+    };
+    // SAFETY: Read-only visibility/minimized state queries on the host HWND.
+    unsafe { IsWindow(hwnd) != 0 && IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 }
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+pub(crate) struct HostSlotWindowHandle(pub(crate) usize);
+
+#[cfg(windows)]
+impl HasWindowHandle for HostSlotWindowHandle {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        let nz = NonZeroIsize::new(self.0 as isize).ok_or(HandleError::Unavailable)?;
+        let handle = Win32WindowHandle::new(nz);
+        Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::Win32(handle)) })
+    }
+}
+
+#[cfg(windows)]
+#[derive(Default)]
+pub(crate) struct HostCefSlot {
+    hwnd: usize,
+    visible: bool,
+    last_client_size: (i32, i32),
+    last_clip: Option<PixelRect>,
+}
+
+#[cfg(windows)]
+impl HostCefSlot {
+    pub(crate) fn ensure_created(&mut self, parent: &dyn HasWindowHandle) -> Option<usize> {
+        if self.hwnd != 0 {
+            let hwnd = self.hwnd as HWND;
+            if unsafe { IsWindow(hwnd) } != 0 {
+                return Some(self.hwnd);
+            }
+            self.hwnd = 0;
+            self.visible = false;
+            self.last_client_size = (0, 0);
+            self.last_clip = None;
+        }
+
+        let parent_hwnd = extract_parent_hwnd(parent)?;
+        ensure_slot_class_registered();
+
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        unsafe {
+            let _ = GetClientRect(parent_hwnd, &mut rect);
+        }
+        let w = (rect.right - rect.left).max(1);
+        let h = (rect.bottom - rect.top).max(1);
+
+        let class_name = to_wide_null(HOST_CEF_SLOT_CLASS);
+        let empty = [0u16; 1];
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                class_name.as_ptr(),
+                empty.as_ptr(),
+                WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                0,
+                0,
+                w,
+                h,
+                parent_hwnd,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        if hwnd.is_null() {
+            return None;
+        }
+
+        self.hwnd = hwnd as usize;
+        self.visible = false;
+        self.last_client_size = (w, h);
+        self.last_clip = None;
+        Some(self.hwnd)
+    }
+
+    pub(crate) fn window_handle(&self) -> Option<HostSlotWindowHandle> {
+        if self.hwnd == 0 {
+            None
+        } else {
+            Some(HostSlotWindowHandle(self.hwnd))
+        }
+    }
+
+    pub(crate) fn sync_host_client_size(&mut self, parent: &dyn HasWindowHandle) {
+        if self.hwnd == 0 {
+            return;
+        }
+        let Some(parent_hwnd) = extract_parent_hwnd(parent) else {
+            return;
+        };
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if unsafe { GetClientRect(parent_hwnd, &mut rect) } == 0 {
+            return;
+        }
+        let w = (rect.right - rect.left).max(1);
+        let h = (rect.bottom - rect.top).max(1);
+        if self.last_client_size == (w, h) {
+            return;
+        }
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd as HWND,
+                std::ptr::null_mut(),
+                0,
+                0,
+                w,
+                h,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        self.last_client_size = (w, h);
+    }
+
+    pub(crate) fn hide_sync(&mut self) {
+        if self.hwnd == 0 {
+            self.visible = false;
+            return;
+        }
+        let hwnd = self.hwnd as HWND;
+        if self.visible || unsafe { IsWindowVisible(hwnd) } != 0 {
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+        self.visible = false;
+    }
+
+    pub(crate) fn show_clipped_sync(&mut self, clip: PixelRect) {
+        if self.hwnd == 0 {
+            return;
+        }
+        let hwnd = self.hwnd as HWND;
+        if self.last_clip != Some(clip) {
+            let rgn = unsafe { CreateRectRgn(clip.left, clip.top, clip.right, clip.bottom) };
+            if !rgn.is_null() {
+                // SAFETY: SetWindowRgn takes ownership of `rgn` only when it returns non-zero.
+                let applied = unsafe { SetWindowRgn(hwnd, rgn, 1) };
+                if applied != 0 {
+                    self.last_clip = Some(clip);
+                } else {
+                    unsafe {
+                        let _ = DeleteObject(rgn);
+                    }
+                }
+            }
+        }
+        let was_visible = self.visible && unsafe { IsWindowVisible(hwnd) } != 0;
+        if !was_visible {
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                );
+            }
+        }
+        self.visible = true;
+    }
+}
+
+#[cfg(windows)]
+impl Drop for HostCefSlot {
+    fn drop(&mut self) {
+        if self.hwnd != 0 {
+            let hwnd = self.hwnd as HWND;
+            if unsafe { IsWindow(hwnd) } != 0 {
+                unsafe {
+                    let _ = DestroyWindow(hwnd);
+                }
+            }
+            self.hwnd = 0;
+        }
+    }
+}
+
+#[cfg(not(windows))]
+#[derive(Default)]
+pub(crate) struct HostCefSlot;

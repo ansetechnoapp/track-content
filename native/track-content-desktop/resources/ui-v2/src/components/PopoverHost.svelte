@@ -3,6 +3,7 @@
   import { bridge } from '../lib/ipc';
   import { clampToViewport } from '../lib/layoutGuards';
   import { app } from '../lib/state.svelte';
+  import { homeStore } from '../lib/home.svelte';
   import { studio } from '../lib/studio.svelte';
   import {
     MAIN_WORKSPACE_SCREENS,
@@ -11,6 +12,11 @@
     WORK_PANEL_TABS,
     screenMeta,
   } from '../lib/catalog';
+  import {
+    ACTIVITY_BAR_DRAWERS,
+    ACTIVITY_BAR_POSITIONS,
+    activityDrawerMeta,
+  } from '../lib/activityBar';
 
   const pop = $derived(app.popover);
   const popAlign = $derived.by<'start' | 'end'>(() => {
@@ -68,16 +74,16 @@
         <details class="menu-submenu" open>
           <summary class="menu-item"><span>Fichier</span><span class="menu-arrow">▸</span></summary>
           <div class="menu-submenu-body">
-            <button class="menu-item" onclick={() => app.openScreen('production')}>
+            <button type="button" class="menu-item" onclick={() => app.openScreen('production')}>
               <span>Nouvelle production</span>
             </button>
-            <button class="menu-item" onclick={() => app.openProjectsSidebar()}>
+            <button type="button" class="menu-item" onclick={() => app.openProjectsSidebar()}>
               <span>Projets</span>
             </button>
-            <button class="menu-item" onclick={() => app.openScreen('import')}>
+            <button type="button" class="menu-item" onclick={() => app.openProjectsTab('import')}>
               <span>Importer les projets</span>
             </button>
-            <button class="menu-item" onclick={() => app.quitApp()}>
+            <button type="button" class="menu-item" onclick={() => app.quitApp()}>
               <span>Quitter Track Content Desktop</span>
             </button>
           </div>
@@ -87,6 +93,7 @@
           <summary class="menu-item"><span>Modifier</span><span class="menu-arrow">▸</span></summary>
           <div class="menu-submenu-body">
             <button
+              type="button"
               class="menu-item"
               disabled={!app.activeProject.projectId}
               onclick={() => app.copyText(app.activeProject.projectId, 'projectId copié.')}
@@ -94,13 +101,14 @@
               <span>Copier le projectId actif</span>
             </button>
             <button
+              type="button"
               class="menu-item"
               disabled={!app.activeProject.draftId}
               onclick={() => app.copyText(app.activeProject.draftId, 'draftId CapCut copié.')}
             >
               <span>Copier le draftId CapCut lié</span>
             </button>
-            <button class="menu-item" onclick={() => app.clearAllSearches()}>
+            <button type="button" class="menu-item" onclick={() => app.clearAllSearches()}>
               <span>Effacer les recherches</span>
             </button>
           </div>
@@ -110,6 +118,7 @@
           <summary class="menu-item"><span>Affichage</span><span class="menu-arrow">▸</span></summary>
           <div class="menu-submenu-body">
             <button
+              type="button"
               class="menu-item"
               disabled={!app.workPanelVisible || app.isBrowser}
               onclick={() => { app.toggleWorkPanelExpanded(); app.closePopover(); }}
@@ -117,6 +126,7 @@
               <span>{app.workPanelExpanded ? 'Restaurer la disposition côte à côte' : 'Agrandir le panneau'}</span>
             </button>
             <button
+              type="button"
               class="menu-item"
               disabled={app.isBrowser}
               onclick={() => app.toggleWorkPanel()}
@@ -124,35 +134,50 @@
               <span>{app.workPanelVisible ? 'Masquer le panneau' : 'Afficher le panneau'}</span>
               <span class="menu-shortcut">Ctrl+J</span>
             </button>
-            <button class="menu-item" onclick={() => app.openWorkPanelTab('terminal')}>
+            <button type="button" class="menu-item" onclick={() => app.openWorkPanelTab('terminal')}>
               <span>Ouvrir l’onglet Terminal</span>
             </button>
             <div class="menu-sep"></div>
-            <button class="menu-item" class:active={app.screen === 'editing_studio'} onclick={() => app.openScreen('editing_studio')}>
+            <div class="menu-section-label">Barre d’activité</div>
+            {#each ACTIVITY_BAR_POSITIONS as pos (pos.id)}
+              <button
+                type="button"
+                class="menu-item"
+                class:active={app.activityBarPosition === pos.id}
+                onclick={() => app.setActivityBarPosition(pos.id)}
+              >
+                <span>{pos.label}</span>
+                {#if app.activityBarPosition === pos.id}
+                  <Icon name="check" size={12} />
+                {/if}
+              </button>
+            {/each}
+            <div class="menu-sep"></div>
+            <button type="button" class="menu-item" class:active={app.screen === 'editing_studio'} onclick={() => app.openScreen('editing_studio')}>
               <span>Studio de montage</span>
             </button>
-            <button class="menu-item" class:active={app.screen === 'home'} onclick={() => app.openScreen('home')}>
+            <button type="button" class="menu-item" class:active={app.screen === 'home'} onclick={() => app.openScreen('home')}>
               <span>Accueil agents</span>
             </button>
-            <button class="menu-item" class:active={app.screen === 'browser'} onclick={() => app.openScreen('browser')}>
+            <button type="button" class="menu-item" class:active={app.screen === 'browser'} onclick={() => app.openScreen('browser')}>
               <span>Navigateur</span>
             </button>
-            <button class="menu-item" class:active={app.screen === 'hyperframes_studio'} onclick={() => app.openScreen('hyperframes_studio')}>
+            <button type="button" class="menu-item" class:active={app.screen === 'hyperframes_studio'} onclick={() => app.openScreen('hyperframes_studio')}>
               <span>HyperFrames Studio</span>
             </button>
-            <button class="menu-item" onclick={() => app.openProjectsSidebar()}>
+            <button type="button" class="menu-item" onclick={() => app.openProjectsSidebar()}>
               <span>Projets</span>
             </button>
-            <button class="menu-item" class:active={app.screen === 'production'} onclick={() => app.openScreen('production')}>
+            <button type="button" class="menu-item" class:active={app.screen === 'production'} onclick={() => app.openScreen('production')}>
               <span>Nouvelle production</span>
             </button>
-            <button class="menu-item" onclick={() => { app.openScreen('home'); app.notify('info', 'Zone Opérations et résultats focalisée.'); }}>
+            <button type="button" class="menu-item" onclick={() => { homeStore.focusZone = 'operations'; app.openScreen('home'); }}>
               <span>Opérations et résultats</span>
             </button>
-            <button class="menu-item" onclick={() => { app.openScreen('home'); app.notify('info', 'Zone Sites et médias focalisée.'); }}>
+            <button type="button" class="menu-item" onclick={() => { homeStore.focusZone = 'sites'; app.openScreen('home'); }}>
               <span>Sites et médias</span>
             </button>
-            <button class="menu-item" class:active={app.screen === 'agent_scripts'} onclick={() => app.openScreen('agent_scripts')}>
+            <button type="button" class="menu-item" class:active={app.screen === 'agent_scripts'} onclick={() => app.openScreen('agent_scripts')}>
               <span>Scripts agents</span>
             </button>
           </div>
@@ -161,15 +186,103 @@
         <details class="menu-submenu">
           <summary class="menu-item"><span>Aide</span><span class="menu-arrow">▸</span></summary>
           <div class="menu-submenu-body">
-            <button class="menu-item" onclick={() => app.openScreen('settings')}>
+            <button type="button" class="menu-item" onclick={() => app.openScreen('settings')}>
               <span>Paramètres et informations</span>
             </button>
           </div>
         </details>
 
+      {:else if pop.kind === 'activity-bar-menu'}
+        <div class="menu-section-label">Position de la barre d’activité</div>
+        {#each ACTIVITY_BAR_POSITIONS as pos (pos.id)}
+          <button
+            type="button"
+            class="menu-item"
+            class:active={app.activityBarPosition === pos.id}
+            onclick={() => app.setActivityBarPosition(pos.id)}
+          >
+            <span>{pos.label}</span>
+            {#if app.activityBarPosition === pos.id}
+              <Icon name="check" size={12} />
+            {/if}
+          </button>
+        {/each}
+        <div class="menu-sep"></div>
+        <div class="menu-section-label">Tiroirs visibles</div>
+        <div class="sv-list">
+          {#each ACTIVITY_BAR_DRAWERS as drawer (drawer.id)}
+            <label class="sv-row">
+              <input
+                type="checkbox"
+                checked={app.isActivityDrawerVisible(drawer.id)}
+                onchange={() => app.toggleActivityDrawerVisibility(drawer.id)}
+              />
+              <div class="sv-row-meta">
+                <div class="sv-row-title">{drawer.label}</div>
+                <div class="sv-row-status muted">{drawer.shortcut}</div>
+              </div>
+            </label>
+          {/each}
+        </div>
+        <div class="menu-sep"></div>
+        <label class="sv-row">
+          <input
+            type="checkbox"
+            checked={app.activityBarShowBadges}
+            onchange={(e) => app.setActivityBarShowBadges((e.currentTarget as HTMLInputElement).checked)}
+          />
+          <div class="sv-row-meta">
+            <div class="sv-row-title">Afficher les badges d’activité</div>
+          </div>
+        </label>
+        <div class="menu-sep"></div>
+        <button
+          type="button"
+          class="btn sm"
+          style="width:100%;"
+          onclick={() => {
+            app.resetActivityBar();
+            app.closePopover();
+          }}
+        >
+          Rétablir la barre par défaut
+        </button>
+
+      {:else if pop.kind === 'activity-bar-overflow'}
+        <div class="menu-section-label">Autres tiroirs</div>
+        {#each pop.extra?.overflowDrawers ?? [] as drawerId (drawerId)}
+          {@const meta = activityDrawerMeta(drawerId)}
+          <button
+            type="button"
+            class="menu-item"
+            class:active={app.activityDrawer === drawerId}
+            onclick={() => {
+              app.selectActivityDrawer(drawerId, true);
+              app.closePopover();
+            }}
+          >
+            <span class="row-inline"><Icon name={meta.icon} size={13} />{meta.label}</span>
+            <span class="menu-shortcut">{meta.shortcut}</span>
+          </button>
+        {/each}
+        <div class="menu-sep"></div>
+        <button
+          type="button"
+          class="menu-item"
+          onclick={() =>
+            app.openPopoverAtPoint(
+              'activity-bar-menu',
+              pop.anchorLeft ?? pop.left,
+              pop.anchorTop ?? pop.top,
+            )}
+        >
+          <span>Personnaliser la barre d’activité…</span>
+        </button>
+
       {:else if pop.kind === 'section-selector'}
         <div class="menu-section-label">Espaces principaux</div>
         <button
+          type="button"
           class="menu-item"
           class:active={app.isStudio}
           title="Ouvrir le Studio de montage"
@@ -178,6 +291,7 @@
           <span>Studio de montage{app.isStudio ? ' · ACTIF' : ''}</span>
         </button>
         <button
+          type="button"
           class="menu-item"
           class:active={!app.isStudio && !app.isBrowser}
           title="Ouvrir l’Atelier natif"
@@ -186,6 +300,7 @@
           <span>Atelier natif{!app.isStudio && !app.isBrowser ? ' · ACTIF' : ''}</span>
         </button>
         <button
+          type="button"
           class="menu-item"
           class:active={app.isBrowser}
           title="Ouvrir le Navigateur intégré"
@@ -196,10 +311,11 @@
 
       {:else if pop.kind === 'create-menu'}
         <div class="menu-section-label">Création</div>
-        <button class="menu-item" onclick={() => app.openCreateModal()}>
+        <button type="button" class="menu-item" onclick={() => app.openCreateModal()}>
           <span>Nouveau projet complet…</span>
         </button>
         <button
+          type="button"
           class="menu-item"
           disabled={!app.activeProject.projectId}
           onclick={() => {
@@ -210,7 +326,7 @@
         >
           <span>Nouveau montage vide</span>
         </button>
-        <button class="menu-item" onclick={() => app.openWorkPanelTab('dossier')}>
+        <button type="button" class="menu-item" onclick={() => app.openWorkPanelTab('dossier')}>
           <span>Dossier & Prompts</span>
         </button>
 
@@ -238,6 +354,7 @@
         </div>
         <div class="menu-sep"></div>
         <button
+          type="button"
           class="btn sm"
           style="width:100%;"
           disabled={!app.hasStudioViewOverrides}
@@ -259,13 +376,14 @@
           {/if}
         </div>
         <div class="menu-sep"></div>
-        <button class="menu-item" disabled={app.syncingDrive} onclick={() => void app.driveSync()}>
+        <button type="button" class="menu-item" disabled={app.syncingDrive} onclick={() => void app.driveSync()}>
           <span>Actualiser maintenant</span>
         </button>
-        <button class="menu-item" onclick={() => app.driveOpen()}>
+        <button type="button" class="menu-item" onclick={() => app.driveOpen()}>
           <span>Ouvrir sur Drive</span>
         </button>
         <button
+          type="button"
           class="menu-item"
           onclick={() => {
             const current = (app.data?.drive.projectState as { auto_sync?: boolean } | null)?.auto_sync ?? true;
@@ -275,11 +393,11 @@
           <span>Synchro auto</span>
           <span class="badge">{((app.data?.drive.projectState as { auto_sync?: boolean } | null)?.auto_sync ?? true) ? 'Activée' : 'Manuel'}</span>
         </button>
-        <button class="menu-item" onclick={() => void app.driveProbe()}>
+        <button type="button" class="menu-item" onclick={() => void app.driveProbe()}>
           <span>Tester la connexion Drive</span>
         </button>
         <div class="menu-sep"></div>
-        <button class="menu-item" onclick={() => app.openScreen('settings')}>
+        <button type="button" class="menu-item" onclick={() => app.openScreen('settings')}>
           <span>Configurer le pont Cloud</span>
         </button>
 
@@ -301,7 +419,7 @@
           {/if}
         </div>
         <div class="menu-sep"></div>
-        <button class="menu-item" onclick={() => app.openScreen('settings')}>
+        <button type="button" class="menu-item" onclick={() => app.openScreen('settings')}>
           <span>Paramètres et aide</span>
         </button>
 
@@ -341,25 +459,26 @@
 
         {#if app.unresolvedIssueCount > 0}
           <div class="menu-sep"></div>
-          <button class="menu-item" onclick={() => app.openWorkPanelTab('home')}>
+          <button type="button" class="menu-item" onclick={() => app.openWorkPanelTab('home')}>
             <span>Voir les {app.unresolvedIssueCount} point(s) Copilote</span>
           </button>
         {/if}
 
       {:else if pop.kind === 'work-panel-add'}
         <div class="menu-section-label">OUTILS LOCAUX</div>
-        <button class="menu-item" onclick={() => app.openScreen('browser')}>
+        <button type="button" class="menu-item" onclick={() => app.openScreen('browser')}>
           <span>Navigateur intégré</span>
         </button>
-        <button class="menu-item" onclick={() => app.openWorkPanelTab('terminal')}>
+        <button type="button" class="menu-item" onclick={() => app.openWorkPanelTab('terminal')}>
           <span>Nouveau terminal</span>
         </button>
-        <button class="menu-item" onclick={() => { void bridge.call('work_panel.open_media_file', {}).catch(() => undefined); app.closePopover(); }}>
+        <button type="button" class="menu-item" onclick={() => void app.pickAndOpenMediaInWorkPanel()}>
           <span>Ouvrir une image ou une vidéo…</span>
         </button>
         <div class="menu-sep"></div>
         {#each WORK_PANEL_TABS as tab (tab.id)}
           <button
+            type="button"
             class="menu-item"
             class:active={app.workPanelVisible && app.workPanelActiveTab === tab.id}
             onclick={() => app.openWorkPanelTab(tab.id)}
@@ -373,7 +492,7 @@
         <div class="menu-section-label">Espaces principaux</div>
         {#each MAIN_WORKSPACE_SCREENS as sc (sc)}
           {@const meta = screenMeta(sc)}
-          <button class="menu-item" class:active={app.screen === sc} onclick={() => app.openScreen(sc)}>
+          <button type="button" class="menu-item" class:active={app.screen === sc} onclick={() => app.openScreen(sc)}>
             <span class="row-inline"><Icon name={meta.icon} size={13} />{meta.label}</span>
           </button>
         {/each}
@@ -381,7 +500,7 @@
         <div class="menu-section-label">Vues de production</div>
         {#each PRODUCTION_VIEW_SCREENS as sc (sc)}
           {@const meta = screenMeta(sc)}
-          <button class="menu-item" class:active={app.screen === sc} onclick={() => app.openScreen(sc)}>
+          <button type="button" class="menu-item" class:active={app.screen === sc} onclick={() => app.openScreen(sc)}>
             <span class="row-inline"><Icon name={meta.icon} size={13} />{meta.label}</span>
           </button>
         {/each}
@@ -391,6 +510,7 @@
         {@const isCurrent = proj.project_id === app.activeProject.projectId}
         <div class="menu-section-label">{proj.folder_id} · {proj.title}</div>
         <button
+          type="button"
           class="menu-item"
           disabled={proj.archived || isCurrent}
           onclick={() => void app.activateProject(proj.project_id)}
@@ -403,19 +523,26 @@
                 : 'Ouvrir dans le Studio'}
           </span>
         </button>
-        <button class="menu-item" onclick={() => app.openProjectFolder(proj.folder_id)}>
+        <button type="button" class="menu-item" onclick={() => app.openProjectFolder(proj.folder_id)}>
           <span>Ouvrir le dossier local</span>
         </button>
         <button
+          type="button"
           class="menu-item"
           onclick={() => {
-            void bridge.call('project.media_gallery', { projectId: proj.project_id }).catch(() => undefined);
-            app.closePopover();
+            if (app.activeProject.projectId !== proj.project_id && !proj.archived) {
+              void app.activateProject(proj.project_id).then(() => {
+                app.openProjectsTab('media');
+              });
+            } else {
+              app.openProjectsTab('media');
+            }
           }}
         >
           <span>Médias du projet</span>
         </button>
         <button
+          type="button"
           class="menu-item"
           onclick={() => {
             app.openWorkPanelTab('dossier');
@@ -432,10 +559,10 @@
               : 'Aucune liaison CapCut enregistrée'}
           </div>
         </div>
-        <button class="menu-item" onclick={() => app.copyText(proj.project_id, 'projectId copié.')}>
+        <button type="button" class="menu-item" onclick={() => app.copyText(proj.project_id, 'projectId copié.')}>
           <span>Copier le projectId</span>
         </button>
-        <button class="menu-item" disabled>
+        <button type="button" class="menu-item" onclick={() => void app.setProjectArchived(proj.project_id, !proj.archived)}>
           <span>{proj.archived ? 'Désarchiver le projet' : 'Archiver le projet'}</span>
         </button>
       {/if}

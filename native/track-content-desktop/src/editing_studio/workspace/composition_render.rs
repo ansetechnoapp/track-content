@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-use eframe::egui;
+use crate::host_window::HostWakeup;
 use serde_json::{Value, json};
 
 use super::Workspace;
@@ -92,12 +92,6 @@ pub struct CompositionPreviewAsset {
     pub fps_den: u32,
 }
 
-impl CompositionPreviewAsset {
-    pub fn duration_us(&self) -> i64 {
-        self.end_us.saturating_sub(self.start_us).max(0)
-    }
-}
-
 enum RenderWorkerEvent {
     ResidualArtifactsChecked(Vec<PathBuf>),
     Ready {
@@ -173,12 +167,6 @@ enum RenderWorkerResult {
     Preview,
 }
 
-#[derive(Clone, Debug)]
-struct PreviewHandle {
-    pub run_id: String,
-    pub report_path: PathBuf,
-}
-
 impl CompositionRenderState {
     pub fn status_for_project(&self, project_id: &str) -> Option<&CompositionRenderStatus> {
         self.status
@@ -218,6 +206,7 @@ impl CompositionRenderState {
         self.status_project_id.as_deref()
     }
 
+    #[cfg(test)]
     pub fn running_for_other_project(&self, project_id: &str) -> bool {
         self.running()
             && self
@@ -232,6 +221,7 @@ impl CompositionRenderState {
             || self.status.as_ref().is_some_and(|status| status.running)
     }
 
+    #[cfg(test)]
     pub fn has_pending_full_render(&self) -> bool {
         self.pending_full_render.is_some()
     }
@@ -269,7 +259,7 @@ impl CompositionRenderState {
     }
 
     pub fn start(&mut self, workspace: &mut Workspace) -> Result<(), String> {
-        self.start_with_preview(workspace, None).map(|_| ())
+        self.start_with_preview(workspace, None)
     }
 
     pub fn start_queued_full_render(&mut self, workspace: &mut Workspace) -> Result<bool, String> {
@@ -285,33 +275,6 @@ impl CompositionRenderState {
         self.status_project_id = None;
         self.start(workspace)?;
         Ok(true)
-    }
-
-    fn start_preview(
-        &mut self,
-        workspace: &mut Workspace,
-        desktop_session_id: &str,
-        start_us: i64,
-        end_us: i64,
-        frame_times_us: Vec<i64>,
-        track_ids: Option<Vec<String>>,
-    ) -> Result<PreviewHandle, String> {
-        let source_duration_us = workspace
-            .composition
-            .active
-            .as_ref()
-            .map(Composition::duration_us)
-            .ok_or("Crée ou sélectionne un montage avant de le rendre.")?;
-        let preview = PreviewSpec {
-            desktop_session_id: desktop_session_id.to_owned(),
-            start_us,
-            end_us,
-            source_duration_us,
-            frame_times_us,
-            track_ids,
-        };
-        let handle = self.start_with_preview(workspace, Some(preview))?;
-        handle.ok_or("Le moteur n’a pas préparé le rendu d’aperçu demandé.".into())
     }
 
     fn completed_preview_asset(&self) -> Option<CompositionPreviewAsset> {
@@ -350,7 +313,7 @@ impl CompositionRenderState {
         &mut self,
         workspace: &mut Workspace,
         mut preview_spec: Option<PreviewSpec>,
-    ) -> Result<Option<PreviewHandle>, String> {
+    ) -> Result<(), String> {
         if self.running() {
             return Err("Un rendu est déjà en cours dans ce Studio.".into());
         }
@@ -491,18 +454,15 @@ impl CompositionRenderState {
         self.manifest_path = Some(manifest_path);
         self.raw_path = Some(raw_path);
         self.output_path = Some(output_path);
-        self.report_path = Some(report_path.clone());
+        self.report_path = Some(report_path);
         self.worker_report_path = Some(worker_report_path);
         self.composition = Some(composition);
-        self.preview_spec = preview_spec.clone();
+        self.preview_spec = preview_spec;
         self.preview_edit_revision = preview_edit_revision;
         self.cancelled = Some(cancelled);
         self.finalizing = false;
         self.finalization_fallback = None;
-        Ok(preview_spec.map(|_| PreviewHandle {
-            run_id,
-            report_path,
-        }))
+        Ok(())
     }
 
     pub fn cancel(&mut self) {
@@ -611,7 +571,7 @@ impl CompositionRenderState {
         Some("l’état actif ne correspond pas au snapshot initial".into())
     }
 
-    pub fn poll(&mut self, workspace: &mut Workspace, ctx: &egui::Context) {
+    pub fn poll(&mut self, workspace: &mut Workspace, ctx: &HostWakeup) {
         if self.running()
             && !self.finalizing
             && let Some(reason) = self.preview_stale_reason(workspace)
@@ -688,7 +648,6 @@ impl CompositionRenderState {
                                     workspace.notice = Some(
                                         "Le rendu a été vérifié et ajouté à la bibliothèque Rendus.".into(),
                                     );
-                                    workspace.refresh(true);
                                 }
                                 RenderWorkerResult::Preview => {
                                     status.message =
@@ -754,7 +713,7 @@ impl CompositionRenderState {
         mut result: Result<RenderWorkerResult, String>,
         worker_interrupted: bool,
         workspace: &mut Workspace,
-        ctx: &egui::Context,
+        ctx: &HostWakeup,
     ) {
         if matches!(&result, Err(error) if error == "Rendu annulé.")
             && let Some(error) = self
@@ -869,7 +828,7 @@ impl CompositionRenderState {
         fallback: FinalizationFallback,
         reason: String,
         workspace: &mut Workspace,
-        ctx: &egui::Context,
+        ctx: &HostWakeup,
     ) {
         self.finalizing = false;
         self.receiver = None;
@@ -1065,130 +1024,15 @@ impl Workspace {
         result
     }
 
-    pub fn start_composition_preview(
-        &mut self,
-        desktop_session_id: &str,
-        start_us: i64,
-        end_us: i64,
-        frame_times_us: Vec<i64>,
-    ) -> Result<(String, PathBuf), String> {
-        self.start_composition_preview_with_scope(
-            desktop_session_id,
-            start_us,
-            end_us,
-            frame_times_us,
-            None,
-        )
-    }
-
-    fn start_composition_preview_with_scope(
-        &mut self,
-        desktop_session_id: &str,
-        start_us: i64,
-        end_us: i64,
-        frame_times_us: Vec<i64>,
-        track_ids: Option<Vec<String>>,
-    ) -> Result<(String, PathBuf), String> {
-        let mut state = std::mem::take(&mut self.composition_render);
-        let result = state
-            .start_preview(
-                self,
-                desktop_session_id,
-                start_us,
-                end_us,
-                frame_times_us,
-                track_ids,
-            )
-            .map(|handle| (handle.run_id, handle.report_path));
-        if let Err(error) = &result {
-            state.set_start_error(error.clone(), &self.project_id);
-        }
-        self.composition_render = state;
-        result
-    }
-
-    pub fn start_work_area_preview(&mut self) -> Result<(String, PathBuf), String> {
-        let (start_us, end_us, track_ids) = self
-            .composition
-            .work_area
-            .as_ref()
-            .and_then(|area| {
-                area.bounds()
-                    .map(|(start_us, end_us)| (start_us, end_us, area.track_ids.clone()))
-            })
-            .ok_or("Définis une plage In/Out complète avant de lancer le rendu test.")?;
-        let composition = self
-            .composition
-            .active
-            .as_ref()
-            .ok_or("Aucun montage actif ne peut recevoir le rendu test.")?;
-        if composition.project_id != self.project_id {
-            return Err("Le montage actif n’appartient pas au projet actuellement ouvert.".into());
-        }
-        if start_us < 0
-            || end_us > composition.duration_us()
-            || !(1_000_000..=30_000_000).contains(&end_us.saturating_sub(start_us))
-        {
-            return Err("Le rendu test exige une plage valide de 1 à 30 secondes, comprise dans la durée du montage.".into());
-        }
-        let session_id = resolve_preview_session_id(&self.project_id)?;
-        self.stop_subrender_preview();
-        let result = self.start_composition_preview_with_scope(
-            &session_id,
-            start_us,
-            end_us,
-            Vec::new(),
-            track_ids,
-        );
-        if result.is_ok() {
-            self.subrender_preview_pending = true;
-        }
-        result
-    }
-
     pub fn cancel_composition_render(&mut self) {
         self.composition_render.cancel();
     }
 
-    pub fn poll_composition_render(&mut self, ctx: &egui::Context) {
+    pub fn poll_composition_render(&mut self, ctx: &HostWakeup) {
+        let _ = self.start_queued_composition_render();
         let mut state = std::mem::take(&mut self.composition_render);
         state.poll(self, ctx);
         self.composition_render = state;
-        if self.subrender_preview_pending {
-            let status = self.composition_render.status.as_ref();
-            if let Some(asset) = status.and_then(|status| status.preview_asset.clone()) {
-                let start_us = asset.start_us;
-                self.subrender_preview = Some(asset);
-                self.subrender_preview_pending = false;
-                self.current_time_seconds = start_us as f64 / 1_000_000.0;
-                self.composition.set_playhead_us(start_us.max(0));
-                self.is_playing = true;
-                let _ = self.player.command("seek", Some(0.0));
-                let _ = self.player.command("play", None);
-                ctx.request_repaint();
-            } else if status.is_some_and(|status| !status.running) {
-                self.subrender_preview_pending = false;
-            }
-        }
-    }
-}
-
-fn resolve_preview_session_id(project_id: &str) -> Result<String, String> {
-    let status = crate::agent_runtime::store::Store::open()?.status()?;
-    let sessions = status["sessions"]
-        .as_array()
-        .ok_or("Le registre des sessions Desktop ne renvoie pas sa liste de sessions.")?;
-    let matches = sessions
-        .iter()
-        .filter(|session| session["state"]["studio"]["project_id"].as_str() == Some(project_id))
-        .collect::<Vec<_>>();
-    match matches.as_slice() {
-        [session] => session["session_id"]
-            .as_str()
-            .map(str::to_owned)
-            .ok_or_else(|| "La session Desktop du projet n’a pas d’identifiant valide.".into()),
-        [] => Err("Aucune session Desktop active n’affiche ce projet. Ouvre-le dans le Studio puis réessaie.".into()),
-        _ => Err("Plusieurs sessions Desktop affichent ce projet; ferme les fenêtres en double pour choisir le lecteur sans ambiguïté.".into()),
     }
 }
 
@@ -1925,12 +1769,14 @@ fn supervise_render_process(
         }
         return Ok(RenderWorkerResult::Preview);
     }
-    let version = super::super::import_request(
+    let cancelled = std::sync::atomic::AtomicBool::new(false);
+    let version = super::import_request_cancellable(
         project_id.to_owned(),
         None,
         Some(name.to_owned()),
         None,
         paths.output.clone(),
+        &cancelled,
     )?;
     Ok(RenderWorkerResult::Published(version))
 }
@@ -2507,7 +2353,7 @@ mod preview_freshness_tests {
             ..super::CompositionRenderState::default()
         };
         let mut workspace = super::Workspace::default();
-        let ctx = eframe::egui::Context::default();
+        let ctx = crate::host_window::HostWakeup::noop();
 
         render.poll(&mut workspace, &ctx);
 
@@ -2549,7 +2395,7 @@ mod preview_freshness_tests {
             ..super::CompositionRenderState::default()
         };
         let mut workspace = super::Workspace::default();
-        let ctx = eframe::egui::Context::default();
+        let ctx = crate::host_window::HostWakeup::noop();
 
         render.poll(&mut workspace, &ctx);
 

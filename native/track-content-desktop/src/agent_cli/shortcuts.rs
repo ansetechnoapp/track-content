@@ -1,6 +1,6 @@
 //! Keyboard-shortcut catalogue for `agent shortcuts`.
 //!
-//! The entries mirror the real handlers in `src/app/`; `guard` states the
+//! The entries mirror the real handlers in `src/components/studio/`; `guard` states the
 //! condition the handler checks before acting and `equivalent_command` names a
 //! closed CLI command when one exists.
 
@@ -55,15 +55,15 @@ const fn excluded(
 }
 
 const GLOBAL_STUDIO_GUARD: &str =
-    "terminal sans focus, aucun widget egui focalisé et écran Studio de montage affiché";
+    "terminal sans focus, aucun champ texte focalisé dans UI v2 et écran Studio de montage affiché";
 const TIMELINE_SHORTCUT_GUARD: &str =
-    "timeline affichée, !ctx.wants_keyboard_input(), hors partage de timeline et hors assemblage vidéo A/B ou B-roll";
+    "timeline affichée, hors saisie texte active, hors partage de timeline et hors assemblage vidéo A/B ou B-roll";
 
 const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "Ctrl+J",
         "global_shell",
-        "terminal sans focus, !ctx.wants_keyboard_input(), sélecteur de projet fermé et écran != Browser",
+        "terminal sans focus, hors saisie texte active, sélecteur de projet fermé et écran != Browser",
         "Affiche ou masque le panneau de travail partagé.",
         Some(
             "desktop command <request.json> (shell_preferences, panel_visible = inverse de state.shell_preferences.panel_visible)",
@@ -111,7 +111,7 @@ const SHORTCUTS: &[Shortcut] = &[
         "Ferme le popover de contexte et bloque sa réouverture au survol.",
         "Ferme un popover et modifie son état temporaire de survol : sans contrat de commande.",
     ),
-    // Studio-wide transport (`app/editing_studio_ui.rs`).
+    // Studio-wide transport (`ui-v2 studio`).
     shortcut(
         "Space",
         "global_studio",
@@ -156,7 +156,7 @@ const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "Enter",
         "global_studio",
-        "terminal sans focus, aucun widget egui focalisé et un clip voix off candidat est sélectionné",
+        "terminal sans focus, aucun champ texte focalisé dans UI v2 et un clip voix off candidat est sélectionné",
         "Valide le candidat voix off sélectionné.",
         Some(
             "desktop command <request.json> (studio_timeline_action, live_action=validate_voiceover_candidate)",
@@ -165,7 +165,7 @@ const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "Delete / Backspace",
         "global_studio",
-        "terminal sans focus, aucun widget egui focalisé et un clip voix off candidat est sélectionné",
+        "terminal sans focus, aucun champ texte focalisé dans UI v2 et un clip voix off candidat est sélectionné",
         "Rejette (supprime) le candidat voix off sélectionné.",
         Some("editing-studio timeline edit <request.json> (action delete)"),
     ),
@@ -187,7 +187,7 @@ const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "Ctrl+Z",
         "montage_timeline",
-        "timeline affichée, !ctx.wants_keyboard_input(), hors partage de timeline et hors assemblage vidéo A/B ou B-roll, et sans Shift",
+        "timeline affichée, hors saisie texte active, hors partage de timeline et hors assemblage vidéo A/B ou B-roll, et sans Shift",
         "Annule la dernière édition.",
         Some("desktop command <request.json> (studio_timeline_action, live_action=undo)"),
     ),
@@ -201,7 +201,7 @@ const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "Enter",
         "montage_timeline",
-        "timeline affichée, !ctx.wants_keyboard_input(), hors partage de timeline et hors assemblage vidéo A/B ou B-roll, et un candidat voix off est sélectionné",
+        "timeline affichée, hors saisie texte active, hors partage de timeline et hors assemblage vidéo A/B ou B-roll, et un candidat voix off est sélectionné",
         "Valide le candidat voix off.",
         Some(
             "desktop command <request.json> (studio_timeline_action, live_action=validate_voiceover_candidate)",
@@ -210,7 +210,7 @@ const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "I",
         "montage_timeline",
-        "timeline affichée, !ctx.wants_keyboard_input(), hors partage de timeline et hors assemblage vidéo A/B ou B-roll, sans Ctrl/Alt/Shift",
+        "timeline affichée, hors saisie texte active, hors partage de timeline et hors assemblage vidéo A/B ou B-roll, sans Ctrl/Alt/Shift",
         "Pose le point d’entrée de la zone de travail au playhead.",
         Some(
             "desktop command <request.json> (studio_timeline, work_area={action:set_in, time_us:...})",
@@ -219,7 +219,7 @@ const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "O",
         "montage_timeline",
-        "timeline affichée, !ctx.wants_keyboard_input(), hors partage de timeline et hors assemblage vidéo A/B ou B-roll, sans Ctrl/Alt/Shift",
+        "timeline affichée, hors saisie texte active, hors partage de timeline et hors assemblage vidéo A/B ou B-roll, sans Ctrl/Alt/Shift",
         "Pose le point de sortie de la zone de travail au playhead.",
         Some(
             "desktop command <request.json> (studio_timeline, work_area={action:set_out, time_us:...})",
@@ -228,7 +228,7 @@ const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "X",
         "montage_timeline",
-        "timeline affichée, !ctx.wants_keyboard_input(), hors partage de timeline et hors assemblage vidéo A/B ou B-roll, sans Ctrl/Alt/Shift",
+        "timeline affichée, hors saisie texte active, hors partage de timeline et hors assemblage vidéo A/B ou B-roll, sans Ctrl/Alt/Shift",
         "Sélectionne la plage du clip actif comme zone de travail.",
         Some(
             "desktop command <request.json> (studio_timeline, work_area={action:mark_selected_clip})",
@@ -237,14 +237,14 @@ const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "Alt+X ou D",
         "montage_timeline",
-        "timeline affichée, !ctx.wants_keyboard_input(), hors partage de timeline et hors assemblage vidéo A/B ou B-roll, sans Ctrl (D sans Shift)",
+        "timeline affichée, hors saisie texte active, hors partage de timeline et hors assemblage vidéo A/B ou B-roll, sans Ctrl (D sans Shift)",
         "Efface la zone de travail.",
         Some("desktop command <request.json> (studio_timeline, work_area={action:clear})"),
     ),
     shortcut(
         "Shift+I / Shift+O",
         "montage_timeline",
-        "timeline affichée, !ctx.wants_keyboard_input(), hors partage de timeline et hors assemblage vidéo A/B ou B-roll, sans Ctrl/Alt",
+        "timeline affichée, hors saisie texte active, hors partage de timeline et hors assemblage vidéo A/B ou B-roll, sans Ctrl/Alt",
         "Déplace le playhead sur l’entrée ou la sortie de la zone de travail.",
         Some(
             "desktop command <request.json> (studio_timeline, playhead_us = work_area.in_us ou work_area.out_us lu dans state.timeline)",
@@ -342,7 +342,7 @@ const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "V",
         "montage_timeline",
-        "timeline affichée, !ctx.wants_keyboard_input(), hors partage de timeline et hors assemblage vidéo A/B ou B-roll, sans Ctrl/Alt/Shift",
+        "timeline affichée, hors saisie texte active, hors partage de timeline et hors assemblage vidéo A/B ou B-roll, sans Ctrl/Alt/Shift",
         "Active ou désactive les clips sélectionnés.",
         Some("editing-studio timeline edit <request.json> (action set_clips_enabled)"),
     ),
@@ -375,28 +375,28 @@ const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "Ctrl+Z",
         "text_audio",
-        "!ctx.wants_keyboard_input() et sans Shift",
+        "hors saisie texte active et sans Shift",
         "Annule la dernière édition de la composition.",
         Some("desktop command <request.json> (studio_timeline_action, live_action=undo)"),
     ),
     shortcut(
         "Ctrl+Y ou Ctrl+Shift+Z",
         "text_audio",
-        "!ctx.wants_keyboard_input()",
+        "hors saisie texte active",
         "Rétablit l’édition annulée de la composition.",
         Some("desktop command <request.json> (studio_timeline_action, live_action=redo)"),
     ),
     excluded(
         "S",
         "text_audio",
-        "!ctx.wants_keyboard_input(), sans Ctrl/Alt",
+        "hors saisie texte active, sans Ctrl/Alt",
         "Coupe le passage sélectionné.",
         "Coupe un passage dans le document Texte & audio ; aucun contrat CLI ne pilote la sélection de passages.",
     ),
     excluded(
         "Delete / Backspace",
         "text_audio",
-        "!ctx.wants_keyboard_input()",
+        "hors saisie texte active",
         "Supprime le passage sélectionné, sinon le clip de timeline sélectionné.",
         "Supprime le passage sélectionné dans le document Texte & audio ; la suppression de clips passe par studio_timeline_action.delete_selected.",
     ),
@@ -404,28 +404,28 @@ const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "Ctrl+Z",
         "audio_workbench",
-        "!ctx.wants_keyboard_input() et sans Shift",
+        "hors saisie texte active et sans Shift",
         "Annule la dernière édition.",
         Some("desktop command <request.json> (studio_timeline_action, live_action=undo)"),
     ),
     shortcut(
         "Ctrl+Y ou Ctrl+Shift+Z",
         "audio_workbench",
-        "!ctx.wants_keyboard_input()",
+        "hors saisie texte active",
         "Rétablit l’édition annulée.",
         Some("desktop command <request.json> (studio_timeline_action, live_action=redo)"),
     ),
     shortcut(
         "Space",
         "audio_workbench",
-        "!ctx.wants_keyboard_input() et un clip voix off candidat est sélectionné (sinon transport global_studio)",
+        "hors saisie texte active et un clip voix off candidat est sélectionné (sinon transport global_studio)",
         "Lecture / pause.",
         Some("desktop command <request.json> (studio_timeline_action, live_action=toggle_play)"),
     ),
     shortcut(
         "Enter",
         "audio_workbench",
-        "!ctx.wants_keyboard_input() et un clip voix off candidat est sélectionné",
+        "hors saisie texte active et un clip voix off candidat est sélectionné",
         "Valide le candidat voix off.",
         Some(
             "desktop command <request.json> (studio_timeline_action, live_action=validate_voiceover_candidate)",
@@ -434,7 +434,7 @@ const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "Delete / Backspace",
         "audio_workbench",
-        "!ctx.wants_keyboard_input() et un clip voix off candidat est sélectionné",
+        "hors saisie texte active et un clip voix off candidat est sélectionné",
         "Rejette (supprime) le candidat voix off.",
         Some("editing-studio timeline edit <request.json> (action delete)"),
     ),
@@ -442,14 +442,14 @@ const SHORTCUTS: &[Shortcut] = &[
     excluded(
         "Enter",
         "broll_assembly",
-        "!ctx.wants_keyboard_input(), aperçu prêt et édition autorisée",
+        "hors saisie texte active, aperçu prêt et édition autorisée",
         "Applique le plan d’assemblage B-roll prévisualisé.",
         "Applique un brouillon d’aperçu local ; l’équivalent métier est studio_assemble_broll, qui exige sa propre prévisualisation.",
     ),
     excluded(
         "Escape",
         "broll_assembly",
-        "!ctx.wants_keyboard_input()",
+        "hors saisie texte active",
         "Réinitialise le brouillon et l’aperçu B-roll.",
         "Réinitialise un brouillon d’aperçu local : état éphémère sans contrat de commande.",
     ),
@@ -588,6 +588,24 @@ pub(crate) fn print() -> Result<(), String> {
         "schema_version": 1,
         "shortcuts": shortcuts,
     }))
+}
+
+#[cfg(test)]
+mod c3_tests {
+    #[test]
+    fn no_egui_wording_in_shortcuts_or_tool_catalog() {
+        let src = include_str!("shortcuts.rs");
+        let active = &src[..src.find("mod c3_tests").unwrap_or(src.len())];
+        assert!(!active.contains("egui"), "egui found in shortcuts");
+        assert!(!active.contains("wants_keyboard_input"), "wants_keyboard_input found in shortcuts");
+        assert!(!active.contains("src/app/"), "src/app/ found in shortcuts");
+
+        let tc = include_str!("../tool_catalog.rs");
+        let tc_active = &tc[..tc.find("#[cfg(test)]").unwrap_or(tc.len())];
+        assert!(!tc_active.contains("egui"), "egui found in tool_catalog");
+        assert!(!tc_active.contains("wants_keyboard_input"), "wants_keyboard_input found in tool_catalog");
+        assert!(!tc_active.contains("src/app/"), "src/app/ found in tool_catalog");
+    }
 }
 
 #[cfg(test)]

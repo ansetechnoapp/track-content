@@ -181,6 +181,7 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
+  transform-origin: center center;
 }
 .stage-layer-media.cover { object-fit: cover; }
 .stage-layer-blur-bg {

@@ -7,6 +7,11 @@
   import { buildRulerTicks, computeMajorStepSec, computeTimelineHeadWidth } from '../timeline/timelineHelpers';
   import { buildWaveformPath, getCachedWaveform, requestAudioWaveform } from '../timeline/timelineMediaVisuals';
   import { attachNonPassiveWheel, computeWheelZoomFactor, isZoomWheelGesture, normalizeWheelDelta } from '../../../lib/timelineWheel';
+  import {
+    timelineViewport,
+    TIMELINE_MIN_PX_PER_SEC,
+    TIMELINE_MAX_PX_PER_SEC,
+  } from '../../../lib/studio/timelineViewport.svelte';
   import { bridge } from '../../../lib/ipc';
   import { studio } from '../../../lib/studio.svelte';
   import { visuals } from '../../../lib/visualsStore.svelte';
@@ -38,7 +43,17 @@
 
   const comp = $derived(studio.activeComp);
   const fps = $derived(comp && comp.fps_den > 0 ? comp.fps_num / comp.fps_den : 30);
-  const pxPerSec = $derived(visuals.timelinePxPerSec);
+  const pxPerSec = $derived(timelineViewport.pxPerSec);
+  let visScrollRestored = false;
+  $effect(() => {
+    if (scrollEl && !visScrollRestored) {
+      visScrollRestored = true;
+      if (timelineViewport.scrollLeft > 0) {
+        scrollEl.scrollLeft = timelineViewport.scrollLeft;
+        syncRulerScroll();
+      }
+    }
+  });
   const passages = $derived(visuals.state?.document.passages ?? []);
   const timedPassages = $derived(
     passages.filter(
@@ -117,9 +132,8 @@
   }
 
   function fitZoom(): void {
-    const vpWidth = Math.max(360, (scrollEl?.clientWidth ?? 900) - headWidth - 24);
-    const totalSec = Math.max(5, timelineEndUs / 1_000_000);
-    visuals.setTimelineZoom(vpWidth / totalSec);
+    const vpWidth = Math.max(360, (scrollEl?.clientWidth ?? 900) - headWidth);
+    timelineViewport.fitDuration(timelineEndUs, vpWidth);
     if (scrollEl) {
       scrollEl.scrollLeft = 0;
       syncRulerScroll();
@@ -129,6 +143,9 @@
   function syncRulerScroll(): void {
     if (rulerViewportEl && scrollEl) {
       rulerViewportEl.scrollLeft = scrollEl.scrollLeft;
+    }
+    if (scrollEl) {
+      timelineViewport.setScrollLeft(scrollEl.scrollLeft);
     }
   }
 
@@ -141,8 +158,7 @@
         const rect = node.getBoundingClientRect();
         const localX = Math.max(0, e.clientX - rect.left - headWidth);
         const anchorSec = (node.scrollLeft + localX) / pxPerSec;
-        const next = Math.max(2, Math.min(240, pxPerSec * factor));
-        visuals.setTimelineZoom(next);
+        const next = timelineViewport.setPxPerSec(pxPerSec * factor);
         node.scrollLeft = Math.max(0, anchorSec * next - localX);
         syncRulerScroll();
       } else if (e.altKey) {
@@ -162,6 +178,7 @@
     if (studio.toolMode === 'split') return;
     if (e.button !== 0 || visuals.scriptTrackLocked) return;
     e.stopPropagation();
+    studio.setTimelineDragActive(true);
     visuals.selectPassage(p.passage_id);
     studio.seek(p.start_us);
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -192,6 +209,7 @@
       void visuals.splitSelectedPlacement(clickedUs);
       return;
     }
+    studio.setTimelineDragActive(true);
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const ox = e.clientX - rect.left;
     const mode = ox < 7 ? 'trim-left' : ox > rect.width - 7 ? 'trim-right' : 'move';
@@ -223,6 +241,7 @@
       void studio.splitClipAtTime(clipId, clickedUs);
       return;
     }
+    studio.setTimelineDragActive(true);
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const ox = e.clientX - rect.left;
     const mode = ox < 7 ? 'trim-left' : ox > rect.width - 7 ? 'trim-right' : 'move';
@@ -281,8 +300,15 @@
     }
   }
 
+  function handleWindowCancel(): void {
+    snapGuideUs = null;
+    dragging = null;
+    studio.setTimelineDragActive(false);
+  }
+
   function handleWindowUp(): void {
     snapGuideUs = null;
+    studio.setTimelineDragActive(false);
     if (!dragging) return;
     const d = dragging;
     dragging = null;
@@ -354,8 +380,8 @@
 <svelte:window
   onpointermove={handleWindowMove}
   onpointerup={handleWindowUp}
-  onpointercancel={handleWindowUp}
-  onblur={handleWindowUp}
+  onpointercancel={handleWindowCancel}
+  onblur={handleWindowCancel}
   onclick={() => (ctxMenu = null)}
   onkeydown={(e) => {
     if (e.key === 'Escape') ctxMenu = null;
@@ -383,12 +409,12 @@
     onRippleDelete={() => void studio.deleteSelectedClip(true)}
     showPreviewAxis={false}
     zoomValue={pxPerSec}
-    zoomMin={2}
-    zoomMax={240}
-    zoomLabel={`${Math.round((pxPerSec / 72) * 100)} %`}
-    onZoomOut={() => visuals.setTimelineZoom(pxPerSec / 1.25)}
-    onZoomIn={() => visuals.setTimelineZoom(pxPerSec * 1.25)}
-    onZoomChange={(next) => visuals.setTimelineZoom(next)}
+    zoomMin={TIMELINE_MIN_PX_PER_SEC}
+    zoomMax={TIMELINE_MAX_PX_PER_SEC}
+    zoomLabel={`${Math.round((pxPerSec / 48) * 100)} %`}
+    onZoomOut={() => timelineViewport.setPxPerSec(pxPerSec / 1.25)}
+    onZoomIn={() => timelineViewport.setPxPerSec(pxPerSec * 1.25)}
+    onZoomChange={(next) => timelineViewport.setPxPerSec(next)}
     onFit={fitZoom}
   >
     {#snippet contextualIsland()}

@@ -22,10 +22,10 @@ use super::ws::EventHub;
 use super::{home, motion, production, scripts, workspace_data};
 use crate::storage::Database;
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, mpsc::Sender};
 
 #[derive(Default)]
+#[derive(Clone)]
 pub struct BridgeSessionState {
     pub active_screen: String,
     pub active_studio_view: String,
@@ -45,7 +45,9 @@ pub struct BridgeContext {
     pub render_controller: RenderController,
     pub silence_jobs: SilenceJobManager,
     /// État de monitoring audio de l'UI v2, par projet (session locale).
-    pub audio_monitor: Mutex<HashMap<String, Value>>,
+    pub(crate) native_audio: crate::ui_v2::native_audio_host::SharedNativeAudioHost,
+    pub agent_live_status: Arc<Mutex<Value>>,
+    pub ui_live_state: Arc<Mutex<Value>>,
     /// Mode Motion courant; les brouillons eux-mêmes restent dans SQLite par projet.
     pub motion_state: Arc<Mutex<motion::MotionUiState>>,
     /// État de l'atelier Nouvelle production (`Screen::Production`).
@@ -56,6 +58,10 @@ pub struct BridgeContext {
     pub script_router: Mutex<Option<Arc<super::scripts::ScriptBridgeRouter>>>,
     /// Hub de diffusion, pour les jobs longs (Audacity) qui publient en tâche de fond.
     pub hub: Option<Arc<EventHub>>,
+    /// Liste sécurisée des médias explicitement choisis via `rfd` (max 64 entrées).
+    pub picked_media_paths: Mutex<std::collections::VecDeque<std::path::PathBuf>>,
+    /// Acquittements des commandes live UI v2 (`agent.live.ack`).
+    pub ui_live_acks: Mutex<std::collections::HashMap<String, Result<Value, String>>>,
 }
 
 impl BridgeContext {
@@ -130,14 +136,44 @@ impl BridgeContext {
             hyperframes_state,
             bridge_port,
             silence_jobs: SilenceJobManager::new(hub.clone()),
+            ui_live_state: Arc::new(Mutex::new(json!({}))),
             render_controller: RenderController::new(hub.clone()),
-            audio_monitor: Mutex::new(HashMap::new()),
+            native_audio: crate::ui_v2::native_audio_host::new_shared_native_audio_host(),
+            agent_live_status: Arc::new(Mutex::new(serde_json::json!({ "status": "starting" }))),
+            ui_live_acks: Mutex::new(std::collections::HashMap::new()),
             motion_state: Arc::new(Mutex::new(motion::MotionUiState::default())),
             production_state: Arc::new(Mutex::new(production::ProductionUiState::default())),
             script_bridge: Mutex::new(None),
             script_router: Mutex::new(None),
+            picked_media_paths: Mutex::new(std::collections::VecDeque::new()),
             hub,
         }
+    }
+
+    pub(crate) fn allow_picked_media_path(&self, path: &std::path::Path) {
+        let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let mut guard = self
+            .picked_media_paths
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.iter().any(|existing| existing == &canonical) {
+            return;
+        }
+        if guard.len() >= 64 {
+            guard.pop_front();
+        }
+        guard.push_back(canonical);
+    }
+
+    pub(crate) fn is_picked_media_path(&self, path: &std::path::Path) -> bool {
+        let Ok(canonical) = path.canonicalize() else {
+            return false;
+        };
+        let guard = self
+            .picked_media_paths
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.iter().any(|existing| existing == &canonical)
     }
 
     /// Pont vers le registre de scripts agents, démarré à la première demande.
@@ -176,7 +212,7 @@ impl BridgeContext {
         Ok(router)
     }
 
-    fn active_project_and_folder(&self) -> (String, String) {
+    pub(crate) fn active_project_and_folder(&self) -> (String, String) {
         let state = self
             .session
             .lock()
@@ -217,6 +253,31 @@ pub fn dispatch(
     } else {
         match method {
             "app.bootstrap" => shell_handlers::handle_bootstrap(context),
+            "agent.registry.index" => crate::agent_registry::rpc_index()
+                .map_err(|e| ("registry_error", e)),
+            "agent.live.ack" => handle_agent_live_ack(&request.params, context),
+            "agent.registry.search" => {
+                let project_override = request
+                    .params
+                    .get("projectId")
+                    .or_else(|| request.params.get("project_id"))
+                    .and_then(Value::as_str);
+                let runtime_ctx =
+                    crate::agent_registry::runtime_context_from_bridge(context, project_override);
+                crate::agent_registry::rpc_search(&request.params, &runtime_ctx)
+                    .map_err(|e| ("registry_error", e))
+            }
+            "agent.registry.suggest" => {
+                let project_override = request
+                    .params
+                    .get("projectId")
+                    .or_else(|| request.params.get("project_id"))
+                    .and_then(Value::as_str);
+                let runtime_ctx =
+                    crate::agent_registry::runtime_context_from_bridge(context, project_override);
+                crate::agent_registry::rpc_suggest(&request.params, &runtime_ctx)
+                    .map_err(|e| ("registry_error", e))
+            }
             "window.command" => shell_handlers::handle_window_command(&request.params, context),
             "navigation.set_screen" => {
                 shell_handlers::handle_set_screen(&request.params, context, &mut events)
@@ -244,18 +305,44 @@ pub fn dispatch(
             "projects.open_explorer" => {
                 projects_handlers::handle_projects_open_explorer(&request.params)
             }
+            "projects.set_archived" => {
+                projects_handlers::handle_projects_set_archived(&request.params, context, &mut events)
+            }
             "settings.update" => {
                 shell_handlers::handle_settings_update(&request.params, &mut events)
             }
             "system.open_data_dir" => shell_handlers::handle_open_data_dir(),
+            "desktop.inspect" => super::inspect::handle_desktop_inspect(&request.params, context),
+            "desktop.ui_state.sync" => {
+                super::inspect::handle_ui_state_sync(&request.params, context)
+            }
+            "settings.show" => super::inspect::handle_settings_show(),
             "system.diagnostics" => {
-                Ok(workspace_data::handle_system_diagnostics(context.bridge_port))
+                let mut diag = workspace_data::handle_system_diagnostics(context.bridge_port);
+                if let Some(obj) = diag.as_object_mut() {
+                    let agent_status = context
+                        .agent_live_status
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone();
+                    let audio_status = context
+                        .native_audio
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .status_snapshot();
+                    obj.insert("agent_runtime".to_owned(), agent_status);
+                    obj.insert("native_audio".to_owned(), audio_status);
+                }
+                Ok(diag)
             }
             "work_panel.terminal.exec" => {
                 shell_handlers::handle_work_panel_terminal_exec(&request.params)
             }
+            "work_panel.pick_media_file" => {
+                shell_handlers::handle_work_panel_pick_media_file(context, &mut events)
+            }
             "work_panel.open_media_file" => {
-                shell_handlers::handle_work_panel_open_media_file(&request.params)
+                shell_handlers::handle_work_panel_open_media_file(&request.params, context, &mut events)
             }
             "search.clear_all" => shell_handlers::handle_search_clear_all(&mut events),
             "project.media_gallery" => {
@@ -357,4 +444,32 @@ pub fn dispatch(
         Ok(value) => (RpcResponse::success(&request.id, value), events),
         Err((code, message)) => (RpcResponse::failure(&request.id, code, message), events),
     }
+}
+
+fn handle_agent_live_ack(params: &Value, context: &BridgeContext) -> Result<Value, (&'static str, String)> {
+    let request_id = params
+        .get("requestId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or(("invalid_params", "Paramètre requestId manquant.".to_owned()))?;
+    let ok = params.get("ok").and_then(Value::as_bool).unwrap_or(false);
+    let outcome = if ok {
+        Ok(params.get("result").cloned().unwrap_or_else(|| json!({ "status": "applied" })))
+    } else {
+        let error = params
+            .get("error")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("La fenêtre UI v2 a refusé ou échoué la commande.")
+            .to_owned();
+        Err(error)
+    };
+    context
+        .ui_live_acks
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(request_id.to_owned(), outcome);
+    Ok(json!({ "accepted": true }))
 }

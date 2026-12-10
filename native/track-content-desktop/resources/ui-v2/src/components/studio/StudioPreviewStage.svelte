@@ -200,6 +200,8 @@
 
   $effect(() => {
     if (!stageFrameEl) return;
+    const initialW = stageFrameEl.clientWidth;
+    if (initialW > 0) stageWidthPx = initialW;
     const ro = new ResizeObserver((entries) => {
       const w = entries[0]?.contentRect.width;
       if (w && w > 0) stageWidthPx = w;
@@ -889,9 +891,12 @@
                 onwaiting={() => {
                   loadingClips[layer.clipId] = true;
                 }}
-                oncanplay={() => {
+                oncanplay={(e) => {
                   loadingClips[layer.clipId] = false;
                   delete errorClips[layer.clipId];
+                  if (studio.playing && !isSuspendedByExpanded && e.currentTarget.paused) {
+                    void e.currentTarget.play().catch(() => undefined);
+                  }
                 }}
                 onloadedmetadata={(e) => {
                   const el = e.currentTarget;

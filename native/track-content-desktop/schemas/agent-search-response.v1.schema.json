@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/agent-search-response.v1.schema.json",
+  "title": "Track Content Agent Search Response v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "protocol",
+    "query",
+    "total_matches",
+    "returned",
+    "runtime_context",
+    "facets",
+    "results"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "protocol": { "type": "string", "const": "track-content-agent-search-response.v1" },
+    "query": { "type": "string" },
+    "total_matches": { "type": "integer", "minimum": 0 },
+    "returned": { "type": "integer", "minimum": 0 },
+    "runtime_context": {
+      "type": "object",
+      "required": [
+        "desktop_live", "active_screen", "active_studio_view",
+        "active_project_id", "has_composition", "active_composition_id",
+        "active_composition_revision", "linked_capcut_draft", "browser_ready",
+        "drive_configured", "design_approved"
+      ],
+      "properties": {
+        "desktop_live": { "type": "boolean" },
+        "active_screen": { "type": ["string", "null"] },
+        "active_studio_view": { "type": ["string", "null"] },
+        "active_project_id": { "type": ["string", "null"] },
+        "has_composition": { "type": "boolean" },
+        "active_composition_id": { "type": ["string", "null"] },
+        "active_composition_revision": { "type": ["string", "null"] },
+        "linked_capcut_draft": { "type": "boolean" },
+        "browser_ready": { "type": "boolean" },
+        "drive_configured": { "type": "boolean" },
+        "design_approved": { "type": "boolean" }
+      }
+    },
+    "facets": { "type": "object" },
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "score", "matched_fields", "executable_now",
+          "unmet_preconditions", "unblock_with", "schema_command", "descriptor"
+        ],
+        "properties": {
+          "score": { "type": "integer", "minimum": 0 },
+          "matched_fields": { "type": "array", "items": { "type": "string" } },
+          "executable_now": { "type": "boolean" },
+          "unmet_preconditions": { "type": "array", "items": { "type": "string" } },
+          "unblock_with": { "type": "array", "items": { "type": "string" } },
+          "schema_command": { "type": ["string", "null"] },
+          "descriptor": { "type": "object" }
+        }
+      }
+    }
+  }
+}

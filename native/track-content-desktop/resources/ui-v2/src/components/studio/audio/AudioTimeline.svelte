@@ -1,6 +1,11 @@
 <script lang="ts">
   import { flushSync } from 'svelte';
   import { studio, formatTimecode } from '../../../lib/studio.svelte';
+  import {
+    timelineViewport,
+    TIMELINE_MIN_PX_PER_SEC,
+    TIMELINE_MAX_PX_PER_SEC,
+  } from '../../../lib/studio/timelineViewport.svelte';
   import { bridge } from '../../../lib/ipc';
   import {
     audio,
@@ -65,7 +70,17 @@
       ? studio.activeComp.fps_num / studio.activeComp.fps_den
       : 30,
   );
-  const px = $derived(audio.zoomPxPerSecond);
+  const px = $derived(timelineViewport.pxPerSec);
+  let audioScrollRestored = false;
+  $effect(() => {
+    if (scrollEl && !audioScrollRestored) {
+      audioScrollRestored = true;
+      if (timelineViewport.scrollLeft > 0) {
+        scrollEl.scrollLeft = timelineViewport.scrollLeft;
+        syncRulerScroll();
+      }
+    }
+  });
   const durationSec = $derived(audio.durationUs / 1_000_000);
   const totalSecs = $derived(Math.max(24, Math.ceil(durationSec) + 8));
   const lanesViewportWidth = $derived(Math.max(240, viewportWidth - headWidth));
@@ -238,6 +253,7 @@
       deltaUs: 0,
     };
     let dragMoved = false;
+    studio.setTimelineDragActive(true);
     const onMove = (ev: PointerEvent) => {
       if (!drag) return;
       if (!dragMoved && Math.abs(ev.clientX - drag.startX) <= 3) return;
@@ -261,9 +277,19 @@
       }
       drag.deltaUs = Math.round(deltaUs);
     };
-    const onUp = () => {
+    const cleanupDrag = () => {
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onCancel);
+      studio.setTimelineDragActive(false);
+    };
+    const onCancel = () => {
+      cleanupDrag();
+      drag = null;
+    };
+    const onPointerUp = () => {
+      cleanupDrag();
       const current = drag;
       if (!current || current.deltaUs === 0) {
         drag = null;
@@ -281,7 +307,9 @@
       void audio.updateClip(clip.clip_id, patch);
     };
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('blur', onCancel);
   }
 
   const AUDIO_SNAP_PX = 6;
@@ -307,6 +335,7 @@
     const startY = event.clientY;
     const startGain = points[index].gain;
     const rowPx = Math.max(12, rowHeight - 24);
+    studio.setTimelineDragActive(true);
     const onMove = (ev: PointerEvent) => {
       if (!envelopeDrag) return;
       const pointsNext = envelopeDrag.points.map((point, position) =>
@@ -319,16 +348,28 @@
       );
       envelopeDrag = { ...envelopeDrag, points: pointsNext };
     };
-    const onUp = () => {
+    const cleanupEnvDrag = () => {
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onCancel);
+      studio.setTimelineDragActive(false);
+    };
+    const onCancel = () => {
+      cleanupEnvDrag();
+      envelopeDrag = null;
+    };
+    const onPointerUp = () => {
+      cleanupEnvDrag();
       const current = envelopeDrag;
       envelopeDrag = null;
       if (!current) return;
       void audio.updateClip(clip.clip_id, { envelope: current.points });
     };
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('blur', onCancel);
   }
 
   function pointsOf(clip: AudioClipFull) {
@@ -344,9 +385,7 @@
   }
 
   function fitZoom(): void {
-    const vpWidth = Math.max(240, lanesViewportWidth - 24);
-    const totalSec = Math.max(5, audio.durationUs / 1_000_000);
-    audio.setZoom(vpWidth / (totalSec * 40));
+    timelineViewport.fitDuration(audio.durationUs, lanesViewportWidth);
     if (scrollEl) {
       scrollEl.scrollLeft = 0;
       syncRulerScroll();
@@ -356,6 +395,9 @@
   function syncRulerScroll(): void {
     if (rulerViewportEl && scrollEl) {
       rulerViewportEl.scrollLeft = scrollEl.scrollLeft;
+    }
+    if (scrollEl) {
+      timelineViewport.setScrollLeft(scrollEl.scrollLeft);
     }
   }
 
@@ -370,7 +412,7 @@
       const offsetX = Math.max(0, Math.min(lanesVp, event.clientX - (rect.left + headWidth)));
       const anchorSec = (scrollEl.scrollLeft + offsetX) / Math.max(1, px);
       flushSync(() => {
-        audio.setZoom(audio.timelineZoom * factor);
+        timelineViewport.setPxPerSec(px * factor);
       });
       scrollEl.scrollLeft = Math.max(0, anchorSec * px - offsetX);
       syncRulerScroll();
@@ -421,13 +463,13 @@
     micAvailable={false}
     micDetail="Capture micro non raccordée dans l’atelier Audio"
     showPreviewAxis={false}
-    zoomValue={audio.timelineZoom}
-    zoomMin={0.25}
-    zoomMax={8}
-    zoomLabel={`${audio.timelineZoom.toFixed(2)}×`}
-    onZoomOut={() => audio.setZoom(audio.timelineZoom / 1.35)}
-    onZoomIn={() => audio.setZoom(audio.timelineZoom * 1.35)}
-    onZoomChange={(next) => audio.setZoom(next)}
+    zoomValue={px}
+    zoomMin={TIMELINE_MIN_PX_PER_SEC}
+    zoomMax={TIMELINE_MAX_PX_PER_SEC}
+    zoomLabel={`${Math.round((px / 48) * 100)} %`}
+    onZoomOut={() => timelineViewport.setPxPerSec(px / 1.35)}
+    onZoomIn={() => timelineViewport.setPxPerSec(px * 1.35)}
+    onZoomChange={(next) => timelineViewport.setPxPerSec(next)}
     onFit={fitZoom}
   >
     {#snippet contextualIsland()}
@@ -499,6 +541,21 @@
     class:split-mode={studio.toolMode === 'split'}
     bind:this={scrollEl}
     onscroll={syncRulerScroll}
+    ondragover={(e) => {
+      if (e.dataTransfer?.types.includes('Files')) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+      }
+    }}
+    ondrop={(e) => {
+      if (e.dataTransfer?.files && e.dataTransfer.files.length > 0 && contentEl) {
+        e.preventDefault();
+        const rect = contentEl.getBoundingClientRect();
+        const x = Math.max(0, e.clientX - rect.left);
+        const dropUs = Math.round((x / Math.max(1, px)) * 1_000_000);
+        void studio.importDroppedFiles(e.dataTransfer.files, { startUs: dropUs, insertOnTimeline: true });
+      }
+    }}
   >
     <div class="tl-tracks-canvas" style={`width:calc(var(--tl-head-w, 172px) + ${contentWidth}px);`}>
       <div class="tl-headers audio-headers" style={`--row-h:${rowHeight}px;`}>

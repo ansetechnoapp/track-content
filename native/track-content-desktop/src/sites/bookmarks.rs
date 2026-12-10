@@ -70,7 +70,6 @@ pub struct SyncSnapshot {
     pub last_success_ms: Option<i64>,
     pub last_error: Option<String>,
     pub node_count: usize,
-    pub(super) retry_available: bool,
 }
 
 #[derive(Debug)]
@@ -116,7 +115,6 @@ impl Default for SyncController {
                     snapshot.last_error = Some(format!(
                         "Le lecteur des favoris du navigateur n’a pas démarré : {error}"
                     ));
-                    snapshot.retry_available = false;
                 }
         }
 
@@ -267,12 +265,11 @@ fn bookmark_reader(shared: Arc<RwLock<SyncSnapshot>>, commands: mpsc::Receiver<W
             continue;
         }
 
-        if let Ok(mut state) = shared.write() {
-            state.retry_available = false;
-            if state.tree.is_none() {
-                state.state = "reading";
-                state.last_error = None;
-            }
+        if let Ok(mut state) = shared.write()
+            && state.tree.is_none()
+        {
+            state.state = "reading";
+            state.last_error = None;
         }
 
         let result = profile
@@ -292,7 +289,6 @@ fn bookmark_reader(shared: Arc<RwLock<SyncSnapshot>>, commands: mpsc::Receiver<W
                             } else {
                                 "unavailable"
                             };
-                            state.retry_available = true;
                             state.last_error = Some(error);
                         }
                         continue;
@@ -304,7 +300,6 @@ fn bookmark_reader(shared: Arc<RwLock<SyncSnapshot>>, commands: mpsc::Receiver<W
                     state.tree = Some(tree);
                     state.last_success_ms = Some(now);
                     state.last_error = None;
-                    state.retry_available = false;
                 }
             }
             Err(error) => {
@@ -315,13 +310,12 @@ fn bookmark_reader(shared: Arc<RwLock<SyncSnapshot>>, commands: mpsc::Receiver<W
                     } else {
                         "unavailable"
                     };
-                    let (message, retry_available) = match error {
+                    let message = match error {
                         BookmarkReadError::ProfileInitializationPending => {
-                            (PROFILE_BOOKMARKS_PENDING.to_owned(), false)
+                            PROFILE_BOOKMARKS_PENDING.to_owned()
                         }
-                        BookmarkReadError::Recoverable(message) => (message, true),
+                        BookmarkReadError::Recoverable(message) => message,
                     };
-                    state.retry_available = retry_available;
                     state.last_error = Some(message);
                 }
             }
@@ -484,32 +478,6 @@ pub struct ImportRequest {
     pub folder_title: String,
 }
 
-impl ImportRequest {
-    pub fn for_site_content(title_input: &str, url_input: &str) -> Result<Self, String> {
-        let parsed = normalize_navigation_url(url_input)?;
-        let title = match title_input.trim() {
-            "" => parsed
-                .host_str()
-                .ok_or_else(|| "L’adresse ne contient pas de nom de site.".to_owned())?
-                .to_owned(),
-            value => value.to_owned(),
-        };
-        if title.chars().count() > 80 || title.chars().any(char::is_control) {
-            return Err(
-                "Le nom du site doit contenir au plus 80 caractères sans caractère de contrôle."
-                    .into(),
-            );
-        }
-        Ok(Self {
-            request_id: format!("site-content-{}", uuid::Uuid::new_v4().simple()),
-            title,
-            url: parsed.to_string(),
-            occurrence: 0,
-            folder_title: SITE_CONTENT_FOLDER_TITLE.to_owned(),
-        })
-    }
-}
-
 #[derive(Default)]
 pub struct LegacyMigration {
     checked: bool,
@@ -521,6 +489,7 @@ pub struct LegacyMigration {
 
 #[derive(Debug)]
 enum LegacyMigrationCommand {
+    #[cfg(test)]
     Retry,
     NextImport,
     AcceptResult {
@@ -636,10 +605,6 @@ impl LegacyMigrationController {
         try_send_legacy_command(sender, command)
     }
 
-    pub fn retry(&self) -> Result<(), String> {
-        self.send(LegacyMigrationCommand::Retry)
-    }
-
     pub fn request_next_import(&self) -> Result<(), String> {
         self.send(LegacyMigrationCommand::NextImport)
     }
@@ -752,6 +717,7 @@ fn legacy_migration_worker(
     while let Ok(command) = commands.recv() {
         let mut last_error = None;
         match command {
+            #[cfg(test)]
             LegacyMigrationCommand::Retry => {
                 if let Err(error) = migration.retry_checked() {
                     last_error = Some(error);
@@ -902,6 +868,7 @@ impl LegacyMigration {
         })
     }
 
+    #[cfg(test)]
     fn retry_checked(&mut self) -> Result<(), String> {
         if self.load_error.is_some() {
             self.checked = false;
@@ -1184,41 +1151,6 @@ fn contains_imported_sequence(tree: &Value, favorites: &[LegacyFavorite]) -> boo
                 next == favorites.len()
             })
     })
-}
-
-pub fn legacy_site_content_count(tree: &Value) -> usize {
-    fn count_urls(node: &Value) -> usize {
-        if node.get("type").and_then(Value::as_str) == Some("url") {
-            return node
-                .get("url")
-                .and_then(Value::as_str)
-                .and_then(|url| normalize_navigation_url(url).ok())
-                .map(|_| 1)
-                .unwrap_or(0);
-        }
-        node.get("children")
-            .and_then(Value::as_array)
-            .map(|children| children.iter().map(count_urls).sum())
-            .unwrap_or(0)
-    }
-
-    let Some(roots) = tree.get("roots").and_then(Value::as_object) else {
-        return 0;
-    };
-    ["bookmark_bar", "other"]
-        .iter()
-        .filter_map(|root_name| roots.get(*root_name))
-        .filter_map(|root| root.get("children").and_then(Value::as_array))
-        .flatten()
-        .filter(|node| {
-            node.get("type").and_then(Value::as_str) == Some("folder")
-                && node
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .is_some_and(|name| name == RETIRED_SITE_CONTENT_FOLDER_TITLE)
-        })
-        .map(count_urls)
-        .sum()
 }
 
 pub fn normalize_navigation_url(raw: &str) -> Result<url::Url, String> {

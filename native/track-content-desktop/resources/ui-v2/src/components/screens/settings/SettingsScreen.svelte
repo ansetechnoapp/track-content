@@ -283,7 +283,7 @@
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.08em;
-    color: var(--accent, #3b82f6);
+    color: var(--accent);
     margin-bottom: 4px;
   }
   .title {
@@ -295,14 +295,14 @@
   .subtitle {
     margin: 4px 0 0;
     font-size: 13px;
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-muted);
   }
   .version-pill {
     padding: 6px 12px;
     border-radius: 999px;
     font-size: 12px;
-    border: 1px solid var(--border, rgba(148, 163, 184, 0.2));
-    background: var(--surface-2, rgba(15, 23, 42, 0.55));
+    border: 1px solid var(--separator);
+    background: var(--bg-surface);
     white-space: nowrap;
   }
   .kpi-strip {
@@ -313,19 +313,19 @@
     text-align: left;
     padding: 12px 14px;
     border-radius: 10px;
-    border: 1px solid var(--border, rgba(148, 163, 184, 0.2));
-    background: var(--surface-1, rgba(15, 23, 42, 0.45));
+    border: 1px solid var(--separator);
+    background: var(--bg-panel);
     color: inherit;
     cursor: pointer;
     transition: border-color 120ms ease, background 120ms ease;
     min-width: 0;
   }
   .kpi-card:hover {
-    border-color: var(--accent, #3b82f6);
+    border-color: var(--accent);
   }
   .kpi-card.active {
-    border-color: var(--accent, #3b82f6);
-    background: var(--surface-2, rgba(59, 130, 246, 0.1));
+    border-color: var(--accent);
+    background: var(--accent-soft);
   }
   .kpi-top {
     display: flex;
@@ -337,7 +337,7 @@
     font-size: 10px;
     font-weight: 700;
     letter-spacing: 0.06em;
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-muted);
   }
   .kpi-value {
     font-size: 14px;
@@ -346,13 +346,13 @@
   }
   .kpi-sub {
     font-size: 11px;
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-muted);
   }
   .dot {
     width: 8px;
     height: 8px;
     border-radius: 999px;
-    background: #64748b;
+    background: var(--text-muted);
     display: inline-block;
     flex-shrink: 0;
   }
@@ -361,10 +361,10 @@
     height: 6px;
   }
   .dot.ok {
-    background: #22c55e;
+    background: var(--success);
   }
   .dot.warn {
-    background: #f59e0b;
+    background: var(--warning);
   }
   .body-split {
     display: flex;
@@ -383,7 +383,7 @@
     font-size: 10px;
     font-weight: 700;
     letter-spacing: 0.08em;
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-muted);
     padding: 0 4px;
   }
   .rail-list {
@@ -404,11 +404,11 @@
     cursor: pointer;
   }
   .rail-item:hover {
-    background: var(--surface-1, rgba(148, 163, 184, 0.08));
+    background: var(--bg-surface-hover);
   }
   .rail-item.active {
-    background: var(--surface-2, rgba(59, 130, 246, 0.12));
-    border-color: var(--border, rgba(59, 130, 246, 0.35));
+    background: var(--bg-selection);
+    border-color: var(--accent-stroke);
   }
   .rail-bar {
     width: 3px;
@@ -416,7 +416,7 @@
     background: transparent;
   }
   .rail-item.active .rail-bar {
-    background: var(--accent, #3b82f6);
+    background: var(--accent);
   }
   .rail-text {
     flex: 1;
@@ -432,22 +432,22 @@
   }
   .rail-sub {
     font-size: 11px;
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-muted);
     margin-top: 2px;
   }
   .activity-box {
     margin-top: 8px;
     padding: 10px;
     border-radius: 8px;
-    border: 1px solid var(--border, rgba(148, 163, 184, 0.2));
-    background: var(--surface-1, rgba(15, 23, 42, 0.35));
+    border: 1px solid var(--separator);
+    background: var(--bg-surface);
     display: flex;
     flex-direction: column;
     gap: 6px;
   }
   .activity-line {
     font-size: 11px;
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-muted);
     line-height: 1.35;
   }
   .main-pane {
@@ -465,17 +465,17 @@
   .seg-btn {
     padding: 7px 12px;
     border-radius: 8px;
-    border: 1px solid var(--border, rgba(148, 163, 184, 0.2));
-    background: var(--surface-1, rgba(15, 23, 42, 0.45));
+    border: 1px solid var(--separator);
+    background: var(--bg-panel);
     color: inherit;
     font-size: 12px;
     font-weight: 600;
     cursor: pointer;
   }
   .seg-btn.active {
-    background: var(--accent, #3b82f6);
-    border-color: var(--accent, #3b82f6);
-    color: #fff;
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
   }
   .truncate {
     overflow: hidden;

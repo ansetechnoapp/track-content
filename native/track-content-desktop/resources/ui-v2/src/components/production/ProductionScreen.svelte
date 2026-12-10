@@ -30,8 +30,7 @@
   });
 
   function openProjectsSelector(): void {
-    app.sidebarOpen = true;
-    app.projectsExpanded = true;
+    app.openProjectsSidebar();
   }
 </script>
 
@@ -41,7 +40,7 @@
       <div class="panel-eyebrow">ATELIER NATIF · NOUVELLE PRODUCTION</div>
       <h1 class="page-title">Choisir une recette et préparer son plan</h1>
       <p class="page-sub">
-        Le plan reste lié au projectId actif. Aucune étape de production ne démarre depuis cette préparation.
+        Prépare la recette et le plan pour le projet actif, lance les contrôles locaux, valide la revue humaine puis poursuis dans Scripts agents ou le Studio.
       </p>
     </div>
 
@@ -121,8 +120,8 @@
   .prod-project-card {
     padding: 10px 14px;
     border-radius: 10px;
-    background: var(--bg-elevated);
-    border: 1px solid var(--border);
+    background: var(--bg-surface);
+    border: 1px solid var(--separator);
     min-width: 240px;
     display: flex;
     flex-direction: column;
@@ -143,14 +142,14 @@
     font-size: 12.5px;
   }
   .prod-banner.error {
-    background: color-mix(in srgb, #f85149 16%, transparent);
-    border: 1px solid color-mix(in srgb, #f85149 45%, transparent);
-    color: #ff7b72;
+    background: color-mix(in srgb, var(--error) 16%, transparent);
+    border: 1px solid color-mix(in srgb, var(--error) 45%, transparent);
+    color: var(--error);
   }
   .prod-banner.notice {
-    background: color-mix(in srgb, #3fb950 16%, transparent);
-    border: 1px solid color-mix(in srgb, #3fb950 45%, transparent);
-    color: #56d364;
+    background: color-mix(in srgb, var(--success) 16%, transparent);
+    border: 1px solid color-mix(in srgb, var(--success) 45%, transparent);
+    color: var(--success);
   }
   .prod-body {
     display: flex;
@@ -186,9 +185,9 @@
     gap: 10px;
     padding: 9px 12px;
     border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--bg-elevated);
-    color: var(--text);
+    border: 1px solid var(--separator);
+    background: var(--bg-surface);
+    color: var(--text-primary);
     font: inherit;
     font-size: 13px;
     cursor: pointer;

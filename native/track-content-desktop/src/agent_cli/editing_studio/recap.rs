@@ -92,12 +92,14 @@ pub fn generate(request_path: &str) -> Result<(), String> {
         let prepared = PreparedRecapClip {
             project_id: request.project_id.clone(),
             composition_id: request.composition_id.clone(),
+            #[cfg(test)]
             edit_revision: request.expected_revision,
             config: request.config.clone(),
             teaser_composition_id: workspace.teaser_composition_id.clone(),
             render_key: baked.render_key.clone(),
             shot_count: frames.len(),
             asset,
+            #[cfg(test)]
             copied_path,
             replaces_clip_id: None,
         };

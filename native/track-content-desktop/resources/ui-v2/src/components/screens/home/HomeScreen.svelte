@@ -9,6 +9,7 @@
 
   let rootEl = $state<HTMLElement | null>(null);
   let operationsEl = $state<HTMLElement | null>(null);
+  let sitesEl = $state<HTMLElement | null>(null);
   let containerWidth = $state(1280);
 
   const summary = $derived(app.homeSummary);
@@ -61,6 +62,9 @@
   $effect(() => {
     if (homeStore.focusZone === 'operations' && operationsEl) {
       operationsEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      homeStore.focusZone = null;
+    } else if (homeStore.focusZone === 'sites' && sitesEl) {
+      sitesEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
       homeStore.focusZone = null;
     }
   });
@@ -158,7 +162,7 @@
   {#if isWide3Col}
     <div class="home-main-grid cols-3">
       <HomeAgentsPanel />
-      <HomeSitesPanel />
+      <div bind:this={sitesEl}><HomeSitesPanel /></div>
       <div bind:this={operationsEl}>
         <HomeOperationsPanel />
       </div>
@@ -167,7 +171,7 @@
     <div class="home-main-grid cols-2">
       <div class="home-stack-col">
         <HomeAgentsPanel />
-        <HomeSitesPanel />
+        <div bind:this={sitesEl}><HomeSitesPanel /></div>
       </div>
       <div bind:this={operationsEl}>
         <HomeOperationsPanel />
@@ -176,7 +180,7 @@
   {:else}
     <div class="home-main-grid cols-1">
       <HomeAgentsPanel />
-      <HomeSitesPanel />
+      <div bind:this={sitesEl}><HomeSitesPanel /></div>
       <div bind:this={operationsEl}>
         <HomeOperationsPanel />
       </div>

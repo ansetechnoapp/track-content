@@ -1,58 +1,80 @@
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        mpsc::{self, Receiver, TryRecvError},
-    },
+    path::PathBuf,
+    sync::mpsc::Receiver,
     thread,
+};
+
+#[cfg(test)]
+use std::{
+    path::Path,
+    sync::atomic::{AtomicUsize, Ordering},
+    sync::mpsc::{self, TryRecvError},
     time::{Duration, Instant, SystemTime},
 };
 
+#[cfg(test)]
 mod capcut_captions;
 mod clip_clipboard;
+#[cfg(test)]
 mod motion_template_clip;
 mod quiz_clip;
 mod recap_clip;
 mod track_clipboard;
+#[cfg(test)]
 use clip_clipboard::{ClipClipboardPayload, CopiedClipAttributes, SceneSplitWorkerMessage};
-pub use recap_clip::{PreparedRecapClip, RECAP_TRACK_NAME, RecapClipReceipt, import_recap_media};
+pub use recap_clip::{PreparedRecapClip, RECAP_TRACK_NAME, import_recap_media};
 pub(crate) use track_clipboard::{Destination, apply_track_payload, capture_track};
-pub use track_clipboard::{TrackPasteTiming, TrackTransferMode, TrackTransferTarget};
+pub use track_clipboard::TrackPasteTiming;
 
-use super::timeline_tools::{RecordingEvent, TimelineToolsState};
-use super::work_area::WorkAreaRange;
-use eframe::egui;
+#[cfg(test)]
+use crate::host_window::HostWakeup;
 
-use crate::editing_studio::composition::{
-    DEFAULT_TRACK_ID, VoiceoverCandidateStatus, VoiceoverGenerationMetadata,
-};
+#[cfg(test)]
+use crate::editing_studio::composition::DEFAULT_TRACK_ID;
+#[cfg(test)]
+use crate::editing_studio::composition::{VoiceoverCandidateStatus, VoiceoverGenerationMetadata};
 use crate::editing_studio::image_sequencer::ImageSequencerInstance;
-use crate::editing_studio::peak_profile::{self, PeakProfile};
+#[cfg(test)]
 use crate::editing_studio::{
-    AudioClip, AudioClipKind, BrollAssemblyReceipt, CanvasBackgroundMode, Composition,
-    CompositionAspectRatio, CompositionAsset, CompositionAssetKind, GraphicClip, ImageClip,
-    MediaFitMode, PreparedBrollAssembly, QuizClip, ReviewedSpeechInterval,
-    SpeechClassificationTracks, StudioStore, TextAlignment, TextClip, TextClipBoxStyle,
-    TimelineEdit, VideoClip, VideoScalingMode, import_composition_asset,
+    AudioClip, AudioClipKind, CompositionAspectRatio, GraphicClip, TimelineEdit,
+    import_composition_asset,
+};
+#[cfg(test)]
+pub use crate::editing_studio::text_presets::{TextPresetKind, build_preset_clip_and_treatment};
+use crate::editing_studio::{
+    BrollAssemblyReceipt, CanvasBackgroundMode, Composition, CompositionAsset,
+    CompositionAssetKind, ImageClip, MediaFitMode, PreparedBrollAssembly, QuizClip, StudioStore,
+    TextAlignment, TextClip, TextClipBoxStyle, VideoClip, VideoScalingMode,
 };
 
 const MAX_UNDO_STEPS: usize = 100;
+#[cfg(test)]
 const DEFAULT_TEXT_DURATION_US: i64 = 3_000_000;
+#[cfg(test)]
 const EXTERNAL_SYNC_ERROR_PREFIX: &str = "Erreur d’actualisation externe du montage :";
+#[cfg(test)]
 const CHRONOLOGY_DELETE_PENDING_MESSAGE: &str =
     "Attends la fin de la suppression en cours avant d’en supprimer une autre.";
+#[cfg(test)]
 const CHRONOLOGY_REORDER_PENDING_MESSAGE: &str =
     "Attends la fin de la suppression avant de réordonner les chronologies.";
+#[cfg(test)]
 const CHRONOLOGY_ORDER_SAVE_PENDING_MESSAGE: &str =
     "Attends l’enregistrement de l’ordre des chronologies avant de le modifier à nouveau.";
+#[cfg(test)]
 const DEFAULT_IMAGE_DURATION_US: i64 = 5_000_000;
+#[cfg(test)]
 const MEDIA_PATH_CHECK_TIMEOUT: Duration = Duration::from_secs(8);
+#[cfg(test)]
 const MEDIA_PATH_CHECK_RETRY_DELAY: Duration = Duration::from_secs(60);
+#[cfg(test)]
 const MAX_ACTIVE_MEDIA_METADATA_WORKERS: usize = 8;
 
+#[cfg(test)]
 static ACTIVE_MEDIA_METADATA_WORKERS: AtomicUsize = AtomicUsize::new(0);
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrackContentRole {
     Empty,
@@ -62,8 +84,7 @@ pub enum TrackContentRole {
     Mixed,
 }
 
-pub use crate::editing_studio::text_presets::{TextPresetKind, build_preset_clip_and_treatment};
-
+#[cfg_attr(not(test), derive(Default))]
 pub struct CompositionEditorState {
     pub project_id: String,
     pub compositions: Vec<Composition>,
@@ -72,16 +93,19 @@ pub struct CompositionEditorState {
     pub selected_clip_ids: HashSet<String>,
     pub selected_media_asset_ids: HashSet<String>,
     pub selected_track_id: Option<String>,
+    #[cfg(test)]
     pub track_rename_target: Option<String>,
+    #[cfg(test)]
     pub track_rename_draft: String,
+    #[cfg(test)]
     pub chronology_rename_target: Option<String>,
+    #[cfg(test)]
     pub chronology_rename_draft: String,
     pub playhead_us: i64,
-    /// Ephemeral work-area bounds. Timeline edits keep these absolute time anchors intact.
-    pub work_area: Option<WorkAreaRange>,
     pub dirty: bool,
     pub saving: bool,
     pub loading: bool,
+    #[cfg(test)]
     pub load_failed: bool,
     /// A cached composition is visible while the project is revalidated.
     pub cached_state_stale: bool,
@@ -90,85 +114,95 @@ pub struct CompositionEditorState {
     /// Temporary cross-view guard while Code & Artefacts deletes project files.
     pub artifact_purge_in_progress: bool,
     /// Montage vierge créé en mémoire après un chargement réussi sans montage sauvegardé.
+    #[cfg(test)]
     auto_blank_ephemeral: bool,
     /// Retarde la création d’une deuxième chronologie jusqu’à l’enregistrement du premier montage vierge.
+    #[cfg(test)]
     pending_new_chronology_after_save: bool,
     pending_library_media_imports: VecDeque<PendingLibraryMediaImport>,
     pub error: Option<String>,
     pub notice: Option<String>,
     edit_revision: u64,
+    #[cfg(test)]
     loaded_project_id: String,
+    #[cfg(test)]
     load_rx: Option<Receiver<CompositionLoadMessage>>,
+    #[cfg(test)]
     save_rx: Option<Receiver<CompositionSaveMessage>>,
+    #[cfg(test)]
     chronology_save_rx: Vec<(String, Receiver<Result<Composition, String>>)>,
+    #[cfg(test)]
     chronology_delete_rx: Vec<(usize, Composition, Receiver<Result<(), String>>)>,
+    #[cfg(test)]
     pending_chronology_order_save: Option<(String, Vec<String>, Vec<String>)>,
+    #[cfg(test)]
     chronology_order_save_rx: Vec<(String, Vec<String>, Receiver<Result<(), String>>)>,
     file_dialog_rx: Option<Receiver<Vec<PathBuf>>>,
+    #[cfg(test)]
     file_dialog_intent: Option<ImportIntent>,
+    #[cfg(test)]
     file_dialog_track_id: Option<String>,
+    #[cfg(test)]
     file_dialog_context: Option<FileDialogContext>,
     import_rx: Option<Receiver<AssetImportMessage>>,
+    #[cfg(test)]
     gemini_import_expected_sha256: Option<String>,
+    #[cfg(test)]
     pending_voiceover_generation: Option<VoiceoverGenerationMetadata>,
+    #[cfg(test)]
     pending_voiceover_replace_clip_id: Option<String>,
+    #[cfg(test)]
     pending_voiceover_track_to_create: Option<crate::editing_studio::CompositionTrack>,
+    #[cfg(test)]
     temporary_soloed_voiceover_clip_id: Option<String>,
     missing_asset_removal_rx: Option<Receiver<MissingAssetRemovalMessage>>,
+    #[cfg(test)]
     pending_missing_asset_removal: Option<String>,
     saving_revision: Option<u64>,
     undo: Vec<Composition>,
+    #[cfg(test)]
     redo: Vec<Composition>,
+    #[cfg(test)]
     undo_edit_deadline: Option<Instant>,
+    #[cfg(test)]
     undo_edit_key: Option<String>,
+    #[cfg(test)]
     timeline_drag: Option<TimelineDrag>,
+    #[cfg(test)]
     timeline_drag_rejected: bool,
-    timeline_tools: TimelineToolsState,
+    #[cfg(test)]
     timeline_drag_history: Option<TimelineDragHistory>,
-    inactive_project_cache: Option<CompositionProjectCache>,
-    video_preview_textures: HashMap<String, egui::TextureHandle>,
-    video_preview_attempted: HashSet<String>,
-    video_preview_errors: HashMap<String, String>,
-    video_preview_rx: Option<Receiver<VideoPreviewMessage>>,
+    #[cfg(test)]
     asset_path_statuses: HashMap<String, (String, Option<(bool, String)>)>,
+    #[cfg(test)]
     asset_path_fingerprints: HashMap<String, AssetPathFingerprint>,
+    #[cfg(test)]
     media_path_retry_after: HashMap<String, Instant>,
+    #[cfg(test)]
     asset_path_scan_rx: Option<Receiver<AssetPathScanMessage>>,
+    #[cfg(test)]
     asset_path_scan_at: Option<Instant>,
-    waveform_textures: HashMap<String, egui::TextureHandle>,
-    waveform_attempted: HashSet<String>,
-    waveform_rx: Option<Receiver<WaveformPreviewMessage>>,
-    peak_profiles: HashMap<String, PeakProfile>,
-    peak_attempted: HashSet<String>,
-    peak_rx: Option<Receiver<PeakProfileMessage>>,
+    #[cfg(test)]
     sync_rx: Option<(String, u64, Receiver<CompositionLoadMessage>)>,
+    #[cfg(test)]
     sync_at: Instant,
     /// Sélection `Ctrl+C`/`Ctrl+X`, indépendante du presse-papiers système.
+    #[cfg(test)]
     pub(crate) clip_clipboard: Option<ClipClipboardPayload>,
     /// Piste entière copiée ; survit au changement de chronologie pour permettre le transfert.
+    #[cfg(test)]
     pub(crate) track_clipboard: Option<track_clipboard::TrackClipboardPayload>,
     /// Présentation `Ctrl+Maj+C`, appliquée aux clips compatibles par `Ctrl+Maj+V`.
+    #[cfg(test)]
     pub(crate) attribute_clipboard: Option<CopiedClipAttributes>,
+    #[cfg(test)]
     scene_split_rx: Option<Receiver<SceneSplitWorkerMessage>>,
     /// Clip visé par le dialogue d'ouverture de « Remplacer le clip ».
+    #[cfg(test)]
     pending_clip_replace_id: Option<String>,
 }
 
-struct CompositionProjectCache {
-    project_id: String,
-    compositions: Vec<Composition>,
-    active: Option<Composition>,
-    asset_path_statuses: HashMap<String, (String, Option<(bool, String)>)>,
-    asset_path_fingerprints: HashMap<String, AssetPathFingerprint>,
-    video_preview_textures: HashMap<String, egui::TextureHandle>,
-    video_preview_attempted: HashSet<String>,
-    video_preview_errors: HashMap<String, String>,
-    waveform_textures: HashMap<String, egui::TextureHandle>,
-    waveform_attempted: HashSet<String>,
-    peak_profiles: HashMap<String, PeakProfile>,
-    peak_attempted: HashSet<String>,
-}
-
+#[cfg(test)]
 #[derive(Clone, Copy)]
 pub enum TimelineDragMode {
     Move,
@@ -176,6 +210,7 @@ pub enum TimelineDragMode {
     TrimEnd,
 }
 
+#[cfg(test)]
 struct TimelineDrag {
     clip_id: String,
     mode: TimelineDragMode,
@@ -184,6 +219,7 @@ struct TimelineDrag {
     last_requested_delta_us: i64,
 }
 
+#[cfg(test)]
 struct TimelineDragHistory {
     dirty_before: bool,
     edit_revision_before: u64,
@@ -193,6 +229,7 @@ struct TimelineDragHistory {
     redo_before: Vec<Composition>,
 }
 
+#[cfg(test)]
 #[derive(Clone, PartialEq)]
 enum TimelineClipData {
     Video(VideoClip),
@@ -204,21 +241,7 @@ enum TimelineClipData {
     Sequencer(ImageSequencerInstance),
 }
 
-struct WaveformPreviewMessage {
-    asset_id: String,
-    result: Result<egui::ColorImage, String>,
-}
-
-struct PeakProfileMessage {
-    asset_id: String,
-    result: Result<PeakProfile, String>,
-}
-
-struct VideoPreviewMessage {
-    asset_id: String,
-    result: Result<egui::ColorImage, String>,
-}
-
+#[cfg(test)]
 struct AssetPathScanMessage {
     project_id: String,
     composition_id: String,
@@ -226,6 +249,7 @@ struct AssetPathScanMessage {
     complete: bool,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct AssetPathFingerprint {
     path: String,
@@ -235,6 +259,7 @@ struct AssetPathFingerprint {
     unavailable: Option<(bool, String)>,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug)]
 struct AssetPathCheck {
     unavailable: Option<(bool, String)>,
@@ -243,6 +268,7 @@ struct AssetPathCheck {
     retry_after_timeout: bool,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ReplacementSourceIdentity {
     asset_id: String,
@@ -251,6 +277,7 @@ struct ReplacementSourceIdentity {
     kind: CompositionAssetKind,
 }
 
+#[cfg(test)]
 struct FileDialogContext {
     project_id: String,
     composition_id: String,
@@ -258,40 +285,55 @@ struct FileDialogContext {
 }
 
 struct MissingAssetRemovalMessage {
+    #[cfg(test)]
     project_id: String,
+    #[cfg(test)]
     composition_id: String,
+    #[cfg(test)]
     source: ReplacementSourceIdentity,
+    #[cfg(test)]
     check: AssetPathCheck,
 }
 
+#[cfg(test)]
 struct CompositionLoadMessage {
     project_id: String,
     result: Result<Vec<Composition>, String>,
 }
 
+#[cfg(test)]
 struct CompositionSaveMessage {
+    #[cfg(test)]
     project_id: String,
+    #[cfg(test)]
     composition_id: String,
+    #[cfg(test)]
     edit_revision: u64,
+    #[cfg(test)]
     result: Result<Composition, String>,
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy)]
 enum ImportIntent {
     AnyMedia,
     Image,
     Video,
-    OpenToonzAnimation,
     Audio(AudioClipKind),
 }
 
 struct PendingLibraryMediaImport {
+    #[cfg(test)]
     project_id: String,
+    #[cfg(test)]
     composition_id: String,
+    #[cfg(test)]
     path: PathBuf,
+    #[cfg(test)]
     intent: ImportIntent,
 }
 
+#[cfg(test)]
 fn media_import_intent_for_path(path: &Path) -> Option<ImportIntent> {
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
     if super::super::media::supported_image_extensions()
@@ -309,32 +351,50 @@ fn media_import_intent_for_path(path: &Path) -> Option<ImportIntent> {
     }
 }
 
+#[cfg(test)]
 impl ImportIntent {
     fn is_video(self) -> bool {
-        matches!(self, Self::Video | Self::OpenToonzAnimation)
+        matches!(self, Self::Video)
     }
 }
 
 struct AssetImportMessage {
+    #[cfg(test)]
     project_id: String,
+    #[cfg(test)]
     composition_id: String,
+    #[cfg(test)]
     intent: ImportIntent,
+    #[cfg(test)]
     insert_on_timeline: bool,
+    #[cfg(test)]
     expected_source_sha256: Option<String>,
+    #[cfg(test)]
     insert_start_us: Option<i64>,
+    #[cfg(test)]
     target_track_id: Option<String>,
+    #[cfg(test)]
     source_cleanup_path: Option<PathBuf>,
+    #[cfg(test)]
     replacement_source: Option<ReplacementSourceIdentity>,
+    #[cfg(test)]
     replacement_source_check: Option<AssetPathCheck>,
+    #[cfg(test)]
     imported_asset_fingerprint: Option<AssetPathFingerprint>,
+    #[cfg(test)]
     voiceover_generation: Option<VoiceoverGenerationMetadata>,
+    #[cfg(test)]
     replace_candidate_clip_id: Option<String>,
+    #[cfg(test)]
     voiceover_track_to_create: Option<crate::editing_studio::CompositionTrack>,
     /// Clip que le média importé doit repointer (« Remplacer le clip »), jamais un nouveau clip.
+    #[cfg(test)]
     replace_clip_id: Option<String>,
+    #[cfg(test)]
     result: Result<CompositionAsset, String>,
 }
 
+#[cfg(test)]
 impl Default for CompositionEditorState {
     fn default() -> Self {
         Self {
@@ -345,97 +405,113 @@ impl Default for CompositionEditorState {
             selected_clip_ids: HashSet::new(),
             selected_media_asset_ids: HashSet::new(),
             selected_track_id: None,
+            #[cfg(test)]
             track_rename_target: None,
+            #[cfg(test)]
             track_rename_draft: String::new(),
+            #[cfg(test)]
             chronology_rename_target: None,
+            #[cfg(test)]
             chronology_rename_draft: String::new(),
             playhead_us: 0,
-            work_area: None,
             dirty: false,
             saving: false,
             loading: false,
+            #[cfg(test)]
             load_failed: false,
             cached_state_stale: false,
             proposal_preview_read_only: false,
             artifact_purge_in_progress: false,
+            #[cfg(test)]
             auto_blank_ephemeral: false,
+            #[cfg(test)]
             pending_new_chronology_after_save: false,
             pending_library_media_imports: VecDeque::new(),
             error: None,
             notice: None,
             edit_revision: 0,
+            #[cfg(test)]
             loaded_project_id: String::new(),
+            #[cfg(test)]
             load_rx: None,
+            #[cfg(test)]
             save_rx: None,
+            #[cfg(test)]
             chronology_save_rx: Vec::new(),
+            #[cfg(test)]
             chronology_delete_rx: Vec::new(),
+            #[cfg(test)]
             pending_chronology_order_save: None,
+            #[cfg(test)]
             chronology_order_save_rx: Vec::new(),
             file_dialog_rx: None,
+            #[cfg(test)]
             file_dialog_intent: None,
+            #[cfg(test)]
             file_dialog_track_id: None,
+            #[cfg(test)]
             file_dialog_context: None,
             import_rx: None,
+            #[cfg(test)]
             gemini_import_expected_sha256: None,
+            #[cfg(test)]
             pending_voiceover_generation: None,
+            #[cfg(test)]
             pending_voiceover_replace_clip_id: None,
+            #[cfg(test)]
             pending_voiceover_track_to_create: None,
+            #[cfg(test)]
             temporary_soloed_voiceover_clip_id: None,
             missing_asset_removal_rx: None,
+            #[cfg(test)]
             pending_missing_asset_removal: None,
             saving_revision: None,
             undo: Vec::new(),
+            #[cfg(test)]
             redo: Vec::new(),
+            #[cfg(test)]
             undo_edit_deadline: None,
+            #[cfg(test)]
             undo_edit_key: None,
+            #[cfg(test)]
             timeline_drag: None,
+            #[cfg(test)]
             timeline_drag_rejected: false,
-            timeline_tools: TimelineToolsState::default(),
+            #[cfg(test)]
             timeline_drag_history: None,
-            inactive_project_cache: None,
-            video_preview_textures: HashMap::new(),
-            video_preview_attempted: HashSet::new(),
-            video_preview_errors: HashMap::new(),
-            video_preview_rx: None,
+            #[cfg(test)]
             asset_path_statuses: HashMap::new(),
+            #[cfg(test)]
             asset_path_fingerprints: HashMap::new(),
+            #[cfg(test)]
             media_path_retry_after: HashMap::new(),
+            #[cfg(test)]
             asset_path_scan_rx: None,
+            #[cfg(test)]
             asset_path_scan_at: None,
-            waveform_textures: HashMap::new(),
-            waveform_attempted: HashSet::new(),
-            waveform_rx: None,
-            peak_profiles: HashMap::new(),
-            peak_attempted: HashSet::new(),
-            peak_rx: None,
+            #[cfg(test)]
             sync_rx: None,
+            #[cfg(test)]
             sync_at: Instant::now(),
+            #[cfg(test)]
             clip_clipboard: None,
+            #[cfg(test)]
             track_clipboard: None,
+            #[cfg(test)]
             attribute_clipboard: None,
+            #[cfg(test)]
             scene_split_rx: None,
+            #[cfg(test)]
             pending_clip_replace_id: None,
         }
     }
 }
 
 impl CompositionEditorState {
-    pub fn loaded_for(&self, project_id: &str) -> bool {
-        !project_id.trim().is_empty() && self.loaded_project_id == project_id
-    }
-
-    pub fn loaded(&self) -> bool {
-        !self.loaded_project_id.is_empty()
-    }
-
     pub fn read_only(&self) -> bool {
         self.proposal_preview_read_only
             || self.cached_state_stale
             || self.artifact_purge_in_progress
-    }
-
-    pub fn cached_state_stale(&self) -> bool {
-        self.cached_state_stale
     }
 
     fn reject_read_only_edit(&mut self) {
@@ -459,8 +535,18 @@ impl CompositionEditorState {
             || self.import_rx.is_some()
             || self.missing_asset_removal_rx.is_some()
             || !self.pending_library_media_imports.is_empty()
-            || self.timeline_tools.recording_active()
     }
+
+    pub(crate) fn reject_proposal_preview_edit(&mut self) {
+        self.error = Some(
+            "Le preview d’une variante est en cours; l’édition du montage est temporairement désactivée."
+                .into(),
+        );
+    }
+}
+
+#[cfg(test)]
+impl CompositionEditorState {
 
     /// Imports a generated Gemini WAV as a Voiceover on the current voice track.
     /// The expected identity prevents a late UI result from targeting a different
@@ -470,7 +556,7 @@ impl CompositionEditorState {
         path: PathBuf,
         expected_project_id: &str,
         expected_composition_id: &str,
-        ctx: &egui::Context,
+        ctx: &HostWakeup,
     ) -> Result<(), String> {
         if self.read_only() {
             self.reject_read_only_edit();
@@ -552,188 +638,6 @@ impl CompositionEditorState {
         if self.import_rx.is_some() {
             Ok(())
         } else {
-            Err(self
-                .error
-                .clone()
-                .unwrap_or_else(|| "L’import de la voix n’a pas pu démarrer.".into()))
-        }
-    }
-
-    pub fn import_verified_gemini_voiceover(
-        &mut self,
-        path: PathBuf,
-        expected_project_id: &str,
-        expected_composition_id: &str,
-        expected_sha256: &str,
-        ctx: &egui::Context,
-    ) -> Result<(), String> {
-        if expected_sha256.len() != 64
-            || !expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
-        {
-            return Err("L’empreinte du WAV approuvé est invalide.".into());
-        }
-        self.import_generated_gemini_voiceover(
-            path,
-            expected_project_id,
-            expected_composition_id,
-            ctx,
-        )?;
-        self.gemini_import_expected_sha256 = Some(expected_sha256.to_ascii_lowercase());
-        Ok(())
-    }
-
-    /// Imports generated speech directly as an editable candidate on the Voice track.
-    /// The target identity is checked both before and after the asynchronous import.
-    pub fn import_voiceover_candidate(
-        &mut self,
-        path: PathBuf,
-        expected_project_id: &str,
-        expected_composition_id: &str,
-        mut generation: VoiceoverGenerationMetadata,
-        replace_candidate_clip_id: Option<String>,
-        expected_sha256: Option<&str>,
-        ctx: &egui::Context,
-    ) -> Result<(), String> {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return Err(self
-                .error
-                .clone()
-                .unwrap_or_else(|| "Le montage est temporairement en lecture seule.".into()));
-        }
-        if self.loading || self.saving || self.media_import_pending() {
-            let error =
-                "Attends la fin du chargement, de l’enregistrement ou de l’import en cours.";
-            self.error = Some(error.into());
-            return Err(error.into());
-        }
-        if expected_project_id.trim().is_empty()
-            || expected_composition_id.trim().is_empty()
-            || self.project_id != expected_project_id
-        {
-            let error =
-                "Le projet attendu n’est plus le projet actif; l’import de la voix est annulé.";
-            self.error = Some(error.into());
-            return Err(error.into());
-        }
-        if expected_sha256
-            .is_some_and(|sha| sha.len() != 64 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        {
-            let error = "L’empreinte du rendu vocal est invalide.";
-            self.error = Some(error.into());
-            return Err(error.into());
-        }
-
-        let Some(composition) = self.active.as_ref() else {
-            let error = "Aucune composition active ne correspond à la voix générée.";
-            self.error = Some(error.into());
-            return Err(error.into());
-        };
-        if composition.project_id != expected_project_id
-            || composition.composition_id != expected_composition_id
-        {
-            let error = "Le projet ou la composition a changé; l’import de la voix est annulé.";
-            self.error = Some(error.into());
-            return Err(error.into());
-        }
-        let (track_id, insert_start_us, voiceover_track_to_create) = if let Some(clip_id) =
-            &replace_candidate_clip_id
-        {
-            let Some(clip) = composition.audio_clips.iter().find(|clip| {
-                clip.clip_id == *clip_id
-                    && clip.kind == AudioClipKind::Voiceover
-                    && clip.voiceover_generation.as_ref().is_some_and(|metadata| {
-                        metadata.status == VoiceoverCandidateStatus::Candidate
-                    })
-            }) else {
-                let error = "La prise candidate à régénérer n’existe plus ou a déjà été validée.";
-                self.error = Some(error.into());
-                return Err(error.into());
-            };
-            let Some(track) = composition
-                .tracks
-                .iter()
-                .find(|track| track.track_id == clip.track_id)
-            else {
-                let error = "La piste de la prise candidate n’existe plus.";
-                self.error = Some(error.into());
-                return Err(error.into());
-            };
-            if track.locked {
-                let error = "La piste de la prise candidate est verrouillée.";
-                self.error = Some(error.into());
-                return Err(error.into());
-            }
-            (clip.track_id.clone(), clip.start_us, None)
-        } else {
-            let voice_tracks = composition
-                .tracks
-                .iter()
-                .filter(|track| {
-                    let name = track.name.to_lowercase();
-                    name.contains("voix") || name.contains("voice")
-                })
-                .collect::<Vec<_>>();
-            match voice_tracks.as_slice() {
-                [] => {
-                    let mut staged = composition.clone();
-                    let Some(track_id) = staged.add_track() else {
-                        let error = "Le montage a atteint sa limite de pistes; la piste Voix ne peut pas être créée.";
-                        self.error = Some(error.into());
-                        return Err(error.into());
-                    };
-                    let Some(mut track) = staged
-                        .tracks
-                        .iter()
-                        .find(|track| track.track_id == track_id)
-                        .cloned()
-                    else {
-                        let error = "La piste Voix n’a pas pu être préparée.";
-                        self.error = Some(error.into());
-                        return Err(error.into());
-                    };
-                    track.name = "Voix".into();
-                    (track_id, self.playhead_us, Some(track))
-                }
-                [track] if !track.locked => (track.track_id.clone(), self.playhead_us, None),
-                [_] => {
-                    let error = "La piste Voix est verrouillée. Déverrouille-la pour insérer.";
-                    self.error = Some(error.into());
-                    return Err(error.into());
-                }
-                _ => {
-                    let error = "Plusieurs pistes Voix correspondent; l’import est annulé.";
-                    self.error = Some(error.into());
-                    return Err(error.into());
-                }
-            }
-        };
-
-        generation.status = VoiceoverCandidateStatus::Candidate;
-        generation.source_text = generation.source_text.trim().to_owned();
-        self.pending_voiceover_generation = Some(generation);
-        self.pending_voiceover_replace_clip_id = replace_candidate_clip_id;
-        self.pending_voiceover_track_to_create = voiceover_track_to_create;
-        self.gemini_import_expected_sha256 = expected_sha256.map(str::to_ascii_lowercase);
-        self.error = None;
-        self.start_asset_import_at(
-            path,
-            ImportIntent::Audio(AudioClipKind::Voiceover),
-            Some(insert_start_us),
-            Some(track_id),
-            false,
-            None,
-            true,
-            None,
-            ctx,
-        );
-        if self.import_rx.is_some() {
-            Ok(())
-        } else {
-            self.pending_voiceover_generation = None;
-            self.pending_voiceover_replace_clip_id = None;
-            self.pending_voiceover_track_to_create = None;
-            self.gemini_import_expected_sha256 = None;
             Err(self
                 .error
                 .clone()
@@ -837,226 +741,6 @@ impl CompositionEditorState {
             .map(|clip| clip.track_id.as_str())
     }
 
-    pub fn voiceover_candidate_track_is_soloed(&self, clip_id: &str) -> bool {
-        let Some(track_id) = self.active.as_ref().and_then(|composition| {
-            composition
-                .audio_clips
-                .iter()
-                .find(|clip| {
-                    clip.clip_id == clip_id
-                        && clip.kind == AudioClipKind::Voiceover
-                        && clip.voiceover_generation.as_ref().is_some_and(|metadata| {
-                            metadata.status == VoiceoverCandidateStatus::Candidate
-                        })
-                })
-                .map(|clip| clip.track_id.as_str())
-        }) else {
-            return false;
-        };
-        self.temporary_solo_track_id() == Some(track_id)
-    }
-
-    pub(crate) fn reject_proposal_preview_edit(&mut self) {
-        self.error = Some(
-            "Le preview d’une variante est en cours; l’édition du montage est temporairement désactivée."
-                .into(),
-        );
-    }
-
-    pub fn ensure_loaded(&mut self, project_id: &str, ctx: &egui::Context) {
-        if self.project_id != project_id {
-            if self.proposal_preview_read_only {
-                self.reject_proposal_preview_edit();
-                return;
-            }
-            self.switch_project(project_id);
-        }
-        if self.loaded_project_id == project_id
-            || self.loading
-            || self.load_failed
-            || project_id.trim().is_empty()
-        {
-            return;
-        }
-
-        self.loading = true;
-        self.load_failed = false;
-        self.error = None;
-        let project_id = project_id.to_owned();
-        let worker_project_id = project_id.clone();
-        let (tx, rx) = mpsc::channel();
-        self.load_rx = Some(rx);
-        let spawned = thread::Builder::new()
-            .name("studio-composition-load".into())
-            .spawn(move || {
-                let result = StudioStore::open()
-                    .and_then(|store| store.list_compositions(&worker_project_id));
-                let _ = tx.send(CompositionLoadMessage { project_id, result });
-            });
-        if let Err(error) = spawned {
-            self.loading = false;
-            self.load_failed = true;
-            self.load_rx = None;
-            self.error = Some(format!(
-                "Impossible de lancer le chargement du montage : {error}"
-            ));
-        }
-        ctx.request_repaint_after(Duration::from_millis(150));
-    }
-
-    pub fn switch_project(&mut self, project_id: &str) {
-        if self.project_id == project_id {
-            return;
-        }
-        let share_notice = {
-            let selection = self.timeline_tools.share_selection_mut();
-            selection.invalidate_for_context_change();
-            selection.take_notice()
-        };
-        let _ = self.timeline_tools.stop_recording();
-        self.timeline_tools.cancel_link();
-
-        let outgoing_cache = self.take_project_cache();
-        let previous_cache = self.inactive_project_cache.take();
-        let (restored_cache, previous_cache) = match previous_cache {
-            Some(cache) if cache.project_id == project_id => (Some(cache), None),
-            cache => (None, cache),
-        };
-        self.inactive_project_cache = outgoing_cache.or(previous_cache);
-
-        self.project_id = project_id.to_owned();
-        self.auto_blank_ephemeral = false;
-        self.pending_new_chronology_after_save = false;
-        self.pending_library_media_imports.clear();
-        self.compositions.clear();
-        self.active = None;
-        self.selected_clip_id = None;
-        self.selected_track_id = None;
-        self.playhead_us = 0;
-        self.work_area = None;
-        self.dirty = false;
-        self.saving = false;
-        self.loading = false;
-        self.load_failed = false;
-        self.cached_state_stale = false;
-        self.proposal_preview_read_only = false;
-        self.error = None;
-        self.notice = share_notice;
-        self.edit_revision = 0;
-        self.loaded_project_id.clear();
-        self.load_rx = None;
-        self.save_rx = None;
-        self.file_dialog_rx = None;
-        self.file_dialog_intent = None;
-        self.file_dialog_track_id = None;
-        self.file_dialog_context = None;
-        self.missing_asset_removal_rx = None;
-        self.pending_missing_asset_removal = None;
-        self.import_rx = None;
-        self.gemini_import_expected_sha256 = None;
-        self.pending_voiceover_generation = None;
-        self.pending_voiceover_replace_clip_id = None;
-        self.pending_voiceover_track_to_create = None;
-        self.temporary_soloed_voiceover_clip_id = None;
-        self.pending_voiceover_generation = None;
-        self.pending_voiceover_replace_clip_id = None;
-        self.pending_voiceover_track_to_create = None;
-        self.temporary_soloed_voiceover_clip_id = None;
-        self.saving_revision = None;
-        self.undo.clear();
-        self.redo.clear();
-        self.undo_edit_deadline = None;
-        self.undo_edit_key = None;
-        self.timeline_drag = None;
-        self.timeline_drag_history = None;
-        self.video_preview_textures.clear();
-        self.video_preview_attempted.clear();
-        self.video_preview_errors.clear();
-        self.video_preview_rx = None;
-        self.asset_path_statuses.clear();
-        self.asset_path_fingerprints.clear();
-        self.asset_path_scan_rx = None;
-        self.asset_path_scan_at = None;
-        self.waveform_textures.clear();
-        self.waveform_attempted.clear();
-        self.waveform_rx = None;
-        self.peak_profiles.clear();
-        self.peak_attempted.clear();
-        self.peak_rx = None;
-        self.sync_rx = None;
-        self.sync_at = Instant::now();
-
-        if let Some(cache) = restored_cache {
-            self.compositions = cache.compositions;
-            self.active = cache.active;
-            self.asset_path_statuses = cache.asset_path_statuses;
-            self.asset_path_fingerprints = cache.asset_path_fingerprints;
-            self.video_preview_textures = cache.video_preview_textures;
-            self.video_preview_attempted = cache.video_preview_attempted;
-            self.video_preview_errors = cache.video_preview_errors;
-            self.waveform_textures = cache.waveform_textures;
-            self.waveform_attempted = cache.waveform_attempted;
-            self.peak_profiles = cache.peak_profiles;
-            self.peak_attempted = cache.peak_attempted;
-            self.cached_state_stale = true;
-        }
-    }
-
-    fn take_project_cache(&mut self) -> Option<CompositionProjectCache> {
-        if self.project_id.is_empty()
-            || self.dirty
-            || self.saving
-            || (self.compositions.is_empty()
-                && self.active.is_none()
-                && self.video_preview_textures.is_empty()
-                && self.waveform_textures.is_empty()
-                && self.peak_profiles.is_empty())
-        {
-            return None;
-        }
-
-        let mut video_preview_textures = std::mem::take(&mut self.video_preview_textures);
-        let mut waveform_textures = std::mem::take(&mut self.waveform_textures);
-        limit_texture_cache(&mut video_preview_textures, 24 * 1024 * 1024, None);
-        limit_texture_cache(&mut waveform_textures, 24 * 1024 * 1024, None);
-        // Les crêtes tiennent dans un fichier recalculé : au-delà du budget,
-        // tout est jeté plutôt que de trier arbitrairement un HashMap.
-        const MAX_CACHED_PEAK_BUCKETS: usize = 2_000_000;
-        let mut peak_profiles = std::mem::take(&mut self.peak_profiles);
-        if peak_profiles
-            .values()
-            .map(|profile| profile.peaks.len())
-            .sum::<usize>()
-            > MAX_CACHED_PEAK_BUCKETS
-        {
-            peak_profiles.clear();
-        }
-        let video_preview_errors = std::mem::take(&mut self.video_preview_errors);
-        let mut video_preview_attempted = std::mem::take(&mut self.video_preview_attempted);
-        video_preview_attempted.retain(|key| {
-            video_preview_textures.contains_key(key) || video_preview_errors.contains_key(key)
-        });
-        let mut waveform_attempted = std::mem::take(&mut self.waveform_attempted);
-        waveform_attempted.retain(|key| waveform_textures.contains_key(key));
-        let mut peak_attempted = std::mem::take(&mut self.peak_attempted);
-        peak_attempted.retain(|key| peak_profiles.contains_key(key));
-
-        Some(CompositionProjectCache {
-            project_id: self.project_id.clone(),
-            compositions: std::mem::take(&mut self.compositions),
-            active: self.active.take(),
-            asset_path_statuses: std::mem::take(&mut self.asset_path_statuses),
-            asset_path_fingerprints: std::mem::take(&mut self.asset_path_fingerprints),
-            video_preview_textures,
-            video_preview_attempted,
-            video_preview_errors,
-            waveform_textures,
-            waveform_attempted,
-            peak_profiles,
-            peak_attempted,
-        })
-    }
-
     pub fn prepare_project_change(&mut self) -> Result<(), String> {
         if self.proposal_preview_read_only {
             return Err("Le preview d’une variante est en cours. Attends sa fin avant de changer de projet.".into());
@@ -1068,12 +752,6 @@ impl CompositionEditorState {
         if self.saving {
             return Err("Le montage est encore en cours de sauvegarde. Attends sa confirmation avant de changer de projet.".into());
         }
-        if self.timeline_tools.recording_active() {
-            return Err(
-                "L’enregistrement micro est encore en cours. Arrête-le avant de changer de projet."
-                    .into(),
-            );
-        }
         if self.file_dialog_rx.is_some()
             || self.import_rx.is_some()
             || self.missing_asset_removal_rx.is_some()
@@ -1083,37 +761,14 @@ impl CompositionEditorState {
         Ok(())
     }
 
-    pub fn retry_load(&mut self, ctx: &egui::Context) {
-        if !self.load_failed || self.loading {
-            return;
-        }
-        self.load_failed = false;
-        self.loaded_project_id.clear();
-        let project_id = self.project_id.clone();
-        self.ensure_loaded(&project_id, ctx);
-    }
-
-    pub fn request_reload(&mut self, ctx: &egui::Context) {
-        if self.loading || self.saving || self.dirty {
-            return;
-        }
-        self.load_failed = false;
-        self.loaded_project_id.clear();
-        let project_id = self.project_id.clone();
-        self.ensure_loaded(&project_id, ctx);
-    }
-
-    pub fn poll_workers(&mut self, ctx: &egui::Context) {
+    #[cfg(test)]
+    pub fn poll_workers(&mut self, ctx: &HostWakeup) {
         self.poll_chronology_order(ctx);
         self.poll_external_compositions(ctx);
         self.poll_asset_path_scan(ctx);
         self.poll_missing_asset_removal(ctx);
-        self.poll_video_preview(ctx);
-        self.poll_waveform(ctx);
-        self.poll_peaks(ctx);
         self.poll_scene_split(ctx);
         self.poll_file_dialog(ctx);
-        self.poll_recording(ctx);
         self.poll_asset_import(ctx);
         if let Some(rx) = &self.load_rx {
             match rx.try_recv() {
@@ -1361,7 +1016,7 @@ impl CompositionEditorState {
         self.start_next_queued_media_import(ctx);
     }
 
-    fn poll_chronology_order(&mut self, ctx: &egui::Context) {
+    fn poll_chronology_order(&mut self, ctx: &HostWakeup) {
         if let Some((project_id, previous_order, order)) = self.pending_chronology_order_save.take()
         {
             let (tx, rx) = mpsc::channel();
@@ -1441,14 +1096,6 @@ impl CompositionEditorState {
         if self.project_id == project_id {
             restore(&mut self.compositions);
         }
-        if let Some(cache) = self
-            .inactive_project_cache
-            .as_mut()
-            .filter(|cache| cache.project_id == project_id)
-        {
-            restore(&mut cache.compositions);
-            self.cached_state_stale = true;
-        }
     }
 
     fn chronology_order_save_pending_for(&self, project_id: &str) -> bool {
@@ -1499,7 +1146,7 @@ impl CompositionEditorState {
         self.notice = Some(message);
     }
 
-    fn poll_external_compositions(&mut self, ctx: &egui::Context) {
+    fn poll_external_compositions(&mut self, ctx: &HostWakeup) {
         if let Some((sync_project_id, revision, rx)) = &self.sync_rx {
             match rx.try_recv() {
                 Ok(message) => {
@@ -1561,39 +1208,22 @@ impl CompositionEditorState {
                             let playhead = self.playhead_us;
                             let selection = self.selected_clip_id.clone();
                             let selected_track = self.selected_track_id.clone();
-                            let work_area = self.work_area.clone();
                             let active_was_removed = self.active.is_some() && next.is_none();
                             self.set_active_after_load(next);
                             self.selected_clip_id = selection;
                             self.clear_stale_selection();
                             self.set_playhead_us(playhead);
-                            if same_active_composition {
-                                if selected_track.as_ref().is_some_and(|track_id| {
+                            if same_active_composition
+                                && selected_track.as_ref().is_some_and(|track_id| {
                                     self.active.as_ref().is_some_and(|active| {
                                         active
                                             .tracks
                                             .iter()
                                             .any(|track| &track.track_id == track_id)
                                     })
-                                }) {
-                                    self.selected_track_id = selected_track;
-                                }
-                                let work_area_tracks_still_exist = work_area
-                                    .as_ref()
-                                    .and_then(|area| area.track_ids.as_ref())
-                                    .is_none_or(|track_ids| {
-                                        self.active.as_ref().is_some_and(|active| {
-                                            track_ids.iter().all(|track_id| {
-                                                active
-                                                    .tracks
-                                                    .iter()
-                                                    .any(|track| &track.track_id == track_id)
-                                            })
-                                        })
-                                    });
-                                if work_area_tracks_still_exist {
-                                    self.work_area = work_area;
-                                }
+                                })
+                            {
+                                self.selected_track_id = selected_track;
                             }
                             self.notice = Some(if active_was_removed {
                                 "Le montage actif a été supprimé depuis une autre session.".into()
@@ -1658,59 +1288,10 @@ impl CompositionEditorState {
         ctx.request_repaint_after(Duration::from_secs(2));
     }
 
-    pub fn retry_save(&mut self) {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return;
-        }
-        if self.dirty && !self.saving {
-            self.error = None;
-            self.start_save();
-        }
-    }
-
-    pub fn request_video_import(&mut self, ctx: &egui::Context) {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return;
-        }
-        self.request_file_import(ImportIntent::Video, ctx);
-    }
-
-    pub fn request_opentoonz_animation_import(&mut self, ctx: &egui::Context) {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return;
-        }
-        if self.media_import_pending() {
-            self.error = Some("Attends la fin de l’enregistrement ou de l’import en cours.".into());
-            return;
-        }
-        if self.project_id.trim().is_empty() {
-            self.error =
-                Some("Sélectionne un projet avant d’importer une animation OpenToonz.".into());
-            return;
-        }
-        self.open_media_file_dialog(ImportIntent::OpenToonzAnimation, None, None, ctx);
-    }
-
-    pub fn request_media_import(&mut self, ctx: &egui::Context) {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return;
-        }
-        if self.loading || self.load_failed || self.active.is_none() {
-            self.error =
-                Some("Attends la fin du chargement du montage avant d’importer un média.".into());
-            return;
-        }
-        self.request_file_import(ImportIntent::AnyMedia, ctx);
-    }
-
     pub fn request_media_import_from_paths(
         &mut self,
         paths: Vec<PathBuf>,
-        ctx: &egui::Context,
+        ctx: &HostWakeup,
     ) -> usize {
         if self.read_only() {
             self.reject_read_only_edit();
@@ -1765,7 +1346,7 @@ impl CompositionEditorState {
         supported
     }
 
-    fn start_next_queued_media_import(&mut self, ctx: &egui::Context) {
+    fn start_next_queued_media_import(&mut self, ctx: &HostWakeup) {
         if self.dirty && !self.saving && self.error.is_none() {
             self.start_save();
         }
@@ -1777,7 +1358,6 @@ impl CompositionEditorState {
             || self.file_dialog_rx.is_some()
             || self.import_rx.is_some()
             || self.missing_asset_removal_rx.is_some()
-            || self.timeline_tools.recording_active()
         {
             return;
         }
@@ -1807,236 +1387,6 @@ impl CompositionEditorState {
             ctx.request_repaint_after(Duration::from_millis(150));
             return;
         }
-    }
-
-    pub fn request_image_import_from_path(&mut self, path: PathBuf, ctx: &egui::Context) -> bool {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return false;
-        }
-        if self.media_import_pending() {
-            self.error = Some("Attends la fin de l’enregistrement ou de l’import en cours.".into());
-            return false;
-        }
-        if self.project_id.trim().is_empty() || self.active.is_none() {
-            self.error = Some("Ouvre un montage actif avant d’ajouter ce média.".into());
-            return false;
-        }
-        self.start_asset_import_at(
-            path,
-            ImportIntent::Image,
-            Some(self.playhead_us),
-            self.selected_track_id.clone(),
-            false,
-            None,
-            true,
-            None,
-            ctx,
-        );
-        self.import_rx.is_some()
-    }
-
-    /// Jumeau vidéo de `request_image_import_from_path` : le sourcing distant
-    /// (Pixabay / Pexels) fournit un MP4 déjà posé dans le hub projet, il n'y a
-    /// donc pas de boîte de dialogue à ouvrir.
-    pub fn request_video_import_from_path(&mut self, path: PathBuf, ctx: &egui::Context) -> bool {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return false;
-        }
-        if self.media_import_pending() {
-            self.error = Some("Attends la fin de l’enregistrement ou de l’import en cours.".into());
-            return false;
-        }
-        if self.project_id.trim().is_empty() || self.active.is_none() {
-            self.error = Some("Ouvre un montage actif avant d’ajouter ce média.".into());
-            return false;
-        }
-        self.start_asset_import_at(
-            path,
-            ImportIntent::Video,
-            Some(self.playhead_us),
-            self.selected_track_id.clone(),
-            false,
-            None,
-            true,
-            None,
-            ctx,
-        );
-        self.import_rx.is_some()
-    }
-
-    pub fn request_image_asset_import_from_path(
-        &mut self,
-        path: PathBuf,
-        expected_sha256: Option<String>,
-        ctx: &egui::Context,
-    ) -> bool {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return false;
-        }
-        if self.media_import_pending() {
-            self.error = Some("Attends la fin de l’enregistrement ou de l’import en cours.".into());
-            return false;
-        }
-        if self.project_id.trim().is_empty() || self.active.is_none() {
-            self.error = Some("Ouvre un montage actif avant d’ajouter ce média.".into());
-            return false;
-        }
-        self.start_asset_import_at(
-            path,
-            ImportIntent::Image,
-            None,
-            None,
-            false,
-            None,
-            false,
-            expected_sha256,
-            ctx,
-        );
-        self.import_rx.is_some()
-    }
-
-    pub fn request_audio_import(&mut self, kind: AudioClipKind, ctx: &egui::Context) {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return;
-        }
-        self.request_file_import(ImportIntent::Audio(kind), ctx);
-    }
-
-    pub fn request_missing_asset_replacement(&mut self, asset_id: &str, ctx: &egui::Context) {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return;
-        }
-        if self.media_import_pending() {
-            self.error = Some("Attends la fin de l’enregistrement ou de l’import en cours.".into());
-            return;
-        }
-        let Some(asset) = self
-            .active
-            .as_ref()
-            .and_then(|composition| composition.asset(asset_id))
-        else {
-            self.error = Some("La source à remplacer n’existe plus dans ce montage.".into());
-            return;
-        };
-        if self.media_path_check_retry_blocked(&asset.path) {
-            self.error = Some(
-                "La vérification de ce chemin a expiré; réessaie après un court délai.".into(),
-            );
-            return;
-        }
-        if self.asset_path_unavailable(asset_id, &asset.path).is_none() {
-            self.error =
-                Some("Cette source est de nouveau accessible; actualise le bac Médias.".into());
-            return;
-        }
-        let intent = match asset.kind {
-            CompositionAssetKind::Image => ImportIntent::Image,
-            CompositionAssetKind::Video => ImportIntent::Video,
-            CompositionAssetKind::Audio => ImportIntent::Audio(AudioClipKind::Music),
-        };
-        self.open_media_file_dialog(intent, None, Some(asset_id.to_owned()), ctx);
-    }
-
-    pub fn pending_missing_asset_removal(&self) -> Option<&str> {
-        self.pending_missing_asset_removal.as_deref()
-    }
-
-    pub fn missing_asset_removal_check_pending(&self, asset_id: &str) -> bool {
-        self.pending_missing_asset_removal.as_deref() == Some(asset_id)
-            && self.missing_asset_removal_rx.is_some()
-    }
-
-    pub fn request_missing_asset_removal_confirmation(&mut self, asset_id: &str) {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return;
-        }
-        if self.media_import_pending() {
-            self.error = Some("Attends la fin de l’opération média en cours.".into());
-            return;
-        }
-        let Some(asset) = self
-            .active
-            .as_ref()
-            .and_then(|composition| composition.asset(asset_id))
-            .cloned()
-        else {
-            self.error = Some("La source à retirer n’existe plus dans ce montage.".into());
-            return;
-        };
-        if self.asset_path_unavailable(asset_id, &asset.path).is_none() {
-            self.error =
-                Some("Le chemin doit être vérifié dans le bac Médias avant son retrait.".into());
-            return;
-        }
-        self.pending_missing_asset_removal = Some(asset_id.to_owned());
-    }
-
-    pub fn cancel_missing_asset_removal(&mut self) {
-        self.pending_missing_asset_removal = None;
-        self.missing_asset_removal_rx = None;
-    }
-
-    pub fn remove_missing_asset(&mut self, asset_id: &str, ctx: &egui::Context) -> bool {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return false;
-        }
-        if self.media_import_pending() {
-            self.error = Some("Attends la fin de l’opération média en cours.".into());
-            return false;
-        }
-        if self.pending_missing_asset_removal.as_deref() != Some(asset_id) {
-            self.error = Some("Confirme le retrait de la source avant de continuer.".into());
-            return false;
-        }
-        let Some(composition) = self.active.as_ref() else {
-            self.pending_missing_asset_removal = None;
-            self.error = Some("Le montage actif a changé; le retrait est annulé.".into());
-            return false;
-        };
-        let Some(asset) = composition.asset(asset_id) else {
-            self.pending_missing_asset_removal = None;
-            self.error = Some("La source à retirer n’existe plus dans ce montage.".into());
-            return false;
-        };
-        if self.media_path_check_retry_blocked(&asset.path) {
-            self.error = Some(
-                "La vérification de ce chemin a expiré; réessaie après un court délai.".into(),
-            );
-            return false;
-        }
-        let source = replacement_source_identity(asset);
-        let project_id = self.project_id.clone();
-        let composition_id = composition.composition_id.clone();
-        let (tx, rx) = mpsc::channel();
-        self.missing_asset_removal_rx = Some(rx);
-        let ctx = ctx.clone();
-        if let Err(error) = thread::Builder::new()
-            .name("studio-missing-media-removal-check".into())
-            .spawn(move || {
-                let check = inspect_media_asset(&source.path, &source.sha256, None);
-                let _ = tx.send(MissingAssetRemovalMessage {
-                    project_id,
-                    composition_id,
-                    source,
-                    check,
-                });
-                ctx.request_repaint();
-            })
-        {
-            self.missing_asset_removal_rx = None;
-            self.error = Some(format!(
-                "Impossible de vérifier la source avant son retrait : {error}"
-            ));
-            return false;
-        }
-        false
     }
 
     fn commit_missing_asset_removal(&mut self, source: &ReplacementSourceIdentity) -> bool {
@@ -2086,7 +1436,7 @@ impl CompositionEditorState {
         true
     }
 
-    fn poll_missing_asset_removal(&mut self, ctx: &egui::Context) {
+    fn poll_missing_asset_removal(&mut self, ctx: &HostWakeup) {
         let Some(rx) = &self.missing_asset_removal_rx else {
             return;
         };
@@ -2268,33 +1618,6 @@ impl CompositionEditorState {
         true
     }
 
-    pub fn create_blank(&mut self, project_id: &str) {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return;
-        }
-        if self.dirty || self.saving {
-            self.error = Some(
-                "Enregistre les modifications du montage actif avant d’en créer un autre.".into(),
-            );
-            return;
-        }
-        if self.file_dialog_rx.is_some()
-            || self.import_rx.is_some()
-            || self.missing_asset_removal_rx.is_some()
-        {
-            self.error =
-                Some("Attends la fin de l’import du média avant de créer un autre montage.".into());
-            return;
-        }
-        if project_id.trim().is_empty() {
-            self.error = Some("Sélectionne un projet avant de créer un montage.".into());
-            return;
-        }
-        let composition = Composition::blank(project_id, "Montage sans titre");
-        self.set_active(composition, true);
-    }
-
     pub fn chronology_display_name(&self, composition_id: &str) -> String {
         let index = self
             .compositions
@@ -2359,10 +1682,6 @@ impl CompositionEditorState {
             && !self.pending_new_chronology_after_save
             && !self.chronology_order_save_pending_for(&self.project_id)
             && !self.project_id.trim().is_empty()
-    }
-
-    pub fn chronology_creation_pending(&self) -> bool {
-        self.pending_new_chronology_after_save
     }
 
     pub fn create_new_chronology(&mut self) -> Option<String> {
@@ -2545,14 +1864,6 @@ impl CompositionEditorState {
 
     pub fn delete_chronology(&mut self, composition_id: &str) -> bool {
         self.delete_chronology_inner(composition_id, None)
-    }
-
-    pub fn delete_chronology_checked(
-        &mut self,
-        composition_id: &str,
-        expected_revision: u64,
-    ) -> bool {
-        self.delete_chronology_inner(composition_id, Some(expected_revision))
     }
 
     fn delete_chronology_inner(

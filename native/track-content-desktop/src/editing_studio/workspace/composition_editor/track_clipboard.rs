@@ -21,20 +21,6 @@ pub enum TrackPasteTiming {
     AtPlayhead,
 }
 
-/// La piste source est conservée (`Copy`) ou retirée après réussite (`Move`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TrackTransferMode {
-    Copy,
-    Move,
-}
-
-/// Destination d'un transfert de piste.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TrackTransferTarget {
-    ExistingComposition(String),
-    NewChronology,
-}
-
 /// Ce que la capture n'a pas pu conserver à l'identique.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct TrackCopyReport {
@@ -45,6 +31,7 @@ pub struct TrackCopyReport {
 }
 
 impl TrackCopyReport {
+    #[cfg(test)]
     fn notice_suffix(&self) -> String {
         let mut parts = Vec::new();
         if self.detached_design_frames > 0 {
@@ -81,6 +68,7 @@ pub(crate) struct CopiedSequencer {
 
 #[derive(Clone, Debug)]
 pub(crate) struct TrackClipboardPayload {
+    #[cfg(test)]
     source_composition_id: String,
     track_name: String,
     visible: bool,
@@ -246,6 +234,7 @@ pub(crate) fn capture_track(
         .count();
 
     Ok(TrackClipboardPayload {
+        #[cfg(test)]
         source_composition_id: composition.composition_id.clone(),
         track_name: track.name.clone(),
         visible: track.visible,
@@ -470,33 +459,10 @@ pub(crate) fn apply_track_payload(
     Ok((track_id, new_ids))
 }
 
+#[cfg(test)]
 impl CompositionEditorState {
     pub fn has_track_clipboard(&self) -> bool {
         self.track_clipboard.is_some()
-    }
-
-    pub fn track_clipboard_name(&self) -> Option<String> {
-        self.track_clipboard
-            .as_ref()
-            .map(|payload| payload.track_name().to_owned())
-    }
-
-    /// Autres chronologies du projet pouvant recevoir une piste : `(id, nom affiché)`.
-    pub fn transfer_destinations(&self) -> Vec<(String, String)> {
-        let active_id = self
-            .active
-            .as_ref()
-            .map(|active| active.composition_id.as_str());
-        self.compositions
-            .iter()
-            .filter(|composition| Some(composition.composition_id.as_str()) != active_id)
-            .map(|composition| {
-                (
-                    composition.composition_id.clone(),
-                    self.chronology_display_name(&composition.composition_id),
-                )
-            })
-            .collect()
     }
 
     pub fn copy_track(&mut self, track_id: &str) -> bool {
@@ -532,45 +498,6 @@ impl CompositionEditorState {
                 requested_track_id: None,
             },
             timing,
-        )
-    }
-
-    pub fn paste_track_into_selected(&mut self, timing: TrackPasteTiming) -> bool {
-        let Some(target) = self.selected_track_id.clone() else {
-            self.error = Some("Sélectionne d'abord la piste de destination.".into());
-            return false;
-        };
-        let Some(payload) = self.take_paste_payload() else {
-            return false;
-        };
-        self.paste_payload(&payload, Destination::Existing(&target), timing)
-            .is_some()
-    }
-
-    /// Copie la piste puis la recolle juste dessous, à ses timecodes d'origine.
-    pub fn duplicate_track(&mut self, track_id: &str) -> Option<String> {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return None;
-        }
-        let Some(composition) = self.active.as_ref() else {
-            self.error = Some("Aucun montage actif.".into());
-            return None;
-        };
-        let payload = match capture_track(composition, track_id) {
-            Ok(payload) => payload,
-            Err(error) => {
-                self.error = Some(error);
-                return None;
-            }
-        };
-        self.paste_payload(
-            &payload,
-            Destination::NewTrack {
-                insert_after: Some(track_id),
-                requested_track_id: None,
-            },
-            TrackPasteTiming::PreserveOriginalTimecodes,
         )
     }
 
@@ -624,183 +551,6 @@ impl CompositionEditorState {
                 self.error = Some(format!("Le collage de piste est impossible : {error}"));
                 None
             }
-        }
-    }
-
-    /// Copie ou déplace une piste vers une autre chronologie du projet.
-    pub fn transfer_track(
-        &mut self,
-        track_id: &str,
-        target: TrackTransferTarget,
-        mode: TrackTransferMode,
-    ) -> bool {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return false;
-        }
-        if self.loading || self.media_import_pending() {
-            self.error = Some("Attends la fin de l'opération en cours avant le transfert.".into());
-            return false;
-        }
-        let Some(active) = self.active.clone() else {
-            self.error = Some("Aucun montage actif.".into());
-            return false;
-        };
-        if mode == TrackTransferMode::Move {
-            if active.track_is_locked(track_id) {
-                self.error = Some("Déverrouille la piste avant de la déplacer.".into());
-                return false;
-            }
-            if active.tracks.len() <= 1 {
-                self.error = Some("La chronologie doit garder au moins une piste.".into());
-                return false;
-            }
-        }
-        let payload = match capture_track(&active, track_id) {
-            Ok(payload) => payload,
-            Err(error) => {
-                self.error = Some(error);
-                return false;
-            }
-        };
-
-        let (updated, label) = match &target {
-            TrackTransferTarget::ExistingComposition(target_id) => {
-                if *target_id == active.composition_id {
-                    self.error = Some("Choisis une autre chronologie comme destination.".into());
-                    return false;
-                }
-                if self
-                    .chronology_save_rx
-                    .iter()
-                    .any(|(pending_id, _)| pending_id == target_id)
-                {
-                    self.error =
-                        Some("Attends la fin de l'enregistrement de la chronologie cible.".into());
-                    return false;
-                }
-                let Some(mut destination) = self
-                    .compositions
-                    .iter()
-                    .find(|composition| composition.composition_id == *target_id)
-                    .cloned()
-                else {
-                    self.error = Some("La chronologie cible n'existe plus.".into());
-                    return false;
-                };
-                if let Err(error) = apply_track_payload(
-                    &mut destination,
-                    &payload,
-                    Destination::NewTrack {
-                        insert_after: None,
-                        requested_track_id: None,
-                    },
-                    TrackPasteTiming::PreserveOriginalTimecodes,
-                    0,
-                ) {
-                    self.error = Some(format!("Le transfert de piste est impossible : {error}"));
-                    return false;
-                }
-                let label = self.chronology_display_name(target_id);
-                (destination, label)
-            }
-            TrackTransferTarget::NewChronology => {
-                if active.revision == 0 {
-                    self.error = Some(
-                        "Enregistre d'abord le montage actuel avant de créer une chronologie cible."
-                            .into(),
-                    );
-                    return false;
-                }
-                let name = self.next_chronology_name();
-                let mut next = Composition::blank(&self.project_id, &name);
-                next.created_at_ms = self.next_chronology_created_at_ms();
-                next.updated_at_ms = next.created_at_ms;
-                next.width = active.width;
-                next.height = active.height;
-                next.aspect_ratio = active.aspect_ratio;
-                next.fps_num = active.fps_num;
-                next.fps_den = active.fps_den;
-                next.render_engine = active.render_engine;
-                next.assets = active.assets.clone();
-                let Some(first_track) = next.tracks.first().map(|track| track.track_id.clone())
-                else {
-                    self.error = Some("La nouvelle chronologie n'a pas de piste.".into());
-                    return false;
-                };
-                if let Err(error) = apply_track_payload(
-                    &mut next,
-                    &payload,
-                    Destination::Existing(&first_track),
-                    TrackPasteTiming::PreserveOriginalTimecodes,
-                    0,
-                ) {
-                    self.error = Some(format!("Le transfert de piste est impossible : {error}"));
-                    return false;
-                }
-                if let Some(track) = next.tracks.first_mut() {
-                    track.name = payload.track_name().to_owned();
-                    track.visible = payload.visible;
-                    track.muted = payload.muted;
-                }
-                self.compositions.push(next.clone());
-                (next, name)
-            }
-        };
-
-        self.persist_transferred_chronology(updated);
-
-        let verb = if mode == TrackTransferMode::Move {
-            "déplacée"
-        } else {
-            "copiée"
-        };
-        let mut notice = format!(
-            "Piste « {} » {verb} vers « {label} »{}.",
-            payload.track_name(),
-            payload.report().notice_suffix()
-        );
-        if mode == TrackTransferMode::Move {
-            let next_selection = active.track_index(track_id).and_then(|index| {
-                active
-                    .tracks
-                    .get(if index + 1 < active.tracks.len() {
-                        index + 1
-                    } else {
-                        index - 1
-                    })
-                    .map(|track| track.track_id.clone())
-            });
-            if self.apply_edit(TimelineEdit::DeleteTrack {
-                track_id: track_id.to_owned(),
-            }) {
-                self.selected_track_id = next_selection;
-            } else {
-                notice.push_str(" La piste source n'a pas pu être retirée.");
-            }
-        }
-        self.notice = Some(notice);
-        true
-    }
-
-    fn persist_transferred_chronology(&mut self, composition: Composition) {
-        let composition_id = composition.composition_id.clone();
-        let (tx, rx) = mpsc::channel();
-        self.chronology_save_rx.push((composition_id.clone(), rx));
-        let spawned = thread::Builder::new()
-            .name("studio-track-transfer-save".into())
-            .spawn(move || {
-                let result = StudioStore::open()
-                    .and_then(|mut store| store.save_composition(&composition))
-                    .map_err(|error| format!("Transfert de piste non enregistré : {error}"));
-                let _ = tx.send(result);
-            });
-        if let Err(error) = spawned {
-            self.chronology_save_rx
-                .retain(|(pending_id, _)| pending_id != &composition_id);
-            self.error = Some(format!(
-                "Impossible de lancer l'enregistrement du transfert : {error}"
-            ));
         }
     }
 }

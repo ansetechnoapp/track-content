@@ -10,12 +10,12 @@
 
   const badge = $derived.by(() => {
     switch (hyperframes.snapshot?.statusBadge) {
-      case 'starting': return { label: 'DÉMARRAGE…', color: '#2563EB' };
-      case 'checking': return { label: 'VÉRIFICATION…', color: '#2563EB' };
-      case 'connected': return { label: 'CONNECTÉ', color: '#227848' };
-      case 'retry': return { label: 'À RÉESSAYER', color: '#C2410C' };
-      case 'offline': return { label: 'HORS LIGNE', color: '#C2410C' };
-      default: return { label: 'EN ATTENTE', color: '#64748B' };
+      case 'starting': return { label: 'DÉMARRAGE…', color: 'var(--accent)' };
+      case 'checking': return { label: 'VÉRIFICATION…', color: 'var(--accent)' };
+      case 'connected': return { label: 'CONNECTÉ', color: 'var(--success)' };
+      case 'retry': return { label: 'À RÉESSAYER', color: 'var(--warning)' };
+      case 'offline': return { label: 'HORS LIGNE', color: 'var(--warning)' };
+      default: return { label: 'EN ATTENTE', color: 'var(--text-muted)' };
     }
   });
 
@@ -30,6 +30,7 @@
     const overlayOccluding =
       app.popover !== null ||
       app.createModalOpen ||
+      app.commandPaletteOpen ||
       app.sidebarHoverOpen;
     const rect = rectFromSlot();
     const visible =
@@ -59,6 +60,7 @@
     app.sidebarOpen;
     app.popover;
     app.createModalOpen;
+    app.commandPaletteOpen;
     app.sidebarHoverOpen;
     app.workPanelVisible;
     app.workPanelExpanded;
@@ -144,6 +146,22 @@
             {#if !useSharedErrorFeedback && hfState?.error}
               <div class="hf-error">{hfState.error}</div>
             {/if}
+            {#if !hfState?.checking && !hfState?.starting}
+              <div class="hf-card-actions">
+                {#if !app.activeProject.projectId}
+                  <button type="button" class="btn sm primary" onclick={() => app.openProjectsSidebar()}>
+                    Choisir un projet…
+                  </button>
+                {:else}
+                  <button type="button" class="btn sm primary" onclick={() => hyperframes.startOrRetry(app.activeProject.projectId)}>
+                    Relancer HyperFrames
+                  </button>
+                  <button type="button" class="btn sm" onclick={() => app.openWorkPanelTab('ports')}>
+                    Ouvrir Ports &amp; Diagnostics
+                  </button>
+                {/if}
+              </div>
+            {/if}
           {/if}
         </div>
       {/if}
@@ -153,27 +171,28 @@
 
 <style>
   .hyperframes-workspace { height:100%; display:flex; flex-direction:column; min-width:0; }
-  .hf-header { flex:0 0 auto; min-height:48px; box-sizing:border-box; border-bottom:1px solid var(--border-subtle); display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 12px; }
+  .hf-header { flex:0 0 auto; min-height:48px; box-sizing:border-box; border-bottom:1px solid var(--separator); display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 12px; }
   .hf-title-row { display:flex; align-items:center; gap:10px; min-width:0; }
   .hf-title-row h1 { font-size:16px; margin:0; white-space:nowrap; }
   .hf-title-row code { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text-secondary); font-size:11px; }
   .hf-badge { border-radius:12px; padding:5px 10px; background:color-mix(in srgb, var(--badge) 12%, transparent); color:var(--badge); font-size:11px; font-weight:800; white-space:nowrap; }
   .hf-actions { display:flex; align-items:center; gap:4px; direction:rtl; }
   .hf-actions button { direction:ltr; }
-  .hf-btn { min-width:120px; height:30px; border:1px solid var(--border-subtle); border-radius:6px; background:var(--bg-panel); color:var(--text-primary); }
-  .hf-icon { width:38px; height:30px; border:1px solid var(--border-subtle); border-radius:6px; background:var(--bg-panel); color:var(--text-primary); }
+  .hf-btn { min-width:120px; height:30px; border:1px solid var(--separator); border-radius:6px; background:var(--bg-panel); color:var(--text-primary); }
+  .hf-icon { width:38px; height:30px; border:1px solid var(--separator); border-radius:6px; background:var(--bg-panel); color:var(--text-primary); }
   .hf-icon:first-of-type { width:34px; }
   button:disabled { opacity:.45; cursor:not-allowed; }
-  .hf-separator { width:1px; height:24px; background:var(--border-subtle); margin:0 5px; }
-  .hf-notice { flex:0 0 auto; min-height:24px; padding:4px 12px; font-size:12px; color:var(--text-secondary); border-bottom:1px solid var(--border-subtle); }
+  .hf-separator { width:1px; height:24px; background:var(--separator); margin:0 5px; }
+  .hf-notice { flex:0 0 auto; min-height:24px; padding:4px 12px; font-size:12px; color:var(--text-secondary); border-bottom:1px solid var(--separator); }
   .hf-viewport-slot { flex:1; min-height:220px; display:grid; place-items:center; background:transparent; }
-  .hf-card { width:min(440px, calc(100% - 32px)); height:min(272px, calc(100% - 32px)); min-height:220px; border:1px solid var(--border-subtle); border-radius:12px; background:var(--bg-panel); display:flex; flex-direction:column; align-items:center; justify-content:flex-start; padding-top:28px; box-sizing:border-box; text-align:center; }
+  .hf-card { width:min(440px, calc(100% - 32px)); min-height:220px; border:1px solid var(--separator); border-radius:12px; background:var(--bg-panel); display:flex; flex-direction:column; align-items:center; justify-content:flex-start; padding:24px 16px; box-sizing:border-box; text-align:center; }
   .hf-symbol { width:56px; height:56px; border-radius:50%; display:grid; place-items:center; font-size:26px; line-height:1; }
-  .hf-symbol.blue { background:#DBEAFE; color:#2563EB; }
-  .hf-symbol.orange { background:#FFEDD1; color:#C2410C; }
-  .hf-card h2 { font-size:18px; margin:28px 12px 14px; }
+  .hf-symbol.blue { background:var(--accent-soft); color:var(--accent); }
+  .hf-symbol.orange { background:var(--warning-soft); color:var(--warning); }
+  .hf-card h2 { font-size:18px; margin:20px 12px 10px; }
   .hf-card code { font-size:13px; color:var(--text-secondary); }
   .hf-card p { font-size:13px; color:var(--text-secondary); }
-  .hf-error { color:var(--error); font-size:11px; margin-top:auto; margin-bottom:18px; }
+  .hf-error { color:var(--error); font-size:11px; margin-top:8px; }
+  .hf-card-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px; margin-top:14px; }
   .hf-fallback { flex:1; display:grid; place-items:center; text-align:center; }
 </style>

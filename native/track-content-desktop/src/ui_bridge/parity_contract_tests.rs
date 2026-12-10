@@ -84,6 +84,9 @@ mod tests {
             "resources/ui-v2/src/components/studio/inspector/InspectorTextTab.svelte",
             "resources/ui-v2/src/components/studio/timeline/timelineDrag.ts",
             "resources/ui-v2/src/components/studio/timeline/timelineShortcuts.ts",
+            "resources/ui-v2/src/components/modals/CommandPaletteModal.svelte",
+            "resources/ui-v2/src/components/screens/scripts/AgentRegistrySuggestionsBar.svelte",
+            "resources/ui-v2/src/components/screens/settings/SettingsAgentHealthCard.svelte",
             "resources/ui-v2/src/components/studio/timeline/timelineMediaVisuals.ts",
             "resources/ui-v2/src/components/studio/timeline/TimelineTrackHeaders.svelte",
             "resources/ui-v2/src/components/studio/timeline/timelineHelpers.ts",
@@ -114,6 +117,15 @@ mod tests {
             "resources/ui-v2/src/components/motion/motionTemplateHelpers.ts",
             "resources/ui-v2/src/components/motion/MotionTemplateCatalogCard.svelte",
             "resources/ui-v2/src/components/motion/MotionTemplateStoryboardCard.svelte",
+            "resources/ui-v2/src/components/WorkPanelMediaViewer.svelte",
+            "resources/ui-v2/src/components/screens/ProjectsImportTab.svelte",
+            "resources/ui-v2/src/lib/state/shellPushHandlers.ts",
+            "resources/ui-v2/src/lib/agentControlHandler.ts",
+            "resources/ui-v2/src/lib/state/shellActions.ts",
+            "resources/ui-v2/src/lib/studio/timelineViewport.svelte.ts",
+            "resources/ui-v2/src/lib/uiStateSync.svelte.ts",
+            "src/ui_bridge/inspect.rs",
+            "src/ui_v2/host_cef_slot.rs",
         ];
         for rel in expected_paths {
             assert!(

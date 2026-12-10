@@ -9,7 +9,8 @@ use std::{fs, io::Read, path::Path, time::Duration};
 
 mod code_artefacts;
 mod creative_proposals;
-mod motion_studio;
+pub mod motion_studio;
+pub mod audio_ops;
 mod quiz;
 mod recap;
 mod script_visuals;

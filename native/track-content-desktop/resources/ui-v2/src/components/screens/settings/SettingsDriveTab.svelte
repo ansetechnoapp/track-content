@@ -449,16 +449,18 @@
     gap: 8px;
   }
   .job-banner {
-    background: rgba(59, 130, 246, 0.14);
-    border: 1px solid rgba(59, 130, 246, 0.35);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-stroke);
   }
   .feedback-banner.ok {
-    background: rgba(34, 197, 94, 0.14);
-    border: 1px solid rgba(34, 197, 94, 0.35);
+    background: var(--success-soft);
+    border: 1px solid color-mix(in srgb, var(--success) 40%, transparent);
+    color: var(--success);
   }
   .feedback-banner.err {
-    background: rgba(239, 68, 68, 0.14);
-    border: 1px solid rgba(239, 68, 68, 0.35);
+    background: var(--error-soft);
+    border: 1px solid color-mix(in srgb, var(--error) 40%, transparent);
+    color: var(--error);
   }
   .spinner {
     width: 12px;
@@ -485,19 +487,20 @@
     font-weight: 600;
     padding: 3px 9px;
     border-radius: 999px;
-    background: rgba(148, 163, 184, 0.16);
+    background: var(--bg-surface);
+    color: var(--text-secondary);
   }
   .badge.ok {
-    background: rgba(34, 197, 94, 0.16);
-    color: #4ade80;
+    background: var(--success-soft);
+    color: var(--success);
   }
   .badge.warn {
-    background: rgba(245, 158, 11, 0.16);
-    color: #fbbf24;
+    background: var(--warning-soft);
+    color: var(--warning);
   }
   .muted {
     font-size: 12px;
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-muted);
     margin: 0 0 10px;
   }
   .btn-row {
@@ -533,16 +536,16 @@
   .scope-tile {
     padding: 10px 12px;
     border-radius: 8px;
-    border: 1px solid var(--border, rgba(148, 163, 184, 0.2));
-    background: var(--surface-2, rgba(15, 23, 42, 0.35));
+    border: 1px solid var(--separator);
+    background: var(--bg-surface);
     cursor: pointer;
     display: flex;
     flex-direction: column;
     gap: 4px;
   }
   .scope-tile.active {
-    border-color: var(--accent, #3b82f6);
-    background: rgba(59, 130, 246, 0.1);
+    border-color: var(--accent);
+    background: var(--accent-soft);
   }
   .scope-head {
     display: flex;
@@ -556,7 +559,7 @@
   }
   .scope-desc {
     font-size: 11px;
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-muted);
   }
   .toggle-row {
     display: flex;
@@ -566,7 +569,7 @@
     padding: 8px 0;
     font-size: 13px;
     cursor: pointer;
-    border-top: 1px solid var(--border, rgba(148, 163, 184, 0.14));
+    border-top: 1px solid var(--separator);
   }
   .proposal-list {
     display: flex;
@@ -580,7 +583,7 @@
     gap: 12px;
     padding: 10px 12px;
     border-radius: 8px;
-    border: 1px solid var(--border, rgba(148, 163, 184, 0.2));
+    border: 1px solid var(--separator);
     flex-wrap: wrap;
   }
   .proposal-title {
@@ -591,7 +594,7 @@
   .proposal-desc,
   .proposal-target {
     font-size: 11px;
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-muted);
   }
   .accordion-head {
     width: 100%;
@@ -636,13 +639,13 @@
     gap: 12px;
     padding: 10px 14px;
     border-radius: 10px;
-    border: 1px solid var(--border, rgba(148, 163, 184, 0.22));
-    background: var(--surface-1, rgba(15, 23, 42, 0.92));
+    border: 1px solid var(--separator);
+    background: color-mix(in srgb, var(--bg-panel) 94%, transparent);
     backdrop-filter: blur(8px);
     flex-wrap: wrap;
   }
   .save-bar.dirty {
-    border-color: rgba(245, 158, 11, 0.5);
+    border-color: var(--warning);
   }
   .save-status {
     font-size: 12px;

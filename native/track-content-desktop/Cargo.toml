@@ -20,13 +20,8 @@ name = "track-content-desktop-agent-update"
 path = "src/agent_update.rs"
 test = false
 
-[features]
-gui-diagnostics = []
-
 [dependencies]
-eframe = { version = "=0.33.3", default-features = false, features = ["default_fonts", "glow"] }
-egui_extras = { version = "=0.33.3", default-features = false, features = ["svg"] }
-unicode-segmentation = "=1.13.3"
+tao = "=0.34.8"
 resvg = { version = "=0.45.1", default-features = false }
 image = { version = "=0.25.10", default-features = false, features = ["bmp", "jpeg", "png", "webp"] }
 rfd = { version = "=0.17.2", default-features = false }

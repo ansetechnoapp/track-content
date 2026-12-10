@@ -241,7 +241,7 @@ pub const MODULES: &[ToolModule] = &[
         "CapCut",
         "Convertir les légendes Pro en textes standards sur une nouvelle piste idempotente.",
         "native://editing-studio/text",
-        "native/track-content-desktop/src/app/editing_studio_capcut_ui.rs",
+        "native/track-content-desktop/resources/ui-v2/src/components/studio/text/CapcutCaptionsTab.svelte",
         true,
         [
             "Brouillon CapCut lié/sélectionné",
@@ -398,7 +398,7 @@ pub const MODULES: &[ToolModule] = &[
             "Erreurs de dépendance, rendu et enregistrement visibles"
         ],
         "HyperFrames 0.8.41, Chrome Headless Shell, FFmpeg et GSAP local",
-        "Adaptateur natif partiel : composition locale versionnée; formulaires egui allowlistés de précontrôle et de rendu preview/standard, approbation Desktop et bail RAM/CPU, suivi par phase et annulation; MP4/WebM/rapport Desktop vérifiés par SHA-256 et inscrits dans SQLite. Le module expose le lecteur partagé Desktop, consultation/copie UTF-8 bornée et export vérifié en arrière-plan; historique complet du projet avec durée inconnue explicitée. Rendu réel et annulation active du moteur installé validés dans r33, sans fetch; référence MP4/WebM/VTT embarquée avec exports GUI/CLI immuables et lecteur partagé. Un rendu réel depuis l’interface installée et la validation visuelle du lecteur restent à exécuter"
+        "Adaptateur natif partiel : composition locale versionnée; formulaires UI v2 allowlistés de précontrôle et de rendu preview/standard, approbation Desktop et bail RAM/CPU, suivi par phase et annulation; MP4/WebM/rapport Desktop vérifiés par SHA-256 et inscrits dans SQLite. Le module expose le lecteur partagé Desktop, consultation/copie UTF-8 bornée et export vérifié en arrière-plan; historique complet du projet avec durée inconnue explicitée. Rendu réel et annulation active du moteur installé validés dans r33, sans fetch; référence MP4/WebM/VTT embarquée avec exports GUI/CLI immuables et lecteur partagé. Un rendu réel depuis l’interface installée et la validation visuelle du lecteur restent à exécuter"
     ),
     module!(
         "vectorize",
@@ -944,7 +944,7 @@ mod tests {
         assert_eq!(reuse.source_route, "native://editing-studio/text");
         assert_eq!(
             reuse.source_component,
-            "native/track-content-desktop/src/app/editing_studio_capcut_ui.rs"
+            "native/track-content-desktop/resources/ui-v2/src/components/studio/text/CapcutCaptionsTab.svelte"
         );
         assert_eq!(execution_status("reuse"), "native_adapter_partial");
         assert_eq!(
@@ -1008,7 +1008,7 @@ mod tests {
         );
         let hyperframes = find_module("hyperframes").unwrap();
         assert_eq!(execution_status("hyperframes"), "native_adapter_partial");
-        assert!(hyperframes.native_status.contains("formulaires egui"));
+        assert!(hyperframes.native_status.contains("formulaires UI v2"));
         assert!(
             hyperframes
                 .native_status

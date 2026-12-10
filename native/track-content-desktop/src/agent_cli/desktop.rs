@@ -9,6 +9,7 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
     match args {
         [action] if action == "capabilities" => super::print_json(&contract::capabilities()),
         [action] if action == "status" => super::print_json(&Store::open()?.status()?),
+        [action, rest @ ..] if action == "inspect" => super::print_json(&inspect(rest)?),
         [action, path] if action == "command" => {
             let file =
                 File::open(path).map_err(|e| format!("Commande {path} inaccessible : {e}"))?;
@@ -57,5 +58,95 @@ fn events(session: &str, after: &str, wait: &str) -> Result<(), String> {
             return super::print_json(&page);
         }
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn parse_inspect_cli_args(
+    args: &[String],
+) -> Result<crate::ui_bridge::inspect::InspectOptions, String> {
+    let mut depth: Option<&str> = None;
+    let mut domains: Option<Vec<String>> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--depth" => {
+                i += 1;
+                let val = args
+                    .get(i)
+                    .ok_or_else(|| "Option --depth attend 'summary' ou 'full'.".to_owned())?;
+                depth = Some(val.as_str());
+            }
+            "--domains" => {
+                i += 1;
+                let val = args
+                    .get(i)
+                    .ok_or_else(|| "Option --domains attend une liste séparée par des virgules.".to_owned())?;
+                domains = Some(vec![val.clone()]);
+            }
+            other => {
+                return Err(format!(
+                    "Argument inconnu pour desktop inspect : '{other}'. Utiliser [--depth summary|full] [--domains <d1,d2,...>]."
+                ));
+            }
+        }
+        i += 1;
+    }
+    crate::ui_bridge::inspect::parse_inspect_options(depth, domains.as_deref())
+}
+
+fn inspect(args: &[String]) -> Result<serde_json::Value, String> {
+    let options = parse_inspect_cli_args(args)?;
+    let status = Store::open()?.status()?;
+    if let Some(mut live) = try_inspect_live_bridge(&options) {
+        if let Some(obj) = live.as_object_mut() {
+            obj.insert("store_status".to_owned(), status);
+        }
+        return Ok(live);
+    }
+    let mut headless = crate::ui_bridge::inspect::build_headless_inspect(&options)?;
+    if let Some(obj) = headless.as_object_mut() {
+        obj.insert("store_status".to_owned(), status);
+    }
+    Ok(headless)
+}
+
+fn try_inspect_live_bridge(
+    options: &crate::ui_bridge::inspect::InspectOptions,
+) -> Option<serde_json::Value> {
+    use std::io::Write;
+    use std::net::{SocketAddr, TcpStream};
+
+    let root = crate::desktop_data::root().ok()?;
+    let raw = std::fs::read_to_string(root.join("ui-v2-session.json")).ok()?;
+    let session = serde_json::from_str::<serde_json::Value>(&raw).ok()?;
+    let port = session.get("port").and_then(serde_json::Value::as_u64)?;
+    let token = session.get("token").and_then(serde_json::Value::as_str)?;
+    let body = serde_json::json!({
+        "id": "cli-inspect",
+        "method": "desktop.inspect",
+        "params": {
+            "depth": options.depth.as_str(),
+            "domains": options.domains,
+        }
+    })
+    .to_string();
+    let addr = SocketAddr::from(([127, 0, 0, 1], port as u16));
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(150)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(1500)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(150)));
+    let request = format!(
+        "POST /api/rpc HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Ui-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).ok()?;
+    let _ = stream.flush();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).ok()?;
+    let (_, json_body) = response.split_once("\r\n\r\n")?;
+    let parsed = serde_json::from_str::<serde_json::Value>(json_body).ok()?;
+    if parsed.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
+        parsed.get("result").cloned()
+    } else {
+        None
     }
 }

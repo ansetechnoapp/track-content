@@ -72,6 +72,7 @@ pub struct BrowserImportPreview {
     pub blocked_links: usize,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct BrowserImportReport {
     pub schema_version: u32,

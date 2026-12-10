@@ -17,6 +17,7 @@ pub struct Database {
 /// Fingerprint and probe values cached for one local media file. The cache is
 /// keyed by the normalized path plus `(byte_len, modified_key)`, so a reopen
 /// neither re-reads the bytes nor re-runs FFprobe while the source is unchanged.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CachedLocalMediaProbe {
     pub canonical_path: String,
@@ -2351,6 +2352,7 @@ impl Database {
         })
     }
 
+    #[cfg(test)]
     pub fn has_operation(
         &self,
         operation_id: &str,
@@ -2605,9 +2607,7 @@ impl Database {
     }
 
     /// Persist a completed project operation and its artifact only while the
-    /// project is still at the revision used to prepare the result. The
-    /// revision check and both writes share one IMMEDIATE transaction so a
-    /// concurrent project update cannot make a stale artifact look current.
+    #[cfg(test)]
     pub fn save_operation_and_artifact_at_revision(
         &mut self,
         operation: &OperationRecord,
@@ -3602,6 +3602,7 @@ impl Database {
 
     /// Returns the cached probe only when the normalized path, the byte length
     /// and the modification key still match the entry written last time.
+    #[cfg(test)]
     pub fn get_local_media_probe_cache(
         &self,
         canonical_path: &str,
@@ -3673,6 +3674,7 @@ impl Database {
         }))
     }
 
+    #[cfg(test)]
     pub fn upsert_local_media_probe_cache(
         &self,
         entry: &CachedLocalMediaProbe,

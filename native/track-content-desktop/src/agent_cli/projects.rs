@@ -107,6 +107,27 @@ pub(super) fn show_native_project(project_id: &str) -> Result<(), String> {
     } else {
         (Value::Null, json!([]))
     };
+    let compositions_summary = crate::editing_studio::StudioStore::open()
+        .ok()
+        .and_then(|store| store.list_compositions(project_id).ok())
+        .map(|list| {
+            let count = list.len();
+            let primary = list.into_iter().next().map(|c| {
+                json!({
+                    "composition_id": c.composition_id,
+                    "name": c.name,
+                    "revision": c.revision,
+                    "duration_us": c.duration_us(),
+                })
+            });
+            json!({ "count": count, "primary": primary })
+        })
+        .unwrap_or_else(|| json!({ "count": 0, "primary": Value::Null }));
+
+    let project_ctx = crate::agent_registry::build_headless_context(Some(project_id.to_owned()));
+    let (available_actions, blocked_actions) =
+        crate::agent_registry::search::compute_action_availability(&project_ctx, 15);
+
     print_json(&json!({
         "schema_version": 1,
         "synchronization": synchronization,
@@ -117,6 +138,9 @@ pub(super) fn show_native_project(project_id: &str) -> Result<(), String> {
         ),
         "counts": counts,
         "recent_runs": recent_runs,
+        "compositions_summary": compositions_summary,
+        "available_actions": available_actions,
+        "blocked_actions": blocked_actions,
     }))
 }
 
@@ -512,5 +536,100 @@ mod contract_tests {
             &response,
             include_str!("../../schemas/agent-context.v1.schema.json"),
         );
+    }
+}
+
+pub(super) fn update_info_md_archived_status(info_path: &std::path::Path, archived: bool) -> Result<(), String> {
+    let content = std::fs::read_to_string(info_path).map_err(|e| e.to_string())?;
+    let target_line = if archived {
+        "- Statut du projet : archivé"
+    } else {
+        "- Statut du projet : actif"
+    };
+    let mut replaced = false;
+    let mut lines: Vec<String> = content
+        .lines()
+        .map(|line| {
+            if line.trim_start().starts_with("- Statut du projet :") {
+                replaced = true;
+                target_line.to_owned()
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect();
+    if !replaced {
+        lines.push(target_line.to_owned());
+    }
+    std::fs::write(info_path, lines.join("\n") + "\n").map_err(|e| e.to_string())
+}
+
+pub(super) fn set_archived(project_id: &str, archived: bool) -> Result<(), String> {
+    let database = Database::open()?;
+    let mut all_projects = database.list_project_registry(false)?;
+    all_projects.extend(database.list_project_registry(true)?);
+    let entry = all_projects
+        .into_iter()
+        .find(|p| p.project_id == project_id)
+        .ok_or_else(|| format!("Projet introuvable : {project_id}"))?;
+    let archived_flag: i64 = if archived { 1 } else { 0 };
+    database
+        .connection
+        .execute(
+            "UPDATE project_registry SET archived = ?2 WHERE project_id = ?1",
+            rusqlite::params![project_id, archived_flag],
+        )
+        .map_err(|e| e.to_string())?;
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    if archived {
+        let _ = database.connection.execute(
+            "UPDATE projects SET archived_at_ms = COALESCE(archived_at_ms, ?2) WHERE project_id = ?1",
+            rusqlite::params![project_id, now_ms],
+        );
+    } else {
+        let _ = database.connection.execute(
+            "UPDATE projects SET archived_at_ms = NULL WHERE project_id = ?1",
+            rusqlite::params![project_id],
+        );
+    }
+
+    if let Ok(root) = crate::project_root::discover_canonical_project_root() {
+        let info_path = root.join(&entry.folder_id).join("Info.md");
+        if info_path.is_file() {
+            let _ = update_info_md_archived_status(&info_path, archived);
+        }
+    }
+    crate::ui_bridge::cli_notify::notify_event(
+        "app.refresh_requested",
+        serde_json::json!({ "source": "cli" }),
+    );
+    let result = serde_json::json!({ "project_id": project_id, "archived": archived });
+    print_json(&result)
+}
+
+#[cfg(test)]
+mod c3_tests {
+    #[test]
+    fn cli_projects_archive_and_settings_update_persist_cleanly() {
+        assert!(crate::ui_bridge::inspect::handle_settings_update_cli(&[]).is_err());
+        let err = crate::ui_bridge::inspect::handle_settings_update_cli(&[
+            "--appearance".to_owned(),
+            "invalid_mode".to_owned(),
+        ])
+        .unwrap_err();
+        assert!(err.contains("Apparence invalide"));
+
+        let tmp = std::env::temp_dir().join("track_content_c3_info_test.md");
+        std::fs::write(&tmp, "# Projet\n- Titre : Test\n").unwrap();
+        super::update_info_md_archived_status(&tmp, true).unwrap();
+        let after_archive = std::fs::read_to_string(&tmp).unwrap();
+        assert!(after_archive.contains("- Statut du projet : archivé"));
+        super::update_info_md_archived_status(&tmp, false).unwrap();
+        let after_unarchive = std::fs::read_to_string(&tmp).unwrap();
+        assert!(after_unarchive.contains("- Statut du projet : actif"));
+        let _ = std::fs::remove_file(&tmp);
     }
 }

@@ -198,3 +198,153 @@ pub(super) fn handle_projects_open_explorer(
     }
     Ok(json!({ "opened": target.display().to_string() }))
 }
+
+fn update_info_md_archived_status(content: &str, archived: bool) -> String {
+    let target_line = if archived {
+        "- Statut du projet : archivé"
+    } else {
+        "- Statut du projet : actif"
+    };
+    let mut found = false;
+    let mut lines: Vec<String> = content
+        .lines()
+        .map(|line| {
+            if line.trim_start().starts_with("- Statut du projet :") {
+                found = true;
+                target_line.to_owned()
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect();
+    if !found {
+        lines.push(target_line.to_owned());
+    }
+    let mut out = lines.join("\n");
+    if content.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+pub(super) fn handle_projects_set_archived(
+    params: &Value,
+    context: &BridgeContext,
+    events: &mut Vec<PushEvent>,
+) -> Result<Value, (&'static str, String)> {
+    let project_id = params
+        .get("projectId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or(("invalid_params", "Paramètre projectId requis.".to_owned()))?;
+    let archived = params
+        .get("archived")
+        .and_then(Value::as_bool)
+        .ok_or(("invalid_params", "Paramètre archived (bool) requis.".to_owned()))?;
+
+    let mut database = Database::open().map_err(|error| ("db_open_failed", error))?;
+    let (active, archived_list) =
+        load_project_lists(&database).map_err(|error| ("projects_load_failed", error))?;
+    let target = active
+        .iter()
+        .chain(archived_list.iter())
+        .find(|row| row.project_id == project_id)
+        .cloned()
+        .ok_or(("project_not_found", "Projet introuvable dans le registre Desktop.".to_owned()))?;
+
+    let archived_flag: i64 = if archived { 1 } else { 0 };
+    database
+        .connection
+        .execute(
+            "UPDATE project_registry SET archived = ?2 WHERE project_id = ?1",
+            rusqlite::params![project_id, archived_flag],
+        )
+        .map_err(|error| ("db_update_failed", error.to_string()))?;
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    if archived {
+        let _ = database.connection.execute(
+            "UPDATE projects SET archived_at_ms = COALESCE(archived_at_ms, ?2) WHERE project_id = ?1",
+            rusqlite::params![project_id, now_ms],
+        );
+    } else {
+        let _ = database.connection.execute(
+            "UPDATE projects SET archived_at_ms = NULL WHERE project_id = ?1",
+            rusqlite::params![project_id],
+        );
+    }
+
+    if let Ok(projects_root) = crate::project_root::discover_canonical_project_root() {
+        let info_path = projects_root.join(&target.folder_id).join("Info.md");
+        if info_path.is_file()
+            && let Ok(content) = std::fs::read_to_string(&info_path)
+        {
+            let updated = update_info_md_archived_status(&content, archived);
+            let _ = std::fs::write(&info_path, updated);
+        }
+    }
+
+    if archived {
+        let was_active = {
+            let session = context
+                .session
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            session.active_project_id == project_id
+        };
+        if was_active {
+            let next_active = active
+                .into_iter()
+                .find(|row| row.project_id != project_id);
+            let next_id = next_active
+                .as_ref()
+                .map(|row| row.project_id.clone())
+                .unwrap_or_default();
+            let _ = database.set_setting_text("active_project_id", &next_id);
+            let mut session = context
+                .session
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            session.active_project_id = next_id;
+            session.active_folder_id = next_active
+                .as_ref()
+                .map(|row| row.folder_id.clone())
+                .unwrap_or_default();
+            session.active_project_title = next_active
+                .as_ref()
+                .map(|row| row.title.clone())
+                .unwrap_or_default();
+            session.active_draft_id = next_active
+                .and_then(|row| row.draft_id)
+                .unwrap_or_default();
+        }
+    }
+
+    let bootstrap = shell_handlers::build_bootstrap_payload(context)?;
+    events.push(PushEvent::new("projects.updated", bootstrap));
+
+    Ok(json!({
+        "projectId": project_id,
+        "archived": archived,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::update_info_md_archived_status;
+
+    #[test]
+    fn update_info_md_archived_status_replaces_only_status_line() {
+        let input = "# Mon Projet\n- Dossier : 2026-12-demo\n- Statut du projet : actif\n- Notes : intact\n";
+        let archived = update_info_md_archived_status(input, true);
+        assert_eq!(
+            archived,
+            "# Mon Projet\n- Dossier : 2026-12-demo\n- Statut du projet : archivé\n- Notes : intact\n"
+        );
+        let restored = update_info_md_archived_status(&archived, false);
+        assert_eq!(restored, input);
+    }
+}

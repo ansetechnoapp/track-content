@@ -1,18 +1,20 @@
 //! Win32 sibling compositor between the UI v2 WebView2 host child and CEF viewports.
 //!
-//! In `--ui=v2`, WebView2 (`wry`) covers 100% of the main `eframe` HWND as a child window,
+//! In UI v2, WebView2 (`wry`) covers 100% of the main `tao` HWND as a child window,
 //! while CEF (`track-content-browser.exe`) attaches either a `TrackContent.CefNativeViewport`
-//! (for the Sites navigator) or a direct `CefBrowserWindow` child (for HyperFrames Studio)
-//! to the same parent HWND. Without a surface-aware GDI cutout region on the WebView2 host
-//! HWND, non-blocking cross-process Win32 Z-order coordination (`SWP_ASYNCWINDOWPOS`), and
-//! asynchronous hiding/restoring of foreign CEF children, WebView2 either paints over
-//! HyperFrames Studio, stalls `UiV2HostApp::update()` during screen transitions, or lets a
-//! visible cross-process DirectComposition surface punch through another screen.
+//! (for the Sites navigator) or a child hosted inside `TrackContent.HostCefSlot` (for
+//! HyperFrames Studio) to the same parent HWND. Without a surface-aware GDI cutout region
+//! on the WebView2 host HWND, non-blocking cross-process Win32 Z-order coordination
+//! (`SWP_ASYNCWINDOWPOS`), and throttled asynchronous hiding of foreign CEF children,
+//! WebView2 either paints over CEF, stalls `UiV2HostApp::tick()` during screen transitions,
+//! or lets a visible cross-process DirectComposition surface punch through another screen.
 
 #[cfg(windows)]
-use eframe::Frame;
+use std::collections::{HashMap, HashSet};
+#[cfg(any(windows, test))]
+use std::time::Duration;
 #[cfg(windows)]
-use std::collections::HashSet;
+use std::time::Instant;
 #[cfg(windows)]
 use windows_sys::Win32::{
     Foundation::{HWND, POINT, RECT},
@@ -20,15 +22,15 @@ use windows_sys::Win32::{
         CombineRgn, CreateRectRgn, DeleteObject, MapWindowPoints, RGN_DIFF, SetWindowRgn,
     },
     UI::WindowsAndMessaging::{
-        GW_CHILD, GW_HWNDNEXT, GWL_STYLE, GetClassNameW, GetClientRect, GetParent, GetWindow,
+        GW_CHILD, GW_HWNDNEXT, GWL_STYLE, GetClassNameW, GetClientRect, GetWindow,
         GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HWND_TOP, IsIconic, IsWindow,
-        IsWindowVisible, SW_HIDE, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE,
-        SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetWindowLongPtrW, SetWindowPos,
-        ShowWindowAsync, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+        IsWindowVisible, SW_HIDE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOOWNERZORDER, SWP_NOSIZE, SetWindowLongPtrW, SetWindowPos, ShowWindowAsync,
+        WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
     },
 };
 #[cfg(windows)]
-use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use wry::raw_window_handle::HasWindowHandle;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PixelRect {
@@ -61,8 +63,8 @@ pub(crate) enum CefCompositorTarget {
     None,
     /// The Sites integrated navigator (`TrackContent.CefNativeViewport`).
     SitesViewport { exclude_pid: Option<u32> },
-    /// An exact CEF child HWND+PID (e.g. HyperFrames Studio `CefBrowserWindow`).
-    ExactChild { hwnd: usize, pid: u32 },
+    /// A synchronous host-owned Win32 container (`TrackContent.HostCefSlot`).
+    HostSlot { slot_hwnd: usize, cutout_in_parent: PixelRect },
 }
 
 #[cfg(any(windows, test))]
@@ -76,7 +78,7 @@ pub(crate) enum UnauthorizedCefHideMode {
 #[cfg(any(windows, test))]
 pub(crate) fn hide_mode_for_target(target: CefCompositorTarget) -> UnauthorizedCefHideMode {
     match target {
-        CefCompositorTarget::None | CefCompositorTarget::ExactChild { .. } => {
+        CefCompositorTarget::None | CefCompositorTarget::HostSlot { .. } => {
             UnauthorizedCefHideMode::AllForeign
         }
         CefCompositorTarget::SitesViewport {
@@ -86,24 +88,22 @@ pub(crate) fn hide_mode_for_target(target: CefCompositorTarget) -> UnauthorizedC
     }
 }
 
+#[cfg(any(windows, test))]
+pub(crate) const ASYNC_CEF_WINDOW_OP_THROTTLE: Duration = Duration::from_millis(250);
+
+#[cfg(any(windows, test))]
+pub(crate) fn should_throttle_async_window_op(
+    last_sent: Option<Duration>,
+    min_interval: Duration,
+) -> bool {
+    matches!(last_sent, Some(elapsed) if elapsed < min_interval)
+}
+
 /// Cross-process `SetWindowPos` calls must set `SWP_ASYNCWINDOWPOS` so the
-/// eframe UI thread never blocks waiting on a foreign CEF process message loop.
+/// host `tao` UI thread never blocks waiting on a foreign CEF process message loop.
 #[cfg(any(windows, test))]
 pub(crate) fn uses_async_window_pos(belongs_to_host_pid: bool) -> bool {
     !belongs_to_host_pid
-}
-
-/// Determines whether an authorized `ExactChild` (e.g. HyperFrames Studio) that
-/// was previously hidden asynchronously by this compositor during a screen or
-/// overlay transition should be restored immediately via `ShowWindowAsync`.
-#[cfg(any(windows, test))]
-pub(crate) fn should_restore_compositor_hidden_exact_child(
-    parent_exposed: bool,
-    is_valid_owned_child: bool,
-    is_visible: bool,
-    was_hidden_by_compositor: bool,
-) -> bool {
-    parent_exposed && is_valid_owned_child && !is_visible && was_hidden_by_compositor
 }
 
 /// Clamps a CEF cutout rectangle (in WebView2 client pixel coordinates) to the
@@ -169,19 +169,20 @@ pub(crate) struct CefWebViewCompositor {
     applied_cutout: Option<AppliedCutout>,
     style_patched: bool,
     hidden_by_compositor: HashSet<usize>,
+    last_async_hide: HashMap<usize, Instant>,
 }
 
 #[cfg(windows)]
 impl CefWebViewCompositor {
-    pub(crate) fn snapshot_direct_children(frame: &Frame) -> HashSet<usize> {
-        let Some(parent) = parent_hwnd(frame) else {
+    pub(crate) fn snapshot_direct_children(window: &dyn HasWindowHandle) -> HashSet<usize> {
+        let Some(parent) = parent_hwnd(window) else {
             return HashSet::new();
         };
         direct_children(parent).into_iter().collect()
     }
 
-    pub(crate) fn register_webview_child(&mut self, frame: &Frame, before: &HashSet<usize>) {
-        let Some(parent) = parent_hwnd(frame) else {
+    pub(crate) fn register_webview_child(&mut self, window: &dyn HasWindowHandle, before: &HashSet<usize>) {
+        let Some(parent) = parent_hwnd(window) else {
             return;
         };
         let current_pid = std::process::id();
@@ -189,6 +190,7 @@ impl CefWebViewCompositor {
             !before.contains(hwnd)
                 && child_belongs_to_pid(*hwnd as HWND, current_pid)
                 && !is_cef_viewport_hwnd(*hwnd as HWND)
+                && !is_host_cef_slot_hwnd(*hwnd as HWND)
         });
         if let Some(hwnd) = created {
             self.webview_hwnd = Some(hwnd);
@@ -202,8 +204,8 @@ impl CefWebViewCompositor {
     /// foreign CEF sibling (e.g. Sites while switching to HyperFrames Studio,
     /// Settings, or Editing Studio) is asynchronously hidden and demoted below
     /// WebView2 without blocking the host UI thread.
-    pub(crate) fn sync(&mut self, frame: &Frame, target: CefCompositorTarget) {
-        let Some(parent) = parent_hwnd(frame) else {
+    pub(crate) fn sync(&mut self, window: &dyn HasWindowHandle, target: CefCompositorTarget) {
+        let Some(parent) = parent_hwnd(window) else {
             return;
         };
         let Some(webview_hwnd) = self.resolve_webview_hwnd(parent) else {
@@ -215,36 +217,43 @@ impl CefWebViewCompositor {
             self.hidden_by_compositor
                 .retain(|&raw| unsafe { IsWindow(raw as HWND) != 0 });
         }
+        self.last_async_hide
+            .retain(|&raw, _| unsafe { IsWindow(raw as HWND) != 0 });
 
         // SAFETY: Read-only Win32 queries on the verified parent HWND.
         let parent_exposed =
             unsafe { IsWindow(parent) != 0 && IsWindowVisible(parent) != 0 && IsIconic(parent) == 0 };
 
-        if let CefCompositorTarget::ExactChild { hwnd, pid } = target
+        if let CefCompositorTarget::HostSlot {
+            slot_hwnd,
+            cutout_in_parent,
+        } = target
             && parent_exposed
         {
-            let target_hwnd = hwnd as HWND;
-            // SAFETY: Read-only validation of parentage, PID ownership and Win32 visibility.
-            let is_valid_owned = !target_hwnd.is_null()
-                && unsafe {
-                    IsWindow(target_hwnd) != 0
-                        && GetParent(target_hwnd) == parent
-                        && child_belongs_to_pid(target_hwnd, pid)
+            let target_hwnd = slot_hwnd as HWND;
+            if !target_hwnd.is_null()
+                && unsafe { IsWindow(target_hwnd) != 0 }
+                && let Some((host_width, host_height, clamped_cutout)) =
+                    compute_cutout_in_webview_client(parent, webview_hwnd, cutout_in_parent)
+            {
+                let spec = AppliedCutout {
+                    host_width,
+                    host_height,
+                    cutout: clamped_cutout,
                 };
-            let is_visible = is_valid_owned && unsafe { IsWindowVisible(target_hwnd) != 0 };
-            if is_visible {
-                self.hidden_by_compositor.remove(&hwnd);
-            } else if should_restore_compositor_hidden_exact_child(
-                parent_exposed,
-                is_valid_owned,
-                is_visible,
-                self.hidden_by_compositor.contains(&hwnd),
-            ) {
-                // SAFETY: Non-blocking Win32 visibility restore for an authorized
-                // ExactChild previously hidden by this compositor on screen/overlay switch.
-                unsafe {
-                    let _ = ShowWindowAsync(target_hwnd, SW_SHOWNOACTIVATE);
+                if self.applied_cutout != Some(spec) && apply_cutout_region(webview_hwnd, spec) {
+                    self.applied_cutout = Some(spec);
                 }
+                demote_other_cef_siblings(
+                    parent,
+                    webview_hwnd,
+                    Some(target_hwnd),
+                    hide_mode_for_target(target),
+                    &mut self.hidden_by_compositor,
+                    &mut self.last_async_hide,
+                );
+                ensure_hwnd_on_top(parent, target_hwnd);
+                return;
             }
         }
 
@@ -253,19 +262,13 @@ impl CefWebViewCompositor {
         } else {
             UnauthorizedCefHideMode::AllForeign
         };
-        let protected_target_hwnd = match target {
-            CefCompositorTarget::ExactChild { hwnd, .. } if parent_exposed => Some(hwnd as HWND),
-            _ => None,
-        };
+        let protected_target_hwnd: Option<HWND> = None;
 
         let visible_cef = if parent_exposed {
             match target {
-                CefCompositorTarget::None => None,
+                CefCompositorTarget::None | CefCompositorTarget::HostSlot { .. } => None,
                 CefCompositorTarget::SitesViewport { exclude_pid } => {
                     find_visible_sites_cef_viewport(parent, exclude_pid)
-                }
-                CefCompositorTarget::ExactChild { hwnd, pid } => {
-                    find_exact_cef_child(parent, hwnd as HWND, pid)
                 }
             }
         } else {
@@ -281,6 +284,7 @@ impl CefWebViewCompositor {
                 protected_target_hwnd,
                 hide_mode,
                 &mut self.hidden_by_compositor,
+                &mut self.last_async_hide,
             );
             return;
         };
@@ -298,6 +302,7 @@ impl CefWebViewCompositor {
                 protected_target_hwnd,
                 hide_mode,
                 &mut self.hidden_by_compositor,
+                &mut self.last_async_hide,
             );
             return;
         };
@@ -316,6 +321,7 @@ impl CefWebViewCompositor {
             Some(cef_hwnd),
             hide_mode,
             &mut self.hidden_by_compositor,
+            &mut self.last_async_hide,
         );
         ensure_hwnd_on_top(parent, cef_hwnd);
     }
@@ -333,7 +339,9 @@ impl CefWebViewCompositor {
         }
         let current_pid = std::process::id();
         let found = direct_children(parent).into_iter().find(|hwnd| {
-            child_belongs_to_pid(*hwnd as HWND, current_pid) && !is_cef_viewport_hwnd(*hwnd as HWND)
+            child_belongs_to_pid(*hwnd as HWND, current_pid)
+                && !is_cef_viewport_hwnd(*hwnd as HWND)
+                && !is_host_cef_slot_hwnd(*hwnd as HWND)
         })?;
         self.webview_hwnd = Some(found);
         self.style_patched = false;
@@ -368,12 +376,8 @@ impl CefWebViewCompositor {
 }
 
 #[cfg(windows)]
-fn parent_hwnd(frame: &Frame) -> Option<HWND> {
-    let handle = frame.window_handle().ok()?;
-    match handle.as_raw() {
-        RawWindowHandle::Win32(win32) => Some(win32.hwnd.get() as HWND),
-        _ => None,
-    }
+fn parent_hwnd(window: &dyn HasWindowHandle) -> Option<HWND> {
+    crate::host_window::win32_hwnd(window).ok()
 }
 
 #[cfg(windows)]
@@ -440,27 +444,6 @@ fn map_child_rect_in_parent(parent: HWND, child: HWND) -> Option<PixelRect> {
 }
 
 #[cfg(windows)]
-fn find_exact_cef_child(
-    parent: HWND,
-    target_hwnd: HWND,
-    target_pid: u32,
-) -> Option<(HWND, PixelRect)> {
-    // SAFETY: Read-only validity, parentage, ownership, and visibility checks.
-    unsafe {
-        if target_hwnd.is_null()
-            || IsWindow(target_hwnd) == 0
-            || IsWindowVisible(target_hwnd) == 0
-            || GetParent(target_hwnd) != parent
-            || !child_belongs_to_pid(target_hwnd, target_pid)
-        {
-            return None;
-        }
-    }
-    let rect = map_child_rect_in_parent(parent, target_hwnd)?;
-    Some((target_hwnd, rect))
-}
-
-#[cfg(windows)]
 fn find_visible_sites_cef_viewport(
     parent: HWND,
     exclude_pid: Option<u32>,
@@ -488,12 +471,23 @@ fn find_visible_sites_cef_viewport(
 }
 
 #[cfg(windows)]
+fn is_host_cef_slot_hwnd(hwnd: HWND) -> bool {
+    let mut buf = [0u16; 64];
+    let len = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+    if len <= 0 {
+        return false;
+    }
+    String::from_utf16_lossy(&buf[..len as usize]) == "TrackContent.HostCefSlot"
+}
+
+#[cfg(windows)]
 fn demote_other_cef_siblings(
     parent: HWND,
     webview_hwnd: HWND,
     active_cef: Option<HWND>,
     hide_mode: UnauthorizedCefHideMode,
     hidden_by_compositor: &mut HashSet<usize>,
+    last_async_hide: &mut HashMap<usize, Instant>,
 ) {
     let children = direct_children(parent);
     let Some(webview_index) = children.iter().position(|&raw| raw == webview_hwnd as usize) else {
@@ -518,29 +512,40 @@ fn demote_other_cef_siblings(
             is_visible,
             matches_excluded_pid,
         );
-        if hide_child {
-            hidden_by_compositor.insert(raw);
-            // SAFETY: ShowWindowAsync posts SW_HIDE without blocking on the foreign CEF UI thread,
-            // preventing cross-process DirectComposition surfaces from punching through WebView2.
-            unsafe {
-                let _ = ShowWindowAsync(child, SW_HIDE);
-            }
-        }
-        if hide_child
+        let demote_child = hide_child
             || should_demote_sibling_above_webview(
                 index,
                 webview_index,
                 is_target_cef,
                 belongs_to_host,
                 is_visible,
-            )
-        {
-            let mut flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
-            if uses_async_window_pos(belongs_to_host) {
-                flags |= SWP_ASYNCWINDOWPOS;
-            }
-            unsafe {
-                let _ = SetWindowPos(child, webview_hwnd, 0, 0, 0, 0, flags);
+            );
+        if hide_child {
+            hidden_by_compositor.insert(raw);
+        }
+        if demote_child {
+            let now = Instant::now();
+            let elapsed = last_async_hide.get(&raw).map(|t| now.duration_since(*t));
+            let throttled = !belongs_to_host
+                && should_throttle_async_window_op(elapsed, ASYNC_CEF_WINDOW_OP_THROTTLE);
+            if !throttled {
+                if !belongs_to_host {
+                    last_async_hide.insert(raw, now);
+                }
+                if hide_child {
+                    // SAFETY: ShowWindowAsync posts SW_HIDE without blocking on the foreign CEF UI thread,
+                    // preventing cross-process DirectComposition surfaces from punching through WebView2.
+                    unsafe {
+                        let _ = ShowWindowAsync(child, SW_HIDE);
+                    }
+                }
+                let mut flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+                if uses_async_window_pos(belongs_to_host) {
+                    flags |= SWP_ASYNCWINDOWPOS;
+                }
+                unsafe {
+                    let _ = SetWindowPos(child, webview_hwnd, 0, 0, 0, 0, flags);
+                }
             }
         }
     }
@@ -637,8 +642,7 @@ mod tests {
     use super::{
         CefCompositorTarget, PixelRect, UnauthorizedCefHideMode, clamp_cutout_to_host,
         hide_mode_for_target, should_demote_sibling_above_webview,
-        should_hide_unauthorized_cef_sibling, should_restore_compositor_hidden_exact_child,
-        uses_async_window_pos,
+        should_hide_unauthorized_cef_sibling, uses_async_window_pos,
     };
 
     #[test]
@@ -699,7 +703,15 @@ mod tests {
         assert!(!should_demote_sibling_above_webview(0, 1, false, false, false));
         assert_ne!(
             CefCompositorTarget::None,
-            CefCompositorTarget::ExactChild { hwnd: 1, pid: 2 }
+            CefCompositorTarget::HostSlot {
+                slot_hwnd: 1,
+                cutout_in_parent: PixelRect {
+                    left: 0,
+                    top: 0,
+                    right: 10,
+                    bottom: 10,
+                },
+            }
         );
     }
 
@@ -710,7 +722,15 @@ mod tests {
             UnauthorizedCefHideMode::AllForeign
         );
         assert_eq!(
-            hide_mode_for_target(CefCompositorTarget::ExactChild { hwnd: 1, pid: 2 }),
+            hide_mode_for_target(CefCompositorTarget::HostSlot {
+                slot_hwnd: 1,
+                cutout_in_parent: PixelRect {
+                    left: 0,
+                    top: 0,
+                    right: 10,
+                    bottom: 10,
+                },
+            }),
             UnauthorizedCefHideMode::AllForeign
         );
         assert_eq!(
@@ -765,24 +785,42 @@ mod tests {
     }
 
     #[test]
-    fn foreign_zorder_is_always_async_and_compositor_hidden_exact_child_restores_immediately() {
+    fn foreign_zorder_is_always_async() {
         assert!(uses_async_window_pos(false));
         assert!(!uses_async_window_pos(true));
+    }
 
-        assert!(should_restore_compositor_hidden_exact_child(
-            true, true, false, true
+    #[test]
+    fn async_window_op_throttle_prevents_83hz_cross_process_flood() {
+        use super::{ASYNC_CEF_WINDOW_OP_THROTTLE, should_throttle_async_window_op};
+        use std::time::Duration;
+        assert!(!should_throttle_async_window_op(
+            None,
+            ASYNC_CEF_WINDOW_OP_THROTTLE
         ));
-        assert!(!should_restore_compositor_hidden_exact_child(
-            false, true, false, true
+        assert!(should_throttle_async_window_op(
+            Some(Duration::from_millis(12)),
+            ASYNC_CEF_WINDOW_OP_THROTTLE
         ));
-        assert!(!should_restore_compositor_hidden_exact_child(
-            true, false, false, true
+        assert!(!should_throttle_async_window_op(
+            Some(Duration::from_millis(250)),
+            ASYNC_CEF_WINDOW_OP_THROTTLE
         ));
-        assert!(!should_restore_compositor_hidden_exact_child(
-            true, true, true, true
-        ));
-        assert!(!should_restore_compositor_hidden_exact_child(
-            true, true, false, false
-        ));
+    }
+
+    #[test]
+    fn host_slot_target_hides_all_foreign_cef_siblings() {
+        assert_eq!(
+            hide_mode_for_target(CefCompositorTarget::HostSlot {
+                slot_hwnd: 0x1234,
+                cutout_in_parent: PixelRect {
+                    left: 0,
+                    top: 0,
+                    right: 100,
+                    bottom: 100,
+                },
+            }),
+            UnauthorizedCefHideMode::AllForeign
+        );
     }
 }

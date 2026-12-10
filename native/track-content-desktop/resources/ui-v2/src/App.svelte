@@ -1,11 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { initAgentControlHandler } from './lib/agentControlHandler';
   import Titlebar from './components/Titlebar.svelte';
   import Tabstrip from './components/Tabstrip.svelte';
+  import ActivityBar from './components/ActivityBar.svelte';
   import Sidebar from './components/Sidebar.svelte';
   import WorkPanel from './components/WorkPanel.svelte';
   import PopoverHost from './components/PopoverHost.svelte';
   import ProjectCreateModal from './components/modals/ProjectCreateModal.svelte';
+  import CommandPaletteModal from './components/modals/CommandPaletteModal.svelte';
   import LibraryDrawer from './components/studio/LibraryDrawer.svelte';
   import ExpandedPreviewModal from './components/studio/ExpandedPreviewModal.svelte';
   import StudioMontageView from './components/studio/StudioMontageView.svelte';
@@ -26,6 +29,8 @@
   import { studio } from './lib/studio.svelte';
   import { browser } from './lib/browser.svelte';
   import { codeArtefacts } from './lib/codeArtefactsStore.svelte';
+  import { ACTIVITY_DRAWER_ORDER } from './lib/activityBar';
+  import { disposeUiStateSync, scheduleUiStateSync } from './lib/uiStateSync.svelte';
 
   $effect(() => {
     const pid = app.activeProject.projectId;
@@ -36,9 +41,12 @@
     }
   });
 
+  $effect(() => scheduleUiStateSync());
+
   onMount(() => {
     app.init();
     studio.init();
+    const unlistenAgentControl = initAgentControlHandler();
 
     const onKeydown = (event: KeyboardEvent) => {
       if (
@@ -48,13 +56,49 @@
         event.preventDefault();
         return;
       }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'j') {
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'j') {
         event.preventDefault();
         app.toggleWorkPanel();
         return;
       }
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        app.toggleCommandPalette();
+        return;
+      }
+
+      const target = event.target as HTMLElement | null;
+      const isEditable = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable),
+      );
+
+      // Raccourcis Barre d'activité (AZERTY-safe via event.code : Ctrl+Maj+1..5 et Ctrl+Maj+B)
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && !isEditable) {
+        const digitMatch = /^Digit([1-5])$/.exec(event.code);
+        if (digitMatch) {
+          const index = Number(digitMatch[1]) - 1;
+          const targetDrawer = ACTIVITY_DRAWER_ORDER[index];
+          if (targetDrawer) {
+            event.preventDefault();
+            app.selectActivityDrawer(targetDrawer, false);
+            return;
+          }
+        }
+        if (event.key.toLowerCase() === 'b') {
+          event.preventDefault();
+          app.toggleSidebar();
+          return;
+        }
+      }
+
       if (event.key === 'Escape') {
-        if (browser.mediaGalleryModal) {
+        if (app.commandPaletteOpen) {
+          app.closeCommandPalette();
+        } else if (browser.mediaGalleryModal) {
           browser.mediaGalleryModal = null;
         } else if (browser.dockOverlayOpen) {
           browser.call('browser.dock_overlay.set', { open: false });
@@ -86,6 +130,8 @@
     window.addEventListener('keydown', onKeydown);
     window.addEventListener('wheel', onWindowWheel, { passive: false });
     return () => {
+      unlistenAgentControl();
+      disposeUiStateSync();
       codeArtefacts.cancelPrefetch();
       window.removeEventListener('keydown', onKeydown);
       window.removeEventListener('wheel', onWindowWheel);
@@ -96,7 +142,10 @@
 <Titlebar />
 <Tabstrip />
 
-<div class="shell-body">
+<div class="shell-body" class:has-activity-rail={app.activityBarPosition === 'side'}>
+  {#if app.activityBarPosition === 'side'}
+    <ActivityBar placement="side" />
+  {/if}
   <Sidebar />
 
   <div class="workspace-area" class:dock-bottom={app.effectiveDock === 'bottom'}>
@@ -145,28 +194,10 @@
 
 <PopoverHost />
 <ProjectCreateModal />
+<CommandPaletteModal />
 {#if app.isStudio}
   <LibraryDrawer />
   <ExpandedPreviewModal />
-{/if}
-
-<!-- Toast automatique CONTEXTE ACTIF (ancré en bas à droite pour ne jamais masquer les actions d'en-tête ni les vues CEF) -->
-{#if app.contextToast && !app.isBrowser && app.screen !== 'hyperframes_studio'}
-  <button
-    type="button"
-    class="context-auto-toast clickable"
-    class:above-toast={Boolean(app.toast)}
-    aria-live="polite"
-    onclick={(event) => {
-      app.contextToast = null;
-      app.openPopover('context', event.currentTarget);
-    }}
-  >
-    <div class="panel-eyebrow">{app.contextToast.title}</div>
-    <div style="font-size:12.5px; font-weight:700;">{app.contextToast.subtitle}</div>
-    <div class="muted" style="font-size:11px;">{app.contextToast.detail}</div>
-    <div class="muted" style="font-size:10.5px; margin-top:4px; color:var(--accent);">Cliquer pour ouvrir la fiche complète</div>
-  </button>
 {/if}
 
 <!-- Toast d'action -->
@@ -183,14 +214,5 @@
     place-items: center;
     color: var(--text-secondary);
     font-size: 13px;
-  }
-  .preview-receipt {
-    max-height: 180px;
-    overflow: auto;
-    background: var(--bg-app);
-    padding: 10px;
-    border-radius: 8px;
-    font-size: 11px;
-    margin: 0 0 12px;
   }
 </style>

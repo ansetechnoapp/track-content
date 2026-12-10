@@ -40,6 +40,7 @@ const LONG_METHODS = new Set([
   'scripts.approve_and_run',
   'drive.sync_now',
   'work_panel.terminal.exec',
+  'work_panel.pick_media_file',
 ]);
 
 export class BridgeClient {

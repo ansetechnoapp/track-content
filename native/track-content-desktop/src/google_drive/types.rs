@@ -67,15 +67,6 @@ pub enum ConflictPolicy {
 }
 
 impl ConflictPolicy {
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Skip => "Ignorer les conflits (sécurisé)",
-            Self::CopyConflict => "Copier la version Drive à côté",
-            Self::KeepLocal => "Garder la version locale (écraser Drive)",
-            Self::KeepRemote => "Garder la version Drive (hors Info.md)",
-        }
-    }
-
     pub fn parse_cli(value: &str) -> Result<Self, String> {
         match value.trim().to_ascii_lowercase().as_str() {
             "skip" => Ok(Self::Skip),

@@ -7,7 +7,7 @@
 
 use super::handlers::BridgeContext;
 use super::studio_data::{mutate_composition, required_str};
-use crate::app::audacity_sources_support::{audacity_stdout_json, validate_audacity_project_path};
+use crate::services::audacity::{audacity_stdout_json, validate_audacity_project_path};
 use crate::script_bridge::ScriptBridge;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -99,26 +99,12 @@ fn ducking_active(composition: &Composition, kind: AudioClipKind) -> bool {
     })
 }
 
-fn default_monitor() -> Value {
-    json!({
-        "mono": false,
-        "dim": false,
-        "listenLevel": 1.0,
-        "listenMuted": false,
-        "meterAvailable": false,
-        "notice": "Le readout du moteur natif n’est pas encore exposé au pont UI v2 : les mesures restent indisponibles hors lecteur natif.",
-    })
-}
-
-pub fn monitor_snapshot(context: &BridgeContext, project_id: &str) -> Value {
-    let monitor = context
-        .audio_monitor
+pub fn monitor_snapshot(context: &BridgeContext, _project_id: &str) -> Value {
+    context
+        .native_audio
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    monitor
-        .get(project_id)
-        .cloned()
-        .unwrap_or_else(default_monitor)
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .monitor_snapshot()
 }
 
 fn project_result_json(result: &ProjectAudioResult) -> Value {
@@ -195,14 +181,14 @@ fn audio_state_json(context: &BridgeContext, composition: &Composition) -> Value
             "notice": "La génération Edge TTS / Google Gemini reste pilotée par le runtime d’agents : elle n’est pas encore exposée par le pont UI v2.",
         },
         "audacity": {
-            "available": false,
-            "notice": "La liaison Audacity (.aup3) reste pilotée par le runtime d’agents : elle n’est pas encore exposée par le pont UI v2.",
+            "available": true,
+            "notice": "Liaison Audacity (.aup3) exposée via studio.audio.audacity.*.",
         },
-        "meter": {
-            "available": false,
-            "source": "preview-web-audio",
-            "notice": "Mesures réelles fournies par le lecteur d’aperçu (Web Audio) pendant la lecture ; « — » hors lecture.",
-        },
+        "meter": context
+            .native_audio
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .meter_snapshot(),
     })
 }
 
@@ -256,35 +242,27 @@ pub fn handle_audio_state(
 
 pub fn handle_audio_monitor(
     context: &BridgeContext,
-    project_id: &str,
+    _project_id: &str,
     params: &Value,
 ) -> RpcResult {
-    let mut monitor = context
-        .audio_monitor
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let entry = monitor
-        .entry(project_id.to_owned())
-        .or_insert_with(default_monitor);
-    if let Some(value) = params.get("mono").and_then(Value::as_bool) {
-        entry["mono"] = json!(value);
-    }
-    if let Some(value) = params.get("dim").and_then(Value::as_bool) {
-        entry["dim"] = json!(value);
-    }
-    if let Some(value) = params.get("listenMuted").and_then(Value::as_bool) {
-        entry["listenMuted"] = json!(value);
-    }
-    if let Some(value) = params.get("listenLevel").and_then(Value::as_f64) {
-        if !value.is_finite() {
+    let listen_level = match params.get("listenLevel").and_then(Value::as_f64) {
+        Some(value) if !value.is_finite() => {
             return Err((
                 "invalid_params",
                 "Le niveau d’écoute doit être un nombre fini.".to_owned(),
             ));
         }
-        entry["listenLevel"] = json!(value.clamp(0.0, 1.0));
-    }
-    Ok(entry.clone())
+        Some(value) => Some(value.clamp(0.0, 1.0) as f32),
+        None => None,
+    };
+    let mono = params.get("mono").and_then(Value::as_bool);
+    let dim = params.get("dim").and_then(Value::as_bool);
+    let listen_muted = params.get("listenMuted").and_then(Value::as_bool);
+    Ok(context
+        .native_audio
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .set_monitor(mono, dim, listen_level, listen_muted))
 }
 
 pub fn handle_audio_duck_track(
@@ -582,14 +560,28 @@ pub fn handle_audio_project_result_review(
 /// aucune mesure n'est inventée. La console mesure alors le média d'aperçu réel
 /// côté Web Audio (`resources/ui-v2/src/lib/audioMeter.ts`) ; hors lecture, tout
 /// reste « — ».
-pub fn handle_audio_meter(context: &BridgeContext, project_id: &str) -> RpcResult {
-    Ok(json!({
-        "available": false,
-        "source": "preview-web-audio",
-        "reason": "v2_host_without_native_engine",
-        "notice": "Le processus UI v2 n’héberge pas le moteur de lecture natif : les mesures proviennent du lecteur d’aperçu (Web Audio) pendant la lecture, sinon elles restent indisponibles.",
-        "monitor": monitor_snapshot(context, project_id),
-    }))
+pub fn handle_audio_meter(context: &BridgeContext, _project_id: &str) -> RpcResult {
+    Ok(context
+        .native_audio
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .meter_snapshot())
+}
+
+pub fn handle_audio_native_transport(
+    context: &BridgeContext,
+    project_id: &str,
+    params: &Value,
+) -> RpcResult {
+    let action = required_str(params, "action")?;
+    let composition_id = params.get("compositionId").and_then(Value::as_str);
+    let playhead_us = params.get("playheadUs").and_then(Value::as_i64);
+    context
+        .native_audio
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .apply_transport(project_id, action, composition_id, playhead_us)
+        .map_err(|error| ("invalid_params", error))
 }
 
 // ── Liaison Audacity (`.aup3`) — pont sans egui ──────────────────────────────

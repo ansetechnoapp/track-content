@@ -43,12 +43,6 @@ pub struct TimelineImageEntry {
     pub source: TimelineImageSource,
 }
 
-impl TimelineImageEntry {
-    pub fn end_us(&self) -> i64 {
-        self.start_us.saturating_add(self.duration_us)
-    }
-}
-
 /// Une piste proposée dans le filtre, avec ses compteurs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrackImageSummary {

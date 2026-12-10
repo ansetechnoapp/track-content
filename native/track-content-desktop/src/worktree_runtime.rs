@@ -431,7 +431,6 @@ fn validate_worktree_profiles() -> Result<(), String> {
 }
 
 pub fn desktop_data_dir() -> Result<PathBuf, String> {
-    #[cfg(feature = "gui-diagnostics")]
     if let Some(value) = std::env::var_os("TRACK_GUI_SNAPSHOT_DESKTOP_DATA_DIR") {
         let root = PathBuf::from(value);
         if !root.is_absolute()

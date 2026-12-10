@@ -25,14 +25,17 @@ mod profile_recovery;
 mod session_worker;
 #[path = "flow_browser/status.rs"]
 mod status;
-#[path = "flow_browser/ui.rs"]
-mod ui;
 #[path = "flow_browser/windows.rs"]
 mod windows;
+#[cfg(windows)]
+pub(in crate::sites) fn prewarm_runtime_validation() {
+    embed::request_runtime_validation();
+}
+
 use super::browser_sessions::{self, BrowserSession, Catalog, DEFAULT_SESSION_ID};
 use super::browser_tabs::PageState;
 use super::browser_tabs::{self, Snapshot};
-use eframe::{Frame, egui};
+use crate::host_window::{HostRect, HostWakeup};
 pub(super) use embed::PageInfo;
 use embed::{
     Component,
@@ -257,7 +260,7 @@ struct SessionStartTask {
 }
 
 impl SessionStartTask {
-    fn spawn(request: SessionStartRequest, ctx: egui::Context) -> Result<Self, String> {
+    fn spawn(request: SessionStartRequest, ctx: HostWakeup) -> Result<Self, String> {
         let (sender, receiver) = mpsc::sync_channel(1);
         let (worker_sender, worker_receiver) = mpsc::sync_channel(1);
         let (event_sender, event_receiver) = mpsc::sync_channel(8);
@@ -346,12 +349,6 @@ enum CatalogIoOperation {
 #[derive(Clone)]
 enum CatalogAction {
     Create(String),
-    Rename(String),
-}
-
-pub(super) struct CatalogActionResult {
-    pub kind: &'static str,
-    pub session_id: String,
 }
 
 struct CatalogIoResult {
@@ -407,9 +404,6 @@ pub(super) struct FlowBrowser {
     snapshot_retry_at: Option<Instant>,
     status: String,
     error_feedback: Option<String>,
-    explorer_open_receiver: Option<Receiver<ui::ExplorerOpenReply>>,
-    explorer_open_request: Option<ui::ExplorerOpenRequest>,
-    explorer_open_generation: u64,
     controller: Option<controller::Controller>,
     requested_url: String,
     pages: Vec<PageInfo>,
@@ -418,7 +412,6 @@ pub(super) struct FlowBrowser {
     session_catalog: Option<Catalog>,
     catalog_io_task: Option<super::jobs_poll::Task<CatalogIoResult>>,
     catalog_io_operation: Option<CatalogIoOperation>,
-    catalog_action_result: Option<Result<CatalogActionResult, String>>,
     catalog_write_blocked: bool,
     snapshot_write_blocked: bool,
     active_page_id: Option<PageId>,
@@ -453,7 +446,6 @@ pub(super) struct FlowBrowser {
     pending_download_destination: Option<String>,
     project_context_history: std::collections::VecDeque<native_downloads::ProjectContextAtDownload>,
     native_downloads: native_downloads::NativeDownloads,
-    show_report_details: bool,
     resume_picker_after_mode_switch: bool,
 }
 
@@ -473,9 +465,6 @@ impl Default for FlowBrowser {
             snapshot_retry_at: None,
             status: String::new(),
             error_feedback: None,
-            explorer_open_receiver: None,
-            explorer_open_request: None,
-            explorer_open_generation: 0,
             controller: None,
             requested_url: String::new(),
             pages: Vec::new(),
@@ -484,7 +473,6 @@ impl Default for FlowBrowser {
             session_catalog: None,
             catalog_io_task: None,
             catalog_io_operation: None,
-            catalog_action_result: None,
             catalog_write_blocked: false,
             snapshot_write_blocked: false,
             active_page_id: None,
@@ -519,7 +507,6 @@ impl Default for FlowBrowser {
             pending_download_destination: None,
             project_context_history: std::collections::VecDeque::new(),
             native_downloads: native_downloads::NativeDownloads::new(),
-            show_report_details: false,
             resume_picker_after_mode_switch: false,
         }
     }
@@ -542,7 +529,7 @@ fn sessions_catalog_path() -> Result<PathBuf, String> {
 }
 
 impl FlowBrowser {
-    fn poll_catalog_io(&mut self, ctx: &egui::Context) {
+    fn poll_catalog_io(&mut self, ctx: &HostWakeup) {
         if let Some(task) = self.catalog_io_task.as_mut() {
             match task.try_take() {
                 Ok(Some(Ok(result))) => {
@@ -583,22 +570,13 @@ impl FlowBrowser {
                             Ok(saved) => {
                                 self.session_catalog = Some(saved);
                                 if let Some(action) = action {
-                                    let (kind, session_id) = match action {
-                                        CatalogAction::Create(id) => ("create", id),
-                                        CatalogAction::Rename(id) => ("rename", id),
-                                    };
-                                    let mut action_error = None;
-                                    if kind == "create"
-                                        && let Some(session) = &self.session
+                                    let CatalogAction::Create(session_id) = action;
+                                    if let Some(session) = &self.session
                                         && let Err(error) =
                                             session.component.register_session(&session_id)
                                     {
-                                        action_error = Some(error);
+                                        self.set_error_feedback(error);
                                     }
-                                    self.catalog_action_result = Some(match action_error {
-                                        Some(error) => Err(error),
-                                        None => Ok(CatalogActionResult { kind, session_id }),
-                                    });
                                 }
                             }
                             Err(error) => {
@@ -607,7 +585,6 @@ impl FlowBrowser {
                                     self.catalog_write_blocked = true;
                                     self.session_catalog = None;
                                 }
-                                self.catalog_action_result = Some(Err(error.clone()));
                                 self.set_error_feedback(error);
                             }
                         },
@@ -618,7 +595,6 @@ impl FlowBrowser {
                     self.catalog_write_blocked =
                         matches!(self.catalog_io_operation, Some(CatalogIoOperation::Load));
                     self.catalog_io_operation = None;
-                    self.catalog_action_result = Some(Err(error.clone()));
                     self.set_error_feedback(format!("Worker du catalogue interrompu : {error}"));
                 }
                 Ok(None) => {}
@@ -667,7 +643,7 @@ impl FlowBrowser {
         expected: Catalog,
         catalog: Catalog,
         action: Option<CatalogAction>,
-        ctx: &egui::Context,
+        ctx: &HostWakeup,
     ) -> Result<(), String> {
         if self.catalog_write_blocked {
             return Err("Le catalogue invalide ou inconnu est conservé; aucune modification ne sera écrite.".into());
@@ -693,14 +669,13 @@ impl FlowBrowser {
             })?;
         self.catalog_io_operation = Some(operation);
         self.catalog_io_task = Some(task);
-        self.catalog_action_result = None;
         Ok(())
     }
 
     pub fn create_browser_session(
         &mut self,
         name: &str,
-        ctx: &egui::Context,
+        ctx: &HostWakeup,
     ) -> Result<String, String> {
         let expected = self
             .session_catalog
@@ -722,7 +697,7 @@ impl FlowBrowser {
         &mut self,
         id: &str,
         name: &str,
-        ctx: &egui::Context,
+        ctx: &HostWakeup,
     ) -> Result<(), String> {
         let expected = self
             .session_catalog
@@ -733,13 +708,9 @@ impl FlowBrowser {
         self.schedule_catalog_save(
             expected,
             catalog,
-            Some(CatalogAction::Rename(id.to_owned())),
+            None,
             ctx,
         )
-    }
-
-    pub fn take_catalog_action_result(&mut self) -> Option<Result<CatalogActionResult, String>> {
-        self.catalog_action_result.take()
     }
 
     pub fn retry_browser_sessions_catalog(&mut self) {
@@ -835,7 +806,7 @@ impl FlowBrowser {
         self.reopen_cached_page_in_session(url, session_id)
     }
 
-    #[cfg(feature = "gui-diagnostics")]
+    #[allow(dead_code)]
     pub fn diagnostic_placement(&self) -> Result<Option<serde_json::Value>, String> {
         let Some(session) = &self.session else {
             return Ok(None);
@@ -852,101 +823,6 @@ impl FlowBrowser {
             "parent":component.parent as u64,
             "child":child as u64,
         })))
-    }
-
-    pub fn error_feedback_messages(&self) -> Vec<String> {
-        let mut messages = Vec::new();
-        if let Some(error) = self.error_feedback.as_deref() {
-            messages.push(error.to_owned());
-        }
-        if let Some(error) = self
-            .controller
-            .as_ref()
-            .and_then(|controller| controller.state.error.as_deref())
-        {
-            messages.push(error.to_owned());
-        }
-        if self.controller.as_ref().is_some_and(|controller| {
-            controller.state.pending_import.is_some() && controller.state.error.is_some()
-        }) {
-            messages.push(
-                "Rattachement non confirmé. Libérer le projet conserve le reçu et les fichiers sur disque."
-                    .to_owned(),
-            );
-        }
-        if let Some(error) = self.closing_error.as_deref() {
-            messages.push(error.to_owned());
-        }
-        if let Some(target) = self.target_project.as_ref() {
-            if let Some(reason) = target.import_block_reason.as_deref() {
-                messages.push(reason.to_owned());
-            } else if let Some(error) = self.project_poll_error.as_deref() {
-                messages.push(error.to_owned());
-            }
-            if let Some(warning) = self.project_context_change_warning(&target.project_id) {
-                messages.push(warning.to_owned());
-            }
-        } else if let Some(error) = self.project_poll_error.as_deref() {
-            messages.push(error.to_owned());
-        } else if !self.active_project_id.trim().is_empty() {
-            messages.push(
-                "Le projet actif n’est pas présent dans le registre Desktop synchronisé."
-                    .to_owned(),
-            );
-        }
-        if let Some(report) = self
-            .controller
-            .as_ref()
-            .and_then(|controller| controller.state.import_report.as_ref())
-        {
-            if !report.verified || report.failed_count > 0 {
-                messages.push(if report.saved_count > 0 {
-                    format!(
-                        "Import partiel · {} média(s) vérifié(s), {} échec(s) dans « {} »",
-                        report
-                            .artifacts
-                            .iter()
-                            .filter(|item| {
-                                item.verification.present
-                                    && item.verification.size_matches
-                                    && item.verification.hash_matches
-                                    && item.verification.project_reference_matches
-                                    && item.verification.error.is_none()
-                            })
-                            .count(),
-                        report.failed_count,
-                        report.project_title
-                    )
-                } else {
-                    format!(
-                        "Aucun média n’a été enregistré dans « {} »",
-                        report.project_title
-                    )
-                });
-            }
-            for item in &report.artifacts {
-                let verified = item.verification.present
-                    && item.verification.size_matches
-                    && item.verification.hash_matches
-                    && item.verification.project_reference_matches
-                    && item.verification.error.is_none();
-                if !verified {
-                    if let Some(error) = item.verification.error.as_deref() {
-                        messages.push(format!("{} : {error}", item.artifact.name));
-                    } else {
-                        messages.push(format!(
-                            "Vérification incomplète pour « {} ».",
-                            item.artifact.name
-                        ));
-                    }
-                }
-            }
-            for failure in &report.failures {
-                messages.push(format!("{} · {}", failure.name, failure.reason));
-            }
-            messages.extend(report.cleanup_warnings.iter().cloned());
-        }
-        messages
     }
 
     fn set_error_feedback(&mut self, error: impl Into<String>) {
@@ -986,25 +862,6 @@ impl FlowBrowser {
             && self.target_project.as_ref().is_some_and(|target| {
                 target.project_id == project.project_id && target.import_block_reason.is_none()
             })
-    }
-
-    pub(super) fn project_context_change_warning(
-        &self,
-        target_project_id: &str,
-    ) -> Option<&'static str> {
-        if target_project_id == self.active_project_id {
-            return None;
-        }
-        let pending_recovery = self
-            .controller
-            .as_ref()
-            .and_then(|controller| controller.state.pending_import.as_ref())
-            .is_some_and(|pending| pending.project_id == target_project_id);
-        Some(if pending_recovery {
-            "Un import attend sa vérification sur le projet précédent. Reprends-le avant de changer de cible."
-        } else {
-            "Une opération est en cours sur le projet précédent. Le changement de cible sera appliqué à sa fin."
-        })
     }
 
     fn record_project_poll_error(&mut self, error: &str) {
@@ -1091,7 +948,7 @@ impl FlowBrowser {
         })
     }
 
-    pub fn poll(&mut self, ctx: &egui::Context, project_id: &str) -> Result<(), String> {
+    pub fn poll(&mut self, ctx: &HostWakeup, project_id: &str) -> Result<(), String> {
         if self.active_project_id != project_id {
             if let Some(controller) = self.controller.as_ref() {
                 // Do not let a download started while the new project is still
@@ -1312,41 +1169,8 @@ impl FlowBrowser {
         }
     }
 
-    pub fn take_imported_project(&mut self) -> Option<String> {
-        self.imported_project.take()
-    }
     pub fn take_project_media_request(&mut self) -> Option<(String, Option<String>)> {
         self.project_media_request.take()
-    }
-
-    pub fn project_destination_selected(&mut self, project_id: &str) {
-        // Explicit GUI/agent selection also matters when it reselects the same
-        // project; restoring a window alone never chooses an unbound download.
-        if self.active_project_id != project_id
-            && let Some(controller) = self.controller.as_ref()
-            && let Err(error) = controller.set_download_project(None)
-        {
-            self.set_error_feedback(error);
-        }
-        let generation = self.project_generation.wrapping_add(1);
-        self.pending_download_destination = Some(project_id.to_owned());
-        self.record_download_project_context(project_id, generation, true);
-        self.native_downloads
-            .project_selection_started(project_id, generation);
-        if self.active_project_id == project_id && self.has_current_project_context() {
-            self.native_downloads.project_context_available(
-                self.project.clone(),
-                project_id,
-                generation,
-            );
-            if let (Some(controller), Some(project)) = (&mut self.controller, self.project.clone())
-            {
-                match controller.send(controller::Command::ProjectDestination(project)) {
-                    Ok(()) => self.pending_download_destination = None,
-                    Err(error) => self.set_error_feedback(error),
-                }
-            }
-        }
     }
 
     pub fn take_project_selection_request(&mut self) -> bool {
@@ -1424,10 +1248,6 @@ impl FlowBrowser {
             .is_some_and(|session| session.component.window.is_some())
     }
 
-    pub(super) fn has_pending_startup_contents(&self) -> bool {
-        !self.startup_pages.is_empty() || self.snapshot_restore_generation.is_some()
-    }
-
     /// Offers a manual retry only after startup has stopped and no CEF view remains.
     pub fn can_retry_open(&self) -> bool {
         !self.has_page_view()
@@ -1487,14 +1307,6 @@ impl FlowBrowser {
             .is_some_and(|window| windows::native_chrome_viewport(window as _))
     }
 
-    pub fn focus_native_address(&self) -> Result<(), String> {
-        self.session
-            .as_ref()
-            .ok_or("Navigateur en attente.")?
-            .component
-            .send(Command::FocusAddress)
-    }
-
     fn queue_snapshot_clear(&mut self) {
         self.snapshot_io_sequence = self.snapshot_io_sequence.wrapping_add(1);
         let session_ids = self
@@ -1525,7 +1337,7 @@ impl FlowBrowser {
         self.snapshot_retry_at = None;
     }
 
-    fn poll_snapshot_io(&mut self, ctx: &egui::Context) {
+    fn poll_snapshot_io(&mut self, ctx: &HostWakeup) {
         if let Some(task) = self.snapshot_io_task.as_mut() {
             match task.try_take() {
                 Ok(Some(Ok(result))) => {
@@ -1706,6 +1518,7 @@ impl FlowBrowser {
         }
     }
 
+    #[cfg(test)]
     pub fn set_restore_tabs_enabled(&mut self, enabled: bool) -> Result<(), String> {
         if self.snapshot_write_blocked {
             return Err("La sauvegarde actuelle est invalide ou d’une version inconnue; elle est conservée.".into());
@@ -1761,6 +1574,13 @@ impl FlowBrowser {
             return session.component.new_page(&session_id);
         }
         self.reopen_cached_pages(None)
+    }
+
+    pub fn focus_address(&self) -> Result<(), String> {
+        let Some(session) = self.session.as_ref() else {
+            return Err("Aucune session navigateur CEF active pour focaliser la barre d'adresse.".into());
+        };
+        session.component.send(embed::protocol::Command::FocusAddress)
     }
 
     pub fn activate_page(&mut self, page_id: PageId) -> Result<(), String> {
@@ -2235,9 +2055,9 @@ impl FlowBrowser {
 
     fn start_session_worker(
         &mut self,
-        ctx: &egui::Context,
-        frame: &Frame,
-        rect: Option<egui::Rect>,
+        ctx: &HostWakeup,
+        frame: &dyn wry::raw_window_handle::HasWindowHandle,
+        rect: Option<HostRect>,
         pixels_per_point: f32,
     ) -> Result<(), String> {
         if self.catalog_write_blocked {
@@ -2288,7 +2108,7 @@ impl FlowBrowser {
         Ok(())
     }
 
-    fn poll_session_start(&mut self, app_active: bool, ctx: &egui::Context) -> Result<(), String> {
+    fn poll_session_start(&mut self, app_active: bool, ctx: &HostWakeup) -> Result<(), String> {
         let completed = match self
             .startup_task
             .as_mut()
@@ -2496,15 +2316,16 @@ impl FlowBrowser {
     #[allow(clippy::too_many_arguments)]
     pub fn sync(
         &mut self,
-        ctx: &egui::Context,
-        frame: &Frame,
+        ctx: &HostWakeup,
+        frame: &dyn wry::raw_window_handle::HasWindowHandle,
+        pixels_per_point: f32,
         app_active: bool,
         workspace_active: bool,
         viewport_visible: bool,
-        rect: Option<egui::Rect>,
+        rect: Option<HostRect>,
         local_tools_menu_open: bool,
-        popup_rect: Option<egui::Rect>,
-        trigger_rect: Option<egui::Rect>,
+        popup_rect: Option<HostRect>,
+        trigger_rect: Option<HostRect>,
     ) -> Result<(), String> {
         let presentation = lifecycle::Presentation::new(workspace_active, viewport_visible);
         self.presentation = presentation;
@@ -2522,6 +2343,7 @@ impl FlowBrowser {
         let result = self.sync_session(
             ctx,
             frame,
+            pixels_per_point,
             app_active,
             presentation.viewport_visible,
             rect,
@@ -2566,14 +2388,15 @@ impl FlowBrowser {
     #[allow(clippy::too_many_arguments)]
     fn sync_session(
         &mut self,
-        ctx: &egui::Context,
-        frame: &Frame,
+        ctx: &HostWakeup,
+        frame: &dyn wry::raw_window_handle::HasWindowHandle,
+        pixels_per_point: f32,
         app_active: bool,
         visible: bool,
-        rect: Option<egui::Rect>,
+        rect: Option<HostRect>,
         local_tools_menu_open: bool,
-        popup_rect: Option<egui::Rect>,
-        trigger_rect: Option<egui::Rect>,
+        popup_rect: Option<HostRect>,
+        trigger_rect: Option<HostRect>,
     ) -> Result<(), String> {
         self.poll_session_worker_events();
         self.flush_session_record();
@@ -2623,7 +2446,7 @@ impl FlowBrowser {
             && self.startup_task.is_none()
             && self.snapshot_restore_generation.is_none()
         {
-            self.start_session_worker(ctx, frame, rect, ctx.pixels_per_point())?;
+            self.start_session_worker(ctx, frame, rect, pixels_per_point)?;
         }
         if self
             .session
@@ -2825,7 +2648,7 @@ impl FlowBrowser {
         session.component.sync(
             visible,
             rect,
-            ctx.pixels_per_point(),
+            pixels_per_point,
             local_tools_menu_open,
             popup_rect,
             trigger_rect,

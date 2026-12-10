@@ -8,6 +8,16 @@ est listé ici est exécutable par un agent local sans clic.
 Deux catégories seulement restent hors pilotage, volontairement ; elles sont
 détaillées en fin de document.
 
+## 0. Synthèse SSOT & Clôture Lots C1–C4 (`agent index`)
+
+- **Compteurs vérifiés (`agent index`) :** `wired_live: 33`, `unwired_live: 0`, `by_surface.cli >= 195`, `by_surface.skill >= 25`, `total >= 305` (verrouillés en CI par `agent_full_coverage_contract` et `agent_registry_integrity_and_zero_egui_leak`).
+- **Découverte & suggestions :** `agent index`, `agent search`, `agent suggest`, `agent history` (branchés en temps réel dans UI v2 via `CommandPaletteModal.svelte` et `AgentRegistrySuggestionsBar.svelte`).
+- **Observabilité :** `desktop inspect --depth summary|full`, `desktop.ui_state.sync`, `settings show`.
+- **Parité CLI C3 :** `projects archive/unarchive`, `settings update`, 9 opérations `editing-studio motion *` (`scene-export`, `scene-apply`, `bake-audio-reactive`, `camera-25d`, `import-svg`, `combine-graphics`, `align-clips`, `upsert-transform-group`, `batch-keyframes`), 5 opérations `editing-studio audio *` (`duck`, `results`, `review-result`, `track-flags`, `clip-update`).
+- **Acquittement UI v2 réel :** `UiDecision::Deferred` + `agent.live.ack` + `agentControlHandler.ts`.
+- **Durcissement OSR & purge `egui` :** validation canonique via `offscreen_renderer_contract::validate_offscreen_renderer_url_for_project`, 0 fuite `egui` / `wants_keyboard_input`.
+- **Frontières d'autorité humaine (`HUMAN_GATE_REQUIRED`) :** conservées intactes (§11).
+
 ## 1. Coque, navigation et préférences
 
 | Surface Desktop | Commande |

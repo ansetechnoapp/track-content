@@ -57,6 +57,7 @@ pub fn is_forbidden_voice(key: &str, edge_id: &str) -> bool {
             .any(|&id| id.eq_ignore_ascii_case(edge_id))
 }
 
+#[cfg(test)]
 pub fn tts_voices_for_language(language: &str) -> Vec<&'static TtsVoiceEntry> {
     let language = if language == "auto" { "fr" } else { language };
     tts_voices()
@@ -83,12 +84,6 @@ pub fn resolve_voice_by_key_and_language(
         voice.language == language
             && voice.key.eq_ignore_ascii_case(key)
             && !is_forbidden_voice(&voice.key, &voice.id)
-    })
-}
-
-pub fn is_allowed_voice_key(key: &str) -> bool {
-    tts_voices().iter().any(|voice| {
-        voice.key.eq_ignore_ascii_case(key) && !is_forbidden_voice(&voice.key, &voice.id)
     })
 }
 

@@ -1,6 +1,7 @@
 //! Isolated CEF child for local application pages; never borrows a user browser session.
 use super::embed::{self, Component};
-use eframe::egui;
+use crate::host_window::{HostRect, HostWakeup};
+use wry::raw_window_handle::HasWindowHandle;
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions, TryLockError};
 use std::path::PathBuf;
@@ -93,9 +94,9 @@ impl CefLocalSurface {
     #[allow(clippy::too_many_arguments)]
     pub fn open(
         &mut self,
-        ctx: &egui::Context,
-        frame: &eframe::Frame,
-        rect: egui::Rect,
+        ctx: &HostWakeup,
+        frame: &dyn HasWindowHandle,
+        rect: HostRect,
         pixels_per_point: f32,
         profile_name: &'static str,
         offscreen_renderer_enabled: bool,
@@ -185,7 +186,7 @@ impl CefLocalSurface {
     #[allow(clippy::too_many_arguments)]
     fn launch(
         &mut self,
-        ctx: &egui::Context,
+        ctx: &HostWakeup,
         parent: u64,
         bounds: embed::protocol::Bounds,
         profile: PathBuf,
@@ -298,7 +299,7 @@ impl CefLocalSurface {
         Ok(())
     }
 
-    pub fn poll(&mut self, ctx: &egui::Context) -> Result<(), String> {
+    pub fn poll(&mut self, ctx: &HostWakeup) -> Result<(), String> {
         if let Some(receiver) = self.start_receiver.as_ref() {
             match receiver.try_recv() {
                 Ok(Ok(component)) => {
@@ -380,9 +381,9 @@ impl CefLocalSurface {
 
     pub fn sync(
         &mut self,
-        ctx: &egui::Context,
+        ctx: &HostWakeup,
         visible: bool,
-        rect: Option<egui::Rect>,
+        rect: Option<HostRect>,
         pixels_per_point: f32,
     ) -> Result<(), String> {
         self.poll(ctx)?;
@@ -420,10 +421,6 @@ impl CefLocalSurface {
             .iter()
             .find(|page| page.id == active)
             .map(|page| page.url.as_str())
-    }
-
-    pub fn target_id(&self) -> Option<&str> {
-        self.component.as_ref()?.active_target_id()
     }
 
     pub fn failure(&self) -> Option<&str> {
@@ -492,26 +489,21 @@ impl CefLocalSurface {
 
     pub fn set_offscreen_renderer_authorization(
         &self,
-        request_id: &str,
-        lease_id: &str,
-        owner_run_id: &str,
+        request_id: String,
+        lease_id: String,
+        owner_run_id: String,
         url: Option<String>,
     ) -> Result<(), String> {
-        if !self.offscreen_renderer_enabled {
-            return Err("Cette surface CEF n’est pas le moteur windowless CanvasRenderer.".into());
-        }
         let component = self
             .component
             .as_ref()
-            .ok_or("La surface CEF CanvasRenderer n’est pas encore prête.")?;
-        component.send(
-            embed::protocol::Command::SetOffscreenRendererAuthorization {
-                request_id: request_id.to_owned(),
-                lease_id: lease_id.to_owned(),
-                owner_run_id: owner_run_id.to_owned(),
-                url,
-            },
-        )
+            .ok_or_else(|| "La surface CanvasRenderer n'est pas encore démarrée.".to_owned())?;
+        component.send(embed::protocol::Command::SetOffscreenRendererAuthorization {
+            request_id,
+            lease_id,
+            owner_run_id,
+            url,
+        })
     }
 
     pub fn close(&mut self) {
@@ -625,7 +617,7 @@ mod lifecycle_tests {
         let mut surface = CefLocalSurface::default();
         surface.exit_receiver = Some(receiver);
         sender.send("code de test".into()).unwrap();
-        let ctx = eframe::egui::Context::default();
+        let ctx = crate::host_window::HostWakeup::noop();
         assert!(surface.poll(&ctx).is_err());
         for _ in 0..100 {
             surface.poll(&ctx).unwrap();
@@ -645,7 +637,7 @@ mod lifecycle_tests {
         surface.exit_receiver = Some(receiver);
         surface.close();
         sender.send("code de test".into()).unwrap();
-        surface.poll(&eframe::egui::Context::default()).unwrap();
+        surface.poll(&crate::host_window::HostWakeup::noop()).unwrap();
         assert!(!surface.closing);
         assert!(!surface.restart_blocked);
         assert!(surface.failure().is_none());
@@ -661,7 +653,7 @@ mod lifecycle_tests {
         surface.close();
         started.send(Err("Démarrage annulé".to_owned())).unwrap();
         exited.send("démarrage annulé".into()).unwrap();
-        surface.poll(&eframe::egui::Context::default()).unwrap();
+        surface.poll(&crate::host_window::HostWakeup::noop()).unwrap();
         assert!(!surface.closing);
         assert!(surface.exit_receiver.is_none());
         assert!(surface.failure().is_none());

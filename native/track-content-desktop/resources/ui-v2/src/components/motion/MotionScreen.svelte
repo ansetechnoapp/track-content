@@ -27,18 +27,20 @@
   }
 
   function chooseProject(): void {
-    app.projectsExpanded = true;
-    app.sidebarOpen = true;
+    app.openProjectsSidebar();
   }
 </script>
 
 <section class="motion-screen">
   <header class="motion-heading">
-    <div><div class="panel-eyebrow">Atelier natif</div><h1>Motion</h1></div>
-    <nav class="mode-switch" aria-label="Espace Motion">
-      <button class:active={motion.data?.mode !== 'templates'} onclick={() => void selectMode('sequences')}>Séquences · {motion.data?.sequenceCatalog?.sequences?.length ?? 53}</button>
-      <button class:active={motion.data?.mode === 'templates'} onclick={() => void selectMode('templates')}>Templates vidéo · {motion.data?.templateCatalog?.templates?.length ?? 123}</button>
-    </nav>
+    <div><div class="panel-eyebrow">Bibliothèque réutilisable</div><h1>Bibliothèque Motion</h1></div>
+    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+      <button type="button" class="btn sm primary" onclick={() => app.openStudioView('timeline')}>Ouvrir Motion &amp; Vector (Studio)</button>
+      <nav class="mode-switch" aria-label="Espace Motion">
+        <button class:active={motion.data?.mode !== 'templates'} onclick={() => void selectMode('sequences')}>Séquences · {motion.data?.sequenceCatalog?.sequences?.length ?? 53}</button>
+        <button class:active={motion.data?.mode === 'templates'} onclick={() => void selectMode('templates')}>Templates vidéo · {motion.data?.templateCatalog?.templates?.length ?? 123}</button>
+      </nav>
+    </div>
   </header>
 
   {#if motion.busy && !motion.data}
@@ -81,13 +83,13 @@
   h1 { margin:2px 0 0; font-size:24px; }
   .mode-switch { display:flex; gap:5px; padding:4px; border-radius:12px; background:var(--bg-panel); }
   .mode-switch button { border:0; border-radius:8px; padding:8px 12px; color:var(--text-secondary); background:transparent; cursor:pointer; font:inherit; }
-  .mode-switch button.active { color:var(--text-primary); background:var(--bg-elevated); box-shadow:0 4px 14px #0003; }
+  .mode-switch button.active { color:var(--text-primary); background:var(--bg-surface); box-shadow:0 4px 14px #0003; }
   .motion-card { max-width:1500px; margin:0 auto; padding:22px; border-radius:14px; background:var(--bg-panel); box-shadow:0 14px 36px #0002; }
   .context-required { max-width:720px; margin:10vh auto; }
   .context-required h2 { margin:8px 0; }
   .context-required p { max-width:560px; color:var(--text-secondary); line-height:1.55; }
   .motion-project-line { max-width:1500px; margin:0 auto 12px; display:flex; flex-wrap:wrap; gap:6px 16px; color:var(--text-secondary); font-size:12px; }
   .motion-project-line strong { color:var(--text-primary); }
-  .motion-error { max-width:1500px; margin:0 auto 12px; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 14px; border-radius:10px; color:var(--status-error,#ffaaa5); background:color-mix(in srgb,var(--status-error,#ff7068) 10%,var(--bg-panel)); }
+  .motion-error { max-width:1500px; margin:0 auto 12px; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 14px; border-radius:10px; color:var(--error); background:color-mix(in srgb,var(--error) 12%,var(--bg-panel)); }
   @media(max-width:760px) { .motion-screen { padding:14px; } .motion-heading { align-items:flex-start; flex-direction:column; } .mode-switch { width:100%; } .mode-switch button { flex:1; } }
 </style>

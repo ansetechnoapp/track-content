@@ -4,22 +4,7 @@ pub const LAYOUT_SETTING_KEY: &str = "desktop_layout_v1";
 pub const DEFAULT_NAVIGATION_WIDTH: f32 = 270.0;
 pub const DEFAULT_PANEL_WIDTH: f32 = 500.0;
 pub const DEFAULT_PANEL_HEIGHT: f32 = 300.0;
-pub const MIN_CENTER_WIDTH: f32 = 420.0;
-/// Keeps the Studio's editor navigation and review columns inside the main pane.
-pub const MIN_EDITING_STUDIO_CENTER_WIDTH: f32 = 920.0;
 pub const MIN_PANEL_WIDTH: f32 = 330.0;
-pub const PROJECT_SIDEBAR_WIDTH: f32 = 270.0;
-pub const STUDIO_NAV_SIDEBAR_WIDTH: f32 = 205.0;
-/// The project dock, Studio center, and right dock minima no longer fit below this width.
-pub const EDITING_STUDIO_COMPACT_THRESHOLD: f32 =
-    PROJECT_SIDEBAR_WIDTH + MIN_EDITING_STUDIO_CENTER_WIDTH + MIN_PANEL_WIDTH;
-/// The project dock and Studio minimum no longer fit below this width when no right dock is open.
-pub const EDITING_STUDIO_COMPACT_NO_RIGHT_DOCK_THRESHOLD: f32 =
-    PROJECT_SIDEBAR_WIDTH + MIN_EDITING_STUDIO_CENTER_WIDTH;
-pub const STUDIO_COMPACT_THRESHOLD: f32 =
-    STUDIO_NAV_SIDEBAR_WIDTH + MIN_EDITING_STUDIO_CENTER_WIDTH + MIN_PANEL_WIDTH;
-pub const STUDIO_COMPACT_NO_RIGHT_DOCK_THRESHOLD: f32 =
-    STUDIO_NAV_SIDEBAR_WIDTH + MIN_EDITING_STUDIO_CENTER_WIDTH;
 pub const MAX_RIGHT_PANEL_WIDTH: f32 = 840.0;
 pub const MIN_PANEL_HEIGHT: f32 = 170.0;
 pub const MAX_PANEL_HEIGHT: f32 = 660.0;
@@ -31,14 +16,6 @@ pub enum DockPosition {
     #[default]
     Bottom,
     Right,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LayoutSurface {
-    Workspace,
-    Browser,
-    EditingStudio,
-    HyperframesStudio,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -190,79 +167,6 @@ impl LayoutPreferences {
             MAX_PANEL_HEIGHT,
         );
     }
-
-    pub fn effective(
-        &self,
-        surface: LayoutSurface,
-        available_width: f32,
-        expanded: bool,
-    ) -> EffectiveLayout {
-        let rail_width = if matches!(
-            surface,
-            LayoutSurface::Browser
-                | LayoutSurface::EditingStudio
-                | LayoutSurface::HyperframesStudio
-        ) {
-            0.0
-        } else {
-            76.0
-        };
-        let panel_dock = if matches!(
-            surface,
-            LayoutSurface::EditingStudio | LayoutSurface::HyperframesStudio
-        ) {
-            DockPosition::Right
-        } else {
-            self.panel_dock
-        };
-        let panel_visible = self.panel_visible && surface != LayoutSurface::Browser;
-        let panel_right = panel_visible && panel_dock == DockPosition::Right;
-        let content_width = (available_width.max(0.0) - rail_width).max(0.0);
-        let surface_center_minimum = if surface == LayoutSurface::EditingStudio {
-            MIN_EDITING_STUDIO_CENTER_WIDTH
-        } else {
-            MIN_CENTER_WIDTH
-        };
-        // One negotiation for every surface: the dock keeps its own floor while the
-        // center can still hold its floor; below that the two share the budget.
-        let center_floor = surface_center_minimum.min(content_width);
-        let panel_floor = MIN_PANEL_WIDTH.min(content_width);
-        let max_right_width = if content_width >= center_floor + panel_floor {
-            (content_width - center_floor).min(MAX_RIGHT_PANEL_WIDTH)
-        } else {
-            panel_floor.min(content_width * 0.55)
-        };
-        EffectiveLayout {
-            panel_visible,
-            panel_dock,
-            max_right_panel_width: if panel_right {
-                if expanded {
-                    content_width
-                } else {
-                    max_right_width
-                }
-            } else {
-                0.0
-            },
-            right_panel_width: if panel_right {
-                if expanded {
-                    content_width
-                } else {
-                    self.panel_width.min(max_right_width)
-                }
-            } else {
-                0.0
-            },
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct EffectiveLayout {
-    pub panel_visible: bool,
-    pub panel_dock: DockPosition,
-    pub max_right_panel_width: f32,
-    pub right_panel_width: f32,
 }
 
 fn finite_clamp(value: f32, fallback: f32, min: f32, max: f32) -> f32 {
@@ -276,8 +180,7 @@ fn finite_clamp(value: f32, fallback: f32, min: f32, max: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        DEFAULT_PANEL_HEIGHT, DEFAULT_PANEL_WIDTH, DockPosition, LayoutPreferences, LayoutSurface,
-        MIN_CENTER_WIDTH, MIN_PANEL_WIDTH,
+        DEFAULT_PANEL_HEIGHT, DEFAULT_PANEL_WIDTH, DockPosition, LayoutPreferences,
     };
 
     #[test]
@@ -467,117 +370,6 @@ mod tests {
         let round_trip: LayoutPreferences =
             serde_json::from_value(serde_json::to_value(&preferences).unwrap()).unwrap();
         assert_eq!(round_trip.panel_view_usage, preferences.panel_view_usage);
-    }
-
-    #[test]
-    fn right_panel_respects_the_minimum_central_workspace_width() {
-        let preferences = LayoutPreferences {
-            panel_visible: true,
-            panel_dock: DockPosition::Right,
-            panel_width: 840.0,
-            ..LayoutPreferences::default()
-        };
-        let effective = preferences.effective(LayoutSurface::Workspace, 980.0, false);
-        let central_width = 980.0 - 76.0 - effective.right_panel_width;
-        assert!(central_width >= MIN_CENTER_WIDTH);
-    }
-
-    #[test]
-    fn right_panel_keeps_its_available_maximum_after_being_resized_smaller() {
-        let mut preferences = LayoutPreferences {
-            panel_visible: true,
-            panel_dock: DockPosition::Right,
-            panel_width: 840.0,
-            ..LayoutPreferences::default()
-        };
-        let widest = preferences.effective(LayoutSurface::Workspace, 1600.0, false);
-        assert_eq!(widest.max_right_panel_width, 840.0);
-
-        preferences.set_panel_width(500.0);
-        let resized = preferences.effective(LayoutSurface::Workspace, 1600.0, false);
-        assert_eq!(resized.right_panel_width, 500.0);
-        assert_eq!(resized.max_right_panel_width, 840.0);
-    }
-
-    #[test]
-    fn hyperframes_studio_right_dock_does_not_reserve_the_absent_navigation_rail() {
-        let preferences = LayoutPreferences {
-            panel_visible: true,
-            panel_dock: DockPosition::Right,
-            panel_width: 500.0,
-            ..LayoutPreferences::default()
-        };
-        let effective = preferences.effective(LayoutSurface::HyperframesStudio, 950.0, false);
-        assert_eq!(effective.right_panel_width, 500.0);
-    }
-
-    #[test]
-    fn studio_dock_holds_its_floor_while_the_center_absorbs_the_shortfall() {
-        let preferences = LayoutPreferences {
-            panel_visible: true,
-            panel_dock: DockPosition::Right,
-            panel_width: DEFAULT_PANEL_WIDTH,
-            ..LayoutPreferences::default()
-        };
-        // Viewport 1280 with the 260-point project dock already subtracted.
-        let tight = preferences.effective(LayoutSurface::EditingStudio, 1020.0, false);
-        assert_eq!(tight.right_panel_width, MIN_PANEL_WIDTH);
-        assert_eq!(1020.0 - tight.right_panel_width, 690.0);
-        // Viewport 1510: the three floors fit exactly.
-        let exact = preferences.effective(LayoutSurface::EditingStudio, 1250.0, false);
-        assert_eq!(exact.right_panel_width, MIN_PANEL_WIDTH);
-    }
-
-    #[test]
-    fn narrow_shared_surfaces_yield_the_dock_floor_before_the_center() {
-        let preferences = LayoutPreferences {
-            navigation_visible: true,
-            panel_visible: true,
-            panel_dock: DockPosition::Right,
-            panel_width: DEFAULT_PANEL_WIDTH,
-            ..LayoutPreferences::default()
-        };
-        // Legacy navigation preferences are ignored after removing the drawer.
-        let effective = preferences.effective(LayoutSurface::Workspace, 1020.0, false);
-        assert_eq!(effective.right_panel_width, DEFAULT_PANEL_WIDTH);
-        let center = 1020.0 - 76.0 - effective.right_panel_width;
-        assert!(center >= MIN_CENTER_WIDTH);
-    }
-
-    #[test]
-    fn extreme_widths_split_the_budget_instead_of_emptying_the_center() {
-        let preferences = LayoutPreferences {
-            panel_visible: true,
-            panel_dock: DockPosition::Right,
-            panel_width: DEFAULT_PANEL_WIDTH,
-            ..LayoutPreferences::default()
-        };
-        let effective = preferences.effective(LayoutSurface::EditingStudio, 300.0, false);
-        // `work_panel_ui` still floors the rendered width at 180 points.
-        assert!(effective.right_panel_width < MIN_PANEL_WIDTH);
-        assert!(300.0 - effective.right_panel_width > 100.0);
-    }
-
-    #[test]
-    fn studio_surfaces_force_right_panel_without_changing_saved_preference() {
-        for surface in [
-            LayoutSurface::EditingStudio,
-            LayoutSurface::HyperframesStudio,
-        ] {
-            for saved_dock in [DockPosition::Bottom, DockPosition::Right] {
-                let preferences = LayoutPreferences {
-                    panel_visible: true,
-                    panel_dock: saved_dock,
-                    ..LayoutPreferences::default()
-                };
-
-                let effective = preferences.effective(surface, 1600.0, false);
-
-                assert_eq!(effective.panel_dock, DockPosition::Right);
-                assert!(effective.right_panel_width > 0.0);
-                assert_eq!(preferences.panel_dock, saved_dock);
-            }
-        }
     }
 
     #[test]

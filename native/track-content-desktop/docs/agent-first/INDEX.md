@@ -16,7 +16,9 @@ Pour travailler avec la fenêtre ouverte, commencer par le [pilotage live et la 
 
 | Besoin de l’agent | Commandes et contrat de référence |
 |---|---|
-| Découvrir le protocole, les projets et les capacités | `agent context [project-id]`, `agent capabilities [module-id]`, `projects list`, `projects show`; schémas [context](../../schemas/agent-context.v1.schema.json), [capacités](../../schemas/agent-capabilities.v1.schema.json) et [projets](../../schemas/agent-projects.v1.schema.json) |
+| Découvrir le protocole, les projets et les capacités | `agent context [project-id]`, `agent capabilities [module-id]`, `agent index`, `agent search <query>`, `agent suggest`, `agent history`, `projects list`, `projects show`; schémas [context](../../schemas/agent-context.v1.schema.json), [capacités](../../schemas/agent-capabilities.v1.schema.json), [projets](../../schemas/agent-projects.v1.schema.json), `agent-command-index.v1`, `agent-search-response.v1`, `agent-suggest-response.v1` |
+| Observer l'état UI & réglages sans clic | `desktop inspect --depth summary|full`, `settings show`, `settings update`; schéma `desktop-inspect.v1` |
+| Plan d'évolution & lots C1–C4 | Dossier [`../agent-control-evolution/`](../agent-control-evolution/MASTER-PLAN.md) (`MASTER-PLAN.md`, `LOT-C1`..`LOT-C4`) |
 | Découvrir un schéma JSON exact ou un raccourci clavier | `agent schema list`, `agent schema show <schema-id-or-filename>`, `agent shortcuts`; index embarqué dans [`../../src/agent_cli/schemas.rs`](../../src/agent_cli/schemas.rs) |
 | Comprendre les commandes d’un module | `agent capabilities <module-id>` pour l’inventaire court, puis `tool <module-id>` pour `preflight`, `actions`, `outputs`, `native_status`, `available_script_ids` et `available_native_commands` |
 | Créer et exécuter un plan | `validate`, `create`, `run-checks`, `next-task`, `submit-task`; schémas [demande](../../schemas/agent-request.v1.schema.json), [tâche suivante](../../schemas/agent-next-task.v1.schema.json) et [soumission](../../schemas/agent-task-submission.v1.schema.json) |

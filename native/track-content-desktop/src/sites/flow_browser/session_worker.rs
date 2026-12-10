@@ -3,7 +3,7 @@ use super::{
     SessionWorkerEvent, profile, read_record, write_record,
 };
 use super::{embed, windows};
-use eframe::egui;
+use crate::host_window::HostWakeup;
 use embed::{Component, ConfigFile, protocol::Command};
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
@@ -73,7 +73,7 @@ fn wait_for_profile_lock_with(
 }
 fn send_start_result(
     sender: &SyncSender<Result<SessionStartResult, String>>,
-    ctx: &egui::Context,
+    ctx: &HostWakeup,
     result: Result<SessionStartResult, String>,
 ) {
     let _ = sender.send(result);
@@ -89,7 +89,7 @@ pub(super) fn run_session_worker(
     event_sender: SyncSender<SessionWorkerEvent>,
     event_receiver: Receiver<SessionWorkerEvent>,
     start_sender: SyncSender<Result<SessionStartResult, String>>,
-    ctx: egui::Context,
+    ctx: HostWakeup,
 ) {
     let canceled = || cancel.load(Ordering::Acquire);
     if canceled() {
@@ -492,7 +492,7 @@ fn finish_failed_start(
     event_receiver: Receiver<SessionWorkerEvent>,
     start_sender: SyncSender<Result<SessionStartResult, String>>,
     event_sender: SyncSender<SessionWorkerEvent>,
-    ctx: egui::Context,
+    ctx: HostWakeup,
 ) {
     let alive = Arc::clone(&component.alive);
     let _ = component.send(Command::Close);
@@ -539,7 +539,7 @@ fn supervise_child(
     config_file: ConfigFile,
     record_path: PathBuf,
     event_sender: SyncSender<SessionWorkerEvent>,
-    ctx: egui::Context,
+    ctx: HostWakeup,
 ) {
     let mut reported_wait_error = false;
     let mut commands_disconnected = false;

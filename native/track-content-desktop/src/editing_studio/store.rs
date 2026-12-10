@@ -41,12 +41,6 @@ pub struct Version {
     pub created_at_ms: i64,
 }
 
-impl Version {
-    pub fn duration_seconds(&self) -> f64 {
-        self.duration_us as f64 / 1_000_000.0
-    }
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Comment {
     pub comment_id: String,
@@ -985,17 +979,6 @@ impl StudioStore {
         tx.commit()
             .map_err(|e| format!("Impossible de publier le retour agent : {e}"))?;
         self.batch(batch_id)
-    }
-
-    pub fn latest_event_id(&self) -> Result<i64, String> {
-        self.database
-            .connection
-            .query_row(
-                "SELECT coalesce(max(event_id),0) FROM studio_events",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(|e| format!("Impossible de lire le compteur d’événements Studio : {e}"))
     }
 
     pub(crate) fn ensure_anchor(

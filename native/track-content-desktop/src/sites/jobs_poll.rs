@@ -14,7 +14,11 @@ pub(super) struct Task<T> {
 }
 
 impl<T> Task<T> {
-    pub(super) fn spawn<F>(name: &str, ctx: eframe::egui::Context, work: F) -> Result<Self, String>
+    pub(super) fn spawn<F>(
+        name: &str,
+        wakeup: crate::host_window::HostWakeup,
+        work: F,
+    ) -> Result<Self, String>
     where
         T: Send + 'static,
         F: FnOnce() -> Result<T, String> + Send + 'static,
@@ -31,7 +35,7 @@ impl<T> Task<T> {
                         ))
                     });
                 let _ = sender.send(result);
-                ctx.request_repaint();
+                wakeup.request_repaint();
             })
             .map_err(|error| format!("Impossible de démarrer le worker {name} : {error}"))?;
         Ok(Self { receiver })
@@ -57,7 +61,7 @@ mod tests {
     fn completed_worker_publishes_its_result() {
         let mut task = Task::spawn(
             "sites-poll-result-test",
-            eframe::egui::Context::default(),
+            crate::host_window::HostWakeup::noop(),
             || Ok(7_u8),
         )
         .unwrap();
@@ -82,7 +86,7 @@ mod tests {
         let (release_tx, release_rx) = mpsc::sync_channel(1);
         let mut task = Task::spawn(
             "sites-poll-test",
-            eframe::egui::Context::default(),
+            crate::host_window::HostWakeup::noop(),
             move || {
                 started_tx.send(()).unwrap();
                 release_rx

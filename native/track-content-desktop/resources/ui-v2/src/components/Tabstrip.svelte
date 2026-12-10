@@ -3,8 +3,8 @@
   import { app } from '../lib/state.svelte';
   import { screenMeta } from '../lib/catalog';
 
-  // Règle exacte de `shell_ui.rs` : bandeau masqué sous Windows dans EditingStudio et Browser.
-  const hidden = $derived(app.screen === 'editing_studio' || app.screen === 'browser');
+  // Bandeau d'onglets masqué uniquement dans EditingStudio (visible sur browser).
+  const hidden = $derived(app.screen === 'editing_studio');
 
   function labelWithSuffix(tab: string, index: number): string {
     const base = screenMeta(tab).label;

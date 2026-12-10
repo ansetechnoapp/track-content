@@ -954,19 +954,13 @@ pub struct Workspace {
     migration_pending_verify: Option<(i64, Value)>,
     migration_last_verified_success_ms: Option<i64>,
     migration_verify_retry_at: std::time::Instant,
-    favorite_add_form: favorites_panel::AddFormState,
     favorite_add_to_submit: Option<bookmarks::ImportRequest>,
     favorite_add_in_flight: Option<bookmarks::ImportRequest>,
     favorite_folder_ensure_pending: Option<String>,
     favorite_folder_ensure_in_flight: Option<String>,
     address: String,
     address_edited: bool,
-    address_focus_requested: bool,
-    search_query: String,
-    search_media_type: String,
-    api_key_input: String,
     open_requested: bool,
-    browser_screen_requested: bool,
     sites_screen_requested: bool,
     pending_navigation: Option<String>,
     jobs: Vec<SiteJob>,
@@ -983,8 +977,6 @@ pub struct Workspace {
     last_database_error: Option<(String, String, std::time::Instant)>,
     last_notice: Option<String>,
     last_error: Option<String>,
-    integrated_browser_errors: Vec<BrowserErrorMessage>,
-    dismissed_browser_errors: Vec<BrowserErrorMessage>,
     database_error_message: Option<String>,
     browser_workspace_rail_collapsed: bool,
     #[cfg(windows)]
@@ -992,15 +984,15 @@ pub struct Workspace {
     #[cfg(windows)]
     flow_browser: flow_browser::FlowBrowser,
     #[cfg(windows)]
-    browser_tab_rail: browser_tab_rail::BrowserTabRail,
+    browser_dock_overlay_open: bool,
+    #[cfg(windows)]
+    browser_principal_view: bool,
     #[cfg(windows)]
     flow_mode: bool,
     #[cfg(windows)]
     browser_was_visible: bool,
     #[cfg(windows)]
     restore_snapshot_requested: bool,
-    #[cfg(windows)]
-    address_page_id: Option<i32>,
     #[cfg(windows)]
     pending_address_navigation: Option<(i32, String)>,
     #[cfg(windows)]
@@ -1025,19 +1017,13 @@ impl Default for Workspace {
             migration_pending_verify: None,
             migration_last_verified_success_ms: None,
             migration_verify_retry_at: std::time::Instant::now(),
-            favorite_add_form: favorites_panel::AddFormState::default(),
             favorite_add_to_submit: None,
             favorite_add_in_flight: None,
             favorite_folder_ensure_pending: None,
             favorite_folder_ensure_in_flight: None,
             address: String::new(),
             address_edited: false,
-            address_focus_requested: false,
-            search_query: String::new(),
-            search_media_type: "videos".to_owned(),
-            api_key_input: String::new(),
             open_requested: false,
-            browser_screen_requested: false,
             sites_screen_requested: false,
             pending_navigation: None,
             jobs: Vec::new(),
@@ -1054,8 +1040,6 @@ impl Default for Workspace {
             last_database_error: None,
             last_notice: None,
             last_error: None,
-            integrated_browser_errors: Vec::new(),
-            dismissed_browser_errors: Vec::new(),
             database_error_message: None,
             browser_workspace_rail_collapsed: false,
             #[cfg(windows)]
@@ -1063,15 +1047,15 @@ impl Default for Workspace {
             #[cfg(windows)]
             flow_browser: flow_browser::FlowBrowser::default(),
             #[cfg(windows)]
-            browser_tab_rail: browser_tab_rail::BrowserTabRail::default(),
+            browser_dock_overlay_open: false,
+            #[cfg(windows)]
+            browser_principal_view: true,
             #[cfg(windows)]
             flow_mode: false,
             #[cfg(windows)]
             browser_was_visible: false,
             #[cfg(windows)]
             restore_snapshot_requested: false,
-            #[cfg(windows)]
-            address_page_id: None,
             #[cfg(windows)]
             pending_address_navigation: None,
             #[cfg(windows)]
@@ -1083,569 +1067,17 @@ impl Default for Workspace {
 }
 
 impl Workspace {
-    pub(crate) fn browser_workspace_rail_collapsed(&self) -> bool {
-        self.browser_workspace_rail_collapsed
-    }
-
     pub(crate) fn toggle_browser_workspace_rail(&mut self) {
         self.browser_workspace_rail_collapsed = !self.browser_workspace_rail_collapsed;
-        #[cfg(windows)]
-        self.browser_tab_rail.close_workspace_popovers();
-    }
-
-    #[cfg(feature = "gui-diagnostics")]
-    pub(crate) fn set_browser_workspace_rail_collapsed_for_diagnostic(&mut self) {
-        self.browser_workspace_rail_collapsed = true;
-    }
-
-    pub fn push_integrated_browser_error_event(
-        &mut self,
-        source: IntegratedBrowserErrorSource,
-        message: impl Into<String>,
-    ) -> bool {
-        let message = message.into();
-        let source = BrowserErrorSource::from(source);
-        if self.integrated_browser_errors.iter().any(|existing| {
-            existing.source == source
-                && existing.message == message
-                && existing.persistence == BrowserErrorPersistence::Active
-        }) {
-            return false;
-        }
-        let before = self.integrated_browser_errors.len();
-        append_browser_error(
-            &mut self.integrated_browser_errors,
-            source,
-            message.clone(),
-            &message,
-            BrowserErrorPersistence::Event,
-        );
-        if self.integrated_browser_errors.len() == before {
-            return false;
-        }
-        if self.integrated_browser_errors.len() > 24 {
-            while self.integrated_browser_errors.len() > 24 {
-                let Some(index) = self
-                    .integrated_browser_errors
-                    .iter()
-                    .position(|entry| entry.persistence == BrowserErrorPersistence::Event)
-                else {
-                    break;
-                };
-                self.integrated_browser_errors.remove(index);
-            }
-        }
-        true
-    }
-
-    pub fn replace_integrated_browser_error_state(
-        &mut self,
-        source: IntegratedBrowserErrorSource,
-        messages: impl IntoIterator<Item = String>,
-    ) -> bool {
-        let source = BrowserErrorSource::from(source);
-        let previous = self
-            .integrated_browser_errors
-            .iter()
-            .filter(|entry| {
-                entry.source == source && entry.persistence == BrowserErrorPersistence::Active
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        let mut current = Vec::new();
-        for message in messages {
-            append_browser_error(
-                &mut current,
-                source,
-                message.clone(),
-                &message,
-                BrowserErrorPersistence::Active,
-            );
-        }
-        self.integrated_browser_errors.retain(|entry| {
-            entry.source != source || entry.persistence != BrowserErrorPersistence::Active
-        });
-        for active in &current {
-            self.integrated_browser_errors.retain(|entry| {
-                !(entry.source == source
-                    && entry.persistence == BrowserErrorPersistence::Event
-                    && entry.message == active.message)
-            });
-        }
-        self.integrated_browser_errors
-            .extend(current.iter().cloned());
-        self.prune_dismissed_browser_errors();
-        previous != current
-    }
-
-    fn dismiss_browser_errors(&mut self, messages: &[BrowserErrorMessage]) {
-        for message in messages {
-            match message.persistence {
-                BrowserErrorPersistence::Event => self
-                    .integrated_browser_errors
-                    .retain(|entry| entry != message),
-                BrowserErrorPersistence::Active => {
-                    if !self.dismissed_browser_errors.contains(message) {
-                        self.dismissed_browser_errors.push(message.clone());
-                    }
-                }
-            }
-        }
-        self.prune_dismissed_browser_errors();
-    }
-
-    fn browser_error_messages(&self) -> Vec<BrowserErrorMessage> {
-        let mut messages = Vec::new();
-        if let Some(error) = self.last_error.as_deref() {
-            #[cfg(windows)]
-            let flow_owned = self
-                .flow_browser
-                .error_feedback_messages()
-                .iter()
-                .any(|flow_error| flow_error == error);
-            #[cfg(not(windows))]
-            let flow_owned = false;
-            if !flow_owned {
-                append_browser_error(
-                    &mut messages,
-                    BrowserErrorSource::Navigator,
-                    format!("navigator:last-error:{error}"),
-                    error,
-                    BrowserErrorPersistence::Active,
-                );
-            }
-        }
-        for error in &self.integrated_browser_errors {
-            append_browser_error(
-                &mut messages,
-                error.source,
-                error.key.clone(),
-                &error.message,
-                error.persistence,
-            );
-        }
-        let bookmarks = self.bookmarks_sync.snapshot();
-        if let Some(error) = bookmarks.last_error.as_deref() {
-            append_browser_error(
-                &mut messages,
-                BrowserErrorSource::Navigator,
-                "navigator:bookmarks".to_owned(),
-                error,
-                BrowserErrorPersistence::Active,
-            );
-        } else if matches!(bookmarks.state, "stale" | "unavailable") {
-            append_browser_error(
-                &mut messages,
-                BrowserErrorSource::Navigator,
-                "navigator:bookmarks".to_owned(),
-                "Les favoris du navigateur sont en retard ou indisponibles.",
-                BrowserErrorPersistence::Active,
-            );
-        }
-
-        let migration = self.legacy_bookmarks_migration.summary();
-        let migration_state = migration["state"].as_str().unwrap_or("not_started");
-        if matches!(migration_state, "running" | "verifying" | "needs_attention")
-            && let Some(error) = migration["error"].as_str()
-            && !error.trim().is_empty()
-        {
-            append_browser_error(
-                &mut messages,
-                BrowserErrorSource::Navigator,
-                "navigator:bookmark-migration".to_owned(),
-                error,
-                BrowserErrorPersistence::Active,
-            );
-        } else if migration_state == "needs_attention" {
-            append_browser_error(
-                &mut messages,
-                BrowserErrorSource::Navigator,
-                "navigator:bookmark-migration".to_owned(),
-                "Le transfert des anciens favoris demande une intervention.",
-                BrowserErrorPersistence::Active,
-            );
-        }
-        #[cfg(windows)]
-        {
-            for error in self.flow_browser.error_feedback_messages() {
-                append_browser_error(
-                    &mut messages,
-                    BrowserErrorSource::Flow,
-                    format!("flow:{error}"),
-                    &error,
-                    BrowserErrorPersistence::Active,
-                );
-            }
-            if let Some(error) = self.browser.status_problem.as_deref() {
-                append_browser_error(
-                    &mut messages,
-                    BrowserErrorSource::Navigator,
-                    "navigator:browser-status".to_owned(),
-                    error,
-                    BrowserErrorPersistence::Active,
-                );
-            }
-            if self.browser.automation_suspended {
-                append_browser_error(
-                    &mut messages,
-                    BrowserErrorSource::Navigator,
-                    "navigator:automation-suspended".to_owned(),
-                    "Navigation de page détectée; le contrôle automatisé est suspendu.",
-                    BrowserErrorPersistence::Active,
-                );
-            }
-        }
-        messages
-    }
-
-    fn prune_dismissed_browser_errors(&mut self) {
-        let active = self
-            .browser_error_messages()
-            .into_iter()
-            .filter(|message| message.persistence == BrowserErrorPersistence::Active)
-            .collect::<Vec<_>>();
-        self.dismissed_browser_errors
-            .retain(|dismissed| active.contains(dismissed));
-    }
-
-    fn visible_browser_error_messages(&mut self) -> (Vec<BrowserErrorMessage>, bool) {
-        let messages = self.browser_error_messages();
-        self.dismissed_browser_errors.retain(|dismissed| {
-            messages.iter().any(|message| {
-                message.persistence == BrowserErrorPersistence::Active && message == dismissed
-            })
-        });
-        let visible = messages
-            .into_iter()
-            .filter(|message| !self.dismissed_browser_errors.contains(message))
-            .collect::<Vec<_>>();
-        #[cfg(windows)]
-        let show_retry_browser = should_show_browser_retry(
-            self.flow_browser.can_retry_open(),
-            &self.flow_browser.retry_error_feedback_messages(),
-            &visible,
-        );
-        #[cfg(not(windows))]
-        let show_retry_browser = false;
-        (visible, show_retry_browser)
     }
 
     #[cfg(windows)]
-    fn retry_browser_after_feedback(&mut self) {
-        let flow_errors = self.flow_browser.retry_error_feedback_messages();
-        if self
-            .last_error
-            .as_ref()
-            .is_some_and(|error| flow_errors.iter().any(|flow_error| flow_error == error))
-        {
-            self.last_error = None;
-        }
-        self.dismissed_browser_errors.retain(|dismissed| {
-            dismissed.source != BrowserErrorSource::Flow
-                || !flow_errors.iter().any(|error| error == &dismissed.message)
-        });
-        if self.flow_browser.retry_pending_startup() {
-            self.open_requested = false;
-            self.restore_snapshot_requested = false;
-            return;
-        }
-        self.request_browser_open();
-    }
-
-    /// Shows integrated browser errors in a dismissible footer that also
-    /// reserves space below the native CEF child window.
-    pub fn browser_error_panel_ui(&mut self, ctx: &egui::Context) {
-        let (visible, show_retry_browser) = self.visible_browser_error_messages();
-        if visible.is_empty() && !show_retry_browser {
-            return;
-        }
-        let visible_text = visible
-            .iter()
-            .map(BrowserErrorMessage::display_text)
-            .collect::<Vec<_>>();
-
-        let mut dismiss = false;
-        #[cfg(windows)]
-        let mut retry_browser = false;
-        egui::TopBottomPanel::bottom("navigator-error-feedback")
-            .frame(
-                egui::Frame::new()
-                    .fill(egui::Color32::from_rgb(255, 244, 230))
-                    .inner_margin(egui::Margin::symmetric(12, 5)),
-            )
-            .show(ctx, |ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    #[cfg(windows)]
-                    if show_retry_browser {
-                        retry_browser = ui
-                            .add(
-                                egui::Button::new("Réessayer")
-                                    .fill(egui::Color32::WHITE)
-                                    .stroke(egui::Stroke::new(
-                                        1.0,
-                                        egui::Color32::from_rgb(229, 212, 190),
-                                    ))
-                                    .corner_radius(egui::CornerRadius::same(6)),
-                            )
-                            .on_hover_text("Réessayer l’ouverture de la page Flow dans Navigateur.")
-                            .clicked();
-                        ui.add_space(6.0);
-                    }
-                    if !visible.is_empty() {
-                        dismiss = ui
-                            .add(
-                                egui::Button::new("Fermer")
-                                    .fill(egui::Color32::WHITE)
-                                    .stroke(egui::Stroke::new(
-                                        1.0,
-                                        egui::Color32::from_rgb(229, 212, 190),
-                                    ))
-                                    .corner_radius(egui::CornerRadius::same(6)),
-                            )
-                            .on_hover_text("Fermer les notifications et masquer les erreurs actives jusqu’à leur résolution.")
-                            .clicked();
-                    }
-                    egui::ScrollArea::vertical()
-                        .max_height(80.0)
-                        .show(ui, |ui| {
-                            ui.with_layout(
-                                egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| {
-                                    ui.horizontal(|row| {
-                                        let (badge, _) = row.allocate_exact_size(
-                                            egui::vec2(20.0, 20.0),
-                                            egui::Sense::hover(),
-                                        );
-                                        row.painter().circle_filled(
-                                            badge.center(),
-                                            10.0,
-                                            egui::Color32::from_rgb(245, 226, 198),
-                                        );
-                                        row.painter().text(
-                                            badge.center(),
-                                            egui::Align2::CENTER_CENTER,
-                                            "!",
-                                            egui::FontId::proportional(12.0),
-                                            egui::Color32::from_rgb(165, 106, 42),
-                                        );
-                                        row.add_space(8.0);
-                                        row.vertical(|messages_ui| {
-                                            for message in &visible_text {
-                                                messages_ui.colored_label(
-                                                    egui::Color32::from_rgb(144, 83, 29),
-                                                    message,
-                                                );
-                                            }
-                                        });
-                                    });
-                                },
-                            );
-                        });
-                });
-            });
-        if dismiss {
-            self.dismiss_browser_errors(&visible);
-        }
-        #[cfg(windows)]
-        if retry_browser {
-            self.retry_browser_after_feedback();
-        }
-    }
-
-    fn navigation_controls_enabled(&self) -> bool {
-        #[cfg(windows)]
-        {
-            navigation_controls_enabled(self.flow_browser.navigation_locked())
-        }
-        #[cfg(not(windows))]
-        {
-            true
-        }
-    }
-
-    fn request_browser_open(&mut self) {
-        #[cfg(windows)]
-        {
-            if !self.open_requested {
-                self.restore_snapshot_requested = false;
-            }
-        }
-        if self.address.trim().is_empty() {
-            self.address = BROWSER_HOME_URL.to_owned();
-            self.address_edited = false;
-            #[cfg(windows)]
-            {
-                if !self.flow_browser.restore_tabs_enabled() {
-                    self.open_home_browser_tab();
-                    return;
-                }
-                self.restore_snapshot_requested = true;
-            }
-        }
-        self.open_requested = true;
-    }
-
     fn open_native_bookmark_manager(&mut self) {
-        #[cfg(windows)]
-        {
-            self.restore_snapshot_requested = false;
-        }
+        self.flow_mode = false;
         self.address = "chrome://bookmarks/".to_owned();
         self.address_edited = false;
         self.open_requested = true;
         self.last_error = None;
-    }
-
-    fn open_home_browser_tab(&mut self) {
-        #[cfg(windows)]
-        {
-            self.restore_snapshot_requested = false;
-            self.flow_mode = true;
-            self.address = BROWSER_HOME_URL.to_owned();
-            self.address_edited = false;
-            self.address_focus_requested = true;
-            self.address_page_id = self.flow_browser.active_page_id();
-            self.pending_address_new_page = true;
-            self.pending_address_page_selection = None;
-            self.pending_address_navigation = None;
-            self.last_error = self.flow_browser.new_page().err();
-            if self.last_error.is_some() {
-                self.pending_address_new_page = false;
-            }
-        }
-    }
-
-    #[cfg(windows)]
-    fn sync_address_from_active_page(
-        &mut self,
-        pages: &[flow_browser::PageInfo],
-        active_page_id: Option<i32>,
-    ) {
-        let active_url = active_page_id.and_then(|page_id| {
-            pages
-                .iter()
-                .find(|page| page.id == page_id)
-                .map(|page| page.url.as_str())
-        });
-        if let Some((expected_page_id, old_url)) = self.pending_address_navigation.clone() {
-            if active_page_id != Some(expected_page_id) {
-                self.pending_address_navigation = None;
-            } else if active_url.is_none() || active_url == Some(old_url.as_str()) {
-                return;
-            } else {
-                self.pending_address_navigation = None;
-            }
-        }
-        if let Some(expected_page_id) = self.pending_address_page_selection {
-            if active_page_id != Some(expected_page_id) {
-                return;
-            }
-            self.pending_address_page_selection = None;
-        }
-        if self.pending_address_new_page {
-            if active_page_id.is_none() || active_page_id == self.address_page_id {
-                return;
-            }
-            self.pending_address_new_page = false;
-        }
-        if self.address_edited || self.address_focus_requested {
-            return;
-        }
-        let (Some(page_id), Some(url)) = (active_page_id, active_url) else {
-            return;
-        };
-        self.address_page_id = Some(page_id);
-        self.address = if url == "about:blank" {
-            String::new()
-        } else {
-            url.to_owned()
-        };
-    }
-
-    pub fn set_restore_browser_tabs_enabled(&mut self, enabled: bool) -> Result<(), String> {
-        #[cfg(windows)]
-        {
-            self.flow_browser.set_restore_tabs_enabled(enabled)
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = enabled;
-            Ok(())
-        }
-    }
-
-    #[cfg(windows)]
-    fn browser_navigation_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        host: &mut EmbeddedWebViewHost,
-        compact: bool,
-    ) {
-        let size = if compact {
-            egui::vec2(28.0, 28.0)
-        } else {
-            egui::vec2(32.0, 32.0)
-        };
-        for (icon, action, tooltip) in [
-            (crate::shell_icons::Icon::Back, "back", "Retour"),
-            (crate::shell_icons::Icon::Forward, "forward", "Avancer"),
-            (crate::shell_icons::Icon::Refresh, "reload", "Recharger"),
-        ] {
-            let response = crate::shell_icons::icon_button(
-                ui,
-                icon,
-                false,
-                !self.flow_mode || self.flow_browser.navigation_ready(),
-                tooltip,
-                size,
-                None,
-            );
-            if response.clicked() {
-                let result = match (action, self.flow_mode) {
-                    ("back", true) => self.flow_browser.navigation("back"),
-                    ("forward", true) => self.flow_browser.navigation("forward"),
-                    (_, true) => self.flow_browser.navigation("reload"),
-                    ("back", false) => self.browser.back(host),
-                    ("forward", false) => self.browser.forward(host),
-                    (_, false) => self.browser.reload(host),
-                };
-                if let Err(error) = result {
-                    self.last_error = Some(error);
-                }
-            }
-        }
-    }
-
-    #[cfg(all(windows, feature = "gui-diagnostics"))]
-    pub fn prepare_diagnostic_flow_toolbar(&mut self) {
-        self.flow_browser.prepare_diagnostic_flow_toolbar();
-        self.flow_mode = true;
-        self.address = "https://flow.google.com/".to_owned();
-    }
-
-    #[cfg(all(windows, feature = "gui-diagnostics"))]
-    pub fn prepare_diagnostic_browser(&mut self, url: &str) {
-        self.flow_browser.prepare_diagnostic_controlled();
-        self.address = url.to_owned();
-        self.request_browser_open();
-    }
-
-    #[cfg(all(windows, feature = "gui-diagnostics"))]
-    pub fn prepare_diagnostic_dock_overlay(&mut self) {
-        self.browser_tab_rail.prepare_diagnostic_dock_overlay();
-    }
-
-    #[cfg(all(windows, feature = "gui-diagnostics"))]
-    pub fn diagnostic_browser_placement(&self) -> Result<Option<Value>, String> {
-        self.flow_browser.diagnostic_placement()
-    }
-
-    #[cfg(all(windows, feature = "gui-diagnostics"))]
-    pub fn diagnostic_flow_browser_state(&self) -> Value {
-        serde_json::json!({
-            "flow": self.flow_browser.diagnostic_state(),
-            "last_error": self.last_error
-        })
     }
 
     #[cfg(windows)]
@@ -1689,8 +1121,10 @@ impl Workspace {
                             .is_none()
                             .then(|| "Le Navigateur n’a pas confirmé le favori.".to_owned())
                     });
-                    self.favorite_add_form
-                        .finish_submission(&request.url, error);
+                    if let Some(error) = error {
+                        self.last_error = Some(error);
+                    }
+                    let _ = request;
                     self.bookmarks_sync.retry();
                     self.sites_screen_requested = true;
                 }
@@ -1704,7 +1138,9 @@ impl Workspace {
                         .is_none()
                         .then(|| "Chromium n’a pas confirmé le dossier.".to_owned())
                 });
-                self.favorite_add_form.folder_ensure_result(error);
+                if let Some(error) = error {
+                    self.last_error = Some(error);
+                }
                 self.bookmarks_sync.retry();
             } else if result.request_id.starts_with("site-content-") {
                 self.last_error = Some(
@@ -1818,7 +1254,7 @@ impl Workspace {
                 Ok(false) => {}
                 Err(error) => {
                     self.favorite_folder_ensure_pending = None;
-                    self.favorite_add_form.folder_ensure_result(Some(error));
+                    self.last_error = Some(error);
                 }
             }
         }
@@ -1832,8 +1268,7 @@ impl Workspace {
                 Ok(false) => {}
                 Err(error) => {
                     self.favorite_add_to_submit = None;
-                    self.favorite_add_form
-                        .finish_submission(&request.url, Some(error));
+                    self.last_error = Some(error);
                     self.sites_screen_requested = true;
                 }
             }
@@ -1897,77 +1332,6 @@ impl Workspace {
         }
     }
 
-    fn browser_bookmark_status_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        move_errors_to_footer: bool,
-    ) -> bool {
-        let snapshot = self.bookmarks_sync.snapshot();
-        let label = match snapshot.state {
-            "synchronized" => "État persistant des favoris CEF lu",
-            "stale" => "Lecture CEF en retard · dernier état valide conservé",
-            "reading" => "Lecture des favoris CEF…",
-            _ => "Favoris CEF · profil en attente ou indisponible",
-        };
-        let needs_attention = matches!(snapshot.state, "stale" | "unavailable");
-        let mut has_visible_status = false;
-        if needs_attention && (!move_errors_to_footer || snapshot.retry_available) {
-            ui.horizontal_wrapped(|ui| {
-                if !needs_attention || !move_errors_to_footer {
-                    ui.small(label);
-                }
-                if snapshot.retry_available && ui.small_button("Réessayer").clicked() {
-                    self.bookmarks_sync.retry();
-                }
-            });
-            has_visible_status = true;
-        }
-        if !move_errors_to_footer
-            && let Some(error) = snapshot.last_error.as_deref()
-            && needs_attention
-        {
-            ui.small(error);
-            has_visible_status = true;
-        }
-        #[cfg(windows)]
-        {
-            let migration = self.legacy_bookmarks_migration.summary();
-            match migration["state"].as_str().unwrap_or("not_started") {
-                "running" | "verifying" => {
-                    ui.small(format!(
-                        "Transfert initial · {} / {} favoris",
-                        migration["transferred"].as_u64().unwrap_or(0),
-                        migration["total"].as_u64().unwrap_or(0)
-                    ));
-                    has_visible_status = true;
-                    if !move_errors_to_footer && let Some(error) = migration["error"].as_str() {
-                        ui.colored_label(crate::ui_theme::warning(ui), error);
-                    }
-                }
-                "needs_attention" => {
-                    if !move_errors_to_footer {
-                        let color = crate::ui_theme::warning(ui);
-                        ui.colored_label(
-                            color,
-                            migration["error"]
-                                .as_str()
-                                .unwrap_or("Transfert en attente d’intervention."),
-                        );
-                    }
-                    if ui.small_button("Reprendre le transfert").clicked() {
-                        match self.legacy_bookmarks_migration.retry() {
-                            Ok(()) => self.open_native_bookmark_manager(),
-                            Err(error) => self.last_error = Some(error),
-                        }
-                    }
-                    has_visible_status = true;
-                }
-                _ => {}
-            }
-        }
-        has_visible_status
-    }
-
     fn report_database_error(&mut self, category: &str, error: impl std::fmt::Display) {
         let detail = error.to_string();
         let message = format!("Base Sites · {category} : {detail}");
@@ -2010,7 +1374,7 @@ impl Workspace {
         ));
     }
 
-    pub fn poll(&mut self, ctx: &egui::Context, project_id: &str) -> Option<String> {
+    pub fn poll(&mut self, ctx: &crate::host_window::HostWakeup, project_id: &str) -> Option<String> {
         #[cfg(windows)]
         {
             if let Err(error) = self.flow_browser.poll(ctx, project_id) {
@@ -2287,85 +1651,6 @@ impl Workspace {
         opened_provider
     }
 
-    pub fn unified_panel_ui(&mut self, ui: &mut egui::Ui, project_id: &str) {
-        if project_id.trim().is_empty() {
-            ui.colored_label(
-                crate::ui_theme::warning(ui),
-                "Sélectionne un projet natif avant de rechercher ou d’enregistrer des médias.",
-            );
-            ui.add_space(6.0);
-        }
-
-        self.search_panel(ui, project_id, false);
-        ui.add_space(8.0);
-        ui.separator();
-        ui.add_space(8.0);
-        self.favorites_panel(ui);
-        ui.add_space(8.0);
-        self.tasks_panel(ui, project_id);
-    }
-
-    fn favorites_panel(&mut self, ui: &mut egui::Ui) {
-        let snapshot = self.bookmarks_sync.snapshot();
-        match favorites_panel::show(ui, &snapshot, &mut self.favorite_add_form) {
-            Some(favorites_panel::Action::Manage) => {
-                self.open_native_bookmark_manager();
-                self.favorite_add_form.begin_folder_ensure();
-                self.favorite_folder_ensure_pending = Some(format!(
-                    "site-content-folder-{}",
-                    uuid::Uuid::new_v4().simple()
-                ));
-                self.favorite_folder_ensure_in_flight = None;
-                self.browser_screen_requested = true;
-            }
-            Some(favorites_panel::Action::Retry) => self.bookmarks_sync.retry(),
-            Some(favorites_panel::Action::Open(url)) => match normalize_navigation_url(&url) {
-                Ok(url) => {
-                    self.address = url.to_string();
-                    self.address_edited = false;
-                    self.open_requested = true;
-                    self.pending_navigation = None;
-                    #[cfg(windows)]
-                    {
-                        self.restore_snapshot_requested = false;
-                        self.pending_address_page_selection = None;
-                        self.pending_address_new_page = false;
-                    }
-                    self.last_error = None;
-                    self.last_notice =
-                        Some("Le site sera ouvert dans le Navigateur intégré.".to_owned());
-                    self.browser_screen_requested = true;
-                }
-                Err(error) => self.last_error = Some(error),
-            },
-            Some(favorites_panel::Action::Submit { title, url }) => {
-                if self.favorite_add_to_submit.is_some() || self.favorite_add_in_flight.is_some() {
-                    self.favorite_add_form
-                        .validation_error("Un ajout de favori est déjà en cours.".to_owned());
-                } else {
-                    match bookmarks::ImportRequest::for_site_content(&title, &url) {
-                        Ok(request) => {
-                            self.favorite_add_form.begin_submission();
-                            self.favorite_add_to_submit = Some(request);
-                            self.open_native_bookmark_manager();
-                            self.browser_screen_requested = true;
-                        }
-                        Err(error) => self.favorite_add_form.validation_error(error),
-                    }
-                }
-            }
-            None => {}
-        }
-    }
-
-    pub fn take_browser_screen_request(&mut self) -> bool {
-        std::mem::take(&mut self.browser_screen_requested)
-    }
-
-    pub fn take_sites_screen_request(&mut self) -> bool {
-        std::mem::take(&mut self.sites_screen_requested)
-    }
-
     pub fn browser_snapshot(&mut self) -> Value {
         #[cfg(windows)]
         {
@@ -2394,8 +1679,8 @@ impl Workspace {
             serde_json::json!({
                 "surface": "navigator",
                 "railCollapsed": self.browser_workspace_rail_collapsed,
-                "dockOverlayOpen": self.browser_tab_rail.dock_overlay_is_open(),
-                "principalView": self.browser_tab_rail.principal_view_is_open(),
+                "dockOverlayOpen": self.browser_dock_overlay_open,
+                "principalView": self.browser_principal_view,
                 "tabsLocked": self.flow_browser.tab_actions_locked(),
                 "activeSessionId": self.flow_browser.active_session_id(),
                 "catalogNeedsRetry": self.flow_browser.browser_sessions_need_retry(),
@@ -2415,14 +1700,7 @@ impl Workspace {
                     "migrationError": null
                 },
                 "footerErrors": {
-                    "messages": self.integrated_browser_errors
-                        .iter()
-                        .map(|error| serde_json::json!({
-                            "source": error.source,
-                            "key": error.key,
-                            "message": error.message
-                        }))
-                        .collect::<Vec<_>>(),
+                    "messages": [],
                     "showRetryBrowser": self.flow_browser.can_retry_open()
                         || !self.flow_browser.retry_error_feedback_messages().is_empty()
                 },
@@ -2482,7 +1760,7 @@ impl Workspace {
 
     pub fn execute_browser_ui_command(
         &mut self,
-        ctx: &egui::Context,
+        ctx: &crate::host_window::HostWakeup,
         command: crate::ui_bridge::browser::BrowserUiCommand,
     ) {
         use crate::ui_bridge::browser::BrowserUiCommand;
@@ -2496,12 +1774,14 @@ impl Workspace {
             BrowserUiCommand::RailToggle => self.toggle_browser_workspace_rail(),
             BrowserUiCommand::DockOverlaySet(open) => {
                 #[cfg(windows)]
-                self.browser_tab_rail.set_dock_overlay_open(open);
+                {
+                    self.browser_dock_overlay_open = open;
+                }
             }
             BrowserUiCommand::SessionSelect(view, session_id) => {
                 #[cfg(windows)]
                 {
-                    self.browser_tab_rail.set_principal_view(view == "principal");
+                    self.browser_principal_view = view == "principal";
                     if view == "session"
                         && let Some(session_id) = session_id
                     {
@@ -2587,7 +1867,7 @@ impl Workspace {
                     let _ = self.flow_browser.retry_close_transition();
                 }
             }
-            BrowserUiCommand::ErrorsDismiss => self.integrated_browser_errors.clear(),
+            BrowserUiCommand::ErrorsDismiss => {}
             BrowserUiCommand::ErrorsRetry => {
                 #[cfg(windows)]
                 if self.flow_browser.can_retry_open() {
@@ -2598,1197 +1878,92 @@ impl Workspace {
         }
     }
 
-    fn browser_panel_header_ui(
+    pub fn execute_agent_browser_command(
         &mut self,
-        ui: &mut egui::Ui,
-        inline_flow_context: bool,
-        flow_context_enabled: bool,
-        move_errors_to_footer: bool,
-        show_return_to_previous: bool,
-    ) -> bool {
-        let navigation_enabled = self.navigation_controls_enabled();
-        let mut return_to_previous = false;
-        let return_action_width = if show_return_to_previous {
-            BROWSER_RETURN_BUTTON_WIDTH
-                + ui.spacing().item_spacing.x
-                + BROWSER_RETURN_BUTTON_RIGHT_PADDING
-        } else {
-            0.0
-        };
-        let action_width = (if inline_flow_context {
-            BROWSER_HEADER_ACTIONS_WITH_FLOW_WIDTH
-        } else {
-            216.0
-        }) + return_action_width;
-        let inline_actions = ui.available_width() >= action_width + 224.0;
-        ui.horizontal(|ui| {
-            let (icon_rect, _) =
-                ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
-            ui.painter().rect_filled(
-                icon_rect,
-                egui::CornerRadius::same(9),
-                crate::ui_theme::accent(ui),
-            );
-            crate::shell_icons::paint(
-                ui.painter(),
-                icon_rect.shrink(9.0),
-                crate::shell_icons::Icon::Sites,
-                crate::ui_theme::accent_text(ui),
-            );
-            ui.vertical(|ui| {
-                ui.label(
-                    egui::RichText::new("SOURCES · NAVIGATION")
-                        .size(9.0)
-                        .strong()
-                        .color(ui.visuals().weak_text_color()),
-                );
-                ui.heading("Navigateur intégré");
-            });
-            if inline_actions {
-                if inline_flow_context {
-                    ui.add_space(BROWSER_RETURN_BUTTON_RIGHT_PADDING);
-                    let context_width = (ui.available_width() - action_width - 24.0).max(0.0);
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(context_width, 36.0),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |context| {
-                            #[cfg(windows)]
-                            context.add_enabled_ui(flow_context_enabled, |context| {
-                                self.flow_browser.browser_panel_project_context_ui(
-                                    context,
-                                    !move_errors_to_footer,
-                                )
-                            });
-                            #[cfg(not(windows))]
-                            let _ = (context, flow_context_enabled);
-                        },
-                    );
-                    ui.add_space(12.0);
-                } else {
-                    ui.add_space((ui.available_width() - action_width).max(0.0));
-                }
-                return_to_previous |= self.browser_header_actions_ui(
-                    ui,
-                    navigation_enabled,
-                    true,
-                    inline_flow_context,
-                    flow_context_enabled,
-                    show_return_to_previous,
-                );
-            }
-        });
-        if !inline_actions {
-            ui.horizontal(|ui| {
-                return_to_previous |= self.browser_header_actions_ui(
-                    ui,
-                    navigation_enabled,
-                    false,
-                    false,
-                    flow_context_enabled,
-                    show_return_to_previous,
-                )
-            });
-        }
-        return_to_previous
-    }
-
-    fn browser_header_actions_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        navigation_enabled: bool,
-        right_aligned: bool,
-        inline_flow_context: bool,
-        flow_context_enabled: bool,
-        show_return_to_previous: bool,
-    ) -> bool {
-        #[cfg(not(windows))]
-        let _ = (inline_flow_context, flow_context_enabled);
-        let right_aligned = right_aligned || show_return_to_previous;
-        let mut return_requested = false;
-        let mut actions = |ui: &mut egui::Ui| {
-            if right_aligned {
-                if show_return_to_previous {
-                    // In the right-to-left row, this spacer creates the 12px
-                    // outer inset before the return button.
-                    ui.add_space(12.0);
-                    if crate::shell_icons::icon_button(
-                        ui,
-                        crate::shell_icons::Icon::Browser,
-                        true,
-                        true,
-                        "Revenir à l’écran précédent",
-                        egui::vec2(BROWSER_RETURN_BUTTON_WIDTH, BROWSER_RETURN_BUTTON_HEIGHT),
-                        None,
-                    )
-                    .clicked()
-                    {
-                        return_requested = true;
-                    }
-                }
-                self.browser_favorites_button(ui, navigation_enabled);
-                #[cfg(windows)]
-                if inline_flow_context {
-                    ui.add_space(8.0);
-                    ui.add_enabled_ui(flow_context_enabled, |ui| {
-                        self.flow_browser.media_toolbar_buttons_rtl_ui(ui)
-                    });
-                }
-            } else {
-                #[cfg(windows)]
-                if inline_flow_context {
-                    ui.add_enabled_ui(flow_context_enabled, |ui| {
-                        self.flow_browser.media_toolbar_buttons_ui(ui)
-                    });
-                    ui.add_space(8.0);
-                }
-                self.browser_favorites_button(ui, navigation_enabled);
-            }
-        };
-        if right_aligned {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions);
-        } else {
-            actions(ui);
-        }
-        return_requested
-    }
-
-    fn browser_favorites_button(&mut self, ui: &mut egui::Ui, enabled: bool) {
-        let response = crate::shell_icons::text_icon_button(
-            ui,
-            crate::shell_icons::Icon::Bookmark,
-            "Favoris",
-            false,
-            enabled,
-            "Ouvrir les favoris gérés par le navigateur",
-            egui::vec2(112.0, 34.0),
-            ui.visuals().widgets.inactive.bg_fill,
-            ui.visuals().widgets.noninteractive.bg_stroke,
-            None,
-        );
-        if response.clicked() {
-            self.open_native_bookmark_manager();
-        }
-    }
-
-    /// Renders the browser header, responsive controls, page rail and CEF surface.
-    pub fn compact_browser_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        host: &mut EmbeddedWebViewHost,
-        reserve_resize_grip: Option<crate::layout::DockPosition>,
-    ) -> Option<egui::Rect> {
-        self.compact_browser_ui_impl(ui, host, reserve_resize_grip, false, false)
-            .0
-    }
-
-    pub fn navigator_browser_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        host: &mut EmbeddedWebViewHost,
-        reserve_resize_grip: Option<crate::layout::DockPosition>,
-        active_surface: BrowserSurface,
-    ) -> (Option<egui::Rect>, bool, Option<BrowserSurface>) {
-        #[cfg(windows)]
-        {
-            let _ = reserve_resize_grip;
-            self.navigator_browser_screen_ui(ui, host, active_surface)
-        }
+        ctx: &crate::host_window::HostWakeup,
+        command: &crate::agent_runtime::contract::Command,
+    ) -> Result<serde_json::Value, String> {
         #[cfg(not(windows))]
         {
-            let (browser_rect, return_to_previous) =
-                self.compact_browser_ui_impl(ui, host, reserve_resize_grip, true, true);
-            (browser_rect, return_to_previous, None)
+            let _ = (ctx, command);
+            return Err("Le navigateur intégré CEF est disponible uniquement sous Windows.".into());
         }
-    }
-
-    #[cfg(windows)]
-    fn navigator_browser_screen_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        host: &mut EmbeddedWebViewHost,
-        active_surface: BrowserSurface,
-    ) -> (Option<egui::Rect>, bool, Option<BrowserSurface>) {
-        self.navigator_browser_layout_ui(ui, host, true, None, false, active_surface)
-    }
-
-    #[cfg(windows)]
-    fn navigator_browser_dock_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        host: &mut EmbeddedWebViewHost,
-        reserve_resize_grip: Option<crate::layout::DockPosition>,
-    ) -> Option<egui::Rect> {
-        self.navigator_browser_layout_ui(
-            ui,
-            host,
-            false,
-            reserve_resize_grip,
-            true,
-            BrowserSurface::Navigator,
-        )
-        .0
-    }
-
-    #[cfg(windows)]
-    fn navigator_browser_layout_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        host: &mut EmbeddedWebViewHost,
-        show_return_to_previous: bool,
-        reserve_resize_grip: Option<crate::layout::DockPosition>,
-        show_dock_error_footer: bool,
-        active_surface: BrowserSurface,
-    ) -> (Option<egui::Rect>, bool, Option<BrowserSurface>) {
-        self.ensure_browser_home_on_entry();
-        configure_navigator_visuals(ui);
-
-        let navigation_enabled = self.navigation_controls_enabled();
-        let native_navigation = self.flow_mode && self.flow_browser.native_navigation_ready();
-        let flow_context_enabled = self.flow_mode && (!native_navigation || navigation_enabled);
-        if native_navigation && self.address_focus_requested && !self.pending_address_new_page {
-            if let Err(error) = self.flow_browser.focus_native_address() {
-                self.last_error = Some(error);
-            }
-            self.address_focus_requested = false;
-            self.address_edited = false;
-        }
-        let full_bounds = ui.max_rect();
-        let (dock_errors, show_retry_browser) = if show_dock_error_footer {
-            self.visible_browser_error_messages()
-        } else {
-            (Vec::new(), false)
-        };
-        let dock_error_text = dock_errors
-            .iter()
-            .map(BrowserErrorMessage::display_text)
-            .collect::<Vec<_>>();
-        let footer_height = if show_dock_error_footer {
-            navigator_error_feedback::footer_height(
-                full_bounds.width(),
-                &dock_error_text,
-                show_retry_browser,
-            )
-        } else {
-            0.0
-        };
-        let bounds = egui::Rect::from_min_max(
-            full_bounds.min,
-            egui::pos2(
-                full_bounds.right(),
-                (full_bounds.bottom() - footer_height).max(full_bounds.top()),
-            ),
-        );
-        let _screen_response = ui.allocate_response(full_bounds.size(), egui::Sense::hover());
-
-        let pages = self.flow_browser.pages().to_vec();
-        let active_page_id = self.flow_browser.active_page_id();
-        self.sync_address_from_active_page(&pages, active_page_id);
-        let tabs_locked = self.flow_browser.tab_actions_locked();
-        let sessions = self.flow_browser.sessions().to_vec();
-        let active_session_id = self.flow_browser.active_session_id().map(str::to_owned);
-        let catalog_needs_retry = self.flow_browser.browser_sessions_need_retry();
-        let catalog_busy = self.flow_browser.browser_sessions_busy();
-        let browser_workspace_rail_collapsed = self.browser_workspace_rail_collapsed;
-        let (main_rect, actions) = if show_dock_error_footer {
-            self.browser_tab_rail.show_navigator_dock(
-                ui,
-                bounds,
-                &pages,
-                active_page_id,
-                &sessions,
-                active_session_id.as_deref(),
-                catalog_needs_retry,
-                catalog_busy,
-                tabs_locked,
-            )
-        } else {
-            self.browser_tab_rail.show_navigator(
-                ui,
-                bounds,
-                &pages,
-                active_page_id,
-                &sessions,
-                active_session_id.as_deref(),
-                catalog_needs_retry,
-                catalog_busy,
-                tabs_locked,
-                active_surface,
-                browser_workspace_rail_collapsed,
-            )
-        };
-        let selected_surface = actions.select_surface;
-        if actions.toggle_workspace_rail {
-            self.toggle_browser_workspace_rail();
-        }
-        self.apply_browser_tab_actions(actions, &pages, active_page_id, ui.ctx());
-        if let Some(result) = self.flow_browser.take_catalog_action_result() {
-            match result {
-                Ok(result) => {
-                    self.browser_tab_rail.finish_session_edit();
-                    if result.kind == "create"
-                        && let Err(error) =
-                            self.flow_browser.switch_browser_session(&result.session_id)
-                        {
-                            self.last_error = Some(error);
-                        }
+        #[cfg(windows)]
+        {
+            use crate::agent_runtime::contract::{BrowserControlOperation, BrowserNavDirection, Command};
+            use serde_json::json;
+            match command {
+                Command::BrowserNavigate { url } => {
+                    self.flow_browser.open(url, false)?;
+                    Ok(json!({ "disposition": "applied", "url": url }))
                 }
-                Err(error) => self.last_error = Some(error),
-            }
-        }
-
-        let stacked_toolbar = main_rect.width() - 40.0 < BROWSER_FLOW_TOOLBAR_STACK_BREAKPOINT;
-        let header_height = if stacked_toolbar {
-            BROWSER_FLOW_TOOLBAR_STACKED_HEIGHT
-        } else {
-            BROWSER_FLOW_TOOLBAR_SINGLE_ROW_HEIGHT
-        };
-        let header_rect = egui::Rect::from_min_max(
-            main_rect.left_top(),
-            egui::pos2(
-                main_rect.right(),
-                (main_rect.top() + header_height).min(main_rect.bottom()),
-            ),
-        );
-        let body_rect = egui::Rect::from_min_max(
-            egui::pos2(main_rect.left(), header_rect.bottom()),
-            main_rect.right_bottom(),
-        );
-        let painter = ui.painter_at(main_rect);
-        painter.rect_filled(main_rect, egui::CornerRadius::ZERO, NAVIGATOR_STONE);
-        ui.painter_at(header_rect).rect_filled(
-            header_rect,
-            egui::CornerRadius::ZERO,
-            NAVIGATOR_PLUM,
-        );
-
-        let mut header = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(header_rect.shrink2(egui::vec2(20.0, 0.0)))
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
-        );
-        header.set_clip_rect(header_rect);
-        header.spacing_mut().item_spacing = egui::Vec2::ZERO;
-        configure_navigator_toolbar_visuals(&mut header);
-        let return_to_previous = self.navigator_toolbar_ui(
-            &mut header,
-            navigation_enabled,
-            flow_context_enabled,
-            show_return_to_previous,
-            stacked_toolbar,
-        );
-
-        let mut transient = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(body_rect.shrink2(egui::vec2(12.0, 0.0)))
-                .layout(egui::Layout::top_down(egui::Align::Min)),
-        );
-        transient.set_clip_rect(body_rect);
-        let mut has_transient_content = self.browser_bookmark_status_ui(&mut transient, true);
-        if self.flow_mode {
-            has_transient_content |= self
-                .flow_browser
-                .browser_panel_status_ui(&mut transient, true);
-        } else {
-            if !self.browser.status.trim().is_empty() {
-                transient.small(&self.browser.status);
-                has_transient_content = true;
-            }
-            if self.browser.automation_suspended {
-                transient.colored_label(
-                    crate::ui_theme::warning(&transient),
-                    "Navigation de page détectée; le contrôle automatisé est suspendu.",
-                );
-                has_transient_content = true;
-            }
-        }
-        if !native_navigation {
-            transient.add_space(4.0);
-            transient.horizontal_wrapped(|row| {
-                row.add_enabled_ui(!self.flow_mode || navigation_enabled, |row| {
-                    self.browser_navigation_ui(row, host, true)
-                });
-            });
-            has_transient_content = true;
-        }
-        let transient_bottom = if has_transient_content {
-            transient.min_rect().bottom().max(body_rect.top())
-        } else {
-            body_rect.top()
-        };
-        let frame_top = transient_bottom.max(body_rect.top()).min(bounds.bottom());
-        let frame_rect = egui::Rect::from_min_max(
-            egui::pos2(main_rect.left(), frame_top),
-            egui::pos2(main_rect.right(), bounds.bottom()),
-        );
-        let frame_painter = ui.painter_at(frame_rect);
-        if self.flow_mode {
-            self.flow_browser.browser_presentation_ui(ui, frame_rect);
-        } else {
-            frame_painter.rect_filled(frame_rect, egui::CornerRadius::ZERO, egui::Color32::WHITE);
-        }
-        let browser_rect = frame_rect;
-        if !self.flow_mode && !self.flow_browser.has_page_view() {
-            browser_empty_state_ui(ui, browser_rect);
-        }
-        let browser_rect = if let Some(dock) = reserve_resize_grip {
-            let inset = ui.style().interaction.resize_grab_radius_side + 2.0;
-            reserve_browser_resize_grip(browser_rect, dock, inset)
-        } else {
-            browser_rect
-        };
-        if footer_height > 0.0 {
-            let footer_rect = egui::Rect::from_min_max(
-                egui::pos2(full_bounds.left(), bounds.bottom()),
-                full_bounds.right_bottom(),
-            );
-            let (dismiss, retry) = navigator_error_feedback::show(
-                ui,
-                footer_rect,
-                &dock_error_text,
-                show_retry_browser,
-            );
-            if dismiss {
-                self.dismiss_browser_errors(&dock_errors);
-            }
-            if retry {
-                self.retry_browser_after_feedback();
-            }
-        }
-        (Some(browser_rect), return_to_previous, selected_surface)
-    }
-
-    #[cfg(windows)]
-    fn navigator_toolbar_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        navigation_enabled: bool,
-        flow_context_enabled: bool,
-        show_return_to_previous: bool,
-        stacked_toolbar: bool,
-    ) -> bool {
-        let draw_flow_pill = |pill: &mut egui::Ui| {
-            let (flow_rect, _) =
-                pill.allocate_exact_size(egui::vec2(66.0, 32.0), egui::Sense::hover());
-            pill.painter()
-                .rect_filled(flow_rect, egui::CornerRadius::same(8), NAVIGATOR_PLUM_PILL);
-            pill.painter().rect_stroke(
-                flow_rect,
-                egui::CornerRadius::same(8),
-                egui::Stroke::new(1.0, NAVIGATOR_PLUM_EDGE),
-                egui::StrokeKind::Inside,
-            );
-            pill.painter().circle_filled(
-                egui::pos2(flow_rect.left() + 14.0, flow_rect.center().y),
-                4.0,
-                egui::Color32::from_rgb(99, 196, 141),
-            );
-            pill.painter().text(
-                egui::pos2(flow_rect.left() + 25.0, flow_rect.center().y),
-                egui::Align2::LEFT_CENTER,
-                "FLOW",
-                egui::FontId::proportional(9.0),
-                egui::Color32::from_rgb(247, 242, 248),
-            );
-        };
-
-        if stacked_toolbar {
-            ui.vertical(|header| {
-                header.add_space(8.0);
-                header.horizontal(|row| {
-                    draw_flow_pill(row);
-                    row.add_space(24.0);
-                    let target_width = row.available_width().min(280.0);
-                    self.navigator_toolbar_project_target_ui(row, target_width);
-                });
-                header.add_space(4.0);
-                let actions_width = header.available_width();
-                header
-                    .allocate_ui_with_layout(
-                        egui::vec2(actions_width, 32.0),
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |actions| {
-                            self.navigator_toolbar_actions_ui(
-                                actions,
-                                navigation_enabled,
-                                flow_context_enabled,
-                                show_return_to_previous,
-                            )
-                        },
-                    )
-                    .inner
-            })
-            .inner
-        } else {
-            ui.horizontal(|row| {
-                draw_flow_pill(row);
-                row.add_space(24.0);
-                let target_width = (row.available_width()
-                    - BROWSER_FLOW_TOOLBAR_ACTIONS_WIDTH
-                    - BROWSER_FLOW_TOOLBAR_ACTIONS_GAP)
-                    .clamp(160.0, 280.0);
-                self.navigator_toolbar_project_target_ui(row, target_width);
-                row.add_space(BROWSER_FLOW_TOOLBAR_ACTIONS_GAP);
-                row.with_layout(
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |actions| {
-                        self.navigator_toolbar_actions_ui(
-                            actions,
-                            navigation_enabled,
-                            flow_context_enabled,
-                            show_return_to_previous,
-                        )
-                    },
-                )
-                .inner
-            })
-            .inner
-        }
-    }
-
-    #[cfg(windows)]
-    fn navigator_toolbar_project_target_ui(&mut self, ui: &mut egui::Ui, target_width: f32) {
-        ui.allocate_ui_with_layout(
-            egui::vec2(target_width, 42.0),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |target| {
-                target.set_clip_rect(target.max_rect());
-                target.visuals_mut().override_text_color =
-                    Some(egui::Color32::from_rgb(247, 242, 248));
-                self.flow_browser.browser_screen_project_target_ui(target);
-            },
-        );
-    }
-
-    #[cfg(windows)]
-    fn navigator_toolbar_actions_ui(
-        &mut self,
-        actions: &mut egui::Ui,
-        navigation_enabled: bool,
-        flow_context_enabled: bool,
-        show_return_to_previous: bool,
-    ) -> bool {
-        let mut return_to_previous = false;
-        let dock_overlay_open =
-            !show_return_to_previous && self.browser_tab_rail.dock_overlay_is_open();
-        if show_return_to_previous {
-            let return_button = actions.add(
-                egui::Button::new("")
-                    .min_size(egui::vec2(32.0, 32.0))
-                    .fill(NAVIGATOR_PLUM)
-                    .stroke(egui::Stroke::new(1.0, NAVIGATOR_PLUM_EDGE))
-                    .corner_radius(egui::CornerRadius::same(7)),
-            );
-            crate::shell_icons::paint(
-                actions.painter(),
-                return_button.rect.shrink(8.0),
-                crate::shell_icons::Icon::Back,
-                egui::Color32::from_rgb(245, 237, 247),
-            );
-            return_to_previous = return_button
-                .on_hover_text("Revenir à l’écran précédent")
-                .clicked();
-            actions.add_space(12.0);
-        } else {
-            let sessions_and_tabs = crate::shell_icons::toolbar_icon_button(
-                actions,
-                crate::shell_icons::Icon::Navigation,
-                true,
-                "Sessions et onglets",
-                if dock_overlay_open {
-                    "Fermer les sessions et onglets"
-                } else {
-                    "Afficher les sessions et onglets"
-                },
-                egui::vec2(32.0, 32.0),
-                if dock_overlay_open {
-                    egui::Color32::WHITE
-                } else {
-                    NAVIGATOR_PLUM
-                },
-                egui::Stroke::new(
-                    1.0,
-                    if dock_overlay_open {
-                        egui::Color32::from_rgb(229, 223, 231)
-                    } else {
-                        NAVIGATOR_PLUM_EDGE
-                    },
-                ),
-                if dock_overlay_open {
-                    NAVIGATOR_PLUM
-                } else {
-                    egui::Color32::from_rgb(245, 237, 247)
-                },
-            );
-            if sessions_and_tabs.clicked() {
-                self.browser_tab_rail.toggle_dock_overlay();
-            }
-            actions.add_space(12.0);
-        }
-        let favorites = crate::shell_icons::toolbar_icon_button(
-            actions,
-            crate::shell_icons::Icon::Bookmark,
-            navigation_enabled,
-            "Favoris",
-            "Ouvrir les favoris gérés par le navigateur",
-            egui::vec2(32.0, 32.0),
-            egui::Color32::WHITE,
-            egui::Stroke::new(1.0, egui::Color32::from_rgb(229, 223, 231)),
-            if navigation_enabled {
-                NAVIGATOR_PLUM
-            } else {
-                NAVIGATOR_MUTED
-            },
-        );
-        if favorites.clicked() {
-            self.open_native_bookmark_manager();
-        }
-        actions.add_space(12.0);
-        actions.spacing_mut().item_spacing.x = 12.0;
-        actions.add_enabled_ui(flow_context_enabled, |actions| {
-            self.flow_browser
-                .browser_screen_media_toolbar_rtl_ui(actions)
-        });
-        return_to_previous
-    }
-
-    fn compact_browser_ui_impl(
-        &mut self,
-        ui: &mut egui::Ui,
-        host: &mut EmbeddedWebViewHost,
-        reserve_resize_grip: Option<crate::layout::DockPosition>,
-        move_errors_to_footer: bool,
-        show_return_to_previous: bool,
-    ) -> (Option<egui::Rect>, bool) {
-        #[cfg(windows)]
-        if !move_errors_to_footer && !show_return_to_previous {
-            return (
-                self.navigator_browser_dock_ui(ui, host, reserve_resize_grip),
-                false,
-            );
-        }
-        #[cfg(windows)]
-        self.ensure_browser_home_on_entry();
-        let navigation_enabled = self.navigation_controls_enabled();
-        #[cfg(windows)]
-        let native_navigation = self.flow_mode && self.flow_browser.native_navigation_ready();
-        #[cfg(not(windows))]
-        let native_navigation = false;
-        #[cfg(windows)]
-        let inline_flow_context =
-            self.flow_mode && ui.available_width() >= BROWSER_FLOW_CONTEXT_INLINE_WIDTH;
-        #[cfg(not(windows))]
-        let inline_flow_context = false;
-        #[cfg(windows)]
-        let flow_context_enabled = self.flow_mode && (!native_navigation || navigation_enabled);
-        #[cfg(not(windows))]
-        let flow_context_enabled = true;
-        let return_to_previous = self.browser_panel_header_ui(
-            ui,
-            inline_flow_context,
-            flow_context_enabled,
-            move_errors_to_footer,
-            show_return_to_previous,
-        );
-        #[cfg(windows)]
-        if !native_navigation {
-            ui.add_enabled_ui(!self.flow_mode || navigation_enabled, |ui| {
-                ui.horizontal_wrapped(|ui| self.browser_navigation_ui(ui, host, true));
-            });
-        }
-        if native_navigation {
-            #[cfg(windows)]
-            {
-                if self.address_focus_requested && !self.pending_address_new_page {
-                    if let Err(error) = self.flow_browser.focus_native_address() {
-                        self.last_error = Some(error);
-                    }
-                    self.address_focus_requested = false;
-                    self.address_edited = false;
-                }
-            }
-        }
-        self.browser_bookmark_status_ui(ui, move_errors_to_footer);
-        #[cfg(windows)]
-        if self.flow_mode {
-            if !inline_flow_context {
-                if native_navigation {
-                    ui.add_enabled_ui(navigation_enabled, |ui| {
-                        self.flow_browser
-                            .browser_panel_controls_ui(ui, !move_errors_to_footer)
-                    });
-                } else {
+                Command::BrowserNavigateInSession {
+                    url,
+                    browser_session_id,
+                } => {
                     self.flow_browser
-                        .browser_panel_controls_ui(ui, !move_errors_to_footer);
+                        .open_page_in_session(url, browser_session_id)?;
+                    Ok(json!({
+                        "disposition": "applied",
+                        "url": url,
+                        "browser_session_id": browser_session_id
+                    }))
                 }
-            }
-            self.flow_browser
-                .browser_panel_status_ui(ui, move_errors_to_footer);
-        } else if !move_errors_to_footer {
-            ui.small(&self.browser.status);
-            if self.browser.automation_suspended {
-                ui.colored_label(
-                    crate::ui_theme::warning(ui),
-                    "Navigation de page détectée; le contrôle automatisé est suspendu.",
-                );
-            }
-        }
-        if !move_errors_to_footer && let Some(error) = self.last_error.as_deref() {
-            ui.colored_label(crate::ui_theme::error(ui), error);
-        }
-        ui.add_space(6.0);
-
-        let available = ui.available_size_before_wrap().max(egui::Vec2::ZERO);
-        let response = ui.allocate_response(available, egui::Sense::hover());
-        #[cfg(windows)]
-        let viewport_rect = {
-            let pages = self.flow_browser.pages().to_vec();
-            let active_page_id = self.flow_browser.active_page_id();
-            self.sync_address_from_active_page(&pages, active_page_id);
-            let tabs_locked = self.flow_browser.tab_actions_locked();
-            let sessions = self.flow_browser.sessions().to_vec();
-            let active_session_id = self.flow_browser.active_session_id().map(str::to_owned);
-            let catalog_needs_retry = self.flow_browser.browser_sessions_need_retry();
-            let catalog_busy = self.flow_browser.browser_sessions_busy();
-            let (rail_viewport_rect, actions) = self.browser_tab_rail.show(
-                ui,
-                response.rect,
-                &pages,
-                active_page_id,
-                &sessions,
-                active_session_id.as_deref(),
-                catalog_needs_retry,
-                catalog_busy,
-                tabs_locked,
-            );
-            self.apply_browser_tab_actions(actions, &pages, active_page_id, ui.ctx());
-            if let Some(result) = self.flow_browser.take_catalog_action_result() {
-                match result {
-                    Ok(result) => {
-                        self.browser_tab_rail.finish_session_edit();
-                        if result.kind == "create"
-                            && let Err(error) =
-                                self.flow_browser.switch_browser_session(&result.session_id)
-                            {
-                                self.last_error = Some(error);
-                            }
-                    }
-                    Err(error) => self.last_error = Some(error),
+                Command::BrowserMode { controlled } => {
+                    self.flow_browser.switch_mode(*controlled)?;
+                    Ok(json!({ "disposition": "applied", "controlled": controlled }))
                 }
-            }
-            let painter = ui.painter_at(rail_viewport_rect);
-            painter.rect_filled(rail_viewport_rect, 0.0, ui.visuals().faint_bg_color);
-            painter.rect_stroke(
-                rail_viewport_rect,
-                0.0,
-                ui.visuals().widgets.noninteractive.bg_stroke,
-                egui::StrokeKind::Inside,
-            );
-            if !self.flow_browser.has_page_view() {
-                browser_empty_state_ui(ui, rail_viewport_rect);
-            }
-            rail_viewport_rect
-        };
-        #[cfg(not(windows))]
-        let viewport_rect = {
-            let (_, _, viewport_rect) = browser_tabs_layout(response.rect);
-            let painter = ui.painter_at(viewport_rect);
-            painter.rect_filled(viewport_rect, 0.0, ui.visuals().faint_bg_color);
-            painter.rect_stroke(
-                viewport_rect,
-                0.0,
-                ui.visuals().widgets.noninteractive.bg_stroke,
-                egui::StrokeKind::Inside,
-            );
-            painter.text(
-                viewport_rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "La vue WebView2 est disponible dans la cible Windows.",
-                egui::FontId::proportional(14.0),
-                ui.visuals().text_color(),
-            );
-            viewport_rect
-        };
-        #[cfg(windows)]
-        {
-            // The CEF child HWND receives native pointer input above egui.
-            // Keep the SidePanel's drag target clear when this browser is docked.
-            let mut browser_rect = viewport_rect;
-            if let Some(dock) = reserve_resize_grip {
-                let inset = ui.style().interaction.resize_grab_radius_side + 2.0;
-                browser_rect = reserve_browser_resize_grip(browser_rect, dock, inset);
-            }
-            (Some(browser_rect), return_to_previous)
-        }
-        #[cfg(not(windows))]
-        {
-            (None, return_to_previous)
-        }
-    }
-
-    #[cfg(windows)]
-    fn apply_browser_tab_actions(
-        &mut self,
-        actions: browser_tab_rail::Actions,
-        pages: &[flow_browser::PageInfo],
-        active_page_id: Option<i32>,
-        ctx: &egui::Context,
-    ) {
-        let close_dock_overlay = actions.cancel_session_edit
-            || actions.retry_catalog
-            || actions.select_session.is_some()
-            || actions.create_session_name.is_some()
-            || actions.rename_session.is_some()
-            || actions.open_page_in_session.is_some()
-            || actions.create_page
-            || actions.activate_page.is_some()
-            || actions.close_page.is_some();
-        if actions.retry_catalog {
-            self.flow_browser.retry_browser_sessions_catalog();
-        }
-        if actions.select_session.is_some()
-            || actions.create_session_name.is_some()
-            || actions.rename_session.is_some()
-            || actions.open_page_in_session.is_some()
-        {
-            self.flow_mode = true;
-        }
-        if let Some(session_id) = actions.select_session
-            && let Err(error) = self.flow_browser.switch_browser_session(&session_id) {
-                self.last_error = Some(error);
-            }
-        if let Some(name) = actions.create_session_name
-            && let Err(error) = self.flow_browser.create_browser_session(&name, ctx) {
-                self.last_error = Some(error);
-            }
-        if let Some((session_id, name)) = actions.rename_session
-            && let Err(error) = self
-                .flow_browser
-                .rename_browser_session(&session_id, &name, ctx)
-            {
-                self.last_error = Some(error);
-            }
-        if let Some((url, session_id)) = actions.open_page_in_session
-            && let Err(error) = self.flow_browser.open_page_in_session(&url, &session_id) {
-                self.last_error = Some(error);
-            }
-        if actions.create_page {
-            self.flow_mode = true;
-            self.address.clear();
-            self.address_edited = false;
-            self.address_focus_requested = true;
-            self.address_page_id = active_page_id;
-            self.pending_address_new_page = true;
-            self.pending_address_page_selection = None;
-            self.pending_address_navigation = None;
-            if let Err(error) = self.flow_browser.new_page() {
-                self.pending_address_new_page = false;
-                self.last_error = Some(error);
-            }
-        }
-        if let Some(page_id) = actions.activate_page {
-            self.flow_mode = true;
-            if let Some(page) = pages.iter().find(|page| page.id == page_id) {
-                self.address = if page.url == "about:blank" {
-                    String::new()
-                } else {
-                    page.url.clone()
-                };
-                self.address_edited = false;
-            }
-            // A restarted CEF process assigns new IDs. Only wait for this ID
-            // when switching an existing live view, not when reopening its URL.
-            self.pending_address_page_selection =
-                self.flow_browser.has_page_view().then_some(page_id);
-            self.pending_address_new_page = false;
-            self.pending_address_navigation = None;
-            self.last_error = self.flow_browser.activate_page(page_id).err();
-            if self.last_error.is_some() {
-                self.pending_address_page_selection = None;
-            }
-        }
-        if let Some(page_id) = actions.close_page {
-            self.flow_mode = true;
-            if active_page_id == Some(page_id) {
-                self.address_edited = false;
-            }
-            if let Err(error) = self.flow_browser.close_page(page_id) {
-                self.last_error = Some(error);
-            }
-        }
-        if close_dock_overlay {
-            self.browser_tab_rail.close_dock_overlay();
-        }
-    }
-
-    fn search_panel(&mut self, ui: &mut egui::Ui, project_id: &str, horizontal_band: bool) {
-        if horizontal_band && self.selected_provider == "meta-ai" {
-            let mut selected_provider = self.selected_provider.clone();
-            ui.columns(3, |columns| {
-                columns[0].vertical(|intro| {
-                    intro.heading("Recherche de médias");
-                    intro.label(
-                        "Trouve des vidéos ou des images avec le fournisseur sélectionné.",
-                    );
-                });
-                columns[1].vertical(|provider_ui| {
-                    provider_ui.label("Fournisseur d’agent");
-                    egui::ComboBox::from_id_salt("sites-agent-provider")
-                        .selected_text(
-                            provider(&selected_provider)
-                                .map(|item| item.title)
-                                .unwrap_or("Choisir"),
-                        )
-                        .show_ui(provider_ui, |ui| {
-                            for item in PROVIDERS {
-                                ui.selectable_value(
-                                    &mut selected_provider,
-                                    item.id.to_owned(),
-                                    item.title,
-                                );
-                            }
-                        });
-                    provider_ui.small(
-                        "La navigation et la gestion des favoris sont dans le panneau droit, onglet Navigateur.",
-                    );
-                });
-                columns[2].label(
-                    "Connecte-toi dans le Navigateur du panneau droit. L’envoi de prompts et la récupération des originaux restent désactivés jusqu’à la validation du parcours connecté.",
-                );
-            });
-            if selected_provider != self.selected_provider {
-                self.selected_provider = selected_provider;
-                self.api_key_input.clear();
-            }
-            if let Some(error) = &self.last_error {
-                ui.colored_label(crate::ui_theme::error(ui), error);
-            }
-            if let Some(error) = &self.database_error_message
-                && self.last_error.as_deref() != Some(error.as_str()) {
-                    ui.colored_label(crate::ui_theme::error(ui), error);
-                }
-            if let Some(notice) = &self.last_notice {
-                ui.small(notice);
-            }
-            ui.separator();
-            return;
-        }
-
-        ui.heading("Recherche de médias");
-        ui.label("Trouve des vidéos ou des images avec le fournisseur sélectionné.");
-        let mut selected_provider = self.selected_provider.clone();
-        ui.horizontal(|ui| {
-            ui.label("Fournisseur d’agent");
-            egui::ComboBox::from_id_salt("sites-agent-provider")
-                .selected_text(
-                    provider(&selected_provider)
-                        .map(|item| item.title)
-                        .unwrap_or("Choisir"),
-                )
-                .show_ui(ui, |ui| {
-                    for item in PROVIDERS {
-                        ui.selectable_value(&mut selected_provider, item.id.to_owned(), item.title);
-                    }
-                });
-        });
-        if selected_provider != self.selected_provider {
-            self.selected_provider = selected_provider;
-            self.api_key_input.clear();
-        }
-        ui.small("La navigation et la gestion des favoris sont dans le panneau droit, onglet Navigateur.");
-        match self.selected_provider.as_str() {
-            "pexels" | "pixabay" => {
-                let key_status = api_key_saved(&self.selected_provider)
-                    .map(|saved| {
-                        if saved {
-                            "clé enregistrée dans Windows"
-                        } else {
-                            "clé API absente"
+                Command::BrowserControl { operation } => {
+                    match operation {
+                        BrowserControlOperation::NewTab {} => self.flow_browser.new_page()?,
+                        BrowserControlOperation::ActivateTab { page_id } => {
+                            let id = page_id
+                                .parse::<i32>()
+                                .map_err(|_| format!("Identifiant d'onglet invalide : {page_id}"))?;
+                            self.flow_browser.activate_page(id)?;
                         }
-                    })
-                    .unwrap_or("Gestionnaire Windows indisponible");
-                ui.small(key_status);
-                ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.api_key_input).password(true).hint_text("clé API").desired_width((ui.available_width() - 100.0).max(80.0)));
-                    if ui.button("Enregistrer").clicked() {
-                        match save_api_key(&self.selected_provider, &self.api_key_input) {
-                            Ok(()) => { self.api_key_input.clear(); self.last_notice = Some("Clé stockée dans le Gestionnaire d’informations d’identification Windows.".to_owned()); self.last_error = None; }
-                            Err(error) => self.last_error = Some(error),
+                        BrowserControlOperation::CloseTab { page_id } => {
+                            let id = page_id
+                                .parse::<i32>()
+                                .map_err(|_| format!("Identifiant d'onglet invalide : {page_id}"))?;
+                            self.flow_browser.close_page(id)?;
+                        }
+                        BrowserControlOperation::Navigation { direction } => {
+                            let dir = match direction {
+                                BrowserNavDirection::Back => "back",
+                                BrowserNavDirection::Forward => "forward",
+                                BrowserNavDirection::Reload => "reload",
+                            };
+                            self.flow_browser.navigation(dir)?;
+                        }
+                        BrowserControlOperation::CreateSession { name } => {
+                            self.flow_browser.create_browser_session(name, ctx)?;
+                        }
+                        BrowserControlOperation::RenameSession { session_id, name } => {
+                            self.flow_browser
+                                .rename_browser_session(session_id, name, ctx)?;
+                        }
+                        BrowserControlOperation::SwitchSession { session_id } => {
+                            self.flow_browser.switch_browser_session(session_id)?;
+                        }
+                        BrowserControlOperation::FocusAddress {} => {
+                            self.flow_browser.focus_address()?;
+                        }
+                        BrowserControlOperation::EnsureBookmarkFolder { request_id } => {
+                            let ensured = self
+                                .flow_browser
+                                .ensure_site_content_folder(request_id.clone())?;
+                            return Ok(json!({
+                                "disposition": "applied",
+                                "ensured": ensured,
+                                "request_id": request_id
+                            }));
                         }
                     }
-                });
-                if ui.small_button("Supprimer la clé enregistrée").clicked() {
-                    match delete_api_key(&self.selected_provider) {
-                        Ok(()) => {
-                            self.last_notice =
-                                Some("Clé API supprimée du Gestionnaire Windows.".to_owned())
-                        }
-                        Err(error) => self.last_error = Some(error),
-                    }
+                    Ok(json!({ "disposition": "applied" }))
                 }
-                ui.separator();
-                ui.label("Recherche média par API officielle");
-                ui.horizontal(|ui| {
-                    egui::ComboBox::from_id_salt("sites-media-type")
-                        .selected_text(if self.search_media_type == "photos" {
-                            "Images"
-                        } else {
-                            "Vidéos"
-                        })
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(
-                                &mut self.search_media_type,
-                                "videos".to_owned(),
-                                "Vidéos",
-                            );
-                            ui.selectable_value(
-                                &mut self.search_media_type,
-                                "photos".to_owned(),
-                                "Images",
-                            );
-                        });
-                });
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.search_query)
-                        .hint_text("termes de recherche")
-                        .desired_width(ui.available_width()),
-                );
-                if ui
-                    .add_enabled(
-                        !project_id.is_empty() && !self.search_query.trim().is_empty(),
-                        egui::Button::new("Rechercher via l’API"),
-                    )
-                    .clicked()
-                {
-                    let request = SiteRequest {
-                        schema_version: 1,
-                        request_id: format!("desktop-{}", uuid::Uuid::new_v4().simple()),
-                        project_id: project_id.to_owned(),
-                        provider: self.selected_provider.clone(),
-                        action: "media.search".to_owned(),
-                        params: json!({"media_type":self.search_media_type,"query":self.search_query,"per_page":20}),
-                    };
-                    match submit_request(request) {
-                        Ok(result) if result["cache_hit"] == true => {
-                            self.last_notice = Some(format!(
-                                "Résultats récents réutilisés ({}) sans nouvel appel API.",
-                                result["cached_from_request_id"].as_str().unwrap_or("cache")
-                            ));
-                            self.last_error = None;
-                        }
-                        Ok(_) => {
-                            self.last_notice = Some(
-                                "Recherche mise en file; le scheduler partagé la lancera."
-                                    .to_owned(),
-                            );
-                            self.last_error = None;
-                        }
-                        Err(error) => self.last_error = Some(error),
-                    }
-                }
+                _ => Err("Commande navigateur non supportée.".into()),
             }
-            "meta-ai" => {
-                ui.label("Connecte-toi dans le Navigateur du panneau droit. L’envoi de prompts et la récupération des originaux restent désactivés jusqu’à la validation du parcours connecté.");
-            }
-            "google-flow" => {
-                ui.label("Ouvre le favori Google Flow dans le Navigateur du panneau droit. La génération par agent reste désactivée jusqu’à validation du projet, du quota gratuit et du téléchargement MP4.");
-            }
-            "google-vids" => {
-                ui.label("Connecte-toi à Google Vids dans le Navigateur du panneau droit. La préparation et l’export par l’agent restent à valider avant activation.");
-            }
-            _ => {}
-        }
-        if let Some(error) = &self.last_error {
-            ui.colored_label(crate::ui_theme::error(ui), error);
-        }
-        if let Some(error) = &self.database_error_message
-            && self.last_error.as_deref() != Some(error.as_str()) {
-                ui.colored_label(crate::ui_theme::error(ui), error);
-            }
-        if let Some(notice) = &self.last_notice {
-            ui.small(notice);
-        }
-        ui.separator();
-    }
-
-    fn tasks_panel(&mut self, ui: &mut egui::Ui, project_id: &str) {
-        ui.horizontal(|ui| {
-            ui.label("Tâches");
-            if self.worker.is_some() {
-                ui.spinner();
-            }
-        });
-        let visible_jobs = if self.jobs_project_id == project_id {
-            self.jobs.clone()
-        } else {
-            Vec::new()
-        };
-        egui::ScrollArea::vertical().id_salt("sites-recent-jobs").auto_shrink([false, false]).show(ui, |ui| {
-            if visible_jobs.is_empty() { ui.small("Aucune tâche pour ce projet."); }
-            for job in visible_jobs {
-                crate::ui_theme::workspace_panel(ui, |ui| {
-                    ui.label(format!("{} · {}", job.provider, job.action));
-                    ui.label(format!("{} · {}", job.status, job.request_id));
-                    ui.small(&job.status_message);
-                    ui.horizontal_wrapped(|ui| {
-                        match job.status.as_str() {
-                            "queued" | "running" => {
-                                if ui.small_button("Pause").clicked() {
-                                    match transition_job(&job.request_id, "pause") {
-                                        Ok(_) => self.last_notice = Some("Pause demandée.".to_owned()),
-                                        Err(error) => self.last_error = Some(error),
-                                    }
-                                }
-                            }
-                            "paused" | "interrupted" => { if ui.small_button("Reprendre").clicked() { match transition_job(&job.request_id, "resume") { Ok(_) => self.last_notice = Some("Reprise demandée.".to_owned()), Err(error) => self.last_error = Some(error) } } }
-                            _ => {}
-                        }
-                        if matches!(job.status.as_str(), "queued" | "running" | "paused" | "pause_requested" | "interrupted")
-                            && ui.small_button("Annuler").clicked() { match transition_job(&job.request_id, "cancel") { Ok(_) => self.last_notice = Some("Annulation demandée.".to_owned()), Err(error) => self.last_error = Some(error) } }
-                    });
-                    if job.action == "media.search" && job.status == "completed"
-                        && let Some(items) = job.outputs.as_ref().and_then(|outputs| outputs.get("items")).and_then(Value::as_array) {
-                            ui.small(format!("{} résultat(s)", items.len()));
-                            for item in items.iter().take(6) {
-                                let media_id = item.get("id").and_then(Value::as_str).unwrap_or_default();
-                                let title = item.get("title").and_then(Value::as_str).unwrap_or(media_id);
-                                ui.horizontal(|ui| {
-                                    ui.label(title);
-                                    if ui.small_button("Télécharger l’original").clicked() && !project_id.is_empty() {
-                                        let download = SiteRequest {
-                                            schema_version: 1,
-                                            request_id: format!("desktop-{}", uuid::Uuid::new_v4().simple()),
-                                            project_id: project_id.to_owned(), provider: job.provider.clone(), action: "media.download".to_owned(),
-                                            params: json!({"source_request_id":job.request_id,"media_id":media_id}),
-                                        };
-                                        match submit_request(download) { Ok(_) => self.last_notice = Some("Téléchargement original mis en file.".to_owned()), Err(error) => self.last_error = Some(error) }
-                                    }
-                                });
-                            }
-                        }
-                });
-            }
-        });
-    }
-
-    pub fn take_imported_project(&mut self) -> Option<String> {
-        #[cfg(windows)]
-        {
-            self.flow_browser.take_imported_project()
-        }
-        #[cfg(not(windows))]
-        {
-            None
-        }
-    }
-
-    pub fn media_import_busy(&self) -> bool {
-        #[cfg(windows)]
-        {
-            self.flow_browser.import_busy()
-        }
-        #[cfg(not(windows))]
-        {
-            false
         }
     }
 
@@ -3801,13 +1976,6 @@ impl Workspace {
         {
             None
         }
-    }
-
-    pub fn project_destination_selected(&mut self, project_id: &str) {
-        #[cfg(windows)]
-        self.flow_browser.project_destination_selected(project_id);
-        #[cfg(not(windows))]
-        let _ = project_id;
     }
 
     pub fn take_project_selection_request(&mut self) -> bool {
@@ -3831,20 +1999,6 @@ impl Workspace {
             self.flow_browser.request_background_start();
         }
         self.request_browser_home_if_missing();
-    }
-
-    #[cfg(windows)]
-    fn should_request_initial_browser_home(&self) -> bool {
-        if self.browser.was_opened
-            || self.flow_browser.background_requested()
-            || !self.flow_browser.pages().is_empty()
-            || self.flow_browser.has_page_view()
-            || self.flow_browser.has_pending_startup_contents()
-            || self.pending_navigation.is_some()
-        {
-            return false;
-        }
-        true
     }
 
     #[cfg(windows)]
@@ -3897,23 +2051,15 @@ impl Workspace {
     #[cfg(windows)]
     pub fn sync_browser(
         &mut self,
-        ctx: &egui::Context,
-        frame: &eframe::Frame,
+        wakeup: &crate::host_window::HostWakeup,
+        window: &dyn wry::raw_window_handle::HasWindowHandle,
+        pixels_per_point: f32,
         visible: bool,
-        rect: Option<egui::Rect>,
+        rect: Option<crate::host_window::HostRect>,
         primary_section_popup_open: bool,
         host: &mut EmbeddedWebViewHost,
     ) {
-        let frame_nr = ctx.cumulative_frame_nr();
-        let local_tools_menu = ctx.data(|data| {
-            data.get_temp::<(u64, bool, egui::Rect, Option<egui::Rect>)>(egui::Id::new(
-                "track-content-work-panel-add-menu-geometry",
-            ))
-            .filter(|(frame, _, _, _)| *frame == frame_nr)
-        });
-        let (local_tools_menu_open, trigger_rect, popup_rect) = local_tools_menu
-            .map(|(_, open, trigger, popup)| (open, Some(trigger), popup))
-            .unwrap_or((false, None, None));
+        let (local_tools_menu_open, trigger_rect, popup_rect) = (false, None, None);
         self.flow_browser
             .set_local_tools_menu_mouse_capture(visible && local_tools_menu_open);
         if visible {
@@ -3962,7 +2108,7 @@ impl Workspace {
                     self.pending_navigation = None;
                     self.open_requested = false;
                     self.last_error = Some(error);
-                    ctx.request_repaint();
+                    wakeup.request_repaint();
                     return;
                 }
                 self.flow_mode = false;
@@ -3973,20 +2119,29 @@ impl Workspace {
             self.browser.sync(false, None, host, false);
             if let Err(error) = self
                 .flow_browser
-                .sync(ctx, frame, true, false, false, None, false, None, None)
+                .sync(
+                    wakeup,
+                    window,
+                    pixels_per_point,
+                    true,
+                    false,
+                    false,
+                    None,
+                    false,
+                    None,
+                    None,
+                )
             {
                 self.last_error = Some(error);
             }
             return;
         }
-        let popup_open = (egui::Popup::is_any_open(ctx)
-            && !primary_section_popup_open
-            && !local_tools_menu_open)
-            || ctx.memory(|memory| memory.top_modal_layer().is_some());
-        let hide_viewport_for_overlay = self.browser_tab_rail.should_hide_viewport_for_overlay();
+        let popup_open = primary_section_popup_open;
+        let hide_viewport_for_overlay = self.browser_dock_overlay_open;
         if let Err(error) = self.flow_browser.sync(
-            ctx,
-            frame,
+            wakeup,
+            window,
+            pixels_per_point,
             true,
             self.flow_mode,
             self.flow_mode && !popup_open && !hide_viewport_for_overlay,
@@ -4000,7 +2155,7 @@ impl Workspace {
         if self.flow_mode {
             self.browser.sync(false, None, host, false);
             if self.last_error != previous_error {
-                ctx.request_repaint();
+                wakeup.request_repaint();
             }
             return;
         }
@@ -4023,7 +2178,7 @@ impl Workspace {
             let result = if host.has_view(Surface::Sites) {
                 self.browser.navigate(&url, host)
             } else if let Some(rect) = rect {
-                self.browser.open(frame, &url, rect, host)
+                self.browser.open(window, &url, rect, host)
             } else {
                 Err("La zone de la vue intégrée n’a pas pu être calculée.".to_owned())
             };
@@ -4043,7 +2198,7 @@ impl Workspace {
                 let result = if host.has_view(Surface::Sites) {
                     self.browser.navigate(&self.address, host)
                 } else {
-                    self.browser.open(frame, &self.address, rect, host)
+                    self.browser.open(window, &self.address, rect, host)
                 };
                 if let Err(error) = result {
                     self.last_error = Some(error);
@@ -4065,17 +2220,18 @@ impl Workspace {
             self.address = self.browser.current_url.clone();
         }
         if self.last_error != previous_error {
-            ctx.request_repaint();
+            wakeup.request_repaint();
         }
     }
 
     #[cfg(not(windows))]
     pub fn sync_browser(
         &mut self,
-        _ctx: &egui::Context,
-        _frame: &eframe::Frame,
+        _wakeup: &crate::host_window::HostWakeup,
+        _window: &dyn wry::raw_window_handle::HasWindowHandle,
+        _pixels_per_point: f32,
         _visible: bool,
-        _rect: Option<egui::Rect>,
+        _rect: Option<crate::host_window::HostRect>,
         _primary_section_popup_open: bool,
         _host: &mut EmbeddedWebViewHost,
     ) {

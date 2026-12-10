@@ -2,7 +2,6 @@ use crate::storage::{ArtifactRecord, Database, NativeProjectSummary, OperationRe
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::Digest;
-use std::io::Read;
 use std::path::PathBuf;
 
 const CATALOG_JSON: &str = include_str!("../resources/motion-template-catalog.v1.json");
@@ -410,29 +409,7 @@ impl Draft {
         Ok(())
     }
 
-    pub fn set_duration(&mut self, duration_seconds: u32) -> Result<(), String> {
-        let next = Self::create(
-            &self.template_id,
-            duration_seconds,
-            &self.image_mode,
-            self.slots.len(),
-        )?;
-        let mut slots = next.slots;
-        for (index, existing) in self.slots.iter().take(slots.len()).enumerate() {
-            slots[index].caption = existing.caption.clone();
-            slots[index].media_id = existing.media_id.clone();
-            slots[index].media_name = existing.media_name.clone();
-            slots[index].width = existing.width;
-            slots[index].height = existing.height;
-            slots[index].aspect_ratio = existing.aspect_ratio;
-            slots[index].crop_mode = existing.crop_mode.clone();
-        }
-        self.duration_seconds = duration_seconds;
-        self.slots = slots;
-        self.updated_at = now_iso();
-        Ok(())
-    }
-
+    #[cfg(test)]
     pub fn add_provided_slot(&mut self) -> Result<(), String> {
         if self.image_mode != "provided-images" {
             return Err(
@@ -473,6 +450,7 @@ impl Draft {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn remove_provided_slot(&mut self, index: usize) -> Result<(), String> {
         if self.image_mode != "provided-images" {
             return Err(
@@ -493,6 +471,7 @@ impl Draft {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn move_slot(&mut self, index: usize, offset: isize) -> Result<(), String> {
         let destination = index as isize + offset;
         if index >= self.slots.len() || !(0..self.slots.len() as isize).contains(&destination) {
@@ -503,58 +482,6 @@ impl Draft {
             slot.index = position + 1;
         }
         self.updated_at = now_iso();
-        Ok(())
-    }
-
-    pub fn set_image_mode(&mut self, image_mode: &str) -> Result<(), String> {
-        if !["fixed-cadence", "provided-images"].contains(&image_mode) {
-            return Err("Mode d’images Motion invalide.".to_owned());
-        }
-        let previous = self.clone();
-        let current = previous.slots.clone();
-        let mut next = Self::create(
-            &self.template_id,
-            self.duration_seconds,
-            image_mode,
-            current
-                .iter()
-                .filter(|slot| !slot.media_id.is_empty())
-                .count()
-                .max(1),
-        )?;
-        let retained: Vec<&MediaSlot> = if image_mode == "provided-images" {
-            current
-                .iter()
-                .filter(|slot| !slot.media_id.is_empty())
-                .collect()
-        } else {
-            current.iter().collect()
-        };
-        for (index, existing) in retained.into_iter().take(next.slots.len()).enumerate() {
-            next.slots[index].caption = existing.caption.clone();
-            next.slots[index].media_id = existing.media_id.clone();
-            next.slots[index].media_name = existing.media_name.clone();
-            next.slots[index].width = existing.width;
-            next.slots[index].height = existing.height;
-            next.slots[index].aspect_ratio = existing.aspect_ratio;
-            next.slots[index].crop_mode = existing.crop_mode.clone();
-        }
-        next.title = previous.title;
-        next.format = previous.format;
-        next.background_mode = previous.background_mode;
-        next.background_video_asset_id = previous.background_video_asset_id;
-        next.background_video_name = previous.background_video_name;
-        next.background_video_duration_seconds = previous.background_video_duration_seconds;
-        next.show_subtitles = previous.show_subtitles;
-        next.subtitle = previous.subtitle;
-        next.accent = previous.accent;
-        next.background = previous.background;
-        next.voice_asset_id = previous.voice_asset_id;
-        next.voice_name = previous.voice_name;
-        next.automation_text = previous.automation_text;
-        next.automation_anchor = previous.automation_anchor;
-        next.automation_variant = previous.automation_variant;
-        *self = next;
         Ok(())
     }
 
@@ -849,262 +776,6 @@ pub fn save_automation_recipe(request: &ExportRequest) -> Result<SavedOutputs, S
         artifact,
         result_dir,
     })
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn save_render_receipt(
-    project_id: &str,
-    request_id: &str,
-    run_id: &str,
-    expected_revision: i64,
-    draft_id: Option<&str>,
-    receipt: &Value,
-    started_at_ms: Option<i64>,
-    completed_at_ms: Option<i64>,
-) -> Result<String, String> {
-    if receipt.get("format").and_then(Value::as_str)
-        != Some("track-content-motion-template-render-v1")
-        || receipt.get("schemaVersion").and_then(Value::as_u64) != Some(1)
-        || receipt.get("projectId").and_then(Value::as_str) != Some(project_id)
-        || receipt.get("requestId").and_then(Value::as_str) != Some(request_id)
-        || receipt.get("expectedRevision").and_then(Value::as_i64) != Some(expected_revision)
-    {
-        return Err(
-            "Le reçu HyperFrames ne correspond pas à la demande, au projet ou à la révision active."
-                .to_owned(),
-        );
-    }
-    if request_id.len() != 36
-        || !request_id
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
-        || run_id.is_empty()
-        || !run_id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-    {
-        return Err("Identifiant de demande ou d’exécution Motion invalide.".to_owned());
-    }
-    let database = Database::open()?;
-    let project = database
-        .list_projects()?
-        .into_iter()
-        .find(|project| project.project_id == project_id)
-        .ok_or_else(|| format!("Le projet natif {project_id} n’existe plus."))?;
-    if project.current_revision != expected_revision {
-        return Err("La révision du projet a changé avant l’enregistrement du MP4.".to_owned());
-    }
-    let raw_draft = database
-        .setting_text(&format!("motion-template-draft:{project_id}"))?
-        .ok_or_else(|| {
-            "Le brouillon Motion HyperFrames a disparu avant l’enregistrement du MP4.".to_owned()
-        })?;
-    let draft: Draft = serde_json::from_str(&raw_draft)
-        .map_err(|error| format!("Brouillon Motion HyperFrames invalide : {error}"))?;
-    draft.validate()?;
-    let canonical_draft = serde_json::to_value(&draft).map_err(|error| error.to_string())?;
-    let actual_draft_hash = format!(
-        "{:x}",
-        sha2::Sha256::digest(
-            serde_json::to_vec(&canonical_draft).map_err(|error| error.to_string())?
-        )
-    );
-    if receipt
-        .get("draftSha256")
-        .and_then(Value::as_str)
-        .is_none_or(|expected| !expected.eq_ignore_ascii_case(&actual_draft_hash))
-    {
-        return Err("Le brouillon Motion a changé depuis la préparation de la demande; le MP4 reste conservé et doit être comparé.".to_owned());
-    }
-    if receipt.get("templateId").and_then(Value::as_str) != Some(draft.template_id.as_str())
-        || receipt.get("durationSeconds").and_then(Value::as_u64)
-            != Some(draft.duration_seconds as u64)
-    {
-        return Err("Le brouillon Motion a changé pendant le rendu; le MP4 est conservé et la décision doit être vérifiée.".to_owned());
-    }
-    let quality = receipt
-        .get("quality")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "Qualité absente du reçu Motion.".to_owned())?;
-    let scale = match quality {
-        "preview" => 0.5,
-        "final" => 1.0,
-        _ => return Err("Qualité de rendu Motion inconnue.".to_owned()),
-    };
-    let (base_width, base_height) = if draft.format == "16:9" {
-        (1920, 1080)
-    } else {
-        (1080, 1920)
-    };
-    let expected_dimensions = (
-        (base_width as f64 * scale) as u64,
-        (base_height as f64 * scale) as u64,
-    );
-    let dimensions = (
-        receipt.get("width").and_then(Value::as_u64).unwrap_or(0),
-        receipt.get("height").and_then(Value::as_u64).unwrap_or(0),
-    );
-    if dimensions != expected_dimensions {
-        return Err(
-            "Les dimensions du MP4 Motion ne correspondent pas à la qualité et au format."
-                .to_owned(),
-        );
-    }
-    let file_name = receipt
-        .get("fileName")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "Nom du MP4 Motion absent du reçu.".to_owned())?;
-    if std::path::Path::new(file_name).components().count() != 1
-        || !file_name.to_ascii_lowercase().ends_with(".mp4")
-        || receipt.get("mimeType").and_then(Value::as_str) != Some("video/mp4")
-    {
-        return Err("Nom ou type MIME du MP4 Motion invalide.".to_owned());
-    }
-    let file_path = receipt
-        .get("filePath")
-        .and_then(Value::as_str)
-        .map(std::path::PathBuf::from)
-        .ok_or_else(|| "Chemin du MP4 Motion absent du reçu.".to_owned())?;
-    let expected_sha = receipt
-        .get("sha256")
-        .and_then(Value::as_str)
-        .filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .ok_or_else(|| "SHA-256 du MP4 Motion invalide.".to_owned())?;
-    let expected_size = receipt
-        .get("sizeBytes")
-        .and_then(Value::as_u64)
-        .filter(|size| *size > 0)
-        .ok_or_else(|| "Taille du MP4 Motion absente ou nulle.".to_owned())?;
-    let local_app_data = crate::desktop_data::local_root_os()
-        .map(PathBuf::from)
-        .ok_or_else(|| "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR).".to_owned())?;
-    let desktop_root = local_app_data
-        .join("TrackContent")
-        .join("Desktop")
-        .canonicalize()
-        .map_err(|error| format!("Bibliothèque Desktop inaccessible : {error}"))?;
-    let project_hash = format!("{:x}", sha2::Sha256::digest(project_id.as_bytes()));
-    let request_dir = desktop_root
-        .join("artifacts")
-        .join("motion-template-renders")
-        .join(&project_hash[..24])
-        .join(format!("render-{request_id}"))
-        .canonicalize()
-        .map_err(|error| format!("Dossier du MP4 Motion introuvable : {error}"))?;
-    let file_info = std::fs::symlink_metadata(&file_path)
-        .map_err(|error| format!("MP4 Motion introuvable : {error}"))?;
-    if file_info.file_type().is_symlink()
-        || !file_info.is_file()
-        || file_info.len() != expected_size
-        || file_path.file_name().and_then(|name| name.to_str()) != Some(file_name)
-        || file_path
-            .canonicalize()
-            .map_err(|error| error.to_string())?
-            .parent()
-            != Some(request_dir.as_path())
-    {
-        return Err("Le MP4 Motion est absent, a changé de taille ou se trouve hors de sa destination Desktop.".to_owned());
-    }
-    let mut file = std::fs::File::open(&file_path)
-        .map_err(|error| format!("Impossible de vérifier le MP4 Motion : {error}"))?;
-    let mut hasher = sha2::Sha256::new();
-    let mut buffer = [0u8; 1024 * 1024];
-    loop {
-        let count = file
-            .read(&mut buffer)
-            .map_err(|error| format!("Lecture du MP4 Motion échouée : {error}"))?;
-        if count == 0 {
-            break;
-        }
-        hasher.update(&buffer[..count]);
-    }
-    let digest = format!("{:x}", hasher.finalize());
-    if !digest.eq_ignore_ascii_case(expected_sha) {
-        return Err("L’empreinte SHA-256 du MP4 Motion diffère du reçu.".to_owned());
-    }
-    let now = completed_at_ms.unwrap_or_default();
-    let artifact = ArtifactRecord {
-        artifact_id: format!("motion-template-{run_id}-video"),
-        project_id: project_id.to_owned(),
-        tool_id: "motion".to_owned(),
-        kind: "video".to_owned(),
-        name: file_name.to_owned(),
-        mime_type: "video/mp4".to_owned(),
-        storage_ref: file_path.display().to_string(),
-        sha256: digest.clone(),
-        prompt: Some(draft.automation_text.clone()),
-        metadata: json!({"requestId":request_id,"templateId":draft.template_id,"quality":quality,"width":dimensions.0,"height":dimensions.1,"durationSeconds":draft.duration_seconds,"expectedRevision":expected_revision}),
-        created_at_ms: now,
-        updated_at_ms: now,
-    };
-    let operation = OperationRecord {
-        operation_id: format!("motion-template-render-{run_id}"),
-        project_id: project_id.to_owned(),
-        draft_id: draft_id.map(str::to_owned).or(project.draft_id.clone()),
-        tool_id: "motion".to_owned(),
-        status: "completed".to_owned(),
-        settings: json!({"action":"render-template-video","templateId":draft.template_id,"quality":quality,"durationSeconds":draft.duration_seconds}),
-        inputs: json!({"requestId":request_id,"expectedRevision":expected_revision,"imageCount":draft.slots.len()}),
-        outputs: json!({"artifactId":artifact.artifact_id,"storageRef":file_path.display().to_string(),"sha256":digest,"width":dimensions.0,"height":dimensions.1}),
-        error: None,
-        created_at_ms: started_at_ms.unwrap_or(now),
-        started_at_ms,
-        completed_at_ms,
-        duration_ms: started_at_ms
-            .zip(completed_at_ms)
-            .map(|(start, end)| (end - start).max(0)),
-    };
-    let operation_id = operation.operation_id.clone();
-    Database::open()?
-        .save_operation_and_artifact(&operation, &artifact)
-        .map_err(|error| {
-            format!(
-                "Le MP4 est conservé dans {}, mais l’opération n’a pas été enregistrée : {error}",
-                file_path.display()
-            )
-        })?;
-    Ok(operation_id)
-}
-
-#[derive(Clone, Debug)]
-pub struct Workspace {
-    pub loaded_project_id: String,
-    pub expected_revision: i64,
-    pub active: bool,
-    pub search: String,
-    pub category_id: String,
-    pub catalog_mode: String,
-    pub draft: Option<Draft>,
-    pub quality: String,
-    pub request_path: Option<PathBuf>,
-    pub request_id: String,
-    pub preflight: Option<Value>,
-    pub registered_run_id: String,
-    pub error: Option<String>,
-    pub notice: Option<String>,
-    pub last_export_path: Option<PathBuf>,
-}
-
-impl Default for Workspace {
-    fn default() -> Self {
-        Self {
-            loaded_project_id: String::new(),
-            expected_revision: 0,
-            active: false,
-            search: String::new(),
-            category_id: String::new(),
-            catalog_mode: "motion".to_owned(),
-            draft: None,
-            quality: "preview".to_owned(),
-            request_path: None,
-            request_id: String::new(),
-            preflight: None,
-            registered_run_id: String::new(),
-            error: None,
-            notice: None,
-            last_export_path: None,
-        }
-    }
 }
 
 fn valid_hex(value: &str) -> bool {

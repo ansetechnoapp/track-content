@@ -20,7 +20,7 @@ Ce fichier reste le marqueur de racine du dépôt et l’entrée vers les consig
 | Identité des projets et liaison CapCut | [04-identite-projets-production.md](memory/agents/04-identite-projets-production.md) |
 | Mémoire opérationnelle et notes éditoriales | [05-memoire-et-notes.md](memory/agents/05-memoire-et-notes.md) |
 | Architecture React et Redux de l’application web | [06-application-web.md](memory/agents/06-application-web.md) |
-| Logiciel natif de bureau, intégration WebView2 et règle absolue de parité stricte UI v2 (`egui` ↔ `--ui=v2`) | [07-logiciel-de-bureau.md](memory/agents/07-logiciel-de-bureau.md) |
+| Logiciel natif de bureau, interface unique UI v2 (WebView2 + Svelte 5) et doctrine Agent-First | [07-logiciel-de-bureau.md](memory/agents/07-logiciel-de-bureau.md) |
 | Moteur vidéo PixiJS/WebGL 2/WebCodecs — migration Canvas 2D et HyperFrames, Remotion interdit | [08-remotion-hyperframes.md](memory/agents/08-remotion-hyperframes.md) |
 | Motion design — méthode de conception, chorégraphie, exemples et critique visuelle obligatoires | [11-motion-design.md](memory/agents/11-motion-design.md) |
 | Échelle créative agents (équivalent AE / Illustrator 80/20, routage et CLI `editing-studio motion`) | [12-echelle-creative-agents.md](memory/agents/12-echelle-creative-agents.md) |

@@ -143,6 +143,7 @@ impl CompositionAspectRatio {
         Self::from_dimensions(width, height).is_some()
     }
 
+    #[cfg(test)]
     pub fn label(self) -> &'static str {
         match self {
             Self::Landscape16x9 => "16:9 · Paysage",
@@ -577,6 +578,7 @@ pub struct GraphicClip {
 impl GraphicClip {
     /// Project the graphic into the established motion painter's input for one render pass.
     /// The projection is transient; the composition continues to store a `GraphicClip`.
+    #[allow(dead_code)]
     pub fn as_motion_layer(&self) -> TextClip {
         TextClip {
             clip_id: self.clip_id.clone(),
@@ -1450,6 +1452,7 @@ impl Composition {
         self.aspect_ratio = Some(aspect_ratio);
     }
 
+    #[cfg(test)]
     pub fn should_adopt_first_visual_media_canvas(&self) -> bool {
         self.aspect_ratio.is_none()
             && self.width == 1920
@@ -1726,7 +1729,8 @@ impl Composition {
                 .any(|sequencer| sequencer.track_id == track_id)
     }
 
-    /// Identifiants de tous les calques posés sur une piste, quel que soit leur type.
+    /// Pistes d’un gabarit motion ou quiz repliées sous leur piste maître : la timeline ne les montre pas.
+    #[cfg(test)]
     fn clip_ids_on_track(&self, track_id: &str) -> Vec<&str> {
         self.video_clips
             .iter()
@@ -1771,11 +1775,7 @@ impl Composition {
             .collect()
     }
 
-    /// Pistes d’un gabarit motion ou quiz repliées sous leur piste maître : la timeline ne les montre pas.
-    ///
-    /// Une piste ne se plie que lorsque tout ce qu’elle porte appartient à des gabarits repliés.
-    /// Deux dépôts du même gabarit partagent leurs pistes, et un calque posé à la main sur l’une
-    /// d’elles survivrait sinon au pli d’un gabarit voisin.
+    #[cfg(test)]
     pub fn folded_template_hidden_track_ids(&self) -> HashSet<String> {
         let folded: Vec<&TemplateInstanceMetadata> = self
             .template_instances
@@ -1806,49 +1806,6 @@ impl Composition {
             })
             .map(|track| track.track_id.clone())
             .collect()
-    }
-
-    /// Pistes représentées par une ligne de timeline : la piste elle-même et,
-    /// lorsqu’elle porte le calque maître d’un gabarit replié, les pistes
-    /// masquées sous ce pli.
-    pub fn timeline_row_controlled_track_ids(&self, track_id: &str) -> Vec<String> {
-        let mut ids = vec![track_id.to_owned()];
-        let hidden = self.folded_template_hidden_track_ids();
-        if hidden.is_empty() {
-            return ids;
-        }
-        let folded_subtracks: HashSet<&str> = self
-            .template_instances
-            .iter()
-            .filter(|instance| {
-                instance.is_collapsed
-                    && self
-                        .clip_timing_on_track(&instance.master_clip_id)
-                        .is_some_and(|(_, _, owner_track_id)| owner_track_id == track_id)
-            })
-            .flat_map(|instance| instance.track_ids.values().map(String::as_str))
-            .filter(|sub_track_id| *sub_track_id != track_id && hidden.contains(*sub_track_id))
-            .collect();
-        if folded_subtracks.is_empty() {
-            return ids;
-        }
-        for candidate in &self.tracks {
-            if folded_subtracks.contains(candidate.track_id.as_str()) {
-                ids.push(candidate.track_id.clone());
-            }
-        }
-        ids
-    }
-
-    /// Visibilité effective d’une ligne de timeline : une ligne de gabarit
-    /// replié reste considérée visible tant qu’au moins un de ses calques
-    /// repliés est affiché.
-    pub fn timeline_row_effective_visible(&self, track_id: &str) -> bool {
-        let controlled = self.timeline_row_controlled_track_ids(track_id);
-        self.tracks
-            .iter()
-            .filter(|track| controlled.iter().any(|id| id == &track.track_id))
-            .any(|track| track.visible)
     }
 
     /// Gabarit motion ou quiz porté par une piste, qu’il soit plié ou déplié.
@@ -2088,6 +2045,7 @@ impl Composition {
             .unwrap_or_default()
     }
 
+    #[cfg(test)]
     pub fn clip_variation_is_enabled(&self, clip_id: &str, variation: ClipVisualVariation) -> bool {
         match variation {
             ClipVisualVariation::FlipHorizontal => {
@@ -3948,5 +3906,48 @@ mod tests {
             Some(&super::CompositionBlendMode::Screen)
         );
         assert_eq!(decoded.transform_groups.len(), 1);
+    }
+
+    #[test]
+    fn pixijs_and_hyperframes_share_supported_procedural_motion_patterns() {
+        let pixi = include_str!("composition-renderer.js");
+        let hyperframes = include_str!("../../../../tools/studio-hyperframes-scene.mjs");
+        for pattern in [
+            "paper_grain_backdrop",
+            "angled_neon_badge",
+            "terminal_window",
+            "typewriter_code",
+        ] {
+            assert!(
+                pixi.contains(pattern),
+                "composition-renderer.js must support procedural pattern {pattern}"
+            );
+            assert!(
+                hyperframes.contains(pattern),
+                "studio-hyperframes-scene.mjs must support procedural pattern {pattern}"
+            );
+        }
+    }
+
+    #[test]
+    fn pixijs_and_hyperframes_share_kinetic_headline_visual_tokens() {
+        let pixi = include_str!("composition-renderer.js");
+        let hyperframes = include_str!("../../../../tools/studio-hyperframes-scene.mjs");
+        for token in [
+            "(-2.2 * Math.PI) / 180",
+            "#0a0c10",
+            "#ffd166",
+            "#ffffff",
+            "size * 1.5",
+        ] {
+            assert!(
+                pixi.contains(token),
+                "composition-renderer.js missing kinetic_headline token {token}"
+            );
+            assert!(
+                hyperframes.contains(token),
+                "studio-hyperframes-scene.mjs missing kinetic_headline token {token}"
+            );
+        }
     }
 }

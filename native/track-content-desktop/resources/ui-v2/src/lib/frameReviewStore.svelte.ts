@@ -22,6 +22,7 @@ interface FrameReviewCacheEntry {
   timelineTracks: TimelineTrackSummary[];
   captureSources: VideoCaptureSource[];
   fetchedAt: number;
+  compositionRevision: number;
 }
 
 export class FrameReviewStore {
@@ -59,6 +60,30 @@ export class FrameReviewStore {
   timelineHeight = $state(270);
 
   private cache = new Map<string, FrameReviewCacheEntry>();
+  private eventSubscribed = false;
+
+  private initRealtimeSync(): void {
+    if (this.eventSubscribed) return;
+    this.eventSubscribed = true;
+    bridge.onEvent((event, payload) => {
+      if (event !== 'studio.composition.updated') return;
+      const msg = (payload && typeof payload === 'object' ? payload : {}) as { projectId?: string };
+      for (const k of this.cache.keys()) {
+        if (!msg.projectId || k.startsWith(`${msg.projectId}::`)) {
+          this.cache.delete(k);
+        }
+      }
+      if (
+        (!msg.projectId || msg.projectId === app.activeProject.projectId) &&
+        app.isStudio &&
+        app.studioView === 'frame_review' &&
+        !this.extracting &&
+        !studio.timelineDragActive
+      ) {
+        void this.refreshTimeline();
+      }
+    });
+  }
   private activeKey = '';
   private inFlightKey: string | null = null;
   private inFlightPromise: Promise<void> | null = null;
@@ -86,6 +111,7 @@ export class FrameReviewStore {
       timelineTracks: this.timelineTracks,
       captureSources: this.captureSources,
       fetchedAt: Date.now(),
+      compositionRevision: studio.activeComp?.revision ?? -1,
     });
   }
 
@@ -94,6 +120,7 @@ export class FrameReviewStore {
     compositionId = studio.activeCompId,
     force = false,
   ): Promise<void> {
+    this.initRealtimeSync();
     const pid = projectId.trim();
     if (!pid) return;
     const key = `${pid}::${compositionId || ''}`;
@@ -117,7 +144,8 @@ export class FrameReviewStore {
       }
     }
 
-    if (!force && cached && Date.now() - cached.fetchedAt < CACHE_FRESH_MS) {
+    const currentRev = studio.activeComp?.revision ?? -1;
+    if (!force && cached && cached.compositionRevision === currentRev && Date.now() - cached.fetchedAt < CACHE_FRESH_MS) {
       return;
     }
     if (this.inFlightPromise && this.inFlightKey === key) {

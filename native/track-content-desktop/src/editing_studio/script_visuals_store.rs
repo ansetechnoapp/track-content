@@ -455,6 +455,7 @@ impl StudioStore {
     }
 
     #[cfg(test)]
+    #[cfg(test)]
     pub fn script_visual_document_identity(
         &self,
         project_id: &str,
@@ -462,6 +463,7 @@ impl StudioStore {
         self.script_visual_document_identity_for_composition(project_id, None)
     }
 
+    #[cfg(test)]
     pub fn script_visual_document_identity_for_composition(
         &self,
         project_id: &str,
@@ -532,6 +534,7 @@ impl StudioStore {
         )
     }
 
+    #[cfg(test)]
     pub fn list_script_visual_documents(
         &self,
         project_id: &str,

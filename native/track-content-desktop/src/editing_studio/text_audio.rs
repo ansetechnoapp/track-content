@@ -70,6 +70,7 @@ pub enum PassageReviewState {
     Reviewed,
 }
 
+#[cfg(test)]
 impl PassageReviewState {
     pub fn label(self) -> &'static str {
         match self {
@@ -309,6 +310,7 @@ pub enum TextRecipe {
     FrameReveal,
 }
 
+#[cfg(test)]
 impl TextRecipe {
     pub fn all() -> [Self; 6] {
         [
@@ -319,25 +321,6 @@ impl TextRecipe {
             Self::WordEmphasis,
             Self::FrameReveal,
         ]
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Fade => "Fondu",
-            Self::Slide => "Glissement",
-            Self::GroupReveal => "Par groupe",
-            Self::WordReveal => "Mot à mot",
-            Self::WordEmphasis => "Emphase mot",
-            Self::FrameReveal => "Cadre",
-        }
-    }
-
-    pub fn category_label(self) -> &'static str {
-        match self {
-            Self::Fade | Self::Slide => "Entrée",
-            Self::GroupReveal | Self::WordReveal | Self::WordEmphasis => "Mot / Groupe",
-            Self::FrameReveal => "Cadre",
-        }
     }
 }
 

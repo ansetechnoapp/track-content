@@ -57,16 +57,6 @@ impl ArtifactCreativeRole {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CodeArtifactCategoryFilter {
-    #[default]
-    All,
-    Code,
-    PurgeableTemp,
-    Orphans,
-    ActiveTimeline,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "status")]
 pub enum ArtifactLifecycleStatus {

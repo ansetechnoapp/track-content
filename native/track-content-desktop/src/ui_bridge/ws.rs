@@ -39,6 +39,13 @@ impl EventHub {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         subscribers.retain(|tx| tx.send(serialized.clone()).is_ok());
     }
+
+    pub fn client_count(&self) -> usize {
+        self.subscribers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    }
 }
 
 #[cfg(windows)]

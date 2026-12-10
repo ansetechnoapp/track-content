@@ -1,7 +1,7 @@
 use base64::Engine as _;
 use serde_json::{Value, json};
 
-use crate::app::{ComparisonExampleTarget, ComparisonShareReceipt, share_comparison_bundle_sync};
+use crate::services::context_share::{ComparisonExampleTarget, ComparisonShareReceipt, share_comparison_bundle_sync};
 use crate::editing_studio::{
     CompositionAsset, Composition, ReferenceMediaCandidate, ReferenceMediaOrigin,
     StudioStore, import_reference_file, scan_reference_catalog,

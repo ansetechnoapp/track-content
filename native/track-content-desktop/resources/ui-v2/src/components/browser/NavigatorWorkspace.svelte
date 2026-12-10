@@ -49,6 +49,7 @@
   const externalOverlayActive = $derived(
     app.popover !== null ||
       app.createModalOpen ||
+      app.commandPaletteOpen ||
       app.sidebarHoverOpen ||
       studioModalOverlayActive ||
       (mode === 'screen' && app.workPanelExpanded),
@@ -65,14 +66,16 @@
   );
 
   const preparingTimedOut = $derived(
-    presentationPhase === 'preparing' && phaseElapsedMs >= (isColdRestore ? 10_000 : 5_000),
+    presentationPhase === 'preparing' && phaseElapsedMs >= (isColdRestore ? 22_000 : 12_000),
   );
 
   const hiddenRetrySuggested = $derived(
     presentationPhase === 'hidden' &&
       !overlayHidden &&
-      phaseElapsedMs >= 4_500,
+      phaseElapsedMs >= 8_000,
   );
+
+  const showWarmTransitionOverlay = $derived(isColdRestore || phaseElapsedMs >= 280);
 
   const hiddenStateMessage = $derived.by(() => {
     const raw = (browser.snapshot?.flow.status || '').trim();
@@ -142,6 +145,7 @@
     app.sidebarOpen;
     app.popover;
     app.createModalOpen;
+    app.commandPaletteOpen;
     app.sidebarHoverOpen;
     app.workPanelVisible;
     app.workPanelActiveTab;
@@ -292,7 +296,7 @@
               operationId: null,
             };
           } else {
-            window.dispatchEvent(new CustomEvent('track-content-open-project-selector'));
+            app.openProjectsSidebar();
           }
         }}>
           {browser.snapshot?.flow.targetProject || app.activeProject.projectId ? 'Médias' : 'Choisir un projet'}
@@ -345,7 +349,7 @@
         <button onclick={() => browser.call('browser.media.reverify')}>Vérifier à nouveau</button>
       </div>
     {/if}
-    {#if browser.snapshot?.flow.nativeNavigationReady === false}
+    {#if browser.snapshot?.flow.nativeNavigationReady === false && presentationPhase === 'visible'}
       <div class="fallback-nav">
         <button onclick={() => browser.call('browser.nav', { action: 'back' })}>Retour</button>
         <button onclick={() => browser.call('browser.nav', { action: 'forward' })}>Avancer</button>
@@ -359,17 +363,19 @@
       bind:this={viewportSlot}
     >
       {#if presentationPhase === 'preparing'}
-        <div class="viewport-state">
-          <span class="spinner"></span>
-          <strong>
-            {preparingTimedOut
-              ? 'Le navigateur met du temps à démarrer.'
-              : 'Initialisation du navigateur…'}
-          </strong>
-          {#if preparingTimedOut}
-            <button onclick={retryBrowserPresentation}>Relancer</button>
-          {/if}
-        </div>
+        {#if showWarmTransitionOverlay}
+          <div class="viewport-state">
+            <span class="spinner"></span>
+            <strong>
+              {preparingTimedOut
+                ? 'Le navigateur met du temps à démarrer.'
+                : 'Initialisation du navigateur…'}
+            </strong>
+            {#if preparingTimedOut}
+              <button onclick={retryBrowserPresentation}>Relancer</button>
+            {/if}
+          </div>
+        {/if}
       {:else if presentationPhase === 'error'}
         <div class="viewport-state">
           <strong>Le navigateur n’a pas pu s’afficher.</strong>
@@ -377,13 +383,15 @@
           <button onclick={retryBrowserPresentation}>Relancer</button>
         </div>
       {:else if presentationPhase === 'hidden' && !overlayHidden}
-        <div class="viewport-state">
-          <span class="spinner"></span>
-          <strong>{hiddenStateMessage}</strong>
-          {#if hiddenRetrySuggested}
-            <button onclick={retryBrowserPresentation}>Relancer</button>
-          {/if}
-        </div>
+        {#if showWarmTransitionOverlay}
+          <div class="viewport-state">
+            <span class="spinner"></span>
+            <strong>{hiddenStateMessage}</strong>
+            {#if hiddenRetrySuggested}
+              <button onclick={retryBrowserPresentation}>Relancer</button>
+            {/if}
+          </div>
+        {/if}
       {:else if presentationPhase === 'hidden' && overlayHidden}
         <div class="viewport-state overlay-paused" aria-hidden="true"></div>
       {/if}

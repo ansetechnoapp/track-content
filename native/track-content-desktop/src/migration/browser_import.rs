@@ -1,19 +1,27 @@
 //! Lecture et import des archives de stockage navigateur (localStorage, IndexedDB, runs & blobs).
 
-use super::{
-    BrowserImportPreview, BrowserImportReport, current_time_ms, parse_iso_timestamp_ms, sha256,
-};
+use super::{BrowserImportPreview, sha256};
+#[cfg(test)]
+use super::{BrowserImportReport, current_time_ms, parse_iso_timestamp_ms};
 use crate::storage::Database;
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+#[cfg(test)]
+use rusqlite::TransactionBehavior;
+use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs::{self, OpenOptions};
+#[cfg(test)]
+use std::collections::HashMap;
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+#[cfg(test)]
+use std::fs::OpenOptions;
+#[cfg(test)]
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const MAX_BROWSER_EXPORT_BYTES: u64 = 512 * 1024 * 1024;
 const TOOLS_STATE_STORAGE_KEY: &str = "track-content:tools-state:v1";
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BrowserToolRunImport {
     Imported,
@@ -23,6 +31,7 @@ enum BrowserToolRunImport {
     Blocked,
 }
 
+#[cfg(test)]
 #[derive(Debug)]
 struct ExistingBrowserOperation {
     project_id: String,
@@ -50,6 +59,7 @@ struct BrowserSnapshot {
     embedded_binary_bytes: u64,
 }
 
+#[cfg(test)]
 #[derive(Clone)]
 struct BrowserBinaryFile {
     sha256: String,
@@ -58,6 +68,7 @@ struct BrowserBinaryFile {
     storage_ref: String,
 }
 
+#[cfg(test)]
 struct BrowserStorageEntry {
     storage_kind: String,
     database_name: String,
@@ -67,12 +78,14 @@ struct BrowserStorageEntry {
     value: Value,
 }
 
+#[cfg(test)]
 #[derive(Default)]
 pub(super) struct BrowserBinaryCleanup {
     created_files: Vec<PathBuf>,
     committed: bool,
 }
 
+#[cfg(test)]
 impl BrowserBinaryCleanup {
     pub(super) fn track_created_file(&mut self, path: PathBuf) {
         self.created_files.push(path);
@@ -126,6 +139,7 @@ impl BrowserBinaryCleanup {
     }
 }
 
+#[cfg(test)]
 impl Drop for BrowserBinaryCleanup {
     fn drop(&mut self) {
         if self.committed {
@@ -159,6 +173,7 @@ fn browser_tool_runs(local_storage: &BTreeMap<String, String>) -> Result<Vec<Val
     }
 }
 
+#[cfg(test)]
 fn browser_imported_run_outputs(
     run: &Value,
     run_fingerprint: &str,
@@ -188,6 +203,7 @@ fn browser_imported_run_outputs(
     outputs
 }
 
+#[cfg(test)]
 fn browser_run_version(
     run: Value,
     run_fingerprint: &str,
@@ -202,12 +218,14 @@ fn browser_run_version(
     })
 }
 
+#[cfg(test)]
 fn browser_run_updated_at(run: &Value) -> Option<i64> {
     run.get("updatedAt")
         .and_then(Value::as_str)
         .and_then(parse_iso_timestamp_ms)
 }
 
+#[cfg(test)]
 fn existing_operation_version(operation: &ExistingBrowserOperation) -> Value {
     serde_json::json!({
         "version_kind": "existing-desktop-operation",
@@ -226,6 +244,7 @@ fn existing_operation_version(operation: &ExistingBrowserOperation) -> Value {
     })
 }
 
+#[cfg(test)]
 fn insert_browser_tool_run(
     transaction: &rusqlite::Transaction<'_>,
     run: &Value,
@@ -759,6 +778,7 @@ fn read_browser_snapshot(path: &Path) -> Result<BrowserSnapshot, String> {
     })
 }
 
+#[cfg(test)]
 fn persist_browser_indexed_schema(
     transaction: &rusqlite::Transaction<'_>,
     snapshot: &BrowserSnapshot,
@@ -836,6 +856,7 @@ fn persist_browser_indexed_schema(
     Ok((databases_imported, stores_imported))
 }
 
+#[cfg(test)]
 fn base64_decode(value: &str) -> Result<Vec<u8>, String> {
     let mut output = Vec::with_capacity(value.len() * 3 / 4);
     let mut block = [0u8; 4];
@@ -872,6 +893,7 @@ fn base64_decode(value: &str) -> Result<Vec<u8>, String> {
     Ok(output)
 }
 
+#[cfg(test)]
 fn persist_binary(
     value: &mut Value,
     root: &Path,
@@ -1101,6 +1123,7 @@ impl Database {
         })
     }
 
+    #[cfg(test)]
     pub fn apply_browser_import(
         &mut self,
         path: &Path,

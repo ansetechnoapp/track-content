@@ -24,16 +24,6 @@ pub enum VisualTimingBasis {
     Imported,
 }
 
-impl VisualTimingBasis {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Manual => "manuel",
-            Self::Estimated => "estimé",
-            Self::Imported => "importé",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum VisualDecision {
@@ -80,15 +70,6 @@ pub enum ScriptVisualPlacementReviewState {
 }
 
 impl VisualCandidateKind {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Idea => "Idée",
-            Self::Reference => "Référence",
-            Self::Image => "Image locale",
-            Self::Video => "Vidéo locale",
-        }
-    }
-
     pub fn can_transfer(self) -> bool {
         matches!(self, Self::Image | Self::Video)
     }
@@ -331,6 +312,7 @@ pub struct ScriptVisualDocument {
 }
 
 impl ScriptVisualDocument {
+    #[cfg(test)]
     pub fn new(project_id: &str) -> Self {
         Self::new_for_composition(project_id, None)
     }
@@ -696,49 +678,6 @@ impl ScriptVisualDocument {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ScriptVisualToken {
-    pub start_char: usize,
-    pub end_char: usize,
-    pub text: String,
-}
-
-/// Split words without normalizing the source, so saved offsets remain reversible.
-pub fn tokenize_script(text: &str) -> Vec<ScriptVisualToken> {
-    let chars = text.chars().collect::<Vec<_>>();
-    let mut tokens = Vec::new();
-    let mut index = 0;
-    while index < chars.len() {
-        if !is_word_char(chars[index]) {
-            index += 1;
-            continue;
-        }
-        let start = index;
-        index += 1;
-        while index < chars.len() {
-            if is_word_char(chars[index]) {
-                index += 1;
-                continue;
-            }
-            let internal_joiner = matches!(chars[index], '\'' | '’' | '-' | '‐' | '‑')
-                && index + 1 < chars.len()
-                && is_word_char(chars[index - 1])
-                && is_word_char(chars[index + 1]);
-            if internal_joiner {
-                index += 1;
-            } else {
-                break;
-            }
-        }
-        tokens.push(ScriptVisualToken {
-            start_char: start,
-            end_char: index,
-            text: chars[start..index].iter().collect(),
-        });
-    }
-    tokens
-}
-
 pub fn char_slice(text: &str, start_char: usize, end_char: usize) -> Option<String> {
     if start_char >= end_char {
         return None;
@@ -746,10 +685,6 @@ pub fn char_slice(text: &str, start_char: usize, end_char: usize) -> Option<Stri
     let chars = text.chars().skip(start_char).take(end_char - start_char);
     let result = chars.collect::<String>();
     (result.chars().count() == end_char - start_char).then_some(result)
-}
-
-fn is_word_char(character: char) -> bool {
-    character.is_alphanumeric() || matches!(character as u32, 0x0300..=0x036F)
 }
 
 pub(crate) fn is_sha256(value: &str) -> bool {

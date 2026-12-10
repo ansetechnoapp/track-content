@@ -1,52 +1,22 @@
 //! Workspace activity controls lifetime; overlays only mask the native viewport.
 use super::FlowBrowser;
+#[cfg(test)]
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Presentation {
-    pub workspace_active: bool,
     pub viewport_visible: bool,
 }
 
 impl Presentation {
     pub fn new(workspace_active: bool, viewport_visible: bool) -> Self {
         Self {
-            workspace_active,
             viewport_visible: workspace_active && viewport_visible,
         }
     }
 }
 
 impl FlowBrowser {
-    pub(in crate::sites) fn presentation_phase(&self) -> super::embed::protocol::PresentationPhase {
-        self.session
-            .as_ref()
-            .map(|session| session.component.presentation_phase())
-            .unwrap_or_default()
-    }
-
-    pub(in crate::sites) fn presentation_preparing_time_remaining(
-        &self,
-    ) -> Option<std::time::Duration> {
-        self.session
-            .as_ref()
-            .and_then(|session| session.component.presentation_preparing_time_remaining())
-    }
-
-    pub(in crate::sites) fn presentation_error(&self) -> Option<&str> {
-        self.session
-            .as_ref()
-            .and_then(|session| session.component.presentation_error())
-    }
-
-    pub(in crate::sites) fn presentation_start_in_progress(&self) -> bool {
-        self.startup_task.is_some()
-            || self.pending_open
-            || self.pending_snapshot_io.is_some()
-            || self.snapshot_io_task.is_some()
-            || self.snapshot_restore_generation.is_some()
-    }
-
     pub(in crate::sites) fn pending_open_url(&self) -> Option<&str> {
         if self.pending_open && !self.requested_url.trim().is_empty() {
             Some(&self.requested_url)
@@ -55,14 +25,7 @@ impl FlowBrowser {
         }
     }
 
-    pub(in crate::sites) fn retry_presentation(&mut self) -> Result<(), String> {
-        self.session
-            .as_mut()
-            .ok_or_else(|| "Le navigateur n’a pas encore de vue à relancer.".to_owned())?
-            .component
-            .retry_presentation()
-    }
-
+    #[cfg(test)]
     pub(in crate::sites) fn lifecycle_diagnostics(&self) -> Value {
         let session = self.session.as_ref();
         let background_ready = self.background_requested
@@ -101,7 +64,6 @@ impl FlowBrowser {
             "controlled": self.controlled,
             "background_requested": self.background_requested,
             "background_ready": background_ready,
-            "workspace_active": self.presentation.workspace_active,
             "viewport_visible": self.presentation.viewport_visible,
             "local_tools_menu_open": session
                 .map(|session| session.component.requested_bounds().local_tools_menu_open)
@@ -178,7 +140,7 @@ mod tests {
             ..FlowBrowser::default()
         };
         browser
-            .poll_session_start(true, &eframe::egui::Context::default())
+            .poll_session_start(true, &crate::host_window::HostWakeup::noop())
             .unwrap();
         assert_eq!(browser.session_generation, 7);
         assert!(!canceled.load(Ordering::Acquire));
@@ -186,7 +148,7 @@ mod tests {
 
         // Leaving the workspace keeps an explicit hidden browser request alive.
         browser
-            .poll_session_start(true, &eframe::egui::Context::default())
+            .poll_session_start(true, &crate::host_window::HostWakeup::noop())
             .unwrap();
         assert_eq!(browser.session_generation, 7);
         assert!(!canceled.load(Ordering::Acquire));

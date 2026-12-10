@@ -1927,35 +1927,14 @@ mod tests {
         }
     }
 
-    static PROJECT_ROOT_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     struct ProjectRootEnvironment {
-        previous: Option<std::ffi::OsString>,
-        _guard: std::sync::MutexGuard<'static, ()>,
+        _guard: crate::project_root::test_env::ProjectRootEnvGuard,
     }
 
     impl ProjectRootEnvironment {
         fn use_root(root: &Path) -> Self {
-            let guard = PROJECT_ROOT_ENV_LOCK
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let previous = std::env::var_os("TRACK_CONTENT_PROJECT_ROOT");
-            unsafe { std::env::set_var("TRACK_CONTENT_PROJECT_ROOT", root) };
             Self {
-                previous,
-                _guard: guard,
-            }
-        }
-    }
-
-    impl Drop for ProjectRootEnvironment {
-        fn drop(&mut self) {
-            unsafe {
-                if let Some(previous) = self.previous.take() {
-                    std::env::set_var("TRACK_CONTENT_PROJECT_ROOT", previous);
-                } else {
-                    std::env::remove_var("TRACK_CONTENT_PROJECT_ROOT");
-                }
+                _guard: crate::project_root::test_env::ProjectRootEnvGuard::set(root),
             }
         }
     }

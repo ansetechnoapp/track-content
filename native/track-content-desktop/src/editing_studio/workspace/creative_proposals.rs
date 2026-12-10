@@ -271,8 +271,7 @@ pub struct AppliedProposal {
 }
 
 impl StudioStore {
-    /// Resolves the two files belonging to a recorded proposal preview and
-    /// refuses paths that escape the managed Desktop preview directory.
+    #[cfg(test)]
     pub fn proposal_preview_artifacts(
         &self,
         project_id: &str,
@@ -333,8 +332,7 @@ impl StudioStore {
             .setting_text(&active_key(project_id, composition_id))
     }
 
-    /// Renvoie le lot actif de la composition, ou `None` si le pointeur est
-    /// absent, périmé ou ne pointe plus vers un lot actif.
+    #[cfg(test)]
     pub fn active_proposal_set(
         &self,
         project_id: &str,

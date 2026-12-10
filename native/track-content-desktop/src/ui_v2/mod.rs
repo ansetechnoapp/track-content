@@ -1,10 +1,19 @@
-//! Native WebView2 host (`wry`) for Track Content Desktop UI v2 (opt-in via `--ui=v2`; `egui` remains default).
+//! Native WebView2 host (`wry` + `tao`) for Track Content Desktop UI v2.
 
+pub(crate) mod agent_live;
+pub(crate) mod agent_live_osr;
+pub(crate) mod agent_live_studio;
 mod cef_compositor;
+mod host_cef_slot;
+pub(crate) mod native_audio_host;
 mod window_drag;
 
+use crate::host_window::{HostRect, HostUserEvent, HostWakeup};
 use crate::ui_bridge::{UiBridgeServer, protocol::WindowCommand};
-use eframe::egui;
+use std::time::{Duration, Instant};
+use tao::event::{Event, StartCause, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoopBuilder};
+use tao::window::{Fullscreen, Window, WindowBuilder};
 
 /// Enforces strict screen ownership for the Sites CEF browser viewport across
 /// all 9 screens so a stale `screen` rect can never leak outside `browser` and
@@ -17,36 +26,69 @@ fn browser_screen_allows_mode(active_screen: &str, mode: &str) -> bool {
     }
 }
 
-pub fn run(dev_url: Option<String>) -> eframe::Result {
-    let bridge = match UiBridgeServer::start() {
-        Ok(server) => server,
-        Err(error) => {
-            eprintln!("Démarrage du serveur UI v2 impossible : {error}");
-            std::process::exit(1);
-        }
-    };
+fn current_host_metrics(window: &Window) -> (HostRect, f32) {
+    let scale = window.scale_factor().max(0.5) as f32;
+    let logical = window.inner_size().to_logical::<f32>(f64::from(scale));
+    (
+        HostRect::from_min_size(0.0, 0.0, logical.width.max(1.0), logical.height.max(1.0)),
+        scale,
+    )
+}
+
+pub fn run(dev_url: Option<String>) -> Result<(), String> {
+    let bridge = UiBridgeServer::start()
+        .map_err(|error| format!("Démarrage du serveur UI v2 impossible : {error}"))?;
     let entry_url = bridge.entry_url(dev_url.as_deref());
 
-    let mut viewport = egui::ViewportBuilder::default()
+    let event_loop = EventLoopBuilder::<HostUserEvent>::with_user_event().build();
+    let wakeup = HostWakeup::from_proxy(event_loop.create_proxy());
+
+    let mut builder = WindowBuilder::new()
         .with_title("Track Content Desktop")
-        .with_inner_size([1360.0, 860.0])
-        .with_min_inner_size([980.0, 680.0]);
+        .with_inner_size(tao::dpi::LogicalSize::new(1360.0_f64, 860.0_f64))
+        .with_min_inner_size(tao::dpi::LogicalSize::new(980.0_f64, 680.0_f64));
     #[cfg(windows)]
     {
-        viewport = viewport.with_decorations(false);
+        builder = builder.with_decorations(false);
     }
-    let options = eframe::NativeOptions {
-        viewport,
-        ..Default::default()
-    };
+    let window = builder
+        .build(&event_loop)
+        .map_err(|error| format!("Impossible de créer la fenêtre principale : {error}"))?;
 
-    eframe::run_native(
-        "Track Content Desktop",
-        options,
-        Box::new(move |_creation_context| {
-            Ok(Box::new(UiV2HostApp::new(bridge, entry_url)))
-        }),
-    )
+    let mut app = UiV2HostApp::new(bridge, entry_url);
+
+    event_loop.run(move |event, _, control_flow| match event {
+        Event::WindowEvent {
+            event: WindowEvent::CloseRequested,
+            ..
+        } => {
+            app.shutdown_surfaces();
+            *control_flow = ControlFlow::Exit;
+        }
+        Event::WindowEvent {
+            event: WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. },
+            ..
+        } => {
+            let (should_close, repaint_ms) = app.tick(&window, &wakeup);
+            if should_close {
+                *control_flow = ControlFlow::Exit;
+            } else {
+                *control_flow =
+                    ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(repaint_ms));
+            }
+        }
+        Event::NewEvents(StartCause::Init | StartCause::ResumeTimeReached { .. })
+        | Event::UserEvent(HostUserEvent::Wakeup) => {
+            let (should_close, repaint_ms) = app.tick(&window, &wakeup);
+            if should_close {
+                *control_flow = ControlFlow::Exit;
+            } else {
+                *control_flow =
+                    ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(repaint_ms));
+            }
+        }
+        _ => {}
+    });
 }
 
 struct UiV2HostApp {
@@ -56,6 +98,7 @@ struct UiV2HostApp {
     hyperframes_workspace: crate::hyperframes_studio::Workspace,
     terminal_workspace: crate::terminal::Workspace,
     webview_host: crate::webview_host::EmbeddedWebViewHost,
+    agent_live: agent_live::AgentLiveBridge,
     hyperframes_state: crate::ui_bridge::hyperframes::SharedHyperframesHostState,
     last_active_project_id: String,
     last_active_screen: String,
@@ -64,15 +107,21 @@ struct UiV2HostApp {
     #[cfg(windows)]
     webview: Option<wry::WebView>,
     #[cfg(windows)]
-    last_rect: Option<egui::Rect>,
+    last_rect: Option<HostRect>,
     #[cfg(windows)]
     init_error: Option<String>,
     #[cfg(windows)]
+    init_error_reported: bool,
+    #[cfg(windows)]
     cef_compositor: cef_compositor::CefWebViewCompositor,
+    #[cfg(windows)]
+    hyperframes_slot: host_cef_slot::HostCefSlot,
 }
 
 impl UiV2HostApp {
     fn new(bridge: UiBridgeServer, entry_url: String) -> Self {
+        #[cfg(windows)]
+        crate::sites::prewarm_cef_runtime_validation();
         #[cfg(windows)]
         let web_context = crate::desktop_data::root()
             .ok()
@@ -85,6 +134,7 @@ impl UiV2HostApp {
             hyperframes_workspace: crate::hyperframes_studio::Workspace::default(),
             terminal_workspace: crate::terminal::Workspace::default(),
             webview_host: crate::webview_host::EmbeddedWebViewHost::default(),
+            agent_live: agent_live::AgentLiveBridge::new(),
             hyperframes_state,
             last_active_project_id: String::new(),
             last_active_screen: String::new(),
@@ -97,16 +147,29 @@ impl UiV2HostApp {
             #[cfg(windows)]
             init_error: None,
             #[cfg(windows)]
+            init_error_reported: false,
+            #[cfg(windows)]
             cef_compositor: cef_compositor::CefWebViewCompositor::default(),
+            #[cfg(windows)]
+            hyperframes_slot: host_cef_slot::HostCefSlot::default(),
         }
     }
 
+    fn shutdown_surfaces(&mut self) {
+        self.agent_live.shutdown();
+        self.hyperframes_workspace.stop_owned_previews();
+        self.webview_host
+            .close_cef(crate::webview_host::Surface::HyperframesStudio);
+        self.webview_host
+            .close_cef(crate::webview_host::Surface::Sites);
+    }
+
     #[cfg(windows)]
-    fn ensure_webview(&mut self, frame: &eframe::Frame, rect: egui::Rect) {
+    fn ensure_webview(&mut self, window: &Window, rect: HostRect) {
         if self.webview.is_some() || self.init_error.is_some() {
             return;
         }
-        let children_before = cef_compositor::CefWebViewCompositor::snapshot_direct_children(frame);
+        let children_before = cef_compositor::CefWebViewCompositor::snapshot_direct_children(window);
         let bounds = crate::webview_host::browser_bounds(rect);
         let builder = if let Some(context) = self.web_context.as_mut() {
             wry::WebViewBuilder::new_with_web_context(context)
@@ -119,13 +182,13 @@ impl UiV2HostApp {
             .with_background_color((20, 20, 20, 255))
             .with_hotkeys_zoom(true)
             .with_devtools(cfg!(debug_assertions))
-            .build_as_child(frame)
+            .build_as_child(window)
         {
             Ok(view) => {
                 self.webview = Some(view);
                 self.last_rect = Some(rect);
                 self.cef_compositor
-                    .register_webview_child(frame, &children_before);
+                    .register_webview_child(window, &children_before);
             }
             Err(error) => {
                 self.init_error = Some(format!(
@@ -134,46 +197,50 @@ impl UiV2HostApp {
             }
         }
     }
-}
 
-impl eframe::App for UiV2HostApp {
-    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        [20.0 / 255.0, 20.0 / 255.0, 20.0 / 255.0, 1.0]
-    }
-
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
+    fn tick(&mut self, window: &Window, wakeup: &HostWakeup) -> (bool, u64) {
+        let mut should_close = false;
         for command in self.bridge.drain_window_commands() {
             match command {
                 WindowCommand::Minimize => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                    window.set_minimized(true);
                 }
                 WindowCommand::ToggleMaximize => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                    window.set_maximized(!window.is_maximized());
                 }
                 WindowCommand::SetFullscreen(fullscreen) => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
+                    window.set_fullscreen(if fullscreen {
+                        Some(Fullscreen::Borderless(None))
+                    } else {
+                        None
+                    });
                 }
                 WindowCommand::Close => {
-                    self.hyperframes_workspace.stop_owned_previews();
-                    self.webview_host
-                        .close_cef(crate::webview_host::Surface::HyperframesStudio);
-                    self.webview_host
-                        .close_cef(crate::webview_host::Surface::Sites);
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    self.shutdown_surfaces();
+                    should_close = true;
                 }
                 WindowCommand::StartDrag => {
                     #[cfg(windows)]
-                    window_drag::start_native_drag(frame);
+                    window_drag::start_native_drag(window);
                     #[cfg(not(windows))]
-                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    let _ = window.drag_window();
                 }
             }
         }
 
+        if should_close {
+            return (true, 12);
+        }
+
+        let (host_rect, pixels_per_point) = current_host_metrics(window);
+
         // Read in-memory session state instead of opening SQLite 30x/sec on the UI thread.
         let active_project_id = self.bridge.active_project_id();
         let active_screen = self.bridge.active_screen();
+        #[cfg(windows)]
+        if active_screen != self.last_active_screen && active_screen != "hyperframes_studio" {
+            self.hyperframes_slot.hide_sync();
+        }
         if active_screen != self.last_active_screen {
             self.last_active_screen = active_screen.clone();
             #[cfg(windows)]
@@ -181,7 +248,7 @@ impl eframe::App for UiV2HostApp {
                 // Immediately clear cutouts and hide any foreign CEF child on
                 // the very first frame of a screen transition before polling.
                 self.cef_compositor
-                    .sync(frame, cef_compositor::CefCompositorTarget::None);
+                    .sync(window, cef_compositor::CefCompositorTarget::None);
             }
         }
         if active_project_id != self.last_active_project_id {
@@ -220,11 +287,30 @@ impl eframe::App for UiV2HostApp {
         // Pump all embedded CEF surfaces (HyperFrames Studio, CanvasRenderer, closing views)
         // every frame so IPC events, navigation states, and clean shutdowns never stall.
         #[cfg(windows)]
-        self.webview_host.poll_all_cef(ctx);
+        self.webview_host.poll_all_cef(wakeup);
 
-        let _ = self.sites_workspace.poll(ctx, &active_project_id);
+        self.agent_live.poll(
+            &self.bridge,
+            &mut self.sites_workspace,
+            &mut self.hyperframes_workspace,
+            #[cfg(windows)]
+            &mut self.webview_host,
+            #[cfg(windows)]
+            window,
+            host_rect,
+            pixels_per_point,
+            wakeup,
+        );
+        self.bridge
+            .native_audio()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .tick(wakeup, &active_project_id);
+
+        let _ = self.sites_workspace.poll(wakeup, &active_project_id);
         for command in self.bridge.drain_browser_commands() {
-            self.sites_workspace.execute_browser_ui_command(ctx, command);
+            self.sites_workspace
+                .execute_browser_ui_command(wakeup, command);
         }
         let viewport_request = self.bridge.browser_viewport_request();
         let browser_screen_allows =
@@ -233,22 +319,25 @@ impl eframe::App for UiV2HostApp {
             && viewport_request.visible
             && !viewport_request.overlay_occluding;
         let viewport_rect = viewport_request.rect.as_ref().map(|rect| {
-            egui::Rect::from_min_size(
-                egui::pos2(rect.x as f32, rect.y as f32),
-                egui::vec2(rect.width as f32, rect.height as f32),
+            HostRect::from_min_size(
+                rect.x as f32,
+                rect.y as f32,
+                rect.width as f32,
+                rect.height as f32,
             )
         });
         #[cfg(windows)]
         self.sites_workspace.sync_browser(
-            ctx,
-            frame,
+            wakeup,
+            window,
+            pixels_per_point,
             viewport_visible,
             viewport_rect,
             viewport_request.overlay_occluding,
             &mut self.webview_host,
         );
         #[cfg(not(windows))]
-        let _ = (&viewport_rect, viewport_visible);
+        let _ = (&viewport_rect, viewport_visible, pixels_per_point);
 
         let hyperframes_request = self
             .hyperframes_state
@@ -261,20 +350,41 @@ impl eframe::App for UiV2HostApp {
             && hyperframes_request.visible
             && !hyperframes_request.overlay_occluding;
         let hyperframes_rect = hyperframes_request.rect.as_ref().map(|rect| {
-            egui::Rect::from_min_size(
-                egui::pos2(rect.x as f32, rect.y as f32),
-                egui::vec2(rect.width as f32, rect.height as f32),
+            HostRect::from_min_size(
+                rect.x as f32,
+                rect.y as f32,
+                rect.width as f32,
+                rect.height as f32,
             )
         });
         #[cfg(windows)]
-        self.hyperframes_workspace.sync_browser(
-            ctx,
-            frame,
-            hyperframes_visible,
-            hyperframes_rect,
-            &mut self.terminal_workspace,
-            &mut self.webview_host,
-        );
+        let slot_hwnd = {
+            let hwnd = self.hyperframes_slot.ensure_created(window);
+            self.hyperframes_slot.sync_host_client_size(window);
+            hwnd
+        };
+        #[cfg(windows)]
+        if let Some(slot_handle) = self.hyperframes_slot.window_handle() {
+            self.hyperframes_workspace.sync_browser(
+                wakeup,
+                &slot_handle,
+                pixels_per_point,
+                hyperframes_visible,
+                hyperframes_rect,
+                &mut self.terminal_workspace,
+                &mut self.webview_host,
+            );
+        } else {
+            self.hyperframes_workspace.sync_browser(
+                wakeup,
+                window,
+                pixels_per_point,
+                hyperframes_visible,
+                hyperframes_rect,
+                &mut self.terminal_workspace,
+                &mut self.webview_host,
+            );
+        }
         #[cfg(not(windows))]
         let _ = (&hyperframes_rect, hyperframes_visible);
 
@@ -295,10 +405,9 @@ impl eframe::App for UiV2HostApp {
             }
         }
 
-        let host_rect = ctx.content_rect();
         #[cfg(windows)]
         {
-            self.ensure_webview(frame, host_rect);
+            self.ensure_webview(window, host_rect);
             if let Some(view) = self.webview.as_ref()
                 && self.last_rect != Some(host_rect)
             {
@@ -310,39 +419,58 @@ impl eframe::App for UiV2HostApp {
             let hf_identity = self
                 .webview_host
                 .cef_window_identity(crate::webview_host::Surface::HyperframesStudio);
+            let hyperframes_cutout = hyperframes_rect.and_then(|rect| {
+                let left = (rect.left * pixels_per_point).round() as i32;
+                let top = (rect.top * pixels_per_point).round() as i32;
+                let right = ((rect.left + rect.width) * pixels_per_point).round() as i32;
+                let bottom = ((rect.top + rect.height) * pixels_per_point).round() as i32;
+                (right > left && bottom > top).then_some(cef_compositor::PixelRect {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                })
+            });
             let cef_target = if hyperframes_visible
                 && self.hyperframes_workspace.is_ready_for_viewport()
+                && hf_identity.is_some()
+                && host_cef_slot::parent_is_exposed(window)
+                && let (Some(slot_hwnd), Some(cutout)) = (slot_hwnd, hyperframes_cutout)
             {
-                match hf_identity {
-                    Some((hwnd, pid)) => {
-                        cef_compositor::CefCompositorTarget::ExactChild { hwnd, pid }
-                    }
-                    None => cef_compositor::CefCompositorTarget::None,
-                }
-            } else if viewport_visible {
-                cef_compositor::CefCompositorTarget::SitesViewport {
-                    exclude_pid: hf_identity.map(|(_, pid)| pid),
+                self.hyperframes_slot.show_clipped_sync(cutout);
+                cef_compositor::CefCompositorTarget::HostSlot {
+                    slot_hwnd,
+                    cutout_in_parent: cutout,
                 }
             } else {
-                cef_compositor::CefCompositorTarget::None
+                self.hyperframes_slot.hide_sync();
+                if viewport_visible {
+                    cef_compositor::CefCompositorTarget::SitesViewport {
+                        exclude_pid: hf_identity.map(|(_, pid)| pid),
+                    }
+                } else {
+                    cef_compositor::CefCompositorTarget::None
+                }
             };
-            self.cef_compositor.sync(frame, cef_target);
-            if let Some(error) = &self.init_error {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    ui.heading("Track Content Desktop — UI v2");
-                    ui.colored_label(crate::ui_theme::error(ui), error);
-                    ui.monospace(&self.entry_url);
-                });
+            self.cef_compositor.sync(window, cef_target);
+            if let Some(error) = &self.init_error
+                && !self.init_error_reported
+            {
+                self.init_error_reported = true;
+                eprintln!("{error} ({})", self.entry_url);
+                let _ = rfd::MessageDialog::new()
+                    .set_level(rfd::MessageLevel::Error)
+                    .set_title("Track Content Desktop — UI v2")
+                    .set_description(format!("{error}\n\n{}", self.entry_url))
+                    .set_buttons(rfd::MessageButtons::Ok)
+                    .show();
+                self.shutdown_surfaces();
+                return (true, 12);
             }
         }
         #[cfg(not(windows))]
         {
-            let _ = (frame, host_rect);
-            egui::CentralPanel::default().show(ctx, |ui| {
-                ui.heading("Track Content Desktop — UI v2");
-                ui.label("La surface WebView2 est active sous Windows.");
-                ui.monospace(&self.entry_url);
-            });
+            let _ = (window, host_rect);
         }
 
         // Keep window commands (StartDrag, Minimize, Maximize) ultra-responsive (~12ms) even when CEF is hidden.
@@ -351,7 +479,7 @@ impl eframe::App for UiV2HostApp {
         } else {
             12
         };
-        ctx.request_repaint_after(std::time::Duration::from_millis(repaint_ms));
+        (false, repaint_ms)
     }
 }
 

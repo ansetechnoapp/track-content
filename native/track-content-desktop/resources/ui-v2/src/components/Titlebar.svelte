@@ -257,6 +257,16 @@
       <span>Menu</span>
       <span class="tb-menu-caret"><Icon name="chevronDown" size={10} /></span>
     </button>
+    <button
+      type="button"
+      class="icon-btn"
+      class:active={app.commandPaletteOpen}
+      aria-label="Palette de commandes"
+      use:tooltip={{ label: 'Palette de commandes', shortcut: 'Ctrl+K', detail: 'Rechercher un écran, une vue Studio, un projet ou une action' }}
+      onclick={() => app.toggleCommandPalette()}
+    >
+      <Icon name="search" size={14} />
+    </button>
   </div>
 
   <div class="tb-center">

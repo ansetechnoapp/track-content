@@ -2,19 +2,17 @@
 //!
 //! When the user drags the custom titlebar inside the WebView2 child surface
 //! (`msedgewebview2.exe`), mouse capture belongs to the child browser thread.
-//! Calling `egui::ViewportCommand::StartDrag` alone cannot release cross-thread
+//! Calling `tao::window::Window::drag_window` alone cannot release cross-thread
 //! capture and fails silently on maximized frameless windows. This module
 //! cancels capture on both the foreground thread and the WebView2 child window
 //! directly under the cursor, unmaximizes proportionally under the cursor if
 //! needed (DPI-safe), and posts `WM_NCLBUTTONDOWN(HTCAPTION)` to the top-level
-//! `eframe` HWND.
+//! `tao` HWND.
 
-#[cfg(windows)]
-use eframe::Frame;
 #[cfg(windows)]
 use std::ffi::c_void;
 #[cfg(windows)]
-use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use wry::raw_window_handle::HasWindowHandle;
 
 #[cfg(windows)]
 type Hwnd = *mut c_void;
@@ -142,8 +140,8 @@ pub(crate) fn compute_restored_drag_origin(
 }
 
 #[cfg(windows)]
-pub(crate) fn start_native_drag(frame: &Frame) {
-    let Some(hwnd) = parent_hwnd(frame) else {
+pub(crate) fn start_native_drag(window: &dyn HasWindowHandle) {
+    let Some(hwnd) = parent_hwnd(window) else {
         return;
     };
 
@@ -224,7 +222,7 @@ unsafe fn release_cross_thread_capture(parent_hwnd: Hwnd, cursor: Point) {
 
         // 2. Also inspect the child window directly under the cursor (typically
         // `Chrome_RenderWidgetHostHWND` in `msedgewebview2.exe`), whose thread can
-        // hold mouse capture separately from our top-level `eframe` UI thread.
+        // hold mouse capture separately from our top-level `tao` UI thread.
         let cursor_hwnd = WindowFromPoint(cursor);
         if !cursor_hwnd.is_null() {
             let cursor_tid = GetWindowThreadProcessId(cursor_hwnd, std::ptr::null_mut());
@@ -282,12 +280,8 @@ unsafe fn restore_maximized_under_cursor(hwnd: Hwnd, cursor: Point) {
 }
 
 #[cfg(windows)]
-fn parent_hwnd(frame: &Frame) -> Option<Hwnd> {
-    let handle = frame.window_handle().ok()?;
-    match handle.as_raw() {
-        RawWindowHandle::Win32(win32) => Some(win32.hwnd.get() as Hwnd),
-        _ => None,
-    }
+fn parent_hwnd(window: &dyn HasWindowHandle) -> Option<Hwnd> {
+    crate::host_window::win32_hwnd(window).ok().map(|hwnd| hwnd as Hwnd)
 }
 
 #[cfg(test)]

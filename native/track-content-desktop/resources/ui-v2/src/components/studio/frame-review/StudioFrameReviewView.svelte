@@ -369,7 +369,18 @@
                 {#if entry.effect_count > 0}<b>{entry.effect_count} effet(s)</b>{/if}
               </button>
             {:else}
-              <div class="empty-preview">Aucune image sur la timeline.</div>
+              <div class="empty-action-box">
+                <div class="empty-action-title">Aucune image sur la timeline.</div>
+                <p class="empty-action-desc">Ajoutez des visuels sur la timeline du Studio pour les inspecter ici.</p>
+                <div class="empty-action-btns">
+                  <button type="button" class="btn sm primary" onclick={() => app.openStudioView('montage_video')}>
+                    Ouvrir Montage vidéo
+                  </button>
+                  <button type="button" class="btn sm" onclick={() => app.openStudioView('script_visuals')}>
+                    Ouvrir Visuels
+                  </button>
+                </div>
+              </div>
             {/each}
           </div>
         </div>
@@ -404,7 +415,18 @@
               </div>
             </section>
           {:else}
-            <div class="empty-preview">Aucune planche de conception.</div>
+            <div class="empty-action-box">
+              <div class="empty-action-title">Aucune planche de conception.</div>
+              <p class="empty-action-desc">Actualisez la planche ou lancez un script agent pour générer les révisions.</p>
+              <div class="empty-action-btns">
+                <button type="button" class="btn sm primary" onclick={() => void frameReview.refreshBoard()}>
+                  Actualiser la planche
+                </button>
+                <button type="button" class="btn sm" onclick={() => app.openScreen('agent_scripts')}>
+                  Ouvrir Scripts agents
+                </button>
+              </div>
+            </div>
           {/each}
         </div>
       {:else}
@@ -435,7 +457,23 @@
                 {#if frame.has_comment}<b>Commentée</b>{/if}
               </button>
             {:else}
-              <div class="empty-preview">Aucune capture extraite.</div>
+              <div class="empty-action-box">
+                <div class="empty-action-title">Aucune capture extraite.</div>
+                <p class="empty-action-desc">Sélectionnez une vidéo source puis extrayez les frames pour révision.</p>
+                <div class="empty-action-btns">
+                  <button
+                    type="button"
+                    class="btn sm primary"
+                    disabled={!frameReview.selectedVideoPath || frameReview.extracting}
+                    onclick={() => void frameReview.extractCaptures()}
+                  >
+                    Extraire les frames
+                  </button>
+                  <button type="button" class="btn sm" onclick={() => app.openStudioView('montage_video')}>
+                    Ouvrir Montage vidéo
+                  </button>
+                </div>
+              </div>
             {/each}
           </div>
         </div>
@@ -501,6 +539,10 @@
   .preview-canvas { flex:1; min-height:190px; display:grid; place-items:center; overflow:hidden; background:var(--bg-surface); position:relative; }
   .preview-canvas img { max-width:100%; max-height:100%; object-fit:contain; transition:transform .08s linear; }
   .empty-preview { width:100%; height:100%; min-height:80px; display:grid; place-items:center; color:var(--text-secondary); text-align:center; }
+  .empty-action-box { grid-column: 1 / -1; width:100%; min-height:140px; padding:16px; border:1px dashed var(--separator); border-radius:10px; background:var(--bg-surface); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; text-align:center; box-sizing:border-box; }
+  .empty-action-title { font-size:13px; font-weight:600; color:var(--text-primary); }
+  .empty-action-desc { margin:0; font-size:12px; color:var(--text-muted); max-width:300px; }
+  .empty-action-btns { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin-top:4px; }
   .right-tabs { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); border-bottom:1px solid var(--border); }
   .right-tabs button { height:40px; border:0; border-right:1px solid var(--border); background:var(--bg-panel); color:var(--text-secondary); font-size:12px; cursor:pointer; }
   .right-tabs button:last-child { border-right:0; }

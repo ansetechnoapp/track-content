@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { app } from '../../lib/state.svelte';
+  import { scriptsStore } from '../../lib/scripts.svelte';
   import { production } from '../../lib/production.svelte';
   import type { PlannedTaskDto, SoundEffectCue } from '../../lib/types';
 
@@ -76,6 +78,16 @@
           onclick={() => void copyText(JSON.stringify(plan, null, 2), 'Plan JSON')}
         >
           Copier le plan JSON
+        </button>
+        <button class="btn" onclick={() => scriptsStore.openForActiveProject()}>
+          Ouvrir Scripts agents
+        </button>
+        <button
+          class="btn primary"
+          disabled={!matchesActive}
+          onclick={() => app.openStudioView('montage_video')}
+        >
+          Ouvrir dans le Studio
         </button>
       </div>
     </div>
@@ -206,9 +218,9 @@
     margin-bottom: 12px;
     padding: 9px 12px;
     border-radius: 8px;
-    background: color-mix(in srgb, #d29922 16%, transparent);
-    border: 1px solid color-mix(in srgb, #d29922 45%, transparent);
-    color: #e3b341;
+    background: color-mix(in srgb, var(--warning) 16%, transparent);
+    border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+    color: var(--warning);
     font-size: 12.5px;
   }
   .prod-actions-bar {
@@ -221,8 +233,8 @@
     font-size: 12.5px;
     padding: 5px 10px;
     border-radius: 999px;
-    background: var(--bg-elevated);
-    border: 1px solid var(--border);
+    background: var(--bg-surface);
+    border: 1px solid var(--separator);
   }
   .prod-tasks-list {
     display: flex;
@@ -233,8 +245,8 @@
   .prod-task-card {
     padding: 10px 12px;
     border-radius: 8px;
-    background: var(--bg-elevated);
-    border: 1px solid var(--border);
+    background: var(--bg-surface);
+    border: 1px solid var(--separator);
   }
   .prod-task-head {
     display: flex;
@@ -255,7 +267,7 @@
     font-size: 11.5px;
     padding: 2px 7px;
     border-radius: 6px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--separator);
   }
   .prod-task-meta {
     margin-top: 4px;
@@ -271,13 +283,13 @@
     gap: 2px;
   }
   .prod-task-error {
-    color: #f85149;
+    color: var(--error);
     margin-top: 4px;
   }
   .prod-result-box {
     margin-top: 10px;
     padding-top: 8px;
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--separator);
   }
   .prod-result-head {
     display: flex;
@@ -288,7 +300,7 @@
   .btn-link {
     background: none;
     border: none;
-    color: var(--text);
+    color: var(--text-primary);
     font: inherit;
     font-size: 12.5px;
     font-weight: 600;
@@ -299,8 +311,8 @@
     margin: 8px 0 0;
     padding: 10px;
     border-radius: 6px;
-    background: var(--bg);
-    border: 1px solid var(--border);
+    background: var(--bg-app);
+    border: 1px solid var(--separator);
     font-size: 11.5px;
     overflow-x: auto;
     max-height: 280px;
@@ -309,8 +321,8 @@
     margin-top: 8px;
     padding: 8px 10px;
     border-radius: 6px;
-    background: var(--bg);
-    border: 1px solid var(--border);
+    background: var(--bg-app);
+    border: 1px solid var(--separator);
   }
   .prod-sfx-head {
     display: flex;
@@ -327,7 +339,7 @@
   .prod-plan-summary {
     margin-top: 14px;
     padding-top: 10px;
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--separator);
     font-size: 12.5px;
   }
   .prod-muted {

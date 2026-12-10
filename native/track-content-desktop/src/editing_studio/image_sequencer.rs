@@ -363,7 +363,7 @@ impl Composition {
         Ok(())
     }
 
-    /// Applies a slot edit transactionally; invalid references leave the source untouched.
+    #[cfg(test)]
     pub fn update_sequencer_slot<F>(
         &mut self,
         instance_id: &str,

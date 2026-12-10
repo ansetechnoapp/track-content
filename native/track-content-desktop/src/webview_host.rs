@@ -12,10 +12,10 @@ fn offscreen_renderer_preview_enabled(surface: Surface) -> bool {
 }
 
 #[cfg(windows)]
-pub(crate) fn browser_bounds(rect: eframe::egui::Rect) -> wry::Rect {
+pub(crate) fn browser_bounds(rect: crate::host_window::HostRect) -> wry::Rect {
     wry::Rect {
-        position: wry::dpi::LogicalPosition::new(rect.left().max(0.0), rect.top().max(0.0)).into(),
-        size: wry::dpi::LogicalSize::new(rect.width().max(1.0), rect.height().max(1.0)).into(),
+        position: wry::dpi::LogicalPosition::new(rect.left.max(0.0), rect.top.max(0.0)).into(),
+        size: wry::dpi::LogicalSize::new(rect.width.max(1.0), rect.height.max(1.0)).into(),
     }
 }
 
@@ -67,10 +67,10 @@ impl EmbeddedWebViewHost {
     #[allow(clippy::too_many_arguments)]
     pub fn prepare_cef(
         &mut self,
-        ctx: &eframe::egui::Context,
-        frame: &eframe::Frame,
+        wakeup: &crate::host_window::HostWakeup,
+        window: &dyn wry::raw_window_handle::HasWindowHandle,
         surface: Surface,
-        rect: eframe::egui::Rect,
+        rect: crate::host_window::HostRect,
         pixels_per_point: f32,
         profile_name: &'static str,
         url: String,
@@ -78,8 +78,8 @@ impl EmbeddedWebViewHost {
     ) -> Result<Option<Surface>, String> {
         let local = self.cef_views.entry(surface).or_default();
         local.open(
-            ctx,
-            frame,
+            wakeup,
+            window,
             rect,
             pixels_per_point,
             profile_name,
@@ -91,40 +91,9 @@ impl EmbeddedWebViewHost {
         // A prepared background surface stays masked. If it is already active,
         // preserve its current presentation; preparation must not switch or hide it.
         if self.active != Some(surface) {
-            local.sync(ctx, false, None, pixels_per_point)?;
+            local.sync(wakeup, false, None, pixels_per_point)?;
         }
         Ok(None)
-    }
-
-    /// Starts the dedicated OSR browser worker without opening or activating
-    /// a user-facing surface. Repeated calls are idempotent while the CEF
-    /// surface is starting or ready.
-    pub fn prepare_canvas_renderer(
-        &mut self,
-        ctx: &eframe::egui::Context,
-        frame: &eframe::Frame,
-        data_root: &std::path::Path,
-    ) -> Result<(), String> {
-        let policy = crate::sites::CefSurfacePolicy {
-            navigation_origins: Some(Vec::new()),
-            download_directory: data_root.join("canvas-renderer-downloads"),
-            allowed_download_extensions: Vec::new(),
-            filename_prefix: "canvas-render".to_owned(),
-            allow_data_downloads: false,
-            allow_blob_downloads: false,
-            download_origins: Some(Vec::new()),
-        };
-        self.prepare_cef(
-            ctx,
-            frame,
-            Surface::CanvasRenderer,
-            ctx.content_rect(),
-            ctx.pixels_per_point(),
-            "canvas-renderer-cef-profile",
-            "about:blank".to_owned(),
-            policy,
-        )?;
-        Ok(())
     }
 
     pub fn activate_cef(&mut self, surface: Surface) -> Result<Option<Surface>, String> {
@@ -148,21 +117,21 @@ impl EmbeddedWebViewHost {
     pub fn sync_cef(
         &mut self,
         surface: Surface,
-        ctx: &eframe::egui::Context,
+        wakeup: &crate::host_window::HostWakeup,
         visible: bool,
-        rect: Option<eframe::egui::Rect>,
+        rect: Option<crate::host_window::HostRect>,
         pixels_per_point: f32,
     ) -> Result<(), String> {
         let active = self.active == Some(surface) && visible;
         if let Some(local) = self.cef_views.get_mut(&surface) {
-            local.sync(ctx, active, rect, pixels_per_point)?;
+            local.sync(wakeup, active, rect, pixels_per_point)?;
         }
         Ok(())
     }
 
-    pub fn poll_all_cef(&mut self, ctx: &eframe::egui::Context) {
+    pub fn poll_all_cef(&mut self, wakeup: &crate::host_window::HostWakeup) {
         for local in self.cef_views.values_mut() {
-            let _ = local.poll(ctx);
+            let _ = local.poll(wakeup);
         }
     }
 
@@ -177,20 +146,6 @@ impl EmbeddedWebViewHost {
             .unwrap_or_default()
     }
 
-    pub fn set_offscreen_renderer_authorization(
-        &mut self,
-        surface: Surface,
-        request_id: &str,
-        lease_id: &str,
-        owner_run_id: &str,
-        url: Option<String>,
-    ) -> Result<(), String> {
-        self.cef_views
-            .get(&surface)
-            .ok_or("La surface CanvasRenderer n’est pas disponible.")?
-            .set_offscreen_renderer_authorization(request_id, lease_id, owner_run_id, url)
-    }
-
     pub fn url(&self, surface: Surface) -> Option<String> {
         self.wry_view(surface)
             .and_then(|view| view.url().ok())
@@ -200,10 +155,6 @@ impl EmbeddedWebViewHost {
                     .and_then(crate::sites::CefLocalSurface::url)
                     .map(str::to_owned)
             })
-    }
-
-    pub fn cdp_target_id(&self, surface: Surface) -> Option<String> {
-        self.cef_views.get(&surface)?.target_id().map(str::to_owned)
     }
 
     pub fn reload(&mut self, surface: Surface) -> Result<(), String> {
@@ -303,6 +254,20 @@ impl EmbeddedWebViewHost {
             return true;
         }
         was_active
+    }
+
+    pub fn set_offscreen_renderer_authorization(
+        &self,
+        request_id: String,
+        lease_id: String,
+        owner_run_id: String,
+        url: Option<String>,
+    ) -> Result<(), String> {
+        let local = self
+            .cef_views
+            .get(&Surface::CanvasRenderer)
+            .ok_or_else(|| "La surface CanvasRenderer n'est pas initialisée.".to_owned())?;
+        local.set_offscreen_renderer_authorization(request_id, lease_id, owner_run_id, url)
     }
 }
 

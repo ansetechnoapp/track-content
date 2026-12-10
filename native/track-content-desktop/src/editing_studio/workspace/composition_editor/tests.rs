@@ -450,8 +450,6 @@ fn timeline_toolbar_capabilities_match_the_full_selection_and_edit_state() {
     editor.select_clip(Some("primary".into()));
     assert!(editor.can_split_selected());
     assert!(editor.can_delete_selected());
-    assert!(editor.can_toggle_link_selected());
-    assert!(editor.can_toggle_voiceover_recording());
     assert!(editor.can_add_track());
 
     editor.toggle_clip_selection("secondary");
@@ -477,13 +475,6 @@ fn timeline_toolbar_capabilities_match_the_full_selection_and_edit_state() {
     assert!(!editor.can_delete_selected());
     assert!(!editor.can_add_timeline_marker());
     assert!(!editor.can_add_track());
-    assert!(!editor.can_toggle_link_selected());
-    assert!(!editor.can_toggle_voiceover_recording());
-
-    let before = editor.active.clone();
-    editor.toggle_link_selected();
-    assert_eq!(editor.active, before);
-    assert!(!editor.link_pending());
 }
 
 #[test]
@@ -921,119 +912,6 @@ fn empty_tracks_survive_activation_and_reload_for_explicit_management() {
 }
 
 #[test]
-fn link_tool_pairs_selected_clips_and_undo_restores_the_group() {
-    let mut composition = Composition::blank("project", "Timeline");
-    composition.assets.push(CompositionAsset {
-        asset_id: "audio-asset".into(),
-        kind: CompositionAssetKind::Audio,
-        name: "voice.wav".into(),
-        path: "C:/fixture/voice.wav".into(),
-        sha256: "a".repeat(64),
-        duration_us: 1_000_000,
-        width: 0,
-        height: 0,
-        fps_num: 0,
-        fps_den: 0,
-        waveform_path: None,
-    });
-    composition.text_clips.push(TextClip {
-        clip_id: "title".into(),
-        track_id: "track-1".into(),
-        start_us: 0,
-        duration_us: 1_000_000,
-        text: "Titre".into(),
-        font_size_px: 48.0,
-        color_hex: "#FFFFFF".into(),
-        x_percent: 50.0,
-        y_percent: 50.0,
-        alignment: TextAlignment::Center,
-        bold: false,
-        box_style: None,
-    });
-    composition.audio_clips.push(AudioClip {
-        clip_id: "voice".into(),
-        asset_id: "audio-asset".into(),
-        track_id: "track-1".into(),
-        kind: AudioClipKind::Voiceover,
-        start_us: 0,
-        source_in_us: 0,
-        duration_us: 1_000_000,
-        gain: 1.0,
-        fade_in_us: 0,
-        fade_out_us: 0,
-        narration_text: String::new(),
-        voiceover_generation: None,
-    });
-    let mut editor = CompositionEditorState::default();
-    editor.active = Some(composition);
-    editor.selected_clip_id = Some("title".into());
-
-    editor.toggle_link_selected();
-    assert!(editor.link_pending());
-    editor.select_timeline_clip("voice");
-    assert!(!editor.link_pending());
-    assert!(editor.selected_clip_is_linked());
-    assert_eq!(
-        editor
-            .active
-            .as_ref()
-            .unwrap()
-            .linked_clip_group("voice")
-            .unwrap()
-            .len(),
-        2
-    );
-
-    editor.undo();
-    assert!(!editor.selected_clip_is_linked());
-    editor.redo();
-    assert!(editor.selected_clip_is_linked());
-    editor.toggle_link_selected();
-    assert!(!editor.selected_clip_is_linked());
-}
-
-#[test]
-fn selection_tool_cancels_an_unfinished_link_pairing() {
-    let mut composition = Composition::blank("project", "Timeline");
-    composition.text_clips.push(TextClip {
-        clip_id: "title".into(),
-        track_id: "track-1".into(),
-        start_us: 0,
-        duration_us: 1_000_000,
-        text: "Titre".into(),
-        font_size_px: 48.0,
-        color_hex: "#FFFFFF".into(),
-        x_percent: 50.0,
-        y_percent: 50.0,
-        alignment: TextAlignment::Center,
-        bold: false,
-        box_style: None,
-    });
-    let mut editor = CompositionEditorState::default();
-    editor.active = Some(composition);
-    editor.selected_clip_id = Some("title".into());
-    editor.toggle_link_selected();
-    assert!(editor.link_pending());
-
-    editor.cancel_pending_link();
-
-    assert!(!editor.link_pending());
-    assert_eq!(
-        editor.notice.as_deref(),
-        Some("Liaison de clips en attente annulée.")
-    );
-}
-
-#[test]
-fn cancelling_no_pending_link_does_not_show_an_edit_selection_notice() {
-    let mut editor = CompositionEditorState::default();
-
-    editor.cancel_pending_link();
-
-    assert!(editor.notice.is_none());
-}
-
-#[test]
 fn dropping_video_on_another_track_preserves_cross_track_overlap() {
     let mut composition = Composition::blank("project", "Timeline mixte");
     let second_track_id = composition.add_track().unwrap();
@@ -1161,11 +1039,6 @@ fn timeline_external_refresh_preserves_selection_and_playhead() {
     editor.selected_clip_id = Some("text".into());
     let selected_track = original.tracks.first().unwrap().track_id.clone();
     editor.selected_track_id = Some(selected_track.clone());
-    editor.work_area = Some(WorkAreaRange {
-        in_us: Some(1_000_000),
-        out_us: Some(4_000_000),
-        track_ids: Some(vec![selected_track.clone()]),
-    });
     editor.playhead_us = 2_000_000;
     let mut updated = original;
     updated.revision = 2;
@@ -1177,21 +1050,13 @@ fn timeline_external_refresh_preserves_selection_and_playhead() {
     })
     .unwrap();
     editor.sync_rx = Some(("project".into(), editor.edit_revision, rx));
-    editor.poll_external_compositions(&egui::Context::default());
+    editor.poll_external_compositions(&crate::host_window::HostWakeup::noop());
     assert_eq!(editor.active.as_ref().unwrap().revision, 2);
     assert_eq!(editor.playhead_us, 2_000_000);
     assert_eq!(editor.selected_clip_id.as_deref(), Some("text"));
     assert_eq!(
         editor.selected_track_id.as_deref(),
         Some(selected_track.as_str())
-    );
-    assert_eq!(
-        editor.work_area,
-        Some(WorkAreaRange {
-            in_us: Some(1_000_000),
-            out_us: Some(4_000_000),
-            track_ids: Some(vec![selected_track]),
-        })
     );
 }
 
@@ -1209,7 +1074,7 @@ fn timeline_external_refresh_reports_failure_without_replacing_composition() {
     .unwrap();
     editor.sync_rx = Some(("project".into(), editor.edit_revision, rx));
 
-    editor.poll_external_compositions(&egui::Context::default());
+    editor.poll_external_compositions(&crate::host_window::HostWakeup::noop());
 
     assert_eq!(editor.active.as_ref().unwrap().name, "Current");
     assert!(
@@ -1242,7 +1107,7 @@ fn timeline_external_refresh_preserves_existing_error_when_reporting_failure() {
     .unwrap();
     editor.sync_rx = Some(("project".into(), editor.edit_revision, rx));
 
-    editor.poll_external_compositions(&egui::Context::default());
+    editor.poll_external_compositions(&crate::host_window::HostWakeup::noop());
 
     assert_eq!(
         editor.error.as_deref(),
@@ -1265,7 +1130,7 @@ fn timeline_external_refresh_reports_disconnected_worker() {
     editor.sync_rx = Some(("project".into(), editor.edit_revision, rx));
     drop(_tx);
 
-    editor.poll_external_compositions(&egui::Context::default());
+    editor.poll_external_compositions(&crate::host_window::HostWakeup::noop());
 
     assert!(
         editor
@@ -1286,7 +1151,7 @@ fn timeline_external_refresh_ignores_disconnected_stale_worker() {
     editor.sync_rx = Some(("previous-project".into(), editor.edit_revision, rx));
     drop(tx);
 
-    editor.poll_external_compositions(&egui::Context::default());
+    editor.poll_external_compositions(&crate::host_window::HostWakeup::noop());
 
     assert_eq!(editor.notice.as_deref(), Some("Notice du projet actif"));
     assert!(editor.error.is_none());
@@ -1310,7 +1175,7 @@ fn timeline_external_refresh_clears_its_error_after_success() {
     .unwrap();
     editor.sync_rx = Some(("project".into(), editor.edit_revision, rx));
 
-    editor.poll_external_compositions(&egui::Context::default());
+    editor.poll_external_compositions(&crate::host_window::HostWakeup::noop());
 
     assert!(editor.error.is_none());
     assert!(editor.notice.is_none());
@@ -1331,7 +1196,7 @@ fn timeline_external_refresh_clears_active_composition_removed_remotely() {
     .unwrap();
     editor.sync_rx = Some(("project".into(), editor.edit_revision, rx));
 
-    editor.poll_external_compositions(&egui::Context::default());
+    editor.poll_external_compositions(&crate::host_window::HostWakeup::noop());
 
     assert!(editor.active.is_none());
     assert!(editor.compositions.is_empty());
@@ -1361,7 +1226,7 @@ fn timeline_external_refresh_does_not_overwrite_unsaved_local_edits() {
     })
     .unwrap();
     editor.sync_rx = Some(("project".into(), editor.edit_revision, rx));
-    editor.poll_external_compositions(&egui::Context::default());
+    editor.poll_external_compositions(&crate::host_window::HostWakeup::noop());
     assert_eq!(editor.active.as_ref().unwrap().name, "Local edit");
     assert!(editor.dirty);
 }
@@ -1567,7 +1432,7 @@ fn generated_gemini_voiceover_rejects_replaced_wav_before_commit() {
             })
             .is_ok()
     );
-    editor.poll_asset_import(&egui::Context::default());
+    editor.poll_asset_import(&crate::host_window::HostWakeup::noop());
     assert_eq!(editor.active, before);
     assert!(
         editor
@@ -1591,7 +1456,7 @@ fn generated_gemini_voiceover_rejects_changed_project_or_composition() {
             std::path::PathBuf::from("generated.wav"),
             "gemini-project",
             &composition_id,
-            &egui::Context::default(),
+            &crate::host_window::HostWakeup::noop(),
         )
         .unwrap_err();
     assert!(error.contains("projet attendu"));
@@ -1608,7 +1473,7 @@ fn generated_gemini_voiceover_rejects_changed_project_or_composition() {
             std::path::PathBuf::from("generated.wav"),
             "gemini-project",
             &composition_id,
-            &egui::Context::default(),
+            &crate::host_window::HostWakeup::noop(),
         )
         .unwrap_err();
     assert!(error.contains("projet ou la composition a changé"));
@@ -1620,7 +1485,7 @@ fn generated_gemini_voiceover_rejects_changed_project_or_composition() {
             std::path::PathBuf::from("generated.wav"),
             "gemini-project",
             "composition-from-an-older-request",
-            &egui::Context::default(),
+            &crate::host_window::HostWakeup::noop(),
         )
         .unwrap_err();
     assert!(error.contains("composition a changé"));
@@ -1636,7 +1501,7 @@ fn generated_gemini_voiceover_requires_one_unlocked_voice_track() {
             std::path::PathBuf::from("generated.wav"),
             "gemini-project",
             &composition_id,
-            &egui::Context::default(),
+            &crate::host_window::HostWakeup::noop(),
         )
         .unwrap_err();
     assert!(error.contains("aucune piste Voix"));
@@ -1656,7 +1521,7 @@ fn generated_gemini_voiceover_requires_one_unlocked_voice_track() {
             std::path::PathBuf::from("generated.wav"),
             "gemini-project",
             &composition_id,
-            &egui::Context::default(),
+            &crate::host_window::HostWakeup::noop(),
         )
         .unwrap_err();
     assert!(error.contains("Plusieurs pistes Voix"));
@@ -1669,7 +1534,7 @@ fn generated_gemini_voiceover_requires_one_unlocked_voice_track() {
             std::path::PathBuf::from("generated.wav"),
             "gemini-project",
             &composition_id,
-            &egui::Context::default(),
+            &crate::host_window::HostWakeup::noop(),
         )
         .unwrap_err();
     assert!(error.contains("piste Voix est verrouillée"));
@@ -1685,7 +1550,7 @@ fn generated_gemini_voiceover_rejects_busy_editor_states() {
             std::path::PathBuf::from("generated.wav"),
             "gemini-project",
             &composition_id,
-            &egui::Context::default(),
+            &crate::host_window::HostWakeup::noop(),
         )
         .unwrap_err();
     assert!(error.contains("Attends la fin"));
@@ -1698,7 +1563,7 @@ fn generated_gemini_voiceover_rejects_busy_editor_states() {
             std::path::PathBuf::from("generated.wav"),
             "gemini-project",
             &composition_id,
-            &egui::Context::default(),
+            &crate::host_window::HostWakeup::noop(),
         )
         .unwrap_err();
     assert!(error.contains("Attends la fin"));
@@ -1712,7 +1577,7 @@ fn generated_gemini_voiceover_rejects_busy_editor_states() {
             std::path::PathBuf::from("generated.wav"),
             "gemini-project",
             &composition_id,
-            &egui::Context::default(),
+            &crate::host_window::HostWakeup::noop(),
         )
         .unwrap_err();
     assert!(error.contains("Attends la fin"));
@@ -1735,7 +1600,7 @@ fn failed_composition_load_is_visible_and_does_not_mark_the_project_loaded() {
             .is_ok()
     );
 
-    editor.poll_workers(&egui::Context::default());
+    editor.poll_workers(&crate::host_window::HostWakeup::noop());
 
     assert!(editor.load_failed);
     assert!(!editor.loading);
@@ -3331,7 +3196,7 @@ fn locked_selected_track_does_not_block_imported_asset_placement() {
 
 #[test]
 fn poll_file_dialog_queues_multiple_selected_media_paths() {
-    let ctx = egui::Context::default();
+    let ctx = crate::host_window::HostWakeup::noop();
     let composition = Composition::blank("project-multi", "Multi import");
     let mut editor = CompositionEditorState::default();
     editor.project_id = "project-multi".into();

@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/agent-suggest-response.v1.schema.json",
+  "title": "Track Content Agent Suggest Response v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "protocol",
+    "runtime_context",
+    "based_on_recent_actions",
+    "loop_guard",
+    "suggestions"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "protocol": { "type": "string", "const": "track-content-agent-suggest.v1" },
+    "runtime_context": {
+      "type": "object",
+      "required": [
+        "desktop_live", "active_screen", "active_studio_view",
+        "active_project_id", "has_composition", "active_composition_id",
+        "active_composition_revision", "linked_capcut_draft", "browser_ready",
+        "drive_configured", "design_approved"
+      ],
+      "properties": {
+        "desktop_live": { "type": "boolean" },
+        "active_screen": { "type": ["string", "null"] },
+        "active_studio_view": { "type": ["string", "null"] },
+        "active_project_id": { "type": ["string", "null"] },
+        "has_composition": { "type": "boolean" },
+        "active_composition_id": { "type": ["string", "null"] },
+        "active_composition_revision": { "type": ["string", "null"] },
+        "linked_capcut_draft": { "type": "boolean" },
+        "browser_ready": { "type": "boolean" },
+        "drive_configured": { "type": "boolean" },
+        "design_approved": { "type": "boolean" }
+      }
+    },
+    "based_on_recent_actions": { "type": "array", "items": { "type": "object" } },
+    "loop_guard": {
+      "type": "object",
+      "required": ["triggered", "repeated_command_id", "consecutive_failures"],
+      "properties": {
+        "triggered": { "type": "boolean" },
+        "repeated_command_id": { "type": ["string", "null"] },
+        "consecutive_failures": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "suggestions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "rank", "score", "command_id", "title", "command_template",
+          "surface", "domain", "executable_now", "unmet_preconditions",
+          "reasons", "schema_command"
+        ],
+        "properties": {
+          "rank": { "type": "integer", "minimum": 1 },
+          "score": { "type": "integer" },
+          "command_id": { "type": "string" },
+          "title": { "type": "string" },
+          "command_template": { "type": "string" },
+          "surface": { "type": "string" },
+          "domain": { "type": "string" },
+          "executable_now": { "type": "boolean" },
+          "unmet_preconditions": { "type": "array", "items": { "type": "string" } },
+          "reasons": { "type": "array", "items": { "type": "string" } },
+          "schema_command": { "type": ["string", "null"] }
+        }
+      }
+    }
+  }
+}

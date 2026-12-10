@@ -8,7 +8,7 @@ description: >-
 
 # Native UI/UX and interface motion
 
-Use this skill when designing or improving Track Content Desktop's native interface, preparing mockups from its current behavior, or implementing an approved UI design. The target is a Windows desktop application built in Rust with eframe/egui. Treat the running native app and current Rust source as the evidence for behavior; a polished mockup is a design proposal, not proof that a control works.
+Use this skill when designing or improving Track Content Desktop's native interface, preparing mockups from its current behavior, or implementing an approved UI design. The target is a Windows desktop application built in Rust with an embedded WebView2 + Svelte 5 interface (UI v2) and a local JSON-RPC/WebSocket bridge. Treat the running native app, Svelte sources (`resources/ui-v2/src/`), and current Rust source as the evidence for behavior; a polished mockup is a design proposal, not proof that a control works.
 
 ## Project references and authority
 
@@ -18,7 +18,7 @@ Use these existing design references instead of creating a competing UI memory:
 
 - [`interface-ui-ux-reference.md`](../../../native/track-content-desktop/docs/interface-ui-ux-reference.md) is the canonical UI inventory and design reference. It contains dated observations, control inventories, evidence labels, and open validation gaps. Recheck its claims against current code before relying on them.
 - [`design/native-desktop-mockups/README.md`](../../../design/native-desktop-mockups/README.md) records mockup status, accepted constraints, and rejected explorations. Read the relevant brief before using an image as input.
-- `native/track-content-desktop/src/app/` and its router/state modules own many screen implementations. `src/app.rs` is an application facade; locate each screen's actual owner rather than treating that file as a complete specification.
+- `native/track-content-desktop/resources/ui-v2/src/` and `native/track-content-desktop/src/ui_bridge/` own the UI v2 screens and Rust RPC/WebSocket contracts. Locate each screen's Svelte component and bridge handler rather than treating a single root file as a complete specification.
 
 When sources disagree, use the latest explicit user decision for design intent and the current code for implemented behavior. Mark the mismatch and update the canonical reference; never silently treat an old capture or mockup as current.
 
@@ -66,7 +66,7 @@ Before polishing, describe the primary task, entry point, next action, result an
 
 Improve visual hierarchy, legibility, spacing, alignment, grouping, and consistency while preserving the existing product behavior. Use exact current French labels and controls. Reorganize presentation when useful, but do not invent, remove, or rename actions, settings, pages, data, or states. If an apparent design improvement would require behavior changes, mark it as a separate proposal and do not present it as existing functionality.
 
-**UI v2 migration override (strict 1:1 parity):** When migrating existing `egui` screens to UI v2 (`--ui=v2`, WebView2 + Svelte 5), follow the non-transgressible rule in `memory/agents/07-logiciel-de-bureau.md` (« Migration UI v2 — Règle absolue de parité stricte 1:1 avec `egui` »). Do NOT reorganize layouts, placements, panels, columns, tabs, controls, options, or behaviors, and never rebuild a screen from scratch; restrict visual changes strictly to the three approved `egui` rendering fixes (DirectWrite/ClearType typography, smooth interaction physics/multi-layer shadows, rounded-island spacing without 1 px prototype borders or harsh cyan), and always compare the old `egui` view against the new `--ui=v2` view control-by-control and action-by-action.
+**UI v2 unique & Agent-First rule:** Track Content Desktop uses UI v2 (WebView2 + Svelte 5) as its sole desktop interface (`egui` has been permanently removed). Follow `memory/agents/07-logiciel-de-bureau.md` (« Interface unique UI v2 (WebView2 + Svelte 5) & Doctrine Agent-First »): expose new business capabilities in Rust (CLI / JSON-RPC + WebSocket) before or alongside Svelte UI, keep zero dead code, and always keep `resources/ui-v2/src/` synchronized with `resources/ui-v2/dist/index.html` via `pnpm`.
 
 For each mockup, identify its page, state, viewport, and source evidence. Preserve the native desktop frame and realistic window constraints. Show the real shell and navigation relevant to that page, including the **symmetric outer shell inset** (`ui_theme::SHELL_OUTER_MARGIN_X` = `12 pt` left/right via `shell_workspace_margin()` / `studio_workspace_margin()`): never design or implement panels, titlebar triggers, or timelines flush at `0–1 pt` against the window edge, and never compensate with asymmetric right/bottom width hacks. Use diagnostic data only when it is labeled synthetic; never fill an empty state with fictional projects, metrics, files, or activity.
 

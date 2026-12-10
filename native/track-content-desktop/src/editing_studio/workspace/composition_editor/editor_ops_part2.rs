@@ -1,3 +1,4 @@
+#[cfg(test)]
 impl CompositionEditorState {
     pub fn select_composition(&mut self, composition_id: &str) -> bool {
         if self.read_only() {
@@ -63,35 +64,24 @@ impl CompositionEditorState {
             return;
         }
         self.auto_blank_ephemeral = false;
-        let share_notice = {
-            let selection = self.timeline_tools.share_selection_mut();
-            selection.invalidate_for_context_change();
-            selection.take_notice()
-        };
         composition.normalize_linked_clip_groups();
         let (source_sync_changed, source_sync_notice) =
             match composition.sync_text_audio_from_source_track() {
                 Ok(changed) => (changed, None),
                 Err(error) => (false, Some(error)),
             };
-        self.timeline_tools.cancel_link();
         self.selected_clip_id = None;
         self.selected_track_id = composition
             .tracks
             .first()
             .map(|track| track.track_id.clone());
         self.playhead_us = 0;
-        self.work_area = None;
         self.undo.clear();
         self.redo.clear();
         self.undo_edit_deadline = None;
         self.undo_edit_key = None;
         self.pending_missing_asset_removal = None;
         self.cancel_chronology_rename();
-        self.video_preview_textures.clear();
-        self.video_preview_attempted.clear();
-        self.video_preview_errors.clear();
-        self.video_preview_rx = None;
         self.asset_path_statuses.clear();
         self.asset_path_fingerprints.clear();
         self.asset_path_scan_rx = None;
@@ -108,14 +98,14 @@ impl CompositionEditorState {
         }
         self.dirty = persist || source_sync_changed;
         self.error = None;
-        self.notice = source_sync_notice.or(share_notice);
+        self.notice = source_sync_notice;
         self.edit_revision = self.edit_revision.wrapping_add(1);
         if self.dirty {
             self.start_save();
         }
     }
 
-    #[cfg(feature = "gui-diagnostics")]
+    #[allow(dead_code)]
     pub fn set_diagnostic_composition(&mut self, composition: Composition) -> Result<(), String> {
         composition.validate()?;
         self.project_id = composition.project_id.clone();
@@ -128,41 +118,22 @@ impl CompositionEditorState {
         self.sync_at = Instant::now() + Duration::from_secs(60);
         Ok(())
     }
+}
 
+impl CompositionEditorState {
     pub fn snapshot_undo(&mut self) {
         self.push_undo_snapshot();
-        self.undo_edit_deadline = None;
-        self.undo_edit_key = None;
-    }
-
-    pub fn snapshot_undo_coalesced(&mut self, edit_key: &str) {
-        let now = Instant::now();
-        if self.undo_edit_key.as_deref() != Some(edit_key)
-            || self
-                .undo_edit_deadline
-                .is_none_or(|deadline| now >= deadline)
+        #[cfg(test)]
         {
-            self.push_undo_snapshot();
+            self.undo_edit_deadline = None;
+            self.undo_edit_key = None;
         }
-        self.undo_edit_deadline = Some(now + Duration::from_millis(450));
-        self.undo_edit_key = Some(edit_key.to_owned());
     }
+}
 
-    fn invalidate_asset_previews(&mut self) {
-        // A single worker receiver is shared by thumbnails. Clear its caches
-        // together so a late result cannot paint the replaced source under its
-        // stable asset ID; the visible cards request fresh previews next frame.
-        self.video_preview_textures.clear();
-        self.video_preview_attempted.clear();
-        self.video_preview_errors.clear();
-        self.video_preview_rx = None;
-        self.waveform_textures.clear();
-        self.waveform_attempted.clear();
-        self.waveform_rx = None;
-        self.peak_profiles.clear();
-        self.peak_attempted.clear();
-        self.peak_rx = None;
-    }
+impl CompositionEditorState {
+    #[cfg(test)]
+    fn invalidate_asset_previews(&mut self) {}
 
     fn push_undo_snapshot(&mut self) {
         if let Some(active) = &self.active {
@@ -170,10 +141,14 @@ impl CompositionEditorState {
             if self.undo.len() > MAX_UNDO_STEPS {
                 self.undo.remove(0);
             }
+            #[cfg(test)]
             self.redo.clear();
         }
     }
+}
 
+#[cfg(test)]
+impl CompositionEditorState {
     pub fn undo(&mut self) {
         if self.media_import_pending() {
             self.error =
@@ -231,7 +206,10 @@ impl CompositionEditorState {
         self.asset_path_scan_at = None;
         self.mark_changed();
     }
+}
 
+impl CompositionEditorState {
+    #[cfg(test)]
     fn clear_stale_selection(&mut self) {
         if self.selected_track_id.as_deref().is_some_and(|track_id| {
             self.active
@@ -243,17 +221,6 @@ impl CompositionEditorState {
                 .as_ref()
                 .and_then(|composition| composition.tracks.first())
                 .map(|track| track.track_id.clone());
-        }
-        if self
-            .timeline_tools
-            .pending_link_source()
-            .is_some_and(|clip_id| {
-                self.active
-                    .as_ref()
-                    .is_none_or(|composition| !composition.clip_exists(clip_id))
-            })
-        {
-            self.timeline_tools.cancel_link();
         }
         if let Some(composition) = &self.active {
             self.selected_clip_ids
@@ -293,36 +260,44 @@ impl CompositionEditorState {
     pub fn can_undo(&self) -> bool {
         !self.read_only() && !self.media_import_pending() && !self.undo.is_empty()
     }
+}
+
+#[cfg(test)]
+impl CompositionEditorState {
+    pub fn snapshot_undo_coalesced(&mut self, edit_key: &str) {
+        let now = Instant::now();
+        if self.undo_edit_key.as_deref() != Some(edit_key)
+            || self
+                .undo_edit_deadline
+                .is_none_or(|deadline| now >= deadline)
+        {
+            self.push_undo_snapshot();
+        }
+        self.undo_edit_deadline = Some(now + Duration::from_millis(450));
+        self.undo_edit_key = Some(edit_key.to_owned());
+    }
 
     pub fn can_redo(&self) -> bool {
         !self.read_only() && !self.media_import_pending() && !self.redo.is_empty()
     }
+}
 
+impl CompositionEditorState {
     pub fn edit_revision(&self) -> u64 {
         self.edit_revision
     }
+}
 
-    pub fn bump_edit_revision(&mut self) {
-        self.edit_revision = self.edit_revision.wrapping_add(1);
-    }
-
+#[cfg(test)]
+impl CompositionEditorState {
     /// Force le lecteur à transmettre un manifeste temporaire ou restauré,
     /// sans marquer la composition modifiée ni déclencher une sauvegarde.
-    #[cfg(test)]
     pub fn invalidate_preview_manifest(&mut self) {
         self.edit_revision = self.edit_revision.wrapping_add(1);
     }
+}
 
-    pub fn timeline_share_selection(&self) -> &super::timeline_tools::TimelineShareSelection {
-        self.timeline_tools.share_selection()
-    }
-
-    pub fn timeline_share_selection_mut(
-        &mut self,
-    ) -> &mut super::timeline_tools::TimelineShareSelection {
-        self.timeline_tools.share_selection_mut()
-    }
-
+impl CompositionEditorState {
     pub fn mark_changed(&mut self) {
         if self.read_only() {
             self.reject_read_only_edit();
@@ -335,14 +310,6 @@ impl CompositionEditorState {
         let source_sync_notice = active.sync_text_audio_from_source_track().err();
         active.updated_at_ms = now_ms();
         let active_snapshot = active.clone();
-        let share_notice = {
-            let selection = self.timeline_tools.share_selection_mut();
-            selection.invalidate_for_edit();
-            selection.take_notice()
-        };
-        if share_notice.is_some() {
-            self.notice = share_notice;
-        }
         if source_sync_notice.is_some() {
             self.notice = source_sync_notice;
         }
@@ -375,7 +342,10 @@ impl CompositionEditorState {
         self.edit_revision = self.edit_revision.wrapping_add(1);
         self.start_save();
     }
+}
 
+#[cfg(test)]
+impl CompositionEditorState {
     pub fn can_add_text_clip(&self) -> bool {
         let Some(composition) = self.active.as_ref() else {
             return false;
@@ -690,14 +660,13 @@ impl CompositionEditorState {
         let Some(clip_id) = self.selected_clip_id.clone() else {
             return false;
         };
-        let Some((clip_start_us, _, track_id)) = self
+        let Some((clip_start_us, _, _track_id)) = self
             .active
             .as_ref()
             .and_then(|composition| composition.clip_timing_on_track(&clip_id))
         else {
             return false;
         };
-        let track_id = track_id.to_owned();
         let playhead_us = self.playhead_us;
         let Some(mut updated) = self.active.clone() else {
             return false;
@@ -721,27 +690,16 @@ impl CompositionEditorState {
         } else {
             retained_clip_id.clone()
         };
-        let main_track_id = updated.tracks.first().map(|track| track.track_id.clone());
         let sequence_ripple = updated.sequences.iter().any(|sequence| {
             sequence
                 .clip_ids
                 .iter()
                 .any(|member| member == &deleted_clip_id)
         });
-        let track_magnet_ripple = !sequence_ripple
-            && self.timeline_tools.main_track_magnet_enabled()
-            && main_track_id.as_deref() == Some(track_id.as_str());
-        let delete_result = if track_magnet_ripple {
-            updated.apply_timeline_edit(&TimelineEdit::DeleteWithTrackRipple {
-                clip_id: deleted_clip_id,
-                track_id: track_id.clone(),
-            })
-        } else {
-            updated.apply_timeline_edit(&TimelineEdit::Delete {
-                clip_id: deleted_clip_id,
-                ripple: false,
-            })
-        };
+        let delete_result = updated.apply_timeline_edit(&TimelineEdit::Delete {
+            clip_id: deleted_clip_id,
+            ripple: false,
+        });
         if let Err(error) = delete_result {
             self.error = Some(error);
             return false;
@@ -761,15 +719,7 @@ impl CompositionEditorState {
         });
         self.clear_stale_selection();
         self.mark_changed();
-        self.notice = Some(if track_magnet_ripple {
-            if delete_left {
-                "La partie gauche a été supprimée; la piste principale est raccordée au curseur."
-                    .into()
-            } else {
-                "La partie droite a été supprimée; la piste principale est raccordée au curseur."
-                    .into()
-            }
-        } else if sequence_ripple {
+        self.notice = Some(if sequence_ripple {
             if delete_left {
                 "La partie gauche a été supprimée; la séquence narrative est raccordée au curseur."
                     .into()
@@ -789,75 +739,8 @@ impl CompositionEditorState {
         !self.read_only() && self.active.is_some()
     }
 
-    pub fn add_timeline_marker(&mut self) -> bool {
-        if !self.can_add_timeline_marker() {
-            if self.read_only() {
-                self.reject_read_only_edit();
-            }
-            return false;
-        }
-        let label_index = self
-            .active
-            .as_ref()
-            .map_or(1, |composition| composition.timeline_markers.len() + 1);
-        self.apply_edit(TimelineEdit::AddMarker {
-            marker_id: uuid::Uuid::new_v4().to_string(),
-            time_us: self.playhead_us,
-            label: format!("Marqueur {label_index}"),
-        })
-    }
-
     pub fn apply_edit(&mut self, edit: TimelineEdit) -> bool {
         self.apply_edits(&[edit])
-    }
-
-    /// Moves one graphic layer inside the canvas as one undoable edit.
-    pub fn update_graphic_clip_position(&mut self, clip_id: &str, x_percent: f32, y_percent: f32) {
-        let _ = self.apply_edit(TimelineEdit::UpdateGraphicClip {
-            clip_id: clip_id.to_owned(),
-            label: None,
-            color_hex: None,
-            x_percent: Some(x_percent),
-            y_percent: Some(y_percent),
-            box_style: None,
-        });
-    }
-
-    /// Adds the reviewed three-track speech classification as one undoable
-    /// composition change. The selected source clip remains untouched.
-    pub fn apply_speech_classification(
-        &mut self,
-        source_clip_id: &str,
-        intervals: &[ReviewedSpeechInterval],
-    ) -> Result<SpeechClassificationTracks, String> {
-        if self.read_only() {
-            return Err(
-                "Le montage est en lecture seule; le classement ne peut pas être appliqué.".into(),
-            );
-        }
-        if self.media_import_pending() {
-            return Err("Attends la fin de l’enregistrement ou de l’import en cours avant de créer les pistes.".into());
-        }
-        if self.selected_clip_id.as_deref() != Some(source_clip_id) {
-            return Err(
-                "La vidéo sélectionnée a changé. Relance l’analyse sur le clip courant.".into(),
-            );
-        }
-        let mut updated = self
-            .active
-            .clone()
-            .ok_or("Aucun montage actif ne peut recevoir les pistes classées.")?;
-        let result = updated.create_speech_classification_tracks(source_clip_id, intervals)?;
-
-        self.snapshot_undo();
-        self.active = Some(updated);
-        self.clear_stale_selection();
-        self.set_playhead_us(self.playhead_us);
-        self.mark_changed();
-        self.notice = Some(
-            "Les trois pistes classées ont été créées et masquées pour préserver l’image actuelle. L’audio source reste inchangé.".into(),
-        );
-        Ok(result)
     }
 
     /// Commits the A/B timeline transformation as one undoable composition edit.
@@ -953,7 +836,9 @@ impl CompositionEditorState {
         self.mark_changed();
         true
     }
+}
 
+impl CompositionEditorState {
     /// Commits the prepared B-roll assets and clips as one undoable composition
     /// change. All validation happens on a clone before the current state moves.
     pub fn apply_broll_assembly(
@@ -1104,320 +989,10 @@ impl CompositionEditorState {
             undo_available: self.can_undo(),
         })
     }
+}
 
-    fn apply_sequence_change(
-        &mut self,
-        change: impl FnOnce(&mut Composition) -> Result<(), String>,
-        success_notice: &'static str,
-    ) -> bool {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return false;
-        }
-        let Some(mut updated) = self.active.clone() else {
-            return false;
-        };
-        if let Err(error) = change(&mut updated) {
-            self.error = Some(error);
-            return false;
-        }
-        if let Err(error) = updated.validate() {
-            self.error = Some(error);
-            return false;
-        }
-        self.snapshot_undo();
-        self.active = Some(updated);
-        self.clear_stale_selection();
-        self.mark_changed();
-        self.notice = Some(success_notice.into());
-        true
-    }
-
-    pub fn create_sequence_from_selected_clip(&mut self) -> bool {
-        let Some(clip_id) = self.selected_clip_id.clone() else {
-            self.error = Some("Sélectionne un clip pour créer la séquence narrative.".into());
-            return false;
-        };
-        let sequence_id = format!("sequence-{}", uuid::Uuid::new_v4());
-        self.apply_sequence_change(
-            move |composition| {
-                composition.create_sequence(&sequence_id, "Séquence narrative")?;
-                composition.add_clip_to_sequence(&sequence_id, &clip_id)
-            },
-            "Ordre narratif créé; la Timeline est synchronisée.",
-        )
-    }
-
-    pub fn add_selected_clip_to_sequence(&mut self, sequence_id: &str) -> bool {
-        let Some(clip_id) = self.selected_clip_id.clone() else {
-            self.error = Some("Sélectionne un clip à ajouter à la séquence.".into());
-            return false;
-        };
-        let sequence_id = sequence_id.to_owned();
-        self.apply_sequence_change(
-            move |composition| composition.add_clip_to_sequence(&sequence_id, &clip_id),
-            "Clip ajouté à l’ordre narratif; la Timeline est synchronisée.",
-        )
-    }
-
-    pub fn reorder_sequence_clip(
-        &mut self,
-        sequence_id: &str,
-        clip_id: &str,
-        index: usize,
-    ) -> bool {
-        let sequence_id = sequence_id.to_owned();
-        let clip_id = clip_id.to_owned();
-        self.apply_sequence_change(
-            move |composition| composition.reorder_sequence_clip(&sequence_id, &clip_id, index),
-            "Ordre narratif modifié; la Timeline est synchronisée.",
-        )
-    }
-
-    pub fn move_sequence_clip(
-        &mut self,
-        sequence_id: &str,
-        clip_id: &str,
-        index: usize,
-        track_id: &str,
-    ) -> bool {
-        let sequence_id = sequence_id.to_owned();
-        let clip_id = clip_id.to_owned();
-        let track_id = track_id.to_owned();
-        self.apply_sequence_change(
-            move |composition| {
-                composition.move_sequence_clip(&sequence_id, &clip_id, index, &track_id)
-            },
-            "Clip narratif déplacé; l’ordre et les liens sont synchronisés.",
-        )
-    }
-
-    pub fn move_sequence_clip_to(
-        &mut self,
-        sequence_id: &str,
-        clip_id: &str,
-        index: usize,
-        track_id: &str,
-        target_start_us: i64,
-    ) -> bool {
-        let sequence_id = sequence_id.to_owned();
-        let clip_id = clip_id.to_owned();
-        let track_id = track_id.to_owned();
-        self.apply_sequence_change(
-            move |composition| {
-                composition.move_sequence_clip_to(
-                    &sequence_id,
-                    &clip_id,
-                    index,
-                    &track_id,
-                    target_start_us,
-                )
-            },
-            "Séquence déplacée; l’ordre, les liens et la piste sont synchronisés.",
-        )
-    }
-
-    pub fn move_sequence_clip_to_new_track(
-        &mut self,
-        sequence_id: &str,
-        clip_id: &str,
-        index: usize,
-        target_start_us: Option<i64>,
-    ) -> bool {
-        let sequence_id = sequence_id.to_owned();
-        let clip_id = clip_id.to_owned();
-        let mut created_track_id = None;
-        let moved = self.apply_sequence_change(
-            |composition| {
-                let track_id = composition
-                    .add_track()
-                    .ok_or_else(crate::editing_studio::track_limit_reached_message)?;
-                if let Some(target_start_us) = target_start_us {
-                    composition.move_sequence_clip_to(
-                        &sequence_id,
-                        &clip_id,
-                        index,
-                        &track_id,
-                        target_start_us,
-                    )?;
-                } else {
-                    composition.move_sequence_clip(&sequence_id, &clip_id, index, &track_id)?;
-                }
-                created_track_id = Some(track_id);
-                Ok(())
-            },
-            "Clip narratif déplacé vers une nouvelle piste; l’ordre et les liens sont synchronisés.",
-        );
-        if moved {
-            self.selected_track_id = created_track_id;
-        }
-        moved
-    }
-
-    pub fn resolve_sequence_drag_start(
-        &self,
-        sequence_id: &str,
-        clip_id: &str,
-        requested_start_us: i64,
-        snap_enabled: bool,
-        snap_tolerance_us: i64,
-        playhead_us: i64,
-    ) -> Option<i64> {
-        let composition = self.active.as_ref()?;
-        let sequence = composition
-            .sequences
-            .iter()
-            .find(|sequence| sequence.sequence_id == sequence_id)?;
-        if !sequence.clip_ids.iter().any(|member| member == clip_id) {
-            return None;
-        }
-        let original = timeline_clip_data(composition, clip_id)?;
-        let (original_start_us, _) = timeline_clip_bounds(&original);
-        let mut moved_clip_ids = sequence.clip_ids.iter().cloned().collect::<HashSet<_>>();
-        for member_id in &sequence.clip_ids {
-            if let Some(group) = composition.linked_clip_group(member_id) {
-                moved_clip_ids.extend(group.iter().cloned());
-            }
-        }
-        let drag = TimelineDrag {
-            clip_id: clip_id.to_owned(),
-            mode: TimelineDragMode::Move,
-            original,
-            linked_originals: Vec::new(),
-            last_requested_delta_us: 0,
-        };
-        let requested_delta_us = quantize_delta_to_frame(
-            requested_start_us.saturating_sub(original_start_us),
-            composition.fps_num,
-            composition.fps_den,
-        );
-        let resolved_delta_us = if snap_enabled {
-            snap_timeline_drag_delta(
-                composition,
-                &drag,
-                requested_delta_us,
-                playhead_us,
-                snap_tolerance_us,
-                &moved_clip_ids,
-            )
-        } else {
-            requested_delta_us
-        };
-        Some(original_start_us.saturating_add(resolved_delta_us).max(0))
-    }
-
-    pub fn trim_sequence_clip_by_delta(
-        &mut self,
-        clip_id: &str,
-        mode: TimelineDragMode,
-        requested_delta_us: i64,
-    ) -> bool {
-        let Some(composition) = self.active.as_ref() else {
-            return false;
-        };
-        let fps_num = composition.fps_num;
-        let fps_den = composition.fps_den;
-        let clip_bounds = composition
-            .video_clips
-            .iter()
-            .find(|clip| clip.clip_id == clip_id)
-            .map(|clip| {
-                (
-                    clip.start_us,
-                    clip.source_in_us,
-                    clip.duration_us,
-                    composition
-                        .asset(&clip.asset_id)
-                        .map(|asset| asset.duration_us),
-                )
-            })
-            .or_else(|| {
-                composition
-                    .image_clips
-                    .iter()
-                    .find(|clip| clip.clip_id == clip_id)
-                    .map(|clip| (clip.start_us, 0, clip.duration_us, None))
-            })
-            .or_else(|| {
-                composition
-                    .text_clips
-                    .iter()
-                    .find(|clip| clip.clip_id == clip_id)
-                    .map(|clip| (clip.start_us, 0, clip.duration_us, None))
-            })
-            .or_else(|| {
-                composition
-                    .audio_clips
-                    .iter()
-                    .find(|clip| clip.clip_id == clip_id)
-                    .map(|clip| {
-                        (
-                            clip.start_us,
-                            clip.source_in_us,
-                            clip.duration_us,
-                            composition
-                                .asset(&clip.asset_id)
-                                .map(|asset| asset.duration_us),
-                        )
-                    })
-            });
-        let Some((start_us, source_in_us, duration_us, source_duration_us)) = clip_bounds else {
-            self.error = Some("Le clip sélectionné n’existe plus.".into());
-            return false;
-        };
-        if !matches!(
-            mode,
-            TimelineDragMode::TrimStart | TimelineDragMode::TrimEnd
-        ) {
-            return false;
-        }
-        let delta_us = quantize_delta_to_frame(requested_delta_us, fps_num, fps_den);
-        let minimum_duration_us = frame_duration_us(fps_num, fps_den).min(duration_us.max(1));
-        let (next_source_in_us, next_duration_us) = match mode {
-            TimelineDragMode::Move => unreachable!(),
-            TimelineDragMode::TrimStart => {
-                let minimum_delta =
-                    source_duration_us.map_or(-start_us, |_| -start_us.min(source_in_us));
-                let actual_delta = delta_us.clamp(
-                    minimum_delta,
-                    duration_us.saturating_sub(minimum_duration_us),
-                );
-                (
-                    if source_duration_us.is_some() {
-                        source_in_us.saturating_add(actual_delta)
-                    } else {
-                        0
-                    },
-                    duration_us.saturating_sub(actual_delta),
-                )
-            }
-            TimelineDragMode::TrimEnd => {
-                let mut maximum_duration_us =
-                    crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US
-                        .saturating_sub(start_us);
-                if let Some(source_duration_us) = source_duration_us {
-                    maximum_duration_us =
-                        maximum_duration_us.min(source_duration_us.saturating_sub(source_in_us));
-                }
-                if maximum_duration_us < minimum_duration_us {
-                    self.error = Some("Le clip ne peut pas être rogné davantage.".into());
-                    return false;
-                }
-                (
-                    source_in_us,
-                    duration_us
-                        .saturating_add(delta_us)
-                        .clamp(minimum_duration_us, maximum_duration_us),
-                )
-            }
-        };
-        self.apply_edit(TimelineEdit::Trim {
-            clip_id: clip_id.to_owned(),
-            source_in_us: next_source_in_us,
-            duration_us: next_duration_us,
-        })
-    }
-
+#[cfg(test)]
+impl CompositionEditorState {
     pub fn split_selected(&mut self) -> bool {
         let targets: Vec<String> = if !self.selected_clip_ids.is_empty() {
             self.selected_clip_ids.iter().cloned().collect()
@@ -1473,7 +1048,7 @@ impl CompositionEditorState {
             .as_ref()
             .and_then(|composition| composition.tracks.first())
             .map(|track| track.track_id.clone());
-        let main_track_magnet_enabled = self.timeline_tools.main_track_magnet_enabled();
+        let main_track_magnet_enabled = false;
         let image_sequencers_present = self
             .active
             .as_ref()
@@ -1517,7 +1092,9 @@ impl CompositionEditorState {
         }
         success
     }
+}
 
+impl CompositionEditorState {
     pub fn select_clip(&mut self, clip_id: Option<String>) {
         self.selected_clip_id = clip_id.clone();
         self.selected_clip_ids.clear();
@@ -1525,18 +1102,10 @@ impl CompositionEditorState {
             self.selected_clip_ids.insert(id);
         }
     }
+}
 
-    pub fn toggle_media_asset_selection(&mut self, asset_id: &str, additive: bool) {
-        if !additive {
-            self.selected_media_asset_ids.clear();
-        }
-        if additive && self.selected_media_asset_ids.contains(asset_id) {
-            self.selected_media_asset_ids.remove(asset_id);
-        } else {
-            self.selected_media_asset_ids.insert(asset_id.to_owned());
-        }
-    }
-
+#[cfg(test)]
+impl CompositionEditorState {
     /// Replaces one sequencer slot with an image from the composition media panel.
     pub fn assign_image_sequencer_slot_asset(
         &mut self,
@@ -1616,7 +1185,9 @@ impl CompositionEditorState {
             crate::editing_studio::image_sequencer::DEFAULT_SEQUENCER_CADENCE_US,
         )
     }
+}
 
+impl CompositionEditorState {
     /// Creates one image-sequencer container with its initial layout and cadence in one undo step.
     pub fn create_image_sequencer_with_config(
         &mut self,
@@ -1726,7 +1297,10 @@ impl CompositionEditorState {
         self.notice = Some("Séquenceur d’images créé sur la piste active.".into());
         true
     }
+}
 
+#[cfg(test)]
+impl CompositionEditorState {
     pub fn is_clip_selected(&self, clip_id: &str) -> bool {
         self.selected_clip_ids.contains(clip_id)
             || self.selected_clip_id.as_deref() == Some(clip_id)
@@ -1756,11 +1330,6 @@ impl CompositionEditorState {
         }
     }
 
-    pub fn clear_clip_selection(&mut self) {
-        self.selected_clip_id = None;
-        self.selected_clip_ids.clear();
-    }
-
     pub fn selected_clip_track_is_locked(&self) -> bool {
         let (Some(composition), Some(clip_id)) =
             (self.active.as_ref(), self.selected_clip_id.as_deref())
@@ -1769,305 +1338,6 @@ impl CompositionEditorState {
         };
         timeline_clip_data(composition, clip_id)
             .is_some_and(|clip| composition.track_is_locked(timeline_clip_track_id(&clip)))
-    }
-
-    pub fn select_timeline_clip(&mut self, clip_id: &str) {
-        let Some(source_id) = self.timeline_tools.pending_link_source().map(str::to_owned) else {
-            self.select_clip(Some(clip_id.to_owned()));
-            return;
-        };
-        if self.read_only() {
-            self.timeline_tools.cancel_link();
-            self.reject_read_only_edit();
-            return;
-        }
-        self.timeline_tools.cancel_link();
-        if !self.selected_clip_ids.contains(clip_id) {
-            self.selected_clip_ids.clear();
-            self.selected_clip_ids.insert(clip_id.to_owned());
-        }
-        self.selected_clip_id = Some(clip_id.to_owned());
-        if source_id == clip_id {
-            self.notice = Some("Liaison annulée : choisis un autre clip cible.".into());
-            return;
-        }
-        if !self
-            .active
-            .as_ref()
-            .is_some_and(|active| active.clip_exists(&source_id) && active.clip_exists(clip_id))
-        {
-            self.error = Some("Un des clips à lier n’existe plus dans ce montage.".into());
-            return;
-        }
-        if let Some(active) = self.active.as_ref() {
-            let source_locked = active
-                .clip_timing_on_track(&source_id)
-                .is_some_and(|(_, _, track_id)| active.track_is_locked(track_id));
-            let target_locked = active
-                .clip_timing_on_track(clip_id)
-                .is_some_and(|(_, _, track_id)| active.track_is_locked(track_id));
-            if source_locked || target_locked {
-                self.error = Some("Une piste du groupe est verrouillée.".into());
-                return;
-            }
-            if let Err(error) = active.can_link_clips(&source_id, clip_id) {
-                self.error = Some(error);
-                return;
-            }
-        }
-        let Some(mut updated) = self.active.clone() else {
-            self.error = Some("Aucun montage n’est actif.".into());
-            return;
-        };
-        if let Err(error) = updated.link_clips(&source_id, clip_id) {
-            self.error = Some(error);
-            return;
-        }
-        if let Err(error) = updated.validate() {
-            self.error = Some(error);
-            return;
-        }
-        self.snapshot_undo();
-        self.active = Some(updated);
-        self.mark_changed();
-        self.notice = Some("Clips liés : ils se déplaceront ensemble.".into());
-    }
-
-    pub fn toggle_snap(&mut self) -> bool {
-        self.timeline_tools.toggle_snap()
-    }
-
-    pub fn set_snap_enabled(&mut self, enabled: bool) -> bool {
-        self.timeline_tools.set_snap_enabled(enabled)
-    }
-
-    pub fn main_track_magnet_enabled(&self) -> bool {
-        self.timeline_tools.main_track_magnet_enabled()
-    }
-
-    pub fn set_main_track_magnet_enabled(&mut self, enabled: bool) -> bool {
-        self.timeline_tools.set_main_track_magnet_enabled(enabled)
-    }
-
-    pub fn selected_clip_is_on_main_track(&self) -> bool {
-        let (Some(composition), Some(clip_id)) =
-            (self.active.as_ref(), self.selected_clip_id.as_deref())
-        else {
-            return false;
-        };
-        let Some(main_track_id) = composition
-            .tracks
-            .first()
-            .map(|track| track.track_id.as_str())
-        else {
-            return false;
-        };
-        composition
-            .clip_timing_on_track(clip_id)
-            .is_some_and(|(_, _, track_id)| track_id == main_track_id)
-    }
-
-    pub fn toggle_main_track_magnet(&mut self) -> bool {
-        self.timeline_tools.toggle_main_track_magnet()
-    }
-
-    pub fn snap_enabled(&self) -> bool {
-        self.timeline_tools.snap_enabled()
-    }
-
-    pub fn cancel_pending_link(&mut self) {
-        let was_pending = self.timeline_tools.pending_link_source().is_some();
-        self.timeline_tools.cancel_link();
-        if was_pending {
-            self.notice = Some("Liaison de clips en attente annulée.".into());
-        }
-    }
-
-    pub fn link_pending(&self) -> bool {
-        self.timeline_tools.pending_link_source().is_some()
-    }
-
-    pub fn pending_link_source(&self) -> Option<&str> {
-        self.timeline_tools.pending_link_source()
-    }
-
-    pub fn can_toggle_link_selected(&self) -> bool {
-        if self.link_pending() {
-            return true;
-        }
-        !self.read_only()
-            && !self.selected_clip_track_is_locked()
-            && self
-                .selected_clip_id
-                .as_deref()
-                .zip(self.active.as_ref())
-                .is_some_and(|(clip_id, composition)| composition.clip_exists(clip_id))
-    }
-
-    pub fn selected_clip_is_linked(&self) -> bool {
-        self.selected_clip_id.as_deref().is_some_and(|clip_id| {
-            self.active
-                .as_ref()
-                .and_then(|composition| composition.linked_clip_group(clip_id))
-                .is_some()
-        })
-    }
-
-    pub fn toggle_link_selected(&mut self) {
-        if self.timeline_tools.pending_link_source().is_some() {
-            self.timeline_tools.cancel_link();
-            self.notice = Some("Liaison annulée.".into());
-            return;
-        }
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return;
-        }
-        if self.selected_clip_track_is_locked() {
-            self.error = Some("La piste du clip sélectionné est verrouillée.".into());
-            return;
-        }
-        let Some(clip_id) = self.selected_clip_id.clone() else {
-            self.error = Some("Sélectionne un clip avant de le lier.".into());
-            return;
-        };
-        let is_linked = self.selected_clip_is_linked();
-        if is_linked {
-            self.snapshot_undo();
-            if let Some(active) = &mut self.active {
-                active.unlink_clip(&clip_id);
-            }
-            self.mark_changed();
-            self.notice = Some("Clip détaché du groupe.".into());
-        } else if self
-            .active
-            .as_ref()
-            .is_some_and(|composition| composition.clip_exists(&clip_id))
-        {
-            self.timeline_tools.set_pending_link_source(Some(clip_id));
-            self.notice = Some("Choisis le second clip à lier.".into());
-        } else {
-            self.error = Some("Le clip sélectionné n’existe plus dans ce montage.".into());
-        }
-    }
-
-    pub fn recording_active(&self) -> bool {
-        self.timeline_tools.recording_active()
-    }
-
-    pub fn recording_is_capturing(&self) -> bool {
-        self.timeline_tools.recording_is_capturing()
-    }
-
-    pub fn can_toggle_voiceover_recording(&self) -> bool {
-        if self.timeline_tools.recording_active() {
-            return true;
-        }
-        if self.read_only() || self.loading || self.saving || self.media_import_pending() {
-            return false;
-        }
-        self.active.as_ref().is_some_and(|composition| {
-            let track_id = self
-                .active_track_id()
-                .unwrap_or_else(|| DEFAULT_TRACK_ID.to_owned());
-            !composition.track_is_locked(&track_id)
-        })
-    }
-
-    pub fn toggle_voiceover_recording(
-        &mut self,
-        ffmpeg: Result<PathBuf, String>,
-        ctx: &egui::Context,
-    ) {
-        if self.timeline_tools.recording_active() {
-            if let Err(error) = self.timeline_tools.stop_recording() {
-                self.error = Some(error);
-            } else {
-                self.notice = Some("Finalisation de la voix off…".into());
-            }
-            return;
-        }
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return;
-        }
-        if self.loading || self.saving || self.media_import_pending() {
-            self.error = Some(
-                "Attends la fin du chargement, de l’enregistrement ou de l’import en cours avant de démarrer une voix off."
-                    .into(),
-            );
-            return;
-        }
-        let Some(composition) = &self.active else {
-            self.error = Some("Ouvre un montage avant d’enregistrer une voix off.".into());
-            return;
-        };
-        let track_id = self
-            .active_track_id()
-            .unwrap_or_else(|| DEFAULT_TRACK_ID.to_owned());
-        if composition.track_is_locked(&track_id) {
-            self.error = Some("La piste sélectionnée est verrouillée.".into());
-            return;
-        }
-        let ffmpeg = match ffmpeg {
-            Ok(ffmpeg) => ffmpeg,
-            Err(error) => {
-                self.error = Some(error);
-                return;
-            }
-        };
-        match self.timeline_tools.start_recording(
-            ffmpeg,
-            self.project_id.clone(),
-            composition.composition_id.clone(),
-            track_id,
-            self.playhead_us,
-            ctx,
-        ) {
-            Ok(()) => {
-                self.error = None;
-                self.notice = Some("Recherche d’un micro…".into());
-            }
-            Err(error) => self.error = Some(error),
-        }
-    }
-
-    pub fn select_track(&mut self, track_id: &str) {
-        if self
-            .active
-            .as_ref()
-            .is_some_and(|composition| composition.track_index(track_id).is_some())
-        {
-            self.selected_track_id = Some(track_id.to_owned());
-        }
-    }
-
-    pub fn begin_track_rename(&mut self, track_id: &str) -> bool {
-        let Some(track) = self.active.as_ref().and_then(|composition| {
-            composition
-                .tracks
-                .iter()
-                .find(|track| track.track_id == track_id)
-        }) else {
-            return false;
-        };
-        self.track_rename_target = Some(track.track_id.clone());
-        self.track_rename_draft = track.name.clone();
-        true
-    }
-
-    pub fn finish_track_rename(&mut self) -> bool {
-        let Some(track_id) = self.track_rename_target.clone() else {
-            return false;
-        };
-        if !self.apply_edit(TimelineEdit::RenameTrack {
-            track_id,
-            name: self.track_rename_draft.trim().to_owned(),
-        }) {
-            return false;
-        }
-        self.cancel_track_rename();
-        true
     }
 
     pub fn cancel_track_rename(&mut self) {
@@ -2114,7 +1384,9 @@ impl CompositionEditorState {
         self.mark_changed();
         Some(track_id)
     }
+}
 
+impl CompositionEditorState {
     pub(crate) fn active_track_id(&self) -> Option<String> {
         let composition = self.active.as_ref()?;
         if let Some(track_id) = self.selected_track_id.as_deref()
@@ -2127,7 +1399,10 @@ impl CompositionEditorState {
             .first()
             .map(|track| track.track_id.clone())
     }
+}
 
+#[cfg(test)]
+impl CompositionEditorState {
     pub fn timeline_drag_active(&self) -> bool {
         self.timeline_drag.is_some()
     }
@@ -2140,17 +1415,6 @@ impl CompositionEditorState {
         self.timeline_drag
             .as_ref()
             .is_some_and(|drag| matches!(drag.mode, TimelineDragMode::Move))
-    }
-
-    pub fn timeline_drag_requested_delta_us(&self) -> Option<i64> {
-        self.timeline_drag
-            .as_ref()
-            .map(|drag| drag.last_requested_delta_us)
-    }
-
-    pub fn timeline_drag_clip_id(&self) -> Option<&str> {
-        let drag = self.timeline_drag.as_ref()?;
-        matches!(drag.mode, TimelineDragMode::Move).then_some(drag.clip_id.as_str())
     }
 
     pub fn preview_asset_drop(
@@ -2339,12 +1603,17 @@ impl CompositionEditorState {
         });
         true
     }
+}
 
+impl CompositionEditorState {
     pub fn set_playhead_us(&mut self, playhead_us: i64) {
         let duration_us = self.active.as_ref().map_or(0, Composition::duration_us);
         self.playhead_us = playhead_us.clamp(0, duration_us.max(0));
     }
+}
 
+#[cfg(test)]
+impl CompositionEditorState {
     /// Changes a linked design frame's duration and ripples later V1 frames by
     /// the same amount so the composition remains the timeline authority.
     #[allow(dead_code)]
@@ -2805,14 +2074,6 @@ impl CompositionEditorState {
                 active,
                 &changed_clip_ids,
             );
-            let share_notice = {
-                let selection = self.timeline_tools.share_selection_mut();
-                selection.invalidate_for_edit();
-                selection.take_notice()
-            };
-            if share_notice.is_some() {
-                self.notice = share_notice;
-            }
             active.updated_at_ms = now_ms();
             self.dirty = true;
             self.error = None;

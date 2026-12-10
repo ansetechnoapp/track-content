@@ -1,29 +1,4 @@
 #[cfg(windows)]
-fn browser_page_title(page: &flow_browser::PageInfo) -> String {
-    if !page.title.trim().is_empty() {
-        return page.title.clone();
-    }
-    if page.url == "about:blank" {
-        return "Accueil".to_owned();
-    }
-    let Ok(url) = url::Url::parse(&page.url) else {
-        return page.url.clone();
-    };
-    if url.scheme() == "chrome" {
-        return match url.host_str().unwrap_or_default() {
-            "bookmarks" => "Favoris".to_owned(),
-            "newtab" => "Nouvel onglet".to_owned(),
-            host if !host.is_empty() => format!("Chrome · {host}"),
-            _ => "Page Chromium".to_owned(),
-        };
-    }
-    url.host_str()
-        .filter(|host| !host.is_empty())
-        .map(str::to_owned)
-        .unwrap_or_else(|| page.url.clone())
-}
-
-#[cfg(windows)]
 pub struct EmbeddedBrowser {
     context: Option<wry::WebContext>,
     event_tx: std::sync::mpsc::Sender<BrowserEvent>,
@@ -94,9 +69,9 @@ impl EmbeddedBrowser {
 
     pub fn open(
         &mut self,
-        frame: &eframe::Frame,
+        frame: &dyn wry::raw_window_handle::HasWindowHandle,
         initial_url: &str,
-        rect: egui::Rect,
+        rect: crate::host_window::HostRect,
         host: &mut EmbeddedWebViewHost,
     ) -> Result<(), String> {
         let runtime_version = check_webview_runtime()?;
@@ -195,7 +170,16 @@ impl EmbeddedBrowser {
                     success,
                 );
             });
-        let built = builder.build_as_child(frame);
+        struct WindowHandleRef<'a>(&'a dyn wry::raw_window_handle::HasWindowHandle);
+        impl wry::raw_window_handle::HasWindowHandle for WindowHandleRef<'_> {
+            fn window_handle(
+                &self,
+            ) -> Result<wry::raw_window_handle::WindowHandle<'_>, wry::raw_window_handle::HandleError>
+            {
+                self.0.window_handle()
+            }
+        }
+        let built = builder.build_as_child(&WindowHandleRef(frame));
         self.context = Some(context);
         let view = built.map_err(|error| format!("WebView2 ne peut pas ouvrir la page dans le profil Sites {}. Vérifie le runtime Microsoft Edge WebView2. Détail : {error}", profile_label))?;
         host.install(Surface::Sites, view);
@@ -212,7 +196,7 @@ impl EmbeddedBrowser {
     pub fn sync(
         &mut self,
         visible: bool,
-        rect: Option<egui::Rect>,
+        rect: Option<crate::host_window::HostRect>,
         host: &mut EmbeddedWebViewHost,
         preserve_hidden_view: bool,
     ) {
@@ -317,37 +301,6 @@ impl EmbeddedBrowser {
                 }
             }
         }
-    }
-
-    pub fn back(&mut self, host: &EmbeddedWebViewHost) -> Result<(), String> {
-        let view = host
-            .view(Surface::Sites)
-            .ok_or_else(|| "Aucune WebView Sites active pour revenir en arrière.".to_owned())?;
-        view.go_back().map_err(|error| {
-            format!("WebView2 n’a pas pu revenir à la page Sites précédente : {error}")
-        })?;
-        self.automation_suspended = true;
-        Ok(())
-    }
-    pub fn forward(&mut self, host: &EmbeddedWebViewHost) -> Result<(), String> {
-        let view = host
-            .view(Surface::Sites)
-            .ok_or_else(|| "Aucune WebView Sites active pour avancer.".to_owned())?;
-        view.go_forward().map_err(|error| {
-            format!("WebView2 n’a pas pu avancer dans l’historique Sites : {error}")
-        })?;
-        self.automation_suspended = true;
-        Ok(())
-    }
-    pub fn reload(&mut self, host: &EmbeddedWebViewHost) -> Result<(), String> {
-        let view = host
-            .view(Surface::Sites)
-            .ok_or_else(|| "Aucune WebView Sites active à recharger.".to_owned())?;
-        view.reload().map_err(|error| {
-            format!("WebView2 n’a pas pu recharger le fournisseur Sites : {error}")
-        })?;
-        self.automation_suspended = true;
-        Ok(())
     }
 }
 

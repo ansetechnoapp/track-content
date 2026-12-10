@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app } from '../../../lib/state.svelte';
   import { settingsStore } from '../../../lib/settings.svelte';
+  import { ACTIVITY_BAR_POSITIONS } from '../../../lib/activityBar';
   import type { Appearance } from '../../../lib/types';
 
   const THEMES: Array<{
@@ -46,7 +47,7 @@
   </p>
 
   <div class="theme-grid">
-    {#each THEMES as theme}
+    {#each THEMES as theme (theme.id)}
       <button
         type="button"
         class="theme-card"
@@ -71,6 +72,89 @@
 </div>
 
 <div class="panel-card">
+  <div class="panel-eyebrow">Navigation latérale</div>
+  <h2 class="panel-h2">Barre d’activité</h2>
+  <p class="muted">
+    Choisis où ancrer les icônes de tiroirs (Studio, Projets, Agents, Espaces, Activité) · clic droit sur la barre pour personnaliser.
+  </p>
+
+  <div class="ab-pos-grid">
+    {#each ACTIVITY_BAR_POSITIONS as pos (pos.id)}
+      <button
+        type="button"
+        class="theme-card"
+        class:active={app.activityBarPosition === pos.id}
+        onclick={() => {
+          app.setActivityBarPosition(pos.id);
+          settingsStore.setLayoutFeedback(`Barre d’activité : ${pos.label}.`);
+        }}
+      >
+        <div class="ab-mini-layout is-{pos.id}" aria-hidden="true">
+          {#if pos.id === 'side'}
+            <div class="ab-mini-rail">
+              <span></span><span></span><span></span>
+            </div>
+            <div class="ab-mini-sidebar"></div>
+            <div class="ab-mini-canvas"></div>
+          {:else if pos.id === 'bottom'}
+            <div class="ab-mini-sidebar has-bar">
+              <div class="ab-mini-sb-fill"></div>
+              <div class="ab-mini-hbar"><span></span><span></span><span></span></div>
+            </div>
+            <div class="ab-mini-canvas"></div>
+          {:else if pos.id === 'top'}
+            <div class="ab-mini-sidebar has-bar">
+              <div class="ab-mini-hbar"><span></span><span></span><span></span></div>
+              <div class="ab-mini-sb-fill"></div>
+            </div>
+            <div class="ab-mini-canvas"></div>
+          {:else}
+            <div class="ab-mini-sidebar"></div>
+            <div class="ab-mini-canvas"></div>
+          {/if}
+        </div>
+        <div class="theme-title">{pos.label}</div>
+        <div class="theme-desc">{pos.desc}</div>
+      </button>
+    {/each}
+  </div>
+
+  <div class="divider-row" style="margin-top: 12px;">
+    <div>
+      <div class="row-title">Badges sur la barre d’activité</div>
+      <div class="row-sub">Affiche les compteurs Copilote, statuts de rendu et alertes Drive sur les icônes.</div>
+    </div>
+    <div class="panel-controls">
+      <label class="toggle-inline">
+        <input
+          type="checkbox"
+          checked={app.activityBarShowBadges}
+          onchange={(e) => {
+            const checked = (e.currentTarget as HTMLInputElement).checked;
+            app.setActivityBarShowBadges(checked);
+            settingsStore.setLayoutFeedback(
+              checked ? 'Badges de la barre d’activité activés.' : 'Badges de la barre d’activité masqués.',
+            );
+          }}
+        />
+        <span>Afficher les badges</span>
+      </label>
+
+      <button
+        type="button"
+        class="btn sm"
+        onclick={() => {
+          app.resetActivityBar();
+          settingsStore.setLayoutFeedback('Barre d’activité réinitialisée.');
+        }}
+      >
+        Rétablir par défaut
+      </button>
+    </div>
+  </div>
+</div>
+
+<div class="panel-card">
   <div class="panel-eyebrow">Espace de travail</div>
   <h2 class="panel-h2">Densité, navigateur & panneaux</h2>
 
@@ -83,7 +167,7 @@
       {#each [
         { id: 'standard', label: 'Standard' },
         { id: 'compact', label: 'Compact' },
-      ] as opt}
+      ] as opt (opt.id)}
         <button
           type="button"
           class="seg-item"
@@ -151,6 +235,7 @@
           class:active={app.workPanelDock === 'right'}
           onclick={() => {
             app.workPanelDock = 'right';
+            app.persistLayout();
             settingsStore.setLayoutFeedback('Panneau commun ancré à droite.');
           }}
         >
@@ -162,6 +247,7 @@
           class:active={app.workPanelDock === 'bottom'}
           onclick={() => {
             app.workPanelDock = 'bottom';
+            app.persistLayout();
             settingsStore.setLayoutFeedback('Panneau commun ancré en bas.');
           }}
         >
@@ -173,7 +259,7 @@
         type="button"
         class="btn"
         onclick={() => {
-          app.resetLayout();
+          void app.resetLayout();
           settingsStore.setLayoutFeedback('Disposition réinitialisée.');
         }}
       >
@@ -194,18 +280,24 @@
     grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
     gap: 10px;
   }
+  .ab-pos-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+    gap: 10px;
+  }
   .theme-card {
     text-align: left;
     padding: 10px;
     border-radius: 10px;
     border: 1px solid var(--border, rgba(148, 163, 184, 0.22));
-    background: var(--surface-2, rgba(15, 23, 42, 0.35));
+    background: var(--bg-surface, rgba(15, 23, 42, 0.35));
     color: inherit;
     cursor: pointer;
+    transition: border-color 120ms ease, box-shadow 120ms ease;
   }
   .theme-card.active {
-    border-color: var(--accent, #3b82f6);
-    box-shadow: 0 0 0 1px var(--accent, #3b82f6);
+    border-color: var(--accent, #22b8cf);
+    box-shadow: 0 0 0 1px var(--accent, #22b8cf);
   }
   .preview-box {
     height: 64px;
@@ -240,6 +332,69 @@
     flex: 1;
     border-radius: 4px;
     opacity: 0.85;
+  }
+  .ab-mini-layout {
+    height: 60px;
+    border-radius: 6px;
+    padding: 6px;
+    margin-bottom: 8px;
+    background: var(--bg-app);
+    border: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.2));
+    display: flex;
+    gap: 4px;
+  }
+  .ab-mini-rail {
+    width: 11px;
+    border-radius: 3px;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-stroke, var(--accent));
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    padding: 4px 0;
+  }
+  .ab-mini-rail span {
+    width: 5px;
+    height: 5px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+  .ab-mini-sidebar {
+    width: 34%;
+    border-radius: 3px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.16));
+    overflow: hidden;
+  }
+  .ab-mini-sidebar.has-bar {
+    display: flex;
+    flex-direction: column;
+  }
+  .ab-mini-sb-fill {
+    flex: 1;
+  }
+  .ab-mini-hbar {
+    height: 11px;
+    background: var(--accent-soft);
+    border-top: 1px solid var(--accent-stroke, var(--accent));
+    border-bottom: 1px solid var(--accent-stroke, var(--accent));
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    padding: 0 3px;
+  }
+  .ab-mini-hbar span {
+    width: 5px;
+    height: 5px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+  .ab-mini-canvas {
+    flex: 1;
+    border-radius: 3px;
+    background: var(--bg-panel);
+    opacity: 0.72;
   }
   .theme-title {
     font-size: 13px;
@@ -282,8 +437,8 @@
     cursor: pointer;
   }
   .seg-item.active {
-    background: var(--accent, #3b82f6);
-    color: #fff;
+    background: var(--accent, #22b8cf);
+    color: var(--accent-fg, #fff);
   }
   .toggle-inline {
     display: flex;

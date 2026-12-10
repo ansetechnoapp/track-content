@@ -22,6 +22,7 @@ pub struct PreparedRecapClip {
     pub project_id: String,
     pub composition_id: String,
     /// Revision the teaser was rendered against; a newer montage rejects the insertion.
+    #[cfg(test)]
     pub edit_revision: u64,
     pub config: TimelineRecapConfig,
     pub teaser_composition_id: String,
@@ -29,6 +30,7 @@ pub struct PreparedRecapClip {
     pub shot_count: usize,
     pub asset: CompositionAsset,
     /// Teaser file copied into the composition folder, removed when insertion fails.
+    #[cfg(test)]
     pub copied_path: PathBuf,
     /// Teaser clip this one replaces, when the user re-runs its recipe.
     pub replaces_clip_id: Option<String>,
@@ -66,6 +68,7 @@ pub fn import_recap_media(
 impl PreparedRecapClip {
     /// Drops the teaser copy when the transaction never reached the montage, so a render the
     /// user abandoned or that arrived too late does not linger in the composition media folder.
+    #[cfg(test)]
     pub fn discard_uncommitted_copies(&self) {
         let _ = std::fs::remove_file(&self.copied_path);
     }
@@ -195,6 +198,7 @@ impl PreparedRecapClip {
     }
 }
 
+#[cfg(test)]
 impl CompositionEditorState {
     /// Inserts a rendered teaser as one undoable transaction.
     pub fn apply_recap_clip(

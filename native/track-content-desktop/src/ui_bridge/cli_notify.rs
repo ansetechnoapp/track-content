@@ -1,0 +1,79 @@
+//! Notification temps réel best-effort depuis les commandes CLI vers le `UiBridgeServer` ouvert.
+
+#[cfg(not(test))]
+pub(crate) fn notify_composition_changed(
+    project_id: &str,
+    composition_id: &str,
+    revision: u64,
+    deleted: bool,
+) {
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpStream};
+    use std::time::Duration;
+
+    if project_id.trim().is_empty() || composition_id.trim().is_empty() {
+        return;
+    }
+    let Ok(root) = crate::desktop_data::root() else {
+        return;
+    };
+    let session_path = root.join("ui-v2-session.json");
+    let Ok(raw) = std::fs::read_to_string(&session_path) else {
+        return;
+    };
+    let Ok(session) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return;
+    };
+    let Some(port) = session.get("port").and_then(serde_json::Value::as_u64) else {
+        return;
+    };
+    let Some(token) = session.get("token").and_then(serde_json::Value::as_str) else {
+        return;
+    };
+    if session
+        .get("pid")
+        .and_then(serde_json::Value::as_u64)
+        .is_some_and(|pid| pid == u64::from(std::process::id()))
+    {
+        return;
+    }
+
+    let body = serde_json::json!({
+        "event": "studio.composition.updated",
+        "projectId": project_id,
+        "compositionId": composition_id,
+        "revision": revision,
+        "deleted": deleted,
+        "source": "cli",
+    })
+    .to_string();
+
+    let addr = SocketAddr::from(([127, 0, 0, 1], port as u16));
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(100)) else {
+        return;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(150)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(150)));
+    let request = format!(
+        "POST /api/internal/notify HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Ui-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    if stream.write_all(request.as_bytes()).is_ok() {
+        let _ = stream.flush();
+        let mut sink = [0_u8; 256];
+        let _ = stream.read(&mut sink);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn notify_composition_changed(
+    _project_id: &str,
+    _composition_id: &str,
+    _revision: u64,
+    _deleted: bool,
+) {
+}
+
+pub(crate) fn notify_event(event: &str, payload: serde_json::Value) {
+    let _ = (event, payload);
+}

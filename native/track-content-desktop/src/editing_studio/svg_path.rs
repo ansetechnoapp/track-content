@@ -359,6 +359,7 @@ pub fn flatten_svg_path(d: &str) -> Result<Vec<SvgSubpath>, String> {
     Ok(subpaths)
 }
 
+#[allow(dead_code)]
 pub fn slice_subpaths(subpaths: &[SvgSubpath], trim_start: f32, trim_end: f32) -> Vec<Vec<[f32; 2]>> {
     let lo = trim_start.min(trim_end).clamp(0.0, 1.0);
     let hi = trim_start.max(trim_end).clamp(0.0, 1.0);

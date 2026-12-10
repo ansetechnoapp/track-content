@@ -87,3 +87,17 @@ Exécuter d'abord en simulation (`-DryRun`, actif par défaut), puis avec `-Appl
 - **Porte 4 (Cargo Clippy `-D warnings`)** : **PASS** (0 warning / 0 erreur sur toutes les cibles).
 - **Porte 5 (Cargo Test)** : **PASS** (1 781 tests unitaires + 7 tests `no_unprotected_commands` verts).
 - **Porte 6 (UI v2)** : **PASS** (`pnpm check` à 0 erreur, `pnpm build` régénéré dans `dist/index.html`).
+
+## Clôture du Plan Directeur Agent-First (2026-12-09)
+
+- **Éradication `egui`/`eframe` (Lots E1/E2)** : suppression définitive du rendu `egui`/`eframe`, bascule intégrale sur l'hôte natif WebView2 + Svelte 5 (`ui_v2_tao`).
+- **Architecture Agent-First live & Audio natif (Lot A1)** : introduction de `desktop.inspect`, synchronisation temps réel du runtime agents et du moteur audio natif dans UI v2.
+- **Assainissement Shell / Timelines / Workflows (Lots S1/S2)** : modularisation de `state.svelte.ts` (≤ 32 500 o), séparation stricte des composants Studio, zéro fichier UI v2 > 45 Ko.
+- **Finition transversale & Porte Qualité 6/6 (Lot U1)** : palette de commandes globale `Ctrl+K` (`CommandPaletteModal.svelte`) avec occlusion CEF propre, panneau live `SettingsAgentHealthCard.svelte`, audit 100 % `tokens.css` clair/sombre, états vides actionnables et validation finale 6/6 PASS (`FAIL: 0, WARN: 0`).
+
+## Clôture du Plan Directeur *Pilotage Agent 100 % Scriptable* (Lots C1–C4, 2026-12-09)
+
+- **Lots C1–C4 validés :** Registre SSOT unifié (`agent index/search/suggest/history`), observabilité `desktop inspect`, acquittement UI v2 réel (`UiDecision::Deferred` + `agent.live.ack` + `agentControlHandler.ts`), parité CLI complète (`projects archive/unarchive`, `settings update`, 9 ops `editing-studio motion *`, 5 ops `editing-studio audio *`), durcissement OSR (`validate_offscreen_renderer_url_for_project`).
+- **Preuve CI 100 % couverture :** `agent_full_coverage_contract` (`wired_live: 33`, `unwired_live: 0`) et `agent_registry_integrity_and_zero_egui_leak` bloquants.
+- **Stabilisation tests parallèles :** garde RAII partagé `ProjectRootEnvGuard` dans `src/project_root.rs` (`script_visuals.rs` migré).
+- **UI v2 branchée sur `agent.registry.*` :** `CommandPaletteModal.svelte` (`Ctrl+K`) et `AgentRegistrySuggestionsBar.svelte` dans `AgentScriptsScreen.svelte`.

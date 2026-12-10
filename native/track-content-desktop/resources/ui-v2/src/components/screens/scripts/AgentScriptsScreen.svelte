@@ -3,6 +3,7 @@
   import { app } from '../../../lib/state.svelte';
   import { scriptsStore } from '../../../lib/scripts.svelte';
   import AgentScriptsHeader from './AgentScriptsHeader.svelte';
+  import AgentRegistrySuggestionsBar from './AgentRegistrySuggestionsBar.svelte';
   import AgentScriptsCatalog from './AgentScriptsCatalog.svelte';
   import AgentScriptsInspector from './AgentScriptsInspector.svelte';
   import AgentScriptsRunsList from './AgentScriptsRunsList.svelte';
@@ -38,6 +39,7 @@
 
 <div class="as-screen" bind:this={rootEl}>
   <AgentScriptsHeader {compact} />
+  <AgentRegistrySuggestionsBar />
 
   {#if !compact}
     <div class="as-split">

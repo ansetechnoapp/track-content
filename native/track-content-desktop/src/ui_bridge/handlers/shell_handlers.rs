@@ -1,14 +1,79 @@
 //! Gestion de la coque applicative UI v2 : bootstrap, fenêtre, navigation,
-//! disposition, préférences, panneau partagé et surcharges des vues du Studio.
+//! disposition, barre d'activité, préférences, panneau partagé et surcharges des vues du Studio.
 
 use super::{BridgeContext, projects_handlers};
 use crate::google_drive;
 use crate::layout::{DockPosition, LAYOUT_SETTING_KEY, LayoutPreferences};
 use crate::storage::Database;
 use crate::ui_bridge::protocol::{PushEvent, WindowCommand};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 const STUDIO_VIEW_OVERRIDES_SETTING_KEY: &str = "ui_v2_studio_view_visibility_v1";
+const ACTIVITY_BAR_SETTING_KEY: &str = "ui_v2_activity_bar_v1";
+
+const VALID_ACTIVITY_BAR_POSITIONS: &[&str] = &["bottom", "side", "top", "hidden"];
+const VALID_ACTIVITY_DRAWERS: &[&str] = &["studio", "projects", "agents", "workspaces", "activity"];
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct ActivityBarPreferences {
+    position: String,
+    active_drawer: String,
+    hidden_drawers: Vec<String>,
+    show_badges: bool,
+}
+
+impl Default for ActivityBarPreferences {
+    fn default() -> Self {
+        Self {
+            position: "bottom".to_owned(),
+            active_drawer: "studio".to_owned(),
+            hidden_drawers: Vec::new(),
+            show_badges: true,
+        }
+    }
+}
+
+impl ActivityBarPreferences {
+    fn normalized(mut self) -> Self {
+        let pos = self.position.trim().to_ascii_lowercase();
+        self.position = if VALID_ACTIVITY_BAR_POSITIONS.contains(&pos.as_str()) {
+            pos
+        } else {
+            "bottom".to_owned()
+        };
+
+        let mut deduped = Vec::new();
+        for raw in self.hidden_drawers {
+            let id = raw.trim().to_ascii_lowercase();
+            if VALID_ACTIVITY_DRAWERS.contains(&id.as_str()) && !deduped.contains(&id) {
+                deduped.push(id);
+            }
+        }
+        // Conserve toujours au moins un tiroir visible.
+        if deduped.len() >= VALID_ACTIVITY_DRAWERS.len() {
+            deduped.retain(|id| id != "studio");
+        }
+        self.hidden_drawers = deduped;
+
+        let active = self.active_drawer.trim().to_ascii_lowercase();
+        if VALID_ACTIVITY_DRAWERS.contains(&active.as_str())
+            && !self.hidden_drawers.contains(&active)
+        {
+            self.active_drawer = active;
+        } else {
+            self.active_drawer = VALID_ACTIVITY_DRAWERS
+                .iter()
+                .find(|drawer| !self.hidden_drawers.iter().any(|h| h == *drawer))
+                .copied()
+                .unwrap_or("studio")
+                .to_owned();
+        }
+
+        self
+    }
+}
 
 fn load_layout_preferences(database: &Database) -> LayoutPreferences {
     database
@@ -18,6 +83,38 @@ fn load_layout_preferences(database: &Database) -> LayoutPreferences {
         .and_then(|value| serde_json::from_value::<LayoutPreferences>(value).ok())
         .map(LayoutPreferences::normalized)
         .unwrap_or_default()
+}
+
+fn load_activity_bar_preferences(database: &Database) -> ActivityBarPreferences {
+    database
+        .setting_value(ACTIVITY_BAR_SETTING_KEY)
+        .ok()
+        .flatten()
+        .and_then(|value| serde_json::from_value::<ActivityBarPreferences>(value).ok())
+        .map(ActivityBarPreferences::normalized)
+        .unwrap_or_default()
+}
+
+fn build_layout_payload(
+    layout: &LayoutPreferences,
+    activity_bar: &ActivityBarPreferences,
+) -> Value {
+    json!({
+        "panelVisible": layout.panel_visible,
+        "panelDock": match layout.panel_dock {
+            DockPosition::Right => "right",
+            DockPosition::Bottom => "bottom",
+        },
+        "panelExpanded": layout.panel_expanded,
+        "panelWidth": layout.panel_width,
+        "panelHeight": layout.panel_height,
+        "activityBar": {
+            "position": activity_bar.position,
+            "activeDrawer": activity_bar.active_drawer,
+            "hiddenDrawers": activity_bar.hidden_drawers,
+            "showBadges": activity_bar.show_badges,
+        }
+    })
 }
 
 fn read_setting_str(database: &Database, key: &str, default_value: &str) -> String {
@@ -113,6 +210,7 @@ pub(super) fn build_bootstrap_payload(
     let browser_restore_tabs =
         read_setting_bool(&database, "sites_browser_restore_tabs_v1", true);
     let layout = load_layout_preferences(&database);
+    let activity_bar = load_activity_bar_preferences(&database);
 
     let drive_config = google_drive::load_config(&database)
         .map_err(|error| ("drive_config_failed", error))?;
@@ -136,8 +234,6 @@ pub(super) fn build_bootstrap_payload(
             "name": "Track Content Desktop",
             "version": env!("CARGO_PKG_VERSION"),
             "uiMode": "v2",
-            "backupBranch": "backup/pre-ui-v2-egui-2026-12-03",
-            "backupCommit": "5872253b",
             "dataDir": data_dir,
             "bridgePort": context.bridge_port,
         },
@@ -145,16 +241,7 @@ pub(super) fn build_bootstrap_payload(
             "activeScreen": active_screen,
             "activeStudioView": active_studio_view,
         },
-        "layout": {
-            "panelVisible": layout.panel_visible,
-            "panelDock": match layout.panel_dock {
-                DockPosition::Right => "right",
-                DockPosition::Bottom => "bottom",
-            },
-            "panelExpanded": layout.panel_expanded,
-            "panelWidth": layout.panel_width,
-            "panelHeight": layout.panel_height,
-        },
+        "layout": build_layout_payload(&layout, &activity_bar),
         "studioViewOverrides": studio_view_overrides,
         "renderStatus": render_status,
         "activeProject": {
@@ -171,6 +258,7 @@ pub(super) fn build_bootstrap_payload(
             "appearance": appearance,
             "density": density,
             "browserRestoreTabs": browser_restore_tabs,
+            "editingStudioCompactLayout": read_setting_bool(&database, "editing_studio_compact_layout", false),
         },
         "drive": {
             "config": drive_config,
@@ -290,6 +378,8 @@ pub(super) fn handle_layout_update(
 ) -> Result<Value, (&'static str, String)> {
     let mut database = Database::open().map_err(|error| ("db_open_failed", error))?;
     let mut layout = load_layout_preferences(&database);
+    let mut activity_bar = load_activity_bar_preferences(&database);
+    let mut activity_bar_dirty = false;
 
     if params
         .get("reset")
@@ -297,6 +387,8 @@ pub(super) fn handle_layout_update(
         .unwrap_or(false)
     {
         layout = LayoutPreferences::default();
+        activity_bar = ActivityBarPreferences::default();
+        activity_bar_dirty = true;
     } else {
         if let Some(visible) = params.get("panelVisible").and_then(Value::as_bool) {
             layout.panel_visible = visible;
@@ -319,9 +411,34 @@ pub(super) fn handle_layout_update(
         if let Some(height) = params.get("panelHeight").and_then(Value::as_f64) {
             layout.set_panel_height(height as f32);
         }
+
+        if let Some(ab) = params.get("activityBar").and_then(Value::as_object) {
+            if let Some(pos) = ab.get("position").and_then(Value::as_str) {
+                activity_bar.position = pos.to_owned();
+                activity_bar_dirty = true;
+            }
+            if let Some(drawer) = ab.get("activeDrawer").and_then(Value::as_str) {
+                activity_bar.active_drawer = drawer.to_owned();
+                activity_bar_dirty = true;
+            }
+            if let Some(hidden) = ab.get("hiddenDrawers").and_then(Value::as_array) {
+                activity_bar.hidden_drawers = hidden
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect();
+                activity_bar_dirty = true;
+            }
+            if let Some(badges) = ab.get("showBadges").and_then(Value::as_bool) {
+                activity_bar.show_badges = badges;
+                activity_bar_dirty = true;
+            }
+        }
     }
 
     layout = layout.normalized();
+    activity_bar = activity_bar.normalized();
+
     let serialized = serde_json::to_value(&layout).map_err(|error| {
         (
             "layout_serialize_failed",
@@ -332,16 +449,19 @@ pub(super) fn handle_layout_update(
         .set_setting_value(LAYOUT_SETTING_KEY, &serialized)
         .map_err(|error| ("db_write_failed", error))?;
 
-    let payload = json!({
-        "panelVisible": layout.panel_visible,
-        "panelDock": match layout.panel_dock {
-            DockPosition::Right => "right",
-            DockPosition::Bottom => "bottom",
-        },
-        "panelExpanded": layout.panel_expanded,
-        "panelWidth": layout.panel_width,
-        "panelHeight": layout.panel_height,
-    });
+    if activity_bar_dirty {
+        let serialized_ab = serde_json::to_value(&activity_bar).map_err(|error| {
+            (
+                "activity_bar_serialize_failed",
+                format!("Sérialisation de la barre d'activité impossible : {error}"),
+            )
+        })?;
+        database
+            .set_setting_value(ACTIVITY_BAR_SETTING_KEY, &serialized_ab)
+            .map_err(|error| ("db_write_failed", error))?;
+    }
+
+    let payload = build_layout_payload(&layout, &activity_bar);
     events.push(PushEvent::new("layout.changed", payload.clone()));
     Ok(payload)
 }
@@ -375,11 +495,20 @@ pub(super) fn handle_settings_update(
             .set_setting_value("sites_browser_restore_tabs_v1", &json!(restore))
             .map_err(|error| ("db_write_failed", error))?;
     }
+    if let Some(compact) = params
+        .get("editingStudioCompactLayout")
+        .and_then(Value::as_bool)
+    {
+        database
+            .set_setting_value("editing_studio_compact_layout", &json!(compact))
+            .map_err(|error| ("db_write_failed", error))?;
+    }
 
     let settings = json!({
         "appearance": read_setting_str(&database, "ui_appearance", "dark"),
         "density": read_setting_str(&database, "ui_density", "standard"),
         "browserRestoreTabs": read_setting_bool(&database, "sites_browser_restore_tabs_v1", true),
+        "editingStudioCompactLayout": read_setting_bool(&database, "editing_studio_compact_layout", false),
     });
     events.push(PushEvent::new("settings.changed", settings.clone()));
     Ok(settings)
@@ -470,8 +599,63 @@ pub(super) fn handle_studio_view_reset_overrides(
     Ok(updated)
 }
 
+fn media_kind_for_path(path: &std::path::Path) -> &'static str {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    match ext.as_str() {
+        "mp4" | "m4v" | "mov" | "webm" | "mkv" | "avi" => "video",
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" | "bmp" => "image",
+        "mp3" | "wav" | "m4a" | "aac" | "ogg" | "opus" | "flac" => "audio",
+        _ => "file",
+    }
+}
+
+pub(super) fn handle_work_panel_pick_media_file(
+    context: &BridgeContext,
+    events: &mut Vec<PushEvent>,
+) -> Result<Value, (&'static str, String)> {
+    let picked = rfd::FileDialog::new()
+        .set_title("Ouvrir un média dans Track Content")
+        .add_filter(
+            "Médias vidéo, image et audio",
+            &[
+                "mp4", "mov", "webm", "mkv", "png", "jpg", "jpeg", "webp", "gif", "mp3", "wav",
+                "m4a", "ogg",
+            ],
+        )
+        .pick_file();
+    let Some(path) = picked else {
+        return Ok(json!({ "cancelled": true }));
+    };
+    context.allow_picked_media_path(&path);
+    let path_str = path.to_string_lossy().to_string();
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&path_str)
+        .to_owned();
+    let kind = media_kind_for_path(&path);
+    let payload = json!({
+        "path": path_str,
+        "name": name,
+        "kind": kind,
+    });
+    events.push(PushEvent::new("work_panel.media_opened", payload));
+    Ok(json!({
+        "cancelled": false,
+        "path": path_str,
+        "name": name,
+        "kind": kind,
+    }))
+}
+
 pub(super) fn handle_work_panel_open_media_file(
     params: &Value,
+    context: &BridgeContext,
+    events: &mut Vec<PushEvent>,
 ) -> Result<Value, (&'static str, String)> {
     let path = params
         .get("path")
@@ -479,25 +663,45 @@ pub(super) fn handle_work_panel_open_media_file(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or(("invalid_params", "Champ 'path' requis".to_owned()))?;
-    let path_ref = std::path::Path::new(path);
-    if !path_ref.exists() {
+    let resolved = crate::project_media_paths::resolve_existing_media_path(path);
+    if !resolved.is_file() {
         return Err(("not_found", format!("Fichier introuvable : {path}")));
     }
-    #[cfg(target_os = "windows")]
-    {
-        crate::system_command::background_command("explorer")
-            .arg(path_ref)
-            .spawn()
-            .map_err(|e| ("spawn_failed", e.to_string()))?;
+    if !crate::ui_bridge::is_allowed_ui_media_path(&resolved, context) {
+        return Err((
+            "forbidden_path",
+            "Ce chemin média est en dehors des dossiers autorisés.".to_owned(),
+        ));
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        crate::system_command::background_command("xdg-open")
-            .arg(path_ref)
-            .spawn()
-            .map_err(|e| ("spawn_failed", e.to_string()))?;
+    if params.get("external").and_then(|v| v.as_bool()) == Some(true) {
+        #[cfg(target_os = "windows")]
+        {
+            crate::system_command::background_command("explorer")
+                .arg(&resolved)
+                .spawn()
+                .map_err(|e| ("spawn_failed", e.to_string()))?;
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            crate::system_command::background_command("xdg-open")
+                .arg(&resolved)
+                .spawn()
+                .map_err(|e| ("spawn_failed", e.to_string()))?;
+        }
+        return Ok(json!({ "ok": true, "path": resolved.to_string_lossy(), "external": true }));
     }
-    Ok(json!({ "ok": true, "path": path }))
+    let resolved_str = resolved.to_string_lossy().to_string();
+    let name = resolved
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&resolved_str)
+        .to_owned();
+    let kind = media_kind_for_path(&resolved);
+    events.push(PushEvent::new(
+        "work_panel.media_opened",
+        json!({ "path": resolved_str, "name": name, "kind": kind }),
+    ));
+    Ok(json!({ "ok": true, "path": resolved_str, "name": name, "kind": kind }))
 }
 
 pub(super) fn handle_search_clear_all(
@@ -505,4 +709,55 @@ pub(super) fn handle_search_clear_all(
 ) -> Result<Value, (&'static str, String)> {
     events.push(PushEvent::new("search.cleared", json!({ "cleared": true })));
     Ok(json!({ "cleared": true, "ok": true }))
+}
+
+#[cfg(test)]
+mod activity_bar_tests {
+    use super::ActivityBarPreferences;
+
+    #[test]
+    fn activity_bar_defaults_to_bottom_studio_with_badges() {
+        let prefs = ActivityBarPreferences::default().normalized();
+        assert_eq!(prefs.position, "bottom");
+        assert_eq!(prefs.active_drawer, "studio");
+        assert!(prefs.hidden_drawers.is_empty());
+        assert!(prefs.show_badges);
+    }
+
+    #[test]
+    fn activity_bar_rejects_invalid_values_and_keeps_one_visible_drawer() {
+        let prefs = ActivityBarPreferences {
+            position: "floating".to_owned(),
+            active_drawer: "unknown".to_owned(),
+            hidden_drawers: vec![
+                "studio".to_owned(),
+                "projects".to_owned(),
+                "agents".to_owned(),
+                "workspaces".to_owned(),
+                "activity".to_owned(),
+                "bogus".to_owned(),
+                "projects".to_owned(),
+            ],
+            show_badges: false,
+        }
+        .normalized();
+        assert_eq!(prefs.position, "bottom");
+        assert!(!prefs.hidden_drawers.contains(&"studio".to_owned()));
+        assert_eq!(prefs.hidden_drawers.len(), 4);
+        assert_eq!(prefs.active_drawer, "studio");
+        assert!(!prefs.show_badges);
+    }
+
+    #[test]
+    fn activity_bar_falls_back_to_first_visible_drawer_when_active_is_hidden() {
+        let prefs = ActivityBarPreferences {
+            position: "side".to_owned(),
+            active_drawer: "projects".to_owned(),
+            hidden_drawers: vec!["studio".to_owned(), "projects".to_owned()],
+            show_badges: true,
+        }
+        .normalized();
+        assert_eq!(prefs.position, "side");
+        assert_eq!(prefs.active_drawer, "agents");
+    }
 }

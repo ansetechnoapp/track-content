@@ -1,13 +1,19 @@
+#[cfg(test)]
 use super::*;
 
+#[cfg(test)]
 use std::process::Command;
 
+#[cfg(test)]
 use crate::editing_studio::{
-    AnimationProperty, CanvasBackgroundMode, ClipVisualVariation, ClipVisualVariations,
-    Composition, CompositionAsset, CompositionClipEffect, CompositionKeyframe,
-    CompositionRenderEngine, KeyframeInterpolation, MediaFitMode, TextClipBoxStyle, TimelineEdit,
-    detect_scene_change_times_in_range, frame_to_us, max_keyframe_frame,
-    nearest_unblocked_range_start, scale_video_time_us, us_to_frame, validate_video_playback_rate,
+    AnimationProperty, CompositionRenderEngine, KeyframeInterpolation, TextClipBoxStyle,
+    TimelineEdit, frame_to_us, max_keyframe_frame, us_to_frame,
+};
+
+use crate::editing_studio::{
+    CanvasBackgroundMode, ClipVisualVariation, ClipVisualVariations, Composition, CompositionAsset,
+    CompositionClipEffect, CompositionKeyframe, MediaFitMode, nearest_unblocked_range_start,
+    validate_video_playback_rate,
 };
 
 /// Une occurrence de timeline capturée par `Ctrl+C`, prête à être reconstruite ailleurs.
@@ -88,6 +94,7 @@ impl ClipboardClipItem {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn track_id(&self) -> &str {
         match self {
             Self::Video { clip, .. } => &clip.track_id,
@@ -135,6 +142,7 @@ impl ClipboardClipItem {
     }
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug)]
 pub(crate) struct ClipClipboardPayload {
     /// `start_us` minimal de la sélection ; origine des décalages relatifs au collage.
@@ -144,6 +152,7 @@ pub(crate) struct ClipClipboardPayload {
     linked_item_indices: Vec<Vec<usize>>,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug)]
 pub(crate) struct CopiedClipAttributes {
     fit_mode: Option<MediaFitMode>,
@@ -159,6 +168,7 @@ pub(crate) struct CopiedClipAttributes {
     audio_style: Option<CopiedAudioStyle>,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug)]
 pub(crate) struct CopiedTextStyle {
     font_size_px: f32,
@@ -170,6 +180,7 @@ pub(crate) struct CopiedTextStyle {
     box_style: Option<TextClipBoxStyle>,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug)]
 pub(crate) struct CopiedAudioStyle {
     gain: f32,
@@ -177,6 +188,7 @@ pub(crate) struct CopiedAudioStyle {
     fade_out_us: i64,
 }
 
+#[cfg(test)]
 pub(crate) struct SceneSplitWorkerMessage {
     project_id: String,
     composition_id: String,
@@ -186,9 +198,11 @@ pub(crate) struct SceneSplitWorkerMessage {
 }
 
 /// Prolonge un clip sans média lorsqu'aucun voisin ne borne sa piste.
+#[cfg(test)]
 const EXTEND_STEP_US: i64 = 2_000_000;
 
 /// Ce que l'extension IA a pu déduire de la piste et du fichier source.
+#[cfg(test)]
 enum ExtendPlan {
     /// Clip média : `TimelineEdit::SetBounds` sait le repositionner.
     Bounds {
@@ -203,11 +217,13 @@ enum ExtendPlan {
 }
 
 /// Issue du choix de piste pour l'extraction du son d'un rush.
+#[cfg(test)]
 struct AudioExtractionPlan {
     target_track_id: String,
     creates_track: bool,
 }
 
+#[cfg(test)]
 impl CompositionEditorState {
     /// Sélection multi + clip principal, ordonnée de façon déterministe sur la timeline.
     pub fn effective_selected_clip_ids(&self) -> Vec<String> {
@@ -236,10 +252,6 @@ impl CompositionEditorState {
         self.clip_clipboard
             .as_ref()
             .is_some_and(|payload| !payload.items.is_empty())
-    }
-
-    pub(crate) fn has_copied_attributes(&self) -> bool {
-        self.attribute_clipboard.is_some()
     }
 
     /// `Ctrl+C` — capture la sélection avec ses attributs de présentation et son média.
@@ -749,41 +761,6 @@ impl CompositionEditorState {
         }
     }
 
-    /// Ouvre le sélecteur de fichiers puis repointe **ce** clip sur le nouveau média.
-    pub fn request_single_clip_replacement(&mut self, clip_id: &str, ctx: &egui::Context) {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return;
-        }
-        if self.media_import_pending() {
-            self.error = Some("Attends la fin de l’enregistrement ou de l’import en cours.".into());
-            return;
-        }
-        if self.project_id.trim().is_empty() {
-            self.error = Some("Sélectionne un projet avant de remplacer un clip.".into());
-            return;
-        }
-        let request = self.active.as_ref().map(|composition| {
-            replacement_request(composition, clip_id).map(|(intent, track_id, asset_id)| {
-                (intent, track_id, composition.asset(&asset_id).is_some())
-            })
-        });
-        let Some(Some((intent, track_id, asset_present))) = request else {
-            self.error = Some(
-                "Seuls les clips vidéo, image ou audio dont le média est référencé peuvent être \
-                 remplacés par un fichier."
-                    .into(),
-            );
-            return;
-        };
-        if !asset_present {
-            self.error = Some("Le média de ce clip est absent de la composition.".into());
-            return;
-        }
-        self.pending_clip_replace_id = Some(clip_id.to_owned());
-        self.open_media_file_dialog(intent, track_id, None, ctx);
-    }
-
     /// Finalise « Remplacer le clip » : le média importé ne repointe que ce clip-là.
     pub(crate) fn commit_single_clip_replacement(
         &mut self,
@@ -859,82 +836,7 @@ impl CompositionEditorState {
         }
     }
 
-    /// `true` pendant qu'un fil de détection de scènes tient déjà le rush.
-    pub fn scene_split_is_pending(&self) -> bool {
-        self.scene_split_rx.is_some()
-    }
-
-    /// Division de scènes : l'analyse ffmpeg tourne hors du thread d'interface.
-    pub fn start_scene_detection_split(&mut self, clip_id: &str, ctx: &egui::Context) {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return;
-        }
-        if self.media_import_pending() {
-            self.error = Some("Attends la fin de l’opération média en cours.".into());
-            return;
-        }
-        if self.scene_split_rx.is_some() {
-            self.error = Some("Une détection de scènes est déjà en cours.".into());
-            return;
-        }
-        let job = self
-            .active
-            .as_ref()
-            .map(|composition| scene_split_job(composition, clip_id))
-            .ok_or_else(|| {
-                "Seul un clip vidéo dont le média est référencé peut être divisé par scène."
-                    .to_owned()
-            });
-        let job = match job {
-            Ok(job) => job,
-            Err(error) => {
-                self.error = Some(error);
-                return;
-            }
-        };
-        let (path, source_in_us, source_duration_us) = match job {
-            Ok(job) => job,
-            Err(error) => {
-                self.error = Some(error);
-                return;
-            }
-        };
-        let Some(composition) = self.active.as_ref() else {
-            return;
-        };
-        let (project_id, composition_id) =
-            (self.project_id.clone(), composition.composition_id.clone());
-        let worker_clip_id = clip_id.to_owned();
-        let (tx, rx) = mpsc::channel();
-        self.scene_split_rx = Some(rx);
-        let repaint = ctx.clone();
-        let spawned = thread::Builder::new()
-            .name("studio-scene-split-worker".into())
-            .spawn(move || {
-                let result =
-                    detect_scene_change_times_in_range(&path, source_in_us, source_duration_us)
-                        .map(|analysis| analysis.source_times_us);
-                let _ = tx.send(SceneSplitWorkerMessage {
-                    project_id,
-                    composition_id,
-                    clip_id: worker_clip_id,
-                    result,
-                });
-                repaint.request_repaint();
-            });
-        if let Err(error) = spawned {
-            self.scene_split_rx = None;
-            self.error = Some(format!(
-                "Impossible de lancer la détection de scènes : {error}"
-            ));
-            return;
-        }
-        self.notice = Some("Détection des changements de plan en cours…".into());
-        ctx.request_repaint_after(Duration::from_millis(180));
-    }
-
-    pub(crate) fn poll_scene_split(&mut self, ctx: &egui::Context) {
+    pub(crate) fn poll_scene_split(&mut self, ctx: &crate::host_window::HostWakeup) {
         let Some(outcome) = self.scene_split_rx.as_ref().map(|rx| rx.try_recv()) else {
             return;
         };
@@ -1066,6 +968,7 @@ impl CompositionEditorState {
     }
 }
 
+#[cfg(test)]
 fn timing_sort_key(
     composition: &Composition,
     clip_id: &str,
@@ -1091,6 +994,7 @@ fn new_effect_id() -> String {
     format!("effect-{}", uuid::Uuid::new_v4())
 }
 
+#[cfg(test)]
 fn replacement_request(
     composition: &Composition,
     clip_id: &str,
@@ -1128,12 +1032,14 @@ fn replacement_request(
     ))
 }
 
+#[cfg(test)]
 fn request_track(composition: &Composition, clip_id: &str) -> Option<String> {
     let track_id = composition.track_id_for_clip(clip_id)?.to_owned();
     (!composition.track_is_locked(&track_id)).then_some(track_id)
 }
 
 /// Piste cible d'un collage : la piste sélectionnée pour un clip unique, sinon celle d'origine.
+#[cfg(test)]
 fn paste_target_track(
     composition: &mut Composition,
     origin_track_id: &str,
@@ -1216,6 +1122,7 @@ pub(super) fn unblocked_track_start(
     )
 }
 
+#[cfg(test)]
 fn track_holds_visual_clips(composition: &Composition, track_id: &str) -> bool {
     composition
         .video_clips
@@ -1242,6 +1149,7 @@ fn track_holds_visual_clips(composition: &Composition, track_id: &str) -> bool {
         .any(|clip_track_id| clip_track_id == track_id)
 }
 
+#[cfg(test)]
 fn extraction_plan(
     composition: &Composition,
     clip: &crate::editing_studio::VideoClip,
@@ -1282,11 +1190,13 @@ fn extraction_plan(
     })
 }
 
+#[cfg(test)]
 fn snap_timeline_to_frame(composition: &Composition, timeline_us: i64) -> i64 {
     frame_to_us(composition, us_to_frame(composition, timeline_us.max(0))).max(0)
 }
 
 /// Traduit les frontières absolues du fichier en coupes de timeline, de la fin vers le début.
+#[cfg(test)]
 fn scene_split_edits(
     composition: Option<&Composition>,
     clip_id: &str,
@@ -1354,36 +1264,8 @@ fn scene_split_edits(
     )
 }
 
-/// Les paramètres de l'analyse ffmpeg d'un rush, ou la raison de son refus.
-fn scene_split_job(
-    composition: &Composition,
-    clip_id: &str,
-) -> Result<(PathBuf, i64, i64), String> {
-    let clip = composition
-        .video_clips
-        .iter()
-        .find(|candidate| candidate.clip_id == clip_id)
-        .ok_or_else(|| {
-            "Seul un clip vidéo dont le média est référencé peut être divisé par scène.".to_owned()
-        })?;
-    if composition.track_is_locked(&clip.track_id) {
-        return Err("La piste de ce clip est verrouillée.".into());
-    }
-    let asset = composition.asset(&clip.asset_id).ok_or_else(|| {
-        "Le média de ce clip n'est plus référencé dans la composition.".to_owned()
-    })?;
-    let path = PathBuf::from(&asset.path);
-    if !path.is_file() {
-        return Err("Le fichier vidéo de ce clip est inaccessible.".into());
-    }
-    Ok((
-        path,
-        clip.source_in_us,
-        scale_video_time_us(clip.duration_us, composition.video_playback_rate(clip_id)),
-    ))
-}
-
 /// Le média référencé par un clip vidéo, image ou audio ; les clips synthétiques n'en ont pas.
+#[cfg(test)]
 fn media_asset_id<'c>(composition: &'c Composition, clip_id: &str) -> Option<&'c str> {
     if let Some(clip) = composition
         .video_clips
@@ -1406,6 +1288,7 @@ fn media_asset_id<'c>(composition: &'c Composition, clip_id: &str) -> Option<&'c
         .map(|clip| clip.asset_id.as_str())
 }
 
+#[cfg(test)]
 fn sequence_plan(composition: &Composition, ids: &[String]) -> (String, bool) {
     let spans_several_tracks = ids
         .iter()
@@ -1419,6 +1302,7 @@ fn sequence_plan(composition: &Composition, ids: &[String]) -> (String, bool) {
     )
 }
 
+#[cfg(test)]
 fn extend_plan(composition: &Composition, clip_id: &str) -> Result<ExtendPlan, String> {
     let (start_us, duration_us, track_id) = composition
         .clip_timing_on_track(clip_id)
@@ -1547,6 +1431,7 @@ fn extend_plan(composition: &Composition, clip_id: &str) -> Result<ExtendPlan, S
 }
 
 /// Le domaine ne connaît que les bornes des clips média ; le texte se pose directement.
+#[cfg(test)]
 fn set_text_clip_bounds(
     composition: &mut Composition,
     clip_id: &str,
@@ -1874,6 +1759,7 @@ fn paste_effects(composition: &mut Composition, clip_id: &str, effects: &[Compos
     );
 }
 
+#[cfg(test)]
 fn copied_attributes(composition: &Composition, clip_id: &str) -> Option<CopiedClipAttributes> {
     let duration_us = composition
         .clip_timing_on_track(clip_id)
@@ -1985,6 +1871,7 @@ fn copied_attributes(composition: &Composition, clip_id: &str) -> Option<CopiedC
 }
 
 /// Applique la présentation copiée ; ne touche jamais le contenu ni la durée du clip cible.
+#[cfg(test)]
 fn apply_copied_attributes(
     composition: &mut Composition,
     clip_id: &str,
@@ -2087,6 +1974,7 @@ fn apply_copied_attributes(
 }
 
 /// Réécrit uniquement les propriétés animées copiées, aux frames de la durée cible.
+#[cfg(test)]
 fn remap_normalized_keyframes(
     composition: &mut Composition,
     clip_id: &str,

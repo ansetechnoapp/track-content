@@ -18,6 +18,38 @@ const arg = (id, options = {}) => ({ input: id, ...options });
  */
 export const AGENT_SCRIPTS = Object.freeze([
   {
+    id: "desktop.ui-v2-capture",
+    name: "Capturer un écran ou composant UI v2",
+    type: "utility",
+    family: "Diagnostic",
+    description: "Capture avec précision n’importe quel écran, vue Studio, panneau, popover ou sélecteur CSS de Track Content Desktop (UI v2) via Edge/Chromium headless et le pont Rust local.",
+    agentRole: "capture visuelle UI v2",
+    language: "node",
+    risk: "read",
+    entrypoint: "pnpm run ui:capture -- --screen <id> --out <fichier.png>",
+    command: {
+      executable: process.execPath,
+      args: [
+        "tools/ui-v2-capture.mjs",
+        "--screen",
+        arg("screen"),
+        "--viewport",
+        arg("viewport"),
+        "--out",
+        arg("outputPath"),
+      ],
+    },
+    inputs: [
+      input("screen", "Écran cible", "text", { required: true, defaultValue: "editing_studio", placeholder: "editing_studio | settings | home | ..." }),
+      input("viewport", "Résolution WxH", "text", { required: true, defaultValue: "1360x860", placeholder: "1360x860 ou 1920x1028" }),
+      input("outputPath", "Chemin PNG de sortie", "path", { required: true, placeholder: "Ecran/capture.png" }),
+    ],
+    steps: [],
+    outputs: ["Capture PNG précise (fenêtre entière, sélecteur DOM ou région) et reçu JSON optionnel"],
+    estimatedDurationSeconds: 8,
+    reversible: true,
+  },
+  {
     id: "runtime.node-version",
     name: "Vérifier Node.js",
     type: "utility",

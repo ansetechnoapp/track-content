@@ -138,6 +138,7 @@ pub struct MotionSnapshot {
     pub drafts: BTreeMap<String, MotionSceneDraft>,
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
@@ -157,6 +158,7 @@ struct WebMotionExport {
     exported_at: Option<String>,
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
@@ -175,6 +177,7 @@ struct WebMotionSequence {
     style_variant: u8,
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
@@ -190,6 +193,7 @@ struct WebMotionVisual {
     transparent: bool,
 }
 
+#[cfg(test)]
 fn default_style_variant() -> u8 {
     1
 }
@@ -214,34 +218,7 @@ pub struct MotionSequenceRenderRequest {
     pub snapshot: MotionSnapshot,
 }
 
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MotionWebmOutput {
-    pub format: String,
-    pub schema_version: u32,
-    pub request_id: String,
-    pub project_id: String,
-    pub expected_revision: i64,
-    pub scene_keys: Vec<String>,
-    pub file_name: String,
-    pub file_path: String,
-    pub mime_type: String,
-    pub size_bytes: u64,
-    pub sha256: String,
-    pub request_sha256: String,
-    pub snapshot_sha256: String,
-    pub width: u64,
-    pub height: u64,
-    pub fps: u64,
-    pub frame_count: u64,
-    pub duration_seconds: f64,
-    pub started_at: String,
-    pub completed_at: String,
-    pub output_directory: String,
-    pub resources: MotionResourceLease,
-    pub estimated_disk: MotionDiskEstimate,
-}
-
+#[cfg(test)]
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct MotionResourceLease {
@@ -477,303 +454,6 @@ pub fn save_outputs(request: &MotionExportRequest) -> Result<SavedOutputs, Strin
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn save_sequence_render_receipt(
-    request: &MotionSequenceRenderRequest,
-    request_sha256: &str,
-    preflight: &Value,
-    output_value: &Value,
-    expected_resources: &Value,
-    run_id: &str,
-    started_at_ms: Option<i64>,
-    completed_at_ms: Option<i64>,
-) -> Result<SavedOutputs, String> {
-    if run_id.is_empty()
-        || run_id.len() > 150
-        || !run_id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-    {
-        return Err("Identifiant d’exécution Motion WebM invalide.".to_owned());
-    }
-    let project = validate_sequence_render_request(request)?;
-    let output: MotionWebmOutput = serde_json::from_value(output_value.clone())
-        .map_err(|error| format!("Reçu Motion WebM invalide : {error}"))?;
-    let file_path = validate_webm_file(
-        &output,
-        request,
-        request_sha256,
-        preflight,
-        expected_resources,
-    )?;
-    let created_at = started_at_ms
-        .or(completed_at_ms)
-        .unwrap_or_else(unix_time_ms);
-    let operation_id = format!("motion-sequence-render-{run_id}");
-    let artifact_id = format!("{operation_id}-webm");
-    let path_text = file_path.display().to_string();
-    let artifact = ArtifactRecord {
-        artifact_id: artifact_id.clone(),
-        project_id: request.project_id.clone(),
-        tool_id: "motion".to_owned(),
-        kind: "render".to_owned(),
-        name: output.file_name.clone(),
-        mime_type: "video/webm".to_owned(),
-        storage_ref: path_text.clone(),
-        sha256: output.sha256.to_ascii_lowercase(),
-        prompt: None,
-        metadata: json!({
-            "requestId": request.request_id,
-            "expectedRevision": request.expected_revision,
-            "sceneKeys": output.scene_keys,
-            "snapshotSha256": output.snapshot_sha256.to_ascii_lowercase(),
-            "width": output.width,
-            "height": output.height,
-            "fps": output.fps,
-            "frameCount": output.frame_count,
-            "durationSeconds": output.duration_seconds,
-            "resources": output.resources.clone(),
-            "estimatedDisk": output.estimated_disk.clone(),
-        }),
-        created_at_ms: created_at,
-        updated_at_ms: completed_at_ms.unwrap_or(created_at),
-    };
-    let operation = OperationRecord {
-        operation_id,
-        project_id: request.project_id.clone(),
-        draft_id: project.draft_id.clone(),
-        tool_id: "motion".to_owned(),
-        status: "completed".to_owned(),
-        settings: json!({
-            "action": "render-sequences-webm",
-            "format": request.snapshot.format,
-            "sceneKeys": output.scene_keys,
-            "width": output.width,
-            "height": output.height,
-            "fps": output.fps,
-            "frameCount": output.frame_count,
-            "durationSeconds": output.duration_seconds,
-            "resources": output.resources.clone(),
-            "estimatedDisk": output.estimated_disk.clone(),
-        }),
-        inputs: json!({
-            "requestId": request.request_id,
-            "expectedRevision": request.expected_revision,
-            "requestSha256": request_sha256.to_ascii_lowercase(),
-            "snapshotSha256": output.snapshot_sha256.to_ascii_lowercase(),
-        }),
-        outputs: json!({
-            "artifactId": artifact_id,
-            "storageRef": path_text,
-            "sha256": output.sha256.to_ascii_lowercase(),
-            "mimeType": "video/webm",
-            "sizeBytes": output.size_bytes,
-        }),
-        error: None,
-        created_at_ms: created_at,
-        started_at_ms,
-        completed_at_ms,
-        duration_ms: started_at_ms
-            .zip(completed_at_ms)
-            .map(|(start, end)| end.saturating_sub(start).max(0)),
-    };
-    let mut database = Database::open()?;
-    database
-        .save_operation_and_artifact_at_revision(&operation, &artifact, request.expected_revision)
-        .map_err(|error| {
-            format!(
-                "Le WebM validé est conservé dans {}, mais son enregistrement SQLite a échoué : {error}",
-                file_path.display()
-            )
-        })?;
-    let result_dir = file_path
-        .parent()
-        .map(Path::to_path_buf)
-        .ok_or_else(|| "Le WebM Motion n’a pas de dossier parent.".to_owned())?;
-    Ok(SavedOutputs {
-        operation,
-        artifact,
-        result_dir,
-    })
-}
-
-fn validate_webm_file(
-    output: &MotionWebmOutput,
-    request: &MotionSequenceRenderRequest,
-    request_sha256: &str,
-    preflight: &Value,
-    expected_resources: &Value,
-) -> Result<PathBuf, String> {
-    if output.format != "track-content-motion-sequence-render-v1"
-        || output.schema_version != 1
-        || output.request_id != request.request_id
-        || output.project_id != request.project_id
-        || output.expected_revision != request.expected_revision
-        || output.mime_type != "video/webm"
-        || output.size_bytes == 0
-        || output.fps != 30
-        || output.width == 0
-        || output.height == 0
-        || output.frame_count == 0
-        || !output.duration_seconds.is_finite()
-        || output.duration_seconds <= 0.0
-        || output.started_at.is_empty()
-        || output.completed_at.is_empty()
-    {
-        return Err("Le reçu WebM ne correspond pas à la demande Motion active.".to_owned());
-    }
-    let approved_snapshot_sha = preflight
-        .get("snapshot_sha256")
-        .and_then(Value::as_str)
-        .filter(|value| valid_sha256(value))
-        .ok_or_else(|| {
-            "Le précontrôle Motion ne contient pas l’empreinte du brouillon.".to_owned()
-        })?;
-    validate_sequence_preflight(request, request_sha256, preflight)?;
-    if !output.request_sha256.eq_ignore_ascii_case(request_sha256)
-        || !output
-            .snapshot_sha256
-            .eq_ignore_ascii_case(approved_snapshot_sha)
-        || !valid_sha256(&output.sha256)
-    {
-        return Err(
-            "Le reçu Motion ne correspond pas aux empreintes du précontrôle approuvé.".to_owned(),
-        );
-    }
-    validate_motion_resource_lease(&output.resources, expected_resources)?;
-    let approved_disk: MotionDiskEstimate =
-        serde_json::from_value(preflight.get("disk").cloned().ok_or_else(|| {
-            "Le précontrôle Motion ne contient pas l’estimation disque.".to_owned()
-        })?)
-        .map_err(|error| format!("Estimation disque du précontrôle Motion invalide : {error}"))?;
-    validate_motion_disk_receipt(&output.estimated_disk, &approved_disk)?;
-    let expected_scenes = if request.snapshot.active_view == "montage" {
-        request.snapshot.montage.clone()
-    } else {
-        vec![request.snapshot.selected_key.clone()]
-    };
-    if output.scene_keys != expected_scenes {
-        return Err(
-            "Les séquences rendues ne correspondent pas au brouillon Motion précontrôlé."
-                .to_owned(),
-        );
-    }
-    for key in ["width", "height", "fps", "frame_count"] {
-        let expected = preflight
-            .get(key)
-            .and_then(Value::as_u64)
-            .ok_or_else(|| format!("Le précontrôle Motion ne contient pas {key}."))?;
-        let actual = match key {
-            "width" => output.width,
-            "height" => output.height,
-            "fps" => output.fps,
-            _ => output.frame_count,
-        };
-        if actual != expected {
-            return Err(format!(
-                "La propriété {key} du WebM diffère du précontrôle."
-            ));
-        }
-    }
-    let expected_duration = preflight
-        .get("duration_seconds")
-        .and_then(Value::as_f64)
-        .ok_or_else(|| "Le précontrôle Motion ne contient pas la durée.".to_owned())?;
-    if !expected_duration.is_finite()
-        || (output.duration_seconds - expected_duration).abs() > 1.0 / output.fps as f64
-    {
-        return Err("La durée du WebM diffère du précontrôle Motion.".to_owned());
-    }
-    let expected_name = format!(
-        "motion-studio-{}.webm",
-        if request.snapshot.active_view == "montage" {
-            "montage"
-        } else {
-            request.snapshot.selected_key.as_str()
-        }
-    );
-    if output.file_name != expected_name
-        || output.file_path.is_empty()
-        || output.output_directory.is_empty()
-    {
-        return Err("Nom ou destination du WebM Motion non autorisé.".to_owned());
-    }
-
-    let local_app_data = crate::desktop_data::local_root_os()
-        .map(PathBuf::from)
-        .ok_or_else(|| "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR).".to_owned())?;
-    let desktop_root = local_app_data.join("TrackContent").join("Desktop");
-    let canonical_desktop = desktop_root
-        .canonicalize()
-        .map_err(|error| format!("Bibliothèque Desktop inaccessible : {error}"))?;
-    let project_hash = format!("{:x}", sha2::Sha256::digest(request.project_id.as_bytes()));
-    let expected_directory = desktop_root
-        .join("artifacts")
-        .join("motion-sequence-renders")
-        .join(&project_hash[..24])
-        .join(format!("render-{}", request.request_id));
-    let directory_metadata = std::fs::symlink_metadata(&expected_directory)
-        .map_err(|error| format!("Dossier du WebM Motion introuvable : {error}"))?;
-    if directory_metadata.file_type().is_symlink() || !directory_metadata.is_dir() {
-        return Err("Le dossier du WebM Motion doit être un dossier ordinaire.".to_owned());
-    }
-    let canonical_directory = expected_directory
-        .canonicalize()
-        .map_err(|error| format!("Impossible de contrôler le dossier du WebM : {error}"))?;
-    if !canonical_directory.starts_with(&canonical_desktop) {
-        return Err("Le dossier du WebM Motion sort de la bibliothèque Desktop.".to_owned());
-    }
-    let received_directory = Path::new(&output.output_directory)
-        .canonicalize()
-        .map_err(|error| format!("Dossier déclaré du WebM invalide : {error}"))?;
-    if received_directory != canonical_directory {
-        return Err("La destination du WebM diffère du dossier dérivé de la demande.".to_owned());
-    }
-    let received_path = Path::new(&output.file_path);
-    if !received_path.is_absolute()
-        || received_path.file_name().and_then(|name| name.to_str()) != Some(expected_name.as_str())
-    {
-        return Err("Le chemin déclaré du WebM ne correspond pas à son nom.".to_owned());
-    }
-    let file_metadata = std::fs::symlink_metadata(received_path)
-        .map_err(|error| format!("WebM Motion absent : {error}"))?;
-    if file_metadata.file_type().is_symlink()
-        || !file_metadata.is_file()
-        || file_metadata.len() != output.size_bytes
-    {
-        return Err(
-            "Le fichier WebM Motion est un lien, a changé de taille ou n’est pas ordinaire."
-                .to_owned(),
-        );
-    }
-    let canonical_file = received_path
-        .canonicalize()
-        .map_err(|error| format!("Impossible de vérifier le chemin du WebM : {error}"))?;
-    if canonical_file.parent() != Some(canonical_directory.as_path())
-        || !canonical_file.starts_with(&canonical_desktop)
-    {
-        return Err("Le fichier WebM Motion se trouve hors de sa destination Desktop.".to_owned());
-    }
-    let mut file = std::fs::File::open(&canonical_file)
-        .map_err(|error| format!("Impossible de vérifier le WebM Motion : {error}"))?;
-    let mut hasher = sha2::Sha256::new();
-    let mut buffer = [0u8; 1024 * 1024];
-    loop {
-        let count = file
-            .read(&mut buffer)
-            .map_err(|error| format!("Lecture du WebM Motion échouée : {error}"))?;
-        if count == 0 {
-            break;
-        }
-        hasher.update(&buffer[..count]);
-    }
-    let actual_sha = format!("{:x}", hasher.finalize());
-    if !actual_sha.eq_ignore_ascii_case(&output.sha256) {
-        return Err("Le SHA-256 du WebM Motion ne correspond pas au reçu.".to_owned());
-    }
-    Ok(canonical_file)
-}
-
 pub fn validate_sequence_preflight(
     request: &MotionSequenceRenderRequest,
     request_sha256: &str,
@@ -887,6 +567,7 @@ pub fn validate_sequence_preflight(
     Ok(())
 }
 
+#[cfg(test)]
 fn validate_motion_resource_lease(
     received: &MotionResourceLease,
     expected_value: &Value,
@@ -904,6 +585,7 @@ fn validate_motion_resource_lease(
     Ok(())
 }
 
+#[cfg(test)]
 fn validate_motion_resource_shape(
     resources: &MotionResourceLease,
     label: &str,
@@ -940,6 +622,7 @@ fn validate_motion_disk_estimate(disk: &MotionDiskEstimate, label: &str) -> Resu
     Ok(())
 }
 
+#[cfg(test)]
 fn validate_motion_disk_receipt(
     received: &MotionDiskEstimate,
     approved: &MotionDiskEstimate,
@@ -956,13 +639,6 @@ fn validate_motion_disk_receipt(
 
 fn valid_sha256(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-fn unix_time_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
-        .unwrap_or_default()
 }
 
 fn verify_snapshot_assets(snapshot: &MotionSnapshot) -> Result<(), String> {
@@ -1033,6 +709,7 @@ fn verify_snapshot_assets(snapshot: &MotionSnapshot) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
 pub fn import_configuration(
     raw: &[u8],
     project_id: &str,
@@ -1092,6 +769,7 @@ impl MotionSnapshot {
         }
     }
 
+    #[cfg(test)]
     pub fn select(&mut self, key: &str) -> Result<(), String> {
         let sequence = sequence(key).ok_or_else(|| format!("Séquence Motion inconnue : {key}"))?;
         self.drafts
@@ -1105,10 +783,12 @@ impl MotionSnapshot {
         sequence(&self.selected_key)
     }
 
+    #[cfg(test)]
     pub fn selected_draft(&self) -> Option<&MotionSceneDraft> {
         self.drafts.get(&self.selected_key)
     }
 
+    #[cfg(test)]
     pub fn selected_draft_mut(&mut self) -> Option<&mut MotionSceneDraft> {
         self.drafts.get_mut(&self.selected_key)
     }
@@ -1168,6 +848,7 @@ pub fn sequence(key: &str) -> Option<&'static MotionSequence> {
     catalog().sequences.iter().find(|item| item.key == key)
 }
 
+#[cfg(test)]
 pub fn sequence_fields(key: &str) -> Vec<(&'static str, &'static str, bool)> {
     let mut fields = vec![
         ("eyebrow", "Surtitre", false),
@@ -1412,25 +1093,6 @@ pub fn valid_hex_color(value: &str) -> bool {
     })
 }
 
-#[derive(Default)]
-pub struct Workspace {
-    pub loaded_project_id: String,
-    pub expected_revision: i64,
-    pub snapshot: Option<MotionSnapshot>,
-    pub request_path: Option<PathBuf>,
-    pub request_id: String,
-    pub request_sha256: String,
-    pub preflight: Option<Value>,
-    pub registered_run_id: String,
-    pub search: String,
-    pub playing_since: Option<std::time::Instant>,
-    pub preview_progress: f32,
-    pub pending_import: Option<MotionSnapshot>,
-    pub notice: Option<String>,
-    pub error: Option<String>,
-    pub last_export_path: Option<PathBuf>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1504,50 +1166,6 @@ mod tests {
                 .unwrap_err()
                 .contains("sort du dossier")
         );
-    }
-
-    #[test]
-    fn motion_webm_receipt_matches_the_runner_contract() {
-        let hash = "a".repeat(64);
-        let receipt: MotionWebmOutput = serde_json::from_value(json!({
-            "format": "track-content-motion-sequence-render-v1",
-            "schema_version": 1,
-            "request_id": "request-a",
-            "project_id": "project-a",
-            "expected_revision": 2,
-            "scene_keys": ["intro"],
-            "file_name": "motion-studio-intro.webm",
-            "file_path": "C:/TrackContent/intro.webm",
-            "mime_type": "video/webm",
-            "size_bytes": 1024,
-            "sha256": hash,
-            "request_sha256": "b".repeat(64),
-            "snapshot_sha256": "c".repeat(64),
-            "width": 720,
-            "height": 1280,
-            "fps": 30,
-            "frame_count": 120,
-            "duration_seconds": 4.0,
-            "started_at": "2026-10-04T00:00:00.000Z",
-            "completed_at": "2026-10-04T00:00:04.000Z",
-            "output_directory": "C:/TrackContent",
-            "resources": {
-                "profile": "render",
-                "memoryMiB": 4096,
-                "cpuThreads": 3,
-                "locks": ["heavy-render"]
-            },
-            "estimated_disk": {
-                "available_mib": 8192,
-                "required_free_mib": 1024,
-                "estimate": true
-            }
-        }))
-        .unwrap();
-
-        assert_eq!(receipt.request_sha256, "b".repeat(64));
-        assert_eq!(receipt.resources.memory_mib, 4096);
-        assert_eq!(receipt.estimated_disk.required_free_mib, 1024);
     }
 
     #[test]

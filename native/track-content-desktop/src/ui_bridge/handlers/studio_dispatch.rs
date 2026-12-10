@@ -21,7 +21,7 @@ pub(super) fn dispatch(
         "studio.sequencer.create" => studio_rhythm::handle_sequencer_create(pid, params, events),
         "studio.template.save_custom" => motion::handle_template_save_custom(pid, params, events),
         "studio.work_area.subrender" => {
-            render_controller::handle_work_area_subrender(pid, params, events)
+            render_controller::handle_work_area_subrender(pid, params, context, events)
         }
         "studio.voiceover.toggle_mic" => {
             studio_audio::handle_voiceover_toggle_mic(pid, params, events)
@@ -331,6 +331,9 @@ pub(super) fn dispatch(
             studio_audio::handle_audio_project_result_review(pid, params)
         }
         "studio.audio.meter" => studio_audio::handle_audio_meter(context, pid),
+        "studio.audio.native_transport" => {
+            studio_audio::handle_audio_native_transport(context, pid, params)
+        }
         "studio.audio.audacity.status" => studio_audio::handle_audacity_status(context, pid),
         "studio.audio.audacity.validate" => studio_audio::handle_audacity_validate(pid, params),
         "studio.audio.audacity.plan" => studio_audio::handle_audacity_plan(context, pid, params),

@@ -320,13 +320,6 @@ pub struct DesignEventsPage {
     pub events: Vec<DesignEvent>,
 }
 
-#[derive(Clone, Debug)]
-pub struct TimelineBoardImportItem {
-    pub source_path: PathBuf,
-    pub sha256: String,
-    pub label: String,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DesignApprovalReceipt {
     pub project_id: String,
@@ -642,30 +635,6 @@ impl DesignStore {
             .optional()
             .map_err(|error| format!("Impossible de lire la révision d’image : {error}"))?
             .ok_or_else(|| "La révision d’image n’appartient pas au projet demandé.".into())
-    }
-
-    pub fn read_image(
-        &self,
-        project_id: &str,
-        revision_id: &str,
-    ) -> Result<(DesignRevision, Vec<u8>), String> {
-        let revision = self.image_revision(project_id, revision_id)?;
-        let (_project, _root, folder) = self.project_context(project_id)?;
-        let path = resolve_stored_image(&folder, &revision.relative_path)?;
-        let bytes = fs::read(&path)
-            .map_err(|error| format!("Impossible de lire l’image de conception : {error}"))?;
-        if bytes.len() > MAX_DESIGN_IMAGE_BYTES || sha256(&bytes) != revision.sha256 {
-            return Err("L’image de cette révision a changé depuis sa présentation.".into());
-        }
-        let (width, height, mime) =
-            inspect_design_image(&bytes, path.extension().and_then(|x| x.to_str()))?;
-        if width != revision.width || height != revision.height || mime != revision.mime_type {
-            return Err(
-                "Les dimensions ou le format de l’image ne correspondent plus à sa révision."
-                    .into(),
-            );
-        }
-        Ok((revision, bytes))
     }
 
     pub fn plan_scenes(
@@ -1136,6 +1105,7 @@ impl DesignStore {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn comment_draft(
         &self,
         project_id: &str,
@@ -1482,6 +1452,7 @@ impl DesignStore {
         self.comment_by_id(project_id, comment_id)
     }
 
+    #[cfg(test)]
     pub fn accept_correction(
         &mut self,
         project_id: &str,
@@ -1528,6 +1499,7 @@ impl DesignStore {
         self.comment_by_id(project_id, comment_id)
     }
 
+    #[cfg(test)]
     pub fn request_rework(
         &mut self,
         project_id: &str,
@@ -1745,174 +1717,6 @@ impl DesignStore {
         })
     }
 
-    /// Crée une scène de proposition dans la planche à partir des images d'une piste de timeline.
-    /// Déduplique par SHA-256 et retient au plus `REQUIRED_DESIGN_FRAMES_PER_SCENE` (12) images.
-    pub fn import_timeline_track_as_scene(
-        &mut self,
-        project_id: &str,
-        scene_title: &str,
-        items: &[TimelineBoardImportItem],
-    ) -> Result<DesignScene, String> {
-        validate_short_text(scene_title, 240, "Le titre de scène")?;
-        let mut unique_items: Vec<&TimelineBoardImportItem> = Vec::new();
-        let mut seen_hashes: HashSet<String> = HashSet::new();
-        for item in items {
-            let resolved = crate::project_media_paths::resolve_existing_media_path(
-                item.source_path.to_string_lossy().as_ref(),
-            );
-            if !resolved.is_file() {
-                continue;
-            }
-            let computed_sha = if item.sha256.trim().is_empty() {
-                let bytes = fs::read(&resolved)
-                    .map_err(|error| format!("Impossible de lire « {} » : {error}", item.label))?;
-                sha256(&bytes)
-            } else {
-                item.sha256.to_ascii_lowercase()
-            };
-            if seen_hashes.insert(computed_sha) {
-                unique_items.push(item);
-                if unique_items.len() >= REQUIRED_DESIGN_FRAMES_PER_SCENE {
-                    break;
-                }
-            }
-        }
-        if unique_items.is_empty() {
-            return Err("Aucune image valide et distincte à envoyer vers la planche.".into());
-        }
-
-        let (project, _root, folder) = self.project_context(project_id)?;
-        struct PreparedFrame {
-            frame_id: String,
-            revision_id: String,
-            staging: StagingFile,
-            relative_path: String,
-            sha256: String,
-            mime_type: String,
-            width: u32,
-            height: u32,
-            intent: String,
-        }
-        let mut prepared = Vec::with_capacity(unique_items.len());
-        for item in unique_items {
-            let resolved = crate::project_media_paths::resolve_existing_media_path(
-                item.source_path.to_string_lossy().as_ref(),
-            );
-            let actual_sha = if item.sha256.trim().is_empty() {
-                let bytes = fs::read(&resolved).map_err(|error| error.to_string())?;
-                sha256(&bytes)
-            } else {
-                item.sha256.clone()
-            };
-            let (bytes, width, height, mime_type, extension) =
-                stage_design_image(&resolved, &actual_sha)?;
-            let frame_id = Uuid::new_v4().to_string();
-            let revision_id = Uuid::new_v4().to_string();
-            let stage_path = folder
-                .join("production")
-                .join("design-frames")
-                .join(format!(".incoming-{}.{}", Uuid::new_v4(), extension));
-            let staging = StagingFile::create(stage_path, &bytes)?;
-            let relative_path =
-                format!("production/design-frames/{frame_id}/{revision_id}.{extension}");
-            prepared.push(PreparedFrame {
-                frame_id,
-                revision_id,
-                staging,
-                relative_path,
-                sha256: actual_sha.to_ascii_lowercase(),
-                mime_type,
-                width,
-                height,
-                intent: format!("Importée depuis la timeline ({})", item.label),
-            });
-        }
-
-        let time = now_ms();
-        let tx = self
-            .studio
-            .database
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|error| format!("Impossible d’importer la piste dans la planche : {error}"))?;
-        ensure_project_still_active(&tx, project_id, &project.folder_id)?;
-        ensure_board_row(&tx, project_id, time)?;
-        let board_revision: i64 = tx
-            .query_row(
-                "SELECT revision FROM studio_design_boards WHERE project_id=?1",
-                [project_id],
-                |row| row.get(0),
-            )
-            .map_err(|error| error.to_string())?;
-        let next_sequence: u32 = tx
-            .query_row(
-                "SELECT coalesce(max(sequence), 0) + 1 FROM studio_design_scenes WHERE project_id=?1",
-                [project_id],
-                |row| row.get(0),
-            )
-            .map_err(|error| error.to_string())?;
-        let scene_id = Uuid::new_v4().to_string();
-        tx.execute(
-            "INSERT INTO studio_design_scenes(scene_id,project_id,sequence,title,state,created_at_ms,updated_at_ms) VALUES(?1,?2,?3,?4,'proposal',?5,?5)",
-            params![scene_id, project_id, next_sequence, scene_title.trim(), time],
-        )
-        .map_err(|error| format!("Impossible de créer la scène importée : {error}"))?;
-
-        for (index, item) in prepared.iter_mut().enumerate() {
-            let sequence = (index + 1) as u32;
-            tx.execute(
-                "INSERT INTO studio_design_frames(frame_id,project_id,scene_id,sequence,created_at_ms) VALUES(?1,?2,?3,?4,?5)",
-                params![item.frame_id, project_id, scene_id, sequence, time],
-            )
-            .map_err(|error| format!("Impossible d’enregistrer la frame importée : {error}"))?;
-            publish_staged_image(&mut item.staging, &folder, &item.relative_path)?;
-            let req_id = format!("timeline-import-{}", item.revision_id);
-            let req_sha = sha256(req_id.as_bytes());
-            tx.execute(
-                "INSERT INTO studio_design_revisions(revision_id,project_id,frame_id,revision_number,previous_revision_id,storage_path,sha256,mime_type,width,height,intent,visual_rationale,motion_plan,decision_status,origin,agent_id,request_id,request_sha256,claim_id,response_explanation,created_at_ms) VALUES(?1,?2,?3,1,NULL,?4,?5,?6,?7,?8,?9,'','','proposed','user',NULL,?10,?11,NULL,NULL,?12)",
-                params![
-                    item.revision_id,
-                    project_id,
-                    item.frame_id,
-                    item.relative_path,
-                    item.sha256,
-                    item.mime_type,
-                    item.width,
-                    item.height,
-                    item.intent,
-                    req_id,
-                    req_sha,
-                    time,
-                ],
-            )
-            .map_err(|error| format!("Impossible d’enregistrer la révision importée : {error}"))?;
-        }
-        let next_board_revision = board_revision.saturating_add(1);
-        tx.execute(
-            "UPDATE studio_design_boards SET revision=?1,approved_revision=NULL,approved_at_ms=NULL,updated_at_ms=?2 WHERE project_id=?3",
-            params![next_board_revision, time, project_id],
-        )
-        .map_err(|error| format!("Impossible de mettre à jour la révision de planche : {error}"))?;
-        insert_event(
-            &tx,
-            project_id,
-            "design_scene",
-            &scene_id,
-            "user",
-            "design.scene.imported_from_timeline",
-            json!({"scene_id": scene_id, "sequence": next_sequence, "title": scene_title.trim(), "frames": prepared.len(), "board_revision": next_board_revision}),
-            time,
-        )?;
-        tx.commit()
-            .map_err(|error| format!("Impossible de valider l’import vers la planche : {error}"))?;
-        let board = self.board(project_id)?;
-        board
-            .scenes
-            .into_iter()
-            .find(|scene| scene.scene_id == scene_id)
-            .ok_or_else(|| "La scène importée est introuvable après enregistrement.".into())
-    }
-
     pub fn events(
         &self,
         project_id: &str,
@@ -1939,6 +1743,7 @@ impl DesignStore {
         }
     }
 
+    #[cfg(test)]
     pub fn latest_event_id(&self, project_id: &str) -> Result<i64, String> {
         self.studio.active_project(project_id)?;
         self.studio

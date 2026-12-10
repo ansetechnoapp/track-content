@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/agent-command-index.v1.schema.json",
+  "title": "Track Content Agent Command Index v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "protocol",
+    "schema_path",
+    "counts",
+    "domains",
+    "categories",
+    "commands"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "protocol": { "type": "string", "const": "track-content-agent-command-index.v1" },
+    "schema_path": { "type": "string" },
+    "counts": {
+      "type": "object",
+      "required": ["total", "by_surface", "wired_live", "unwired_live"],
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "by_surface": { "type": "object" },
+        "wired_live": { "type": "integer", "minimum": 0 },
+        "unwired_live": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "domains": { "type": "array", "items": { "type": "string" } },
+    "categories": { "type": "array", "items": { "type": "string" } },
+    "commands": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id", "surface", "domain", "category", "title", "summary",
+          "command_template", "risk", "human_gate", "ui_v2_wired",
+          "preconditions", "example_invocation"
+        ],
+        "properties": {
+          "id": { "type": "string" },
+          "surface": { "type": "string" },
+          "domain": { "type": "string" },
+          "category": { "type": "string" },
+          "title": { "type": "string" },
+          "summary": { "type": "string" },
+          "command_template": { "type": "string" },
+          "risk": { "type": "string" },
+          "human_gate": { "type": "string" },
+          "ui_v2_wired": { "type": "boolean" },
+          "preconditions": { "type": "array", "items": { "type": "string" } },
+          "example_invocation": { "type": "string" }
+        }
+      }
+    }
+  }
+}

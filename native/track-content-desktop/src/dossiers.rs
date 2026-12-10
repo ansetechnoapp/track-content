@@ -48,15 +48,6 @@ pub struct DossierView {
     pub users_sha256: String,
 }
 
-impl DossierView {
-    pub fn has_document(&self, document: &str) -> bool {
-        match document.strip_prefix("prompt:") {
-            Some(name) => self.prompt_files.iter().any(|file| file.file_name == name),
-            None => self.documents.contains_key(document),
-        }
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct DossierImportPreview {
     pub source_path: String,
@@ -216,6 +207,7 @@ pub struct DossierCreatePreview {
     pub native_index_exists: bool,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DossierCreateReport {
     pub folder_id: String,
@@ -497,6 +489,7 @@ impl DossierStore {
 
     /// Creates only a local dossier for an already imported, persistently linked project.
     /// It never creates a Studio record or mutates a CapCut draft.
+    #[cfg(test)]
     pub fn create_project_dossier(
         &self,
         project: &NativeProjectSummary,
@@ -1653,6 +1646,7 @@ fn dossier_field(info: &str, label: &str) -> String {
         .unwrap_or_default()
 }
 
+#[cfg(test)]
 fn markdown_identity(value: &str) -> String {
     let longest = value
         .split(|character| character != '`')
@@ -3192,6 +3186,7 @@ fn preserve_primary_with_cleanup(
     }
 }
 
+#[cfg(test)]
 fn finish_created_dossier_index_write(
     index_result: Result<Option<String>, String>,
     destination: &Path,

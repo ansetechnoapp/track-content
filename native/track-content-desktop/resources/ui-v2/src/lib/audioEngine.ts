@@ -29,7 +29,11 @@ class AudioEngine {
   private monitorMono = false;
 
   private buffers = new Map<string, AudioBuffer>();
+  private inFlightPreloads = new Map<string, Promise<AudioBuffer | null>>();
+  private streamingUrls = new Set<string>();
   private activeSources = new Map<string, { source: AudioBufferSourceNode; gain: GainNode }>();
+  private activeElements = new Map<string, { el: HTMLAudioElement; baseGain: number }>();
+  private streamTimers = new Set<number>();
   private isPlaying = false;
   private lastPlayheadUs = 0;
   private syncGeneration = 0;
@@ -37,9 +41,14 @@ class AudioEngine {
   private lastSeekNonce = -1;
 
   private applyMasterGain(): void {
-    if (!this.masterGainNode || !this.ctx) return;
     const effectiveGain = this.masterMuted ? 0 : this.masterVolume * (this.monitorDim ? 0.2512 : 1.0);
-    this.masterGainNode.gain.setValueAtTime(effectiveGain, this.ctx.currentTime);
+    if (this.masterGainNode && this.ctx) {
+      this.masterGainNode.gain.setValueAtTime(effectiveGain, this.ctx.currentTime);
+    }
+    for (const [, entry] of this.activeElements) {
+      entry.el.muted = this.masterMuted;
+      entry.el.volume = Math.max(0, Math.min(1, entry.baseGain * effectiveGain));
+    }
   }
 
   private applyMasterMono(): void {
@@ -119,21 +128,55 @@ class AudioEngine {
 
   async preload(url: string): Promise<AudioBuffer | null> {
     if (this.buffers.has(url)) return this.buffers.get(url) ?? null;
-    try {
-      const ctx = this.ensureContext();
-      const res = await fetch(url);
-      if (!res.ok) return null;
-      const arr = await res.arrayBuffer();
-      const decoded = await ctx.decodeAudioData(arr);
-      this.buffers.set(url, decoded);
-      return decoded;
-    } catch {
-      return null;
-    }
+    if (this.streamingUrls.has(url)) return null;
+    const inflight = this.inFlightPreloads.get(url);
+    if (inflight) return inflight;
+
+    const task = (async () => {
+      try {
+        const ctx = this.ensureContext();
+        const res = await fetch(url);
+        if (res.status === 206) {
+          this.streamingUrls.add(url);
+          return null;
+        }
+        if (!res.ok) return null;
+        const arr = await res.arrayBuffer();
+        try {
+          const decoded = await ctx.decodeAudioData(arr);
+          this.buffers.set(url, decoded);
+          return decoded;
+        } catch {
+          this.streamingUrls.add(url);
+          return null;
+        }
+      } catch {
+        return null;
+      } finally {
+        this.inFlightPreloads.delete(url);
+      }
+    })();
+
+    this.inFlightPreloads.set(url, task);
+    return task;
   }
 
   stopAll(): void {
     this.syncGeneration += 1;
+    for (const timerId of this.streamTimers) {
+      window.clearTimeout(timerId);
+    }
+    this.streamTimers.clear();
+    for (const [, entry] of this.activeElements) {
+      try {
+        entry.el.pause();
+        entry.el.removeAttribute('src');
+        entry.el.load();
+      } catch {
+        // ignore
+      }
+    }
+    this.activeElements.clear();
     for (const [, entry] of this.activeSources) {
       try {
         entry.source.stop();
@@ -185,14 +228,87 @@ class AudioEngine {
 
     const ctx = this.ensureContext();
     const activeClips = clips.filter((c) => !c.muted && c.endUs > playheadUs);
-    const decodedBuffers = await Promise.all(activeClips.map((c) => this.preload(c.url)));
+    const settled = await Promise.allSettled(activeClips.map((c) => this.preload(c.url)));
 
     if (gen !== this.syncGeneration || !this.isPlaying) return;
 
     for (let i = 0; i < activeClips.length; i++) {
       const clip = activeClips[i];
-      const buffer = decodedBuffers[i];
-      if (!buffer) continue;
+      const result = settled[i];
+      const buffer = result.status === 'fulfilled' ? result.value : null;
+      if (!buffer) {
+        const startMediaUs = Math.max(playheadUs, clip.startUs);
+        const offsetSec = Math.max(
+          0,
+          (startMediaUs - clip.startUs + (clip.sourceStartUs ?? 0)) / 1_000_000,
+        );
+        const delaySec = Math.max(0, (clip.startUs - playheadUs) / 1_000_000 / safeRate);
+        const remainingTimelineSec = Math.max(0.01, (clip.endUs - startMediaUs) / 1_000_000);
+        const realPlayDurationSec = remainingTimelineSec / safeRate;
+        const baseGain = Math.max(0, Math.min(1, Math.pow(10, (clip.gainDb ?? 0) / 20)));
+        const effectiveMaster = this.masterMuted
+          ? 0
+          : this.masterVolume * (this.monitorDim ? 0.2512 : 1.0);
+        const el = new Audio();
+        el.preload = 'auto';
+        el.src = clip.url;
+        el.playbackRate = safeRate;
+        el.muted = this.masterMuted || Boolean(clip.muted);
+        el.volume = Math.max(0, Math.min(1, baseGain * effectiveMaster));
+        this.activeElements.set(clip.id, { el, baseGain });
+
+        const scheduleStop = () => {
+          const stopTimerId = window.setTimeout(() => {
+            this.streamTimers.delete(stopTimerId);
+            if (gen !== this.syncGeneration) return;
+            try {
+              el.pause();
+            } catch {
+              // ignore
+            }
+            const current = this.activeElements.get(clip.id);
+            if (current?.el === el) {
+              this.activeElements.delete(clip.id);
+            }
+          }, realPlayDurationSec * 1000);
+          this.streamTimers.add(stopTimerId);
+        };
+
+        const startElement = () => {
+          if (gen !== this.syncGeneration || !this.isPlaying) return;
+          const seekAndPlay = () => {
+            if (gen !== this.syncGeneration || !this.isPlaying) return;
+            try {
+              if (offsetSec > 0 && Number.isFinite(offsetSec)) {
+                if (Number.isFinite(el.duration) && offsetSec >= el.duration) {
+                  return;
+                }
+                el.currentTime = offsetSec;
+              }
+            } catch {
+              // ignore seek error
+            }
+            void el.play().catch(() => undefined);
+            scheduleStop();
+          };
+          if (offsetSec > 0 && el.readyState < 1) {
+            el.addEventListener('loadedmetadata', seekAndPlay, { once: true });
+          } else {
+            seekAndPlay();
+          }
+        };
+
+        if (delaySec === 0) {
+          startElement();
+        } else {
+          const timerId = window.setTimeout(() => {
+            this.streamTimers.delete(timerId);
+            startElement();
+          }, delaySec * 1000);
+          this.streamTimers.add(timerId);
+        }
+        continue;
+      }
 
       const startMediaUs = Math.max(playheadUs, clip.startUs);
       const offsetSec = Math.max(0, (startMediaUs - clip.startUs + (clip.sourceStartUs ?? 0)) / 1_000_000);

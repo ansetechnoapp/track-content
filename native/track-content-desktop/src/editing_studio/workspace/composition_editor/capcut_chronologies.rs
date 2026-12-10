@@ -49,7 +49,7 @@ fn an_empty_successful_load_creates_a_clean_in_memory_montage() {
     })
     .unwrap();
 
-    editor.poll_workers(&egui::Context::default());
+    editor.poll_workers(&crate::host_window::HostWakeup::noop());
 
     let active = editor.active.as_ref().unwrap();
     assert_eq!(active.name, "Montage 1");
@@ -89,7 +89,7 @@ fn failed_initial_montage_save_keeps_it_active_before_creating_the_next_chronolo
         result: Err("temporary database error".into()),
     })
     .unwrap();
-    editor.poll_workers(&egui::Context::default());
+    editor.poll_workers(&crate::host_window::HostWakeup::noop());
 
     assert_eq!(editor.compositions.len(), 1);
     assert_eq!(editor.active.as_ref().unwrap().composition_id, first_id);
@@ -250,7 +250,7 @@ fn switching_chronologies_during_a_save_keeps_newer_edits_on_the_previous_tab() 
     })
     .unwrap();
     editor.save_rx = Some(rx);
-    editor.poll_workers(&egui::Context::default());
+    editor.poll_workers(&crate::host_window::HostWakeup::noop());
 
     let previous = editor
         .compositions
@@ -336,7 +336,7 @@ fn completed_chronology_delete_clears_only_transient_wait_errors() {
         tx.send(Ok(())).unwrap();
         editor.chronology_delete_rx.push((0, removed, rx));
 
-        editor.poll_workers(&egui::Context::default());
+        editor.poll_workers(&crate::host_window::HostWakeup::noop());
 
         assert_eq!(editor.error.is_none(), should_clear);
     }
@@ -364,7 +364,7 @@ fn external_composition_sync_cannot_restore_a_pending_deletion() {
         .unwrap();
     delete_tx.send(Ok(())).unwrap();
 
-    editor.poll_workers(&egui::Context::default());
+    editor.poll_workers(&crate::host_window::HostWakeup::noop());
 
     assert!(
         !editor

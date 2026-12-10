@@ -80,21 +80,11 @@ pub(super) enum Command {
     Project(Option<media_import::Project>),
     ProjectDestination(media_import::Project),
     Picker(bool),
-    Import(media_import::Project),
     ImportDeferred {
         project: media_import::Project,
         expected_selection_ids: Vec<String>,
     },
     RetryDownloads,
-    RetryImport {
-        project: media_import::Project,
-        operation_id: String,
-        selection_indexes: Vec<usize>,
-    },
-    Reverify {
-        project: media_import::Project,
-        operation_id: String,
-    },
 }
 
 enum Event {
@@ -271,6 +261,7 @@ impl Controller {
         }
     }
 
+    #[cfg(test)]
     pub fn target_id(&self) -> &str {
         &self.target_id
     }
@@ -303,10 +294,7 @@ impl Controller {
 
     pub fn send(&mut self, command: Command) -> Result<(), String> {
         let mut next_phase = None;
-        let starts_new_import = matches!(
-            &command,
-            Command::Import(_) | Command::ImportDeferred { .. } | Command::RetryImport { .. }
-        );
+        let starts_new_import = matches!(&command, Command::ImportDeferred { .. });
         let project_update = match &command {
             Command::Project(project) => {
                 if self.state.phase.busy() || self.state.pending_import.is_some() {
@@ -340,10 +328,7 @@ impl Controller {
                 }
             });
         }
-        let command_is_import = matches!(
-            &command,
-            Command::Import(_) | Command::ImportDeferred { .. } | Command::RetryImport { .. }
-        );
+        let command_is_import = matches!(&command, Command::ImportDeferred { .. });
         if command_is_import {
             if self.state.pending_import.is_some() {
                 return Err("Reprends d’abord l’opération d’import en attente.".to_owned());
@@ -352,8 +337,6 @@ impl Controller {
                 current: 0,
                 total: self.state.phase.selected(),
             });
-        } else if matches!(&command, Command::Reverify { .. }) {
-            next_phase = Some(Phase::Verifying);
         }
         let mut download_origin_update = if project_update.is_some() {
             Some(
@@ -961,62 +944,15 @@ impl Worker {
                 self.picker(if enabled { "start" } else { "pause" })?;
                 self.snapshot()?;
             }
-            Command::Import(project) => {
-                self.start_import(project, None, None, None, stop)?;
-            }
             Command::ImportDeferred {
                 project,
                 expected_selection_ids,
             } => {
                 self.start_import(project, None, None, Some(expected_selection_ids), stop)?;
             }
-            Command::RetryImport {
-                project,
-                operation_id,
-                selection_indexes,
-            } => {
-                self.start_import(
-                    project,
-                    Some(operation_id),
-                    Some(selection_indexes),
-                    None,
-                    stop,
-                )?;
-            }
             Command::RetryDownloads => {
                 self.recover_downloads(stop, false)?;
                 let _ = self.events.send(Event::DownloadRetryCleared);
-            }
-            Command::Reverify {
-                project,
-                operation_id,
-            } => {
-                if self.project.as_ref().map(|bound| &bound.project_id) != Some(&project.project_id)
-                {
-                    return Err("Le projet a changé; la vérification est suspendue.".to_owned());
-                }
-                let context = self.event_context();
-                let _ = self.events.send(Event::Busy {
-                    context: context.clone(),
-                    busy: true,
-                });
-                let _ = self.events.send(Event::Verifying(context.clone()));
-                let result = media_import::Batch::reverify(project, &self.page, &operation_id);
-                let _ = self.events.send(Event::Busy {
-                    context: context.clone(),
-                    busy: false,
-                });
-                let report = match result {
-                    Ok(report) => report,
-                    Err(error) => {
-                        let _ = self.events.send(Event::Error {
-                            context: Some(context),
-                            error,
-                        });
-                        return Ok(());
-                    }
-                };
-                let _ = self.events.send(Event::Imported { context, report });
             }
         }
         Ok(())

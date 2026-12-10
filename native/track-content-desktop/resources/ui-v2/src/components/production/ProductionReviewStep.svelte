@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { app } from '../../lib/state.svelte';
+  import { scriptsStore } from '../../lib/scripts.svelte';
   import { production } from '../../lib/production.svelte';
   import type { PlannedTaskDto } from '../../lib/types';
 
@@ -102,8 +104,18 @@
       {/each}
     {/if}
 
-    <div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
       <button class="btn" onclick={() => production.setStage(2)}>← Retour au plan</button>
+      <button class="btn" onclick={() => scriptsStore.openForActiveProject()}>
+        Poursuivre dans Scripts agents
+      </button>
+      <button
+        class="btn primary"
+        disabled={!matchesActive}
+        onclick={() => app.openStudioView('montage_video')}
+      >
+        Ouvrir dans le Studio
+      </button>
     </div>
   </div>
 {/if}
@@ -134,9 +146,9 @@
     margin-top: 12px;
     padding: 9px 12px;
     border-radius: 8px;
-    background: color-mix(in srgb, #d29922 16%, transparent);
-    border: 1px solid color-mix(in srgb, #d29922 45%, transparent);
-    color: #e3b341;
+    background: color-mix(in srgb, var(--warning) 16%, transparent);
+    border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+    color: var(--warning);
     font-size: 12.5px;
   }
   .prod-task-head {
@@ -153,7 +165,7 @@
     font-size: 11.5px;
     padding: 2px 7px;
     border-radius: 6px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--separator);
   }
   .prod-field-label {
     display: block;
@@ -165,9 +177,9 @@
   .prod-textarea {
     width: 100%;
     box-sizing: border-box;
-    background: var(--bg-elevated);
-    color: var(--text);
-    border: 1px solid var(--border);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    border: 1px solid var(--separator);
     border-radius: 8px;
     padding: 8px 10px;
     font: inherit;

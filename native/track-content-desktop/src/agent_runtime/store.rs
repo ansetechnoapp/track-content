@@ -4,6 +4,21 @@ use crate::storage::Database;
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct AgentActionLog {
+    pub action_id: i64,
+    pub session_id: Option<String>,
+    pub agent_id: String,
+    pub command_id: String,
+    pub surface: String,
+    pub domain: String,
+    pub project_id: Option<String>,
+    pub ok: bool,
+    pub error_code: Option<String>,
+    pub duration_ms: i64,
+    pub created_at_ms: i64,
+}
+
 pub struct Store {
     pub(super) database: Database,
 }
@@ -40,7 +55,24 @@ impl Store {
              CREATE TABLE IF NOT EXISTS desktop_agent_events(
                 event_id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, kind TEXT NOT NULL,
                 payload_json TEXT NOT NULL, created_at_ms INTEGER NOT NULL);
-             CREATE INDEX IF NOT EXISTS desktop_agent_event_session ON desktop_agent_events(session_id,event_id);"
+             CREATE INDEX IF NOT EXISTS desktop_agent_event_session ON desktop_agent_events(session_id,event_id);
+             CREATE TABLE IF NOT EXISTS agent_action_history(
+                action_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT,
+                agent_id TEXT NOT NULL,
+                command_id TEXT NOT NULL,
+                surface TEXT NOT NULL,
+                domain TEXT NOT NULL,
+                project_id TEXT,
+                ok INTEGER NOT NULL,
+                error_code TEXT,
+                duration_ms INTEGER NOT NULL DEFAULT 0,
+                created_at_ms INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS idx_agent_action_history_agent_ts
+                ON agent_action_history(agent_id, action_id DESC);
+             CREATE INDEX IF NOT EXISTS idx_agent_action_history_cmd
+                ON agent_action_history(command_id, action_id DESC);"
         ).map_err(|e| format!("Journal agents Desktop indisponible : {e}"))?;
         Ok(Self { database })
     }
@@ -191,6 +223,8 @@ impl Store {
         request: &Request,
         result: Result<Value, String>,
     ) -> Result<(), String> {
+        let ok_flag = result.is_ok();
+        let error_code = result.as_ref().err().cloned();
         let (status, result) = match result {
             Ok(value) => ("completed", json!({"ok":true,"value":value})),
             Err(message) => ("failed", json!({"ok":false,"error":message})),
@@ -217,6 +251,32 @@ impl Store {
         }
         tx.execute("INSERT INTO desktop_agent_events(session_id,kind,payload_json,created_at_ms) VALUES(?1,'command.completed',?2,?3)",params![request.session_id,json!({"request_id":request.request_id,"agent_id":request.agent_id,"status":status,"result":result}).to_string(),now_ms()]).map_err(|e|e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
+        let action_name = serde_json::to_value(&request.command)
+            .ok()
+            .and_then(|v| v.get("action").and_then(Value::as_str).map(str::to_owned))
+            .unwrap_or_else(|| "unknown".to_owned());
+        let command_id = format!("live.{action_name}");
+        let domain = crate::agent_registry::find_by_id(&command_id)
+            .map(|d| crate::agent_registry::enum_label(&d.domain))
+            .unwrap_or_else(|| "window".to_owned());
+        let project_id = request.expected_project_id.clone().or_else(|| {
+            serde_json::to_value(&request.command)
+                .ok()
+                .and_then(|v| v.get("project_id").and_then(Value::as_str).map(str::to_owned))
+        });
+        let _ = self.record_agent_action(&AgentActionLog {
+            action_id: 0,
+            session_id: Some(request.session_id.clone()),
+            agent_id: request.agent_id.clone(),
+            command_id,
+            surface: "live".to_owned(),
+            domain,
+            project_id,
+            ok: ok_flag,
+            error_code,
+            duration_ms: 0,
+            created_at_ms: now_ms(),
+        });
         Ok(())
     }
 
@@ -345,5 +405,111 @@ impl Store {
         }
         messages.reverse();
         Ok(messages)
+    }
+
+    pub fn record_agent_action(&self, entry: &AgentActionLog) -> Result<i64, String> {
+        let created_at_ms = if entry.created_at_ms > 0 {
+            entry.created_at_ms
+        } else {
+            now_ms()
+        };
+        self.database
+            .connection
+            .execute(
+                "INSERT INTO agent_action_history(
+                    session_id, agent_id, command_id, surface, domain,
+                    project_id, ok, error_code, duration_ms, created_at_ms
+                 ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    entry.session_id,
+                    entry.agent_id,
+                    entry.command_id,
+                    entry.surface,
+                    entry.domain,
+                    entry.project_id,
+                    if entry.ok { 1_i64 } else { 0_i64 },
+                    entry.error_code,
+                    entry.duration_ms.max(0),
+                    created_at_ms,
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        let action_id = self.database.connection.last_insert_rowid();
+        let _ = self.database.connection.execute(
+            "DELETE FROM agent_action_history
+             WHERE action_id NOT IN (
+                 SELECT action_id FROM agent_action_history ORDER BY action_id DESC LIMIT 5000
+             )",
+            [],
+        );
+        Ok(action_id)
+    }
+
+    pub fn list_agent_actions(
+        &self,
+        agent_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<AgentActionLog>, String> {
+        let clamped = limit.clamp(1, 200) as i64;
+        let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<AgentActionLog> {
+            Ok(AgentActionLog {
+                action_id: r.get(0)?,
+                session_id: r.get(1)?,
+                agent_id: r.get(2)?,
+                command_id: r.get(3)?,
+                surface: r.get(4)?,
+                domain: r.get(5)?,
+                project_id: r.get(6)?,
+                ok: r.get::<_, i64>(7)? != 0,
+                error_code: r.get(8)?,
+                duration_ms: r.get(9)?,
+                created_at_ms: r.get(10)?,
+            })
+        };
+        let mut out = Vec::new();
+        if let Some(agent_id) = agent_id {
+            let mut stmt = self
+                .database
+                .connection
+                .prepare(
+                    "SELECT action_id, session_id, agent_id, command_id, surface, domain,
+                            project_id, ok, error_code, duration_ms, created_at_ms
+                     FROM agent_action_history
+                     WHERE agent_id = ?1
+                     ORDER BY action_id DESC
+                     LIMIT ?2",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![agent_id, clamped], map_row)
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                out.push(row.map_err(|e| e.to_string())?);
+            }
+        } else {
+            let mut stmt = self
+                .database
+                .connection
+                .prepare(
+                    "SELECT action_id, session_id, agent_id, command_id, surface, domain,
+                            project_id, ok, error_code, duration_ms, created_at_ms
+                     FROM agent_action_history
+                     ORDER BY action_id DESC
+                     LIMIT ?1",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![clamped], map_row)
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                out.push(row.map_err(|e| e.to_string())?);
+            }
+        }
+        Ok(out)
+    }
+
+    #[cfg(test)]
+    pub fn open_at_path(path: &std::path::Path) -> Result<Self, String> {
+        Self::from_database(Database::open_at(path)?)
     }
 }

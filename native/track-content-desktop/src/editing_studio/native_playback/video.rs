@@ -6,7 +6,6 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc,
     },
     thread,
 };
@@ -17,9 +16,8 @@ pub(crate) const MAX_PREVIEW_LONG_EDGE: u32 = 1920;
 
 #[derive(Clone, Debug)]
 pub(crate) struct DecodedFrame {
+    #[cfg(test)]
     pub(crate) pts_us: i64,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
     pub(crate) rgba_data: Vec<u8>,
 }
 
@@ -62,9 +60,6 @@ impl VideoTrackRingBuffer {
         buffer
     }
 
-    pub(crate) fn recycle_frame(&self, frame: DecodedFrame) {
-        self.recycle_bytes(frame.rgba_data);
-    }
 
     fn recycle_bytes(&self, buffer: Vec<u8>) {
         if let Ok(mut buffers) = self.free_buffers.lock()
@@ -74,6 +69,7 @@ impl VideoTrackRingBuffer {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn pop_latest_at_or_before(&self, time_us: i64) -> Option<DecodedFrame> {
         let mut frames = self.frames.lock().ok()?;
         let mut latest = None;
@@ -97,7 +93,6 @@ pub(crate) struct VideoDecodeRequest {
     pub(crate) ffmpeg: PathBuf,
     pub(crate) asset_path: PathBuf,
     pub(crate) source_in_us: i64,
-    pub(crate) start_timeline_us: i64,
     pub(crate) duration_us: i64,
     pub(crate) playback_rate: f64,
     pub(crate) fps_num: u32,
@@ -119,28 +114,14 @@ pub(crate) fn preview_dimensions(width: u32, height: u32) -> (u32, u32) {
     (scaled(width), scaled(height))
 }
 
-pub(crate) fn preview_dimensions_capped(width: u32, height: u32, max_long_edge: u32) -> (u32, u32) {
-    let cap = max_long_edge.clamp(240, MAX_PREVIEW_LONG_EDGE);
-    let long_edge = width.max(height);
-    if long_edge <= cap || long_edge == 0 {
-        return (width, height);
-    }
-    let scale = cap as f64 / long_edge as f64;
-    let scaled = |value: u32| ((value as f64 * scale).round() as u32).max(2) & !1;
-    (scaled(width), scaled(height))
-}
-
 pub(crate) struct AsyncClipDecoder {
-    pub(crate) ring: Arc<VideoTrackRingBuffer>,
     pub(crate) realtime: bool,
     stop: Arc<AtomicBool>,
     child: Arc<Mutex<Option<Child>>>,
-    error_rx: mpsc::Receiver<String>,
 }
 
 struct DecodeAttempt {
     produced: usize,
-    error: Option<String>,
 }
 
 impl AsyncClipDecoder {
@@ -155,7 +136,6 @@ impl AsyncClipDecoder {
         let worker_ring = ring.clone();
         let worker_stop = stop.clone();
         let worker_child = child.clone();
-        let (error_tx, error_rx) = mpsc::channel();
         let thread_clip_id = clip_id.clone();
         let hardware_decode =
             cfg!(windows) && !prefers_software_decode_for_alpha(&request.asset_path);
@@ -163,7 +143,7 @@ impl AsyncClipDecoder {
         thread::Builder::new()
             .name(format!("studio-video-decode-{thread_clip_id}"))
             .spawn(move || {
-                let mut attempt = run_decoder_attempt(
+                let attempt = run_decoder_attempt(
                     &request,
                     dimensions,
                     frame_duration_us,
@@ -174,7 +154,7 @@ impl AsyncClipDecoder {
                 );
                 if attempt.produced == 0 && hardware_decode && !worker_stop.load(Ordering::Acquire)
                 {
-                    attempt = run_decoder_attempt(
+                    let _ = run_decoder_attempt(
                         &request,
                         dimensions,
                         frame_duration_us,
@@ -184,25 +164,14 @@ impl AsyncClipDecoder {
                         &worker_ring,
                     );
                 }
-                if !worker_stop.load(Ordering::Acquire)
-                    && let Some(error) = attempt.error
-                {
-                    let _ = error_tx.send(error);
-                }
                 let _ = thread_clip_id;
             })
             .map_err(|error| format!("Impossible de démarrer le décodeur vidéo : {error}"))?;
         Ok(Self {
-            ring,
             realtime,
             stop,
             child,
-            error_rx,
         })
-    }
-
-    pub(crate) fn take_error(&self) -> Option<String> {
-        self.error_rx.try_recv().ok()
     }
 }
 
@@ -220,7 +189,7 @@ impl Drop for AsyncClipDecoder {
 fn run_decoder_attempt(
     request: &VideoDecodeRequest,
     (width, height, bytes_per_frame): (u32, u32, usize),
-    frame_duration_us: i64,
+    _frame_duration_us: i64,
     hardware_decode: bool,
     stop: &AtomicBool,
     child_slot: &Mutex<Option<Child>>,
@@ -273,20 +242,14 @@ fn run_decoder_attempt(
 
     let mut child = match command.spawn() {
         Ok(child) => child,
-        Err(error) => {
-            return DecodeAttempt {
-                produced: 0,
-                error: Some(format!("Impossible de lancer FFmpeg : {error}")),
-            };
+        Err(_) => {
+            return DecodeAttempt { produced: 0 };
         }
     };
     let Some(mut stdout) = child.stdout.take() else {
         let _ = child.kill();
         let _ = child.wait();
-        return DecodeAttempt {
-            produced: 0,
-            error: Some("FFmpeg n’a pas ouvert le flux vidéo de sortie.".to_owned()),
-        };
+        return DecodeAttempt { produced: 0 };
     };
     let stderr = child.stderr.take();
     let stderr_reader = thread::spawn(move || {
@@ -303,10 +266,7 @@ fn run_decoder_attempt(
         let _ = child.wait();
         drop(stdout);
         let _ = stderr_reader.join();
-        return DecodeAttempt {
-            produced: 0,
-            error: Some("Le verrou du décodeur vidéo est indisponible.".to_owned()),
-        };
+        return DecodeAttempt { produced: 0 };
     }
 
     let mut produced = 0usize;
@@ -315,13 +275,11 @@ fn run_decoder_attempt(
     while !stop.load(Ordering::Acquire) {
         match stdout.read_exact(&mut bytes) {
             Ok(()) => {
-                let pts_us = request
-                    .start_timeline_us
-                    .saturating_add(frame_index.saturating_mul(frame_duration_us));
+                #[cfg(test)]
+                let pts_us = frame_index.saturating_mul(_frame_duration_us);
                 ring.push_latest(DecodedFrame {
+                    #[cfg(test)]
                     pts_us,
-                    width,
-                    height,
                     rgba_data: std::mem::replace(&mut bytes, ring.acquire_buffer(bytes_per_frame)),
                 });
                 produced = produced.saturating_add(1);
@@ -337,7 +295,7 @@ fn run_decoder_attempt(
     ring.recycle_bytes(bytes);
     drop(stdout);
 
-    let status = if let Ok(mut slot) = child_slot.lock()
+    let _status = if let Ok(mut slot) = child_slot.lock()
         && let Some(mut child) = slot.take()
     {
         if stop.load(Ordering::Acquire) {
@@ -347,25 +305,8 @@ fn run_decoder_attempt(
     } else {
         None
     };
-    let stderr = stderr_reader.join().unwrap_or_default();
-    let error = if stop.load(Ordering::Acquire) {
-        None
-    } else {
-        match status {
-            Some(status) if !status.success() => Some(if stderr.is_empty() {
-                format!("FFmpeg a quitté avec le statut {status}.")
-            } else {
-                stderr
-            }),
-            _ if produced == 0 => Some(if stderr.is_empty() {
-                "FFmpeg n’a fourni aucune image vidéo à cette position.".to_owned()
-            } else {
-                stderr
-            }),
-            _ => None,
-        }
-    };
-    DecodeAttempt { produced, error }
+    let _ = stderr_reader.join();
+    DecodeAttempt { produced }
 }
 
 fn preview_filter_chain(
@@ -423,8 +364,6 @@ mod tests {
     fn frame(pts_us: i64) -> DecodedFrame {
         DecodedFrame {
             pts_us,
-            width: 1,
-            height: 1,
             rgba_data: vec![0; 4],
         }
     }
@@ -468,7 +407,6 @@ mod tests {
             ffmpeg: Path::new("ffmpeg").into(),
             asset_path: Path::new("video.mp4").into(),
             source_in_us: 0,
-            start_timeline_us: 0,
             duration_us: 1_000_000,
             playback_rate: 1.0,
             fps_num: 30,

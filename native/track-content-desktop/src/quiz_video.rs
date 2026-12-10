@@ -155,19 +155,15 @@ impl Draft {
         get_country(&self.country_id)
     }
 
+    #[cfg(test)]
     pub fn set_template(&mut self, template_id: &str) {
         self.template_id = get_template(template_id).id.to_owned();
         self.updated_at = iso_timestamp_now();
     }
 
+    #[cfg(test)]
     pub fn touch(&mut self) {
         self.updated_at = iso_timestamp_now();
-    }
-
-    pub fn set_country(&mut self, country_id: &str) {
-        let template_id = self.template_id.clone();
-        *self = Self::for_country(country_id);
-        self.set_template(&template_id);
     }
 }
 
@@ -178,6 +174,7 @@ pub fn get_country(id: &str) -> &'static Country {
         .unwrap_or(&COUNTRIES[0])
 }
 
+#[cfg(test)]
 pub fn get_template(id: &str) -> &'static Template {
     TEMPLATES
         .iter()

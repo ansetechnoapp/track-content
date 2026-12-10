@@ -1,13 +1,9 @@
 mod agent_cli;
 mod agent_contract;
+pub mod agent_registry;
 mod agent_runtime;
-mod app;
 mod artifact_access;
-mod artifact_jobs;
-mod audio_preview;
-mod bottom_panel;
 mod browser_cdp;
-mod capcut_workspace;
 mod catalog;
 mod demo_media;
 mod desktop_data;
@@ -16,8 +12,7 @@ mod dossiers;
 mod dynamic_text_cli_support;
 mod editing_studio;
 mod google_drive;
-#[cfg(feature = "gui-diagnostics")]
-mod gui_diagnostics;
+mod host_window;
 mod hyperframes_cli_resources;
 mod hyperframes_studio;
 mod layout;
@@ -36,7 +31,7 @@ mod project_registry_sync;
 mod project_root;
 mod quiz_video;
 mod script_bridge;
-mod shell_icons;
+mod services;
 mod sites;
 mod speech;
 mod storage;
@@ -44,10 +39,8 @@ pub(crate) mod system_command;
 mod terminal;
 mod tool_catalog;
 mod ui_bridge;
-mod ui_theme;
 mod ui_v2;
 mod webview_host;
-mod work_panel;
 mod worker;
 mod worktree_runtime;
 
@@ -123,17 +116,19 @@ fn report_agent_cli_error(command: Option<&str>, message: &str) {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum LaunchMode {
     UiV2 { dev_url: Option<String> },
-    LegacyEgui,
+    UiBridgeOnly { dev_url: Option<String> },
     Cli(Vec<String>),
 }
 
+fn is_legacy_egui_flag(args: &[String]) -> bool {
+    args.iter()
+        .any(|argument| argument == "--ui=egui" || argument == "--ui-egui")
+}
+
 fn resolve_launch_mode(args: &[String]) -> LaunchMode {
-    let ui_egui_requested = args
+    let ui_bridge_only_requested = args
         .iter()
-        .any(|argument| argument == "--ui=egui" || argument == "--ui-egui");
-    let ui_v2_requested = args
-        .iter()
-        .any(|argument| argument == "--ui=v2" || argument == "--ui-v2");
+        .any(|argument| argument == "--ui-bridge-only" || argument == "--ui=v2-bridge");
     let dev_url = args.iter().find_map(|argument| {
         argument
             .strip_prefix("--ui-v2-dev-url=")
@@ -144,29 +139,49 @@ fn resolve_launch_mode(args: &[String]) -> LaunchMode {
         .filter(|argument| {
             !matches!(
                 argument.as_str(),
-                "--ui=v2" | "--ui-v2" | "--ui=egui" | "--ui-egui"
+                "--ui=v2" | "--ui-v2" | "--ui-bridge-only" | "--ui=v2-bridge"
             ) && !argument.starts_with("--ui-v2-dev-url=")
         })
         .cloned()
         .collect();
 
-    if ui_v2_requested && !ui_egui_requested {
-        LaunchMode::UiV2 { dev_url }
+    if ui_bridge_only_requested {
+        LaunchMode::UiBridgeOnly { dev_url }
     } else if remaining.is_empty() {
-        LaunchMode::LegacyEgui
+        LaunchMode::UiV2 { dev_url }
     } else {
         LaunchMode::Cli(remaining)
     }
 }
 
-fn main() -> eframe::Result {
+fn main() {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(windows)]
     attach_console_for_interactive_cli(&raw_args);
 
+    if is_legacy_egui_flag(&raw_args) {
+        report_agent_cli_error(
+            Some("launch"),
+            "Le mode egui a été supprimé : lancez Track Content Desktop sans flag (UI v2 est l'interface unique).",
+        );
+        std::process::exit(2);
+    }
+
     let args = match resolve_launch_mode(&raw_args) {
-        LaunchMode::UiV2 { dev_url } => return ui_v2::run(dev_url),
-        LaunchMode::LegacyEgui => Vec::new(),
+        LaunchMode::UiV2 { dev_url } => {
+            if let Err(error) = ui_v2::run(dev_url) {
+                eprintln!("Démarrage de Track Content Desktop impossible : {error}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        LaunchMode::UiBridgeOnly { dev_url } => {
+            if let Err(error) = ui_bridge::run_bridge_only(dev_url) {
+                report_agent_cli_error(Some("ui-bridge-only"), &error);
+                std::process::exit(1);
+            }
+            return;
+        }
         LaunchMode::Cli(cli_args) => cli_args,
     };
 
@@ -180,104 +195,21 @@ fn main() -> eframe::Result {
         }
         std::process::exit(0);
     }
-    #[cfg(all(windows, feature = "gui-diagnostics"))]
-    if args
-        .first()
-        .is_some_and(|argument| argument == "--gui-dock-resize-check")
-    {
-        if !matches!(args.len(), 2..=4)
-            || args
-                .get(2)
-                .is_some_and(|dock| !matches!(dock.as_str(), "bottom" | "right"))
-            || (args.len() == 4
-                && !matches!(
-                    args[3].as_str(),
-                    "home"
-                        | "terminal"
-                        | "journal"
-                        | "ports"
-                        | "browser"
-                        | "browser-geometry"
-                        | "artifact-preview"
-                        | "media-viewer"
-                ))
-        {
-            eprintln!(
-                "Usage : --gui-dock-resize-check <rapport.json absolu sous work/> [bottom|right] [home|terminal|journal|ports|browser|browser-geometry|artifact-preview|media-viewer]."
-            );
+    if args.len() == 2 && args[0] == "--sites-worker" {
+        if let Err(error) = sites::run_job(&args[1]) {
+            report_agent_cli_error(Some("sites-worker"), &error);
             std::process::exit(2);
         }
-        let dock = if args.get(2).is_some_and(|dock| dock == "bottom") {
-            crate::layout::DockPosition::Bottom
-        } else {
-            crate::layout::DockPosition::Right
-        };
-        let tab = match args.get(3).map(String::as_str).unwrap_or("browser") {
-            "home" => crate::work_panel::Tab::Home,
-            "terminal" => crate::work_panel::Tab::Terminal,
-            "journal" => crate::work_panel::Tab::Journal,
-            "ports" => crate::work_panel::Tab::Ports,
-            "browser" | "browser-geometry" => crate::work_panel::Tab::Browser,
-            "artifact-preview" => crate::work_panel::Tab::ArtifactPreview,
-            "media-viewer" => crate::work_panel::Tab::MediaViewer,
-            _ => unreachable!("tab names validated above"),
-        };
-        let validate_pixels = args.get(3).is_none_or(|tab| tab == "browser");
-        return gui_diagnostics::dock_resize::run(&args[1], dock, tab, validate_pixels);
+        return;
     }
-    #[cfg(feature = "gui-diagnostics")]
-    if args
-        .first()
-        .is_some_and(|argument| argument == "--gui-snapshot")
-    {
-        let request = match gui_diagnostics::Request::parse(&args) {
-            Ok(request) => request,
-            Err(error) => {
-                eprintln!("{error}");
-                std::process::exit(2);
-            }
-        };
-        return gui_diagnostics::run(request);
+    if let Err(error) = agent_cli::run(&args) {
+        let command = args
+            .iter()
+            .find(|argument| !argument.starts_with('-'))
+            .map(String::as_str);
+        report_agent_cli_error(command, &error);
+        std::process::exit(2);
     }
-    if !args.is_empty() {
-        if args.len() == 2 && args[0] == "--sites-worker" {
-            if let Err(error) = sites::run_job(&args[1]) {
-                report_agent_cli_error(Some("sites-worker"), &error);
-                std::process::exit(2);
-            }
-            return Ok(());
-        }
-        if let Err(error) = agent_cli::run(&args) {
-            let command = args
-                .iter()
-                .find(|argument| !argument.starts_with('-'))
-                .map(String::as_str);
-            report_agent_cli_error(command, &error);
-            std::process::exit(2);
-        }
-        return Ok(());
-    }
-
-    let mut viewport = eframe::egui::ViewportBuilder::default()
-        .with_title("Track Content Desktop")
-        .with_inner_size([1280.0, 820.0])
-        .with_min_inner_size([980.0, 680.0]);
-    #[cfg(windows)]
-    {
-        // The custom egui titlebar uses the Windows caption area without
-        // displaying the native window title text.
-        viewport = viewport.with_decorations(false);
-    }
-    let options = eframe::NativeOptions {
-        viewport,
-        ..Default::default()
-    };
-
-    eframe::run_native(
-        "Track Content Desktop",
-        options,
-        Box::new(|_creation_context| Ok(Box::new(app::TrackContentApp::new()))),
-    )
 }
 
 #[cfg(windows)]
@@ -366,16 +298,18 @@ mod error_contract_tests {
     }
 
     #[test]
-    fn egui_is_default_with_ui_v2_opt_in_and_cli_preserved() {
-        assert_eq!(resolve_launch_mode(&[]), LaunchMode::LegacyEgui);
-        assert_eq!(
-            resolve_launch_mode(&["--ui=egui".to_owned()]),
-            LaunchMode::LegacyEgui
-        );
+    fn ui_v2_is_default_with_cli_and_bridge_preserved() {
+        assert_eq!(resolve_launch_mode(&[]), LaunchMode::UiV2 { dev_url: None });
         assert_eq!(
             resolve_launch_mode(&["--ui=v2".to_owned()]),
             LaunchMode::UiV2 { dev_url: None }
         );
+        assert_eq!(
+            resolve_launch_mode(&["--ui-bridge-only".to_owned()]),
+            LaunchMode::UiBridgeOnly { dev_url: None }
+        );
+        assert!(super::is_legacy_egui_flag(&["--ui=egui".to_owned()]));
+        assert!(super::is_legacy_egui_flag(&["--ui-egui".to_owned()]));
         assert_eq!(
             resolve_launch_mode(&[
                 "--ui=v2".to_owned(),

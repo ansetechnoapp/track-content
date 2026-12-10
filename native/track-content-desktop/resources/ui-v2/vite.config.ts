@@ -18,7 +18,7 @@ function inlineEntryAssets(): Plugin {
     configResolved(config) {
       outDir = resolve(config.root, config.build.outDir);
     },
-    closeBundle() {
+    async closeBundle() {
       const indexPath = join(outDir, 'index.html');
       if (!existsSync(indexPath)) return;
       let html = readFileSync(indexPath, 'utf8');
@@ -53,7 +53,19 @@ function inlineEntryAssets(): Plugin {
         );
       }
 
-      writeFileSync(indexPath, html);
+      for (let attempt = 0; ; attempt++) {
+        try {
+          writeFileSync(indexPath, html);
+          break;
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException)?.code;
+          if (attempt < 5 && (code === 'UNKNOWN' || code === 'EBUSY' || code === 'EPERM' || code === 'EACCES')) {
+            await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
+            continue;
+          }
+          throw err;
+        }
+      }
       console.log(`[ui-v2] index.html autonome (${inlinedScripts.size} script(s) inliné(s))`);
     },
   };

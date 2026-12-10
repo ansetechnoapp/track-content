@@ -1,6 +1,7 @@
 //! Embedded access to the user's local HyperFrames Studio server.
 
-use eframe::egui;
+use crate::host_window::{HostRect, HostWakeup};
+use wry::raw_window_handle::HasWindowHandle;
 #[cfg(windows)]
 #[path = "hyperframes_studio/startup.rs"]
 mod startup;
@@ -164,14 +165,6 @@ impl Workspace {
         }
     }
 
-    pub fn readiness(&self) -> serde_json::Value {
-        serde_json::json!({
-            "project_id": self.project_id, "starting": self.starting,
-            "checking": self.checking, "connected": self.connected,
-            "url": self.current_url, "error": self.error
-        })
-    }
-
     fn set_error(&mut self, error: impl Into<String>) {
         self.error = Some(error.into());
     }
@@ -191,11 +184,13 @@ impl Workspace {
         self.notice_is_error = is_error;
     }
 
+    #[cfg(test)]
     pub fn take_browser_error_feedback(&mut self) -> Vec<String> {
         std::mem::take(&mut self.pending_browser_error_feedback)
     }
 
     /// Returns the active workspace error. Transient notices remain event feedback.
+    #[cfg(test)]
     pub fn current_browser_state_errors(&self) -> Vec<String> {
         self.error.iter().cloned().collect()
     }
@@ -254,228 +249,14 @@ impl Workspace {
         self.can_go_forward = false;
     }
 
-    pub fn ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        active_project_id: &str,
-        use_shared_error_feedback: bool,
-    ) -> Option<egui::Rect> {
-        let mut refresh = false;
-        let starting = self.starting;
-        let busy = self.checking || starting;
-        ui.horizontal_wrapped(|ui| {
-            ui.heading("HyperFrames Studio");
-            ui.add_space(8.0);
-            let (label, color) = if starting {
-                ("DÉMARRAGE…", egui::Color32::from_rgb(37, 99, 235))
-            } else if self.checking {
-                ("VÉRIFICATION…", egui::Color32::from_rgb(37, 99, 235))
-            } else if self.connected && self.error.is_none() {
-                ("CONNECTÉ", egui::Color32::from_rgb(34, 120, 72))
-            } else if self.connected {
-                ("À RÉESSAYER", egui::Color32::from_rgb(194, 65, 12))
-            } else if self.attempted {
-                ("HORS LIGNE", egui::Color32::from_rgb(194, 65, 12))
-            } else {
-                ("EN ATTENTE", egui::Color32::from_rgb(100, 116, 139))
-            };
-            egui::Frame::new()
-                .fill(color.gamma_multiply(0.12))
-                .corner_radius(egui::CornerRadius::same(12))
-                .inner_margin(egui::Margin::symmetric(10, 5))
-                .show(ui, |ui| {
-                    ui.label(egui::RichText::new(label).strong().color(color).size(11.0));
-                });
-            ui.add_space(10.0);
-            ui.monospace(&self.current_url);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let start_label = if starting {
-                    "Démarrage…"
-                } else {
-                    "Réessayer"
-                };
-                let start_enabled = !busy
-                    && !active_project_id.trim().is_empty()
-                    && !(self.connected && self.error.is_none());
-                let start_hint = if active_project_id.trim().is_empty() {
-                    "Sélectionne un projet actif avant de démarrer."
-                } else if self.connected && self.error.is_none() {
-                    "HyperFrames Studio répond déjà."
-                } else {
-                    "Créer l’espace HyperFrames manquant et lancer le service local."
-                };
-                if ui
-                    .add_enabled(
-                        start_enabled,
-                        egui::Button::new(start_label).min_size(egui::vec2(120.0, 30.0)),
-                    )
-                    .on_hover_text(start_hint)
-                    .clicked()
-                {
-                    self.start_requested = Some(active_project_id.to_owned());
-                    self.create_requested = true;
-                }
-
-                let reload = ui
-                    .add_enabled(
-                        !busy,
-                        egui::Button::new("↻").min_size(egui::vec2(34.0, 30.0)),
-                    )
-                    .on_hover_text("Rafraîchir la page");
-                if reload.clicked() {
-                    refresh = true;
-                }
-
-                ui.separator();
-
-                let forward = ui
-                    .add_enabled(
-                        self.can_go_forward && !busy,
-                        egui::Button::new("->").min_size(egui::vec2(38.0, 30.0)),
-                    )
-                    .on_hover_text("Suivant");
-                if forward.clicked() {
-                    self.forward_requested = true;
-                }
-
-                let back = ui
-                    .add_enabled(
-                        self.can_go_back && !busy,
-                        egui::Button::new("<-").min_size(egui::vec2(38.0, 30.0)),
-                    )
-                    .on_hover_text("Précédent");
-                if back.clicked() {
-                    self.back_requested = true;
-                }
-            });
-        });
-        if refresh {
-            self.refresh_requested = true;
-        }
-        ui.separator();
-        if let Some(notice) = &self.notice
-            && (!use_shared_error_feedback || !self.notice_is_error)
-        {
-            ui.small(notice);
-        }
-
-        let available = ui.available_size_before_wrap();
-        let (rect, _) = ui.allocate_exact_size(
-            egui::vec2(available.x.max(1.0), available.y.max(1.0)),
-            egui::Sense::hover(),
-        );
-        if self.connected && self.error.is_none() {
-            return Some(rect);
-        }
-
-        let painter = ui.painter_at(rect);
-        let card_width = 440.0_f32.min((rect.width() - 32.0).max(260.0));
-        let card_height = 272.0_f32.min((rect.height() - 32.0).max(220.0));
-        let card = egui::Rect::from_center_size(rect.center(), egui::vec2(card_width, card_height));
-        painter.rect_filled(card, egui::CornerRadius::same(12), ui.visuals().window_fill);
-        painter.rect_stroke(
-            card,
-            egui::CornerRadius::same(12),
-            ui.visuals().widgets.noninteractive.bg_stroke,
-            egui::StrokeKind::Inside,
-        );
-        let center = card.center();
-        if self.checking {
-            painter.circle_filled(
-                egui::pos2(center.x, card.top() + 56.0),
-                28.0,
-                egui::Color32::from_rgb(219, 234, 254),
-            );
-            painter.text(
-                egui::pos2(center.x, card.top() + 56.0),
-                egui::Align2::CENTER_CENTER,
-                "…",
-                egui::FontId::proportional(24.0),
-                egui::Color32::from_rgb(37, 99, 235),
-            );
-            painter.text(
-                egui::pos2(center.x, card.top() + 112.0),
-                egui::Align2::CENTER_CENTER,
-                "Connexion à HyperFrames Studio",
-                egui::FontId::proportional(18.0),
-                ui.visuals().text_color(),
-            );
-            painter.text(
-                egui::pos2(center.x, card.top() + 148.0),
-                egui::Align2::CENTER_CENTER,
-                &self.current_url,
-                egui::FontId::monospace(13.0),
-                ui.visuals().weak_text_color(),
-            );
-        } else {
-            let headline = if starting {
-                "Préparation de l’espace HyperFrames Studio"
-            } else if self.connected {
-                "La vue CEF n’a pas pu s’ouvrir"
-            } else if self.attempted {
-                "HyperFrames Studio est hors ligne"
-            } else {
-                "HyperFrames Studio va s’ouvrir ici"
-            };
-            painter.circle_filled(
-                egui::pos2(center.x, card.top() + 56.0),
-                28.0,
-                egui::Color32::from_rgb(255, 237, 225),
-            );
-            painter.text(
-                egui::pos2(center.x, card.top() + 56.0),
-                egui::Align2::CENTER_CENTER,
-                "×",
-                egui::FontId::proportional(26.0),
-                egui::Color32::from_rgb(194, 65, 12),
-            );
-            painter.text(
-                egui::pos2(center.x, card.top() + 112.0),
-                egui::Align2::CENTER_CENTER,
-                headline,
-                egui::FontId::proportional(18.0),
-                ui.visuals().text_color(),
-            );
-            painter.text(
-                egui::pos2(center.x, card.top() + 150.0),
-                egui::Align2::CENTER_CENTER,
-                &self.current_url,
-                egui::FontId::monospace(13.0),
-                ui.visuals().weak_text_color(),
-            );
-            painter.text(
-                egui::pos2(center.x, card.top() + 192.0),
-                egui::Align2::CENTER_CENTER,
-                if starting {
-                    "Préparation de l’espace et lancement du service…"
-                } else if active_project_id.trim().is_empty() {
-                    "Sélectionne un projet actif pour démarrer."
-                } else {
-                    "La préparation automatique a échoué; consulte le diagnostic."
-                },
-                egui::FontId::proportional(13.0),
-                ui.visuals().weak_text_color(),
-            );
-        }
-        if !use_shared_error_feedback && let Some(error) = &self.error {
-            painter.text(
-                egui::pos2(center.x, card.bottom() - 18.0),
-                egui::Align2::CENTER_CENTER,
-                error,
-                egui::FontId::proportional(11.0),
-                crate::ui_theme::error(ui),
-            );
-        }
-        None
-    }
-
     #[cfg(windows)]
     pub fn sync_browser(
         &mut self,
-        ctx: &egui::Context,
-        frame: &eframe::Frame,
+        wakeup: &HostWakeup,
+        window: &dyn HasWindowHandle,
+        pixels_per_point: f32,
         visible: bool,
-        rect: Option<egui::Rect>,
+        rect: Option<HostRect>,
         terminal: &mut TerminalWorkspace,
         host: &mut crate::webview_host::EmbeddedWebViewHost,
     ) {
@@ -488,7 +269,7 @@ impl Workspace {
                 self.create_requested = true;
             }
         }
-        self.poll_start(ctx, terminal);
+        self.poll_start(wakeup, terminal);
         self.start_requested_work();
 
         if self.refresh_requested {
@@ -510,7 +291,7 @@ impl Workspace {
         {
             self.start_probe();
         }
-        self.poll_probe(ctx, visible, host);
+        self.poll_probe(wakeup, visible, host);
 
         if let Some(error) = host.cef_failure(crate::webview_host::Surface::HyperframesStudio) {
             self.set_error(error.to_owned());
@@ -521,8 +302,8 @@ impl Workspace {
             && !self.checking
             && !host.has_view(crate::webview_host::Surface::HyperframesStudio)
         {
-            let bounds = rect.unwrap_or_else(|| ctx.content_rect());
-            if let Err(error) = self.open(ctx, frame, bounds, host) {
+            let bounds = rect.unwrap_or_else(|| HostRect::from_min_size(0.0, 0.0, 1280.0, 720.0));
+            if let Err(error) = self.open(wakeup, window, pixels_per_point, bounds, host) {
                 self.set_error(error);
             }
         }
@@ -559,10 +340,10 @@ impl Workspace {
             }
             if let Err(error) = host.sync_cef(
                 surface,
-                ctx,
+                wakeup,
                 visible && !self.overlay_open && rect.is_some() && self.is_ready_for_viewport(),
                 rect,
-                ctx.pixels_per_point(),
+                pixels_per_point,
             ) {
                 self.set_notice(
                     format!("La vue HyperFrames CEF n’a pas pu être ajustée : {error}"),
@@ -585,7 +366,7 @@ impl Workspace {
         }
 
         if self.checking || self.starting {
-            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            wakeup.request_repaint_after(std::time::Duration::from_millis(250));
         }
         self.poll_cef_events(host);
         self.poll_browser_events();
@@ -651,7 +432,7 @@ impl Workspace {
     }
 
     #[cfg(windows)]
-    fn poll_start(&mut self, ctx: &egui::Context, terminal: &mut TerminalWorkspace) {
+    fn poll_start(&mut self, wakeup: &HostWakeup, terminal: &mut TerminalWorkspace) {
         let result = self
             .start_receiver
             .as_ref()
@@ -664,7 +445,7 @@ impl Workspace {
             });
         let Some(result) = result else {
             if self.starting {
-                ctx.request_repaint_after(std::time::Duration::from_millis(250));
+                wakeup.request_repaint_after(std::time::Duration::from_millis(250));
             }
             return;
         };
@@ -674,7 +455,7 @@ impl Workspace {
         match result {
             Ok(mut prepared) => {
                 if let Some(spec) = prepared.process.take() {
-                    match terminal.start_managed_process_tab(ctx, spec) {
+                    match terminal.start_managed_process_tab(wakeup, spec) {
                         Ok(handle) => {
                             let key = (prepared.project_id.clone(), prepared.outcome.port);
                             self.owned_previews.insert(
@@ -765,7 +546,7 @@ impl Workspace {
     #[cfg(windows)]
     fn poll_probe(
         &mut self,
-        ctx: &egui::Context,
+        wakeup: &HostWakeup,
         visible: bool,
         host: &mut crate::webview_host::EmbeddedWebViewHost,
     ) {
@@ -782,7 +563,7 @@ impl Workspace {
             });
         let Some(result) = result else {
             if self.checking {
-                ctx.request_repaint_after(std::time::Duration::from_millis(250));
+                wakeup.request_repaint_after(std::time::Duration::from_millis(250));
             }
             return;
         };
@@ -827,9 +608,10 @@ impl Workspace {
     #[cfg(windows)]
     fn open(
         &mut self,
-        ctx: &egui::Context,
-        frame: &eframe::Frame,
-        rect: egui::Rect,
+        wakeup: &HostWakeup,
+        window: &dyn HasWindowHandle,
+        pixels_per_point: f32,
+        rect: HostRect,
         host: &mut crate::webview_host::EmbeddedWebViewHost,
     ) -> Result<(), String> {
         let desktop_root = crate::desktop_data::root()?;
@@ -859,11 +641,11 @@ impl Workspace {
             download_origins: Some(origins),
         };
         host.prepare_cef(
-            ctx,
-            frame,
+            wakeup,
+            window,
             crate::webview_host::Surface::HyperframesStudio,
             rect,
-            ctx.pixels_per_point(),
+            pixels_per_point,
             "hyperframes-studio-cef-profile",
             self.current_url.clone(),
             policy,
@@ -1050,22 +832,6 @@ impl Default for Workspace {
 
 #[cfg(not(windows))]
 impl Workspace {
-    pub fn ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        _active_project_id: &str,
-        _use_shared_error_feedback: bool,
-    ) -> Option<egui::Rect> {
-        ui.heading("HyperFrames Studio");
-        ui.separator();
-        ui.centered_and_justified(|ui| {
-            ui.label(
-                "HyperFrames Studio intégré est disponible dans la version Windows du logiciel.",
-            );
-        });
-        None
-    }
-
     pub fn take_browser_error_feedback(&mut self) -> Vec<String> {
         Vec::new()
     }
@@ -1076,10 +842,11 @@ impl Workspace {
 
     pub fn sync_browser(
         &mut self,
-        _ctx: &egui::Context,
-        _frame: &eframe::Frame,
+        _wakeup: &HostWakeup,
+        _window: &dyn HasWindowHandle,
+        _pixels_per_point: f32,
         _visible: bool,
-        _rect: Option<egui::Rect>,
+        _rect: Option<HostRect>,
         _terminal: &mut crate::terminal::Workspace,
         _host: &mut crate::webview_host::EmbeddedWebViewHost,
     ) {
