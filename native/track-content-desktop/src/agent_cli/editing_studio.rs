@@ -15,6 +15,7 @@ mod quiz;
 mod recap;
 mod script_visuals;
 mod skills;
+pub mod stage_director;
 mod template;
 mod text_audio;
 mod timeline;
@@ -177,6 +178,20 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio text-audio preview <request.json>",
     "editing-studio text-audio review <request.json>",
     "editing-studio text-audio propose <request.json>",
+    "editing-studio stage show <project-id> <composition-id>",
+    "editing-studio stage clip-meta <request.json>",
+    "editing-studio stage action-upsert <request.json>",
+    "editing-studio stage action-delete <request.json>",
+    "editing-studio stage camera-set <request.json>",
+    "editing-studio stage apply-patch <request.json>",
+    "editing-studio stage world-list",
+    "editing-studio stage world-apply <request.json>",
+    "editing-studio stage light-upsert <request.json>",
+    "editing-studio stage light-delete <request.json>",
+    "editing-studio stage rig-set <request.json>",
+    "editing-studio stage rig-auto-fit <request.json>",
+    "editing-studio stage compose-shot <request.json> [--dry-run]",
+    "editing-studio frame-review thumbnail-export <request.json> [--dry-run]",
     "editing-studio text-audio proposal show <set-id>",
     "editing-studio text-audio apply-proposal <set-id> <proposal-id>",
     "editing-studio text-audio retain-proposal <set-id> <proposal-id>",
@@ -197,6 +212,19 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio motion validate <spec-or-request.json>",
     "editing-studio motion preview-frames <request.json>",
 ];
+
+pub fn frame_review_thumbnail_export(
+    request_path: &str,
+    dry_run_flag: bool,
+) -> Result<(), String> {
+    let req: crate::editing_studio::thumbnail_composer::ThumbnailExportRequest =
+        read_json(request_path, 24 * 1024 * 1024)?;
+    let result = crate::editing_studio::thumbnail_composer::export_project_thumbnail(
+        &req,
+        dry_run_flag || req.dry_run,
+    )?;
+    print_json(&result)
+}
 
 pub fn script_visuals_capabilities() -> Result<(), String> {
     print_json(&script_visuals::capabilities())
@@ -296,14 +324,14 @@ pub fn catalog() -> Result<serde_json::Value, String> {
                 {"action":"move_clip","fields":["sequence_id","clip_id","index","track_id","target_start_us"],"index_base":0,"target_start_us_translates_the_sequence":true}
             ],
             "sequence_request": {"project_id":"...","composition_id":"...","expected_revision":1,"sequence_operations":[{"action":"create","sequence_id":"seq-main","name":"Fil principal"}]},
-                "quiz": {
-                    "command": "editing-studio quiz apply <request.json>",
-                    "actions": ["add", "update", "delete", "unpack"],
-                    "revision_checked": true,
-                    "portrait_only": true,
-                    "duration_seconds": {"minimum": crate::quiz_video::MIN_DURATION_SECONDS, "maximum": crate::quiz_video::MAX_DURATION_SECONDS, "out_of_range": "clamped"},
-                    "guide": "native/track-content-desktop/docs/agent-first/quiz-studio-commands.md"
-                },
+            "quiz": {
+                "command": "editing-studio quiz apply <request.json>",
+                "actions": ["add", "update", "delete", "unpack"],
+                "revision_checked": true,
+                "portrait_only": true,
+                "duration_seconds": {"minimum": crate::quiz_video::MIN_DURATION_SECONDS, "maximum": crate::quiz_video::MAX_DURATION_SECONDS, "out_of_range": "clamped"},
+                "guide": "native/track-content-desktop/docs/agent-first/quiz-studio-commands.md"
+            },
             "animation_properties": {
                 "visual": ["position_x","position_y","scale_x","scale_y","rotation_degrees","opacity"],
                 "interpolation": ["hold","linear","cubic_bezier"]

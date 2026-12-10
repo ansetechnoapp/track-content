@@ -1,6 +1,7 @@
 import type { AudioClipPlaybackSpec } from '../../../lib/audioEngine';
 import { formatTimecode, type ExtendedComposition, type TextTreatmentEntry } from '../../../lib/studio.svelte';
-import type { TextClipBoxStyle } from '../../../lib/types';
+import type { StageLight, StageWorldConfig, TextClipBoxStyle } from '../../../lib/types';
+import { evaluateStageLightAt } from '../motion-workspace/motionStageWorldsHelpers';
 
 export type FramingMode = 'fit' | 'fill' | 'blur' | 'solid_color';
 
@@ -324,6 +325,9 @@ export interface CompositeCaptureOptions {
   textLayers: CompositeCaptureTextLayer[];
   quizLayers: CompositeCaptureQuizLayer[];
   vignetteIntensity: number;
+  stageWorld?: StageWorldConfig | null;
+  stageLights?: StageLight[];
+  playheadFrame?: number;
 }
 
 function drawFittedMedia(
@@ -394,6 +398,21 @@ export function renderCompositeFrameToPng(opts: CompositeCaptureOptions): string
     drawFittedMedia(ctx, opts.blurBgElement, targetW, targetH, 'cover');
     ctx.restore();
     ctx.filter = 'none';
+  }
+
+  if (opts.stageWorld) {
+    const w = opts.stageWorld;
+    const alpha = Math.max(0, Math.min(1, 1 - (w.blend_with_original ?? 0)));
+    if (alpha > 0) {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      const bgGrad = ctx.createLinearGradient(0, 0, targetW, targetH);
+      bgGrad.addColorStop(0, w.background_hex);
+      bgGrad.addColorStop(1, w.gradient_hex || w.background_hex);
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, targetW, targetH);
+      ctx.restore();
+    }
   }
 
   for (const layer of opts.visualLayers) {
@@ -516,7 +535,8 @@ export function renderCompositeFrameToPng(opts: CompositeCaptureOptions): string
     ctx.restore();
   }
 
-  if (opts.vignetteIntensity > 0) {
+  const effectiveVignette = Math.max(opts.vignetteIntensity, opts.stageWorld?.vignette ?? 0);
+  if (effectiveVignette > 0) {
     const grad = ctx.createRadialGradient(
       targetW / 2,
       targetH / 2,
@@ -526,9 +546,36 @@ export function renderCompositeFrameToPng(opts: CompositeCaptureOptions): string
       Math.max(targetW, targetH) * 0.72,
     );
     grad.addColorStop(0, 'rgba(0,0,0,0)');
-    grad.addColorStop(1, `rgba(0,0,0,${Math.min(0.85, opts.vignetteIntensity * 0.75).toFixed(2)})`);
+    grad.addColorStop(1, `rgba(0,0,0,${Math.min(0.85, effectiveVignette * 0.75).toFixed(2)})`);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, targetW, targetH);
+  }
+
+  const lights = (opts.stageLights ?? []).filter((l) => l.enabled !== false);
+  const frame = opts.playheadFrame ?? 0;
+  for (const light of lights) {
+    const [lx, ly, li, lr] = evaluateStageLightAt(light, frame);
+    if (li <= 0) continue;
+    const cx = (lx / 100) * targetW;
+    const cy = (ly / 100) * targetH;
+    const rad = (lr / 100) * Math.max(targetW, targetH);
+    ctx.save();
+    ctx.globalCompositeOperation =
+      light.blend_mode === 'add'
+        ? 'lighter'
+        : light.blend_mode === 'overlay'
+          ? 'overlay'
+          : light.blend_mode === 'soft_light'
+            ? 'soft-light'
+            : 'screen';
+    ctx.globalAlpha = Math.max(0, Math.min(1, li));
+    const lg = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(1, rad));
+    lg.addColorStop(0, light.color_hex);
+    lg.addColorStop(Math.max(0.05, Math.min(0.95, 1 - light.softness * 0.5)), `${light.color_hex}66`);
+    lg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = lg;
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.restore();
   }
 
   try {

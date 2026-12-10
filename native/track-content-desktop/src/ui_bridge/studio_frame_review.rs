@@ -1,6 +1,9 @@
+use crate::editing_studio::thumbnail_composer::{
+    THUMBNAIL_SCHEMA_VERSION, ThumbnailExportRequest, export_project_thumbnail,
+};
 use crate::editing_studio::{
-    CompositionAssetKind, DesignAnchor, DesignCommentDraft, DesignCommentKind, DesignStore, StudioStore,
-    TimelineImageFilter, TimelineImageSort, VideoCaptureMode, filter_timeline_images,
+    CompositionAssetKind, DesignAnchor, DesignCommentDraft, DesignCommentKind, DesignStore,
+    StudioStore, TimelineImageFilter, TimelineImageSort, VideoCaptureMode, filter_timeline_images,
     timeline_image_entries, track_image_summaries,
 };
 use crate::editing_studio::video_capture::{
@@ -19,6 +22,39 @@ fn required_str(params: &Value, key: &str) -> Result<String, (&'static str, Stri
         .filter(|value| !value.is_empty())
         .map(str::to_owned)
         .ok_or(("invalid_params", format!("Parametre requis manquant : {key}.")))
+}
+
+fn opt_str(params: &Value, camel: &str, snake: &str) -> Option<String> {
+    params
+        .get(camel)
+        .or_else(|| params.get(snake))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
+fn opt_f32(params: &Value, camel: &str, snake: &str) -> Option<f32> {
+    params
+        .get(camel)
+        .or_else(|| params.get(snake))
+        .and_then(Value::as_f64)
+        .map(|v| v as f32)
+}
+
+fn opt_u32(params: &Value, camel: &str, snake: &str) -> Option<u32> {
+    params
+        .get(camel)
+        .or_else(|| params.get(snake))
+        .and_then(Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+}
+
+fn opt_bool(params: &Value, camel: &str, snake: &str) -> Option<bool> {
+    params
+        .get(camel)
+        .or_else(|| params.get(snake))
+        .and_then(Value::as_bool)
 }
 
 fn deserialize_draft(project_id: &str, params: &Value) -> Result<DesignCommentDraft, String> {
@@ -232,4 +268,42 @@ pub fn handle_capture_purge(project_id: &str, params: &Value) -> RpcResult {
     let summary = purge_project_video_captures(project_id, Path::new(&video_path), &kept_hashes)
         .map_err(|error| ("captures_purge_failed", error))?;
     Ok(json!(summary))
+}
+
+pub fn handle_thumbnail_export(project_id: &str, params: &Value) -> RpcResult {
+    let pid = opt_str(params, "projectId", "project_id")
+        .unwrap_or_else(|| project_id.trim().to_owned());
+    if pid.is_empty() {
+        return Err(("invalid_params", "project_id requis pour l'export miniature.".to_owned()));
+    }
+    let dry_run = opt_bool(params, "dryRun", "dry_run").unwrap_or(false);
+    let req = ThumbnailExportRequest {
+        schema_version: THUMBNAIL_SCHEMA_VERSION.to_owned(),
+        project_id: pid,
+        source_image_path: opt_str(params, "sourceImagePath", "source_image_path"),
+        image_data_base64: opt_str(params, "imageDataBase64", "image_data_base64"),
+        output_name: opt_str(params, "outputName", "output_name"),
+        format: opt_str(params, "format", "format").unwrap_or_else(|| "png".to_owned()),
+        width: opt_u32(params, "width", "width").unwrap_or(1280),
+        height: opt_u32(params, "height", "height").unwrap_or(720),
+        preset: opt_str(params, "preset", "preset"),
+        world_id: opt_str(params, "worldId", "world_id"),
+        background_blur_px: opt_f32(params, "backgroundBlurPx", "background_blur_px").unwrap_or(0.0),
+        contrast: opt_f32(params, "contrast", "contrast").unwrap_or(1.0),
+        saturation: opt_f32(params, "saturation", "saturation").unwrap_or(1.0),
+        vignette: opt_f32(params, "vignette", "vignette").unwrap_or(0.0),
+        light_color_hex: opt_str(params, "lightColorHex", "light_color_hex"),
+        light_x_percent: opt_f32(params, "lightXPercent", "light_x_percent").unwrap_or(72.0),
+        light_y_percent: opt_f32(params, "lightYPercent", "light_y_percent").unwrap_or(24.0),
+        light_intensity: opt_f32(params, "lightIntensity", "light_intensity").unwrap_or(0.0),
+        light_radius_percent: opt_f32(params, "lightRadiusPercent", "light_radius_percent")
+            .unwrap_or(48.0),
+        headline: opt_str(params, "headline", "headline"),
+        badge: opt_str(params, "badge", "badge"),
+        accent_color_hex: opt_str(params, "accentColorHex", "accent_color_hex"),
+        dry_run,
+    };
+    let result = export_project_thumbnail(&req, dry_run)
+        .map_err(|error| ("thumbnail_export_failed", error))?;
+    Ok(json!(result))
 }

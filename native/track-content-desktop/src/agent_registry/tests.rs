@@ -498,154 +498,188 @@ fn registry_evaluates_all_nine_preconditions_truthfully() {
     }
 }
 
-    #[test]
-    fn agent_full_coverage_contract() {
-        let index = super::build_index_payload();
-        let counts = &index["counts"];
-        assert_eq!(counts["unwired_live"], 0);
-        assert_eq!(counts["wired_live"], 33);
-        assert_eq!(counts["by_surface"]["live"], 33);
-        assert!(counts["by_surface"]["cli"].as_u64().unwrap_or(0) >= 195);
-        assert!(counts["by_surface"]["skill"].as_u64().unwrap_or(0) >= 25);
-        assert!(counts["total"].as_u64().unwrap_or(0) >= 305);
+#[test]
+fn agent_full_coverage_contract() {
+    let index = super::build_index_payload();
+    let counts = &index["counts"];
+    assert_eq!(counts["unwired_live"], 0);
+    assert_eq!(counts["wired_live"], 33);
+    assert_eq!(counts["by_surface"]["live"], 33);
+    let ids: std::collections::HashSet<&str> = index["commands"]
+        .as_array()
+        .expect("commands array")
+        .iter()
+        .filter_map(|c| c["id"].as_str())
+        .collect();
+    for stage_id in [
+        "cli.editing_studio.stage.show",
+        "cli.editing_studio.stage.clip_meta",
+        "cli.editing_studio.stage.action_upsert",
+        "cli.editing_studio.stage.action_delete",
+        "cli.editing_studio.stage.camera_set",
+        "cli.editing_studio.stage.apply_patch",
+        "cli.editing_studio.stage.world_list",
+        "cli.editing_studio.stage.world_apply",
+        "cli.editing_studio.stage.light_upsert",
+        "cli.editing_studio.stage.light_delete",
+        "cli.editing_studio.stage.rig_set",
+        "cli.editing_studio.stage.rig_auto_fit",
+        "cli.editing_studio.stage.compose_shot",
+    ] {
+        assert!(ids.contains(stage_id), "missing stage command {stage_id}");
+    }
+    assert!(
+        ids.contains("cli.editing_studio.frame_review.thumbnail_export"),
+        "missing cli.editing_studio.frame_review.thumbnail_export"
+    );
+    assert_eq!(
+        ids.iter()
+            .filter(|id| id.starts_with("cli.editing_studio.stage."))
+            .count(),
+        13,
+        "expected 13 cli.editing_studio.stage.* commands"
+    );
+    assert!(counts["by_surface"]["cli"].as_u64().unwrap_or(0) >= 195);
+    assert!(counts["by_surface"]["skill"].as_u64().unwrap_or(0) >= 25);
+    assert!(counts["total"].as_u64().unwrap_or(0) >= 305);
 
-        let live_sources = [
-            ("agent_live.rs", include_str!("../ui_v2/agent_live.rs")),
-            ("agent_live_studio.rs", include_str!("../ui_v2/agent_live_studio.rs")),
-            ("agent_live_osr.rs", include_str!("../ui_v2/agent_live_osr.rs")),
-        ];
-        for (name, src) in live_sources {
-            assert!(
-                !src.contains("non encore câblée"),
-                "{name} ne doit plus contenir 'non encore câblée'"
-            );
-            assert!(
-                !src.contains("TODO"),
-                "{name} ne doit plus contenir 'TODO'"
-            );
-        }
-        let combined = format!("{}\n{}\n{}", live_sources[0].1, live_sources[1].1, live_sources[2].1);
-        for required_route in [
-            "CanvasRendererAcquire",
-            "StudioAssembleBroll",
-            "StudioRenderControl",
-            "StudioSilenceControl",
-            "StudioSkillsControl",
-            "StudioCapcutControl",
-            "defer_to_ui_v2",
-            "validate_offscreen_renderer_url_for_project",
-        ] {
-            assert!(
-                combined.contains(required_route),
-                "route clé manquante dans agent_live*: {required_route}"
-            );
-        }
+    let live_sources = [
+        ("agent_live.rs", include_str!("../ui_v2/agent_live.rs")),
+        ("agent_live_studio.rs", include_str!("../ui_v2/agent_live_studio.rs")),
+        ("agent_live_osr.rs", include_str!("../ui_v2/agent_live_osr.rs")),
+    ];
+    for (name, src) in live_sources {
+        assert!(
+            !src.contains("non encore câblée"),
+            "{name} ne doit plus contenir 'non encore câblée'"
+        );
+        assert!(
+            !src.contains("TODO"),
+            "{name} ne doit plus contenir 'TODO'"
+        );
+    }
+    let combined = format!("{}\n{}\n{}", live_sources[0].1, live_sources[1].1, live_sources[2].1);
+    for required_route in [
+        "CanvasRendererAcquire",
+        "StudioAssembleBroll",
+        "StudioRenderControl",
+        "StudioSilenceControl",
+        "StudioSkillsControl",
+        "StudioCapcutControl",
+        "defer_to_ui_v2",
+        "validate_offscreen_renderer_url_for_project",
+    ] {
+        assert!(
+            combined.contains(required_route),
+            "route clé manquante dans agent_live*: {required_route}"
+        );
+    }
 
-        let mut required_cli_ids = vec![
-            "desktop.inspect".to_owned(),
-            "cli.settings.show".to_owned(),
-            "cli.settings.update".to_owned(),
-            "cli.projects.archive".to_owned(),
-            "cli.projects.unarchive".to_owned(),
-        ];
-        for sub in [
-            "scene_export",
-            "scene_apply",
-            "bake_audio_reactive",
-            "camera_25d",
-            "import_svg",
-            "combine_graphics",
-            "align_clips",
-            "upsert_transform_group",
-            "batch_keyframes",
-        ] {
-            required_cli_ids.push(format!("cli.editing_studio.motion.{sub}"));
-        }
-        for sub in ["duck", "results", "review_result", "track_flags", "clip_update"] {
-            required_cli_ids.push(format!("cli.editing_studio.audio.{sub}"));
-        }
-        for id in required_cli_ids {
+    let mut required_cli_ids = vec![
+        "desktop.inspect".to_owned(),
+        "cli.settings.show".to_owned(),
+        "cli.settings.update".to_owned(),
+        "cli.projects.archive".to_owned(),
+        "cli.projects.unarchive".to_owned(),
+    ];
+    for sub in [
+        "scene_export",
+        "scene_apply",
+        "bake_audio_reactive",
+        "camera_25d",
+        "import_svg",
+        "combine_graphics",
+        "align_clips",
+        "upsert_transform_group",
+        "batch_keyframes",
+    ] {
+        required_cli_ids.push(format!("cli.editing_studio.motion.{sub}"));
+    }
+    for sub in ["duck", "results", "review_result", "track_flags", "clip_update"] {
+        required_cli_ids.push(format!("cli.editing_studio.audio.{sub}"));
+    }
+    for id in required_cli_ids {
+        assert!(
+            super::find_by_id(&id).is_some(),
+            "commande CLI clé absente du registre SSOT: {id}"
+        );
+    }
+}
+
+#[test]
+fn agent_registry_integrity_and_zero_egui_leak() {
+    let valid_screens = [
+        "home",
+        "projects",
+        "editing_studio",
+        "production",
+        "motion",
+        "browser",
+        "hyperframes_studio",
+        "agent_scripts",
+        "settings",
+        "import",
+    ];
+    let valid_studio_views = [
+        "montage_video",
+        "timeline",
+        "text_audio_workshop",
+        "audio_workshop",
+        "script_visuals",
+        "rhythm",
+        "code_artefacts",
+        "reference_comparison",
+        "frame_review",
+        "video_review",
+    ];
+
+    for cmd in super::registry() {
+        for field in [&cmd.title, &cmd.summary, &cmd.command_template, &cmd.example_invocation] {
+            let lower = field.to_ascii_lowercase();
             assert!(
-                super::find_by_id(&id).is_some(),
-                "commande CLI clé absente du registre SSOT: {id}"
+                !lower.contains("egui") && !lower.contains("wants_keyboard_input"),
+                "fuite egui dans {} ({field})",
+                cmd.id
             );
+        }
+        for screen in &cmd.screens {
+            assert!(
+                valid_screens.contains(&screen.as_str()),
+                "écran invalide '{screen}' dans {}",
+                cmd.id
+            );
+        }
+        for view in &cmd.studio_views {
+            assert!(
+                valid_studio_views.contains(&view.as_str()),
+                "vue Studio invalide '{view}' dans {}",
+                cmd.id
+            );
+        }
+        for list in [
+            &cmd.aliases,
+            &cmd.keywords,
+            &cmd.ui_rpc_equivalents,
+            &cmd.unblock_with,
+            &cmd.typical_next,
+        ] {
+            for item in list {
+                assert!(!item.trim().is_empty(), "élément vide dans {}", cmd.id);
+            }
         }
     }
 
-    #[test]
-    fn agent_registry_integrity_and_zero_egui_leak() {
-        let valid_screens = [
-            "home",
-            "projects",
-            "editing_studio",
-            "production",
-            "motion",
-            "browser",
-            "hyperframes_studio",
-            "agent_scripts",
-            "settings",
-            "import",
-        ];
-        let valid_studio_views = [
-            "montage_video",
-            "timeline",
-            "text_audio_workshop",
-            "audio_workshop",
-            "script_visuals",
-            "rhythm",
-            "code_artefacts",
-            "reference_comparison",
-            "frame_review",
-            "video_review",
-        ];
-
-        for cmd in super::registry() {
-            for field in [&cmd.title, &cmd.summary, &cmd.command_template, &cmd.example_invocation] {
-                let lower = field.to_ascii_lowercase();
-                assert!(
-                    !lower.contains("egui") && !lower.contains("wants_keyboard_input"),
-                    "fuite egui dans {} ({field})",
-                    cmd.id
-                );
-            }
-            for screen in &cmd.screens {
-                assert!(
-                    valid_screens.contains(&screen.as_str()),
-                    "écran invalide '{screen}' dans {}",
-                    cmd.id
-                );
-            }
-            for view in &cmd.studio_views {
-                assert!(
-                    valid_studio_views.contains(&view.as_str()),
-                    "vue Studio invalide '{view}' dans {}",
-                    cmd.id
-                );
-            }
-            for list in [
-                &cmd.aliases,
-                &cmd.keywords,
-                &cmd.ui_rpc_equivalents,
-                &cmd.unblock_with,
-                &cmd.typical_next,
-            ] {
-                for item in list {
-                    assert!(!item.trim().is_empty(), "élément vide dans {}", cmd.id);
-                }
-            }
-        }
-
-        let shortcuts_src = include_str!("../agent_cli/shortcuts.rs")
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        assert!(
-            !shortcuts_src.contains("egui"),
-            "shortcuts.rs ne doit contenir aucune occurrence de 'egui'"
-        );
-        assert!(
-            !shortcuts_src.contains("wants_keyboard_input"),
-            "shortcuts.rs ne doit contenir aucune occurrence de 'wants_keyboard_input'"
-        );
-    }
+    let shortcuts_src = include_str!("../agent_cli/shortcuts.rs")
+        .split("#[cfg(test)]")
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    assert!(
+        !shortcuts_src.contains("egui"),
+        "shortcuts.rs ne doit contenir aucune occurrence de 'egui'"
+    );
+    assert!(
+        !shortcuts_src.contains("wants_keyboard_input"),
+        "shortcuts.rs ne doit contenir aucune occurrence de 'wants_keyboard_input'"
+    );
+}

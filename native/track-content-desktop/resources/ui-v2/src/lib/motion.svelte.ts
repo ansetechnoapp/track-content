@@ -1,7 +1,9 @@
 import { bridge } from './ipc';
+import type { StageWorldPresetInfo } from './types';
 
 export interface MotionUiPayload {
-  mode: 'sequences' | 'templates';
+  mode: 'sequences' | 'templates' | 'worlds';
+  worldCatalog?: StageWorldPresetInfo[];
   quality?: 'preview' | 'final';
   project: {
     projectId: string;
@@ -69,7 +71,7 @@ export class MotionStore {
     }
   }
 
-  async setMode(mode: 'sequences' | 'templates'): Promise<void> {
+  async setMode(mode: 'sequences' | 'templates' | 'worlds'): Promise<void> {
     await bridge.call('motion.set_mode', { mode });
     if (this.data) this.data.mode = mode;
   }

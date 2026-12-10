@@ -818,6 +818,16 @@ pub struct Composition {
     pub text_audio: super::TextAudioStudio,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
+    #[serde(default)]
+    pub clip_stage_meta: BTreeMap<String, super::stage_director::ClipStageMeta>,
+    #[serde(default)]
+    pub stage_actions: Vec<super::stage_director::StageActionClip>,
+    #[serde(default)]
+    pub stage_camera: super::stage_director::StageCameraTrack,
+    #[serde(default)]
+    pub stage_world: Option<super::stage_worlds::StageWorldConfig>,
+    #[serde(default)]
+    pub stage_lights: Vec<super::stage_worlds::StageLight>,
 }
 
 impl Composition {
@@ -1307,7 +1317,25 @@ impl Composition {
         self.normalize_linked_clip_groups();
     }
 
+    pub fn prune_stale_stage_refs(&mut self) {
+        let existing_keys: Vec<String> = self
+            .clip_stage_meta
+            .keys()
+            .filter(|id| !self.clip_exists(id))
+            .cloned()
+            .collect();
+        for id in existing_keys {
+            self.clip_stage_meta.remove(&id);
+        }
+        let actions = std::mem::take(&mut self.stage_actions);
+        self.stage_actions = actions
+            .into_iter()
+            .filter(|action| self.clip_exists(&action.target_clip_id))
+            .collect();
+    }
+
     pub fn normalize_linked_clip_groups(&mut self) {
+        self.prune_stale_stage_refs();
         let mut groups: Vec<HashSet<String>> = Vec::new();
         for members in std::mem::take(&mut self.linked_clip_groups) {
             let mut merged = members
@@ -1423,6 +1451,8 @@ impl Composition {
             clip_blend_modes: BTreeMap::new(),
             clip_masks: BTreeMap::new(),
             transform_groups: Vec::new(),
+            stage_world: None,
+            stage_lights: Vec::new(),
             video_clips: Vec::new(),
             image_clips: Vec::new(),
             text_clips: Vec::new(),
@@ -1434,6 +1464,9 @@ impl Composition {
             text_audio: super::TextAudioStudio::default(),
             created_at_ms: now,
             updated_at_ms: now,
+            clip_stage_meta: BTreeMap::new(),
+            stage_actions: Vec::new(),
+            stage_camera: super::stage_director::StageCameraTrack::default(),
         }
     }
 
@@ -2101,6 +2134,8 @@ impl Composition {
         if self.schema_version != COMPOSITION_SCHEMA_VERSION {
             return Err("La version de cette composition n’est pas prise en charge.".into());
         }
+        super::stage_director::validate_stage_director(self)?;
+        super::stage_worlds::validate_stage_worlds_and_lights(self)?;
         if self.project_id.trim().is_empty() || self.composition_id.trim().is_empty() {
             return Err(
                 "L’identifiant du projet et celui de la composition sont obligatoires.".into(),
@@ -3342,6 +3377,16 @@ mod tests {
         validate_clip_box_style,
     };
     use crate::editing_studio::{CodeMotionEngine, CodeMotionSpec, TextClipBoxStyle};
+
+    #[test]
+    fn stage_worlds_and_lights_parity_between_pixi_and_hyperframes() {
+        let pixi = include_str!("composition-renderer.js");
+        let hf = include_str!("../../../../tools/studio-hyperframes-scene.mjs");
+        for token in ["stage_world", "stage_lights", "doc_old_paper", "tech_neon"] {
+            assert!(pixi.contains(token), "composition-renderer.js missing {token}");
+            assert!(hf.contains(token), "studio-hyperframes-scene.mjs missing {token}");
+        }
+    }
 
     #[test]
     fn clip_box_style_rejects_an_invalid_code_motion_spec() {

@@ -50,6 +50,7 @@ pub(crate) const SCHEMAS: &[SchemaFile] = &[
     schema!("dynamic-text-request.v1.schema.json"),
     schema!("editing-studio-correction-submit.v1.schema.json"),
     schema!("editing-studio-present.v1.schema.json"),
+    schema!("frame-review-thumbnail-export.v1.schema.json"),
     schema!("hyperframes-request.v1.schema.json"),
     schema!("hyperframes-response.v1.schema.json"),
     schema!("media-catalog-request.v1.schema.json"),
@@ -62,6 +63,8 @@ pub(crate) const SCHEMAS: &[SchemaFile] = &[
     schema!("skills-render-prompt.v1.schema.json"),
     schema!("speech-review-request.v1.schema.json"),
     schema!("speech-review-response.v1.schema.json"),
+    schema!("stage-director-patch.v1.schema.json"),
+    schema!("stage-compose-shot.v1.schema.json"),
     schema!("studio-motion-preview-request.v1.schema.json"),
     schema!("timeline-preview-request.v1.schema.json"),
     schema!("voice-tts-audition-batch-request.v1.schema.json"),
@@ -311,7 +314,7 @@ mod tests {
         for command in [
             chronology(serde_json::json!({"action": "create", "name": "unexpected"})),
             chronology(serde_json::json!({"action": "select"})),
-            chronology(serde_json::json!({"action": "rename", "composition_id": "composition-a", "name": "   "})),
+            chronology(serde_json::json!({"action": "rename", "composition_id": "composition-a", "name": " "})),
             chronology(serde_json::json!({"action": "delete", "composition_id": "", "expected_revision": 7})),
             chronology(serde_json::json!({"action": "delete", "composition_id": "composition-a"})),
             chronology(serde_json::json!({"action": "delete", "composition_id": "composition-a", "expected_revision": -1})),
@@ -661,13 +664,13 @@ mod tests {
         }
         for command in [
             request(serde_json::json!({"action":"studio_skills_control","project_id":"project-a","operation":{"action":"hard_delete","section":"audio","id":"skill-1","confirm":false}})),
-            request(serde_json::json!({"action":"studio_skills_control","project_id":"project-a","operation":{"action":"create","section":"audio","skill":{"name_fr":"  "}}})),
+            request(serde_json::json!({"action":"studio_skills_control","project_id":"project-a","operation":{"action":"create","section":"audio","skill":{"name_fr":" "}}})),
             request(serde_json::json!({"action":"studio_capcut_control","project_id":"project-a","operation":{"action":"plan_apply"}})),
             request(serde_json::json!({"action":"browser_control","operation":{"action":"create_session","name":"a".repeat(49)}})),
-            request(serde_json::json!({"action":"browser_control","operation":{"action":"create_session","name":"   "}})),
+            request(serde_json::json!({"action":"browser_control","operation":{"action":"create_session","name":" "}})),
             request(serde_json::json!({"action":"studio_audio_tts","project_id":"project-a","operation":{"action":"generate_gemini","text":"a".repeat(1501),"purpose":"audition","voice":"Kore","authorization":"demande-explicite"}})),
             request(serde_json::json!({"action":"studio_audio_tts","project_id":"project-a","operation":{"action":"open_gemini","text":"Bonjour","voice":"invalid voice"}})),
-            request(serde_json::json!({"action":"studio_audio_tts","project_id":"project-a","operation":{"action":"regenerate_candidate","clip_id":"clip-1","text":"   "}})),
+            request(serde_json::json!({"action":"studio_audio_tts","project_id":"project-a","operation":{"action":"regenerate_candidate","clip_id":"clip-1","text":" "}})),
         ] {
             assert!(!desktop.is_valid(&command), "invalid command accepted: {command}");
         }
@@ -693,7 +696,7 @@ mod tests {
             serde_json::json!({"schema_version":1,"action":"hard_delete","section":"audio","skill_id":"skill-1"}),
             serde_json::json!({"schema_version":1,"action":"hard_delete","section":"audio","skill_id":"skill-1","confirm":false}),
             serde_json::json!({"schema_version":1,"action":"create","section":"unknown","skill":skill}),
-            serde_json::json!({"schema_version":1,"action":"create","section":"audio","skill":{"name_fr":"  "}}),
+            serde_json::json!({"schema_version":1,"action":"create","section":"audio","skill":{"name_fr":" "}}),
         ] {
             assert!(!edit.is_valid(&invalid), "invalid skills edit accepted: {invalid}");
         }

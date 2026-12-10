@@ -324,6 +324,91 @@
     return clip.muted === true || clip.sourceAudioMuted === true;
   }
 
+  const DEFAULT_BODY_RIG = { head: [50, 18], shoulders: [50, 34], pelvis: [50, 62] };
+
+  function puppetEase(name, t) {
+    const u = Math.max(0, Math.min(1, t));
+    const curves = { smooth: [0.42, 0, 0.58, 1], snappy: [0.2, 0.9, 0.25, 1], expo_out: [0.16, 1, 0.3, 1], overshoot: [0.34, 1.56, 0.64, 1] };
+    const curve = curves[name];
+    if (!curve) return u;
+    const bez = (s, a, b) => 3 * (1 - s) * (1 - s) * s * a + 3 * (1 - s) * s * s * b + s * s * s;
+    let low = 0, high = 1;
+    for (let index = 0; index < 18; index += 1) {
+      const middle = (low + high) / 2;
+      if (bez(middle, curve[0], curve[2]) < u) low = middle;
+      else high = middle;
+    }
+    return bez((low + high) / 2, curve[1], curve[3]);
+  }
+
+  function evaluatePuppetDelta(composition, clipId, timeUs) {
+    const source = composition.stageRigs[clipId];
+    const rig = source && source.enabled !== false ? source : DEFAULT_BODY_RIG;
+    const shoulders = rig.shoulders || DEFAULT_BODY_RIG.shoulders;
+    const pelvis = rig.pelvis || DEFAULT_BODY_RIG.pelvis;
+    const width = Math.max(1, composition.width);
+    const height = Math.max(1, composition.height);
+    let dx = 0, dy = 0, rot = 0, sx = 1, sy = 1;
+    let ox = pelvis[0], oy = pelvis[1], has = false;
+    for (const action of composition.stageActions) {
+      if (action.targetClipId !== clipId) continue;
+      const start = action.startUs;
+      const duration = Math.max(1, action.durationUs);
+      const end = start + duration;
+      const intensity = Number.isFinite(action.intensity) ? action.intensity : 1;
+      const rawProgress = Math.max(0, Math.min(1, (timeUs - start) / duration));
+      if (action.kind === "head_tilt") {
+        if (timeUs < start || timeUs > end) continue;
+        const phase = Math.sin(rawProgress * 2 * Math.PI);
+        rot += 4.5 * intensity * phase;
+        dx += width * 0.004 * intensity * phase;
+        ox = shoulders[0]; oy = shoulders[1]; has = true;
+      } else if (action.kind === "breathing") {
+        if (timeUs < start || timeUs > end) continue;
+        const cycle = 0.5 * (1 - Math.cos(rawProgress * 2 * Math.PI));
+        sy *= 1 + 0.018 * intensity * cycle;
+        sx *= 1 - 0.006 * intensity * cycle;
+        dy -= height * 0.004 * intensity * cycle;
+        has = true;
+      } else if (action.kind === "subtle_nod") {
+        if (timeUs < start || timeUs > end) continue;
+        const pulse = Math.max(0, Math.sin(rawProgress * 4 * Math.PI));
+        dy += height * 0.009 * intensity * pulse;
+        rot += 1.8 * intensity * pulse;
+        ox = shoulders[0]; oy = shoulders[1]; has = true;
+      } else if (action.kind === "lean_in") {
+        if (timeUs < start) continue;
+        const eased = puppetEase(action.easing, timeUs > end ? 1 : rawProgress);
+        sx *= 1 + 0.06 * intensity * eased;
+        sy *= 1 + 0.06 * intensity * eased;
+        rot += 2 * intensity * eased;
+        dy -= height * 0.012 * intensity * eased;
+        has = true;
+      }
+    }
+    return { dx, dy, rot, sx, sy, ox, oy, has };
+  }
+
+  function applyPuppetPivot(sprite, puppet) {
+    if (!puppet.has) {
+      if (sprite.__tcPuppetPivot) {
+        sprite.pivot.set(0, 0);
+        sprite.__tcPuppetPivot = null;
+      }
+      return;
+    }
+    const bounds = typeof sprite.getLocalBounds === "function" ? sprite.getLocalBounds() : null;
+    const width = bounds ? Math.max(0, bounds.width) : 0;
+    const height = bounds ? Math.max(0, bounds.height) : 0;
+    if (width <= 0 || height <= 0) return;
+    const pivotX = width * puppet.ox / 100;
+    const pivotY = height * puppet.oy / 100;
+    sprite.__tcPuppetPivot = [pivotX, pivotY];
+    sprite.pivot.set(pivotX, pivotY);
+    sprite.position.x += pivotX * sprite.scale.x;
+    sprite.position.y += pivotY * sprite.scale.y;
+  }
+
   function normalizeComposition(source, renderOptions = {}) {
     const videoPlaybackRates = first(source, "videoPlaybackRates", "video_playback_rates", {}) || {};
     const videoFitModes = first(source, "videoFitModes", "video_fit_modes", {}) || {};
@@ -560,6 +645,21 @@
         muted: disabled || soloHidden || track.muted === true,
       });
     }
+    const sourceStageActions = first(source, "stageActions", "stage_actions", []) || [];
+    const stageActions = Array.isArray(sourceStageActions) ? sourceStageActions.map((action) => ({
+      targetClipId: String(first(action, "targetClipId", "target_clip_id", "")),
+      kind: String(action.kind || ""),
+      startUs: Number(first(action, "startUs", "start_us", 0)),
+      durationUs: Number(first(action, "durationUs", "duration_us", 1)),
+      intensity: Number(action.intensity ?? 1),
+      easing: String(action.easing || "smooth"),
+    })).filter((action) => action.targetClipId && action.kind) : [];
+    const sourceStageMeta = first(source, "clipStageMeta", "clip_stage_meta", {}) || {};
+    const stageRigs = {};
+    for (const [clipId, meta] of Object.entries(sourceStageMeta)) {
+      const rig = meta?.body_rig || meta?.bodyRig;
+      if (clipId && rig) stageRigs[clipId] = rig;
+    }
     return {
       width: Number(source.width),
       height: Number(source.height),
@@ -580,6 +680,8 @@
       clipEffects,
       clipBlendModes,
       clipMasks,
+      stageActions,
+      stageRigs,
       transformGroups,
       tracks,
       soloTrackId,
@@ -2173,9 +2275,10 @@
     function applyAnimatedTransform(sprite, clip, timeUs, baseX, baseY, baseScaleX, baseScaleY, variations = null) {
       const value = (property, fallback) => evaluateProperty(composition, clip, property, timeUs, fallback);
       const grp = resolveGroupTransform(clip.id, timeUs);
+      const puppet = evaluatePuppetDelta(composition, clip.id, timeUs);
       sprite.position.set(
-        baseX + value("position_x", 0) + (grp ? grp.px : 0),
-        baseY + value("position_y", 0) + (grp ? grp.py : 0),
+        baseX + value("position_x", 0) + (grp ? grp.px : 0) + puppet.dx,
+        baseY + value("position_y", 0) + (grp ? grp.py : 0) + puppet.dy,
       );
       const progress = clip.durationUs > 0
         ? Math.min(1, Math.max(0, (timeUs - clip.startUs) / clip.durationUs))
@@ -2184,11 +2287,12 @@
       const zoomScale = variations?.slow_zoom ? 1 + 0.05 * progress : 1;
       const horizontalSign = variations?.flip_horizontal ? -1 : 1;
       sprite.scale.set(
-        baseScaleX * value("scale_x", 1) * cropScale * zoomScale * horizontalSign * (grp ? grp.sx : 1),
-        baseScaleY * value("scale_y", 1) * cropScale * zoomScale * (grp ? grp.sy : 1),
+        baseScaleX * value("scale_x", 1) * cropScale * zoomScale * horizontalSign * (grp ? grp.sx : 1) * puppet.sx,
+        baseScaleY * value("scale_y", 1) * cropScale * zoomScale * (grp ? grp.sy : 1) * puppet.sy,
       );
-      sprite.rotation = (value("rotation_degrees", 0) + (grp ? grp.r : 0)) * Math.PI / 180;
+      sprite.rotation = (value("rotation_degrees", 0) + (grp ? grp.r : 0) + puppet.rot) * Math.PI / 180;
       sprite.alpha = Math.max(0, Math.min(1, value("opacity", 1) * (grp ? grp.o : 1)));
+      applyPuppetPivot(sprite, puppet);
       syncClipAuxOverlays(sprite);
     }
 
@@ -4140,5 +4244,14 @@
     resolveQuizAnswerGlowBounds,
     drawQuizAnswerGlow,
     resolveTextBoxContentOffsetX,
+    resolveStageWorldAndLights: function (composition, frame) {
+      const world = composition && composition.stage_world ? composition.stage_world : null;
+      const lights = composition && Array.isArray(composition.stage_lights) ? composition.stage_lights : [];
+      const defaults = {
+        doc_old_paper: { background_hex: "#efe6d5", gradient_hex: "#dfd2b8", vignette: 0.35 },
+        tech_neon: { background_hex: "#090e1a", gradient_hex: "#111b33", vignette: 0.28 },
+      };
+      return { world: world || (world && defaults[world.world_id]) || null, lights, frame: frame || 0 };
+    },
   };
 })(window);

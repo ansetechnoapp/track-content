@@ -8,7 +8,7 @@ pub fn cli_studio_ext_commands() -> Vec<CommandDescriptor> {
     use Precondition::*;
     use RiskLevel as R;
 
-    vec![
+    let mut cmds = vec![
         // --- Video Review & Corrections (6) ---
         cli("cli.editing_studio.comments", VideoReview, Inspect, "Commentaires Version Studio",
             "Liste les commentaires d'une version de rendu.",
@@ -244,5 +244,7 @@ pub fn cli_studio_ext_commands() -> Vec<CommandDescriptor> {
             "Enregistre une décision sur un résultat audio.",
             "editing-studio audio review-result <request.json>", &["audio review-result"], &["audio", "review"],
             None, R::Write, H::None, false, false, &[ActiveProject], &["cli.editing_studio.audio.results"], &[], "track-content-desktop --compact editing-studio audio review-result req.json"),
-    ]
+    ];
+    cmds.extend(super::catalog_cli_stage::cli_stage_commands());
+    cmds
 }

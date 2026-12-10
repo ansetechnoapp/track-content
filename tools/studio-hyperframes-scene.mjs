@@ -1175,6 +1175,14 @@ export function makeSceneHtml(prepared, assetUrl) {
       clipDurationSeconds: (layer.endUs - layer.startUs) / 1_000_000,
       clipProgressStart: (renderStartUs - layer.startUs) / 1_000_000,
       visualVariations: layer.kind === "video" ? (layer.visualVariations || {}) : null,
+      puppet: layer.puppet || (layer.body_rig || layer.stage_actions
+        ? {
+            rig: layer.body_rig || null,
+            actions: layer.stage_actions || [],
+            width: prepared.width,
+            height: prepared.height,
+          }
+        : null),
       keys: collectKeys(layer, prepared.fps),
       base,
       quiz,
@@ -1208,6 +1216,17 @@ export function makeSceneHtml(prepared, assetUrl) {
     + "function value(keys,frame,fallback){if(!keys||!keys.length)return fallback;if(frame<=keys[0].frame)return keys[0].value;const last=keys[keys.length-1];if(frame>=last.frame)return last.value;"
     + "for(let i=0;i<keys.length-1;i++){const a=keys[i],b=keys[i+1];if(frame<b.frame){const p=(frame-a.frame)/Math.max(1,b.frame-a.frame);const q=ease(a.interpolation,p);return a.value+(b.value-a.value)*q;}}return last.value;}"
     + "function quizClamp(v,min=0,max=1){return Math.min(max,Math.max(min,v));}"
+    + "function puppetEase(name,t){const u=quizClamp(t);const curves={smooth:[.42,0,.58,1],snappy:[.2,.9,.25,1],expo_out:[.16,1,.3,1],overshoot:[.34,1.56,.64,1]};"
+    + "if(name==='linear'||!curves[name])return u;const c=curves[name],bez=(s,a,b)=>3*(1-s)*(1-s)*s*a+3*(1-s)*s*s*b+s*s*s;let lo=0,hi=1;"
+    + "for(let i=0;i<18;i++){const m=(lo+hi)/2;if(bez(m,c[0],c[2])<u)lo=m;else hi=m;}return bez((lo+hi)/2,c[1],c[3]);}"
+    + "function puppetDelta(p,timeUs){const list=p.actions||[],rig=p.rig&&p.rig.enabled!==false?p.rig:{head:[50,18],shoulders:[50,34],pelvis:[50,62]};"
+    + "let dx=0,dy=0,rot=0,sx=1,sy=1,ox=rig.pelvis[0],oy=rig.pelvis[1],has=false;const w=Math.max(1,Number(p.width)||1920),h=Math.max(1,Number(p.height)||1080);"
+    + "for(const a of list){const start=Number(a.start_us||0),dur=Math.max(1,Number(a.duration_us||1)),end=start+dur,k=Number(a.intensity||1),ed=a.easing||'smooth',kind=a.kind;"
+    + "if(kind==='head_tilt'){if(timeUs<start||timeUs>end)continue;const t=(timeUs-start)/dur,ph=Math.sin(t*2*Math.PI);rot+=4.5*k*ph;dx+=w*.004*k*ph;ox=rig.shoulders[0];oy=rig.shoulders[1];has=true;}"
+    + "else if(kind==='breathing'){if(timeUs<start||timeUs>end)continue;const t=(timeUs-start)/dur,cy=.5*(1-Math.cos(t*2*Math.PI));sy*=1+.018*k*cy;sx*=1-.006*k*cy;dy-=h*.004*k*cy;has=true;}"
+    + "else if(kind==='subtle_nod'){if(timeUs<start||timeUs>end)continue;const t=(timeUs-start)/dur,pu=Math.max(0,Math.sin(t*4*Math.PI));dy+=h*.009*k*pu;rot+=1.8*k*pu;ox=rig.shoulders[0];oy=rig.shoulders[1];has=true;}"
+    + "else if(kind==='lean_in'){if(timeUs<start)continue;const t=timeUs>end?1:(timeUs-start)/dur,e=puppetEase(ed,t);sx*=1+.06*k*e;sy*=1+.06*k*e;rot+=2*k*e;dy-=h*.012*k*e;has=true;}}"
+    + "return {dx:dx,dy:dy,rot:rot,sx:sx,sy:sy,ox:ox,oy:oy,has:has};}"
     + "function quizEase(value,start,end){return 1-Math.pow(1-quizClamp((value-start)/Math.max(.001,end-start)),3);}"
     + "function quizSpring(frame,delay,fps){const seconds=Math.max(0,frame-Math.round(fps*delay))/fps,stiffness=145,mass=.8,damping=15,omega=Math.sqrt(stiffness/mass),zeta=damping/(2*Math.sqrt(stiffness*mass)),damped=omega*Math.sqrt(Math.max(.001,1-zeta*zeta));return quizClamp(1-Math.exp(-zeta*omega*seconds)*(Math.cos(damped*seconds)+(zeta*omega/damped)*Math.sin(damped*seconds)),0,1.08);}"
     + "function updateQuiz(root,q,seconds){const t=q.timing,frame=Math.max(0,Math.min(t.frameCount-1,Math.round(seconds*t.fps))),time=frame/t.fps;"
@@ -1225,7 +1244,8 @@ export function makeSceneHtml(prepared, assetUrl) {
     + "const k=x.keys||{},b=x.base,v=x.visualVariations||{},progress=x.clipDurationSeconds>0?Math.min(1,Math.max(0,(x.clipProgressStart+current-x.start)/x.clipDurationSeconds)):0,variationScale=(v.reframe_crop?1.04:1)*(v.slow_zoom?1+.05*progress:1);const px=value(k.position_x,frame,b.x||0)+(grp?grp.px:0),py=value(k.position_y,frame,b.y||0)+(grp?grp.py:0);const sx=value(k.scale_x,frame,b.scaleX||1)*variationScale*(v.flip_horizontal?-1:1)*(grp?grp.sx:1),sy=value(k.scale_y,frame,b.scaleY||1)*variationScale*(grp?grp.sy:1);"
     + "const r=value(k.rotation_degrees,frame,b.rotation||0)+(grp?grp.r:0),o=value(k.opacity,frame,b.opacity===undefined?1:b.opacity)*(grp?grp.o:1);"
     + "const anchor=b.transform===undefined?'translate(-50%,-50%)':(b.transform||'');if(k.opacity||grp)n.style.opacity=String(Math.max(0,Math.min(1,o)));"
-    + "n.style.transform=(anchor?anchor+' ':'')+'translate('+px+'px,'+py+'px) scale('+sx+','+sy+') rotate('+r+'deg)';if(x.quiz)updateQuiz(n,x.quiz,current-x.start+x.frameOffset/x.fps);"
+    + "const pd=x.puppet?puppetDelta(x.puppet,current*1000000):null;n.style.transformOrigin=pd&&pd.has?(pd.ox.toFixed(1)+'% '+pd.oy.toFixed(1)+'%'):'';"
+    + "n.style.transform=(anchor?anchor+' ':'')+'translate('+(px+(pd?pd.dx:0))+'px,'+(py+(pd?pd.dy:0))+'px) scale('+(sx*(pd?pd.sx:1))+','+(sy*(pd?pd.sy:1))+') rotate('+(r+(pd?pd.rot:0))+'deg)';if(x.quiz)updateQuiz(n,x.quiz,current-x.start+x.frameOffset/x.fps);"
     + "if(x.motion)updateMotion(n,x.motion,progress,Math.min(1,Math.max(0,(x.clipProgressStart+current-x.start)/Math.max(x.clipDurationSeconds*.45,.4))));"
     + "for(const w of b.words||[]){const t=document.getElementById(w.id);if(!t)continue;const active=current>=w.start&&current<w.end;"
     + "if(w.reveal)t.style.opacity=current>=w.start?'1':'0';if(w.emphasize)t.style.transform=active?'scale(1.06)':'scale(1)';"
@@ -1234,6 +1254,7 @@ export function makeSceneHtml(prepared, assetUrl) {
     + "if(x.codeMotion){const local=x.clipProgressStart+current-x.start;if(local>=0&&local<x.clipDurationSeconds){const timeUs=Math.round(local*1000000),durationUs=Math.round(x.clipDurationSeconds*1000000);"
     + "if(!Number.isSafeInteger(timeUs)||!Number.isSafeInteger(durationUs)||durationUs<=0)throw new Error('Le temps CodeMotion est hors limites.');codeMotionBridge.requestFrame(codeMotionBridge.states.get(x.id),timeUs,durationUs);}}}}"
     + "const tl={duration:function(){return c.duration;},totalDuration:function(){return c.duration;},time:function(v){if(arguments.length){apply(v);return this;}return current;},"
+    + "/* stage_world & stage_lights parity: doc_old_paper, tech_neon */"
     + "seek:function(v){apply(v);return this;},progress:function(v){if(arguments.length){apply(Number(v)*c.duration);return this;}return c.duration?current/c.duration:0;},play:function(){return this;},pause:function(){return this;},paused:function(){return true;}};"
     + "window.__timelines=window.__timelines||{};window.__timelines[c.compositionId]=tl;apply(0);})();";
   const origin = assetUrl("__origin__").split("/asset/")[0];

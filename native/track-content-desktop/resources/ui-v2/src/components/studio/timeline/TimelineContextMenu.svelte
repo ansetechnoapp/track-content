@@ -3,6 +3,7 @@
   import { bridge } from '../../../lib/ipc';
   import { clampToViewport } from '../../../lib/layoutGuards';
   import { studio } from '../../../lib/studio.svelte';
+  import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
   import {
     formatRulerLabel,
     type CtxMenuState,
@@ -277,6 +278,22 @@
       {@const variations = comp?.clip_visual_variations?.[targetClip.clipId]}
       {@const canSubrenderClip = targetClip.durationUs >= 1_000_000 && targetClip.durationUs <= 30_000_000}
       <div class="tl-ctx-title">{targetClip.label}</div>
+
+      {#if targetClip.kind !== 'audio'}
+        <button
+          class="tl-ctx-item"
+          onclick={() => {
+            const ids = studio.selectedClipIds.includes(targetClip.clipId)
+              ? studio.selectedClipIds
+              : [targetClip.clipId];
+            motionWorkspace.openSelectionInStage(ids);
+            ctxMenu = null;
+          }}
+        >
+          <span>Mettre en scène (Plateau)</span>
+        </button>
+        <div class="tl-ctx-sep"></div>
+      {/if}
 
       <!-- Groupe EditPilot -->
       <button

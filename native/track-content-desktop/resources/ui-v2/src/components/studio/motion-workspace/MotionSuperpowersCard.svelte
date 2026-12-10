@@ -28,6 +28,12 @@
     return studio.selectedClip?.label ?? 'Aucun calque sélectionné';
   });
 
+  function formatDepthTrackLabel(rawName: string): string {
+    const trimmed = rawName.trim();
+    const cleaned = trimmed.replace(/^!?\s*template\//i, '');
+    return cleaned || trimmed;
+  }
+
   // 1. Audio-Réactivité
   let selectedAudioClipId = $state<string>('');
   let audioProp = $state<
@@ -323,7 +329,7 @@
         {#each visualTracks as tr (tr.track_id)}
           {@const zVal = motionWorkspace.trackDepthZ[tr.track_id] ?? 0}
           <div class="motion-depth-row">
-            <span class="motion-depth-name">{tr.name}</span>
+            <span class="motion-depth-name" title={tr.name}>{formatDepthTrackLabel(tr.name)}</span>
             <input
               type="range"
               min="-1"

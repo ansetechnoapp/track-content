@@ -58,7 +58,7 @@ pub fn dispatch(
                 .get("mode")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            if !matches!(mode, "sequences" | "templates") {
+            if !matches!(mode, "sequences" | "templates" | "worlds") {
                 return Err(("invalid_params", "Mode Motion inconnu.".to_owned()));
             }
             state
@@ -119,6 +119,7 @@ fn state_payload(project_id: &str, state: &Mutex<MotionUiState>) -> Result<Value
         return Ok(
             json!({"mode":mode,"quality":quality,"project":null,"sequenceCatalog":seq_catalog,
                 "templateCatalog":template_catalog,"snapshot":null,"templateDraft":null,
+                "worldCatalog":crate::editing_studio::stage_worlds::stage_world_catalog(),
                 "sequencePreflight":null,"templatePreflight":null,"artifacts":[],
                 "readOnly":true,"error":"Aucun projet Motion actif",
                 "sequenceRequest":sequence_request,"sequenceRun":sequence_run,
@@ -177,6 +178,7 @@ fn state_payload(project_id: &str, state: &Mutex<MotionUiState>) -> Result<Value
             "capcutTitle":project.capcut_title},
         "sequenceCatalog":seq_catalog,
         "templateCatalog":template_catalog,
+        "worldCatalog": crate::editing_studio::stage_worlds::stage_world_catalog(),
         "snapshot":snapshot,
         "templateDraft":template_draft,
         "sequencePreflight":sequence_preflight,

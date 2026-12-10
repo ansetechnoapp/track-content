@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Stage Director Patch v1",
+  "description": "Patch atomique pour les métadonnées de plateau, actions déclaratives et caméra/focus unifiés.",
+  "type": "object",
+  "required": ["schema_version"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "stage-director-patch.v1"
+    },
+    "clip_stage_meta": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": ["background", "prop", "character", "title"]
+          },
+          "z_depth": {
+            "type": "number",
+            "minimum": -1.0,
+            "maximum": 1.0
+          },
+          "ground_offset_y": {
+            "type": "number",
+            "minimum": -100.0,
+            "maximum": 100.0
+          },
+          "behind_characters": {
+            "type": "boolean"
+          },
+          "body_rig": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["head", "shoulders", "pelvis"],
+            "properties": {
+              "head": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": { "type": "number", "minimum": 0.0, "maximum": 100.0 }
+              },
+              "shoulders": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": { "type": "number", "minimum": 0.0, "maximum": 100.0 }
+              },
+              "pelvis": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": { "type": "number", "minimum": 0.0, "maximum": 100.0 }
+              },
+              "auto_fitted": { "type": "boolean" },
+              "enabled": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "stage_actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["action_id", "target_clip_id", "kind", "start_us", "duration_us"],
+        "additionalProperties": false,
+        "properties": {
+          "action_id": { "type": "string", "minLength": 1 },
+          "target_clip_id": { "type": "string", "minLength": 1 },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "rise_in", "slide_left", "slide_right", "drop_in",
+              "scale_pop", "zoom_push", "float_idle",
+              "head_tilt", "breathing", "subtle_nod", "lean_in"
+            ]
+          },
+          "start_us": { "type": "integer", "minimum": 0 },
+          "duration_us": { "type": "integer", "minimum": 50000 },
+          "easing": {
+            "type": "string",
+            "enum": ["smooth", "snappy", "expo_out", "linear", "overshoot"]
+          },
+          "intensity": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 3.0
+          }
+        }
+      }
+    },
+    "stage_camera": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "focus_mode": {
+          "type": "object",
+          "required": ["mode"],
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": ["all_sharp", "clip", "manual_z"]
+            },
+            "clip_id": { "type": "string" },
+            "z": { "type": "number", "minimum": -1.0, "maximum": 1.0 }
+          }
+        },
+        "aperture": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "unified_easing": {
+          "type": "string",
+          "enum": ["smooth", "snappy", "expo_out", "linear", "overshoot"]
+        },
+        "keyframes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["frame", "pan_x", "pan_y", "zoom"],
+            "additionalProperties": false,
+            "properties": {
+              "frame": { "type": "integer", "minimum": 0 },
+              "pan_x": { "type": "number" },
+              "pan_y": { "type": "number" },
+              "zoom": { "type": "number", "minimum": 0.25, "maximum": 4.0 },
+              "tilt_deg": { "type": "number" }
+            }
+          }
+        }
+      }
+    },
+    "stage_world": {
+      "type": ["object", "null"],
+      "additionalProperties": true
+    },
+    "stage_lights": {
+      "type": ["array", "null"],
+      "items": { "type": "object", "additionalProperties": true }
+    }
+  }
+}

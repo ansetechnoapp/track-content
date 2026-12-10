@@ -875,6 +875,137 @@ export interface Composition {
   canvas_background_colors?: Record<string, string>;
   clip_masks?: Record<string, CompositionClipMask>;
   transform_groups?: ClipTransformGroup[];
+  clip_stage_meta?: Record<string, ClipStageMeta>;
+  stage_actions?: StageActionClip[];
+  stage_camera?: StageCameraTrack;
+  stage_world?: StageWorldConfig | null;
+  stage_lights?: StageLight[];
+}
+
+export type StageTextureKind =
+  | 'none'
+  | 'paper_grain'
+  | 'film_grain'
+  | 'subtle_grid'
+  | 'halftone'
+  | 'scanlines';
+
+export type StageLightPreset =
+  | 'warm_key'
+  | 'cool_rim'
+  | 'dramatic_spot'
+  | 'ambient_paper'
+  | 'neon_accent';
+
+export type StageLightBlendMode = 'screen' | 'overlay' | 'soft_light' | 'add';
+
+export interface StageLightKey {
+  frame: number;
+  x_percent: number;
+  y_percent: number;
+  intensity?: number;
+  radius_percent?: number;
+}
+
+export interface StageLight {
+  light_id: string;
+  name: string;
+  preset: StageLightPreset;
+  color_hex: string;
+  intensity: number;
+  radius_percent: number;
+  softness: number;
+  blend_mode: StageLightBlendMode;
+  enabled: boolean;
+  unified_easing: StageUnifiedEasing;
+  keyframes: StageLightKey[];
+}
+
+export interface StageWorldConfig {
+  world_id: string;
+  background_hex: string;
+  gradient_hex?: string | null;
+  texture_kind: StageTextureKind;
+  texture_opacity: number;
+  blend_with_original: number;
+  warmth: number;
+  contrast: number;
+  saturation: number;
+  vignette: number;
+  grain: number;
+}
+
+export interface StageWorldPresetInfo {
+  world_id: string;
+  title: string;
+  category: string;
+  summary: string;
+  config: StageWorldConfig;
+  default_lights: StageLight[];
+}
+
+export type StageSemanticRole = 'background' | 'prop' | 'character' | 'title';
+
+export type StageActionKind =
+  | 'rise_in'
+  | 'slide_left'
+  | 'slide_right'
+  | 'drop_in'
+  | 'scale_pop'
+  | 'zoom_push'
+  | 'float_idle'
+  | 'head_tilt'
+  | 'breathing'
+  | 'subtle_nod'
+  | 'lean_in';
+
+/** Micro-rig personnage : 3 repères normalisés 0..100 % dans la boîte du calque. */
+export interface CharacterBodyRig {
+  head: [number, number];
+  shoulders: [number, number];
+  pelvis: [number, number];
+  auto_fitted?: boolean;
+  enabled?: boolean;
+}
+
+export type StageUnifiedEasing = 'smooth' | 'snappy' | 'expo_out' | 'linear' | 'overshoot';
+
+export interface ClipStageMeta {
+  role: StageSemanticRole;
+  z_depth: number;
+  ground_offset_y: number;
+  behind_characters: boolean;
+  body_rig?: CharacterBodyRig | null;
+}
+
+export interface StageActionClip {
+  action_id: string;
+  target_clip_id: string;
+  kind: StageActionKind;
+  start_us: number;
+  duration_us: number;
+  easing: StageUnifiedEasing;
+  intensity: number;
+}
+
+export type StageFocusMode =
+  | { mode: 'all_sharp' }
+  | { mode: 'clip'; clip_id: string }
+  | { mode: 'manual_z'; z: number };
+
+export interface StageCameraKey {
+  frame: number;
+  pan_x: number;
+  pan_y: number;
+  zoom: number;
+  tilt_deg: number;
+}
+
+export interface StageCameraTrack {
+  focus_mode: StageFocusMode;
+  aperture: number;
+  unified_easing: StageUnifiedEasing;
+  keyframes: StageCameraKey[];
 }
 
 export interface HubMediaItem {

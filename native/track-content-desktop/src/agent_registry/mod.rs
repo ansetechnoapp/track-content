@@ -1,4 +1,5 @@
 pub mod catalog_cli;
+pub mod catalog_cli_stage;
 pub mod catalog_cli_studio;
 pub mod catalog_cli_studio_ext;
 pub mod catalog_cli_tools;

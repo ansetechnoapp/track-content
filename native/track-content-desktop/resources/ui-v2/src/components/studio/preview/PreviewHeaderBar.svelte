@@ -18,6 +18,7 @@
     compactMode = false,
     expandedMode = false,
     rhythmView = false,
+    motionWorkspaceMode = false,
     stageWidthPx = 640,
     onSnapshot,
     overlayPrefs = DEFAULT_PREVIEW_OVERLAY_PREFS,
@@ -32,6 +33,7 @@
     compactMode?: boolean;
     expandedMode?: boolean;
     rhythmView?: boolean;
+    motionWorkspaceMode?: boolean;
     stageWidthPx?: number;
     onSnapshot: () => void;
     overlayPrefs?: PreviewOverlayPrefs;
@@ -92,7 +94,7 @@
   const effectiveBarWidth = $derived(headerWidthPx || stageWidthPx);
 
   const showResolutionBadge = $derived(
-    Boolean(comp) && (expandedMode || effectiveBarWidth >= (compactMode ? 430 : 520)),
+    Boolean(comp) && (expandedMode || effectiveBarWidth >= (compactMode ? 430 : 460)),
   );
 
   const formatTooltip = $derived(
@@ -187,9 +189,11 @@
 
 <svelte:window onkeydown={handleWindowKeydown} />
 
-<header class="stage-head" bind:this={headerEl}>
+<header class="stage-head" class:is-motion-compact={motionWorkspaceMode && !expandedMode} bind:this={headerEl}>
   <div class="stage-head-group">
-    <span class="stage-title">{previewTitle}</span>
+    {#if !motionWorkspaceMode || expandedMode}
+      <span class="stage-title">{previewTitle}</span>
+    {/if}
     {#if comp && showResolutionBadge}
       <span class="badge accent mono" style="font-size:10.5px;">{comp.width} × {comp.height}</span>
     {/if}

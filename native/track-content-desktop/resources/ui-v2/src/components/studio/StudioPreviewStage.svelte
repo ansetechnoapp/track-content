@@ -7,7 +7,9 @@
   import type { TextClipBoxStyle } from '../../lib/types';
   import ExpandedPreviewScrubber from './preview/ExpandedPreviewScrubber.svelte';
   import PreviewGuidesOverlay from './preview/PreviewGuidesOverlay.svelte';
+  import MotionStageAtmosphereOverlay from './motion-workspace/MotionStageAtmosphereOverlay.svelte';
   import PreviewHeaderBar from './preview/PreviewHeaderBar.svelte';
+  import { applyStageOverlayEvaluation, applyStageVisualEvaluation } from './motion-workspace/motionStageHelpers';
   import PreviewTransformOverlay from './preview/PreviewTransformOverlay.svelte';
   import MotionVectorCanvasOverlay from './motion-workspace/MotionVectorCanvasOverlay.svelte';
   import MotionMaskOverlay from './motion-workspace/MotionMaskOverlay.svelte';
@@ -113,7 +115,9 @@
   const hasPanOffset = $derived(Math.abs(panX) > 2 || Math.abs(panY) > 2);
   const zoomSurfaceStyle = $derived(
     viewportZoom === 'fit'
-      ? `transform: translate(${panX}px, ${panY}px);`
+      ? Math.abs(panX) > 0.5 || Math.abs(panY) > 0.5
+        ? `transform: translate(${panX}px, ${panY}px);`
+        : ''
       : `transform: translate(${panX}px, ${panY}px) scale(${viewportZoom}); transform-origin: center center;`,
   );
 
@@ -410,7 +414,17 @@
       .filter(Boolean)
       .join(' ');
     const z = trackZIndex(layer.trackId);
-    return `z-index:${z}; transform: translate(${px}px, ${py}px) rotate(${rot}deg) scale(${sx * flipX * cropScale * slowZoom}, ${sy * cropScale * slowZoom}); opacity: ${op};${mergedFilter ? ` filter: ${mergedFilter};` : ''}${fx.mixBlendMode !== 'normal' ? ` mix-blend-mode: ${fx.mixBlendMode};` : ''}${maskParts.css}`;
+    const fxSx = sx * flipX * cropScale * slowZoom;
+    const fxSy = sy * cropScale * slowZoom;
+    const hasTx =
+      Math.abs(px) > 0.01 ||
+      Math.abs(py) > 0.01 ||
+      Math.abs(rot) > 0.01 ||
+      Math.abs(fxSx - 1) > 0.001 ||
+      Math.abs(fxSy - 1) > 0.001;
+    const txCss = hasTx ? ` transform: translate(${px}px, ${py}px) rotate(${rot}deg) scale(${fxSx}, ${fxSy});` : '';
+    const opCss = op < 0.999 ? ` opacity: ${op};` : '';
+    return applyStageVisualEvaluation(comp, layer.clipId, z, studio.playheadUs, stageScale, `z-index:${z};${txCss}${opCss}${mergedFilter ? ` filter: ${mergedFilter};` : ''}${fx.mixBlendMode !== 'normal' ? ` mix-blend-mode: ${fx.mixBlendMode};` : ''}${maskParts.css}`);
   }
 
   function overlayKeyframeStyle(clipId: string, startUs: number, trackId: string): string {
@@ -435,7 +449,7 @@
       .filter(Boolean)
       .join(' ');
     const z = trackZIndex(trackId);
-    return `z-index:${z}; opacity:${op}; transform: translate(calc(-50% + ${px}px), calc(-50% + ${py}px)) rotate(${rot}deg) scale(${sx}, ${sy});${mergedFilter ? ` filter: ${mergedFilter};` : ''}${fx.mixBlendMode !== 'normal' ? ` mix-blend-mode: ${fx.mixBlendMode};` : ''}${maskParts.css}`;
+    return applyStageOverlayEvaluation(comp, clipId, z, studio.playheadUs, stageScale, `z-index:${z}; opacity:${op}; transform: translate(calc(-50% + ${px}px), calc(-50% + ${py}px)) rotate(${rot}deg) scale(${sx}, ${sy});${mergedFilter ? ` filter: ${mergedFilter};` : ''}${fx.mixBlendMode !== 'normal' ? ` mix-blend-mode: ${fx.mixBlendMode};` : ''}${maskParts.css}`);
   }
 
   const textTreatmentMap = $derived.by(() => {
@@ -760,6 +774,7 @@
   {compactMode}
   {expandedMode}
   {rhythmView}
+  {motionWorkspaceMode}
   {stageWidthPx}
   onSnapshot={() => void handleSnapshot()}
   {overlayPrefs}
@@ -823,6 +838,7 @@
             : ''}
       >
         <div class="stage-clip-mask">
+          <MotionStageAtmosphereOverlay layer="backdrop" {comp} playheadUs={studio.playheadUs} {stageFrameEl} />
           {#if primaryVisual && activeBgMode === 'blur'}
             {#if primaryVisual.kind === 'image'}
               <img class="stage-layer-blur-bg" src={bridge.mediaUrl(primaryVisual.path)} crossorigin="anonymous" alt="" />
@@ -941,31 +957,31 @@
           {/if}
 
           {#each activeGraphics as g (g.clip_id)}
-              {@const gLeft = liveTransformDraft?.clipId === g.clip_id && liveTransformDraft.xPercent !== undefined ? liveTransformDraft.xPercent : g.x_percent}
-              {@const gTop = liveTransformDraft?.clipId === g.clip_id && liveTransformDraft.yPercent !== undefined ? liveTransformDraft.yPercent : g.y_percent}
-              {@const gLocalUs = Math.max(0, studio.playheadUs - g.start_us)}
-              {@const gProg = g.duration_us > 0 ? Math.min(1, gLocalUs / g.duration_us) : 0}
-              {@const gIntro = Math.min(1, gLocalUs / Math.min(500_000, Math.max(1, g.duration_us * 0.35)))}
-              {@const activeRig = liveVectorRigOverride?.clipId === g.clip_id ? liveVectorRigOverride.rig : g.box_style?.vector_rig}
-              <div
-                data-clip-id={g.clip_id}
-                class="stage-graphic-overlay"
-                style="
-                  left:{gLeft}%;
-                  top:{gTop}%;
-                  color:{g.color_hex};
-                  {overlayKeyframeStyle(g.clip_id, g.start_us, g.track_id)}
-                  {boxStyleCss(g.box_style, stageScale)}
-                  {activeRig ? `width:${g.box_style?.width_percent ?? 28}%;height:${g.box_style?.height_percent ?? 28}%;background:transparent;border:none;` : ''}
-                "
-              >
-                {#if activeRig}
-                  {@html renderVectorRigToSvgMarkup(activeRig, g.color_hex, gProg, gIntro)}
-                {/if}
-                {#if g.placeholder_label}
-                  <span>{g.placeholder_label}</span>
-                {/if}
-              </div>
+            {@const gLeft = liveTransformDraft?.clipId === g.clip_id && liveTransformDraft.xPercent !== undefined ? liveTransformDraft.xPercent : g.x_percent}
+            {@const gTop = liveTransformDraft?.clipId === g.clip_id && liveTransformDraft.yPercent !== undefined ? liveTransformDraft.yPercent : g.y_percent}
+            {@const gLocalUs = Math.max(0, studio.playheadUs - g.start_us)}
+            {@const gProg = g.duration_us > 0 ? Math.min(1, gLocalUs / g.duration_us) : 0}
+            {@const gIntro = Math.min(1, gLocalUs / Math.min(500_000, Math.max(1, g.duration_us * 0.35)))}
+            {@const activeRig = liveVectorRigOverride?.clipId === g.clip_id ? liveVectorRigOverride.rig : g.box_style?.vector_rig}
+            <div
+              data-clip-id={g.clip_id}
+              class="stage-graphic-overlay"
+              style="
+                left:{gLeft}%;
+                top:{gTop}%;
+                color:{g.color_hex};
+                {overlayKeyframeStyle(g.clip_id, g.start_us, g.track_id)}
+                {boxStyleCss(g.box_style, stageScale)}
+                {activeRig ? `width:${g.box_style?.width_percent ?? 28}%;height:${g.box_style?.height_percent ?? 28}%;background:transparent;border:none;` : ''}
+              "
+            >
+              {#if activeRig}
+                {@html renderVectorRigToSvgMarkup(activeRig, g.color_hex, gProg, gIntro)}
+              {/if}
+              {#if g.placeholder_label}
+                <span>{g.placeholder_label}</span>
+              {/if}
+            </div>
           {/each}
 
           {#each activeTexts as tx (tx.clip_id)}
@@ -1013,6 +1029,7 @@
             </div>
           {/each}
 
+          <MotionStageAtmosphereOverlay layer="lights" {comp} playheadUs={studio.playheadUs} {stageFrameEl} />
           <PreviewGuidesOverlay
             prefs={overlayPrefs}
             compWidth={comp.width}
@@ -1066,6 +1083,16 @@
             onStartInlineTextEdit={(id) => (editingTextClipId = id)}
             onCommitInlineText={handleCommitInlineText}
             onCancelInlineText={() => (editingTextClipId = null)}
+          />
+        {/if}
+
+        {#if motionWorkspaceMode && interactiveCanvas && motionWorkspace.workspaceMode === 'stage'}
+          <MotionStageAtmosphereOverlay
+            layer="handles"
+            {comp}
+            playheadUs={studio.playheadUs}
+            {stageFrameEl}
+            interactiveStageLights={true}
           />
         {/if}
       </div>

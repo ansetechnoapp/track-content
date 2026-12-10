@@ -109,6 +109,15 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         [command, group, action] if command == "agent" && group == "schema" && action == "list" => {
             schemas::list()
         }
+        [command, group, identifier]
+            if command == "agent"
+                && group == "schema"
+                && identifier != "list"
+                && identifier != "show"
+                && !identifier.starts_with('-') =>
+        {
+            schemas::show(identifier)
+        }
         [command, group, action, identifier]
             if command == "agent" && group == "schema" && action == "show" =>
         {
@@ -116,6 +125,24 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         }
         [command, group, rest @ ..] if command == "editing-studio" && group == "audio" => {
             editing_studio::audio_ops::handle_audio_cli(rest)
+        }
+        [command, group, rest @ ..] if command == "editing-studio" && group == "stage" => {
+            editing_studio::stage_director::handle_stage_cli(rest)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio"
+                && group == "frame-review"
+                && action == "thumbnail-export" =>
+        {
+            editing_studio::frame_review_thumbnail_export(request_path, false)
+        }
+        [command, group, action, request_path, dry_flag]
+            if command == "editing-studio"
+                && group == "frame-review"
+                && action == "thumbnail-export"
+                && dry_flag == "--dry-run" =>
+        {
+            editing_studio::frame_review_thumbnail_export(request_path, true)
         }
         [command, action, project_id, offset, limit]
             if command == "editing-studio" && action == "renders" =>
@@ -1172,173 +1199,176 @@ fn print_help() {
     );
     eprintln!(
         "Track Content native agent commands:\n\
-         --compact <command>  (emit compact JSON for the command)\n\
-         agent context [project-id]\n\
-         agent capabilities [module-id]\n\
-         agent index\n\
-         agent search [query] [--domain <d>] [--category <c>] [--surface <s>] [--risk <r>] [--executable-now] [--limit <n>]\n\
-         agent suggest [--project-id <id>] [--agent-id <id>] [--limit <n>]\n\
-         agent history [--agent-id <id>] [--limit <n>]\n\
-         agent schema list\n\
-         agent schema show <schema-id-or-filename>\n\
-         agent shortcuts\n\
-         desktop inspect [--depth summary|full] [--domains <list>]\n\
-         settings show\n\
-         editing-studio timeline cut-candidates|preview <request.json>\n\
-         editing-studio template search|index [query]\n\
-         editing-studio text-audio capabilities|show|check|edit|preview|review|propose|proposal show|apply-proposal|retain-proposal|discard-proposal\n\
-         editing-studio motion capabilities|validate|preview-frames\n\
-         editing-studio code-artefacts scan|classify|purge\n\
-         editing-studio script-visuals check <project-id>\n\
-         speech validate|export|separation-plan <request.json>\n\
-         projects sync\n\
-         projects sync-apply <request.json>\n\
-         projects list\n\
-         projects list <offset> <limit>\n\
-         projects show <project-id>\n\
-         projects preview-create <title>\n\
-         projects create <title> --confirm\n\
-         tools\n\
-         tool <module-id>\n\
-         sites catalog\n\
-         sites runtime\n\
-         browser cdp\n\
-         editing-studio renders <project-id> <offset> <limit>\n\
-         editing-studio versions <project-id> <render-id> <offset> <limit>\n\
-         editing-studio frames <project-id> <version-id> <offset> <limit>\n\
-         editing-studio present <request.json>\n\
-         editing-studio timeline list <project-id>\n\
-         editing-studio timeline show <project-id> <composition-id>\n\
-         editing-studio timeline create <request.json>\n\
-         editing-studio timeline edit <request.json>\n\
-         editing-studio timeline sequence <request.json>\n\
-         editing-studio timeline insert-media <request.json>\n\
-         editing-studio timeline import-asset <request.json>\n\
-         editing-studio timeline replace-missing-asset <request.json>\n\
-         editing-studio timeline remove-asset <request.json>\n\
-         editing-studio timeline transfer-track <request.json>\n\
-         editing-studio timeline rename <request.json>\n\
-         editing-studio timeline duplicate <request.json>\n\
-         editing-studio timeline delete <request.json>\n\
-         editing-studio timeline reorder <request.json>\n\
-         editing-studio quiz apply <request.json>\n\
-         editing-studio recap plan <request.json>\n\
-         editing-studio recap generate <request.json>\n\
-         editing-studio template list\n\
-         editing-studio template show <template-id>\n\
-         editing-studio template apply <request.json>\n\
-         editing-studio template save-custom <request.json>\n\
-         editing-studio comments <project-id> <version-id> <offset> <limit>\n\
-         editing-studio corrections list <project-id> <offset> <limit>\n\
-         editing-studio corrections show <project-id> <batch-id>\n\
-         editing-studio corrections next <project-id> --claim <agent-id>\n\
-         editing-studio corrections renew <project-id> <batch-id> <agent-id>\n\
-         editing-studio corrections release <project-id> <batch-id> <agent-id>\n\
-         editing-studio corrections submit <result.json>\n\
-         editing-studio design board <project-id>\n\
-         editing-studio design require-approved <project-id>\n\
-         editing-studio design plan|present <request.json>\n\
-         editing-studio design sync-composition <request.json>\n\
-         editing-studio script-visuals capabilities\n\
-         editing-studio script-visuals show <project-id>\n\
-         editing-studio script-visuals import|edit <request.json>\n\
-         editing-studio script-visuals transfer <request.json> [--confirm]\n\
-         editing-studio script-visuals undo-transfer <request.json>\n\
-         editing-studio script-visuals resume-transfer|cancel-transfer <project-id> <operation-id>\n\
-         editing-studio script-visuals transfer-all <project-id> --track-id <id> [--composition-id <id>] [--confirm]\n\
-         editing-studio skills list [text_motion|video_montage|audio]\n\
-         editing-studio skills show <section> <skill-id>\n\
-         editing-studio skills render-prompt <request.json>\n\
-         editing-studio skills edit <request.json>\n\
-         editing-studio skills delete <section> <skill-id> [--confirm]\n\
-         editing-studio design comments <project-id> <revision-id> <offset> <limit>\n\
-         editing-studio design events <project-id> <after-event-id> [wait-ms]\n\
-         editing-studio design corrections next <project-id> --claim <agent-id>\n\
-         editing-studio design corrections acknowledge|renew|release <project-id> <claim-id> <agent-id>\n\
-         sites open <provider-id>\n\
-         sites preflight <request.json>\n\
-         sites submit <request.json>\n\
-         sites task <request-id>\n\
-         sites pause|resume|cancel <request-id>\n\
-         dynamic-text validate|export <request.json>\n\
-         hyperframes resources\n\
-         hyperframes export-reference <mp4|webm|captions> <absolute-directory>\n\
-         motion catalog\n\
-         motion show <project-id>\n\
-         motion validate|export <request.json>\n\
-         motion templates catalog\n\
-         motion templates show <project-id>\n\
-         motion templates validate|export <request.json>\n\
-         motion templates recipe <request.json>\n\
-         media list <project-id>\n\
-         media search <project-id> <query>\n\
-         media validate|save <media-request.json>\n\
-         vectorize sources <project-id>\n\
-         captures sources <project-id>\n\
-         captures resolve-source <project-id> <media-id>\n\
-         captures preflight <request.json>\n\
-         captures list <project-id> <media-id>\n\
-         captures extract <request.json>\n\
-         captures purge <project-id> <media-id> [--confirm]\n\
-         capcut audit <project-id>\n\
-         capcut cut-preview <request.json>\n\
-         capcut transitions-plan <request.json>\n\
-         operations <project-id>\n\
-         operations page <project-id> <offset> <limit>\n\
-         operations show <project-id> <operation-id>\n\
-         artifacts <project-id>\n\
-         artifacts page <project-id> <offset> <limit>\n\
-         artifacts text <project-id> <artifact-id> [<offset-bytes> <limit-bytes>]\n\
-         artifacts export <project-id> <artifact-id> <absolute-destination>\n\
-         dossiers list\n\
-         dossiers show <folder-id>\n\
-         dossiers import-preview <project-path>\n\
-         dossiers import-apply <project-path> <source-fingerprint> --confirm\n\
-         dossiers preview-create <project-id>\n\
-         google-drive status\n\
-         google-drive configure <config.json>\n\
-         google-drive import-oauth-client <client_secret.json>\n\
-         google-drive auth-connect\n\
-         google-drive auth-disconnect\n\
-         google-drive plan <folder-id> [bidirectional|push|pull]\n\
-         google-drive apply <folder-id> <plan-digest> [bidirectional|push|pull] [--conflict-policy skip|copy-conflict|keep-local|keep-remote] --confirm\n\
-         scripts list\n\
-         scripts history <project-id>\n\
-         scripts plan <request.json>\n\
-         scripts run <request.json>\n\
-         scripts show <project-id> <run-id>\n\
-         scripts cancel <project-id> <run-id>\n\
-         task-claim release <run-id> <task-id> <agent-id>\n\
-         import-d1-preview <readonly-sqlite-file>\n\
-         import-d1-apply <readonly-sqlite-file> <source-fingerprint> --confirm\n\
-         d1-preview <source.sqlite>  (legacy alias for read-only D1 preview)\n\
-         browser-export-preview <export.json>  (read-only; confirm imports in the desktop GUI)\n\
-         recipes\n\
-         validate <request.json>\n\
-         create <request.json>\n\
-         show <run-id>\n\
-         run-checks <run-id>\n\
-         next-task <run-id> [--claim <agent-id>]\n\
-         submit-task <run-id> <task-id> <result.json>\n\n\
-         show <run-id> [--summary]\n\
-         Requests require schema_version, recipe_id, project_id, its exact project_title, and brief; inputs are optional. A legacy JSON without project_id can be decoded but validate/create reject it until the exact ID is added. Historical stored runs without an ID remain readable and cannot be resumed.\n\
-         Task results require schema_version: 1, run_id, task_id, the exact project_id returned by next-task, and result. A project mismatch or historical unlinked plan is rejected.\n\
-         Use a stable agent_id with `next-task <run-id> --claim <agent-id>` to reserve one ready task for 15 minutes; repeating the call as that owner renews the lease. Include agent_id in submit-task. Release early with `task-claim release`; expired leases are reclaimed automatically.\n\
-         Agent context reports the protocol/version, project IDs and exact CapCut bindings (up to 25 projects). It does not infer the GUI’s selected project. Use the returned projects_next_offset with `projects list <offset> <limit>` for the next page. `projects show` includes revision, operation/artifact counts and recent runs.\n\
-         Project creation uses the canonical dossier coordinator: preview-create checks the next identity and required sources; create --confirm creates or resumes the same project and verifies Desktop synchronization. Project reads preserve the canonical list when services are unavailable and report synchronization.verified=false.\n\
-         CLI errors are JSON v1 on stderr; successful command responses are JSON on stdout. Prefix a command with --compact to omit formatting whitespace.\n\
-         Script requests use schema_version: 1, script_id, optional project_id, and declared string inputs. Capture sources are always resolved from the exact persistent Studio/CapCut link; captures preflight is read-only and accepts no source path. Launch a capture render in the Desktop GUI to record its approval.\n\
-         Browser surfaces: HyperFrames Studio uses an isolated CEF profile and CDP, restricted to the active project’s verified loopback port. The editing-studio player continues to use WebView2. Sites uses an embedded CEF Chrome-style component; `browser cdp` reports chrome_sites only in media mode, while manual Google sign-in mode has no CDP. Browser page control needs no separate approval or site allowlist.\n\
-         Sites requests use schema_version: 1, request_id, project_id, provider, action, and params. Pexels/Pixabay media.search and media.download need API keys stored in Windows Credential Manager. Meta AI, Flow, and Google Vids generation actions remain unavailable until their signed-in adapters are verified. `sites open` is queued for the Desktop GUI; it does not start another browser or transfer Chrome cookies.\n\
-         Studio requests use schema_version: 1 and an explicit project_id. Present requests carry request_id, origin: agent, sha256 and exactly one artifact_id or path. Correction results report each frozen comment revision, explanation and verification frame; agents cannot resolve comments. Claims expire after 15 minutes. Use `agent capabilities editing-studio` for its contract.\n\
-         Design requests use schema_version: 1 and the exact project_id. Plan requests declare ordered scenes against expected_board_revision. Present requests carry a local PNG/JPEG/WebP path, SHA-256, scene/frame identities, intention, visual rationale and motion/transition. Corrections are reserved with `design corrections next`, acknowledged before work appears as in progress, and submitted as a new immutable image revision with the exact comment revision and explanation. Events use a durable project-scoped event_id cursor; only the Desktop user can accept corrections or validate the board.\n\
-         Comparison requests use schema_version: 1, project_id, expected_revision, and a comparison document; export writes a manifest and Markdown plan. The inspect request uses schema_version: 1 and media_path for bounded, read-only FFprobe metadata.\n\
-         Dynamic-text requests use schema_version: 1, project_id, title, text, template_id, duration_seconds, optional accent_color and show_progress.\n\
-         Template requests use schema_version: 1, project_id, composition_id, expected_revision, template_id, start_us, optional instance_id and parameters. `component_track` poses a single decomposable brick instead of the scene and accepts `target_track_id`; `transparent_background` hides the V_Fond layer of a full scene. `template list` reports `decomposable_components` for every bundled and custom manifest.\n\
-         Media requests use schema_version: 1, project_id, expected_revision, and a complete media array; save appends an immutable project revision.\n\
-         Generic CLI script execution is limited to read-only entries. Captures preflight is read-only; render and other writing runs need confirmation in the Desktop GUI.\n\
-         Dossier reads are available to agents directly from canonical project/; saving users.md remains a GUI action with conflict detection. Documentary imports into the canonical store are disabled; do not create a second copy.\n\
-         `tools` lists the complete native migration inventory; catalogued modules are not implicitly executable.\n\
-         `import-d1-preview` reads the D1 source only. `import-d1-apply` requires its exact 64-character preview fingerprint and `--confirm`; it rechecks the fingerprint, uses the transactional/idempotent importer and keeps the source read-only."
+  --compact <command> (emit compact JSON for the command)\n\
+  agent context [project-id]\n\
+  agent capabilities [module-id]\n\
+  agent index\n\
+  agent search [query] [--domain <d>] [--category <c>] [--surface <s>] [--risk <r>] [--executable-now] [--limit <n>]\n\
+  agent suggest [--project-id <id>] [--agent-id <id>] [--limit <n>]\n\
+  agent history [--agent-id <id>] [--limit <n>]\n\
+  agent schema list\n\
+  agent schema show <schema-id-or-filename>\n\
+  agent shortcuts\n\
+  desktop inspect [--depth summary|full] [--domains <list>]\n\
+  settings show\n\
+  editing-studio timeline cut-candidates|preview <request.json>\n\
+  editing-studio template search|index [query]\n\
+  editing-studio text-audio capabilities|show|check|edit|preview|review|propose|proposal show|apply-proposal|retain-proposal|discard-proposal\n\
+  editing-studio motion capabilities|validate|preview-frames\n\
+  editing-studio stage show|clip-meta|action-upsert|action-delete|camera-set|apply-patch|world-list|world-apply|light-upsert|light-delete\n\
+  editing-studio stage rig-set|rig-auto-fit|compose-shot <request.json> [--dry-run]\n\
+  editing-studio frame-review thumbnail-export <request.json> [--dry-run]\n\
+  editing-studio code-artefacts scan|classify|purge\n\
+  editing-studio script-visuals check <project-id>\n\
+  speech validate|export|separation-plan <request.json>\n\
+  projects sync\n\
+  projects sync-apply <request.json>\n\
+  projects list\n\
+  projects list <offset> <limit>\n\
+  projects show <project-id>\n\
+  projects preview-create <title>\n\
+  projects create <title> --confirm\n\
+  tools\n\
+  tool <module-id>\n\
+  sites catalog\n\
+  sites runtime\n\
+  browser cdp\n\
+  editing-studio renders <project-id> <offset> <limit>\n\
+  editing-studio versions <project-id> <render-id> <offset> <limit>\n\
+  editing-studio frames <project-id> <version-id> <offset> <limit>\n\
+  editing-studio present <request.json>\n\
+  editing-studio timeline list <project-id>\n\
+  editing-studio timeline show <project-id> <composition-id>\n\
+  editing-studio timeline create <request.json>\n\
+  editing-studio timeline edit <request.json>\n\
+  editing-studio timeline sequence <request.json>\n\
+  editing-studio timeline insert-media <request.json>\n\
+  editing-studio timeline import-asset <request.json>\n\
+  editing-studio timeline replace-missing-asset <request.json>\n\
+  editing-studio timeline remove-asset <request.json>\n\
+  editing-studio timeline transfer-track <request.json>\n\
+  editing-studio timeline rename <request.json>\n\
+  editing-studio timeline duplicate <request.json>\n\
+  editing-studio timeline delete <request.json>\n\
+  editing-studio timeline reorder <request.json>\n\
+  editing-studio quiz apply <request.json>\n\
+  editing-studio recap plan <request.json>\n\
+  editing-studio recap generate <request.json>\n\
+  editing-studio template list\n\
+  editing-studio template show <template-id>\n\
+  editing-studio template apply <request.json>\n\
+  editing-studio template save-custom <request.json>\n\
+  editing-studio comments <project-id> <version-id> <offset> <limit>\n\
+  editing-studio corrections list <project-id> <offset> <limit>\n\
+  editing-studio corrections show <project-id> <batch-id>\n\
+  editing-studio corrections next <project-id> --claim <agent-id>\n\
+  editing-studio corrections renew <project-id> <batch-id> <agent-id>\n\
+  editing-studio corrections release <project-id> <batch-id> <agent-id>\n\
+  editing-studio corrections submit <result.json>\n\
+  editing-studio design board <project-id>\n\
+  editing-studio design require-approved <project-id>\n\
+  editing-studio design plan|present <request.json>\n\
+  editing-studio design sync-composition <request.json>\n\
+  editing-studio script-visuals capabilities\n\
+  editing-studio script-visuals show <project-id>\n\
+  editing-studio script-visuals import|edit <request.json>\n\
+  editing-studio script-visuals transfer <request.json> [--confirm]\n\
+  editing-studio script-visuals undo-transfer <request.json>\n\
+  editing-studio script-visuals resume-transfer|cancel-transfer <project-id> <operation-id>\n\
+  editing-studio script-visuals transfer-all <project-id> --track-id <id> [--composition-id <id>] [--confirm]\n\
+  editing-studio skills list [text_motion|video_montage|audio]\n\
+  editing-studio skills show <section> <skill-id>\n\
+  editing-studio skills render-prompt <request.json>\n\
+  editing-studio skills edit <request.json>\n\
+  editing-studio skills delete <section> <skill-id> [--confirm]\n\
+  editing-studio design comments <project-id> <revision-id> <offset> <limit>\n\
+  editing-studio design events <project-id> <after-event-id> [wait-ms]\n\
+  editing-studio design corrections next <project-id> --claim <agent-id>\n\
+  editing-studio design corrections acknowledge|renew|release <project-id> <claim-id> <agent-id>\n\
+  sites open <provider-id>\n\
+  sites preflight <request.json>\n\
+  sites submit <request.json>\n\
+  sites task <request-id>\n\
+  sites pause|resume|cancel <request-id>\n\
+  dynamic-text validate|export <request.json>\n\
+  hyperframes resources\n\
+  hyperframes export-reference <mp4|webm|captions> <absolute-directory>\n\
+  motion catalog\n\
+  motion show <project-id>\n\
+  motion validate|export <request.json>\n\
+  motion templates catalog\n\
+  motion templates show <project-id>\n\
+  motion templates validate|export <request.json>\n\
+  motion templates recipe <request.json>\n\
+  media list <project-id>\n\
+  media search <project-id> <query>\n\
+  media validate|save <media-request.json>\n\
+  vectorize sources <project-id>\n\
+  captures sources <project-id>\n\
+  captures resolve-source <project-id> <media-id>\n\
+  captures preflight <request.json>\n\
+  captures list <project-id> <media-id>\n\
+  captures extract <request.json>\n\
+  captures purge <project-id> <media-id> [--confirm]\n\
+  capcut audit <project-id>\n\
+  capcut cut-preview <request.json>\n\
+  capcut transitions-plan <request.json>\n\
+  operations <project-id>\n\
+  operations page <project-id> <offset> <limit>\n\
+  operations show <project-id> <operation-id>\n\
+  artifacts <project-id>\n\
+  artifacts page <project-id> <offset> <limit>\n\
+  artifacts text <project-id> <artifact-id> [<offset-bytes> <limit-bytes>]\n\
+  artifacts export <project-id> <artifact-id> <absolute-destination>\n\
+  dossiers list\n\
+  dossiers show <folder-id>\n\
+  dossiers import-preview <project-path>\n\
+  dossiers import-apply <project-path> <source-fingerprint> --confirm\n\
+  dossiers preview-create <project-id>\n\
+  google-drive status\n\
+  google-drive configure <config.json>\n\
+  google-drive import-oauth-client <client_secret.json>\n\
+  google-drive auth-connect\n\
+  google-drive auth-disconnect\n\
+  google-drive plan <folder-id> [bidirectional|push|pull]\n\
+  google-drive apply <folder-id> <plan-digest> [bidirectional|push|pull] [--conflict-policy skip|copy-conflict|keep-local|keep-remote] --confirm\n\
+  scripts list\n\
+  scripts history <project-id>\n\
+  scripts plan <request.json>\n\
+  scripts run <request.json>\n\
+  scripts show <project-id> <run-id>\n\
+  scripts cancel <project-id> <run-id>\n\
+  task-claim release <run-id> <task-id> <agent-id>\n\
+  import-d1-preview <readonly-sqlite-file>\n\
+  import-d1-apply <readonly-sqlite-file> <source-fingerprint> --confirm\n\
+  d1-preview <source.sqlite> (legacy alias for read-only D1 preview)\n\
+  browser-export-preview <export.json> (read-only; confirm imports in the desktop GUI)\n\
+  recipes\n\
+  validate <request.json>\n\
+  create <request.json>\n\
+  show <run-id>\n\
+  run-checks <run-id>\n\
+  next-task <run-id> [--claim <agent-id>]\n\
+  submit-task <run-id> <task-id> <result.json>\n\n\
+  show <run-id> [--summary]\n\
+Requests require schema_version, recipe_id, project_id, its exact project_title, and brief; inputs are optional. A legacy JSON without project_id can be decoded but validate/create reject it until the exact ID is added. Historical stored runs without an ID remain readable and cannot be resumed.\n\
+Task results require schema_version: 1, run_id, task_id, the exact project_id returned by next-task, and result. A project mismatch or historical unlinked plan is rejected.\n\
+Use a stable agent_id with `next-task <run-id> --claim <agent-id>` to reserve one ready task for 15 minutes; repeating the call as that owner renews the lease. Include agent_id in submit-task. Release early with `task-claim release`; expired leases are reclaimed automatically.\n\
+Agent context reports the protocol/version, project IDs and exact CapCut bindings (up to 25 projects). It does not infer the GUI’s selected project. Use the returned projects_next_offset with `projects list <offset> <limit>` for the next page. `projects show` includes revision, operation/artifact counts and recent runs.\n\
+Project creation uses the canonical dossier coordinator: preview-create checks the next identity and required sources; create --confirm creates or resumes the same project and verifies Desktop synchronization. Project reads preserve the canonical list when services are unavailable and report synchronization.verified=false.\n\
+CLI errors are JSON v1 on stderr; successful command responses are JSON on stdout. Prefix a command with --compact to omit formatting whitespace.\n\
+Script requests use schema_version: 1, script_id, optional project_id, and declared string inputs. Capture sources are always resolved from the exact persistent Studio/CapCut link; captures preflight is read-only and accepts no source path. Launch a capture render in the Desktop GUI to record its approval.\n\
+Browser surfaces: HyperFrames Studio uses an isolated CEF profile and CDP, restricted to the active project’s verified loopback port. The editing-studio player continues to use WebView2. Sites uses an embedded CEF Chrome-style component; `browser cdp` reports chrome_sites only in media mode, while manual Google sign-in mode has no CDP. Browser page control needs no separate approval or site allowlist.\n\
+Sites requests use schema_version: 1, request_id, project_id, provider, action, and params. Pexels/Pixabay media.search and media.download need API keys stored in Windows Credential Manager. Meta AI, Flow, and Google Vids generation actions remain unavailable until their signed-in adapters are verified. `sites open` is queued for the Desktop GUI; it does not start another browser or transfer Chrome cookies.\n\
+Studio requests use schema_version: 1 and an explicit project_id. Present requests carry request_id, origin: agent, sha256 and exactly one artifact_id or path. Correction results report each frozen comment revision, explanation and verification frame; agents cannot resolve comments. Claims expire after 15 minutes. Use `agent capabilities editing-studio` for its contract.\n\
+Design requests use schema_version: 1 and the exact project_id. Plan requests declare ordered scenes against expected_board_revision. Present requests carry a local PNG/JPEG/WebP path, SHA-256, scene/frame identities, intention, visual rationale and motion/transition. Corrections are reserved with `design corrections next`, acknowledged before work appears as in progress, and submitted as a new immutable image revision with the exact comment revision and explanation. Events use a durable project-scoped event_id cursor; only the Desktop user can accept corrections or validate the board.\n\
+Comparison requests use schema_version: 1, project_id, expected_revision, and a comparison document; export writes a manifest and Markdown plan. The inspect request uses schema_version: 1 and media_path for bounded, read-only FFprobe metadata.\n\
+Dynamic-text requests use schema_version: 1, project_id, title, text, template_id, duration_seconds, optional accent_color and show_progress.\n\
+Template requests use schema_version: 1, project_id, composition_id, expected_revision, template_id, start_us, optional instance_id and parameters. `component_track` poses a single decomposable brick instead of the scene and accepts `target_track_id`; `transparent_background` hides the V_Fond layer of a full scene. `template list` reports `decomposable_components` for every bundled and custom manifest.\n\
+Media requests use schema_version: 1, project_id, expected_revision, and a complete media array; save appends an immutable project revision.\n\
+Generic CLI script execution is limited to read-only entries. Captures preflight is read-only; render and other writing runs need confirmation in the Desktop GUI.\n\
+Dossier reads are available to agents directly from canonical project/; saving users.md remains a GUI action with conflict detection. Documentary imports into the canonical store are disabled; do not create a second copy.\n\
+`tools` lists the complete native migration inventory; catalogued modules are not implicitly executable.\n\
+`import-d1-preview` reads the D1 source only. `import-d1-apply` requires its exact 64-character preview fingerprint and `--confirm`; it rechecks the fingerprint, uses the transactional/idempotent importer and keeps the source read-only."
     );
 }

@@ -6,6 +6,8 @@
   import InspectorMediaTab from './inspector/InspectorMediaTab.svelte';
   import InspectorTextTab from './inspector/InspectorTextTab.svelte';
   import { studio } from '../../lib/studio.svelte';
+  import { app } from '../../lib/state.svelte';
+  import { motionWorkspace } from '../../lib/motionWorkspace.svelte';
 
   const comp = $derived(studio.activeComp);
   const fps = $derived(comp && comp.fps_den > 0 ? comp.fps_num / comp.fps_den : 30);
@@ -131,6 +133,16 @@
       <span class="insp-clip-title">{selectedRef.label}</span>
       <span class="badge">{selectedRef.kind}</span>
     </div>
+    {#if app.studioView === 'montage_video' && selectedRef.kind !== 'audio'}
+      <button
+        type="button"
+        class="stage-open-stage-btn"
+        style="margin-top:6px;width:100%;"
+        onclick={() => motionWorkspace.openSelectionInStage()}
+      >
+        Ouvrir en Plateau
+      </button>
+    {/if}
     {#if selectedTrackLocked}
       <div class="insp-warn">Piste verrouillée : déverrouille-la pour modifier ce clip.</div>
     {/if}

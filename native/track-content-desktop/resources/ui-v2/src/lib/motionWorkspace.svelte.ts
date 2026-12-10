@@ -1,4 +1,5 @@
 import { studio } from './studio.svelte';
+import { app } from './state.svelte';
 import { bridge } from './ipc';
 import type { LiveCamera25dPreview } from '../components/studio/motion-workspace/motionSuperpowersHelpers';
 import {
@@ -39,7 +40,8 @@ export type MotionShapePreset =
   | 'viewfinder'
   | 'path_wave';
 
-export type MotionTimelineMode = 'tracks' | 'dopesheet' | 'graph';
+export type MotionTimelineMode = 'actions' | 'tracks' | 'dopesheet' | 'graph';
+export type MotionWorkspaceMode = 'stage' | 'pro';
 export type MotionInspectorTab = 'design' | 'layers' | 'superpowers';
 export type MotionLeftDrawerTab =
   | 'Médias'
@@ -74,7 +76,13 @@ class MotionWorkspaceStore {
   shapeFillColor = $state<string>('#22b8cf');
   shapeStrokeColor = $state<string>('#ffffff');
   shapeStrokeWidth = $state<number>(2);
-  timelineMode = $state<MotionTimelineMode>('tracks');
+  workspaceMode = $state<MotionWorkspaceMode>('stage');
+  cameraRecordArmed = $state<boolean>(false);
+  selectedStageLightId = $state<string | null>(null);
+  rigEditClipId = $state<string | null>(null);
+  worldCatalog = $state<import('./types').StageWorldPresetInfo[]>([]);
+  selectedStageActionId = $state<string | null>(null);
+  timelineMode = $state<MotionTimelineMode>('actions');
   wireframeMode = $state<boolean>(false);
   soloTrackIds = $state<string[]>([]);
   leftDrawerTab = $state<MotionLeftDrawerTab>(null);
@@ -119,6 +127,7 @@ class MotionWorkspaceStore {
       this.hideShyTracks = false;
       this.selectedGroupId = null;
       this.selectedVectorElementIndex = 0;
+      this.rigEditClipId = null;
       this.liveVectorRigOverride = null;
       this.liveMaskOverride = null;
       this.isolationContext = null;
@@ -695,6 +704,263 @@ class MotionWorkspaceStore {
       return { kind: 'group', id: grp.group_id, label: grp.name };
     }
     return null;
+  }
+
+  setWorkspaceMode(mode: MotionWorkspaceMode): void {
+    this.workspaceMode = mode;
+    if (mode === 'stage') {
+      this.timelineMode = 'actions';
+    } else if (this.timelineMode === 'actions') {
+      this.timelineMode = 'tracks';
+    }
+  }
+
+  async setClipStageMeta(params: {
+    clipId: string;
+    role?: string;
+    zDepth?: number;
+    groundOffsetY?: number;
+    behindCharacters?: boolean;
+  }): Promise<void> {
+    const comp = studio.activeComp;
+    if (!comp) return;
+    await studio.mutate('studio.stage.set_clip_meta', {
+      ...params,
+    });
+  }
+
+  async upsertStageAction(params: {
+    actionId?: string;
+    targetClipId: string;
+    kind: string;
+    startUs: number;
+    durationUs: number;
+    easing?: string;
+    intensity?: number;
+  }): Promise<void> {
+    const comp = studio.activeComp;
+    if (!comp) return;
+    const res = (await studio.mutate('studio.stage.upsert_action', {
+      ...params,
+    })) as { actionId?: string } | undefined;
+    if (typeof res?.actionId === 'string') {
+      this.selectedStageActionId = res.actionId;
+    }
+  }
+
+  async deleteStageAction(actionId: string): Promise<void> {
+    const comp = studio.activeComp;
+    if (!comp) return;
+    await studio.mutate('studio.stage.delete_action', {
+      actionId,
+    });
+    if (this.selectedStageActionId === actionId) {
+      this.selectedStageActionId = null;
+    }
+  }
+
+  async setStageCamera(params: {
+    focusMode?: unknown;
+    aperture?: number;
+    unifiedEasing?: string;
+    keyframes?: unknown[];
+    upsertKey?: unknown;
+    clearKeys?: boolean;
+  }): Promise<void> {
+    const comp = studio.activeComp;
+    if (!comp) return;
+    await studio.mutate('studio.stage.set_camera', {
+      ...params,
+    });
+  }
+
+  async recordCameraPoseAtPlayhead(pose: {
+    pan_x: number;
+    pan_y: number;
+    zoom: number;
+    tilt_deg?: number;
+  }): Promise<void> {
+    const comp = studio.activeComp;
+    if (!comp) return;
+    const fps = (comp.fps_num || 30) / Math.max(1, comp.fps_den || 1);
+    const frame = Math.max(0, Math.round((studio.playheadUs / 1_000_000) * fps));
+    await this.setStageCamera({
+      upsertKey: {
+        frame,
+        pan_x: pose.pan_x,
+        pan_y: pose.pan_y,
+        zoom: pose.zoom,
+        tilt_deg: pose.tilt_deg ?? 0,
+      },
+    });
+  }
+
+  async applyStagePatch(patch: unknown): Promise<void> {
+    const comp = studio.activeComp;
+    if (!comp) return;
+    await studio.mutate('studio.stage.apply_patch', {
+      patch,
+    });
+  }
+
+  async loadStageWorldCatalog(): Promise<void> {
+    if (this.worldCatalog.length > 0) return;
+    try {
+      const res = (await bridge.call('studio.stage.world_list', {})) as {
+        worlds?: import('./types').StageWorldPresetInfo[];
+      };
+      if (Array.isArray(res?.worlds)) {
+        this.worldCatalog = res.worlds;
+      }
+    } catch {
+      // Silencieux si le pont n'est pas encore prêt
+    }
+  }
+
+  async applyStageWorld(params: {
+    worldId: string | null;
+    includeDefaultLights?: boolean;
+    clearLights?: boolean;
+    overrides?: Record<string, unknown>;
+  }): Promise<void> {
+    const comp = studio.activeComp;
+    if (!comp) return;
+    await studio.mutate('studio.stage.world_apply', {
+      worldId: params.worldId,
+      includeDefaultLights: params.includeDefaultLights,
+      clearLights: params.clearLights ?? false,
+      overrides: params.overrides,
+    });
+    if (params.worldId === null && params.clearLights) {
+      this.selectedStageLightId = null;
+    }
+  }
+
+  async upsertStageLight(params: {
+    lightId?: string;
+    name?: string;
+    preset?: import('./types').StageLightPreset;
+    colorHex?: string;
+    intensity?: number;
+    radiusPercent?: number;
+    softness?: number;
+    blendMode?: import('./types').StageLightBlendMode;
+    enabled?: boolean;
+    unifiedEasing?: import('./types').StageUnifiedEasing;
+    keyframes?: import('./types').StageLightKey[];
+    upsertKey?: import('./types').StageLightKey;
+    clearKeys?: boolean;
+  }): Promise<string | null> {
+    const comp = studio.activeComp;
+    if (!comp) return null;
+    const res = (await studio.mutate('studio.stage.light_upsert', params)) as {
+      lightId?: string;
+    } | null;
+    return res?.lightId ?? params.lightId ?? null;
+  }
+
+  async deleteStageLight(lightId: string): Promise<void> {
+    const comp = studio.activeComp;
+    if (!comp) return;
+    await studio.mutate('studio.stage.light_delete', { lightId });
+    if (this.selectedStageLightId === lightId) {
+      this.selectedStageLightId = null;
+    }
+  }
+
+  async setStageRig(
+    clipId: string,
+    bodyRig: import('./types').CharacterBodyRig | null,
+  ): Promise<Record<string, unknown> | null> {
+    const comp = studio.activeComp;
+    if (!comp) return null;
+    return studio.mutate('studio.stage.rig_set', { clipId, bodyRig });
+  }
+
+  async autoFitStageRig(clipId: string): Promise<import('./types').CharacterBodyRig | null> {
+    const comp = studio.activeComp;
+    if (!comp) return null;
+    const res = (await studio.mutate('studio.stage.rig_auto_fit', { clipId })) as {
+      bodyRig?: import('./types').CharacterBodyRig;
+    } | null;
+    return res?.bodyRig ?? null;
+  }
+
+  async composeStageShot(
+    shot: Record<string, unknown>,
+    dryRun = false,
+  ): Promise<Record<string, unknown> | null> {
+    const comp = studio.activeComp;
+    if (!comp) return null;
+    if (dryRun) {
+      const res = await bridge.call<Record<string, unknown>>('studio.stage.compose_shot', {
+        projectId: studio.data?.projectId,
+        compositionId: comp.composition_id,
+        shot,
+        dryRun: true,
+      });
+      return res ?? null;
+    }
+    return studio.mutate('studio.stage.compose_shot', { shot, dryRun: false });
+  }
+
+  /** Passerelle 1-clic `Montage vidéo → Plateau` : ouvre la sélection courante en Mode Plateau. */
+  openSelectionInStage(clipIds?: string[]): void {
+    const comp = studio.activeComp;
+    if (!comp) return;
+    const candidates = clipIds?.length
+      ? clipIds
+      : studio.selectedClipIds.length
+        ? studio.selectedClipIds
+        : studio.selectedClipId
+          ? [studio.selectedClipId]
+          : [];
+    const spans: Array<{ id: string; start: number; end: number }> = [];
+    const push = (id: string, startUs: number, durationUs: number) => {
+      spans.push({ id, start: startUs, end: startUs + durationUs });
+    };
+    for (const id of candidates) {
+      const video = comp.video_clips?.find((c) => c.clip_id === id);
+      if (video) { push(id, video.start_us, video.duration_us); continue; }
+      const image = comp.image_clips?.find((c) => c.clip_id === id);
+      if (image) { push(id, image.start_us, image.duration_us); continue; }
+      const text = comp.text_clips?.find((c) => c.clip_id === id);
+      if (text) { push(id, text.start_us, text.duration_us); continue; }
+      const graphic = comp.graphic_clips?.find((c) => c.clip_id === id);
+      if (graphic) { push(id, graphic.start_us, graphic.duration_us); continue; }
+      const quiz = comp.quiz_clips?.find((c) => c.clip_id === id);
+      if (quiz) push(id, quiz.start_us, quiz.duration_us);
+    }
+    const targetIds = spans.map((span) => span.id);
+    if (spans.length > 0) {
+      const overlapStart = Math.max(...spans.map((span) => span.start));
+      const overlapEnd = Math.min(...spans.map((span) => span.end));
+      const contiguous = overlapStart <= overlapEnd;
+      const intervalStart = contiguous ? overlapStart : spans[0].start;
+      const intervalEnd = contiguous ? overlapEnd : spans[0].end;
+      if (studio.playheadUs < intervalStart || studio.playheadUs > intervalEnd) {
+        studio.seek(intervalStart);
+      }
+      studio.selectClip(targetIds[0] ?? null);
+    }
+    this.selectedStageLightId = null;
+    this.setWorkspaceMode('stage');
+    void app.openStudioView('timeline');
+  }
+
+  async recordLightPoseAtPlayhead(
+    lightId: string,
+    xPercent: number,
+    yPercent: number,
+  ): Promise<void> {
+    const comp = studio.activeComp;
+    if (!comp) return;
+    const fps = (comp.fps_num || 30) / Math.max(1, comp.fps_den || 1);
+    const frame = Math.max(0, Math.round((studio.playheadUs / 1_000_000) * fps));
+    await this.upsertStageLight({
+      lightId,
+      upsertKey: { frame, x_percent: xPercent, y_percent: yPercent },
+    });
   }
 }
 

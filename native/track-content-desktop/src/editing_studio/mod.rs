@@ -29,6 +29,9 @@ mod script_visuals_store;
 mod script_visuals_transfer;
 mod skill_catalog;
 mod skills_edit;
+pub mod stage_director;
+pub mod stage_puppet;
+pub mod stage_worlds;
 mod store;
 pub mod svg_path;
 #[allow(unused_imports)]
@@ -46,6 +49,7 @@ mod text_audio;
 mod text_audio_proposals;
 mod text_motion_templates;
 mod text_presets;
+pub mod thumbnail_composer;
 #[cfg(test)]
 pub(crate) use motion_template_builder::MOTION_CATEGORY;
 pub(crate) use motion_template_builder::{build_motion_template_manifest, motion_slug};

@@ -5,6 +5,7 @@
   import { MotionStore } from '../../lib/motion.svelte';
   import MotionSequencesView from './MotionSequencesView.svelte';
   import MotionTemplatesView from './MotionTemplatesView.svelte';
+  import MotionWorldsView from './MotionWorldsView.svelte';
 
   const motion = new MotionStore();
   let loadedProjectId = '';
@@ -21,7 +22,7 @@
     void motion.load(projectId);
   });
 
-  async function selectMode(mode: 'sequences' | 'templates'): Promise<void> {
+  async function selectMode(mode: 'sequences' | 'templates' | 'worlds'): Promise<void> {
     try { await motion.setMode(mode); }
     catch (error) { motion.error = error instanceof Error ? error.message : String(error); }
   }
@@ -37,8 +38,9 @@
     <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
       <button type="button" class="btn sm primary" onclick={() => app.openStudioView('timeline')}>Ouvrir Motion &amp; Vector (Studio)</button>
       <nav class="mode-switch" aria-label="Espace Motion">
-        <button class:active={motion.data?.mode !== 'templates'} onclick={() => void selectMode('sequences')}>Séquences · {motion.data?.sequenceCatalog?.sequences?.length ?? 53}</button>
+        <button class:active={motion.data?.mode === 'sequences' || !motion.data?.mode} onclick={() => void selectMode('sequences')}>Séquences · {motion.data?.sequenceCatalog?.sequences?.length ?? 53}</button>
         <button class:active={motion.data?.mode === 'templates'} onclick={() => void selectMode('templates')}>Templates vidéo · {motion.data?.templateCatalog?.templates?.length ?? 123}</button>
+        <button class:active={motion.data?.mode === 'worlds'} onclick={() => void selectMode('worlds')}>Ambiances (Worlds) · {motion.data?.worldCatalog?.length ?? 8}</button>
       </nav>
     </div>
   </header>
@@ -63,7 +65,9 @@
         <button class="btn sm" onclick={() => void motion.load(motion.data?.project?.projectId ?? '')}>Réessayer l’opération Motion</button>
       </div>
     {/if}
-    {#if motion.data.mode === 'templates'}
+    {#if motion.data.mode === 'worlds'}
+      <MotionWorldsView worlds={motion.data.worldCatalog ?? []} />
+    {:else if motion.data.mode === 'templates'}
       <MotionTemplatesView data={motion.data} busy={motion.busy} error={motion.error}
         onSave={(draft: unknown, quality: 'preview' | 'final') => void motion.saveTemplate(draft, quality)}
         onAction={(method: string, params?: Record<string, unknown>) => motion.action(method, params)}

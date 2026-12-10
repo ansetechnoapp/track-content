@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trackcontent.local/schemas/stage-compose-shot.v1.schema.json",
+  "title": "Stage Compose Shot v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "shot_start_us", "duration_us", "layers"],
+  "properties": {
+    "schema_version": {
+      "const": "stage-compose-shot.v1"
+    },
+    "shot_start_us": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "duration_us": {
+      "type": "integer",
+      "minimum": 100000
+    },
+    "world": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["world_id"],
+      "properties": {
+        "world_id": { "type": ["string", "null"] },
+        "include_default_lights": { "type": "boolean" },
+        "clear_lights": { "type": "boolean" },
+        "overrides": { "type": "object" }
+      }
+    },
+    "group_as_null": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "name": { "type": "string" }
+      }
+    },
+    "layers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ref"],
+        "properties": {
+          "ref": { "type": "string", "minLength": 1 },
+          "clip_id": { "type": "string", "minLength": 1 },
+          "kind": { "type": "string", "enum": ["image", "video", "text", "graphic"] },
+          "asset_id": { "type": "string" },
+          "text": { "type": "string" },
+          "label": { "type": "string" },
+          "style_preset": {
+            "type": "string",
+            "enum": ["default", "main_title", "highlight_yellow", "accent_badge", "framed_callout"]
+          },
+          "x_percent": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
+          "y_percent": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
+          "color_hex": { "type": "string" },
+          "role": { "type": "string", "enum": ["background", "prop", "character", "title"] },
+          "z_depth": { "type": "number", "minimum": -1.0, "maximum": 1.0 },
+          "ground_offset_y": { "type": "number", "minimum": -100.0, "maximum": 100.0 },
+          "behind_characters": { "type": "boolean" },
+          "auto_fit_rig": { "type": "boolean" },
+          "body_rig": { "$ref": "#/$defs/body_rig" },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "offset_us", "duration_us"],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "rise_in", "slide_left", "slide_right", "drop_in",
+                    "scale_pop", "zoom_push", "float_idle",
+                    "head_tilt", "breathing", "subtle_nod", "lean_in"
+                  ]
+                },
+                "offset_us": { "type": "integer", "minimum": 0 },
+                "duration_us": { "type": "integer", "minimum": 50000 },
+                "easing": { "type": "string", "enum": ["smooth", "snappy", "expo_out", "linear", "overshoot"] },
+                "intensity": { "type": "number", "minimum": 0.1, "maximum": 3.0 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "camera": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "focus_on_ref": { "type": "string" },
+        "focus_mode": {
+          "type": "object",
+          "required": ["mode"],
+          "additionalProperties": false,
+          "properties": {
+            "mode": { "type": "string", "enum": ["all_sharp", "clip", "manual_z"] },
+            "clip_id": { "type": "string" },
+            "z": { "type": "number", "minimum": -1.0, "maximum": 1.0 }
+          }
+        },
+        "aperture": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "unified_easing": { "type": "string", "enum": ["smooth", "snappy", "expo_out", "linear", "overshoot"] },
+        "clear_existing_keys": { "type": "boolean" },
+        "poses": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["offset_us", "pan_x", "pan_y"],
+            "properties": {
+              "offset_us": { "type": "integer", "minimum": 0 },
+              "pan_x": { "type": "number" },
+              "pan_y": { "type": "number" },
+              "zoom": { "type": "number", "minimum": 0.25, "maximum": 4.0 },
+              "tilt_deg": { "type": "number" }
+            }
+          }
+        }
+      }
+    },
+    "lights": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "light_id": { "type": "string" },
+          "name": { "type": "string" },
+          "preset": { "type": "string" },
+          "color_hex": { "type": "string" },
+          "intensity": { "type": "number", "minimum": 0.0, "maximum": 1.5 },
+          "radius_percent": { "type": "number", "minimum": 8.0, "maximum": 120.0 },
+          "softness": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+          "blend_mode": { "type": "string" },
+          "unified_easing": { "type": "string", "enum": ["smooth", "snappy", "expo_out", "linear", "overshoot"] },
+          "poses": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["offset_us", "x_percent", "y_percent"],
+              "properties": {
+                "offset_us": { "type": "integer", "minimum": 0 },
+                "x_percent": { "type": "number" },
+                "y_percent": { "type": "number" },
+                "intensity": { "type": "number", "minimum": 0.0, "maximum": 1.5 },
+                "radius_percent": { "type": "number", "minimum": 8.0, "maximum": 120.0 }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "vec2_pct": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": { "type": "number", "minimum": 0.0, "maximum": 100.0 }
+    },
+    "body_rig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["head", "shoulders", "pelvis"],
+      "properties": {
+        "head": { "$ref": "#/$defs/vec2_pct" },
+        "shoulders": { "$ref": "#/$defs/vec2_pct" },
+        "pelvis": { "$ref": "#/$defs/vec2_pct" },
+        "auto_fitted": { "type": "boolean" },
+        "enabled": { "type": "boolean" }
+      }
+    }
+  }
+}

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import StudioTimelineStrip from '../StudioTimelineStrip.svelte';
+  import FrameReviewThumbnailComposer from './FrameReviewThumbnailComposer.svelte';
   import { frameReview } from '../../../lib/frameReviewStore.svelte';
   import { app } from '../../../lib/state.svelte';
   import { studio } from '../../../lib/studio.svelte';
@@ -20,6 +21,31 @@
   const totalTrackImages = $derived(
     frameReview.timelineTracks.reduce((count, track) => count + track.image_count, 0),
   );
+
+  const activeThumbnailSource = $derived.by((): { url: string | null; label: string } => {
+    if (frameReview.rightTab === 'timeline_images' && frameReview.selectedTimelineItem) {
+      return {
+        url: previewUrl(frameReview.selectedTimelineItem.asset_path),
+        label: frameReview.selectedTimelineItem.asset_name,
+      };
+    }
+    if (frameReview.rightTab === 'design_board' && frameReview.selectedRevision?.image_available) {
+      return {
+        url: previewUrl(frameReview.selectedRevision.relative_path),
+        label: `Conception v${frameReview.selectedRevision.revision_number}`,
+      };
+    }
+    if (frameReview.rightTab === 'video_captures' && frameReview.selectedCaptureIndex !== null) {
+      const cap = frameReview.captureFrames[frameReview.selectedCaptureIndex];
+      if (cap) {
+        return {
+          url: previewUrl(cap.file_path),
+          label: `Capture ${cap.timecode_str}`,
+        };
+      }
+    }
+    return { url: null, label: '' };
+  });
 
   $effect(() => {
     const pid = app.activeProject.projectId;
@@ -129,357 +155,374 @@
     <div class="error-banner">{frameReview.error}</div>
   {/if}
 
-  <div class="frame-review-stage">
-    <section class="frame-review-left" style={`width:${leftWidth}px`}>
-      <section class="preview-panel">
-        <div class="preview-toolbar">
-          {#if frameReview.rightTab === 'design_board'}
-            <strong>FRAME DE CONCEPTION</strong>
-            {#if frameReview.selectedRevision}
-              <span class="meta-inline">{frameReview.selectedRevision.width} × {frameReview.selectedRevision.height} · v{frameReview.selectedRevision.revision_number}</span>
+  {#if frameReview.thumbnailMode}
+    <FrameReviewThumbnailComposer
+      sourceImageUrl={activeThumbnailSource.url}
+      sourceLabel={activeThumbnailSource.label}
+      onClose={() => (frameReview.thumbnailMode = false)}
+    />
+  {:else}
+    <div class="frame-review-stage">
+      <section class="frame-review-left" style={`width:${leftWidth}px`}>
+        <section class="preview-panel">
+          <div class="preview-toolbar">
+            {#if frameReview.rightTab === 'design_board'}
+              <strong>FRAME DE CONCEPTION</strong>
+              {#if frameReview.selectedRevision}
+                <span class="meta-inline">{frameReview.selectedRevision.width} × {frameReview.selectedRevision.height} · v{frameReview.selectedRevision.revision_number}</span>
+              {/if}
+              <button class="btn sm" onclick={() => void frameReview.refreshBoard()}>{frameReview.loading ? '…' : '⟳ Actualiser'}</button>
+            {:else if frameReview.rightTab === 'timeline_images'}
+              <strong>IMAGE DE TIMELINE</strong>
+              {#if frameReview.selectedTimelineItem}
+                <span class="meta-inline">
+                  {frameReview.selectedTimelineItem.track_name} · {formatTime(frameReview.selectedTimelineItem.start_us)} · {frameReview.selectedTimelineItem.width} × {frameReview.selectedTimelineItem.height}
+                </span>
+              {/if}
+              <button class="btn sm" title="Ouvrir cette image dans Montage vidéo" onclick={openSelectedInMontage}>Montage</button>
+            {:else}
+              <strong>CAPTURE VIDÉO</strong>
+              {#if frameReview.selectedCaptureIndex !== null}
+                <span class="meta-inline">{frameReview.captureFrames[frameReview.selectedCaptureIndex]?.timecode_str ?? ''}</span>
+              {/if}
             {/if}
-            <button class="btn sm" onclick={() => void frameReview.refreshBoard()}>{frameReview.loading ? '…' : '⟳ Actualiser'}</button>
-          {:else if frameReview.rightTab === 'timeline_images'}
-            <strong>IMAGE DE TIMELINE</strong>
-            {#if frameReview.selectedTimelineItem}
-              <span class="meta-inline">
-                {frameReview.selectedTimelineItem.track_name} · {formatTime(frameReview.selectedTimelineItem.start_us)} · {frameReview.selectedTimelineItem.width} × {frameReview.selectedTimelineItem.height}
-              </span>
-            {/if}
-            <button class="btn sm" onclick={openSelectedInMontage}>Ouvrir dans Montage vidéo</button>
-          {:else}
-            <strong>CAPTURE VIDÉO</strong>
-            {#if frameReview.selectedCaptureIndex !== null}
-              <span class="meta-inline">{frameReview.captureFrames[frameReview.selectedCaptureIndex]?.timecode_str ?? ''}</span>
-            {/if}
-          {/if}
-          <div class="zoom-controls">
-            <button class="icon-btn" onclick={() => (frameReview.zoom = Math.max(0.4, frameReview.zoom - 0.1))}>－</button>
-            <button class="icon-btn" onclick={() => (frameReview.zoom = 1)}>Ajuster</button>
-            <button class="icon-btn" onclick={() => (frameReview.zoom = Math.min(5, frameReview.zoom + 0.1))}>＋</button>
+            <button
+              type="button"
+              class="btn sm"
+              class:primary={frameReview.thumbnailMode}
+              title="Ouvrir le Studio Miniature YouTube 1280×720"
+              onclick={() => (frameReview.thumbnailMode = !frameReview.thumbnailMode)}
+            >
+              Miniature
+            </button>
+            <div class="zoom-controls">
+              <button class="icon-btn" onclick={() => (frameReview.zoom = Math.max(0.4, frameReview.zoom - 0.1))}>－</button>
+              <button class="icon-btn" onclick={() => (frameReview.zoom = 1)}>Ajuster</button>
+              <button class="icon-btn" onclick={() => (frameReview.zoom = Math.min(5, frameReview.zoom + 0.1))}>＋</button>
+            </div>
           </div>
-        </div>
-        <div
-          class="preview-canvas"
-          onpointerdown={startRegion}
-          onpointerup={finishRegion}
-          onclick={setPoint}
-          onkeydown={(event) => {
-            if (event.key === 'Enter') frameReview.draftAnchor = { type: 'point', x: 0.5, y: 0.5 };
-          }}
-          role="button"
-          tabindex="0"
-        >
-          {#if frameReview.rightTab === 'design_board'}
-            {#if frameReview.selectedRevision?.image_available}
-              <img
-                src={previewUrl(frameReview.selectedRevision.relative_path)}
-                alt="Frame de conception"
-                style={`transform:scale(${frameReview.zoom})`}
-              />
-            {:else}
-              <div class="empty-preview">{frameReview.loading ? 'Chargement…' : 'Aucune frame disponible'}</div>
-            {/if}
-          {:else if frameReview.rightTab === 'timeline_images'}
-            {#if frameReview.selectedTimelineItem}
-              <img
-                src={previewUrl(frameReview.selectedTimelineItem.asset_path)}
-                alt={frameReview.selectedTimelineItem.asset_name}
-                style={`transform:scale(${frameReview.zoom})`}
-              />
-            {:else}
-              <div class="empty-preview">Sélectionne une image de la timeline.</div>
-            {/if}
-          {:else}
-            {#if frameReview.selectedCaptureIndex !== null}
-              {@const frame = frameReview.captureFrames[frameReview.selectedCaptureIndex]}
-              {#if frame}
-                <img src={previewUrl(frame.file_path)} alt={`Capture ${frame.timecode_str}`} style={`transform:scale(${frameReview.zoom})`} />
+          <div
+            class="preview-canvas"
+            onpointerdown={startRegion}
+            onpointerup={finishRegion}
+            onclick={setPoint}
+            onkeydown={(event) => {
+              if (event.key === 'Enter') frameReview.draftAnchor = { type: 'point', x: 0.5, y: 0.5 };
+            }}
+            role="button"
+            tabindex="0"
+          >
+            {#if frameReview.rightTab === 'design_board'}
+              {#if frameReview.selectedRevision?.image_available}
+                <img
+                  src={previewUrl(frameReview.selectedRevision.relative_path)}
+                  alt="Frame de conception"
+                  style={`transform:scale(${frameReview.zoom})`}
+                />
+              {:else}
+                <div class="empty-preview">{frameReview.loading ? 'Chargement…' : 'Aucune frame disponible'}</div>
+              {/if}
+            {:else if frameReview.rightTab === 'timeline_images'}
+              {#if frameReview.selectedTimelineItem}
+                <img
+                  src={previewUrl(frameReview.selectedTimelineItem.asset_path)}
+                  alt={frameReview.selectedTimelineItem.asset_name}
+                  style={`transform:scale(${frameReview.zoom})`}
+                />
+              {:else}
+                <div class="empty-preview">Sélectionne une image de la timeline.</div>
               {/if}
             {:else}
-              <div class="empty-preview">Sélectionne une capture vidéo.</div>
+              {#if frameReview.selectedCaptureIndex !== null}
+                {@const frame = frameReview.captureFrames[frameReview.selectedCaptureIndex]}
+                {#if frame}
+                  <img src={previewUrl(frame.file_path)} alt={`Capture ${frame.timecode_str}`} style={`transform:scale(${frameReview.zoom})`} />
+                {/if}
+              {:else}
+                <div class="empty-preview">Sélectionne une capture vidéo.</div>
+              {/if}
             {/if}
+          </div>
+        </section>
+
+        <section class="comments-panel">
+          <div class="panel-heading">
+            <strong>{frameReview.rightTab === 'timeline_images' ? 'Repères & infos' : 'Commentaires · FACULTATIF'}</strong>
+            {#if frameReview.rightTab !== 'timeline_images'}<span>{frameReview.comments.length}</span>{/if}
+          </div>
+          {#if frameReview.rightTab === 'timeline_images'}
+            {#if frameReview.selectedTimelineItem}
+              <div class="timeline-info-block">
+                <div class="details-grid">
+                  <div><span>Piste</span><strong>{frameReview.selectedTimelineItem.track_name}</strong></div>
+                  <div><span>Plage</span><strong>{formatTime(frameReview.selectedTimelineItem.start_us)} – {formatTime(frameReview.selectedTimelineItem.start_us + frameReview.selectedTimelineItem.duration_us)}</strong></div>
+                  <div><span>Durée</span><strong>{(frameReview.selectedTimelineItem.duration_us / 1_000_000).toFixed(1)} s</strong></div>
+                  <div><span>Effets</span><strong>{frameReview.selectedTimelineItem.effect_count}</strong></div>
+                  <div><span>Dimensions</span><strong>{frameReview.selectedTimelineItem.width} × {frameReview.selectedTimelineItem.height}</strong></div>
+                </div>
+                <div class="asset-path mono" title={frameReview.selectedTimelineItem.asset_path}>
+                  {frameReview.selectedTimelineItem.asset_path}
+                </div>
+                <div class="marker-row">
+                  <input
+                    class="text-input"
+                    bind:value={frameReview.markerLabelDraft}
+                    placeholder="Ajouter un marqueur sur la timeline…"
+                    onkeydown={(e) => e.key === 'Enter' && void frameReview.addMarkerForSelected()}
+                  />
+                  <button class="btn sm" onclick={() => void frameReview.addMarkerForSelected()}>+ Marqueur</button>
+                </div>
+              </div>
+            {:else}
+              <div class="empty-preview">Aucune image sélectionnée.</div>
+            {/if}
+          {:else}
+            <div class="comments-layout">
+              <div class="comments-list">
+                {#each frameReview.comments as comment (comment.comment_id)}
+                  <div class="comment-card">
+                    <div class="comment-meta">
+                      <strong>{comment.kind === 'correct' ? 'Corriger' : comment.kind === 'redo' ? 'Refaire' : 'Remarque'} · v{comment.revision}</strong>
+                      <button class="btn sm" onclick={() => void frameReview.resolveComment(comment.comment_id, comment.status !== 'resolved')}>
+                        {comment.status === 'resolved' ? 'Rouvrir' : 'Résoudre'}
+                      </button>
+                    </div>
+                    <p>{comment.body}</p>
+                  </div>
+                {:else}
+                  <div class="empty-preview">Le retour est facultatif.<br />Aucun retour n’est nécessaire pour continuer.</div>
+                {/each}
+              </div>
+              <div class="comment-form">
+                <span>Nouvelle remarque · version ciblée</span>
+                <div class="kind-row">
+                  <button class:active={frameReview.draftKind === 'correct'} onclick={() => (frameReview.draftKind = 'correct')}>Corriger</button>
+                  <button class:active={frameReview.draftKind === 'redo'} onclick={() => (frameReview.draftKind = 'redo')}>Refaire</button>
+                  <button class:active={frameReview.draftKind === 'note'} onclick={() => (frameReview.draftKind = 'note')}>Remarque</button>
+                </div>
+                <div class="anchor-row">
+                  <button class:active={frameReview.draftAnchor.type === 'general'} onclick={() => (frameReview.draftAnchor = { type: 'general' })}>Texte</button>
+                  <button class:active={frameReview.draftAnchor.type === 'point'} onclick={() => (frameReview.draftAnchor = { type: 'point', x: 0.5, y: 0.5 })}>Point</button>
+                  <button class:active={frameReview.draftAnchor.type === 'region'} onclick={() => (frameReview.draftAnchor = { type: 'region', x: 0.25, y: 0.25, width: 0.5, height: 0.5 })}>Zone</button>
+                </div>
+                <textarea bind:value={frameReview.draftText} oninput={() => (frameReview.draftSaved = false)} placeholder="Écrire le retour…" rows="3"></textarea>
+                <div class="comment-actions">
+                  <span>{frameReview.draftSaved ? 'Brouillon sauvegardé sur cet ordinateur' : ''}</span>
+                  <button class="btn sm" onclick={() => void frameReview.saveDraft()}>Sauvegarder</button>
+                  <button class="btn sm primary" disabled={!frameReview.draftText.trim()} onclick={() => void frameReview.publishComment()}>Publier le retour</button>
+                </div>
+              </div>
+            </div>
           {/if}
-        </div>
+        </section>
       </section>
 
-      <section class="comments-panel">
-        <div class="panel-heading">
-          <strong>{frameReview.rightTab === 'timeline_images' ? 'Repères & infos' : 'Commentaires · FACULTATIF'}</strong>
-          {#if frameReview.rightTab !== 'timeline_images'}<span>{frameReview.comments.length}</span>{/if}
+      <div
+        class="frame-v-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        onpointerdown={startVertical}
+        onpointermove={moveVertical}
+        onpointerup={() => (verticalDrag = null)}
+      ></div>
+
+      <section class="frame-review-right">
+        <div class="right-tabs">
+          <button class:active={frameReview.rightTab === 'timeline_images'} onclick={() => (frameReview.rightTab = 'timeline_images')}>
+            Images de la timeline ({frameReview.timelineEntries.length})
+          </button>
+          <button class:active={frameReview.rightTab === 'design_board'} onclick={() => (frameReview.rightTab = 'design_board')}>
+            Planche de conception ({totalBoardFrames} frames)
+          </button>
+          <button class:active={frameReview.rightTab === 'video_captures'} onclick={() => (frameReview.rightTab = 'video_captures')}>
+            Captures vidéo du projet
+          </button>
         </div>
+
         {#if frameReview.rightTab === 'timeline_images'}
-          {#if frameReview.selectedTimelineItem}
-            <div class="timeline-info-block">
-              <div class="details-grid">
-                <div><span>Piste</span><strong>{frameReview.selectedTimelineItem.track_name}</strong></div>
-                <div><span>Plage</span><strong>{formatTime(frameReview.selectedTimelineItem.start_us)} – {formatTime(frameReview.selectedTimelineItem.start_us + frameReview.selectedTimelineItem.duration_us)}</strong></div>
-                <div><span>Durée</span><strong>{(frameReview.selectedTimelineItem.duration_us / 1_000_000).toFixed(1)} s</strong></div>
-                <div><span>Effets</span><strong>{frameReview.selectedTimelineItem.effect_count}</strong></div>
-                <div><span>Dimensions</span><strong>{frameReview.selectedTimelineItem.width} × {frameReview.selectedTimelineItem.height}</strong></div>
-              </div>
-              <div class="asset-path mono" title={frameReview.selectedTimelineItem.asset_path}>
-                {frameReview.selectedTimelineItem.asset_path}
-              </div>
-              <div class="marker-row">
-                <input
-                  class="text-input"
-                  bind:value={frameReview.markerLabelDraft}
-                  placeholder="Ajouter un marqueur sur la timeline…"
-                  onkeydown={(e) => e.key === 'Enter' && void frameReview.addMarkerForSelected()}
-                />
-                <button class="btn sm" onclick={() => void frameReview.addMarkerForSelected()}>+ Marqueur</button>
-              </div>
-            </div>
-          {:else}
-            <div class="empty-preview">Aucune image sélectionnée.</div>
-          {/if}
-        {:else}
-          <div class="comments-layout">
-            <div class="comments-list">
-              {#each frameReview.comments as comment (comment.comment_id)}
-                <div class="comment-card">
-                  <div class="comment-meta">
-                    <strong>{comment.kind === 'correct' ? 'Corriger' : comment.kind === 'redo' ? 'Refaire' : 'Remarque'} · v{comment.revision}</strong>
-                    <button class="btn sm" onclick={() => void frameReview.resolveComment(comment.comment_id, comment.status !== 'resolved')}>
-                      {comment.status === 'resolved' ? 'Rouvrir' : 'Résoudre'}
-                    </button>
-                  </div>
-                  <p>{comment.body}</p>
-                </div>
-              {:else}
-                <div class="empty-preview">Le retour est facultatif.<br />Aucun retour n’est nécessaire pour continuer.</div>
+          <div class="timeline-tab">
+            <div class="track-chips">
+              <button
+                class="chip-btn"
+                class:active={frameReview.selectedTrackId === ''}
+                onclick={() => selectTrackFilter('')}
+              >
+                Toutes ({totalTrackImages || frameReview.timelineEntries.length})
+              </button>
+              {#each frameReview.timelineTracks as track (track.track_id)}
+                <button
+                  class="chip-btn"
+                  class:active={frameReview.selectedTrackId === track.track_id}
+                  onclick={() => selectTrackFilter(track.track_id)}
+                >
+                  {track.track_name} ({track.image_count})
+                </button>
               {/each}
             </div>
-            <div class="comment-form">
-              <span>Nouvelle remarque · version ciblée</span>
-              <div class="kind-row">
-                <button class:active={frameReview.draftKind === 'correct'} onclick={() => (frameReview.draftKind = 'correct')}>Corriger</button>
-                <button class:active={frameReview.draftKind === 'redo'} onclick={() => (frameReview.draftKind = 'redo')}>Refaire</button>
-                <button class:active={frameReview.draftKind === 'note'} onclick={() => (frameReview.draftKind = 'note')}>Remarque</button>
+            <div class="tab-toolbar">
+              <label class="vis-check">
+                <input
+                  type="checkbox"
+                  bind:checked={frameReview.visibleTracksOnly}
+                  onchange={() => void frameReview.refreshTimeline()}
+                />
+                <span>Pistes visibles</span>
+              </label>
+              <input
+                class="text-input"
+                bind:value={frameReview.timelineQuery}
+                oninput={() => void frameReview.refreshTimeline()}
+                placeholder="Filtrer par nom…"
+              />
+              <div class="sort-toggle">
+                <button
+                  class="chip-btn"
+                  class:active={frameReview.timelineSort === 'chronological'}
+                  onclick={() => setSort('chronological')}
+                >
+                  Chronologique
+                </button>
+                <button
+                  class="chip-btn"
+                  class:active={frameReview.timelineSort === 'by_track'}
+                  onclick={() => setSort('by_track')}
+                >
+                  Par piste
+                </button>
               </div>
-              <div class="anchor-row">
-                <button class:active={frameReview.draftAnchor.type === 'general'} onclick={() => (frameReview.draftAnchor = { type: 'general' })}>Texte</button>
-                <button class:active={frameReview.draftAnchor.type === 'point'} onclick={() => (frameReview.draftAnchor = { type: 'point', x: 0.5, y: 0.5 })}>Point</button>
-                <button class:active={frameReview.draftAnchor.type === 'region'} onclick={() => (frameReview.draftAnchor = { type: 'region', x: 0.25, y: 0.25, width: 0.5, height: 0.5 })}>Zone</button>
+              <input type="range" min="0.55" max="2.6" step="0.05" bind:value={frameReview.gridZoom} />
+            </div>
+            <div class="timeline-grid" style={`--grid-scale:${frameReview.gridZoom}`}>
+              {#each frameReview.timelineEntries as entry (entry.item_key)}
+                <button
+                  class="timeline-card"
+                  class:selected={frameReview.selectedTimelineItem?.item_key === entry.item_key}
+                  onclick={() => {
+                    frameReview.selectedTimelineItem = entry;
+                    studio.seek(entry.start_us);
+                  }}
+                >
+                  <img src={previewUrl(entry.asset_path)} alt={entry.asset_name} />
+                  <div class="card-meta">
+                    <strong class="card-name" title={entry.asset_name}>{entry.asset_name}</strong>
+                    <span class="card-sub">{entry.track_name} · {formatTime(entry.start_us)} · {(entry.duration_us / 1_000_000).toFixed(1)} s</span>
+                  </div>
+                  {#if entry.disabled}<b>Désactivée</b>{/if}
+                  {#if entry.effect_count > 0}<b>{entry.effect_count} effet(s)</b>{/if}
+                </button>
+              {:else}
+                <div class="empty-action-box">
+                  <div class="empty-action-title">Aucune image sur la timeline.</div>
+                  <p class="empty-action-desc">Ajoutez des visuels sur la timeline du Studio pour les inspecter ici.</p>
+                  <div class="empty-action-btns">
+                    <button type="button" class="btn sm primary" onclick={() => app.openStudioView('montage_video')}>
+                      Ouvrir Montage vidéo
+                    </button>
+                    <button type="button" class="btn sm" onclick={() => app.openStudioView('script_visuals')}>
+                      Ouvrir Visuels
+                    </button>
+                  </div>
+                </div>
+              {/each}
+            </div>
+          </div>
+        {:else if frameReview.rightTab === 'design_board'}
+          <div class="board-tab">
+            <div class="board-toolbar">
+              <div>
+                <strong>Frames de conception</strong>
+                <span>{frameReview.board?.approval_current ? '✓ Validée' : 'À vérifier'}</span>
               </div>
-              <textarea bind:value={frameReview.draftText} oninput={() => (frameReview.draftSaved = false)} placeholder="Écrire le retour…" rows="3"></textarea>
-              <div class="comment-actions">
-                <span>{frameReview.draftSaved ? 'Brouillon sauvegardé sur cet ordinateur' : ''}</span>
-                <button class="btn sm" onclick={() => void frameReview.saveDraft()}>Sauvegarder</button>
-                <button class="btn sm primary" disabled={!frameReview.draftText.trim()} onclick={() => void frameReview.publishComment()}>Publier le retour</button>
+              <button class="btn sm" onclick={() => (fullscreen = true)}>⛶ Agrandir</button>
+            </div>
+            {#each frameReview.board?.scenes ?? [] as scene (scene.scene_id)}
+              <section class="scene-section">
+                <h3>{scene.sequence}. {scene.title}</h3>
+                <div class="board-grid">
+                  {#each scene.frames as frame (frame.frame_id)}
+                    {#each frame.revisions as revision (revision.revision_id)}
+                      <button
+                        class:selected={frameReview.selectedRevisionId === revision.revision_id}
+                        onclick={() => selectBoardRevision(frame.frame_id, revision.revision_id)}
+                      >
+                        {#if revision.image_available}
+                          <img src={previewUrl(revision.relative_path)} alt={`${scene.title} · v${revision.revision_number}`} />
+                        {:else}
+                          <div class="empty-preview">v{revision.revision_number}</div>
+                        {/if}
+                        <span>v{revision.revision_number}</span>
+                      </button>
+                    {/each}
+                  {/each}
+                </div>
+              </section>
+            {:else}
+              <div class="empty-action-box">
+                <div class="empty-action-title">Aucune planche de conception.</div>
+                <p class="empty-action-desc">Actualisez la planche ou lancez un script agent pour générer les révisions.</p>
+                <div class="empty-action-btns">
+                  <button type="button" class="btn sm primary" onclick={() => void frameReview.refreshBoard()}>
+                    Actualiser la planche
+                  </button>
+                  <button type="button" class="btn sm" onclick={() => app.openScreen('agent_scripts')}>
+                    Ouvrir Scripts agents
+                  </button>
+                </div>
               </div>
+            {/each}
+          </div>
+        {:else}
+          <div class="captures-tab">
+            <div class="tab-toolbar">
+              <select bind:value={frameReview.selectedVideoPath} onchange={() => void frameReview.refreshCaptures()}>
+                {#each frameReview.captureSources as source (source.path)}
+                  <option value={source.path}>{source.label}</option>
+                {/each}
+              </select>
+              <select bind:value={frameReview.captureMode}>
+                <option value="intelligent">Intelligent (anti-flou)</option>
+                <option value="every_second">1 s fixe</option>
+              </select>
+              <button class="btn sm" disabled={frameReview.extracting} onclick={() => void frameReview.extractCaptures()}>
+                {frameReview.extracting ? 'Extraction…' : '⟳ Extraire les frames'}
+              </button>
+            </div>
+            <div class="capture-status">
+              <span>Stockage : {frameReview.captureFrames.length} frames · {(frameReview.totalCacheBytes / 1024 / 1024).toFixed(1)} Mo</span>
+              <button class="btn sm" onclick={() => void frameReview.purgeCaptures()}>Vider les captures</button>
+            </div>
+            <div class="capture-grid">
+              {#each frameReview.captureFrames as frame, index (frame.sha256)}
+                <button class:selected={frameReview.selectedCaptureIndex === index} onclick={() => (frameReview.selectedCaptureIndex = index)}>
+                  <img src={previewUrl(frame.file_path)} alt={frame.timecode_str} />
+                  <span>{frame.timecode_str}</span>
+                  {#if frame.has_comment}<b>Commentée</b>{/if}
+                </button>
+              {:else}
+                <div class="empty-action-box">
+                  <div class="empty-action-title">Aucune capture extraite.</div>
+                  <p class="empty-action-desc">Sélectionnez une vidéo source puis extrayez les frames pour révision.</p>
+                  <div class="empty-action-btns">
+                    <button
+                      type="button"
+                      class="btn sm primary"
+                      disabled={!frameReview.selectedVideoPath || frameReview.extracting}
+                      onclick={() => void frameReview.extractCaptures()}
+                    >
+                      Extraire les frames
+                    </button>
+                    <button type="button" class="btn sm" onclick={() => app.openStudioView('montage_video')}>
+                      Ouvrir Montage vidéo
+                    </button>
+                  </div>
+                </div>
+              {/each}
             </div>
           </div>
         {/if}
       </section>
-    </section>
-
-    <div
-      class="frame-v-resizer"
-      role="separator"
-      aria-orientation="vertical"
-      onpointerdown={startVertical}
-      onpointermove={moveVertical}
-      onpointerup={() => (verticalDrag = null)}
-    ></div>
-
-    <section class="frame-review-right">
-      <div class="right-tabs">
-        <button class:active={frameReview.rightTab === 'timeline_images'} onclick={() => (frameReview.rightTab = 'timeline_images')}>
-          Images de la timeline ({frameReview.timelineEntries.length})
-        </button>
-        <button class:active={frameReview.rightTab === 'design_board'} onclick={() => (frameReview.rightTab = 'design_board')}>
-          Planche de conception ({totalBoardFrames} frames)
-        </button>
-        <button class:active={frameReview.rightTab === 'video_captures'} onclick={() => (frameReview.rightTab = 'video_captures')}>
-          Captures vidéo du projet
-        </button>
-      </div>
-
-      {#if frameReview.rightTab === 'timeline_images'}
-        <div class="timeline-tab">
-          <div class="track-chips">
-            <button
-              class="chip-btn"
-              class:active={frameReview.selectedTrackId === ''}
-              onclick={() => selectTrackFilter('')}
-            >
-              Toutes ({totalTrackImages || frameReview.timelineEntries.length})
-            </button>
-            {#each frameReview.timelineTracks as track (track.track_id)}
-              <button
-                class="chip-btn"
-                class:active={frameReview.selectedTrackId === track.track_id}
-                onclick={() => selectTrackFilter(track.track_id)}
-              >
-                {track.track_name} ({track.image_count})
-              </button>
-            {/each}
-          </div>
-          <div class="tab-toolbar">
-            <label class="vis-check">
-              <input
-                type="checkbox"
-                bind:checked={frameReview.visibleTracksOnly}
-                onchange={() => void frameReview.refreshTimeline()}
-              />
-              <span>Pistes visibles</span>
-            </label>
-            <input
-              class="text-input"
-              bind:value={frameReview.timelineQuery}
-              oninput={() => void frameReview.refreshTimeline()}
-              placeholder="Filtrer par nom…"
-            />
-            <div class="sort-toggle">
-              <button
-                class="chip-btn"
-                class:active={frameReview.timelineSort === 'chronological'}
-                onclick={() => setSort('chronological')}
-              >
-                Chronologique
-              </button>
-              <button
-                class="chip-btn"
-                class:active={frameReview.timelineSort === 'by_track'}
-                onclick={() => setSort('by_track')}
-              >
-                Par piste
-              </button>
-            </div>
-            <input type="range" min="0.55" max="2.6" step="0.05" bind:value={frameReview.gridZoom} />
-          </div>
-          <div class="timeline-grid" style={`--grid-scale:${frameReview.gridZoom}`}>
-            {#each frameReview.timelineEntries as entry (entry.item_key)}
-              <button
-                class="timeline-card"
-                class:selected={frameReview.selectedTimelineItem?.item_key === entry.item_key}
-                onclick={() => {
-                  frameReview.selectedTimelineItem = entry;
-                  studio.seek(entry.start_us);
-                }}
-              >
-                <img src={previewUrl(entry.asset_path)} alt={entry.asset_name} />
-                <div class="card-meta">
-                  <strong class="card-name" title={entry.asset_name}>{entry.asset_name}</strong>
-                  <span class="card-sub">{entry.track_name} · {formatTime(entry.start_us)} · {(entry.duration_us / 1_000_000).toFixed(1)} s</span>
-                </div>
-                {#if entry.disabled}<b>Désactivée</b>{/if}
-                {#if entry.effect_count > 0}<b>{entry.effect_count} effet(s)</b>{/if}
-              </button>
-            {:else}
-              <div class="empty-action-box">
-                <div class="empty-action-title">Aucune image sur la timeline.</div>
-                <p class="empty-action-desc">Ajoutez des visuels sur la timeline du Studio pour les inspecter ici.</p>
-                <div class="empty-action-btns">
-                  <button type="button" class="btn sm primary" onclick={() => app.openStudioView('montage_video')}>
-                    Ouvrir Montage vidéo
-                  </button>
-                  <button type="button" class="btn sm" onclick={() => app.openStudioView('script_visuals')}>
-                    Ouvrir Visuels
-                  </button>
-                </div>
-              </div>
-            {/each}
-          </div>
-        </div>
-      {:else if frameReview.rightTab === 'design_board'}
-        <div class="board-tab">
-          <div class="board-toolbar">
-            <div>
-              <strong>Frames de conception</strong>
-              <span>{frameReview.board?.approval_current ? '✓ Validée' : 'À vérifier'}</span>
-            </div>
-            <button class="btn sm" onclick={() => (fullscreen = true)}>⛶ Agrandir</button>
-          </div>
-          {#each frameReview.board?.scenes ?? [] as scene (scene.scene_id)}
-            <section class="scene-section">
-              <h3>{scene.sequence}. {scene.title}</h3>
-              <div class="board-grid">
-                {#each scene.frames as frame (frame.frame_id)}
-                  {#each frame.revisions as revision (revision.revision_id)}
-                    <button
-                      class:selected={frameReview.selectedRevisionId === revision.revision_id}
-                      onclick={() => selectBoardRevision(frame.frame_id, revision.revision_id)}
-                    >
-                      {#if revision.image_available}
-                        <img src={previewUrl(revision.relative_path)} alt={`${scene.title} · v${revision.revision_number}`} />
-                      {:else}
-                        <div class="empty-preview">v{revision.revision_number}</div>
-                      {/if}
-                      <span>v{revision.revision_number}</span>
-                    </button>
-                  {/each}
-                {/each}
-              </div>
-            </section>
-          {:else}
-            <div class="empty-action-box">
-              <div class="empty-action-title">Aucune planche de conception.</div>
-              <p class="empty-action-desc">Actualisez la planche ou lancez un script agent pour générer les révisions.</p>
-              <div class="empty-action-btns">
-                <button type="button" class="btn sm primary" onclick={() => void frameReview.refreshBoard()}>
-                  Actualiser la planche
-                </button>
-                <button type="button" class="btn sm" onclick={() => app.openScreen('agent_scripts')}>
-                  Ouvrir Scripts agents
-                </button>
-              </div>
-            </div>
-          {/each}
-        </div>
-      {:else}
-        <div class="captures-tab">
-          <div class="tab-toolbar">
-            <select bind:value={frameReview.selectedVideoPath} onchange={() => void frameReview.refreshCaptures()}>
-              {#each frameReview.captureSources as source (source.path)}
-                <option value={source.path}>{source.label}</option>
-              {/each}
-            </select>
-            <select bind:value={frameReview.captureMode}>
-              <option value="intelligent">Intelligent (anti-flou)</option>
-              <option value="every_second">1 s fixe</option>
-            </select>
-            <button class="btn sm" disabled={frameReview.extracting} onclick={() => void frameReview.extractCaptures()}>
-              {frameReview.extracting ? 'Extraction…' : '⟳ Extraire les frames'}
-            </button>
-          </div>
-          <div class="capture-status">
-            <span>Stockage : {frameReview.captureFrames.length} frames · {(frameReview.totalCacheBytes / 1024 / 1024).toFixed(1)} Mo</span>
-            <button class="btn sm" onclick={() => void frameReview.purgeCaptures()}>Vider les captures</button>
-          </div>
-          <div class="capture-grid">
-            {#each frameReview.captureFrames as frame, index (frame.sha256)}
-              <button class:selected={frameReview.selectedCaptureIndex === index} onclick={() => (frameReview.selectedCaptureIndex = index)}>
-                <img src={previewUrl(frame.file_path)} alt={frame.timecode_str} />
-                <span>{frame.timecode_str}</span>
-                {#if frame.has_comment}<b>Commentée</b>{/if}
-              </button>
-            {:else}
-              <div class="empty-action-box">
-                <div class="empty-action-title">Aucune capture extraite.</div>
-                <p class="empty-action-desc">Sélectionnez une vidéo source puis extrayez les frames pour révision.</p>
-                <div class="empty-action-btns">
-                  <button
-                    type="button"
-                    class="btn sm primary"
-                    disabled={!frameReview.selectedVideoPath || frameReview.extracting}
-                    onclick={() => void frameReview.extractCaptures()}
-                  >
-                    Extraire les frames
-                  </button>
-                  <button type="button" class="btn sm" onclick={() => app.openStudioView('montage_video')}>
-                    Ouvrir Montage vidéo
-                  </button>
-                </div>
-              </div>
-            {/each}
-          </div>
-        </div>
-      {/if}
-    </section>
-  </div>
+    </div>
+  {/if}
 
   <div
     class="frame-h-resizer"
@@ -527,14 +570,15 @@
   .frame-review-left { min-width:460px; max-width:calc(100% - 340px); display:flex; flex-direction:column; gap:8px; }
   .frame-v-resizer { width:8px; flex:0 0 8px; cursor:col-resize; background:transparent; }
   .frame-v-resizer:hover { background:var(--accent-soft); }
-  .frame-review-right { flex:1; min-width:320px; display:flex; flex-direction:column; border:1px solid var(--border); border-radius:8px; background:var(--bg-panel); overflow:hidden; }
-  .preview-panel,.comments-panel { border:1px solid var(--border); background:var(--bg-panel); border-radius:8px; min-height:0; }
+  .frame-review-right { flex:1; min-width:320px; display:flex; flex-direction:column; border:1px solid var(--separator); border-radius:8px; background:var(--bg-panel); overflow:hidden; }
+  .preview-panel,.comments-panel { border:1px solid var(--separator); background:var(--bg-panel); border-radius:8px; min-height:0; }
   .preview-panel { height:64%; display:flex; flex-direction:column; overflow:hidden; }
   .comments-panel { flex:1; overflow:auto; padding:10px; }
   .preview-toolbar,.board-toolbar,.tab-toolbar,.capture-status,.comment-actions,.panel-heading,.comment-meta { display:flex; align-items:center; gap:8px; }
-  .preview-toolbar { height:42px; padding:0 10px; border-bottom:1px solid var(--border); flex-wrap:nowrap; overflow:hidden; }
-  .preview-toolbar strong { font-size:11px; letter-spacing:.06em; white-space:nowrap; }
-  .meta-inline { font-size:11px; color:var(--text-secondary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .preview-toolbar { height:40px; padding:0 10px; border-bottom:1px solid var(--separator); flex-wrap:nowrap; overflow:hidden; }
+  .preview-toolbar strong { font-size:11px; letter-spacing:.06em; white-space:nowrap; flex-shrink:0; }
+  .preview-toolbar .btn { white-space:nowrap; flex-shrink:0; }
+  .meta-inline { font-size:11px; color:var(--text-secondary); min-width:0; flex:0 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .zoom-controls { margin-left:auto; display:flex; gap:3px; flex-shrink:0; }
   .preview-canvas { flex:1; min-height:190px; display:grid; place-items:center; overflow:hidden; background:var(--bg-surface); position:relative; }
   .preview-canvas img { max-width:100%; max-height:100%; object-fit:contain; transition:transform .08s linear; }
@@ -543,20 +587,20 @@
   .empty-action-title { font-size:13px; font-weight:600; color:var(--text-primary); }
   .empty-action-desc { margin:0; font-size:12px; color:var(--text-muted); max-width:300px; }
   .empty-action-btns { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin-top:4px; }
-  .right-tabs { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); border-bottom:1px solid var(--border); }
-  .right-tabs button { height:40px; border:0; border-right:1px solid var(--border); background:var(--bg-panel); color:var(--text-secondary); font-size:12px; cursor:pointer; }
+  .right-tabs { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); border-bottom:1px solid var(--separator); }
+  .right-tabs button { height:40px; border:0; border-right:1px solid var(--separator); background:var(--bg-panel); color:var(--text-secondary); font-size:12px; cursor:pointer; }
   .right-tabs button:last-child { border-right:0; }
   .right-tabs button.active { color:var(--accent); background:var(--bg-selection); box-shadow:inset 0 -2px var(--accent); font-weight:600; }
   .timeline-tab,.board-tab,.captures-tab { flex:1; min-height:0; overflow:auto; padding:10px; }
   .track-chips { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
-  .chip-btn { height:25px; padding:0 9px; border-radius:999px; border:1px solid var(--border); background:var(--bg-surface); color:var(--text-secondary); font-size:11px; cursor:pointer; }
+  .chip-btn { height:25px; padding:0 9px; border-radius:999px; border:1px solid var(--separator); background:var(--bg-surface); color:var(--text-secondary); font-size:11px; cursor:pointer; }
   .chip-btn.active { background:var(--bg-selection); border-color:var(--accent); color:var(--accent); font-weight:600; }
   .vis-check { display:inline-flex; align-items:center; gap:5px; font-size:11.5px; color:var(--text-secondary); cursor:pointer; }
   .sort-toggle { display:inline-flex; gap:4px; }
   .tab-toolbar { flex-wrap:wrap; margin-bottom:10px; }
   .tab-toolbar input[type="range"] { width:100px; }
   .timeline-grid,.capture-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(calc(146px * var(--grid-scale, 1)),1fr)); gap:8px; }
-  .timeline-card,.capture-grid button,.board-grid button,.fullscreen-board button { border:1px solid var(--border); background:var(--bg-surface); color:var(--text-primary); border-radius:7px; overflow:hidden; padding:0; text-align:left; cursor:pointer; }
+  .timeline-card,.capture-grid button,.board-grid button,.fullscreen-board button { border:1px solid var(--separator); background:var(--bg-surface); color:var(--text-primary); border-radius:7px; overflow:hidden; padding:0; text-align:left; cursor:pointer; }
   .timeline-card.selected,.capture-grid button.selected,.board-grid button.selected { outline:2px solid var(--accent); background:var(--bg-selection); }
   .timeline-card img,.capture-grid img,.board-grid img,.fullscreen-board img { width:100%; aspect-ratio:16/9; object-fit:cover; display:block; }
   .card-meta { padding:6px 7px; display:flex; flex-direction:column; gap:2px; }
@@ -574,12 +618,12 @@
   .capture-status { justify-content:space-between; margin-bottom:8px; }
   .comments-layout { display:grid; grid-template-columns:minmax(180px,.55fr) minmax(260px,.45fr); gap:10px; height:calc(100% - 30px); }
   .comments-list,.comment-form { min-height:0; overflow:auto; }
-  .comment-card { border:1px solid var(--border); border-radius:6px; padding:8px; margin-bottom:8px; }
+  .comment-card { border:1px solid var(--separator); border-radius:6px; padding:8px; margin-bottom:8px; }
   .comment-card p { margin:6px 0 0; font-size:12px; }
   .comment-meta { justify-content:space-between; }
   .comment-form { display:flex; flex-direction:column; gap:7px; }
   .kind-row,.anchor-row { display:flex; gap:5px; }
-  .kind-row button,.anchor-row button { flex:1; height:28px; border:1px solid var(--border); background:var(--bg-surface); color:var(--text-primary); border-radius:5px; cursor:pointer; }
+  .kind-row button,.anchor-row button { flex:1; height:28px; border:1px solid var(--separator); background:var(--bg-surface); color:var(--text-primary); border-radius:5px; cursor:pointer; }
   .kind-row button.active,.anchor-row button.active { border-color:var(--accent); background:var(--bg-selection); color:var(--accent); }
   textarea { resize:vertical; width:100%; box-sizing:border-box; }
   .comment-actions { justify-content:flex-end; }
@@ -591,11 +635,11 @@
   .frame-h-resizer { height:8px; flex:0 0 8px; cursor:row-resize; background:transparent; }
   .frame-h-resizer:hover { background:var(--accent-soft); }
   .frame-review-timeline { flex:0 0 auto; overflow:hidden; }
-  .stale-banner,.error-banner { height:34px; flex:0 0 34px; display:flex; align-items:center; justify-content:center; gap:10px; background:var(--bg-panel); border-bottom:1px solid var(--border); }
+  .stale-banner,.error-banner { height:34px; flex:0 0 34px; display:flex; align-items:center; justify-content:center; gap:10px; background:var(--bg-panel); border-bottom:1px solid var(--separator); }
   .error-banner { color:var(--error); }
   .fullscreen-scrim { position:fixed; inset:0; z-index:1000; background:rgba(0,0,0,.72); display:grid; place-items:center; }
-  .fullscreen-card { width:calc(100vw - 40px); height:calc(100vh - 40px); background:var(--bg-app); border:1px solid var(--border); display:flex; flex-direction:column; }
-  .fullscreen-toolbar { height:48px; display:flex; align-items:center; justify-content:space-between; padding:0 12px; border-bottom:1px solid var(--border); }
+  .fullscreen-card { width:calc(100vw - 40px); height:calc(100vh - 40px); background:var(--bg-app); border:1px solid var(--separator); display:flex; flex-direction:column; }
+  .fullscreen-toolbar { height:48px; display:flex; align-items:center; justify-content:space-between; padding:0 12px; border-bottom:1px solid var(--separator); }
   .fullscreen-toolbar div { display:flex; gap:6px; }
   .fullscreen-board { flex:1; min-height:0; overflow:auto; display:grid; gap:10px; padding:10px; }
 </style>

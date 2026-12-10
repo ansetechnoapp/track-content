@@ -228,11 +228,16 @@ export function captureStageFramePng(opts: {
         : (stageFrameEl.querySelector('img.stage-layer-blur-bg') as HTMLImageElement | null)
       : null;
 
+  const fps = (comp.fps_num || 30) / Math.max(1, comp.fps_den || 1);
+  const playheadFrame = Math.max(0, Math.round((playheadUs / 1_000_000) * fps));
   return renderCompositeFrameToPng({
     comp,
     previewQuality,
     solidColor: solid,
     blurBgElement: blurBgEl,
+    stageWorld: comp.stage_world ?? null,
+    stageLights: comp.stage_lights ?? [],
+    playheadFrame,
     visualLayers: activeVisualLayers.map((layer) => {
       const localUs = Math.max(0, playheadUs - layer.startUs);
       const eff = evaluateEffectiveClipTransform(comp, layer.clipId, localUs, playheadUs, evaluateProperty);

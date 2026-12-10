@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trackcontent.local/schemas/frame-review-thumbnail-export.v1.schema.json",
+  "title": "Frame Review YouTube Thumbnail Export v1",
+  "description": "Contrat JSON strict pour composer et exporter une miniature YouTube 1280x720 (PNG/JPG) depuis Frame sélectionnée ou en mode CLI headless.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "project_id"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "frame-review-thumbnail-export.v1"
+    },
+    "project_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source_image_path": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "image_data_base64": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "output_name": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 80
+    },
+    "format": {
+      "type": "string",
+      "enum": [
+        "png",
+        "jpg"
+      ]
+    },
+    "width": {
+      "type": "integer",
+      "minimum": 320,
+      "maximum": 3840
+    },
+    "height": {
+      "type": "integer",
+      "minimum": 180,
+      "maximum": 2160
+    },
+    "preset": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "documentary_punch",
+        "tech_neon",
+        "editorial_clean",
+        "custom",
+        null
+      ]
+    },
+    "world_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "background_blur_px": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 24.0
+    },
+    "contrast": {
+      "type": "number",
+      "minimum": 0.5,
+      "maximum": 2.0
+    },
+    "saturation": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 2.0
+    },
+    "vignette": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 1.0
+    },
+    "light_color_hex": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "light_x_percent": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 100.0
+    },
+    "light_y_percent": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 100.0
+    },
+    "light_intensity": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 1.5
+    },
+    "light_radius_percent": {
+      "type": "number",
+      "minimum": 8.0,
+      "maximum": 120.0
+    },
+    "headline": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 120
+    },
+    "badge": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 40
+    },
+    "accent_color_hex": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "dry_run": {
+      "type": "boolean"
+    }
+  }
+}

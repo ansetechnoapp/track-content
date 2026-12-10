@@ -12,6 +12,10 @@
   import MotionRightInspector from './MotionRightInspector.svelte';
   import MotionDopeSheetPanel from './MotionDopeSheetPanel.svelte';
   import MotionCurvePanel from './MotionCurvePanel.svelte';
+  import MotionStageCastPanel from './MotionStageCastPanel.svelte';
+  import MotionStageInspector from './MotionStageInspector.svelte';
+  import MotionActionBarsTimeline from './MotionActionBarsTimeline.svelte';
+  import '../../../styles/studio-stage-director.css';
   import { studio } from '../../../lib/studio.svelte';
   import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
 
@@ -131,10 +135,23 @@
 
 <div class="motion-workspace-shell" bind:clientHeight={rootHeight}>
   <div class="motion-workspace-top">
-    <MotionToolRail />
+    {#if motionWorkspace.workspaceMode === 'stage'}
+      <MotionStageCastPanel />
+    {:else}
+      <MotionToolRail />
+    {/if}
 
     {#if motionWorkspace.leftDrawerTab}
-      <div class="motion-left-drawer-wrap">
+      <div class="motion-left-drawer-wrap" style="position:relative;">
+        <button
+          type="button"
+          class="motion-tab-btn"
+          style="position:absolute;top:6px;right:6px;z-index:10;padding:2px 6px;"
+          title="Fermer le panneau"
+          onclick={() => (motionWorkspace.leftDrawerTab = null)}
+        >
+          ×
+        </button>
         {#if motionWorkspace.leftDrawerTab === 'Médias'}
           <TabMedia />
         {:else if motionWorkspace.leftDrawerTab === 'Texte'}
@@ -153,7 +170,7 @@
 
     <div class="motion-center-column">
       <MotionCanvasRibbon />
-      <div class="motion-stage-wrap">
+      <div class="motion-stage-wrap" class:stage-canvas-rec-ring={motionWorkspace.workspaceMode === 'stage' && motionWorkspace.cameraRecordArmed}>
         <StudioPreviewStage
           expandedTimeline={true}
           motionWorkspaceMode={true}
@@ -169,7 +186,9 @@
       </div>
     </div>
 
-    {#if motionWorkspace.rightInspectorOpen}
+    {#if motionWorkspace.workspaceMode === 'stage'}
+      <MotionStageInspector />
+    {:else if motionWorkspace.rightInspectorOpen}
       <MotionRightInspector />
     {/if}
   </div>
@@ -178,7 +197,17 @@
   <div class="row-resizer" onpointerdown={startVerticalResize}></div>
 
   <div class="motion-workspace-bottom" style="flex: 0 0 {bottomHeightPx}px;">
+    {#if motionWorkspace.timelineMode === 'actions'}
+      <MotionActionBarsTimeline />
+    {:else}
     <div class="motion-bottom-modebar">
+      <button
+        type="button"
+        class="motion-tab-btn"
+        onclick={() => (motionWorkspace.timelineMode = 'actions')}
+      >
+        Actions
+      </button>
       <button
         type="button"
         class="motion-tab-btn"
@@ -230,5 +259,6 @@
         <MotionCurvePanel />
       {/if}
     </div>
+    {/if}
   </div>
 </div>

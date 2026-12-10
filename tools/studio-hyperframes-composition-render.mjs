@@ -1169,6 +1169,13 @@ async function prepare(args, desktop) {
     const info = await lstat(path.dirname(file));
     if (!info.isDirectory() || info.isSymbolicLink()) fail("Un dossier de sortie n’est pas un dossier local sûr.");
   }
+  const stageMeta = composition.clip_stage_meta || {};
+  const stageActions = Array.isArray(composition.stage_actions) ? composition.stage_actions : [];
+  for (const layer of layers) {
+    const actions = stageActions.filter((action) => String(action.target_clip_id || "") === layer.clipId);
+    const rig = stageMeta[layer.clipId]?.body_rig || null;
+    layer.puppet = actions.length ? { actions, rig, width, height } : null;
+  }
   const layerSpanById = new Map(layers.map((layer) => [layer.clipId, layer]));
   const transformGroups = (composition.transform_groups || []).map((group) => {
     const spans = (group.member_clip_ids || []).map((id) => layerSpanById.get(id)).filter(Boolean);

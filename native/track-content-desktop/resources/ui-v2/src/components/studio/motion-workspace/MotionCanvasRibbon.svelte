@@ -3,6 +3,7 @@
   import { studio } from '../../../lib/studio.svelte';
   import { tooltip } from '../../../lib/tooltip';
   import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
+  import { resolveStageClipLabel } from './motionStageHelpers';
 
   const comp = $derived(studio.activeComp);
   const selectedInfo = $derived.by(() => {
@@ -58,6 +59,28 @@
 
 <header class="motion-canvas-ribbon">
   <div class="motion-ribbon-left">
+    <div class="stage-mode-segmented" role="tablist" aria-label="Mode de travail">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={motionWorkspace.workspaceMode === 'stage'}
+        class="stage-mode-tab"
+        class:is-active={motionWorkspace.workspaceMode === 'stage'}
+        onclick={() => motionWorkspace.setWorkspaceMode('stage')}
+      >
+        Plateau
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={motionWorkspace.workspaceMode === 'pro'}
+        class="stage-mode-tab"
+        class:is-active={motionWorkspace.workspaceMode === 'pro'}
+        onclick={() => motionWorkspace.setWorkspaceMode('pro')}
+      >
+        ✦ Pro
+      </button>
+    </div>
     {#if motionWorkspace.isolationContext}
       {@const iso = motionWorkspace.isolationContext}
       <button type="button" class="motion-crumb-btn" onclick={() => motionWorkspace.exitIsolation()}>
@@ -69,18 +92,18 @@
         <button type="button" class="motion-mini-btn" onclick={() => motionWorkspace.exitIsolation()}>Quitter (Échap)</button>
       </span>
     {:else}
-      <span class="motion-crumb-root">{comp?.name ?? 'Chronologie active'}</span>
+      <span class="motion-crumb-root" title={comp?.name ?? 'Chronologie active'}>{comp?.name ?? 'Chronologie active'}</span>
       <span class="motion-crumb-sep">›</span>
       {#if selectedInfo}
-        <span class="motion-crumb-clip">{selectedInfo.label}</span>
+        <span class="motion-crumb-clip" title={selectedInfo.label}>{selectedInfo.label}</span>
         <span class="motion-type-badge">{selectedInfo.kind}</span>
       {:else}
-        <span class="motion-crumb-empty">Aucun calque sélectionné</span>
+        <span class="motion-crumb-empty">Aucun calque</span>
       {/if}
     {/if}
   </div>
 
-  {#if selectedInfo}
+  {#if selectedInfo && motionWorkspace.workspaceMode === 'pro'}
     {@const isoTarget = !motionWorkspace.isolationContext ? motionWorkspace.findIsolationTargetForClip(selectedInfo.id) : null}
     <div class="motion-ribbon-center">
       {#if isoTarget}
@@ -204,32 +227,71 @@
         Solo ({motionWorkspace.soloTrackIds.length}) · Quitter
       </button>
     {/if}
-    <button
-      type="button"
-      class="motion-ribbon-btn"
-      class:active={motionWorkspace.showMotionPath}
-      use:tooltip={'Afficher / Masquer la trajectoire spatiale (Motion Path)'}
-      onclick={() => (motionWorkspace.showMotionPath = !motionWorkspace.showMotionPath)}
-    >
-      <Icon name="node" size={14} />
-    </button>
-    <button
-      type="button"
-      class="motion-ribbon-btn"
-      class:active={motionWorkspace.wireframeMode}
-      use:tooltip={'Fil de fer (Alt+W)'}
-      onclick={() => (motionWorkspace.wireframeMode = !motionWorkspace.wireframeMode)}
-    >
-      <Icon name="wireframe" size={14} />
-    </button>
-    <button
-      type="button"
-      class="motion-ribbon-btn"
-      class:active={motionWorkspace.rightInspectorOpen}
-      use:tooltip={'Afficher / Masquer l’inspecteur'}
-      onclick={() => (motionWorkspace.rightInspectorOpen = !motionWorkspace.rightInspectorOpen)}
-    >
-      <Icon name="rightPanel" size={14} />
-    </button>
+    {#if motionWorkspace.workspaceMode === 'pro'}
+      <button
+        type="button"
+        class="motion-ribbon-btn"
+        class:active={motionWorkspace.showMotionPath}
+        use:tooltip={'Afficher / Masquer la trajectoire spatiale (Motion Path)'}
+        onclick={() => (motionWorkspace.showMotionPath = !motionWorkspace.showMotionPath)}
+      >
+        <Icon name="node" size={14} />
+      </button>
+      <button
+        type="button"
+        class="motion-ribbon-btn"
+        class:active={motionWorkspace.wireframeMode}
+        use:tooltip={'Fil de fer (Alt+W)'}
+        onclick={() => (motionWorkspace.wireframeMode = !motionWorkspace.wireframeMode)}
+      >
+        <Icon name="wireframe" size={14} />
+      </button>
+      <button
+        type="button"
+        class="motion-ribbon-btn"
+        class:active={motionWorkspace.rightInspectorOpen}
+        use:tooltip={'Afficher / Masquer l’inspecteur'}
+        onclick={() => (motionWorkspace.rightInspectorOpen = !motionWorkspace.rightInspectorOpen)}
+      >
+        <Icon name="rightPanel" size={14} />
+      </button>
+    {:else}
+      <select
+        class="stage-focus-select"
+        aria-label="Focus caméra"
+        value={comp?.stage_camera?.focus_mode?.mode === 'clip'
+          ? `clip:${comp.stage_camera.focus_mode.clip_id}`
+          : comp?.stage_camera?.focus_mode?.mode === 'manual_z'
+            ? 'manual_z'
+            : 'all_sharp'}
+        onchange={(e) => {
+          const val = (e.currentTarget as HTMLSelectElement).value;
+          if (val === 'all_sharp') {
+            void motionWorkspace.setStageCamera({ focusMode: { mode: 'all_sharp' } });
+          } else if (val === 'manual_z') {
+            void motionWorkspace.setStageCamera({ focusMode: { mode: 'manual_z', z: 0 } });
+          } else if (val.startsWith('clip:')) {
+            void motionWorkspace.setStageCamera({ focusMode: { mode: 'clip', clip_id: val.slice(5) } });
+          }
+        }}
+      >
+        <option value="all_sharp">Focus : Tout net</option>
+        {#if comp}
+          {#each [...comp.video_clips, ...comp.image_clips, ...comp.graphic_clips] as c (c.clip_id)}
+            <option value={`clip:${c.clip_id}`}>Focus : {resolveStageClipLabel(comp, c.clip_id)}</option>
+          {/each}
+        {/if}
+        <option value="manual_z">Focus : Z manuel</option>
+      </select>
+      <button
+        type="button"
+        class="stage-rec-btn"
+        class:is-armed={motionWorkspace.cameraRecordArmed}
+        title="Armer l'enregistrement des mouvements caméra (● REC Caméra)"
+        onclick={() => (motionWorkspace.cameraRecordArmed = !motionWorkspace.cameraRecordArmed)}
+      >
+        ● REC
+      </button>
+    {/if}
   </div>
 </header>

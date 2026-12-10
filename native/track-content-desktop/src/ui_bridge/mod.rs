@@ -15,6 +15,8 @@ pub mod studio_comparison;
 pub mod studio_data;
 pub mod studio_silence;
 pub mod studio_rhythm;
+pub mod studio_stage_compose;
+pub mod studio_stage_ops;
 pub mod studio_text_audio;
 pub mod studio_timeline_ops;
 pub mod studio_visuals;

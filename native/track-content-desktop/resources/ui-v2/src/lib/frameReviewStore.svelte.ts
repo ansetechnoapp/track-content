@@ -15,6 +15,19 @@ import type {
 
 const CACHE_FRESH_MS = 20_000;
 
+export interface ThumbnailExportReceipt {
+  ok: boolean;
+  dry_run: boolean;
+  output_path: string;
+  width: number;
+  height: number;
+  format: string;
+  file_size_bytes: number;
+  sha256: string;
+  preset: string | null;
+  world_id: string | null;
+}
+
 interface FrameReviewCacheEntry {
   board: DesignBoard | null;
   staleCache: boolean;
@@ -58,6 +71,9 @@ export class FrameReviewStore {
   comparing = $state(false);
   splitRatio = $state(0.42);
   timelineHeight = $state(270);
+  thumbnailMode = $state(false);
+  exportingThumbnail = $state(false);
+  lastThumbnailExport = $state<ThumbnailExportReceipt | null>(null);
 
   private cache = new Map<string, FrameReviewCacheEntry>();
   private eventSubscribed = false;
@@ -313,6 +329,34 @@ export class FrameReviewStore {
       keptHashes,
     });
     await this.refreshCaptures();
+  }
+
+  async exportThumbnail(payload: Record<string, unknown>): Promise<ThumbnailExportReceipt | null> {
+    if (!this.projectId) {
+      app.notify('error', 'Sélectionne un projet actif avant d’exporter une miniature.');
+      return null;
+    }
+    this.exportingThumbnail = true;
+    this.error = null;
+    try {
+      const result = await bridge.call<ThumbnailExportReceipt>(
+        'studio.frame_review.thumbnail_export',
+        { projectId: this.projectId, ...payload },
+      );
+      this.lastThumbnailExport = result;
+      app.notify(
+        'success',
+        `Miniature ${result.width}×${result.height} exportée (${result.format.toUpperCase()}).`,
+      );
+      return result;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Export de la miniature impossible.';
+      this.error = msg;
+      app.notify('error', msg);
+      return null;
+    } finally {
+      this.exportingThumbnail = false;
+    }
   }
 
   async saveDraft(): Promise<void> {

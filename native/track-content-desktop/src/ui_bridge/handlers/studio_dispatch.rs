@@ -5,8 +5,8 @@ use crate::ui_bridge::{
     motion,
     protocol::PushEvent,
     render_controller, studio_assets, studio_audio, studio_comparison, studio_data,
-    studio_frame_review, studio_motion_ops, studio_rhythm, studio_text_audio, studio_timeline_ops,
-    studio_video_review, studio_visuals, workspace_data,
+    studio_frame_review, studio_motion_ops, studio_rhythm, studio_stage_ops, studio_text_audio,
+    studio_timeline_ops, studio_video_review, studio_visuals, workspace_data,
 };
 use serde_json::{Value, json};
 
@@ -18,6 +18,13 @@ pub(super) fn dispatch(
     events: &mut Vec<PushEvent>,
 ) -> Option<Result<Value, (&'static str, String)>> {
     let result = match method {
+        m if m.starts_with("studio.stage.") => {
+            if let Some(res) = studio_stage_ops::dispatch(m, pid, params) {
+                res
+            } else {
+                return None;
+            }
+        }
         "studio.sequencer.create" => studio_rhythm::handle_sequencer_create(pid, params, events),
         "studio.template.save_custom" => motion::handle_template_save_custom(pid, params, events),
         "studio.work_area.subrender" => {
@@ -180,6 +187,9 @@ pub(super) fn dispatch(
         }
         "studio.frame_review.captures.purge" => {
             studio_frame_review::handle_capture_purge(pid, params)
+        }
+        "studio.frame_review.thumbnail_export" => {
+            studio_frame_review::handle_thumbnail_export(pid, params)
         }
         // Templates & Composition de base
         "studio.template.search" => studio_data::handle_template_search(params),
