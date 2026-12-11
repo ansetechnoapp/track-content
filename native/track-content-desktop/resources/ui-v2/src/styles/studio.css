@@ -1,16 +1,8 @@
-/* Track Content Desktop UI v2 — Point d'entrée CSS du Studio & Ateliers.
- * Découpé par domaine fonctionnel tout en conservant l'ordre exact de cascade :
- *   1. studio-layout.css          : châssis 3 colonnes, lecteur central, cartes & tiroirs
- *   2. studio-timeline.css        : timeline multipiste, règle, clips, zone de travail & menus
- *   3. studio-comparison.css      : vue Comparaison (.cmp-*)
- *   4. studio-code-artefacts.css  : vue Code & Artefacts (.ca-*)
+/* Track Content Desktop UI v2 — styles de base du Studio.
+ * Les feuilles des vues secondaires sont importées par leurs composants et chargées à la demande.
  */
 
 @import './studio-layout.css';
-@import './studio-motion-workspace.css';
 @import './studio-preview.css';
 @import './studio-preview-l2.css';
-@import './studio-video-review.css';
 @import './studio-timeline.css';
-@import './studio-comparison.css';
-@import './studio-code-artefacts.css';

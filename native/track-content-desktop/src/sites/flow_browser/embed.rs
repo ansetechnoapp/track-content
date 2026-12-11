@@ -1288,6 +1288,25 @@ impl Drop for Component {
     }
 }
 
+fn configure_ipc_socket(
+    socket: &TcpStream,
+    read_timeout: Duration,
+    write_timeout: Duration,
+) -> Result<(), String> {
+    // On Windows, accepted sockets can inherit non-blocking mode from their listener.
+    // Reset it so socket timeouts work instead of making reads spin on WouldBlock.
+    socket
+        .set_nonblocking(false)
+        .map_err(|error| error.to_string())?;
+    socket
+        .set_read_timeout(Some(read_timeout))
+        .map_err(|error| error.to_string())?;
+    socket
+        .set_write_timeout(Some(write_timeout))
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 fn communicate(
     listener: TcpListener,
     token: String,
@@ -1337,12 +1356,11 @@ fn communicate(
         let started = started.get_or_insert_with(Instant::now);
         match listener.accept() {
             Ok((mut candidate, _)) => {
-                candidate
-                    .set_read_timeout(Some(Duration::from_secs(2)))
-                    .map_err(|e| e.to_string())?;
-                candidate
-                    .set_write_timeout(Some(Duration::from_secs(2)))
-                    .map_err(|e| e.to_string())?;
+                configure_ipc_socket(
+                    &candidate,
+                    Duration::from_secs(2),
+                    Duration::from_secs(2),
+                )?;
                 let mut hello = Vec::new();
                 let mut byte = [0];
                 while hello.len() <= MAX_MESSAGE {
@@ -1404,9 +1422,11 @@ fn communicate(
         }
         std::thread::sleep(Duration::from_millis(30));
     };
-    socket
-        .set_read_timeout(Some(Duration::from_millis(30)))
-        .map_err(|e| e.to_string())?;
+    configure_ipc_socket(
+        &socket,
+        Duration::from_millis(30),
+        Duration::from_secs(2),
+    )?;
     for command in pending {
         write_command(&mut socket, &command)?;
     }
@@ -1455,11 +1475,10 @@ fn communicate(
                     return Err("Événement CEF trop grand.".into());
                 }
             }
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
             Err(e) => return Err(format!("Connexion CEF interrompue : {e}")),
         }
     }
@@ -1478,13 +1497,13 @@ fn write_command(socket: &mut TcpStream, command: &Command) -> Result<(), String
 mod tests {
     use super::protocol::PROTOCOL_VERSION;
     use super::{
-        Command, Event, authenticated_hello_matches, communicate, hash_file,
-        new_attempt_log_directory, validate_runtime,
+        Command, Event, authenticated_hello_matches, communicate, configure_ipc_socket,
+        hash_file, new_attempt_log_directory, validate_runtime,
     };
     use std::{
         collections::VecDeque,
         fs,
-        io::{BufRead, BufReader, Write},
+        io::{BufRead, BufReader, Read, Write},
         net::{TcpListener, TcpStream},
         sync::{
             Arc,
@@ -1492,8 +1511,49 @@ mod tests {
             mpsc,
         },
         thread,
-        time::Duration,
+        time::{Duration, Instant},
     };
+
+    #[test]
+    fn accepted_ipc_socket_is_blocking_and_respects_read_timeout() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind listener");
+        listener
+            .set_nonblocking(true)
+            .expect("set listener nonblocking");
+        let client =
+            TcpStream::connect(listener.local_addr().expect("listener address")).expect("connect");
+        let (mut candidate, _) = loop {
+            match listener.accept() {
+                Ok(connection) => break connection,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                Err(error) => panic!("accept client: {error}"),
+            }
+        };
+        configure_ipc_socket(
+            &candidate,
+            Duration::from_millis(45),
+            Duration::from_secs(2),
+        )
+        .expect("configure accepted socket");
+
+        let mut buffer = [0; 1];
+        let started = Instant::now();
+        let error = candidate
+            .read(&mut buffer)
+            .expect_err("read should time out while the client is idle");
+
+        assert!(
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            ),
+            "unexpected read error: {error}"
+        );
+        assert!(started.elapsed() >= Duration::from_millis(25));
+        drop(client);
+    }
 
     #[test]
     fn queued_download_events_survive_navigation_event_bursts() {

@@ -26,6 +26,7 @@ pub(super) struct AgentLiveBridge {
     workspace: AgentWorkspace,
     last_poll_at: Option<Instant>,
     deferred_ui_request: Option<(PendingRequest, i64)>,
+    last_published_status: Option<(bool, u64, i64, usize, Option<String>)>,
     osr_leases: super::agent_live_osr::CanvasRendererLeaseManager,
 }
 
@@ -47,8 +48,15 @@ impl AgentLiveBridge {
             workspace,
             last_poll_at: None,
             deferred_ui_request: None,
+            last_published_status: None,
             osr_leases: super::agent_live_osr::CanvasRendererLeaseManager::default(),
         }
+    }
+
+    pub(super) fn needs_fast_tick(&self) -> bool {
+        self.deferred_ui_request.is_some()
+            || self.workspace.pending_completion.is_some()
+            || self.workspace.pending_actor_decision.is_some()
     }
 
     pub(super) fn poll(
@@ -83,21 +91,7 @@ impl AgentLiveBridge {
             }
         }
 
-        let snapshot = build_live_state_snapshot(
-            bridge,
-            sites,
-            hyperframes,
-            host_rect,
-            pixels_per_point,
-        );
-
-        bridge.set_agent_live_status(json!({
-            "running": self.workspace.actor.is_some(),
-            "generation": self.workspace.actor_generation,
-            "cursor": self.workspace.cursor,
-            "messages_count": self.workspace.messages.len(),
-            "error": self.workspace.error,
-        }));
+        let mut cached_snapshot: Option<Value> = None;
 
         if let Some((generation, pending)) = self.workspace.pending_actor_decision.take()
             && generation == self.workspace.actor_generation
@@ -130,6 +124,9 @@ impl AgentLiveBridge {
             || self.workspace.pending_completion.is_some();
 
         if should_poll && let Some(actor) = self.workspace.actor.as_ref() {
+                let snapshot = cached_snapshot.get_or_insert_with(|| {
+                    build_live_state_snapshot(bridge, sites, hyperframes, host_rect, pixels_per_point)
+                });
             let _ = actor.poll(
                 snapshot.clone(),
                 self.workspace.blocks_agent_queue(),
@@ -219,10 +216,19 @@ impl AgentLiveBridge {
                     expires_at_ms,
                 } => {
                     if generation == self.workspace.actor_generation {
+                        let snapshot = cached_snapshot.get_or_insert_with(|| {
+                            build_live_state_snapshot(
+                                bridge,
+                                sites,
+                                hyperframes,
+                                host_rect,
+                                pixels_per_point,
+                            )
+                        });
                         let decision = execute_live_request(
                             request,
                             expires_at_ms,
-                            &snapshot,
+                            snapshot,
                             bridge,
                             sites,
                             wakeup,
@@ -242,6 +248,24 @@ impl AgentLiveBridge {
                     }
                 }
             }
+        }
+
+        let status_key = (
+            self.workspace.actor.is_some(),
+            self.workspace.actor_generation,
+            self.workspace.cursor,
+            self.workspace.messages.len(),
+            self.workspace.error.clone(),
+        );
+        if self.last_published_status.as_ref() != Some(&status_key) {
+            bridge.set_agent_live_status(json!({
+                "running": status_key.0,
+                "generation": status_key.1,
+                "cursor": status_key.2,
+                "messages_count": status_key.3,
+                "error": status_key.4,
+            }));
+            self.last_published_status = Some(status_key);
         }
     }
 

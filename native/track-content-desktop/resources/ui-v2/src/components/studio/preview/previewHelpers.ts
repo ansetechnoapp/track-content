@@ -5,6 +5,27 @@ import { evaluateStageLightAt } from '../motion-workspace/motionStageWorldsHelpe
 
 export type FramingMode = 'fit' | 'fill' | 'blur' | 'solid_color';
 
+export function boxStyleCss(box: TextClipBoxStyle | null | undefined, scale: number): string {
+  if (!box) return '';
+  const parts: string[] = [];
+  if (box.background_color_hex) parts.push(`background:${box.background_color_hex};`);
+  if (box.border_color_hex) {
+    const bw = Math.max(1, (box.border_width_px ?? 2) * scale);
+    parts.push(`border:${bw}px solid ${box.border_color_hex};`);
+  }
+  if (box.corner_radius_px != null) {
+    parts.push(`border-radius:${Math.max(2, box.corner_radius_px * scale)}px;`);
+  }
+  if (box.padding_x_px != null || box.padding_y_px != null) {
+    const px = Math.max(4, (box.padding_x_px ?? 12) * scale);
+    const py = Math.max(2, (box.padding_y_px ?? 6) * scale);
+    parts.push(`padding:${py}px ${px}px;`);
+  }
+  if (box.width_percent != null) parts.push(`width:${box.width_percent}%;`);
+  if (box.height_percent != null) parts.push(`min-height:${box.height_percent}%;`);
+  return parts.join(' ');
+}
+
 export function isVisualFramingClip(comp: ExtendedComposition | null, clipId: string): boolean {
   if (!comp || !clipId) return false;
   return (

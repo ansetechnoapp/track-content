@@ -6,6 +6,7 @@ pub mod drive;
 pub mod home;
 pub mod browser;
 pub(crate) mod cli_notify;
+mod embedded_ui;
 pub mod hyperframes;
 pub mod protocol;
 pub mod studio_audio;
@@ -50,7 +51,6 @@ use ws::EventHub;
 use browser::{BrowserUiCommand, SharedBrowserHostState};
 use hyperframes::SharedHyperframesHostState;
 
-const EMBEDDED_INDEX_HTML: &str = include_str!("../../resources/ui-v2/dist/index.html");
 const MAX_MEDIA_CHUNK_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_DROPPED_MEDIA_BYTES: u64 = 512 * 1024 * 1024;
 
@@ -212,6 +212,10 @@ impl UiBridgeServer {
 
     pub fn context(&self) -> Arc<handlers::BridgeContext> {
         Arc::clone(&self.context)
+    }
+
+    pub(crate) fn attach_host_wakeup(&self, wakeup: crate::host_window::HostWakeup) {
+        self.context.set_host_wakeup(wakeup);
     }
 
     pub fn hub(&self) -> Arc<EventHub> {
@@ -665,26 +669,29 @@ fn handle_connection(
     }
 
     if method == "GET" && (path == "/" || path == "/index.html") {
-        let html = dist_root
-            .and_then(|root| fs::read_to_string(root.join("index.html")).ok())
-            .unwrap_or_else(|| EMBEDDED_INDEX_HTML.to_owned());
-        let _ = write_http_response(
+        let bytes = dist_root
+            .and_then(|root| fs::read(root.join("index.html")).ok())
+            .unwrap_or_else(|| embedded_ui::index_html().to_vec());
+        let _ = write_http_response_with_cache(
             &mut out,
             200,
             "OK",
             "text/html; charset=utf-8",
-            html.as_bytes(),
+            "no-cache",
+            &bytes,
         );
         return;
     }
 
     if method == "GET"
         && let Some(rel) = path.strip_prefix('/')
-        && let Some(root) = dist_root
-        && let Some(bytes) = read_safe_dist_asset(root, rel)
+        && let Some(bytes) = dist_root
+            .and_then(|root| embedded_ui::read_safe_dist_asset(root, rel))
+            .or_else(|| embedded_ui::asset(rel).map(|bytes| bytes.to_vec()))
     {
-        let mime = content_type_for_path(rel);
-        let _ = write_http_response(&mut out, 200, "OK", mime, &bytes);
+        let mime = embedded_ui::content_type_for_path(rel);
+        let cache_control = embedded_ui::cache_control_for_asset(rel);
+        let _ = write_http_response_with_cache(&mut out, 200, "OK", mime, cache_control, &bytes);
         return;
     }
 
@@ -859,7 +866,7 @@ fn serve_local_media(
         return;
     };
     let total = meta.len();
-    let mime = content_type_for_path(&resolved.to_string_lossy());
+    let mime = embedded_ui::content_type_for_path(&resolved.to_string_lossy());
 
     if let Some((start, end)) = parse_byte_range(range_header, total) {
         let capped_end = end.min(start.saturating_add(MAX_MEDIA_CHUNK_BYTES - 1)).min(total - 1);
@@ -997,63 +1004,6 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
-fn read_safe_dist_asset(root: &Path, rel: &str) -> Option<Vec<u8>> {
-    if rel.is_empty() || rel.contains("..") || rel.contains(':') || rel.contains('\\') {
-        return None;
-    }
-    let canonical_root = root.canonicalize().ok()?;
-    let candidate = canonical_root.join(rel).canonicalize().ok()?;
-    if !candidate.starts_with(&canonical_root) || !candidate.is_file() {
-        return None;
-    }
-    fs::read(candidate).ok()
-}
-
-fn content_type_for_path(path: &str) -> &'static str {
-    let lower = path.to_ascii_lowercase();
-    if lower.ends_with(".js") || lower.ends_with(".mjs") {
-        "application/javascript; charset=utf-8"
-    } else if lower.ends_with(".css") {
-        "text/css; charset=utf-8"
-    } else if lower.ends_with(".svg") {
-        "image/svg+xml"
-    } else if lower.ends_with(".json") {
-        "application/json; charset=utf-8"
-    } else if lower.ends_with(".woff2") {
-        "font/woff2"
-    } else if lower.ends_with(".png") {
-        "image/png"
-    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
-        "image/jpeg"
-    } else if lower.ends_with(".webp") {
-        "image/webp"
-    } else if lower.ends_with(".gif") {
-        "image/gif"
-    } else if lower.ends_with(".mp4") || lower.ends_with(".m4v") {
-        "video/mp4"
-    } else if lower.ends_with(".mov") {
-        "video/quicktime"
-    } else if lower.ends_with(".mkv") {
-        "video/x-matroska"
-    } else if lower.ends_with(".avi") {
-        "video/x-msvideo"
-    } else if lower.ends_with(".webm") {
-        "video/webm"
-    } else if lower.ends_with(".mp3") {
-        "audio/mpeg"
-    } else if lower.ends_with(".wav") {
-        "audio/wav"
-    } else if lower.ends_with(".m4a") || lower.ends_with(".aac") {
-        "audio/mp4"
-    } else if lower.ends_with(".ogg") || lower.ends_with(".opus") {
-        "audio/ogg"
-    } else if lower.ends_with(".flac") {
-        "audio/flac"
-    } else {
-        "application/octet-stream"
-    }
-}
-
 fn write_http_response(
     stream: &mut TcpStream,
     status: u16,
@@ -1061,9 +1011,20 @@ fn write_http_response(
     content_type: &str,
     body: &[u8],
 ) -> std::io::Result<()> {
+    write_http_response_with_cache(stream, status, reason, content_type, "no-store", body)
+}
+
+fn write_http_response_with_cache(
+    stream: &mut TcpStream,
+    status: u16,
+    reason: &str,
+    content_type: &str,
+    cache_control: &str,
+    body: &[u8],
+) -> std::io::Result<()> {
     let header = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Content-Type, X-Ui-Token\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-        body.len()
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Content-Type, X-Ui-Token\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nCache-Control: {cache_control}\r\nConnection: close\r\n\r\n",
+        body.len(),
     );
     stream.write_all(header.as_bytes())?;
     stream.write_all(body)?;
@@ -1082,11 +1043,51 @@ mod tests {
     use std::net::TcpStream;
     use std::sync::mpsc;
 
+    fn http_get(port: u16, path: &str) -> String {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect HTTP bridge");
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        )
+        .expect("write HTTP request");
+        let mut response = String::new();
+        stream
+            .read_to_string(&mut response)
+            .expect("read HTTP response");
+        response
+    }
+
     #[test]
     fn sanitize_drop_filename_strips_traversal_and_unsafe_chars() {
         assert_eq!(sanitize_drop_filename("../../rush été 01.mp4"), "rush__t__01.mp4");
         assert!(sanitize_drop_filename("C:\\Users\\demo\\clip.png").ends_with("clip.png"));
         assert_eq!(sanitize_drop_filename("..."), "media.bin");
+    }
+
+    #[test]
+    fn embedded_ui_http_serves_index_and_referenced_javascript_with_cache_headers() {
+        let server = UiBridgeServer::start_ephemeral().expect("start ephemeral bridge");
+        let index_response = http_get(server.port, "/");
+        assert!(index_response.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(
+            index_response
+                .to_ascii_lowercase()
+                .contains("cache-control: no-cache\r\n")
+        );
+        let (headers, html) = index_response
+            .split_once("\r\n\r\n")
+            .expect("HTTP response headers");
+
+        let js_path = super::embedded_ui::javascript_asset_path(html);
+        let js_response = http_get(server.port, &js_path);
+        assert!(js_response.starts_with("HTTP/1.1 200 OK\r\n"));
+        let js_headers = js_response
+            .split_once("\r\n\r\n")
+            .map(|(headers, _)| headers)
+            .expect("JavaScript response headers");
+        assert!(headers.contains("Cache-Control: no-cache\r\n"));
+        assert!(js_headers.contains("Content-Type: application/javascript; charset=utf-8\r\n"));
+        assert!(js_headers.contains("Cache-Control: public, max-age=31536000, immutable\r\n"));
     }
 
     #[test]

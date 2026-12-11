@@ -1,11 +1,45 @@
     use super::{
-        build_live_state_snapshot, execute_live_request, map_destination_to_screen,
-        map_screen_to_destination, map_studio_view,
+        AgentLiveBridge, AgentWorkspace, build_live_state_snapshot, execute_live_request,
+        map_destination_to_screen, map_screen_to_destination, map_studio_view,
     };
     use crate::agent_runtime::actor::UiDecision;
     use crate::agent_runtime::contract::{Command, Request as PendingRequest};
     use crate::host_window::{HostRect, HostWakeup};
     use crate::ui_bridge::UiBridgeServer;
+
+    fn test_pending_request() -> PendingRequest {
+        PendingRequest {
+            schema_version: 1,
+            request_id: "fast-tick-test".to_owned(),
+            agent_id: "agent-test".to_owned(),
+            session_id: "session-test".to_owned(),
+            expected_project_id: None,
+            timeout_ms: 500,
+            command: Command::Navigate {
+                destination: "home".to_owned(),
+            },
+        }
+    }
+
+    #[test]
+    fn agent_live_fast_tick_only_tracks_pending_work() {
+        let mut live = AgentLiveBridge {
+            workspace: AgentWorkspace::default(),
+            last_poll_at: None,
+            deferred_ui_request: None,
+            last_published_status: None,
+            osr_leases: crate::ui_v2::agent_live_osr::CanvasRendererLeaseManager::default(),
+        };
+        assert!(!live.needs_fast_tick());
+
+        live.deferred_ui_request = Some((test_pending_request(), i64::MAX));
+        assert!(live.needs_fast_tick());
+        live.deferred_ui_request = None;
+
+        live.workspace.pending_completion =
+            Some((test_pending_request(), Ok(serde_json::json!({}))));
+        assert!(live.needs_fast_tick());
+    }
 
     fn run_test_req(
         req: PendingRequest,

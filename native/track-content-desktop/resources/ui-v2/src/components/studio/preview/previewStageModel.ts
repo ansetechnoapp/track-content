@@ -25,6 +25,11 @@ export interface StageVisualLayer {
   sourceInUs: number;
 }
 
+export function isActiveAtPlayhead(t: number, startUs: number, durationUs: number): boolean {
+  if (durationUs <= 0) return false;
+  return t >= startUs && t < startUs + durationUs;
+}
+
 export function resolveDraftNumber(
   draft: LiveTransformDraft | null,
   clipId: string,

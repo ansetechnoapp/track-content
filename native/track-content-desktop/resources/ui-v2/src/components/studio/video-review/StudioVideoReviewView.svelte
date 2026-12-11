@@ -5,6 +5,7 @@
   import VideoReviewModals from './VideoReviewModals.svelte';
   import { videoReview } from '../../../lib/videoReviewStore.svelte';
   import { VIDEO_REVIEW_COLUMNS_MIN_WIDTH, VIDEO_REVIEW_LAYOUT } from '../../../lib/catalog';
+  import '../../../styles/studio-video-review.css';
 
   let width = $state(0);
   let height = $state(0);

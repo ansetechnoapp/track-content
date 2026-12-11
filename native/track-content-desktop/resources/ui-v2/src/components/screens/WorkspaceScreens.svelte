@@ -1,23 +1,25 @@
 <script lang="ts">
   import { app } from '../../lib/state.svelte';
-  import HomeScreen from './home/HomeScreen.svelte';
-  import AgentScriptsScreen from './scripts/AgentScriptsScreen.svelte';
-  import SettingsScreen from './settings/SettingsScreen.svelte';
-  import ProjectsScreen from './ProjectsScreen.svelte';
+  import AsyncView from '../AsyncView.svelte';
+
+  const loadHomeScreen = () => import('./home/HomeScreen.svelte');
+  const loadSettingsScreen = () => import('./settings/SettingsScreen.svelte');
+  const loadAgentScriptsScreen = () => import('./scripts/AgentScriptsScreen.svelte');
+  const loadProjectsScreen = () => import('./ProjectsScreen.svelte');
 </script>
 
 <div class="page-scroll">
   {#if app.screen === 'home'}
-    <HomeScreen />
+    <AsyncView loader={loadHomeScreen} />
 
   {:else if app.screen === 'settings'}
-    <SettingsScreen />
+    <AsyncView loader={loadSettingsScreen} />
 
   {:else if app.screen === 'agent_scripts'}
-    <AgentScriptsScreen />
+    <AsyncView loader={loadAgentScriptsScreen} />
 
   {:else if app.screen === 'projects' || app.screen === 'import'}
-    <ProjectsScreen />
+    <AsyncView loader={loadProjectsScreen} />
 
   {:else}
     <div class="page-header">

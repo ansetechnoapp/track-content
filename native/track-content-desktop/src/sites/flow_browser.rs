@@ -529,6 +529,21 @@ fn sessions_catalog_path() -> Result<PathBuf, String> {
 }
 
 impl FlowBrowser {
+    pub(super) fn presentation_phase_label(&self) -> &'static str {
+        if self.error_feedback.is_some() {
+            return "error";
+        }
+        match self
+            .session
+            .as_ref()
+            .map(|session| session.component.presentation_phase())
+        {
+            Some(embed::protocol::PresentationPhase::Visible) => "visible",
+            Some(embed::protocol::PresentationPhase::Preparing) => "preparing",
+            _ => "hidden",
+        }
+    }
+
     fn poll_catalog_io(&mut self, ctx: &HostWakeup) {
         if let Some(task) = self.catalog_io_task.as_mut() {
             match task.try_take() {
@@ -912,11 +927,7 @@ impl FlowBrowser {
                 "importBlockReason": target.import_block_reason
             })
         });
-        let presentation_phase = self
-            .session
-            .as_ref()
-            .map(|session| session.component.presentation_phase())
-            .unwrap_or(embed::protocol::PresentationPhase::Hidden);
+        let presentation_phase = self.presentation_phase_label();
         serde_json::json!({
             "controlled": self.controlled,
             "pending_open": self.pending_open,

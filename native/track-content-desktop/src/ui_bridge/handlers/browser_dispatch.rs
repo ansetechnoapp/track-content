@@ -226,5 +226,8 @@ pub(super) fn dispatch(
         }
         _ => return None,
     };
+    if method != "browser.state" && result.is_ok() {
+        context.notify_host_wakeup();
+    }
     Some(result)
 }

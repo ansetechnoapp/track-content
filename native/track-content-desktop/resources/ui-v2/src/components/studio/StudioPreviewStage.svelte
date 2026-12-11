@@ -4,22 +4,19 @@
   import { bridge } from '../../lib/ipc';
   import { app } from '../../lib/state.svelte';
   import { formatTimecode, studio, type TextTreatmentEntry } from '../../lib/studio.svelte';
-  import type { TextClipBoxStyle } from '../../lib/types';
-  import ExpandedPreviewScrubber from './preview/ExpandedPreviewScrubber.svelte';
+  import AsyncView from '../AsyncView.svelte';
   import PreviewGuidesOverlay from './preview/PreviewGuidesOverlay.svelte';
   import MotionStageAtmosphereOverlay from './motion-workspace/MotionStageAtmosphereOverlay.svelte';
   import PreviewHeaderBar from './preview/PreviewHeaderBar.svelte';
   import { applyStageOverlayEvaluation, applyStageVisualEvaluation } from './motion-workspace/motionStageHelpers';
   import PreviewTransformOverlay from './preview/PreviewTransformOverlay.svelte';
-  import MotionVectorCanvasOverlay from './motion-workspace/MotionVectorCanvasOverlay.svelte';
-  import MotionMaskOverlay from './motion-workspace/MotionMaskOverlay.svelte';
-  import MotionPathOverlay from './motion-workspace/MotionPathOverlay.svelte';
   import { applyCamera25dTransform, type LiveCamera25dPreview } from './motion-workspace/motionSuperpowersHelpers';
   import { motionWorkspace } from '../../lib/motionWorkspace.svelte';
   import type { CompositionClipMask, VectorRigSpec } from '../../lib/types';
   import PreviewTransportBar from './preview/PreviewTransportBar.svelte';
   import {
     buildAudioPlaybackSpecs,
+    boxStyleCss,
     buildTextTreatmentCss,
     computeClipEffectsStyle,
     computeSlowZoomScale,
@@ -34,6 +31,7 @@
   import {
     buildStageCanvasBoxes,
     captureStageFramePng,
+    isActiveAtPlayhead,
     resolveDraftNumber,
     type StageVisualLayer,
   } from './preview/previewStageModel';
@@ -77,6 +75,11 @@
     liveCamera25d?: LiveCamera25dPreview | null;
     onCanvasToolPointerDown?: (coords: { xPercent: number; yPercent: number; shiftKey: boolean }) => void;
   } = $props();
+
+  const loadMotionVectorCanvasOverlay = () => import('./motion-workspace/MotionVectorCanvasOverlay.svelte');
+  const loadMotionMaskOverlay = () => import('./motion-workspace/MotionMaskOverlay.svelte');
+  const loadMotionPathOverlay = () => import('./motion-workspace/MotionPathOverlay.svelte');
+  const loadExpandedPreviewScrubber = () => import('./preview/ExpandedPreviewScrubber.svelte');
 
   let stageFrameEl = $state<HTMLElement | null>(null);
   let stageWidthPx = $state(640);
@@ -267,11 +270,6 @@
   function trackZIndex(trackId: string): number {
     const idx = trackIndexMap.get(trackId) ?? 0;
     return Math.max(1, trackCount - idx + 2);
-  }
-
-  function isActiveAtPlayhead(t: number, startUs: number, durationUs: number): boolean {
-    if (durationUs <= 0) return false;
-    return t >= startUs && t < startUs + durationUs;
   }
 
   const visibleTrackIds = $derived(
@@ -646,27 +644,6 @@
       }
     }
   });
-
-  function boxStyleCss(box: TextClipBoxStyle | null | undefined, scale: number): string {
-    if (!box) return '';
-    const parts: string[] = [];
-    if (box.background_color_hex) parts.push(`background:${box.background_color_hex};`);
-    if (box.border_color_hex) {
-      const bw = Math.max(1, (box.border_width_px ?? 2) * scale);
-      parts.push(`border:${bw}px solid ${box.border_color_hex};`);
-    }
-    if (box.corner_radius_px != null) {
-      parts.push(`border-radius:${Math.max(2, box.corner_radius_px * scale)}px;`);
-    }
-    if (box.padding_x_px != null || box.padding_y_px != null) {
-      const px = Math.max(4, (box.padding_x_px ?? 12) * scale);
-      const py = Math.max(2, (box.padding_y_px ?? 6) * scale);
-      parts.push(`padding:${py}px ${px}px;`);
-    }
-    if (box.width_percent != null) parts.push(`width:${box.width_percent}%;`);
-    if (box.height_percent != null) parts.push(`min-height:${box.height_percent}%;`);
-    return parts.join(' ');
-  }
 
   function bindVideoEl(node: HTMLVideoElement, clipId: string) {
     videoRefs[clipId] = node;
@@ -1058,13 +1035,25 @@
         {/if}
 
         {#if isVectorOverlayActive && comp}
-          <MotionVectorCanvasOverlay {comp} {stageFrameEl} activeTool={activeCanvasTool} />
+          <AsyncView
+            loader={loadMotionVectorCanvasOverlay}
+            props={{ comp, stageFrameEl, activeTool: activeCanvasTool }}
+            compact
+          />
         {/if}
         {#if motionWorkspaceMode && interactiveCanvas && showMotionPath && (studio.selectedClipId || motionWorkspace.selectedGroupId) && !isVectorOverlayActive && !isMaskOverlayActive && comp}
-          <MotionPathOverlay {comp} {stageFrameEl} clipId={motionWorkspace.selectedGroupId ?? studio.selectedClipId!} />
+          <AsyncView
+            loader={loadMotionPathOverlay}
+            props={{ comp, stageFrameEl, clipId: motionWorkspace.selectedGroupId ?? studio.selectedClipId! }}
+            compact
+          />
         {/if}
         {#if isMaskOverlayActive && comp}
-          <MotionMaskOverlay {comp} {stageFrameEl} selectedBox={selectedCanvasBox} />
+          <AsyncView
+            loader={loadMotionMaskOverlay}
+            props={{ comp, stageFrameEl, selectedBox: selectedCanvasBox }}
+            compact
+          />
         {/if}
 
         {#if interactiveCanvas && !effectivePanTool && !isDrawToolActive && !isVectorOverlayActive && !isMaskOverlayActive}
@@ -1107,6 +1096,6 @@
 </div>
 
 {#if expandedMode}
-  <ExpandedPreviewScrubber {fps} />
+  <AsyncView loader={loadExpandedPreviewScrubber} props={{ fps }} compact />
 {/if}
 <PreviewTransportBar {expandedMode} {expandedTimeline} {compactMode} {fps} />

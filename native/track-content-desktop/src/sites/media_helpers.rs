@@ -1067,6 +1067,17 @@ impl Default for Workspace {
 }
 
 impl Workspace {
+    pub fn browser_presentation_phase(&self) -> &'static str {
+        #[cfg(windows)]
+        {
+            self.flow_browser.presentation_phase_label()
+        }
+        #[cfg(not(windows))]
+        {
+            "hidden"
+        }
+    }
+
     pub(crate) fn toggle_browser_workspace_rail(&mut self) {
         self.browser_workspace_rail_collapsed = !self.browser_workspace_rail_collapsed;
     }

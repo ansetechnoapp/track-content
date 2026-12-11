@@ -45,6 +45,13 @@ const SWP_NOOWNERZORDER: u32 = 0x0200;
 const WM_ERASEBKGND: u32 = 0x0014;
 #[cfg(windows)]
 const HWND_TOP: HWND = std::ptr::null_mut();
+#[cfg(windows)]
+const HWND_BOTTOM: HWND = 1isize as HWND;
+
+#[cfg(windows)]
+fn was_masked(last_clip: Option<PixelRect>) -> bool {
+    last_clip.is_none_or(|clip| !clip.is_non_empty())
+}
 
 #[cfg(windows)]
 #[repr(C)]
@@ -178,6 +185,16 @@ impl HasWindowHandle for HostSlotWindowHandle {
 }
 
 #[cfg(windows)]
+pub(crate) fn handle_or_parent<'a>(
+    slot: &'a Option<HostSlotWindowHandle>,
+    parent: &'a dyn HasWindowHandle,
+) -> &'a dyn HasWindowHandle {
+    slot.as_ref()
+        .map(|handle| handle as &dyn HasWindowHandle)
+        .unwrap_or(parent)
+}
+
+#[cfg(windows)]
 #[derive(Default)]
 pub(crate) struct HostCefSlot {
     hwnd: usize,
@@ -301,11 +318,56 @@ impl HostCefSlot {
         self.visible = false;
     }
 
+    /// Keeps the slot WS_VISIBLE so CEF's `IsWindowVisible(parent)` stays true
+    /// during `Preparing` or transient UI menus, while clipping its surface to
+    /// an empty 0x0 region behind WebView2.
+    pub(crate) fn mask_behind_webview_sync(&mut self) {
+        if self.hwnd == 0 {
+            return;
+        }
+        let hwnd = self.hwnd as HWND;
+        let empty_clip = PixelRect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if self.last_clip != Some(empty_clip) {
+            let rgn = unsafe { CreateRectRgn(0, 0, 0, 0) };
+            if !rgn.is_null() {
+                // SAFETY: SetWindowRgn takes ownership of `rgn` only on success.
+                if unsafe { SetWindowRgn(hwnd, rgn, 1) } != 0 {
+                    self.last_clip = Some(empty_clip);
+                } else {
+                    unsafe {
+                        let _ = DeleteObject(rgn);
+                    }
+                }
+            }
+        }
+        unsafe {
+            if IsWindowVisible(hwnd) == 0 {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            }
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_BOTTOM,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+        }
+        self.visible = true;
+    }
+
     pub(crate) fn show_clipped_sync(&mut self, clip: PixelRect) {
         if self.hwnd == 0 {
             return;
         }
         let hwnd = self.hwnd as HWND;
+        let was_masked = was_masked(self.last_clip);
         if self.last_clip != Some(clip) {
             let rgn = unsafe { CreateRectRgn(clip.left, clip.top, clip.right, clip.bottom) };
             if !rgn.is_null() {
@@ -321,9 +383,11 @@ impl HostCefSlot {
             }
         }
         let was_visible = self.visible && unsafe { IsWindowVisible(hwnd) } != 0;
-        if !was_visible {
+        if !was_visible || was_masked {
             unsafe {
-                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                if !was_visible {
+                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                }
                 let _ = SetWindowPos(
                     hwnd,
                     HWND_TOP,
@@ -336,6 +400,29 @@ impl HostCefSlot {
             }
         }
         self.visible = true;
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::was_masked;
+    use crate::ui_v2::cef_compositor::PixelRect;
+
+    #[test]
+    fn empty_or_unset_clip_requires_topmost_restore() {
+        assert!(was_masked(None));
+        assert!(was_masked(Some(PixelRect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        })));
+        assert!(!was_masked(Some(PixelRect {
+            left: 0,
+            top: 0,
+            right: 1,
+            bottom: 1,
+        })));
     }
 }
 

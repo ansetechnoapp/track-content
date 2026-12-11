@@ -188,5 +188,18 @@ pub fn cli_tools_commands() -> Vec<CommandDescriptor> {
             "Libère le verrou d'une tâche réclamée par un agent.",
             "task-claim release <run-id> <task-id> <agent-id>", &["task-claim release"], &["runs", "task", "release"],
             None, R::Write, H::None, true, false, &[], &["cli.runs.show"], &[], "track-content-desktop --compact task-claim release run_1 task_1 agent_1"),
+        // --- SQLite storage maintenance ---
+        cli("cli.storage.stats", Settings, Inspect, "Statistiques SQLite",
+            "Affiche les tailles, les tables et l’aperçu de rétention de la base locale.",
+            "storage stats", &["storage stats"],
+            &["storage", "sqlite", "db", "stats", "taille", "disque", "vacuum", "performance"],
+            None, R::Read, H::None, true, false, &[], &[], &["cli.storage.compact"],
+            "track-content-desktop --compact storage stats"),
+        cli("cli.storage.compact", Settings, Manage, "Compacter Stockage SQLite",
+            "Prévisualise ou applique la rétention conservatrice de la base locale.",
+            "storage compact [--apply] [--vacuum]", &["storage compact"],
+            &["storage", "sqlite", "compact", "vacuum", "purge", "retention", "performance"],
+            None, R::Write, H::ConfirmFlag, false, true, &[], &["cli.storage.stats"],
+            &["cli.storage.stats"], "track-content-desktop --compact storage compact"),
     ]
 }

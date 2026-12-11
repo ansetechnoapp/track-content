@@ -245,13 +245,33 @@ if ($SkipUiBuild) {
     $pnpmBuildOut = & pnpm --dir $UiV2Dir build 2>&1
     $pnpmBuildExit = $LASTEXITCODE
     $distIndex = Join-Path $UiV2Dir "dist\index.html"
+    $distRoot = Join-Path $UiV2Dir "dist"
+    $distAssetsRoot = Join-Path $distRoot "assets"
     $distExists = Test-Path $distIndex
-    if ($pnpmCheckExit -eq 0 -and $pnpmBuildExit -eq 0 -and $distExists) {
-        $distKb = [Math]::Round((Get-Item $distIndex).Length / 1024.0, 1)
-        Add-GateResult -Gate "6. UI v2 (pnpm check & build)" -Status "PASS" -Summary ("0 svelte-check errors, dist/index.html built ({0} KB)." -f $distKb)
+    $distFiles = @(Get-ChildItem -LiteralPath $distRoot -Recurse -File -ErrorAction SilentlyContinue)
+    $assetFiles = @(Get-ChildItem -LiteralPath $distAssetsRoot -Recurse -File -ErrorAction SilentlyContinue)
+    $jsFiles = @($assetFiles | Where-Object { $_.Extension -ieq ".js" })
+    $entryJsFile = $jsFiles | Where-Object { $_.Name -like "index-*.js" } | Select-Object -First 1
+    if (-not $entryJsFile -and $distExists) {
+        $html = Get-Content -LiteralPath $distIndex -Raw
+        $entryRef = [regex]::Match($html, '(?i)<script[^>]+src=["''](?:\./)?([^"'']+\.js)["'']')
+        if ($entryRef.Success) {
+            $entryPath = Join-Path $distRoot $entryRef.Groups[1].Value.Replace("/", [IO.Path]::DirectorySeparatorChar)
+            if (Test-Path -LiteralPath $entryPath -PathType Leaf) { $entryJsFile = Get-Item -LiteralPath $entryPath }
+        }
+    }
+    $entryJsKb = if ($entryJsFile) { [Math]::Round($entryJsFile.Length / 1024.0, 1) } else { 0 }
+    $largestChunkKb = if ($jsFiles.Count -gt 0) {
+        [Math]::Round((($jsFiles | Sort-Object Length -Descending | Select-Object -First 1).Length) / 1024.0, 1)
+    } else { 0 }
+    $totalDistBytes = [long](($distFiles | Measure-Object -Property Length -Sum).Sum)
+    $totalDistKb = [Math]::Round($totalDistBytes / 1024.0, 1)
+    $chunkCount = $assetFiles.Count
+    if ($pnpmCheckExit -eq 0 -and $pnpmBuildExit -eq 0 -and $distExists -and $jsFiles.Count -gt 0) {
+        Add-GateResult -Gate "6. UI v2 (pnpm check & build)" -Status "PASS" -Summary ("0 svelte-check errors, dist built (entry: {0} KB, largest: {1} KB, total: {2} KB, {3} assets)." -f $entryJsKb, $largestChunkKb, $totalDistKb, $chunkCount)
     } else {
         $details = "=== pnpm check (exit $pnpmCheckExit) ===`n" + (($pnpmCheckOut | Select-Object -Last 30) -join "`n") + "`n=== pnpm build (exit $pnpmBuildExit) ===`n" + (($pnpmBuildOut | Select-Object -Last 30) -join "`n")
-        Add-GateResult -Gate "6. UI v2 (pnpm check & build)" -Status "FAIL" -Summary ("check={0}, build={1}, distExists={2}" -f $pnpmCheckExit, $pnpmBuildExit, $distExists) -Details $details
+        Add-GateResult -Gate "6. UI v2 (pnpm check & build)" -Status "FAIL" -Summary ("check={0}, build={1}, distExists={2}, jsChunks={3}" -f $pnpmCheckExit, $pnpmBuildExit, $distExists, $jsFiles.Count) -Details $details
     }
 }
 

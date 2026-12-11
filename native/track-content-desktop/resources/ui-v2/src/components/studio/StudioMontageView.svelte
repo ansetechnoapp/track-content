@@ -1,15 +1,10 @@
 <script lang="ts">
   import Icon from '../Icon.svelte';
-  import TabSequences from './TabSequences.svelte';
+  import AsyncView from '../AsyncView.svelte';
   import TabMedia from './TabMedia.svelte';
-  import TabText from './TabText.svelte';
-  import TabSkills from './TabSkills.svelte';
-  import TabEffects from './TabEffects.svelte';
-  import TabTemplate from './TabTemplate.svelte';
   import StudioPreviewStage from './StudioPreviewStage.svelte';
   import StudioInspector from './StudioInspector.svelte';
   import StudioTimelineStrip from './StudioTimelineStrip.svelte';
-  import RhythmGeneratorPanel from './rhythm/RhythmGeneratorPanel.svelte';
   import {
     COMPOSITION_COMPACT_PANES,
     COMPOSITION_LIBRARY_TAB,
@@ -24,6 +19,13 @@
   import { app } from '../../lib/state.svelte';
   import { studio } from '../../lib/studio.svelte';
   import { tooltip } from '../../lib/tooltip';
+
+  const loadTabSequences = () => import('./TabSequences.svelte');
+  const loadTabText = () => import('./TabText.svelte');
+  const loadTabSkills = () => import('./TabSkills.svelte');
+  const loadTabEffects = () => import('./TabEffects.svelte');
+  const loadTabTemplate = () => import('./TabTemplate.svelte');
+  const loadRhythmGeneratorPanel = () => import('./rhythm/RhythmGeneratorPanel.svelte');
 
   let { mode = 'montage' }: { mode?: 'montage' | 'timeline' | 'rhythm' } = $props();
   let rootEl = $state<HTMLElement | null>(null);
@@ -255,19 +257,19 @@
 
         <div class="studio-island-body">
           {#if rhythmView}
-            <RhythmGeneratorPanel />
+            <AsyncView loader={loadRhythmGeneratorPanel} compact />
           {:else if studio.leftTab === 'Séquences'}
-            <TabSequences />
+            <AsyncView loader={loadTabSequences} compact />
           {:else if studio.leftTab === 'Médias'}
             <TabMedia />
           {:else if studio.leftTab === 'Texte'}
-            <TabText />
+            <AsyncView loader={loadTabText} compact />
           {:else if studio.leftTab === 'Skills'}
-            <TabSkills />
+            <AsyncView loader={loadTabSkills} compact />
           {:else if studio.leftTab === 'Effects'}
-            <TabEffects />
+            <AsyncView loader={loadTabEffects} compact />
           {:else if studio.leftTab === 'Template'}
-            <TabTemplate />
+            <AsyncView loader={loadTabTemplate} compact />
           {/if}
         </div>
 

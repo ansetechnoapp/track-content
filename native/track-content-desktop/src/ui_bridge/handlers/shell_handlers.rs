@@ -287,6 +287,7 @@ pub(super) fn handle_window_command(
             format!("Canal fenêtre indisponible : {error}"),
         )
     })?;
+    context.notify_host_wakeup();
     Ok(json!({ "dispatched": action }))
 }
 
@@ -337,6 +338,7 @@ pub(super) fn handle_set_screen(
         state.active_screen = screen.to_owned();
         state.active_studio_view.clone()
     };
+    context.notify_host_wakeup();
     let payload = json!({
         "activeScreen": screen,
         "activeStudioView": studio_view,
@@ -364,6 +366,7 @@ pub(super) fn handle_set_studio_view(
         state.active_screen = "editing_studio".to_owned();
         state.active_studio_view = view.to_owned();
     }
+    context.notify_host_wakeup();
     let payload = json!({
         "activeScreen": "editing_studio",
         "activeStudioView": view,

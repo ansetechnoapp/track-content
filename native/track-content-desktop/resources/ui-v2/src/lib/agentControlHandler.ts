@@ -2,7 +2,6 @@ import { bridge } from './ipc';
 import { app } from './state.svelte';
 import { studio } from './studio.svelte';
 import { timelineViewport } from './studio/timelineViewport.svelte';
-import { comparison } from './comparison.svelte';
 
 export function normalizeWorkPanelTab(tab: string | undefined): string {
   const raw = (tab ?? '').trim();
@@ -219,7 +218,8 @@ function handleStudioPanels(cmd: Record<string, unknown>) {
   return { status: 'applied' };
 }
 
-function handleStudioReviewControl(cmd: Record<string, unknown>) {
+async function handleStudioReviewControl(cmd: Record<string, unknown>) {
+  const { comparison } = await import('./comparison.svelte');
   if (typeof cmd.visible_count === 'number') comparison.visibleCount = cmd.visible_count;
   if (typeof cmd.focused_slot === 'number') comparison.focusedSlot = cmd.focused_slot;
   if (typeof cmd.mute_montage_on_example_audio === 'boolean') {

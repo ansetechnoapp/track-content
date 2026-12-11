@@ -1,11 +1,13 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
-  import WorkPanelDossier from './WorkPanelDossier.svelte';
-  import WorkPanelMediaViewer from './WorkPanelMediaViewer.svelte';
-  import NavigatorWorkspace from './browser/NavigatorWorkspace.svelte';
+  import AsyncView from './AsyncView.svelte';
   import { bridge } from '../lib/ipc';
   import { app } from '../lib/state.svelte';
   import { WORK_PANEL_TABS } from '../lib/catalog';
+
+  const loadNavigatorWorkspace = () => import('./browser/NavigatorWorkspace.svelte');
+  const loadWorkPanelDossier = () => import('./WorkPanelDossier.svelte');
+  const loadWorkPanelMediaViewer = () => import('./WorkPanelMediaViewer.svelte');
 
   // Onglets Terminal multi-sessions reliés au PTY natif (work_panel.terminal.*)
   let terminalTabs = $state<Array<{ id: string; title: string; log: string[]; input: string; busy: boolean }>>([
@@ -224,7 +226,7 @@
             <div class="studio-card-desc">HyperFrames Studio utilise la WebView intégrée. Le navigateur partagé sera disponible après avoir quitté cette section.</div>
           </div>
         {:else}
-          <NavigatorWorkspace mode="dock" />
+          <AsyncView loader={loadNavigatorWorkspace} props={{ mode: 'dock' }} compact />
         {/if}
 
       {:else if app.workPanelActiveTab === 'terminal'}
@@ -277,7 +279,7 @@
         {/each}
 
       {:else if app.workPanelActiveTab === 'artifact_preview' || app.workPanelActiveTab === 'media_viewer'}
-        <WorkPanelMediaViewer />
+        <AsyncView loader={loadWorkPanelMediaViewer} compact />
 
       {:else if app.workPanelActiveTab === 'journal'}
         <div class="wp-section-head">
@@ -323,7 +325,7 @@
         {/if}
 
       {:else if app.workPanelActiveTab === 'dossier'}
-        <WorkPanelDossier />
+        <AsyncView loader={loadWorkPanelDossier} compact />
       {/if}
     </div>
   </section>

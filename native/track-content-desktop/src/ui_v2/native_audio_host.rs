@@ -161,7 +161,7 @@ impl NativeAudioHost {
         }
     }
 
-    pub(crate) fn tick(&mut self, wakeup: &HostWakeup, active_project_id: &str) {
+    pub(crate) fn tick(&mut self, wakeup: &HostWakeup, active_project_id: &str) -> bool {
         if active_project_id != self.active_project_id {
             self.engine.clear_active_media();
             self.active_project_id = active_project_id.to_owned();
@@ -169,17 +169,17 @@ impl NativeAudioHost {
             self.playing = false;
             self.playhead_us = 0;
             self.cached_composition = None;
-            return;
+            return false;
         }
         if !self.playing {
-            return;
+            return false;
         }
         let Some(comp_id) = self.active_composition_id.clone() else {
-            return;
+            return self.playing;
         };
         let composition = self.load_cached_composition(&comp_id);
         let Some(composition) = composition else {
-            return;
+            return self.playing;
         };
         if !self.ffmpeg_checked {
             self.ffmpeg_checked = true;
@@ -196,6 +196,7 @@ impl NativeAudioHost {
             self.seek_generation,
         );
         self.playhead_us = next_time_us.max(0);
+        self.playing
     }
 
     fn load_cached_composition(&mut self, composition_id: &str) -> Option<Composition> {

@@ -1,7 +1,7 @@
 use super::{
     RuntimeActorShutdownState,
     contract::{Command, Request, validate_url},
-    store::Store,
+    store::{Store, prune_old_events},
 };
 use crate::storage::Database;
 use rusqlite::Connection;
@@ -245,6 +245,59 @@ fn dialogue_survives_session_close_with_original_author_and_project() {
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[0]["payload"]["agent_id"], "user");
     assert_eq!(messages[1]["payload"]["project_id"], "project-a");
+}
+
+#[test]
+fn prune_old_events_caps_non_messages_while_preserving_recent_dialogue_messages() {
+    let store = store();
+    for index in 0..20 {
+        store
+            .event("window", "state.changed", &json!({"index": index}))
+            .unwrap();
+    }
+    for index in 0..5 {
+        store
+            .event("window", "agent.message", &json!({"index": index}))
+            .unwrap();
+    }
+    prune_old_events(&store.database.connection, 10, 5).unwrap();
+
+    let count_events = |kind: &str| {
+        store
+            .database
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM desktop_agent_events WHERE kind = ?1",
+                [kind],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(count_events("state.changed"), 10);
+    assert_eq!(count_events("agent.message"), 5);
+    let retained_start: i64 = store
+        .database
+        .connection
+        .query_row(
+            "SELECT MIN(event_id) FROM desktop_agent_events WHERE kind = 'state.changed'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(retained_start, 11);
+
+    for index in 0..2_075 {
+        store
+            .event("window", "state.changed", &json!({"index": index}))
+            .unwrap();
+    }
+    assert_eq!(count_events("state.changed"), 2_000);
+    assert_eq!(count_events("agent.message"), 5);
+    let latest = store.events("window", 2_099).unwrap();
+    assert_eq!(latest["events"].as_array().unwrap().len(), 1);
+    assert_eq!(latest["events"][0]["event_id"], 2_100);
+    assert_eq!(latest["has_more"], false);
+    assert_eq!(store.recent_messages().unwrap().len(), 5);
 }
 
 #[test]

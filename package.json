@@ -62,7 +62,7 @@
     "repomix:md": "repomix --style markdown -o repomix-output.md",
     "repomix:tree": "repomix --token-count-tree 100",
     "repomix:watch": "repomix --watch",
-    "bridge:watch": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/bridge-watch.ps1",
+    "bridge:watch": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/bridge-watch.ps1",
     "db:generate": "drizzle-kit generate",
     "db:reset:local": "node tools/reset-local-db.mjs",
     "schedule:dev": "wrangler dev --test-scheduled --local",

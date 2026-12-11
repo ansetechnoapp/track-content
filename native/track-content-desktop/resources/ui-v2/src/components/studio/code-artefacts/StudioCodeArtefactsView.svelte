@@ -8,6 +8,7 @@
   import CodeArtefactsListPanel from './CodeArtefactsListPanel.svelte';
   import CodeArtefactsInspectorPanel from './CodeArtefactsInspectorPanel.svelte';
   import CodeArtefactsPurgeModal from './CodeArtefactsPurgeModal.svelte';
+  import '../../../styles/studio-code-artefacts.css';
   let root = $state<HTMLElement | null>(null);
   let width = $state(1100);
   let timelineHeight = 250;

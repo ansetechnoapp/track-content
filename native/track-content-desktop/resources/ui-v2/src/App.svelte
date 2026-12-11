@@ -7,43 +7,61 @@
   import Sidebar from './components/Sidebar.svelte';
   import WorkPanel from './components/WorkPanel.svelte';
   import PopoverHost from './components/PopoverHost.svelte';
-  import ProjectCreateModal from './components/modals/ProjectCreateModal.svelte';
-  import CommandPaletteModal from './components/modals/CommandPaletteModal.svelte';
-  import LibraryDrawer from './components/studio/LibraryDrawer.svelte';
-  import ExpandedPreviewModal from './components/studio/ExpandedPreviewModal.svelte';
-  import StudioMontageView from './components/studio/StudioMontageView.svelte';
-  import StudioMotionWorkspace from './components/studio/motion-workspace/StudioMotionWorkspace.svelte';
-  import StudioComparisonView from './components/studio/StudioComparisonView.svelte';
-  import StudioTextAudioView from './components/studio/text/StudioTextAudioView.svelte';
-  import StudioAudioView from './components/studio/audio/StudioAudioView.svelte';
-  import StudioVisualsView from './components/studio/visuals/StudioVisualsView.svelte';
-  import StudioFrameReviewView from './components/studio/frame-review/StudioFrameReviewView.svelte';
-  import StudioVideoReviewView from './components/studio/video-review/StudioVideoReviewView.svelte';
-  import StudioCodeArtefactsView from './components/studio/code-artefacts/StudioCodeArtefactsView.svelte';
-  import MotionScreen from './components/motion/MotionScreen.svelte';
-  import ProductionScreen from './components/production/ProductionScreen.svelte';
-  import WorkspaceScreens from './components/screens/WorkspaceScreens.svelte';
-  import NavigatorWorkspace from './components/browser/NavigatorWorkspace.svelte';
-  import HyperframesStudioWorkspace from './components/hyperframes/HyperframesStudioWorkspace.svelte';
+  import AsyncView from './components/AsyncView.svelte';
   import { app } from './lib/state.svelte';
   import { studio } from './lib/studio.svelte';
   import { browser } from './lib/browser.svelte';
-  import { codeArtefacts } from './lib/codeArtefactsStore.svelte';
   import { ACTIVITY_DRAWER_ORDER } from './lib/activityBar';
   import { disposeUiStateSync, scheduleUiStateSync } from './lib/uiStateSync.svelte';
 
+  const loadStudioMontage = () => import('./components/studio/StudioMontageView.svelte');
+  const loadStudioMotion = () => import('./components/studio/motion-workspace/StudioMotionWorkspace.svelte');
+  const loadStudioComparison = () => import('./components/studio/StudioComparisonView.svelte');
+  const loadStudioTextAudio = () => import('./components/studio/text/StudioTextAudioView.svelte');
+  const loadStudioAudio = () => import('./components/studio/audio/StudioAudioView.svelte');
+  const loadStudioVisuals = () => import('./components/studio/visuals/StudioVisualsView.svelte');
+  const loadStudioFrameReview = () => import('./components/studio/frame-review/StudioFrameReviewView.svelte');
+  const loadStudioVideoReview = () => import('./components/studio/video-review/StudioVideoReviewView.svelte');
+  const loadStudioCodeArtefacts = () => import('./components/studio/code-artefacts/StudioCodeArtefactsView.svelte');
+  const loadMotionScreen = () => import('./components/motion/MotionScreen.svelte');
+  const loadProductionScreen = () => import('./components/production/ProductionScreen.svelte');
+  const loadWorkspaceScreens = () => import('./components/screens/WorkspaceScreens.svelte');
+  const loadNavigatorWorkspace = () => import('./components/browser/NavigatorWorkspace.svelte');
+  const loadHyperframesStudio = () => import('./components/hyperframes/HyperframesStudioWorkspace.svelte');
+  const loadProjectCreateModal = () => import('./components/modals/ProjectCreateModal.svelte');
+  const loadCommandPaletteModal = () => import('./components/modals/CommandPaletteModal.svelte');
+  const loadLibraryDrawer = () => import('./components/studio/LibraryDrawer.svelte');
+  const loadExpandedPreviewModal = () => import('./components/studio/ExpandedPreviewModal.svelte');
+
+  let cancelCodeArtefactsPrefetch: (() => void) | undefined;
+
   $effect(() => {
     const pid = app.activeProject.projectId;
-    if (pid) {
-      codeArtefacts.prefetchProject(pid, 3_000);
-    } else {
-      codeArtefacts.cancelPrefetch();
-    }
+    let active = true;
+    const timer = pid
+      ? window.setTimeout(() => {
+          void import('./lib/codeArtefactsStore.svelte')
+            .then(({ codeArtefacts }) => {
+              if (!active) return;
+              cancelCodeArtefactsPrefetch = () => codeArtefacts.cancelPrefetch();
+              codeArtefacts.prefetchProject(pid, 0);
+            })
+            .catch((error: unknown) => console.error('Chargement du magasin Code & Artefacts impossible.', error));
+        }, 3_000)
+      : undefined;
+
+    return () => {
+      active = false;
+      if (timer !== undefined) window.clearTimeout(timer);
+      cancelCodeArtefactsPrefetch?.();
+      cancelCodeArtefactsPrefetch = undefined;
+    };
   });
 
   $effect(() => scheduleUiStateSync());
 
   onMount(() => {
+    void loadStudioMontage().catch((error: unknown) => console.error('Préchargement du montage impossible.', error));
     app.init();
     studio.init();
     const unlistenAgentControl = initAgentControlHandler();
@@ -132,7 +150,6 @@
     return () => {
       unlistenAgentControl();
       disposeUiStateSync();
-      codeArtefacts.cancelPrefetch();
       window.removeEventListener('keydown', onKeydown);
       window.removeEventListener('wheel', onWindowWheel);
     };
@@ -156,33 +173,36 @@
       {#if !app.data}
         <div class="boot-center">Connexion au moteur Rust Track Content…</div>
       {:else if app.screen === 'editing_studio' && app.studioView === 'timeline'}
-        <StudioMotionWorkspace />
+        <AsyncView loader={loadStudioMotion} />
       {:else if app.screen === 'editing_studio' && (app.studioView === 'montage_video' || app.studioView === 'rhythm')}
-        <StudioMontageView mode={app.studioView === 'rhythm' ? 'rhythm' : 'montage'} />
+        <AsyncView
+          loader={loadStudioMontage}
+          props={{ mode: app.studioView === 'rhythm' ? 'rhythm' : 'montage' }}
+        />
       {:else if app.screen === 'editing_studio' && app.studioView === 'reference_comparison'}
-        <StudioComparisonView />
+        <AsyncView loader={loadStudioComparison} />
       {:else if app.screen === 'editing_studio' && app.studioView === 'text_audio_workshop'}
-        <StudioTextAudioView />
+        <AsyncView loader={loadStudioTextAudio} />
       {:else if app.screen === 'editing_studio' && app.studioView === 'audio_workshop'}
-        <StudioAudioView />
+        <AsyncView loader={loadStudioAudio} />
       {:else if app.screen === 'editing_studio' && app.studioView === 'script_visuals'}
-        <StudioVisualsView />
+        <AsyncView loader={loadStudioVisuals} />
       {:else if app.screen === 'editing_studio' && app.studioView === 'frame_review'}
-        <StudioFrameReviewView />
+        <AsyncView loader={loadStudioFrameReview} />
       {:else if app.screen === 'editing_studio' && app.studioView === 'video_review'}
-        <StudioVideoReviewView />
+        <AsyncView loader={loadStudioVideoReview} />
       {:else if app.screen === 'editing_studio' && app.studioView === 'code_artefacts'}
-        <StudioCodeArtefactsView />
+        <AsyncView loader={loadStudioCodeArtefacts} />
       {:else if app.screen === 'motion'}
-        <MotionScreen />
+        <AsyncView loader={loadMotionScreen} />
       {:else if app.screen === 'production'}
-        <ProductionScreen />
+        <AsyncView loader={loadProductionScreen} />
       {:else if app.screen === 'browser'}
-        <NavigatorWorkspace mode="screen" />
+        <AsyncView loader={loadNavigatorWorkspace} props={{ mode: 'screen' }} />
       {:else if app.screen === 'hyperframes_studio'}
-        <HyperframesStudioWorkspace />
+        <AsyncView loader={loadHyperframesStudio} />
       {:else}
-        <WorkspaceScreens />
+        <AsyncView loader={loadWorkspaceScreens} />
       {/if}
     </main>
 
@@ -193,11 +213,17 @@
 </div>
 
 <PopoverHost />
-<ProjectCreateModal />
-<CommandPaletteModal />
-{#if app.isStudio}
-  <LibraryDrawer />
-  <ExpandedPreviewModal />
+{#if app.createModalOpen}
+  <AsyncView loader={loadProjectCreateModal} compact />
+{/if}
+{#if app.commandPaletteOpen}
+  <AsyncView loader={loadCommandPaletteModal} compact />
+{/if}
+{#if app.isStudio && studio.libraryDrawerOpen}
+  <AsyncView loader={loadLibraryDrawer} compact />
+{/if}
+{#if app.isStudio && studio.expandedPreviewOpen}
+  <AsyncView loader={loadExpandedPreviewModal} compact />
 {/if}
 
 <!-- Toast d'action -->

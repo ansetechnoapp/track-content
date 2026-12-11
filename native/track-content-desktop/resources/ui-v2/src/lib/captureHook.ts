@@ -1,6 +1,5 @@
 import { app } from './state.svelte';
 import { studio } from './studio.svelte';
-import { settingsStore } from './settings.svelte';
 import type { DockSide, PopoverKind, SettingsDashboardTab } from './types';
 
 export interface CaptureStateOptions {
@@ -184,6 +183,7 @@ export function installCaptureHook(): void {
         studio.libraryDrawerOpen = opts.libraryDrawerOpen;
       }
       if (opts.settingsTab) {
+        const { settingsStore } = await import('./settings.svelte');
         settingsStore.activeTab = opts.settingsTab;
       }
       if (typeof opts.createModalOpen === 'boolean') {
@@ -297,7 +297,6 @@ export function installCaptureHook(): void {
         workPanelExpanded: app.workPanelExpanded,
         leftTab: studio.leftTab,
         libraryDrawerOpen: studio.libraryDrawerOpen,
-        settingsTab: settingsStore.activeTab,
         theme: document.documentElement.getAttribute('data-theme'),
         density: document.documentElement.getAttribute('data-density'),
         viewport: { width: window.innerWidth, height: window.innerHeight },

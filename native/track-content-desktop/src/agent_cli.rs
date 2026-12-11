@@ -18,6 +18,7 @@ mod results;
 pub(crate) mod schemas;
 mod shortcuts;
 mod speech_review;
+mod storage;
 
 pub(crate) fn resolve_timeline_media_source(
     project_id: &str,
@@ -51,6 +52,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         command_args,
         [a, b, ..] if a == "agent" && b == "history"
     ) || matches!(command_args, [a, ..] if a == "help" || a == "--help" || a == "-h")
+        || matches!(command_args, [a, b, ..] if a == "agent" && b == "search")
+        || matches!(command_args, [a, b] if a == "storage" && b == "stats")
+        || matches!(command_args, [a, b, rest @ ..] if a == "storage" && b == "compact" && !rest.iter().any(|arg| arg == "--apply"))
         || command_args.is_empty();
     if !skip_log {
         let (command_id, domain) = crate::agent_registry::resolve_cli_command_id(command_args);
@@ -72,6 +76,10 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         return desktop::dispatch(&args[1..]);
     }
     match args {
+        [command, action] if command == "storage" && action == "stats" => storage::stats(),
+        [command, action, rest @ ..] if command == "storage" && action == "compact" => {
+            storage::compact(rest)
+        }
         [command, action] if command == "settings" && action == "show" => {
             let val = crate::ui_bridge::inspect::handle_settings_show()
                 .map_err(|(_, msg)| msg)?;
@@ -1209,6 +1217,7 @@ fn print_help() {
   agent schema list\n\
   agent schema show <schema-id-or-filename>\n\
   agent shortcuts\n\
+  Storage SQLite: storage stats | storage compact [--apply] [--vacuum] [--keep-revisions N] [--retention-days N] [--prune-browser-storage]\n\
   desktop inspect [--depth summary|full] [--domains <list>]\n\
   settings show\n\
   editing-studio timeline cut-candidates|preview <request.json>\n\

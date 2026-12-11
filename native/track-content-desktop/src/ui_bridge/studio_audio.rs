@@ -576,12 +576,16 @@ pub fn handle_audio_native_transport(
     let action = required_str(params, "action")?;
     let composition_id = params.get("compositionId").and_then(Value::as_str);
     let playhead_us = params.get("playheadUs").and_then(Value::as_i64);
-    context
+    let result = context
         .native_audio
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .apply_transport(project_id, action, composition_id, playhead_us)
-        .map_err(|error| ("invalid_params", error))
+        .map_err(|error| ("invalid_params", error));
+    if result.is_ok() {
+        context.notify_host_wakeup();
+    }
+    result
 }
 
 // ── Liaison Audacity (`.aup3`) — pont sans egui ──────────────────────────────

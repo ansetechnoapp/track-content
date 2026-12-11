@@ -84,6 +84,7 @@ pub(super) fn handle_projects_activate(
         state.active_project_title = project.title.clone();
         state.active_draft_id = draft_id.clone();
     }
+    context.notify_host_wakeup();
 
     let drive_state = google_drive::load_project_state(&database, &project.folder_id)
         .ok()
@@ -149,6 +150,7 @@ pub(super) fn handle_projects_create(
                 state.active_project_title = created_title;
                 state.active_draft_id = draft_id;
             }
+            context.notify_host_wakeup();
         }
         if let Ok(bootstrap) = shell_handlers::build_bootstrap_payload(context) {
             events.push(PushEvent::new("projects.updated", bootstrap));
@@ -320,6 +322,8 @@ pub(super) fn handle_projects_set_archived(
             session.active_draft_id = next_active
                 .and_then(|row| row.draft_id)
                 .unwrap_or_default();
+            drop(session);
+            context.notify_host_wakeup();
         }
     }
 

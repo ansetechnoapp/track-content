@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 mod browser_media;
+pub(crate) mod maintenance;
 mod project_revisions;
 
 const CURRENT_SCHEMA_VERSION: i64 = 18;
@@ -275,9 +276,7 @@ impl Database {
                 "La version du schéma local ({current_schema_version}) est plus récente que celle prise en charge ({CURRENT_SCHEMA_VERSION}); mettez Desktop à jour avant d’ouvrir cette base."
             ));
         }
-        connection
-            .pragma_update(None, "journal_mode", "WAL")
-            .map_err(|error| format!("Impossible d’activer le journal SQLite : {error}"))?;
+        maintenance::apply_runtime_pragmas(&connection, current_schema_version == 0)?;
         connection
             .execute_batch(
                 "PRAGMA foreign_keys = ON;

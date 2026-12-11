@@ -4,6 +4,44 @@ use crate::storage::Database;
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 
+const MAX_RETAINED_NON_MESSAGE_EVENTS: i64 = 2_000;
+const MAX_RETAINED_MESSAGE_EVENTS: i64 = 500;
+const EVENT_PRUNE_STRIDE: i64 = 100;
+
+pub(super) fn prune_old_events(
+    connection: &rusqlite::Connection,
+    max_non_messages: i64,
+    max_messages: i64,
+) -> Result<(), String> {
+    connection
+        .execute(
+            "DELETE FROM desktop_agent_events
+             WHERE kind NOT IN ('user.message', 'agent.message')
+               AND event_id <= COALESCE(
+                 (SELECT event_id FROM desktop_agent_events
+                  WHERE kind NOT IN ('user.message', 'agent.message')
+                  ORDER BY event_id DESC LIMIT 1 OFFSET ?1),
+                 -1
+               )",
+            [max_non_messages],
+        )
+        .map_err(|error| error.to_string())?;
+    connection
+        .execute(
+            "DELETE FROM desktop_agent_events
+             WHERE kind IN ('user.message', 'agent.message')
+               AND event_id <= COALESCE(
+                 (SELECT event_id FROM desktop_agent_events
+                  WHERE kind IN ('user.message', 'agent.message')
+                  ORDER BY event_id DESC LIMIT 1 OFFSET ?1),
+                 -1
+               )",
+            [max_messages],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AgentActionLog {
     pub action_id: i64,
@@ -349,7 +387,15 @@ impl Store {
                 params![id, kind, payload.to_string(), now_ms()],
             )
             .map_err(|error| error.to_string())?;
-        Ok(connection.last_insert_rowid())
+        let row_id = connection.last_insert_rowid();
+        if row_id > 0 && row_id % EVENT_PRUNE_STRIDE == 0 {
+            let _ = prune_old_events(
+                connection,
+                MAX_RETAINED_NON_MESSAGE_EVENTS,
+                MAX_RETAINED_MESSAGE_EVENTS,
+            );
+        }
+        Ok(row_id)
     }
 
     pub fn events(&self, id: &str, after: i64) -> Result<Value, String> {

@@ -5,9 +5,8 @@ use std::time::Instant;
 
 #[cfg(test)]
 pub(super) const PREPARING_TIMEOUT: Duration = Duration::from_secs(5);
-// Keep safety-net re-probing sparse (2.5s) so it never races CEF's internal 16ms
-// WindowReady loop by bumping presentation_revision and dropping in-flight Visible ACKs.
-pub(super) const PREPARING_REASSERT_INTERVAL: Duration = Duration::from_millis(2_500);
+pub(super) const HIDDEN_REASSERT_INTERVAL: Duration = Duration::from_millis(300);
+pub(super) const PREPARING_REASSERT_INTERVAL: Duration = Duration::from_millis(600);
 pub(super) const PREPARING_REASSERT_MAX_WINDOW: Duration = Duration::from_secs(10);
 
 #[cfg(test)]
@@ -45,7 +44,7 @@ pub(super) fn should_reassert(
         && parent_visible
         && !parent_minimized
         && !has_error
-        && elapsed >= Duration::from_millis(750)
+        && elapsed >= HIDDEN_REASSERT_INTERVAL
 }
 
 /// Re-probes `Bounds` at a sparse safety-net cadence while CEF stays in `Preparing`
@@ -134,7 +133,7 @@ mod tests {
             true,
             false,
             false,
-            Duration::from_millis(749)
+            Duration::from_millis(299)
         ));
         assert!(should_reassert(
             true,
@@ -142,7 +141,7 @@ mod tests {
             true,
             false,
             false,
-            Duration::from_millis(750)
+            Duration::from_millis(300)
         ));
     }
 
@@ -154,7 +153,7 @@ mod tests {
             true,
             false,
             Some(Duration::from_secs(3)),
-            Duration::from_millis(2_499)
+            Duration::from_millis(599)
         ));
         assert!(should_poll_preparing(
             true,
@@ -162,7 +161,7 @@ mod tests {
             true,
             false,
             Some(Duration::from_secs(3)),
-            Duration::from_millis(2_500)
+            Duration::from_millis(600)
         ));
         assert!(!should_poll_preparing(
             true,

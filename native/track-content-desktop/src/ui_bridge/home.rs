@@ -351,6 +351,7 @@ pub fn handle_sites_bookmarks_open(
     let _ = context
         .browser_tx
         .send(BrowserUiCommand::Nav("open_url".to_owned(), Some(url.to_owned())));
+    context.notify_host_wakeup();
     Ok(json!({ "ok": true, "url": url }))
 }
 
@@ -375,10 +376,12 @@ pub fn handle_sites_bookmarks_add(
         "open_bookmarks".to_owned(),
         None,
     ));
+    context.notify_host_wakeup();
     Ok(json!({ "ok": true, "title": title, "url": url }))
 }
 
 pub fn handle_sites_bookmarks_retry(context: &BridgeContext) -> Result<Value, (&'static str, String)> {
     let _ = context.browser_tx.send(BrowserUiCommand::BookmarksRetry);
+    context.notify_host_wakeup();
     Ok(json!({ "ok": true }))
 }

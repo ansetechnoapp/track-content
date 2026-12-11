@@ -4,6 +4,7 @@
   import StudioPreviewStage from './StudioPreviewStage.svelte';
   import ReferenceSlotCard from './ReferenceSlotCard.svelte';
   import StudioTimelineStrip from './StudioTimelineStrip.svelte';
+  import '../../styles/studio-comparison.css';
   import { comparison } from '../../lib/comparison.svelte';
   import { app } from '../../lib/state.svelte';
   import { studio } from '../../lib/studio.svelte';

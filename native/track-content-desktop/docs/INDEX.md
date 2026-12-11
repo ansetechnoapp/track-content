@@ -9,6 +9,8 @@ Point d'entrée unique de la documentation technique dans `native/track-content-
 | :--- | :--- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Cartographie complète des couches Rust (`src/services/` inclus), UI v2, CEF, Agent-First, Drive et Packaging. |
 | [agent-first-evolution/MASTER-PLAN.md](agent-first-evolution/MASTER-PLAN.md) | Plan directeur Agent-First & évolution post-`egui` (lots E1, E2, A1…). |
+| [bridge-v3/BRIDGE-V3-SPEC.md](bridge-v3/BRIDGE-V3-SPEC.md) | Spécification Auto-Bridge v3 : purge ZIP `keep 3`, `repo-pulse.json`, `query-request.txt`, logs bornés `live/`, fast-path non bloquant et `perf-baseline.json`. |
+| [performance-evolution/MASTER-PLAN.md](performance-evolution/MASTER-PLAN.md) | Plan directeur Performance & Optimisation (Lots P1 SQLite, P2 UI v2 lazy-loading, P3 boucle hôte événementielle). |
 | [maintenance-roadmap.md](maintenance-roadmap.md) | Plan de maintenance autonome : nettoyage intelligent, pipeline Clippy vert, découpage des monolithes. |
 | [../README.md](../README.md) | Présentation générale, démarrage local et commandes principales du dépôt desktop. |
 | [ui-v2-migration.md](ui-v2-migration.md) | Journal historique clôturé de la migration `egui` -> UI v2 (remplacé par `MASTER-PLAN.md`). |

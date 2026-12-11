@@ -15,6 +15,7 @@
   import MotionStageCastPanel from './MotionStageCastPanel.svelte';
   import MotionStageInspector from './MotionStageInspector.svelte';
   import MotionActionBarsTimeline from './MotionActionBarsTimeline.svelte';
+  import '../../../styles/studio-motion-workspace.css';
   import '../../../styles/studio-stage-director.css';
   import { studio } from '../../../lib/studio.svelte';
   import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';

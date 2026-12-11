@@ -111,6 +111,9 @@ pub fn dispatch(
     };
 
     drop(state);
+    if method != "hyperframes.state" && result.is_ok() {
+        context.notify_host_wakeup();
+    }
     match result {
         Ok(value) => (
             super::protocol::RpcResponse::success(request.id.clone(), value),

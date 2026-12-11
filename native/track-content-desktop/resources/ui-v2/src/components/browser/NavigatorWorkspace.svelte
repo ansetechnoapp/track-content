@@ -359,7 +359,7 @@
 
     <div
       class="browser-viewport-slot"
-      class:cef-visible={presentationPhase === 'visible'}
+      class:cef-visible={presentationPhase === 'visible' && !overlayHidden}
       bind:this={viewportSlot}
     >
       {#if presentationPhase === 'preparing'}

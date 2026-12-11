@@ -89,6 +89,8 @@ mod tests {
             "resources/ui-v2/src/components/studio/frame-review/thumbnailComposerHelpers.ts",
             "resources/ui-v2/src/components/studio/frame-review/FrameReviewThumbnailComposer.svelte",
             "src/agent_cli/editing_studio/stage_director.rs",
+            "src/storage/maintenance.rs",
+            "src/agent_cli/storage.rs",
             "src/agent_registry/catalog_cli_stage.rs",
             "schemas/stage-director-patch.v1.schema.json",
             "resources/ui-v2/src/components/studio/motion-workspace/motionStageHelpers.ts",
@@ -148,6 +150,9 @@ mod tests {
             "resources/ui-v2/src/lib/uiStateSync.svelte.ts",
             "src/ui_bridge/inspect.rs",
             "src/ui_v2/host_cef_slot.rs",
+            "build.rs",
+            "src/ui_bridge/embedded_ui.rs",
+            "resources/ui-v2/src/components/AsyncView.svelte",
         ];
         for rel in expected_paths {
             assert!(

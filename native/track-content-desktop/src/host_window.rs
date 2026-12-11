@@ -66,6 +66,13 @@ impl HostWakeup {
         Self { notify: None }
     }
 
+    #[cfg(test)]
+    pub(crate) fn from_callback(cb: impl Fn() + Send + Sync + 'static) -> Self {
+        Self {
+            notify: Some(Arc::new(cb)),
+        }
+    }
+
     pub(crate) fn from_proxy(proxy: tao::event_loop::EventLoopProxy<HostUserEvent>) -> Self {
         Self {
             notify: Some(Arc::new(move || {
@@ -81,11 +88,12 @@ impl HostWakeup {
     }
 
     pub(crate) fn request_repaint_after(&self, delay: Duration) {
-        if delay.is_zero() {
+        if delay <= Duration::from_millis(50) {
             self.request_repaint();
         }
-        // La boucle hôte `tao` exécute un tick borné (12-16 ms) en continu tant que la fenêtre est active ;
-        // les réveils différés (100-250 ms) n'ont donc pas besoin de créer de thread timer.
+        // Les ticks adaptatifs sont de 16 ms en activité, 32 ms pour les acquittements,
+        // 250 ms en veille et 500 ms en arrière-plan. Les délais <= 50 ms réveillent
+        // immédiatement `tao`; les délais >= 100 ms sont couverts par le tick sans timer.
     }
 }
 
@@ -143,5 +151,20 @@ mod tests {
         wakeup.request_repaint();
         wakeup.request_repaint_after(Duration::ZERO);
         wakeup.request_repaint_after(Duration::from_millis(120));
+    }
+
+    #[test]
+    fn host_wakeup_request_repaint_after_wakes_for_short_delays_only() {
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let observed = std::sync::Arc::clone(&count);
+        let wakeup = HostWakeup::from_callback(move || {
+            observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+
+        wakeup.request_repaint_after(Duration::ZERO);
+        wakeup.request_repaint_after(Duration::from_millis(16));
+        wakeup.request_repaint_after(Duration::from_millis(250));
+
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 }

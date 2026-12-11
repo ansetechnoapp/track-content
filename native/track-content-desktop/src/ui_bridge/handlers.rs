@@ -62,6 +62,7 @@ pub struct BridgeContext {
     pub picked_media_paths: Mutex<std::collections::VecDeque<std::path::PathBuf>>,
     /// Acquittements des commandes live UI v2 (`agent.live.ack`).
     pub ui_live_acks: Mutex<std::collections::HashMap<String, Result<Value, String>>>,
+    pub(crate) host_wakeup: Mutex<Option<crate::host_window::HostWakeup>>,
 }
 
 impl BridgeContext {
@@ -141,6 +142,7 @@ impl BridgeContext {
             native_audio: crate::ui_v2::native_audio_host::new_shared_native_audio_host(),
             agent_live_status: Arc::new(Mutex::new(serde_json::json!({ "status": "starting" }))),
             ui_live_acks: Mutex::new(std::collections::HashMap::new()),
+            host_wakeup: Mutex::new(None),
             motion_state: Arc::new(Mutex::new(motion::MotionUiState::default())),
             production_state: Arc::new(Mutex::new(production::ProductionUiState::default())),
             script_bridge: Mutex::new(None),
@@ -221,6 +223,24 @@ impl BridgeContext {
             state.active_project_id.clone(),
             state.active_folder_id.clone(),
         )
+    }
+
+    pub(crate) fn set_host_wakeup(&self, wakeup: crate::host_window::HostWakeup) {
+        *self
+            .host_wakeup
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(wakeup);
+    }
+
+    pub(crate) fn notify_host_wakeup(&self) {
+        let wakeup = self
+            .host_wakeup
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(wakeup) = wakeup {
+            wakeup.request_repaint();
+        }
     }
 }
 
@@ -471,5 +491,6 @@ fn handle_agent_live_ack(params: &Value, context: &BridgeContext) -> Result<Valu
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(request_id.to_owned(), outcome);
+    context.notify_host_wakeup();
     Ok(json!({ "accepted": true }))
 }
