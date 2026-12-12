@@ -2,6 +2,8 @@
   import { onMount } from 'svelte';
   import { app } from '../../lib/state.svelte';
   import { hyperframes } from '../../lib/hyperframes.svelte';
+  import { workspaceHub } from '../../lib/workspaceHub.svelte';
+  import { creatorsRadar } from '../../lib/creatorsRadar.svelte';
   import type { HyperframesViewportRect } from '../../lib/types';
 
   let { useSharedErrorFeedback = false }: { useSharedErrorFeedback?: boolean } = $props();
@@ -31,6 +33,9 @@
       app.popover !== null ||
       app.createModalOpen ||
       app.commandPaletteOpen ||
+      workspaceHub.modalOpen ||
+      workspaceHub.locked ||
+      creatorsRadar.activePlayerVideo !== null ||
       app.sidebarHoverOpen;
     const rect = rectFromSlot();
     const visible =
@@ -61,6 +66,9 @@
     app.popover;
     app.createModalOpen;
     app.commandPaletteOpen;
+    workspaceHub.modalOpen;
+    workspaceHub.locked;
+    creatorsRadar.activePlayerVideo;
     app.sidebarHoverOpen;
     app.workPanelVisible;
     app.workPanelExpanded;

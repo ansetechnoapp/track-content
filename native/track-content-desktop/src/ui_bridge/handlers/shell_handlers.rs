@@ -254,6 +254,8 @@ pub(super) fn build_bootstrap_payload(
             "active": active_projects,
             "archived": archived_projects,
         },
+        "workspace": crate::workspace_hub::bootstrap_summary_json()
+            .map_err(|error| ("workspace_bootstrap_failed", error))?,
         "settings": {
             "appearance": appearance,
             "density": density,

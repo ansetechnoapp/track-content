@@ -1,11 +1,13 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import AsyncView from '../AsyncView.svelte';
   import Icon from '../Icon.svelte';
   import StudioPreviewStage from './StudioPreviewStage.svelte';
   import ReferenceSlotCard from './ReferenceSlotCard.svelte';
   import StudioTimelineStrip from './StudioTimelineStrip.svelte';
   import '../../styles/studio-comparison.css';
   import { comparison } from '../../lib/comparison.svelte';
+  import { capabilityLab } from '../../lib/capabilityLab.svelte';
   import { app } from '../../lib/state.svelte';
   import { studio } from '../../lib/studio.svelte';
   import { tooltip } from '../../lib/tooltip';
@@ -14,6 +16,8 @@
   let rootHeight = $state(900);
   let verticalDrag = $state<{ startX: number; startRatio: number } | null>(null);
   let horizontalDrag = $state<{ startY: number; startHeight: number } | null>(null);
+
+  const loadCapabilityGapDrawer = () => import('./CapabilityGapDrawer.svelte');
 
   const effectiveTimelineHeight = $derived.by(() => {
     const maxForViewport = Math.max(185, Math.min(460, rootHeight - 250));
@@ -228,6 +232,16 @@
 
     <button
       type="button"
+      class="cmp-action"
+      class:active={capabilityLab.drawerOpen}
+      aria-expanded={capabilityLab.drawerOpen}
+      onclick={() => (capabilityLab.drawerOpen = !capabilityLab.drawerOpen)}
+    >
+      Verdict &amp; Manque
+    </button>
+
+    <button
+      type="button"
       class="cmp-action cmp-share-btn"
       disabled={!comparison.anyLoaded || comparison.sharingBusy}
       use:tooltip={comparison.anyLoaded
@@ -278,69 +292,87 @@
     </div>
   {/if}
 
-  <div
-    class="cmp-upper"
-    style="grid-template-columns: minmax(260px, {comparison.splitRatio}fr) 10px minmax(260px, {1 - comparison.splitRatio}fr);"
-  >
-    <section class="cmp-montage">
-      <StudioPreviewStage compactMode={true} />
-    </section>
-
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <div
-      class="cmp-v-resizer"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label="Redimensionner le lecteur Montage et les exemples"
-      title="Glisser pour redimensionner · Double-clic pour réinitialiser"
-      onpointerdown={startVertical}
-      onpointermove={moveVertical}
-      onpointerup={stopVertical}
-      onpointercancel={stopVertical}
-      ondblclick={() => (comparison.splitRatio = 0.45)}
-    ></div>
-
-    <section class="cmp-examples">
+  <div class="cmp-workspace">
+    <div class="cmp-main">
       <div
-        class="cmp-grid"
-        class:focused={comparison.focusedSlot !== null || comparison.visibleCount === 1}
-        class:multi-grid={comparison.focusedSlot === null && comparison.visibleCount >= 3}
+        class="cmp-upper"
+        style="grid-template-columns: minmax(260px, {comparison.splitRatio}fr) 10px minmax(260px, {1 - comparison.splitRatio}fr);"
       >
-        {#if comparison.focusedSlot !== null}
-          <ReferenceSlotCard index={comparison.focusedSlot} />
-        {:else}
-          {#each Array.from({ length: comparison.visibleCount }, (_, i) => i) as index (index)}
-            <ReferenceSlotCard {index} />
-          {/each}
-          {#if comparison.visibleCount === 3}
-            <button
-              type="button"
-              class="cmp-slot-empty"
-              onclick={() => setVisibleCount(4)}
-            >
-              Emplacement 4 · passer à 4 lecteurs
-            </button>
-          {/if}
-        {/if}
+        <section class="cmp-montage">
+          <StudioPreviewStage compactMode={true} />
+        </section>
+
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <div
+          class="cmp-v-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Redimensionner le lecteur Montage et les exemples"
+          title="Glisser pour redimensionner · Double-clic pour réinitialiser"
+          onpointerdown={startVertical}
+          onpointermove={moveVertical}
+          onpointerup={stopVertical}
+          onpointercancel={stopVertical}
+          ondblclick={() => (comparison.splitRatio = 0.45)}
+        ></div>
+
+        <section class="cmp-examples">
+          <div
+            class="cmp-grid"
+            class:focused={comparison.focusedSlot !== null || comparison.visibleCount === 1}
+            class:multi-grid={comparison.focusedSlot === null && comparison.visibleCount >= 3}
+          >
+            {#if comparison.focusedSlot !== null}
+              <ReferenceSlotCard index={comparison.focusedSlot} />
+            {:else}
+              {#each Array.from({ length: comparison.visibleCount }, (_, i) => i) as index (index)}
+                <ReferenceSlotCard {index} />
+              {/each}
+              {#if comparison.visibleCount === 3}
+                <button
+                  type="button"
+                  class="cmp-slot-empty"
+                  onclick={() => setVisibleCount(4)}
+                >
+                  Emplacement 4 · passer à 4 lecteurs
+                </button>
+              {/if}
+            {/if}
+          </div>
+        </section>
       </div>
-    </section>
-  </div>
 
-  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <div
-    class="cmp-h-resizer"
-    role="separator"
-    aria-orientation="horizontal"
-    aria-label="Redimensionner la hauteur de la timeline"
-    title="Glisser pour redimensionner · Double-clic pour réinitialiser"
-    onpointerdown={startHorizontal}
-    onpointermove={moveHorizontal}
-    onpointerup={stopHorizontal}
-    onpointercancel={stopHorizontal}
-    ondblclick={() => (comparison.timelineHeight = 238)}
-  ></div>
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <div
+        class="cmp-h-resizer"
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Redimensionner la hauteur de la timeline"
+        title="Glisser pour redimensionner · Double-clic pour réinitialiser"
+        onpointerdown={startHorizontal}
+        onpointermove={moveHorizontal}
+        onpointerup={stopHorizontal}
+        onpointercancel={stopHorizontal}
+        ondblclick={() => (comparison.timelineHeight = 238)}
+      ></div>
 
-  <div class="cmp-timeline" style="height:{effectiveTimelineHeight}px">
-    <StudioTimelineStrip timelineHeightPx={effectiveTimelineHeight} />
+      <div class="cmp-timeline" style="height:{effectiveTimelineHeight}px">
+        <StudioTimelineStrip timelineHeightPx={effectiveTimelineHeight} />
+      </div>
+    </div>
+
+    {#if capabilityLab.drawerOpen}
+      <aside class="cmp-capability-drawer">
+        <AsyncView loader={loadCapabilityGapDrawer} />
+      </aside>
+    {/if}
   </div>
 </div>
+
+<style>
+  .cmp-workspace { display:flex; flex:1; min-width:0; min-height:0; gap:8px; overflow:hidden; }
+  .cmp-main { display:flex; flex:1; min-width:0; min-height:0; flex-direction:column; gap:6px; }
+  .cmp-capability-drawer { flex:0 0 min(360px, 32vw); min-width:280px; min-height:0; overflow:hidden; }
+  @media (max-width:1050px) { .cmp-capability-drawer { flex-basis:300px; min-width:260px; } }
+  @media (max-width:760px) { .cmp-workspace { flex-direction:column; overflow:auto; } .cmp-main { min-height:500px; } .cmp-capability-drawer { flex:0 0 auto; min-width:0; min-height:320px; } }
+</style>

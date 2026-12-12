@@ -43,6 +43,10 @@ mod ui_v2;
 mod webview_host;
 mod worker;
 mod worktree_runtime;
+pub mod workspace_hub;
+pub mod creators_radar;
+pub mod capability_lab;
+pub mod autopilot;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AgentCliErrorKind {

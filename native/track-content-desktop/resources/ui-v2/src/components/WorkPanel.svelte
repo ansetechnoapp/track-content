@@ -8,6 +8,7 @@
   const loadNavigatorWorkspace = () => import('./browser/NavigatorWorkspace.svelte');
   const loadWorkPanelDossier = () => import('./WorkPanelDossier.svelte');
   const loadWorkPanelMediaViewer = () => import('./WorkPanelMediaViewer.svelte');
+  const loadWorkPanelDecisionQueue = () => import('./WorkPanelDecisionQueue.svelte');
 
   // Onglets Terminal multi-sessions reliés au PTY natif (work_panel.terminal.*)
   let terminalTabs = $state<Array<{ id: string; title: string; log: string[]; input: string; busy: boolean }>>([
@@ -156,6 +157,8 @@
             <strong class:warn-txt={app.unresolvedIssueCount > 0}>{app.unresolvedIssueCount}</strong>
           </div>
         </div>
+
+        <AsyncView loader={loadWorkPanelDecisionQueue} compact />
 
         <div class="wp-section-label">Vues</div>
         <div class="wp-views-grid">

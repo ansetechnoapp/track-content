@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "capability-gap-request.v1",
+  "title": "Capability Lab software gap request",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "benchmark_id": { "type": "string", "maxLength": 128 },
+    "video_id": { "type": "string", "maxLength": 128 },
+    "pattern_id": { "type": "string", "maxLength": 128 },
+    "title": { "type": "string", "maxLength": 500 },
+    "layer": { "enum": ["rust", "webgl", "cli", "ui", "audio", "assets", "workflow"] },
+    "severity": { "enum": ["critical", "high", "medium", "low"] },
+    "status": { "enum": ["open", "planned", "resolved", "wont_fix"] },
+    "reference_timecode": { "type": "string", "maxLength": 128 },
+    "evidence_path": { "type": "string", "maxLength": 2000 },
+    "symptom": { "type": "string", "maxLength": 4000 },
+    "proposed_solution": { "type": "string", "maxLength": 4000 },
+    "target_lot": { "type": "string", "maxLength": 200 }
+  },
+  "anyOf": [
+    { "required": ["title", "layer", "severity", "symptom"] },
+    { "required": ["status"] }
+  ]
+}

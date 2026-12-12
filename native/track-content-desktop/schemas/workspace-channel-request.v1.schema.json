@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workspace-channel-request.v1",
+  "title": "Workspace channel request v1",
+  "description": "Création ou mise à jour stricte d'une chaîne, d'une niche et de son ADN.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "account_id": { "type": "string", "minLength": 1 },
+    "accountId": { "type": "string", "minLength": 1 },
+    "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "slug": { "type": "string", "minLength": 2, "maxLength": 48, "pattern": "^[A-Za-z0-9-]+$" },
+    "niche_topic": { "type": "string", "maxLength": 240 },
+    "nicheTopic": { "type": "string", "maxLength": 240 },
+    "language": { "type": "string", "minLength": 1, "maxLength": 16 },
+    "target_format": { "enum": ["16:9", "9:16"] },
+    "targetFormat": { "enum": ["16:9", "9:16"] },
+    "description": { "type": "string", "maxLength": 2000 },
+    "accent_color": { "type": "string", "pattern": "^$|^#[A-Fa-f0-9]{6}$" },
+    "accentColor": { "type": "string", "pattern": "^$|^#[A-Fa-f0-9]{6}$" },
+    "dna": { "$ref": "#/$defs/channelDna" },
+    "archived": { "type": "boolean" }
+  },
+  "anyOf": [
+    { "required": ["name"] },
+    { "required": ["slug"] },
+    { "required": ["niche_topic"] },
+    { "required": ["nicheTopic"] },
+    { "required": ["language"] },
+    { "required": ["target_format"] },
+    { "required": ["targetFormat"] },
+    { "required": ["description"] },
+    { "required": ["accent_color"] },
+    { "required": ["accentColor"] },
+    { "required": ["dna"] },
+    { "required": ["archived"] }
+  ],
+  "$defs": {
+    "channelDna": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "editorialPromise": { "type": "string", "maxLength": 2000 },
+        "targetAudience": { "type": "string", "maxLength": 2000 },
+        "targetDurationSec": { "type": "integer", "minimum": 0 },
+        "targetCutIntervalSec": { "type": "number" },
+        "targetLufs": { "type": "number" },
+        "defaultWorldId": { "type": ["string", "null"], "maxLength": 120 },
+        "defaultRecipeId": { "type": ["string", "null"], "maxLength": 120 },
+        "toneKeywords": { "type": "array", "maxItems": 12, "items": { "type": "string", "minLength": 1, "maxLength": 80 } },
+        "avoidRules": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 240 } },
+        "preferredSkills": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 120 } },
+        "referenceNotes": { "type": "string", "maxLength": 4000 }
+      }
+    }
+  }
+}

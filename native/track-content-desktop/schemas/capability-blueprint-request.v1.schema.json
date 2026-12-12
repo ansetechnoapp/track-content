@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "capability-blueprint-request.v1",
+  "title": "Capability Lab reference blueprint request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["video_id"],
+  "properties": {
+    "video_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "youtube_video_id": { "type": "string", "maxLength": 128 },
+    "reference_title": { "type": "string", "maxLength": 500 },
+    "creator_title": { "type": "string", "maxLength": 240 },
+    "hook_analysis": { "type": "string", "maxLength": 8000 },
+    "pacing_avg_cut_sec": { "type": "number", "minimum": 0, "maximum": 3600 },
+    "visual_density_score": { "type": "integer", "minimum": 0, "maximum": 100 },
+    "motion_style": { "type": "string", "maxLength": 2000 },
+    "audio_design_notes": { "type": "string", "maxLength": 4000 },
+    "packaging_notes": { "type": "string", "maxLength": 4000 },
+    "required_capabilities": {
+      "type": "array",
+      "maxItems": 100,
+      "items": { "type": "string", "minLength": 1, "maxLength": 240 }
+    },
+    "upgrade_opportunities": {
+      "type": "array",
+      "maxItems": 100,
+      "items": { "type": "string", "minLength": 1, "maxLength": 500 }
+    }
+  }
+}

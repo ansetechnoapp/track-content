@@ -1,5 +1,17 @@
 # Référence UI/UX — Track Content Desktop
 
+## Production — Hub Créateurs & Veille par niche — 11 décembre 2026
+
+**Statut :** le code UI v2 est intégré; `pnpm check` (0 erreur) et `pnpm build` passent. La capture baseline WebView2 et les maquettes synthétiques ont été comparées avant l'implémentation. La fenêtre Desktop déjà ouverte utilise un exécutable antérieur et a été laissée intacte; le rendu de l'implémentation finale, le focus et le parcours clavier n'ont donc pas été vérifiés en fenêtre live.
+
+- **Accès et shell :** le segment `Hub Créateurs & Veille | Atelier de production` appartient à `ProductionScreen.svelte`; l'atelier reste sélectionné par défaut et conserve les étapes `01 Profil` → `04 Revue humaine`. Aucun écran Sidebar n'est ajouté.
+- **Hub :** `CreatorsRadarView.svelte` affiche la niche active, les créateurs suivis, le statut de la clé YouTube Data API v3, les filtres `Suivis`, `Ça cartonne`, `Découverte`, `À creuser`, le filtre créateur et `Inclure les Shorts` (désactivé par défaut). Le champ de découverte reprend le sujet de niche; les cartes exposent l'import, la synchronisation, le triage et la promotion vers production.
+- **Lecteur et état :** `CreatorsVideoPlayerModal.svelte` monte à la demande dans `App.svelte`. Il fournit le lecteur YouTube sans suggestions, le repli Navigateur intégré, les notes et les patterns horodatés. `Escape` ferme le lecteur avant les overlays inférieurs. Au changement de niche, le store ferme le lecteur, vide l'ancien contenu et rejette les réponses de chargement vidéo obsolètes.
+- **Pont de production :** `Lancer une production` sélectionne la recette ADN active lorsqu'elle existe, compose le brief de référence, ouvre l'étape `02 Brief et sources`, ferme le lecteur et notifie le succès.
+- **Occlusion CEF :** l'état du lecteur contribue à `externalOverlayActive` dans `NavigatorWorkspace.svelte` et à `overlayOccluding` dans `HyperframesStudioWorkspace.svelte`; leurs effets resynchronisent le viewport.
+- **Propriétaires métier :** store Svelte `../resources/ui-v2/src/lib/creatorsRadar.svelte.ts`; contrat RPC `../src/ui_bridge/creators_radar.rs`; API CLI `../src/agent_cli/creators.rs`; SQLite et Keyring sous `../src/creators_radar/`.
+- **Preuves et limites :** inventaire exact des libellés, états synthétiques et décisions visuelles dans [la fiche Hub Créateurs](../../../design/native-desktop-mockups/creators-radar-2026-12-11/README.md). Les captures de cette fiche sont des propositions, pas des captures de l'implémentation. Le compte rendu de code et des portes est [LOT-N2-REPORT.md](./channel-autopilot-evolution/LOT-N2-REPORT.md); aucune validation visuelle live n'y est revendiquée.
+
 ## UI v2 — portage de Timeline et pauses du clip — 4 décembre 2026
 
 **Statut :** implémentation et validations de code UI v2 effectuées; comparaison visuelle dans une fenêtre UI v2 et parcours fonctionnel restent à faire. Le code EGUI et ses captures diagnostiques ont été comparés sur Timeline par défaut, Timeline compacte, Timeline avec les tiroirs ouverts, et Timeline avec un clip Audio sélectionné. Les captures sont synthétiques (`gui-fixture`, médias manquants) et ne qualifient ni la lecture média ni la fenêtre UI v2.

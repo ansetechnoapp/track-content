@@ -3,6 +3,8 @@
   import { app } from '../../lib/state.svelte';
   import { studio } from '../../lib/studio.svelte';
   import { browser } from '../../lib/browser.svelte';
+  import { workspaceHub } from '../../lib/workspaceHub.svelte';
+  import { creatorsRadar } from '../../lib/creatorsRadar.svelte';
   import type { BrowserViewportRect } from '../../lib/types';
 
   let { mode = 'screen' }: { mode?: 'screen' | 'dock' } = $props();
@@ -50,6 +52,9 @@
     app.popover !== null ||
       app.createModalOpen ||
       app.commandPaletteOpen ||
+      workspaceHub.modalOpen ||
+      workspaceHub.locked ||
+      creatorsRadar.activePlayerVideo !== null ||
       app.sidebarHoverOpen ||
       studioModalOverlayActive ||
       (mode === 'screen' && app.workPanelExpanded),
@@ -146,6 +151,9 @@
     app.popover;
     app.createModalOpen;
     app.commandPaletteOpen;
+    workspaceHub.modalOpen;
+    workspaceHub.locked;
+    creatorsRadar.activePlayerVideo;
     app.sidebarHoverOpen;
     app.workPanelVisible;
     app.workPanelActiveTab;

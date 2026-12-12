@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workspace-account-request.v1",
+  "title": "Workspace account request v1",
+  "description": "Création ou mise à jour stricte d'un compte utilisateur local.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "handle": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Za-z0-9_-]+$" },
+    "display_name": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "email": { "type": "string", "maxLength": 254 },
+    "avatar_color": { "type": "string", "pattern": "^$|^#[A-Fa-f0-9]{6}$" },
+    "avatarColor": { "type": "string", "pattern": "^$|^#[A-Fa-f0-9]{6}$" },
+    "pin": { "type": ["string", "null"], "minLength": 4, "maxLength": 128 },
+    "current_pin": { "type": "string", "minLength": 4, "maxLength": 128 },
+    "currentPin": { "type": "string", "minLength": 4, "maxLength": 128 },
+    "collab_preferences": { "$ref": "#/$defs/collaborationPreferences" },
+    "collabPreferences": { "$ref": "#/$defs/collaborationPreferences" }
+  },
+  "anyOf": [
+    { "required": ["handle", "display_name"] },
+    { "required": ["handle", "displayName"] },
+    { "required": ["display_name"] },
+    { "required": ["displayName"] },
+    { "required": ["email"] },
+    { "required": ["avatar_color"] },
+    { "required": ["avatarColor"] },
+    { "required": ["pin"] },
+    { "required": ["current_pin"] },
+    { "required": ["currentPin"] },
+    { "required": ["collab_preferences"] },
+    { "required": ["collabPreferences"] }
+  ],
+  "$defs": {
+    "collaborationPreferences": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "autonomyMode": { "enum": ["autopilot", "guided", "review_all"] },
+        "autonomy_mode": { "enum": ["autopilot", "guided", "review_all"] },
+        "preferredLanguage": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "preferred_language": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "decisionStyle": { "type": "string", "enum": ["concise", "detailed"] },
+        "decision_style": { "type": "string", "enum": ["concise", "detailed"] },
+        "autoOpenReviewTimecode": { "type": "boolean" },
+        "auto_open_review_timecode": { "type": "boolean" },
+        "agentDirectives": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 240 } },
+        "agent_directives": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 240 } }
+      }
+    }
+  }
+}

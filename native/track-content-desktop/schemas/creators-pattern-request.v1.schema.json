@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Pattern technique horodaté",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["start_sec", "end_sec", "category", "title"],
+  "properties": {
+    "start_sec": { "type": "integer", "minimum": 0, "maximum": 86400 },
+    "end_sec": { "type": "integer", "minimum": 0, "maximum": 86400 },
+    "category": {
+      "type": "string",
+      "enum": ["hook", "pacing", "motion", "transition", "audio", "packaging", "narrative"]
+    },
+    "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "technique_notes": { "type": "string", "maxLength": 2000 },
+    "target_capability": { "type": "string", "maxLength": 120 }
+  }
+}

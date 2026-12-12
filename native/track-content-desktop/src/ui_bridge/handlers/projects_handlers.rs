@@ -137,6 +137,12 @@ pub(super) fn handle_projects_create(
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_owned();
+            match crate::workspace_hub::assign_project_to_active_channel(project_id, "production") {
+                Ok(summary) => events.push(PushEvent::new("workspace.changed", summary)),
+                Err(error) => {
+                    eprintln!("Affectation workspace du projet {project_id} impossible : {error}");
+                }
+            }
             if let Ok(mut database) = Database::open() {
                 let _ = database.set_setting_text("active_project_id", project_id);
             }

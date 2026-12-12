@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "autopilot-resolve-request.v1",
+  "title": "Autopilot decision resolution request",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "selected_option_id": { "type": "string", "maxLength": 128 },
+    "selectedOptionId": { "type": "string", "maxLength": 128 },
+    "response_text": { "type": "string", "maxLength": 4000 },
+    "responseText": { "type": "string", "maxLength": 4000 },
+    "provided_path": { "type": "string", "maxLength": 2000 },
+    "providedPath": { "type": "string", "maxLength": 2000 },
+    "remember_directive": { "type": "boolean" },
+    "rememberDirective": { "type": "boolean" },
+    "directive_text": { "type": "string", "maxLength": 240 },
+    "directiveText": { "type": "string", "maxLength": 240 }
+  }
+}

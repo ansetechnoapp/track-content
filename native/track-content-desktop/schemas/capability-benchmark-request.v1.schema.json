@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "capability-benchmark-request.v1",
+  "title": "Capability Lab benchmark request",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "video_id": { "type": "string", "maxLength": 128 },
+    "blueprint_id": { "type": "string", "maxLength": 128 },
+    "pattern_id": { "type": "string", "maxLength": 128 },
+    "project_id": { "type": "string", "maxLength": 128 },
+    "title": { "type": "string", "maxLength": 500 },
+    "segment_start_sec": { "type": "integer", "minimum": 0, "maximum": 86400 },
+    "segment_end_sec": { "type": "integer", "minimum": 0, "maximum": 86400 },
+    "target_capability": { "type": "string", "maxLength": 2000 },
+    "status": { "enum": ["planned", "running", "evaluated", "archived"] },
+    "verdict": { "enum": ["pending", "mastered", "fragile", "missing_gap"] },
+    "agent_commands_used": {
+      "type": "array",
+      "maxItems": 100,
+      "items": { "type": "string", "minLength": 1, "maxLength": 500 }
+    },
+    "comparison_bundle_path": { "type": "string", "maxLength": 2000 },
+    "score_visual": { "type": "integer", "minimum": 0, "maximum": 100 },
+    "score_pacing": { "type": "integer", "minimum": 0, "maximum": 100 },
+    "score_audio": { "type": "integer", "minimum": 0, "maximum": 100 },
+    "score_overall": { "type": "integer", "minimum": 0, "maximum": 100 },
+    "findings": { "type": "string", "maxLength": 8000 },
+    "reusable_asset_ref": { "type": "string", "maxLength": 1000 },
+    "gap": { "$ref": "#/$defs/gap" }
+  },
+  "$defs": {
+    "gap": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "benchmark_id": { "type": "string", "maxLength": 128 },
+        "video_id": { "type": "string", "maxLength": 128 },
+        "pattern_id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 500 },
+        "layer": { "enum": ["rust", "webgl", "cli", "ui", "audio", "assets", "workflow"] },
+        "severity": { "enum": ["critical", "high", "medium", "low"] },
+        "status": { "enum": ["open", "planned", "resolved", "wont_fix"] },
+        "reference_timecode": { "type": "string", "maxLength": 128 },
+        "evidence_path": { "type": "string", "maxLength": 2000 },
+        "symptom": { "type": "string", "maxLength": 4000 },
+        "proposed_solution": { "type": "string", "maxLength": 4000 },
+        "target_lot": { "type": "string", "maxLength": 200 }
+      }
+    }
+  }
+}

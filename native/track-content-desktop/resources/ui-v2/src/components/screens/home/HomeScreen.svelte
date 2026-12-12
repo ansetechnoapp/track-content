@@ -5,7 +5,10 @@
   import HomeAgentsPanel from './HomeAgentsPanel.svelte';
   import HomeSitesPanel from './HomeSitesPanel.svelte';
   import HomeOperationsPanel from './HomeOperationsPanel.svelte';
+  import AsyncView from '../../AsyncView.svelte';
   import './home.css';
+
+  const loadHomeCapabilityLab = () => import('./HomeCapabilityLabPanel.svelte');
 
   let rootEl = $state<HTMLElement | null>(null);
   let operationsEl = $state<HTMLElement | null>(null);
@@ -186,4 +189,5 @@
       </div>
     </div>
   {/if}
+  <AsyncView loader={loadHomeCapabilityLab} />
 </div>

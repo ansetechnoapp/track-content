@@ -1,0 +1,204 @@
+use super::handlers::BridgeContext;
+use super::protocol::PushEvent;
+use crate::workspace_hub::store::WorkspaceHubStore;
+use serde_json::{Value, json};
+
+type RpcError = (&'static str, String);
+type RpcResult = Result<Value, RpcError>;
+
+pub fn dispatch(
+    method: &str,
+    params: &Value,
+    _context: &BridgeContext,
+    events: &mut Vec<PushEvent>,
+) -> Option<RpcResult> {
+    if !method.starts_with("workspace.") {
+        return None;
+    }
+    let mut store = match WorkspaceHubStore::open() {
+        Ok(store) => store,
+        Err(error) => return Some(Err((error.code, error.message))),
+    };
+    let result = match method {
+        "workspace.status" => store.status_json().map_err(rpc_error),
+        "workspace.account.list" => store
+            .list_accounts()
+            .map(|accounts| json!({ "accounts": accounts }))
+            .map_err(rpc_error),
+        "workspace.account.create" => {
+            let payload = request_payload(method, params);
+            optional_bool(params, "activate").and_then(|activate| {
+                store
+                    .create_account(&payload, activate)
+                    .and_then(to_json)
+                    .map_err(rpc_error)
+            })
+        }
+        "workspace.account.login" => required_string(
+            params,
+            &["accountId", "account_id", "handle"],
+        )
+        .and_then(|account_id| {
+            optional_string(params, &["pin"]).and_then(|pin| {
+                store.login_account(&account_id, pin.as_deref()).map_err(rpc_error)
+            })
+        }),
+        "workspace.account.update" => {
+            let payload = request_payload(method, params);
+            required_string(params, &["accountId", "account_id"]).and_then(|account_id| {
+                store
+                    .update_account(&account_id, &payload)
+                    .and_then(to_json)
+                    .map_err(rpc_error)
+            })
+        }
+        "workspace.account.lock" => store.lock_account().map_err(rpc_error),
+        "workspace.account.unlock" => {
+            optional_string(params, &["pin"]).and_then(|pin| {
+                store
+                    .unlock_account(pin.as_deref())
+                    .map_err(rpc_error)
+            })
+        }
+        "workspace.channel.list" => {
+            optional_string(params, &["accountId", "account_id"]).and_then(|account_id| {
+                optional_bool_names(params, &["includeArchived", "include_archived"]).and_then(
+                    |include_archived| {
+                        store
+                            .list_channels(account_id.as_deref(), include_archived)
+                            .map(|channels| json!({ "channels": channels }))
+                            .map_err(rpc_error)
+                    },
+                )
+            })
+        }
+        "workspace.channel.create" => {
+            let payload = request_payload(method, params);
+            optional_bool(params, "activate").and_then(|activate| {
+                store
+                    .create_channel(&payload, activate)
+                    .and_then(to_json)
+                    .map_err(rpc_error)
+            })
+        }
+        "workspace.channel.activate" => {
+            required_string(params, &["channelId", "channel_id"]).and_then(|channel_id| {
+                store
+                    .activate_channel(&channel_id)
+                    .map_err(rpc_error)
+            })
+        }
+        "workspace.channel.update" => {
+            let payload = request_payload(method, params);
+            required_string(params, &["channelId", "channel_id"]).and_then(|channel_id| {
+                store
+                    .update_channel(&channel_id, &payload)
+                    .and_then(to_json)
+                    .map_err(rpc_error)
+            })
+        }
+        "workspace.channel.assign_project" => {
+            required_string(params, &["projectId", "project_id"]).and_then(|project_id| {
+                required_string(params, &["channelId", "channel_id"]).and_then(|channel_id| {
+                    optional_string(params, &["role"]).and_then(|role| {
+                        store
+                            .assign_project(
+                                &project_id,
+                                &channel_id,
+                                role.as_deref().unwrap_or("production"),
+                            )
+                            .and_then(to_json)
+                            .map_err(rpc_error)
+                    })
+                })
+            })
+        }
+        _ => return Some(Err(("unknown_method", format!("Méthode workspace inconnue : {method}")))),
+    };
+    if result.is_ok()
+        && method != "workspace.status"
+        && method != "workspace.account.list"
+        && method != "workspace.channel.list"
+        && let Ok(summary) = store.status_json()
+    {
+        events.push(PushEvent::new("workspace.changed", summary));
+    }
+    Some(result)
+}
+
+fn request_payload(method: &str, params: &Value) -> Value {
+    if let Some(payload) = params.get("request").or_else(|| params.get("payload")) {
+        return payload.clone();
+    }
+    let mut payload = params.clone();
+    if let Some(object) = payload.as_object_mut() {
+        object.remove("channelId");
+        object.remove("channel_id");
+        object.remove("activate");
+        if method != "workspace.channel.create" {
+            object.remove("accountId");
+            object.remove("account_id");
+        }
+    }
+    payload
+}
+
+fn optional_string(params: &Value, names: &[&str]) -> Result<Option<String>, RpcError> {
+    let mut result = None;
+    for name in names {
+        if let Some(value) = params.get(*name) {
+            if result.is_some() {
+                return Err((
+                    "invalid_params",
+                    format!("Les paramètres {names:?} ne peuvent pas être combinés."),
+                ));
+            }
+            let value = value.as_str().ok_or_else(|| {
+                ("invalid_params", format!("Le paramètre {name} doit être une chaîne."))
+            })?;
+            result = Some(value.to_owned());
+        }
+    }
+    Ok(result)
+}
+
+fn required_string(params: &Value, names: &[&str]) -> Result<String, RpcError> {
+    optional_string(params, names)?.filter(|value| !value.trim().is_empty()).ok_or_else(|| {
+        (
+            "invalid_params",
+            format!("Le paramètre {} est requis.", names[0]),
+        )
+    })
+}
+
+fn optional_bool(params: &Value, name: &str) -> Result<bool, RpcError> {
+    optional_bool_names(params, &[name])
+}
+
+fn optional_bool_names(params: &Value, names: &[&str]) -> Result<bool, RpcError> {
+    let mut result = None;
+    for name in names {
+        if let Some(value) = params.get(*name) {
+            if result.is_some() {
+                return Err((
+                    "invalid_params",
+                    format!("Les paramètres {names:?} ne peuvent pas être combinés."),
+                ));
+            }
+            result = Some(value.as_bool().ok_or_else(|| {
+                ("invalid_params", format!("Le paramètre {name} doit être booléen."))
+            })?);
+        }
+    }
+    Ok(result.unwrap_or(false))
+}
+
+fn to_json(value: impl serde::Serialize) -> crate::workspace_hub::HubResult<Value> {
+    serde_json::to_value(value).map_err(|error| {
+        crate::workspace_hub::HubError::new("serialization_error", error.to_string())
+    })
+}
+
+fn rpc_error(error: crate::workspace_hub::HubError) -> (&'static str, String) {
+    (error.code, error.message)
+}

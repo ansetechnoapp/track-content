@@ -75,5 +75,73 @@ pub(crate) fn notify_composition_changed(
 }
 
 pub(crate) fn notify_event(event: &str, payload: serde_json::Value) {
+    #[cfg(test)]
     let _ = (event, payload);
+
+    #[cfg(not(test))]
+    {
+        use std::io::{Read, Write};
+        use std::net::{SocketAddr, TcpStream};
+        use std::time::Duration;
+
+        if event.trim().is_empty() {
+            return;
+        }
+        let Ok(root) = crate::desktop_data::root() else {
+            return;
+        };
+        let Ok(raw) = std::fs::read_to_string(root.join("ui-v2-session.json")) else {
+            return;
+        };
+        let Ok(session) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            return;
+        };
+        let Some(port) = session
+            .get("port")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|port| u16::try_from(port).ok())
+        else {
+            return;
+        };
+        let Some(token) = session.get("token").and_then(serde_json::Value::as_str) else {
+            return;
+        };
+        if session
+            .get("pid")
+            .and_then(serde_json::Value::as_u64)
+            .is_some_and(|pid| pid == u64::from(std::process::id()))
+        {
+            return;
+        }
+        let mut message = match payload {
+            serde_json::Value::Object(object) => object,
+            _ => {
+                let mut object = serde_json::Map::new();
+                object.insert("payload".to_owned(), payload);
+                object
+            }
+        };
+        message.insert("event".to_owned(), serde_json::Value::String(event.to_owned()));
+        message.insert("source".to_owned(), serde_json::Value::String("cli".to_owned()));
+        let body = serde_json::Value::Object(message).to_string();
+        if body.len() > 64 * 1024 {
+            return;
+        }
+
+        let address = SocketAddr::from(([127, 0, 0, 1], port));
+        let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_millis(100)) else {
+            return;
+        };
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(150)));
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(150)));
+        let request = format!(
+            "POST /api/internal/notify HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Ui-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        if stream.write_all(request.as_bytes()).is_ok() {
+            let _ = stream.flush();
+            let mut sink = [0_u8; 256];
+            let _ = stream.read(&mut sink);
+        }
+    }
 }

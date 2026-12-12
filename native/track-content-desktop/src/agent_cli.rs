@@ -4,7 +4,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 mod agent_runs;
 mod agent_scripts;
+mod autopilot;
+mod benchmark;
 mod capcut;
+mod creators;
 mod desktop;
 mod dossiers;
 mod dynamic_text;
@@ -19,6 +22,7 @@ pub(crate) mod schemas;
 mod shortcuts;
 mod speech_review;
 mod storage;
+mod workspace;
 
 pub(crate) fn resolve_timeline_media_source(
     project_id: &str,
@@ -76,6 +80,10 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         return desktop::dispatch(&args[1..]);
     }
     match args {
+        [command, rest @ ..] if command == "creators" => creators::dispatch(rest),
+        [command, rest @ ..] if command == "autopilot" => autopilot::dispatch(rest),
+        [command, rest @ ..] if command == "benchmark" => benchmark::dispatch(rest),
+        [command, rest @ ..] if command == "workspace" => workspace::dispatch(rest),
         [command, action] if command == "storage" && action == "stats" => storage::stats(),
         [command, action, rest @ ..] if command == "storage" && action == "compact" => {
             storage::compact(rest)
@@ -1217,6 +1225,8 @@ fn print_help() {
   agent schema list\n\
   agent schema show <schema-id-or-filename>\n\
   agent shortcuts\n\
+  benchmark summary|blueprint|list|create|evaluate|delete|gaps\n\
+  autopilot status|runs|run|decisions|next-action\n\
   Storage SQLite: storage stats | storage compact [--apply] [--vacuum] [--keep-revisions N] [--retention-days N] [--prune-browser-storage]\n\
   desktop inspect [--depth summary|full] [--domains <list>]\n\
   settings show\n\
@@ -1233,6 +1243,8 @@ fn print_help() {
   projects sync\n\
   projects sync-apply <request.json>\n\
   projects list\n\
+  creators summary|list|add|remove|sync|videos|patterns|discover|api-key ...\n\
+  workspace status | workspace account list|create|login|update|lock|unlock | workspace channel list|create|activate|update|assign-project\n\
   projects list <offset> <limit>\n\
   projects show <project-id>\n\
   projects preview-create <title>\n\

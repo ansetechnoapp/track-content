@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "autopilot-decision-request.v1",
+  "title": "Autopilot human decision request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "title", "prompt"],
+  "properties": {
+    "stage": {
+      "enum": ["ideation", "script", "audio", "visuals", "assembly", "benchmark_audit", "delivery"]
+    },
+    "kind": { "enum": ["choice", "review_segment", "provide_asset", "unlock_gate"] },
+    "title": { "type": "string", "minLength": 1, "maxLength": 500 },
+    "prompt": { "type": "string", "minLength": 1, "maxLength": 4000 },
+    "options": {
+      "type": "array",
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "label"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "label": { "type": "string", "minLength": 1, "maxLength": 500 },
+          "summary": { "type": "string", "maxLength": 2000 }
+        }
+      }
+    },
+    "target_screen": { "type": "string", "maxLength": 128 },
+    "targetScreen": { "type": "string", "maxLength": 128 },
+    "target_studio_view": { "type": "string", "maxLength": 128 },
+    "targetStudioView": { "type": "string", "maxLength": 128 },
+    "target_timecode_sec": { "type": "number", "minimum": 0, "maximum": 86400 },
+    "targetTimecodeSec": { "type": "number", "minimum": 0, "maximum": 86400 },
+    "expected_asset_kind": { "type": "string", "maxLength": 128 },
+    "expectedAssetKind": { "type": "string", "maxLength": 128 },
+    "blocking": { "type": "boolean" },
+    "requested_by_agent": { "type": "string", "maxLength": 128 },
+    "requestedByAgent": { "type": "string", "maxLength": 128 }
+  }
+}

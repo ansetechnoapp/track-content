@@ -5,6 +5,7 @@
   import { app } from '../lib/state.svelte';
   import { homeStore } from '../lib/home.svelte';
   import { studio } from '../lib/studio.svelte';
+  import { workspaceHub } from '../lib/workspaceHub.svelte';
   import {
     MAIN_WORKSPACE_SCREENS,
     PRODUCTION_VIEW_SCREENS,
@@ -50,7 +51,7 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="popover"
-      class:wide-328={pop.kind === 'studio-views' || pop.kind === 'context' || pop.kind === 'messages'}
+      class:wide-328={pop.kind === 'studio-views' || pop.kind === 'context' || pop.kind === 'messages' || pop.kind === 'workspace-switcher'}
       style={stylePos}
       use:clampToViewport={{
         x: pop.left,
@@ -423,6 +424,44 @@
           <span>Paramètres et aide</span>
         </button>
 
+      {:else if pop.kind === 'workspace-switcher'}
+        <div class="workspace-popover-head">
+          <div class="workspace-popover-account">
+            <strong>{workspaceHub.activeAccount?.displayName}</strong>
+            <span>@{workspaceHub.activeAccount?.handle}</span>
+          </div>
+          <button type="button" class="menu-item" onclick={() => {
+            workspaceHub.openModal('account');
+            app.closePopover();
+          }}>Gérer comptes & ADN…</button>
+        </div>
+        <div class="menu-sep"></div>
+        <div class="menu-section-label">Chaînes / Niches</div>
+        {#each workspaceHub.channels as channel (channel.channelId)}
+          <button
+            type="button"
+            class="menu-item workspace-channel-option"
+            class:active={channel.channelId === workspaceHub.activeChannel?.channelId}
+            onclick={() => {
+              void workspaceHub.activateChannel(channel.channelId).then(() => app.closePopover()).catch(() => workspaceHub.openModal('channels'));
+            }}
+          >
+            <span class="workspace-dot" style={`--workspace-accent:${channel.accentColor}`}></span>
+            <span class="workspace-channel-label">{channel.name}</span>
+            <span class="workspace-project-count">{channel.projectCount}</span>
+            {#if channel.channelId === workspaceHub.activeChannel?.channelId}<Icon name="check" size={12} />{/if}
+          </button>
+        {/each}
+        <div class="menu-sep"></div>
+        <button type="button" class="menu-item" onclick={() => {
+          workspaceHub.openModal('channels');
+          app.closePopover();
+        }}><span>+ Nouvelle chaîne / niche…</span></button>
+        {#if workspaceHub.activeAccount?.hasPin}
+          <button type="button" class="menu-item" onclick={() => {
+            void workspaceHub.lockAccount().then(() => app.closePopover()).catch(() => workspaceHub.openModal('account'));
+          }}><span>Verrouiller le compte</span></button>
+        {/if}
       {:else if pop.kind === 'context'}
         <div class="menu-section-label">CONTEXTE ACTIF</div>
         <div class="pop-info-box">
@@ -617,4 +656,11 @@
     transition: width 180ms ease;
   }
   .row-inline { display: inline-flex; align-items: center; gap: 7px; }
+  .workspace-popover-head { display: flex; flex-direction: column; gap: 5px; }
+  .workspace-popover-account { display: flex; flex-direction: column; gap: 2px; padding: 3px 8px; }
+  .workspace-popover-account strong { color: var(--text-primary); font-size: 12px; }
+  .workspace-popover-account span, .workspace-project-count { color: var(--text-muted); font-size: 10px; }
+  .workspace-channel-option { display: flex; align-items: center; gap: 8px; width: 100%; }
+  .workspace-dot { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; background: var(--workspace-accent); }
+  .workspace-channel-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

@@ -69,6 +69,16 @@ pub(crate) const SCHEMAS: &[SchemaFile] = &[
     schema!("timeline-preview-request.v1.schema.json"),
     schema!("voice-tts-audition-batch-request.v1.schema.json"),
     schema!("voice-tts-request.v1.schema.json"),
+    schema!("workspace-account-request.v1.schema.json"),
+    schema!("workspace-channel-request.v1.schema.json"),
+    schema!("creators-creator-request.v1.schema.json"),
+    schema!("creators-pattern-request.v1.schema.json"),
+    schema!("capability-blueprint-request.v1.schema.json"),
+    schema!("capability-benchmark-request.v1.schema.json"),
+    schema!("capability-gap-request.v1.schema.json"),
+    schema!("autopilot-run-request.v1.schema.json"),
+    schema!("autopilot-decision-request.v1.schema.json"),
+    schema!("autopilot-resolve-request.v1.schema.json"),
 ];
 
 /// `agent-artifact-text.v1.schema.json` becomes `agent-artifact-text.v1`.

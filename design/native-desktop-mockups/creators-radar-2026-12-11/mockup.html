@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="fr" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hub Créateurs — maquette synthétique</title>
+  <link rel="stylesheet" href="../../../native/track-content-desktop/resources/ui-v2/src/styles/tokens.css">
+  <style>
+    * { box-sizing: border-box; }
+    html, body { width: 1360px; height: 860px; margin: 0; overflow: hidden; }
+    body { font: 13px var(--font-ui); color: var(--text-primary); background: var(--bg-app); }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    .frame { position: relative; width: 1360px; height: 860px; overflow: hidden; }
+    .baseline-shell { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .project-context { position: absolute; z-index: 1; top: 4px; left: 286px; width: 590px; height: 30px; display: grid; place-items: center; border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--bg-surface); color: var(--text-secondary); }
+    .content-cover { position: absolute; z-index: 1; inset: 78px 0 0 280px; overflow: auto; padding: 16px 32px 32px 30px; background: var(--bg-app); }
+    .eyebrow { color: var(--text-muted); font-size: 10px; font-weight: 700; letter-spacing: .08em; }
+    main { min-width: 0; min-height: 0; overflow: visible; padding: 0; background: transparent; }
+    .segments { width: fit-content; display: flex; gap: 4px; padding: 4px; border: 1px solid var(--separator); border-radius: var(--radius-card); background: var(--bg-surface); }
+    .segment { border: 0; border-radius: var(--radius-capsule); padding: 8px 13px; background: transparent; color: var(--text-secondary); }
+    .segment.active { color: var(--accent); background: var(--bg-selection); font-weight: 700; }
+    .context { margin-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    h1 { margin: 3px 0 4px; font-size: 23px; }
+    .sub { margin: 0; color: var(--text-secondary); }
+    .context-actions, .quick-actions, .filter-row, .tabs, .card-actions, .modal-actions { display: flex; align-items: center; gap: 8px; }
+    .context-actions { flex-shrink: 0; }
+    .chip, .btn, .field { min-height: 34px; padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--radius-capsule); background: var(--bg-surface); }
+    .chip { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+    .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
+    .key-manage { cursor: pointer; }
+    .key-manage strong { color: var(--accent); }
+    .btn.primary { color: var(--accent-fg); border-color: var(--accent); background: var(--accent); font-weight: 700; }
+    .quick-actions { margin-top: 10px; padding: 8px 0; border-top: 1px solid var(--separator); border-bottom: 1px solid var(--separator); }
+    .field { min-width: 260px; color: var(--text-muted); background: var(--bg-surface); }
+    .tabs { gap: 4px; margin-top: 10px; border-bottom: 1px solid var(--separator); }
+    .tab { padding: 10px 13px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-secondary); }
+    .tab.active { border-bottom-color: var(--accent); color: var(--text-primary); font-weight: 700; }
+    .filter-row { margin: 8px 0; }
+    .discovery-row { display: none; align-items: center; gap: 8px; margin: 8px 0; }
+    body[data-state="discovery"] .discovery-row { display: flex; }
+    .discovery-row .field { min-width: 260px; flex: 1; }
+    .filter-row .field { min-width: 170px; }
+    .toggle { margin-left: auto; color: var(--text-secondary); }
+    .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .video-card { min-width: 0; overflow: hidden; border: 1px solid var(--separator); border-radius: var(--radius-card); background: var(--bg-surface); }
+    .poster { aspect-ratio: 16 / 9; position: relative; display: grid; place-items: center; background: linear-gradient(135deg, var(--bg-elevated), var(--bg-code)); color: var(--text-muted); }
+    .poster::after { content: "EXEMPLE SYNTHÉTIQUE"; position: absolute; right: 10px; bottom: 8px; padding: 4px 7px; border-radius: var(--radius-capsule); background: var(--bg-app); color: var(--text-secondary); font-size: 9px; font-weight: 700; }
+    .play { width: 42px; height: 42px; display: grid; place-items: center; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--bg-surface); color: var(--accent); font-size: 17px; }
+    .card-body { padding: 11px 12px 12px; }
+    .card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .card-title { margin: 0; font-size: 14px; line-height: 1.35; }
+    .badge { flex-shrink: 0; padding: 4px 7px; border-radius: var(--radius-capsule); color: var(--success); background: var(--success-soft); font-size: 11px; font-weight: 700; }
+    .meta { margin: 7px 0 9px; color: var(--text-secondary); font-size: 11px; }
+    .sponsors { display: flex; gap: 5px; margin-bottom: 10px; }
+    .sponsor { padding: 3px 6px; border-radius: var(--radius-capsule); color: var(--text-secondary); background: var(--bg-subtle); font-size: 10px; }
+    .card-actions { justify-content: space-between; padding-top: 8px; border-top: 1px solid var(--separator); }
+    .link { border: 0; padding: 4px 2px; background: transparent; color: var(--accent); font-weight: 600; }
+    .triage { color: var(--text-secondary); font-size: 11px; }
+    .modal-backdrop { position: fixed; z-index: 2; inset: 0; display: none; align-items: center; justify-content: center; padding: 22px; background: color-mix(in srgb, var(--bg-app) 72%, transparent); }
+    body[data-state="player"] .modal-backdrop { display: flex; }
+    .modal { width: min(1120px, 100%); max-height: 100%; overflow: auto; border: 1px solid var(--border-strong); border-radius: var(--radius-panel); background: var(--bg-panel); box-shadow: var(--shadow-floating); }
+    .modal-head { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--separator); }
+    .modal-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(330px, .85fr); gap: 16px; padding: 16px; }
+    .player { aspect-ratio: 16 / 9; display: grid; place-items: center; border-radius: var(--radius-capsule); background: var(--bg-code); color: var(--text-muted); }
+    .player-info { margin-top: 10px; color: var(--text-secondary); font-size: 12px; }
+    .panel { display: grid; gap: 10px; align-content: start; }
+    .panel h2 { margin: 0; font-size: 16px; }
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .input { min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-capsule); background: var(--bg-surface); color: var(--text-muted); }
+    .input.full { grid-column: 1 / -1; }
+    textarea.input { height: 66px; resize: none; }
+    .notes { display: grid; gap: 5px; }
+    .patterns { padding: 9px; border: 1px solid var(--separator); border-radius: var(--radius-capsule); color: var(--text-secondary); background: var(--bg-surface); font-size: 11px; }
+    @media (max-width: 900px) { .context { align-items: flex-start; flex-direction: column; } .context-actions { flex-wrap: wrap; } .cards { grid-template-columns: 1fr; } .modal-grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body data-state="hub">
+  <div class="frame">
+    <img class="baseline-shell" src="baseline-ui-v2-production-cdp-2026-12-11.png" alt="">
+    <div class="project-context">Projet actif · Exemple synthétique</div>
+    <div class="content-cover">
+      <main>
+        <div class="segments"><button class="segment active">Hub Créateurs & Veille</button><button class="segment">Atelier de production</button></div>
+        <section class="context">
+          <div><div class="eyebrow">NICHE ACTIVE · TECHNOLOGIE</div><h1>Hub Créateurs & Veille</h1><p class="sub">Chaîne Exemple · 8 créateurs suivis · Exemples synthétiques</p></div>
+          <div class="context-actions"><button class="btn primary">Synchroniser</button><button class="chip key-manage"><i class="status-dot"></i> Clé YouTube Data API v3 configurée <strong>Gérer</strong></button></div>
+        </section>
+        <div class="quick-actions"><button class="btn">+ Suivre une chaîne</button><span class="field">@handle ou URL YouTube</span><button class="btn">Ajouter</button><span class="field">https://youtu.be/…</span><button class="btn">+ Coller une URL vidéo</button></div>
+        <nav class="tabs"><button class="tab">Suivis</button><button class="tab active">Ça cartonne</button><button class="tab">Découverte</button><button class="tab">À creuser</button></nav>
+        <div class="discovery-row"><input class="field" aria-label="Recherche de créateurs outsiders" value="Technologie" /><button class="btn primary">Rechercher des outsiders</button></div>
+        <div class="filter-row"><span class="chip">Filtrer par créateur ▾</span><label class="toggle">□ Inclure les Shorts</label><span class="chip">Exemples synthétiques</span></div>
+        <section class="cards">
+          <article class="video-card"><div class="poster"><span class="play">▶</span></div><div class="card-body"><div class="card-top"><h2 class="card-title">Pourquoi cette technologie change tout</h2><span class="badge">Outlier ×2.7</span></div><p class="meta">Atelier Exemple · 08:42 · 248 k vues · publiée récemment</p><div class="sponsors"><span class="sponsor">Sponsor : exemple.test</span><span class="sponsor">code promo</span></div><div class="card-actions"><button class="link">Regarder</button><label class="triage">□ À creuser</label><button class="link">Produire</button></div></div></article>
+          <article class="video-card"><div class="poster"><span class="play">▶</span></div><div class="card-body"><div class="card-top"><h2 class="card-title">Le format court qui retient l’attention</h2><span class="badge">Outlier ×2.1</span></div><p class="meta">Studio Démo · 12:16 · 91 k vues · créateur suivi</p><div class="sponsors"><span class="sponsor">Sponsor détecté</span></div><div class="card-actions"><button class="link">Regarder</button><label class="triage">□ À creuser</label><button class="link">Produire</button></div></div></article>
+        </section>
+      </main>
+    </div>
+  </div>
+  <div class="modal-backdrop">
+    <section class="modal" role="dialog" aria-modal="true" aria-label="Lecteur de référence">
+      <header class="modal-head"><strong>Pourquoi cette technologie change tout · Atelier Exemple</strong><button class="btn">Fermer</button></header>
+      <div class="modal-grid">
+        <div><div class="player">LECTEUR 16:9 · EXEMPLE SYNTHÉTIQUE</div><p class="player-info">youtube-nocookie.com · Sans suggestions · Source : vidéo de référence</p><button class="btn">Ouvrir dans le Navigateur intégré</button></div>
+        <div class="panel"><h2>Patterns Techniques</h2><div class="modal-actions"><button class="btn">Marquer vue</button><button class="btn">À creuser</button><button class="btn primary">Lancer une production</button></div><div class="form-grid"><span class="input">Début s</span><span class="input">Fin s</span><span class="input">Catégorie ▾</span><span class="input">Titre</span><span class="input full">Notes techniques</span><span class="input full">Capacité cible</span></div><button class="btn">Ajouter le pattern</button><div class="patterns">00:18–00:24 · hook · Promesse visuelle avant explication</div><label class="notes"><span class="eyebrow">NOTES PERSONNELLES</span><textarea class="input full">À revoir comme exemple de rythme.</textarea><span class="meta">Enregistrées avec la vidéo</span></label><button class="link">Afficher la description complète</button></div>
+      </div>
+    </section>
+  </div>
+  <script>
+    const state = new URLSearchParams(location.search).get('state');
+    if (state === 'player') document.body.dataset.state = 'player';
+    if (state === 'discovery') {
+      document.body.dataset.state = 'discovery';
+      document.querySelectorAll('.tab').forEach((tab) => tab.classList.toggle('active', tab.textContent.trim() === 'Découverte'));
+      document.querySelectorAll('.badge').forEach((badge, index) => {
+        badge.textContent = index === 0 ? 'Découverte ×120' : 'Découverte ×74';
+      });
+    }
+  </script>
+</body>
+</html>

@@ -1,8 +1,11 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Icon from './Icon.svelte';
   import { bridge } from '../lib/ipc';
   import { app } from '../lib/state.svelte';
   import { studio } from '../lib/studio.svelte';
+  import { autopilot } from '../lib/autopilot.svelte';
+  import { workspaceHub } from '../lib/workspaceHub.svelte';
   import { isFixedRightDock, workPanelDockTooltip } from '../lib/catalog';
   import { tooltip } from '../lib/tooltip';
 
@@ -17,6 +20,14 @@
   const bottomTooltip = $derived(
     workPanelDockTooltip(app.screen, 'bottom', app.workPanelDock, app.workPanelVisible),
   );
+
+  $effect(() => {
+    const projectId = app.activeProject.projectId;
+    const channelId = workspaceHub.activeChannel?.channelId;
+    if (channelId) {
+      untrack(() => void autopilot.loadForProject(projectId || undefined, { quiet: true }).catch(() => undefined));
+    }
+  });
 
   // Synchronise windowMaximized avec l'état réel de la fenêtre (Snap Windows, drag-restore, etc.)
   $effect(() => {
@@ -35,13 +46,15 @@
   });
 
   // Copilote : icône dynamique avec badge de compteur et infobulle riche
-  const copiloteIssues = $derived(app.unresolvedIssueCount);
+  const copiloteIssues = $derived(app.unresolvedIssueCount + autopilot.pendingCount);
   const copiloteBadgeText = $derived(copiloteIssues > 9 ? '9+' : String(copiloteIssues));
   const copiloteTooltip = $derived(
     copiloteIssues > 0
       ? {
           label: `Copilote · ${copiloteIssues} point${copiloteIssues > 1 ? 's' : ''} d’attention`,
-          detail: 'Ouvrir les tâches et exécutions sur ce projet',
+          detail: autopilot.pendingCount > 0
+            ? `${autopilot.pendingCount} décision${autopilot.pendingCount > 1 ? 's' : ''} en attente · ouvrir le Copilote`
+            : 'Ouvrir les tâches et exécutions sur ce projet',
         }
       : {
           label: 'Copilote',
@@ -271,6 +284,21 @@
 
   <div class="tb-center">
     <div class="tb-drag"></div>
+    {#if workspaceHub.activeAccount && workspaceHub.activeChannel}
+      <button
+        type="button"
+        class="workspace-capsule"
+        class:active={app.popover?.kind === 'workspace-switcher'}
+        aria-label={`Compte ${workspaceHub.activeAccount.displayName}, chaîne ${workspaceHub.activeChannel.name}`}
+        use:tooltip={{ label: `${workspaceHub.activeAccount.displayName} · ${workspaceHub.activeChannel.name}`, detail: 'Changer de compte ou de niche' }}
+        onclick={(event) => app.openPopover('workspace-switcher', event.currentTarget)}
+      >
+        <span class="workspace-dot" style={`--workspace-accent:${workspaceHub.activeChannel.accentColor}`}></span>
+        <span class="workspace-channel-name">{workspaceHub.activeChannel.name}</span>
+        <span class="workspace-account-name">{workspaceHub.activeAccount.displayName}</span>
+        {#if workspaceHub.locked}<Icon name="lock" size={11} />{/if}
+      </button>
+    {/if}
     <button
       type="button"
       class="project-capsule"
@@ -494,3 +522,48 @@
     </div>
   </div>
 </header>
+
+<style>
+  .workspace-capsule {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 260px;
+    height: 25px;
+    padding: 0 8px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--bg-surface);
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 10px;
+    cursor: pointer;
+  }
+  .workspace-capsule:hover,
+  .workspace-capsule.active {
+    border-color: var(--accent);
+    color: var(--text-primary);
+  }
+  .workspace-dot {
+    width: 7px;
+    height: 7px;
+    flex: 0 0 auto;
+    border-radius: 50%;
+    background: var(--workspace-accent);
+  }
+  .workspace-channel-name,
+  .workspace-account-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .workspace-channel-name {
+    max-width: 100px;
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+  .workspace-account-name {
+    max-width: 100px;
+    color: var(--text-muted);
+  }
+</style>

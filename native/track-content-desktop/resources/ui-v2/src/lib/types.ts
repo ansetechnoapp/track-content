@@ -53,6 +53,72 @@ export interface ActiveProject {
   draftId: string;
 }
 
+export type WorkspaceAutonomyMode = 'autopilot' | 'guided' | 'review_all';
+
+export interface WorkspaceCollaborationPreferences {
+  autonomyMode: WorkspaceAutonomyMode;
+  preferredLanguage: string;
+  decisionStyle: 'concise' | 'detailed';
+  autoOpenReviewTimecode: boolean;
+  agentDirectives: string[];
+}
+
+export interface ChannelDna {
+  editorialPromise: string;
+  targetAudience: string;
+  targetDurationSec: number;
+  targetCutIntervalSec: number;
+  targetLufs: number;
+  defaultWorldId: string | null;
+  defaultRecipeId: string | null;
+  toneKeywords: string[];
+  avoidRules: string[];
+  preferredSkills: string[];
+  referenceNotes: string;
+}
+
+export interface WorkspaceAccountSummary {
+  accountId: string;
+  handle: string;
+  displayName: string;
+  email: string;
+  avatarColor: string;
+  collabPreferences: WorkspaceCollaborationPreferences;
+  hasPin: boolean;
+  isDefault: boolean;
+}
+
+export interface WorkspaceChannelSummary {
+  channelId: string;
+  accountId: string;
+  slug: string;
+  name: string;
+  nicheTopic: string;
+  language: string;
+  targetFormat: string;
+  description: string;
+  accentColor: string;
+  dna: ChannelDna;
+  isDefault: boolean;
+  archived: boolean;
+  projectCount: number;
+}
+
+export interface WorkspaceBootstrapSummary {
+  activeAccount: WorkspaceAccountSummary;
+  activeChannel: WorkspaceChannelSummary;
+  accounts: WorkspaceAccountSummary[];
+  channels: WorkspaceChannelSummary[];
+  projectChannelMap: Record<
+    string,
+    { channelId: string; accountId: string; role: 'production' | 'benchmark' }
+  >;
+  locked: boolean;
+  accountCount: number;
+  channelCount: number;
+  projectCount: number;
+}
+
 export type HyperframesStatusBadge =
   | 'starting'
   | 'checking'
@@ -191,6 +257,7 @@ export interface BootstrapData {
     active: ProjectRow[];
     archived: ProjectRow[];
   };
+  workspace: WorkspaceBootstrapSummary;
   settings: {
     appearance: Appearance;
     density: Density;
@@ -493,7 +560,8 @@ export type PopoverKind =
   | 'messages'
   | 'proj-kebab'
   | 'activity-bar-menu'
-  | 'activity-bar-overflow';
+  | 'activity-bar-overflow'
+  | 'workspace-switcher';
 
 export interface PopoverState {
   kind: PopoverKind;

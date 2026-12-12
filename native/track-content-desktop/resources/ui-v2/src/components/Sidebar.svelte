@@ -3,6 +3,7 @@
   import ActivityBar from './ActivityBar.svelte';
   import { app } from '../lib/state.svelte';
   import { studio } from '../lib/studio.svelte';
+  import { workspaceHub } from '../lib/workspaceHub.svelte';
   import { activityDrawerMeta } from '../lib/activityBar';
   import { STUDIO_VIEW_PHASES } from '../lib/catalog';
   import type { ActivityDrawerId, ProjectRow } from '../lib/types';
@@ -11,8 +12,20 @@
   let searchInputEl: HTMLInputElement | null = $state(null);
 
   const query = $derived(app.sidebarSearchQuery.trim().toLowerCase());
-  const filteredActive = $derived(matches(app.activeProjects));
-  const filteredArchived = $derived(matches(app.archivedProjects));
+  const filteredActive = $derived(
+    matches(app.activeProjects).filter(
+      (row) =>
+        !workspaceHub.filterSidebarByChannel ||
+        workspaceHub.projectBelongsToActiveChannel(row.project_id),
+    ),
+  );
+  const filteredArchived = $derived(
+    matches(app.archivedProjects).filter(
+      (row) =>
+        !workspaceHub.filterSidebarByChannel ||
+        workspaceHub.projectBelongsToActiveChannel(row.project_id),
+    ),
+  );
   const countLabel = $derived(
     query
       ? `${filteredActive.length} résultat${filteredActive.length === 1 ? '' : 's'}`
@@ -244,6 +257,22 @@
           </button>
         {/if}
       </div>
+
+      {#if workspaceHub.activeChannel}
+        <div class="sb-channel-filter" role="group" aria-label="Filtrer les projets par niche">
+          <button
+            type="button"
+            class:active={!workspaceHub.filterSidebarByChannel}
+            onclick={() => (workspaceHub.filterSidebarByChannel = false)}
+          >Toutes les niches</button>
+          <button
+            type="button"
+            class:active={workspaceHub.filterSidebarByChannel}
+            title={workspaceHub.activeChannel.name}
+            onclick={() => (workspaceHub.filterSidebarByChannel = true)}
+          >{workspaceHub.activeChannel.name}</button>
+        </div>
+      {/if}
 
       <button
         type="button"
@@ -587,6 +616,34 @@
     padding: 0;
   }
   .sb-search-clear:hover {
+    background: var(--bg-surface-hover);
+    color: var(--text-primary);
+  }
+  .sb-channel-filter {
+    display: flex;
+    gap: 4px;
+    margin: 5px 0 1px;
+    padding: 2px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--bg-surface);
+  }
+  .sb-channel-filter button {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    padding: 4px 6px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 10px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .sb-channel-filter button.active {
     background: var(--bg-surface-hover);
     color: var(--text-primary);
   }

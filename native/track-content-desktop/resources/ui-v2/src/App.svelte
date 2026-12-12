@@ -11,6 +11,9 @@
   import { app } from './lib/state.svelte';
   import { studio } from './lib/studio.svelte';
   import { browser } from './lib/browser.svelte';
+  import { workspaceHub } from './lib/workspaceHub.svelte';
+  import { creatorsRadar } from './lib/creatorsRadar.svelte';
+  import { production } from './lib/production.svelte';
   import { ACTIVITY_DRAWER_ORDER } from './lib/activityBar';
   import { disposeUiStateSync, scheduleUiStateSync } from './lib/uiStateSync.svelte';
 
@@ -30,10 +33,45 @@
   const loadHyperframesStudio = () => import('./components/hyperframes/HyperframesStudioWorkspace.svelte');
   const loadProjectCreateModal = () => import('./components/modals/ProjectCreateModal.svelte');
   const loadCommandPaletteModal = () => import('./components/modals/CommandPaletteModal.svelte');
+  const loadWorkspaceHubModal = () => import('./components/modals/WorkspaceHubModal.svelte');
+  const loadCreatorsVideoPlayer = () => import('./components/production/CreatorsVideoPlayerModal.svelte');
   const loadLibraryDrawer = () => import('./components/studio/LibraryDrawer.svelte');
   const loadExpandedPreviewModal = () => import('./components/studio/ExpandedPreviewModal.svelte');
 
   let cancelCodeArtefactsPrefetch: (() => void) | undefined;
+
+  async function startProductionFromRadar(): Promise<void> {
+    const video = creatorsRadar.activePlayerVideo;
+    const channel = workspaceHub.activeChannel;
+    if (!video || !channel) {
+      app.notify('error', 'La vidéo ou la niche active est indisponible.');
+      return;
+    }
+
+    try {
+      if (!production.recipes.length) await production.bootstrap();
+      const defaultIndex = channel.dna.defaultRecipeId
+        ? production.recipes.findIndex((recipe) => recipe.id === channel.dna.defaultRecipeId)
+        : -1;
+      const recipeIndex = defaultIndex >= 0 ? defaultIndex : production.selectedRecipeIndex;
+      if (production.recipes[recipeIndex]) production.selectRecipe(recipeIndex);
+      production.brief = creatorsRadar.buildProductionBrief(
+        video,
+        creatorsRadar.activePatterns,
+        channel.dna,
+      );
+      production.setStage(1);
+      if (app.screen !== 'production') {
+        app.openScreen('production');
+        await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+      }
+      window.dispatchEvent(new Event('creators-radar-workshop'));
+      creatorsRadar.closePlayer();
+      app.notify('success', 'Référence chargée dans le brief de la nouvelle production.');
+    } catch (error) {
+      app.notify('error', error instanceof Error ? error.message : 'Impossible de préparer la production.');
+    }
+  }
 
   $effect(() => {
     const pid = app.activeProject.projectId;
@@ -59,12 +97,16 @@
   });
 
   $effect(() => scheduleUiStateSync());
+  $effect(() => {
+    if (app.data?.workspace) workspaceHub.hydrateFromBootstrap(app.data.workspace);
+  });
 
   onMount(() => {
     void loadStudioMontage().catch((error: unknown) => console.error('Préchargement du montage impossible.', error));
     app.init();
     studio.init();
     const unlistenAgentControl = initAgentControlHandler();
+    const onCreatorsRadarProduce = () => void startProductionFromRadar();
 
     const onKeydown = (event: KeyboardEvent) => {
       if (
@@ -72,6 +114,12 @@
         (event.key === '+' || event.key === '=' || event.key === '-' || event.key === '_' || event.key === '0')
       ) {
         event.preventDefault();
+        return;
+      }
+      if (workspaceHub.locked) return;
+      if (event.key === 'Escape' && creatorsRadar.activePlayerVideo) {
+        event.preventDefault();
+        creatorsRadar.closePlayer();
         return;
       }
       if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'j') {
@@ -116,6 +164,8 @@
       if (event.key === 'Escape') {
         if (app.commandPaletteOpen) {
           app.closeCommandPalette();
+        } else if (workspaceHub.modalOpen) {
+          workspaceHub.closeModal();
         } else if (browser.mediaGalleryModal) {
           browser.mediaGalleryModal = null;
         } else if (browser.dockOverlayOpen) {
@@ -147,11 +197,13 @@
     };
     window.addEventListener('keydown', onKeydown);
     window.addEventListener('wheel', onWindowWheel, { passive: false });
+    window.addEventListener('creators-radar-produce', onCreatorsRadarProduce);
     return () => {
       unlistenAgentControl();
       disposeUiStateSync();
       window.removeEventListener('keydown', onKeydown);
       window.removeEventListener('wheel', onWindowWheel);
+      window.removeEventListener('creators-radar-produce', onCreatorsRadarProduce);
     };
   });
 </script>
@@ -219,11 +271,17 @@
 {#if app.commandPaletteOpen}
   <AsyncView loader={loadCommandPaletteModal} compact />
 {/if}
+{#if workspaceHub.modalOpen || workspaceHub.locked}
+  <AsyncView loader={loadWorkspaceHubModal} compact />
+{/if}
 {#if app.isStudio && studio.libraryDrawerOpen}
   <AsyncView loader={loadLibraryDrawer} compact />
 {/if}
 {#if app.isStudio && studio.expandedPreviewOpen}
   <AsyncView loader={loadExpandedPreviewModal} compact />
+{/if}
+{#if creatorsRadar.activePlayerVideo && !workspaceHub.locked}
+  <AsyncView loader={loadCreatorsVideoPlayer} compact />
 {/if}
 
 <!-- Toast d'action -->

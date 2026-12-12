@@ -369,6 +369,34 @@ pub fn dispatch(
                 let pid = resolve_pid(&request.params);
                 workspace_data::handle_project_media_gallery(&pid)
             }
+            m if m.starts_with("workspace.") => super::workspace_hub::dispatch(
+                m,
+                &request.params,
+                context,
+                &mut events,
+            )
+            .unwrap_or_else(|| Err(("unknown_method", format!("Méthode workspace inconnue : {m}")))),
+            m if m.starts_with("creators.") => super::creators_radar::dispatch(
+                m,
+                &request.params,
+                context,
+                &mut events,
+            )
+            .unwrap_or_else(|| Err(("unknown_method", format!("Méthode créateurs inconnue : {m}")))),
+            m if m.starts_with("capability_lab.") => super::capability_lab::dispatch(
+                m,
+                &request.params,
+                context,
+                &mut events,
+            )
+            .unwrap_or_else(|| Err(("unknown_method", format!("Méthode Capability Lab inconnue : {m}")))),
+            m if m.starts_with("autopilot.") => super::autopilot::dispatch(
+                m,
+                &request.params,
+                context,
+                &mut events,
+            )
+            .unwrap_or_else(|| Err(("unknown_method", format!("Méthode autopilote inconnue : {m}")))),
             m if m.starts_with("drive.") => {
                 match super::drive::dispatch_drive(m, &request.params, context, &mut events) {
                     Some(res) => res,

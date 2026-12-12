@@ -6,6 +6,10 @@ import type {
   ScreenId,
   StudioViewOverrides,
 } from '../types';
+import { creatorsRadar } from '../creatorsRadar.svelte';
+import { autopilot } from '../autopilot.svelte';
+import { capabilityLab } from '../capabilityLab.svelte';
+import { workspaceHub } from '../workspaceHub.svelte';
 
 export interface AgentMessageEntry {
   message_id?: string;
@@ -51,6 +55,22 @@ export function applyShellPushEvent(
   event: string,
   payload: unknown,
 ): void {
+  if (event === 'creators.updated') {
+    creatorsRadar.applyPush(payload);
+    return;
+  }
+  if (event === 'capability_lab.updated') {
+    capabilityLab.applyPush(payload);
+    return;
+  }
+  if (event === 'autopilot.updated') {
+    autopilot.applyPush(payload);
+    return;
+  }
+  if (event === 'workspace.changed') {
+    workspaceHub.applyPush(payload);
+    return;
+  }
   if (event === 'projects.updated' && payload && typeof payload === 'object') {
     target.data = payload as BootstrapData;
     target.applyTheme();
