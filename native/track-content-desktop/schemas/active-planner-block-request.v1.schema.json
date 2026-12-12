@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "active-planner-block-request.v1.schema.json",
+  "title": "Active planner block request v1",
+  "description": "Bloque une étape et peut demander une décision humaine.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["reason"],
+  "properties": {
+    "reason": { "type": "string", "minLength": 1, "maxLength": 1000 },
+    "agentId": { "type": "string", "maxLength": 120 },
+    "requestDecision": { "type": "boolean" },
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["choice", "review_segment", "provide_asset", "unlock_gate"]
+        },
+        "title": { "type": "string", "maxLength": 500 },
+        "prompt": { "type": "string", "maxLength": 4000 },
+        "options": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "label"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+              "label": { "type": "string", "minLength": 1, "maxLength": 500 },
+              "summary": { "type": "string", "maxLength": 2000 }
+            }
+          }
+        },
+        "targetScreen": { "type": "string", "maxLength": 128 },
+        "targetStudioView": { "type": "string", "maxLength": 128 },
+        "targetTimecodeSec": { "type": "number", "minimum": 0, "maximum": 86400 },
+        "expectedAssetKind": { "type": "string", "maxLength": 128 },
+        "blocking": { "type": "boolean" }
+      }
+    }
+  }
+}

@@ -1,12 +1,14 @@
 pub mod catalog_cli;
+pub mod catalog_cli_active_planner;
+pub mod catalog_cli_autopilot;
+pub mod catalog_cli_capability_lab;
+pub mod catalog_cli_creators;
+pub mod catalog_cli_niche_forge;
 pub mod catalog_cli_stage;
 pub mod catalog_cli_studio;
 pub mod catalog_cli_studio_ext;
 pub mod catalog_cli_tools;
 pub mod catalog_cli_workspace;
-pub mod catalog_cli_creators;
-pub mod catalog_cli_capability_lab;
-pub mod catalog_cli_autopilot;
 pub mod catalog_live;
 pub mod catalog_scripts;
 pub mod history;
@@ -163,6 +165,8 @@ pub fn registry() -> &'static [CommandDescriptor] {
             all.extend(catalog_cli_creators::cli_creators_commands());
             all.extend(catalog_cli_capability_lab::cli_capability_lab_commands());
             all.extend(catalog_cli_autopilot::cli_autopilot_commands());
+            all.extend(catalog_cli_niche_forge::cli_niche_forge_commands());
+            all.extend(catalog_cli_active_planner::cli_active_planner_commands());
             all.extend(catalog_cli_studio::cli_studio_commands());
             all.extend(catalog_cli_studio_ext::cli_studio_ext_commands());
             all.extend(catalog_live::live_commands());

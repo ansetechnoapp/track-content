@@ -30,8 +30,13 @@ pub(crate) fn should_refresh_host_snapshot(
 }
 
 fn browser_screen_allows_mode(active_screen: &str, mode: &str) -> bool {
+    // La Toile de planification est un écran plein cadre : le navigateur CEF
+    // reste masqué, même en mode dock, pour ne jamais recouvrir la toile.
     (mode == "screen" && active_screen == "browser")
-        || (mode == "dock" && active_screen != "browser" && active_screen != "hyperframes_studio")
+        || (mode == "dock"
+            && active_screen != "browser"
+            && active_screen != "hyperframes_studio"
+            && active_screen != "planner_canvas")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -676,6 +681,7 @@ mod tests {
             ("settings", false, true),
             ("motion", false, true),
             ("import", false, true),
+            ("planner_canvas", false, false),
         ] {
             assert_eq!(browser_screen_allows_mode(screen, "screen"), allows_screen);
             assert_eq!(browser_screen_allows_mode(screen, "dock"), allows_dock);

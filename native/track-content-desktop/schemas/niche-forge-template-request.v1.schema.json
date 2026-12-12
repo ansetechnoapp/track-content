@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "niche-forge-template-request.v1",
+  "title": "Niche Forge plan template request",
+  "description": "Compilation automatique (18 étapes) ou personnalisée (3 à 32 étapes) du Gabarit de Plan de la niche.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "channelId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "mode": { "enum": ["auto", "custom"], "default": "auto" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "steps": {
+      "type": "array", "minItems": 3, "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["stepKey", "phase", "title"],
+        "properties": {
+          "stepKey": { "type": "string", "pattern": "^[A-Za-z0-9_-]{2,64}$" },
+          "orderIndex": { "type": "integer", "minimum": 1 },
+          "phase": { "enum": ["ideation", "script", "audio", "visuals", "assembly", "benchmark_audit", "delivery"] },
+          "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "objective": { "type": "string", "maxLength": 300 },
+          "requiresHumanGate": { "type": "boolean" },
+          "decisionKind": { "enum": ["choice", "review_segment", "provide_asset", "unlock_gate"] },
+          "skillSlug": { "type": "string", "pattern": "^[A-Za-z0-9_-]{2,64}$" },
+          "allowedCommands": { "type": "array", "maxItems": 10, "items": { "type": "string", "maxLength": 240 } },
+          "autoChecks": { "type": "array", "maxItems": 10, "items": { "$ref": "#/$defs/autoCheck" } }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "autoCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "operator", "value", "label"],
+      "properties": {
+        "kind": { "enum": ["non_empty_artifact", "file_exists", "max_static_span_sec", "target_lufs_range", "has_world_applied", "zero_clip_overlap", "min_clip_count", "min_word_count", "human_decision_resolved", "custom_receipt_flag"] },
+        "operator": { "enum": ["eq", "lte", "gte", "range", "exists"] },
+        "value": {},
+        "label": { "type": "string", "minLength": 1, "maxLength": 160 }
+      }
+    }
+  }
+}

@@ -24,8 +24,7 @@ use crate::storage::Database;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, mpsc::Sender};
 
-#[derive(Default)]
-#[derive(Clone)]
+#[derive(Default, Clone)]
 pub struct BridgeSessionState {
     pub active_screen: String,
     pub active_studio_view: String,
@@ -244,10 +243,7 @@ impl BridgeContext {
     }
 }
 
-pub fn dispatch(
-    request: &RpcRequest,
-    context: &BridgeContext,
-) -> (RpcResponse, Vec<PushEvent>) {
+pub fn dispatch(request: &RpcRequest, context: &BridgeContext) -> (RpcResponse, Vec<PushEvent>) {
     let mut events = Vec::new();
     if request.method.starts_with("hyperframes.") {
         return super::hyperframes::dispatch(request, context);
@@ -264,17 +260,27 @@ pub fn dispatch(
 
     let method = request.method.as_str();
     let result = if method.starts_with("browser.") {
-        browser_dispatch::dispatch(method, &request.params, context)
-            .unwrap_or_else(|| Err(("unknown_method", format!("Méthode UI v2 inconnue : {method}"))))
+        browser_dispatch::dispatch(method, &request.params, context).unwrap_or_else(|| {
+            Err((
+                "unknown_method",
+                format!("Méthode UI v2 inconnue : {method}"),
+            ))
+        })
     } else if method.starts_with("studio.") || method.starts_with("artifacts.") {
         let pid = resolve_pid(&request.params);
         studio_dispatch::dispatch(method, &pid, &request.params, context, &mut events)
-            .unwrap_or_else(|| Err(("unknown_method", format!("Méthode UI v2 inconnue : {method}"))))
+            .unwrap_or_else(|| {
+                Err((
+                    "unknown_method",
+                    format!("Méthode UI v2 inconnue : {method}"),
+                ))
+            })
     } else {
         match method {
             "app.bootstrap" => shell_handlers::handle_bootstrap(context),
-            "agent.registry.index" => crate::agent_registry::rpc_index()
-                .map_err(|e| ("registry_error", e)),
+            "agent.registry.index" => {
+                crate::agent_registry::rpc_index().map_err(|e| ("registry_error", e))
+            }
             "agent.live.ack" => handle_agent_live_ack(&request.params, context),
             "agent.registry.search" => {
                 let project_override = request
@@ -325,9 +331,11 @@ pub fn dispatch(
             "projects.open_explorer" => {
                 projects_handlers::handle_projects_open_explorer(&request.params)
             }
-            "projects.set_archived" => {
-                projects_handlers::handle_projects_set_archived(&request.params, context, &mut events)
-            }
+            "projects.set_archived" => projects_handlers::handle_projects_set_archived(
+                &request.params,
+                context,
+                &mut events,
+            ),
             "settings.update" => {
                 shell_handlers::handle_settings_update(&request.params, &mut events)
             }
@@ -361,42 +369,71 @@ pub fn dispatch(
             "work_panel.pick_media_file" => {
                 shell_handlers::handle_work_panel_pick_media_file(context, &mut events)
             }
-            "work_panel.open_media_file" => {
-                shell_handlers::handle_work_panel_open_media_file(&request.params, context, &mut events)
-            }
+            "work_panel.open_media_file" => shell_handlers::handle_work_panel_open_media_file(
+                &request.params,
+                context,
+                &mut events,
+            ),
             "search.clear_all" => shell_handlers::handle_search_clear_all(&mut events),
             "project.media_gallery" => {
                 let pid = resolve_pid(&request.params);
                 workspace_data::handle_project_media_gallery(&pid)
             }
-            m if m.starts_with("workspace.") => super::workspace_hub::dispatch(
-                m,
-                &request.params,
-                context,
-                &mut events,
-            )
-            .unwrap_or_else(|| Err(("unknown_method", format!("Méthode workspace inconnue : {m}")))),
-            m if m.starts_with("creators.") => super::creators_radar::dispatch(
-                m,
-                &request.params,
-                context,
-                &mut events,
-            )
-            .unwrap_or_else(|| Err(("unknown_method", format!("Méthode créateurs inconnue : {m}")))),
-            m if m.starts_with("capability_lab.") => super::capability_lab::dispatch(
-                m,
-                &request.params,
-                context,
-                &mut events,
-            )
-            .unwrap_or_else(|| Err(("unknown_method", format!("Méthode Capability Lab inconnue : {m}")))),
-            m if m.starts_with("autopilot.") => super::autopilot::dispatch(
-                m,
-                &request.params,
-                context,
-                &mut events,
-            )
-            .unwrap_or_else(|| Err(("unknown_method", format!("Méthode autopilote inconnue : {m}")))),
+            m if m.starts_with("workspace.") => {
+                super::workspace_hub::dispatch(m, &request.params, context, &mut events)
+                    .unwrap_or_else(|| {
+                        Err((
+                            "unknown_method",
+                            format!("Méthode workspace inconnue : {m}"),
+                        ))
+                    })
+            }
+            m if m.starts_with("creators.") => {
+                super::creators_radar::dispatch(m, &request.params, context, &mut events)
+                    .unwrap_or_else(|| {
+                        Err((
+                            "unknown_method",
+                            format!("Méthode créateurs inconnue : {m}"),
+                        ))
+                    })
+            }
+            m if m.starts_with("capability_lab.") => {
+                super::capability_lab::dispatch(m, &request.params, context, &mut events)
+                    .unwrap_or_else(|| {
+                        Err((
+                            "unknown_method",
+                            format!("Méthode Capability Lab inconnue : {m}"),
+                        ))
+                    })
+            }
+            m if m.starts_with("autopilot.") => {
+                super::autopilot::dispatch(m, &request.params, context, &mut events).unwrap_or_else(
+                    || {
+                        Err((
+                            "unknown_method",
+                            format!("Méthode autopilote inconnue : {m}"),
+                        ))
+                    },
+                )
+            }
+            m if m.starts_with("niche_forge.") => {
+                super::niche_forge::dispatch(m, &request.params, context, &mut events)
+                    .unwrap_or_else(|| {
+                        Err((
+                            "unknown_method",
+                            format!("Méthode Forge de niche inconnue : {m}"),
+                        ))
+                    })
+            }
+            m if m.starts_with("active_planner.") => {
+                super::active_planner::dispatch(m, &request.params, context, &mut events)
+                    .unwrap_or_else(|| {
+                        Err((
+                            "unknown_method",
+                            format!("Méthode du planificateur actif inconnue : {m}"),
+                        ))
+                    })
+            }
             m if m.starts_with("drive.") => {
                 match super::drive::dispatch_drive(m, &request.params, context, &mut events) {
                     Some(res) => res,
@@ -494,7 +531,10 @@ pub fn dispatch(
     }
 }
 
-fn handle_agent_live_ack(params: &Value, context: &BridgeContext) -> Result<Value, (&'static str, String)> {
+fn handle_agent_live_ack(
+    params: &Value,
+    context: &BridgeContext,
+) -> Result<Value, (&'static str, String)> {
     let request_id = params
         .get("requestId")
         .and_then(Value::as_str)
@@ -503,7 +543,10 @@ fn handle_agent_live_ack(params: &Value, context: &BridgeContext) -> Result<Valu
         .ok_or(("invalid_params", "Paramètre requestId manquant.".to_owned()))?;
     let ok = params.get("ok").and_then(Value::as_bool).unwrap_or(false);
     let outcome = if ok {
-        Ok(params.get("result").cloned().unwrap_or_else(|| json!({ "status": "applied" })))
+        Ok(params
+            .get("result")
+            .cloned()
+            .unwrap_or_else(|| json!({ "status": "applied" })))
     } else {
         let error = params
             .get("error")

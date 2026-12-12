@@ -44,8 +44,7 @@ mod tests {
     fn ui_v2_screens_and_studio_views_exist_in_catalog() {
         let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let catalog_path = manifest_dir.join("resources/ui-v2/src/lib/catalog.ts");
-        let content = fs::read_to_string(&catalog_path)
-            .expect("catalog.ts should be readable");
+        let content = fs::read_to_string(&catalog_path).expect("catalog.ts should be readable");
 
         let required_screens = [
             "'home'",
@@ -58,6 +57,7 @@ mod tests {
             "'browser'",
             "'hyperframes_studio'",
             "'editing_studio'",
+            "'planner_canvas'",
         ];
         for screen in required_screens {
             assert!(
@@ -130,6 +130,44 @@ mod tests {
             "src/autopilot/tests.rs",
             "src/agent_cli/benchmark.rs",
             "src/agent_cli/autopilot.rs",
+            "src/niche_forge/mod.rs",
+            "src/niche_forge/store.rs",
+            "src/niche_forge/store_skills.rs",
+            "src/niche_forge/compiler.rs",
+            "src/niche_forge/tests.rs",
+            "src/agent_cli/niche_forge.rs",
+            "src/ui_bridge/niche_forge.rs",
+            "src/agent_registry/catalog_cli_niche_forge.rs",
+            "schemas/niche-forge-channels-batch.v1.schema.json",
+            "schemas/niche-forge-style-request.v1.schema.json",
+            "schemas/niche-forge-skill-request.v1.schema.json",
+            "schemas/niche-forge-template-request.v1.schema.json",
+            "src/active_planner/mod.rs",
+            "src/active_planner/mission.rs",
+            "src/active_planner/plan_init.rs",
+            "src/active_planner/store.rs",
+            "src/active_planner/store_ops.rs",
+            "src/active_planner/verifier.rs",
+            "src/active_planner/verifier/composition.rs",
+            "src/active_planner/tests.rs",
+            "src/agent_cli/active_planner.rs",
+            "src/ui_bridge/active_planner.rs",
+            "src/agent_registry/catalog_cli_active_planner.rs",
+            "schemas/active-planner-init-request.v1.schema.json",
+            "schemas/active-planner-complete-request.v1.schema.json",
+            "schemas/active-planner-block-request.v1.schema.json",
+            "schemas/active-planner-insert-step-request.v1.schema.json",
+            "src/active_planner/benchmark_e2e_tests.rs",
+            "resources/ui-v2/src/lib/activePlanner.svelte.ts",
+            "resources/ui-v2/src/components/SidebarActivePlanTracker.svelte",
+            "resources/ui-v2/src/components/planner/plannerCanvasLayout.ts",
+            "resources/ui-v2/src/components/planner/PlannerStepCard.svelte",
+            "resources/ui-v2/src/components/planner/PlannerNodeInspector.svelte",
+            "resources/ui-v2/src/components/planner/PlannerCanvasStage.svelte",
+            "resources/ui-v2/src/components/planner/PlannerCanvasScreen.svelte",
+            "resources/ui-v2/src/components/planner/PlannerNicheForgeView.svelte",
+            "resources/ui-v2/src/styles/planner-canvas.css",
+            "resources/ui-v2/src/styles/planner-niche-forge.css",
             "src/ui_bridge/capability_lab.rs",
             "src/ui_bridge/autopilot.rs",
             "src/agent_registry/catalog_cli_capability_lab.rs",

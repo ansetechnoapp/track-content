@@ -1,0 +1,476 @@
+//! Compilateur déterministe du Gabarit de Plan à 18 micro-étapes.
+
+use super::store::{ForgeContext, NicheForgeStore};
+use super::store_skills::{validate_checks, validate_phase, validate_slug};
+use super::{
+    AutoCheckSpec, ForgeError, ForgeResult, NichePlanTemplate, NicheSkillRecord, NicheStyleProfile,
+    PlanTemplateStep, database_error, normalize_keys, now_ms, serialization_error, text_between,
+    text_list,
+};
+use crate::autopilot::DECISION_KINDS;
+use crate::workspace_hub::ChannelRecord;
+use rusqlite::{OptionalExtension, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+/// `(stepKey, phase, titre, objectif, décision humaine requise)`.
+type StepSeed = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+);
+
+const STEP_SEEDS: [StepSeed; 18] = [
+    (
+        "idea_angle_selection",
+        "ideation",
+        "Choisir l'angle",
+        "Faire valider l'angle éditorial parmi 2 à 3 options.",
+        Some("choice"),
+    ),
+    (
+        "project_brief_lock",
+        "ideation",
+        "Verrouiller le brief",
+        "Figer promesse, durée cible et références du projet.",
+        None,
+    ),
+    (
+        "hook_draft",
+        "script",
+        "Rédiger l'accroche",
+        "Écrire l'accroche selon la formule de hook du style.",
+        None,
+    ),
+    (
+        "script_full_draft",
+        "script",
+        "Écrire le script complet",
+        "Produire le script narré complet suivant l'arc narratif.",
+        None,
+    ),
+    (
+        "script_beat_segmentation",
+        "script",
+        "Segmenter en beats",
+        "Découper le script en beats de 2 à 6 secondes.",
+        None,
+    ),
+    (
+        "voice_generation_or_import",
+        "audio",
+        "Générer ou importer la voix",
+        "Obtenir la voix off finale alignée sur le script.",
+        None,
+    ),
+    (
+        "audio_silence_cleanup",
+        "audio",
+        "Nettoyer les silences",
+        "Réduire les silences au-delà du seuil du style.",
+        None,
+    ),
+    (
+        "audio_lufs_mix",
+        "audio",
+        "Mixer au LUFS cible",
+        "Normaliser le mix autour du LUFS cible de la niche.",
+        None,
+    ),
+    (
+        "visual_shot_list",
+        "visuals",
+        "Dresser la liste de plans",
+        "Associer chaque beat à une intention visuelle.",
+        None,
+    ),
+    (
+        "broll_and_archive_sourcing",
+        "visuals",
+        "Sourcer B-roll et archives",
+        "Réunir des médias libres de droits couvrant chaque beat.",
+        None,
+    ),
+    (
+        "visual_coverage_check",
+        "visuals",
+        "Vérifier la couverture visuelle",
+        "Aucun plan statique au-delà du seuil du style.",
+        None,
+    ),
+    (
+        "timeline_rough_cut",
+        "assembly",
+        "Monter le premier jet",
+        "Assembler la timeline sans chevauchement de clips.",
+        None,
+    ),
+    (
+        "stage_25d_and_motion_pass",
+        "assembly",
+        "Passe 2.5D et motion",
+        "Appliquer le monde et les animations de la grammaire visuelle.",
+        None,
+    ),
+    (
+        "sfx_and_music_polish",
+        "assembly",
+        "Polir SFX et musique",
+        "Ajuster ducking, SFX et musique selon la signature audio.",
+        None,
+    ),
+    (
+        "pacing_and_style_self_audit",
+        "benchmark_audit",
+        "Auto-audit de rythme et style",
+        "Comparer la vidéo au style et au benchmark de la niche.",
+        None,
+    ),
+    (
+        "human_segment_review",
+        "benchmark_audit",
+        "Revue humaine des segments",
+        "Faire relire les segments signalés par l'audit.",
+        Some("review_segment"),
+    ),
+    (
+        "thumbnail_variants_creation",
+        "delivery",
+        "Créer les miniatures",
+        "Produire des variantes de miniature selon la formule du style.",
+        Some("choice"),
+    ),
+    (
+        "final_export_and_archive",
+        "delivery",
+        "Export final et archivage",
+        "Exporter, archiver et obtenir l'accord final.",
+        Some("unlock_gate"),
+    ),
+];
+
+fn default_commands(phase: &str) -> Vec<String> {
+    let commands: &[&str] = match phase {
+        "ideation" => &[
+            "autopilot next-action",
+            "creators summary",
+            "niche-forge study-pack",
+        ],
+        "script" => &[
+            "niche-forge style get",
+            "autopilot run advance <project-id> <request.json>",
+        ],
+        "audio" => &[
+            "editing-studio timeline preview <request.json>",
+            "autopilot run advance <project-id> <request.json>",
+        ],
+        "visuals" => &[
+            "editing-studio timeline preview <request.json>",
+            "autopilot run advance <project-id> <request.json>",
+        ],
+        "assembly" => &[
+            "editing-studio timeline preview <request.json>",
+            "autopilot run advance <project-id> <request.json>",
+        ],
+        "benchmark_audit" => &[
+            "benchmark summary",
+            "autopilot decisions request <project-id> <request.json>",
+        ],
+        _ => &[
+            "autopilot decisions request <project-id> <request.json>",
+            "autopilot run advance <project-id> <request.json>",
+        ],
+    };
+    commands
+        .iter()
+        .map(|command| (*command).to_owned())
+        .collect()
+}
+
+fn check(kind: &str, operator: &str, value: Value, label: &str) -> AutoCheckSpec {
+    AutoCheckSpec {
+        kind: kind.to_owned(),
+        operator: operator.to_owned(),
+        value,
+        label: label.to_owned(),
+    }
+}
+
+struct Thresholds {
+    max_static_span_sec: f64,
+    target_lufs: f64,
+    world_id: Option<String>,
+}
+
+fn thresholds(channel: &ChannelRecord, style: Option<&NicheStyleProfile>) -> Thresholds {
+    match style {
+        Some(style) => Thresholds {
+            max_static_span_sec: style.pacing_rules.max_static_span_sec,
+            target_lufs: style.audio_signature.target_lufs,
+            world_id: style.visual_grammar.default_world_id.clone(),
+        },
+        None => Thresholds {
+            max_static_span_sec: (f64::from(channel.dna.target_cut_interval_sec) * 1.3)
+                .clamp(1.0, 30.0),
+            target_lufs: f64::from(channel.dna.target_lufs),
+            world_id: channel.dna.default_world_id.clone(),
+        },
+    }
+}
+
+fn style_checks(step_key: &str, limits: &Thresholds) -> Vec<AutoCheckSpec> {
+    match step_key {
+        "visual_coverage_check" | "timeline_rough_cut" => vec![check(
+            "max_static_span_sec",
+            "lte",
+            json!(limits.max_static_span_sec),
+            &format!("Plan statique ≤ {} s", limits.max_static_span_sec),
+        )],
+        "audio_lufs_mix" => vec![check(
+            "target_lufs_range",
+            "range",
+            json!([limits.target_lufs - 1.5, limits.target_lufs + 1.5]),
+            &format!("LUFS dans {} ± 1,5", limits.target_lufs),
+        )],
+        "stage_25d_and_motion_pass" => limits
+            .world_id
+            .iter()
+            .map(|world| {
+                check(
+                    "has_world_applied",
+                    "eq",
+                    json!(world),
+                    &format!("Monde {world} appliqué"),
+                )
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn compile_auto(
+    channel: &ChannelRecord,
+    style: Option<&NicheStyleProfile>,
+    skills: &[NicheSkillRecord],
+) -> Vec<PlanTemplateStep> {
+    let limits = thresholds(channel, style);
+    STEP_SEEDS
+        .iter()
+        .enumerate()
+        .map(|(index, (key, phase, title, objective, gate))| {
+            let skill = skills
+                .iter()
+                .find(|skill| skill.slug == *key)
+                .or_else(|| skills.iter().find(|skill| skill.phase == *phase));
+            let mut checks = skill
+                .map(|skill| skill.auto_checks.clone())
+                .unwrap_or_default();
+            for extra in style_checks(key, &limits) {
+                if !checks.contains(&extra) {
+                    checks.push(extra);
+                }
+            }
+            if gate.is_some() && !checks.iter().any(|c| c.kind == "human_decision_resolved") {
+                checks.push(check(
+                    "human_decision_resolved",
+                    "eq",
+                    json!(true),
+                    "Décision humaine résolue",
+                ));
+            }
+            PlanTemplateStep {
+                step_key: (*key).to_owned(),
+                order_index: index as u32 + 1,
+                phase: (*phase).to_owned(),
+                title: (*title).to_owned(),
+                objective: (*objective).to_owned(),
+                requires_human_gate: gate.is_some(),
+                decision_kind: gate.map(str::to_owned),
+                skill_slug: skill.map(|skill| skill.slug.clone()),
+                allowed_commands: match skill {
+                    Some(skill) if !skill.allowed_commands.is_empty() => {
+                        skill.allowed_commands.clone()
+                    }
+                    _ => default_commands(phase),
+                },
+                auto_checks: checks,
+            }
+        })
+        .collect()
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+struct TemplateRequest {
+    mode: Option<String>,
+    title: Option<String>,
+    steps: Vec<PlanTemplateStep>,
+}
+
+fn validate_custom(steps: Vec<PlanTemplateStep>) -> ForgeResult<Vec<PlanTemplateStep>> {
+    if !(3..=32).contains(&steps.len()) {
+        return Err(ForgeError::invalid(
+            "steps : 3 à 32 étapes requises en mode custom.",
+        ));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(steps.len());
+    for (index, mut step) in steps.into_iter().enumerate() {
+        step.step_key = validate_slug(&step.step_key, "stepKey")?;
+        if !seen.insert(step.step_key.clone()) {
+            return Err(ForgeError::invalid(format!(
+                "stepKey dupliqué : {}.",
+                step.step_key
+            )));
+        }
+        validate_phase(&step.phase)?;
+        step.title = text_between(&step.title, 1, 100, "steps.title")?;
+        step.objective = text_between(&step.objective, 0, 300, "steps.objective")?;
+        if let Some(kind) = &step.decision_kind
+            && !DECISION_KINDS.contains(&kind.as_str())
+        {
+            return Err(ForgeError::invalid(format!(
+                "decisionKind inconnu : {kind}."
+            )));
+        }
+        if let Some(slug) = step.skill_slug.take() {
+            step.skill_slug = Some(validate_slug(&slug, "skillSlug")?);
+        }
+        step.allowed_commands =
+            text_list(&step.allowed_commands, 10, 240, "steps.allowedCommands")?;
+        step.auto_checks = validate_checks(step.auto_checks)?;
+        step.order_index = index as u32 + 1;
+        out.push(step);
+    }
+    Ok(out)
+}
+
+impl NicheForgeStore {
+    pub(super) fn template_for(
+        &self,
+        context: &ForgeContext,
+    ) -> ForgeResult<Option<NichePlanTemplate>> {
+        let row = self
+            .database
+            .connection
+            .query_row(
+                "SELECT template_id,account_id,channel_id,version,title,steps_json,
+                        compiled_from_profile_version,created_at_ms,updated_at_ms
+                 FROM niche_plan_templates WHERE account_id=?1 AND channel_id=?2",
+                params![context.account_id, context.channel_id],
+                |row| {
+                    Ok((
+                        NichePlanTemplate {
+                            template_id: row.get(0)?,
+                            account_id: row.get(1)?,
+                            channel_id: row.get(2)?,
+                            version: row.get(3)?,
+                            title: row.get(4)?,
+                            steps: Vec::new(),
+                            compiled_from_profile_version: row.get(6)?,
+                            created_at_ms: row.get(7)?,
+                            updated_at_ms: row.get(8)?,
+                        },
+                        row.get::<_, String>(5)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(database_error)?;
+        row.map(|(mut template, steps)| {
+            template.steps = serde_json::from_str(&steps).map_err(serialization_error)?;
+            Ok(template)
+        })
+        .transpose()
+    }
+
+    pub fn template_get(&self, channel_id: Option<&str>) -> ForgeResult<Option<NichePlanTemplate>> {
+        let context = self.active_context(channel_id)?;
+        self.template_for(&context)
+    }
+
+    pub fn compile_template(
+        &mut self,
+        channel_id: Option<&str>,
+        payload: Option<&Value>,
+    ) -> ForgeResult<NichePlanTemplate> {
+        self.ensure_unlocked()?;
+        let context = self.active_context(channel_id)?;
+        let request: TemplateRequest = match payload.filter(|value| !value.is_null()) {
+            Some(payload) => {
+                let mut normalized = normalize_keys(payload);
+                if let Some(object) = normalized.as_object_mut() {
+                    object.remove("channelId");
+                }
+                serde_json::from_value(normalized).map_err(|error| {
+                    ForgeError::invalid(format!("Requête de gabarit invalide : {error}"))
+                })?
+            }
+            None => TemplateRequest::default(),
+        };
+        let style = self.style_for(&context)?;
+        let steps = match request.mode.as_deref().unwrap_or("auto") {
+            "auto" => {
+                let channel = self.channel_record(&context)?;
+                let skills = self.skills_for(&context, None, true)?;
+                compile_auto(&channel, style.as_ref(), &skills)
+            }
+            "custom" => validate_custom(request.steps)?,
+            other => {
+                return Err(ForgeError::invalid(format!(
+                    "mode inconnu : {other}. Valeurs admises : auto, custom."
+                )));
+            }
+        };
+        let title = match request.title.as_deref() {
+            Some(title) => text_between(title, 1, 120, "title")?,
+            None => format!("Gabarit de plan — {}", context.channel_name),
+        };
+        let steps_json = serde_json::to_string(&steps).map_err(serialization_error)?;
+        let profile_version = style.map_or(0, |style| style.version);
+        let now = now_ms();
+        let updated = self
+            .database
+            .connection
+            .execute(
+                "UPDATE niche_plan_templates SET version=version+1,title=?1,steps_json=?2,
+                     compiled_from_profile_version=?3,updated_at_ms=?4
+                 WHERE account_id=?5 AND channel_id=?6",
+                params![
+                    title,
+                    steps_json,
+                    profile_version,
+                    now,
+                    context.account_id,
+                    context.channel_id
+                ],
+            )
+            .map_err(database_error)?;
+        if updated == 0 {
+            self.database
+                .connection
+                .execute(
+                    "INSERT INTO niche_plan_templates
+                     (template_id,account_id,channel_id,version,title,steps_json,
+                      compiled_from_profile_version,created_at_ms,updated_at_ms)
+                     VALUES(?1,?2,?3,1,?4,?5,?6,?7,?7)",
+                    params![
+                        format!("tpl_{}", Uuid::new_v4().simple()),
+                        context.account_id,
+                        context.channel_id,
+                        title,
+                        steps_json,
+                        profile_version,
+                        now
+                    ],
+                )
+                .map_err(database_error)?;
+        }
+        self.template_for(&context)?.ok_or_else(|| {
+            ForgeError::new("template_not_found", "Le gabarit compilé est introuvable.")
+        })
+    }
+}

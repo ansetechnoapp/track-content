@@ -1,0 +1,527 @@
+//! Benchmark bout-en-bout « petit agent » hors-ligne (Lot F4).
+//!
+//! Simulation complète Forge de niche → Gabarit 18 étapes → petit agent qui ne
+//! reçoit que `next_mission_with_sync` et clôt avec `complete_step`, sur une
+//! vraie base SQLite temporaire isolée. Plus un garde-fou statique CI sur les
+//! fichiers UI v2 (zéro `<form`, zéro couleur hex, plafonds de taille).
+
+use super::store::ActivePlannerStore;
+use crate::editing_studio::{
+    Composition, CompositionAsset, CompositionAssetKind, ImageClip, stage_worlds::StageWorldConfig,
+};
+use rusqlite::params;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use uuid::Uuid;
+
+fn isolated() -> (ActivePlannerStore, PathBuf) {
+    let root = std::env::temp_dir().join(format!("active-planner-e2e-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&root).expect("temp root");
+    let store = ActivePlannerStore::from_path(&root).expect("store");
+    (store, root)
+}
+
+fn database_path(root: &Path) -> PathBuf {
+    root.join("TrackContent")
+        .join("Desktop")
+        .join("track-content.db")
+}
+
+fn register_project(store: &ActivePlannerStore, project_id: &str) {
+    store
+        .database
+        .connection
+        .execute(
+            "INSERT OR IGNORE INTO project_registry
+             (folder_id,project_id,title,draft_id,archived,link_status,
+              observed_capcut_title,link_issue,source_fingerprint,updated_at_ms)
+             VALUES(?1,?2,?3,NULL,0,'missing',NULL,NULL,?4,1)",
+            params![
+                format!("folder-{project_id}"),
+                project_id,
+                format!("Projet {project_id}"),
+                "0".repeat(64)
+            ],
+        )
+        .expect("project");
+}
+
+fn check(kind: &str, operator: &str, value: Value) -> Value {
+    json!({ "kind": kind, "operator": operator, "value": value, "label": format!("{kind}") })
+}
+
+fn image_composition(
+    store: &mut ActivePlannerStore,
+    project_id: &str,
+    spans: &[(i64, i64)],
+    world: Option<&str>,
+    base: Option<&Composition>,
+) -> Composition {
+    let mut composition = match base {
+        Some(base) => base.clone(),
+        None => Composition::blank(project_id, "Montage de test E2E"),
+    };
+    composition.assets.clear();
+    composition.image_clips.clear();
+    composition.assets.push(CompositionAsset {
+        asset_id: "asset_img".to_owned(),
+        kind: CompositionAssetKind::Image,
+        name: "Image".to_owned(),
+        path: "captures/scene.png".to_owned(),
+        sha256: "a".repeat(64),
+        duration_us: 60_000_000,
+        width: 1920,
+        height: 1080,
+        fps_num: 0,
+        fps_den: 1,
+        waveform_path: None,
+    });
+    for (index, (start, duration)) in spans.iter().enumerate() {
+        composition.image_clips.push(ImageClip {
+            clip_id: format!("clip_{}", index + 1),
+            asset_id: "asset_img".to_owned(),
+            track_id: "track-1".to_owned(),
+            start_us: *start,
+            duration_us: *duration,
+            design_frame_id: None,
+            scene_id: None,
+            auto_timing: false,
+        });
+    }
+    composition.stage_world = world.map(|world_id| StageWorldConfig {
+        world_id: world_id.to_owned(),
+        background_hex: "#101010".to_owned(),
+        gradient_hex: None,
+        texture_kind: Default::default(),
+        texture_opacity: 0.0,
+        blend_with_original: 0.0,
+        warmth: 0.0,
+        contrast: 0.0,
+        saturation: 0.0,
+        vignette: 0.0,
+        grain: 0.0,
+    });
+    store
+        .studio
+        .save_composition(&composition)
+        .expect("save composition")
+}
+
+fn receipt(step_key: &str, metrics: Value) -> Value {
+    json!({
+        "agentId": "small-agent-v1",
+        "summary": format!("Étape {step_key} produite et vérifiée pour la niche."),
+        "artifacts": [],
+        "metrics": metrics,
+        "flags": {}
+    })
+}
+
+fn insert_video(
+    database: &Path,
+    account_id: &str,
+    channel_id: &str,
+    creator_id: &str,
+    video_id: &str,
+    duration_sec: u32,
+    views: i64,
+    outlier_ratio: f64,
+) {
+    let connection = rusqlite::Connection::open(database).expect("radar connection");
+    connection
+        .execute(
+            "INSERT INTO radar_videos (video_id,account_id,channel_id,creator_id,youtube_video_id,
+                creator_title,title,description,thumbnail_url,video_url,published_at_ms,duration_sec,
+                is_short,view_count,like_count,comment_count,outlier_ratio,discovery_ratio,
+                source_kind,status,watched,user_notes,sponsors_json,synced_at_ms,created_at_ms,
+                updated_at_ms)
+             VALUES(?1,?2,?3,?4,?5,'Créateur',?6,'','','',1000,?7,0,?8,0,0,?9,0,'rss','inbox',0,'','[]',1,1,1)",
+            params![
+                video_id,
+                account_id,
+                channel_id,
+                creator_id,
+                video_id,
+                format!("Vidéo étalon {video_id}"),
+                duration_sec,
+                views,
+                outlier_ratio
+            ],
+        )
+        .expect("video");
+}
+
+fn insert_pattern(database: &Path, account_id: &str, channel_id: &str, video_id: &str) {
+    let connection = rusqlite::Connection::open(database).expect("radar connection");
+    connection
+        .execute(
+            "INSERT INTO radar_video_patterns (pattern_id,account_id,channel_id,video_id,
+                start_sec,end_sec,category,title,technique_notes,target_capability,
+                created_at_ms,updated_at_ms)
+             VALUES(?1,?2,?3,?4,0,5,'hook','Accroche courte','Coupe dès la première seconde','',1,1)",
+            params![
+                format!("pat_{video_id}"),
+                account_id,
+                channel_id,
+                video_id
+            ],
+        )
+        .expect("pattern");
+}
+
+#[test]
+fn small_agent_e2e_niche_forge_to_verified_18_step_completion() {
+    let (mut store, root) = isolated();
+    let project_id = "proj_small_agent_e2e";
+    register_project(&store, project_id);
+
+    // ---------- Phase Forge : groupe de 3 chaînes, study-pack, style, skills ----------
+    let raw_text = (0..3u8)
+        .map(|index| {
+            let letter = char::from(b'a' + index).to_string();
+            format!(
+                "https://www.youtube.com/channel/UC{}",
+                letter.repeat(22)
+            )
+        })
+        .collect::<Vec<String>>()
+        .join("\n");
+    let import = store
+        .forge
+        .import_channels_batch(None, &json!({ "rawText": raw_text }))
+        .expect("batch import");
+    assert_eq!(import.added_count, 3);
+    assert_eq!(import.failed_count, 0);
+    let context = store.forge.active_context(None).expect("forge context");
+    let database = database_path(&root);
+    for (index, item) in import.items.iter().enumerate() {
+        let creator_id = item.creator_id.clone().expect("creator id");
+        let video_id = format!("vid_e2e_{index}");
+        insert_video(
+            &database,
+            &context.account_id,
+            &context.channel_id,
+            &creator_id,
+            &video_id,
+            720,
+            120_000,
+            3.5,
+        );
+        insert_pattern(&database, &context.account_id, &context.channel_id, &video_id);
+    }
+    let pack = store.forge.study_pack(None, 6).expect("study pack");
+    assert!(pack.ready_for_multi_creator_synthesis);
+    assert_eq!(pack.creator_count, 3);
+    assert_eq!(pack.studied_pattern_count, 3);
+    let source_creators = import
+        .items
+        .iter()
+        .map(|item| {
+            json!({
+                "creatorId": item.creator_id.as_deref().expect("creator id"),
+                "creatorTitle": item.title.as_deref().expect("creator title"),
+                "adoptedStrengths": ["Accroche"]
+            })
+        })
+        .collect::<Vec<_>>();
+
+    store
+        .forge
+        .save_style(
+            None,
+            &json!({
+                "title": "Style niche noir documenté",
+                "status": "ready",
+                "editorialIdentity": "Archives et mystères documentés",
+                "sourceCreators": source_creators,
+                "pacingRules": { "maxStaticSpanSec": 3.0, "targetCutIntervalSec": 2.5 },
+                "audioSignature": { "targetLufs": -15.0 },
+                "visualGrammar": { "defaultWorldId": "noir_investigation" },
+                "avoidRules": ["Pas de clone"]
+            }),
+        )
+        .expect("style");
+    for (slug, phase) in [
+        ("script-rules", "script"),
+        ("audio-rules", "audio"),
+        ("visuals-rules", "visuals"),
+        ("assembly-rules", "assembly"),
+    ] {
+        store
+            .forge
+            .upsert_skill(
+                None,
+                &json!({
+                    "slug": slug,
+                    "phase": phase,
+                    "title": format!("Skill {slug}"),
+                    "objective": "Objectif de niche",
+                    "rules": ["Règle impérative de niche"],
+                    "priority": 50,
+                    "autoChecks": [check("non_empty_artifact", "exists", json!(true))]
+                }),
+            )
+            .expect("skill");
+    }
+    store.forge.sync_dna(None).expect("sync dna");
+    let template = store.forge.compile_template(None, None).expect("template");
+    assert_eq!(template.steps.len(), 18);
+
+    // ---------- Phase Petit Agent : uniquement next_mission_with_sync ----------
+    store.init_plan(project_id, None).expect("init plan");
+    let mut rounds = 0;
+    let mut human_resolutions = 0;
+    loop {
+        rounds += 1;
+        assert!(rounds < 80, "boucle du petit agent non terminée");
+        let (packet, _synced) = store
+            .next_mission_with_sync(Some(project_id))
+            .expect("mission");
+        assert!(
+            packet.budget_bytes <= 6_000,
+            "budget {} octets",
+            packet.budget_bytes
+        );
+        let serialized = serde_json::to_vec(&packet).expect("packet serialisable");
+        assert!(serialized.len() <= 6_000, "colis {} octets", serialized.len());
+
+        if packet.plan_status == "waiting_human" {
+            let decision_id = packet
+                .pending_human_decisions
+                .first()
+                .expect("décision humaine en attente")
+                .decision_id
+                .clone();
+            store
+                .autopilot
+                .resolve_decision(&decision_id, &json!({ "responseText": "Validé" }))
+                .expect("décision résolue");
+            human_resolutions += 1;
+            continue;
+        }
+        if packet.plan_status == "completed" {
+            break;
+        }
+        let step_view = packet.step.expect("étape active");
+        if step_view.requires_human_gate && step_view.linked_decision_id.is_none() {
+            store
+                .block_step(
+                    project_id,
+                    &step_view.step_key,
+                    Some(&json!({
+                        "reason": "Validation humaine requise pour cette étape.",
+                        "requestDecision": true
+                    })),
+                )
+                .expect("blocage humain");
+            continue;
+        }
+
+        let mut metrics = json!({});
+        match step_view.step_key.as_str() {
+            "visual_coverage_check" | "timeline_rough_cut" | "stage_25d_and_motion_pass" => {
+                image_composition(
+                    &mut store,
+                    project_id,
+                    &[(0, 2_500_000), (2_500_000, 2_500_000), (5_000_000, 2_500_000)],
+                    Some("noir_investigation"),
+                    None,
+                );
+            }
+            "audio_lufs_mix" => {
+                metrics = json!({ "measuredLufs": -15.0 });
+            }
+            _ => {}
+        }
+        let report = store
+            .complete_step(
+                project_id,
+                &step_view.step_key,
+                Some(&receipt(&step_view.step_key, metrics)),
+            )
+            .expect("complete");
+        assert!(
+            report.passed,
+            "étape {} en échec : {}",
+            step_view.step_key, report.diagnostic
+        );
+    }
+
+    let detail = store.show_plan(project_id).expect("show");
+    assert_eq!(detail.plan.status, "completed");
+    assert_eq!(detail.plan.completed_steps, 18);
+    assert_eq!(detail.steps.len(), 18);
+    assert!(detail.steps.iter().all(|step| step.status == "done"));
+    assert_eq!(human_resolutions, 4);
+    let receipts = store.list_receipts(project_id, None, 64).expect("receipts");
+    assert_eq!(
+        receipts
+            .iter()
+            .filter(|receipt| receipt.outcome == "passed")
+            .count(),
+        18
+    );
+    drop(store);
+    std::fs::remove_dir_all(root).expect("cleanup");
+}
+
+#[test]
+fn small_agent_e2e_recovers_from_composition_failure_and_human_escalation() {
+    let (mut store, root) = isolated();
+    let project_id = "proj_small_agent_recovery";
+    register_project(&store, project_id);
+    store
+        .forge
+        .compile_template(
+            None,
+            Some(&json!({
+                "mode": "custom",
+                "title": "Gabarit reprise",
+                "steps": [
+                    {
+                        "stepKey": "cut_pass",
+                        "phase": "assembly",
+                        "title": "Montage vérifié",
+                        "autoChecks": [
+                            check("max_static_span_sec", "lte", json!(3.0)),
+                            check("zero_clip_overlap", "exists", json!(true))
+                        ]
+                    },
+                    { "stepKey": "wrap_one", "phase": "delivery", "title": "Livraison" },
+                    { "stepKey": "wrap_two", "phase": "delivery", "title": "Archive" }
+                ]
+            })),
+        )
+        .expect("template");
+    store.init_plan(project_id, None).expect("plan");
+
+    // Composition défectueuse : un plan statique de 6 s et un chevauchement réel.
+    let broken = image_composition(
+        &mut store,
+        project_id,
+        &[(0, 6_000_000), (5_000_000, 1_000_000)],
+        None,
+        None,
+    );
+    let mut last = None;
+    for _ in 0..3 {
+        last = Some(
+            store
+                .complete_step(
+                    project_id,
+                    "cut_pass",
+                    Some(&receipt("cut_pass", json!({}))),
+                )
+                .expect("complete"),
+        );
+    }
+    let escalated = last.expect("troisième rapport");
+    assert!(!escalated.passed);
+    assert!(escalated.escalated);
+    let decision_id = escalated.decision_id.clone().expect("décision");
+    assert_eq!(escalated.step.status, "waiting_human");
+    assert_eq!(escalated.plan.status, "waiting_human");
+    assert_eq!(escalated.step.attempt_count, 3);
+
+    store
+        .autopilot
+        .resolve_decision(
+            &decision_id,
+            &json!({ "responseText": "Le montage doit être recoupé." }),
+        )
+        .expect("résolution humaine");
+    let (packet, synced) = store
+        .next_mission_with_sync(Some(project_id))
+        .expect("mission");
+    assert!(synced);
+    let step_view = packet.step.expect("étape");
+    assert_eq!(step_view.step_key, "cut_pass");
+    assert_eq!(step_view.status, "active");
+    assert_eq!(step_view.attempt_count, 0);
+
+    // Le petit agent corrige : 3 clips non chevauchants de 2,0 s.
+    image_composition(
+        &mut store,
+        project_id,
+        &[(0, 2_000_000), (2_000_000, 2_000_000), (4_000_000, 2_000_000)],
+        None,
+        Some(&broken),
+    );
+    let fixed = store
+        .complete_step(
+            project_id,
+            "cut_pass",
+            Some(&receipt("cut_pass", json!({}))),
+        )
+        .expect("complete");
+    assert!(fixed.passed, "diagnostic : {}", fixed.diagnostic);
+    assert_eq!(fixed.step.status, "done");
+    drop(store);
+    std::fs::remove_dir_all(root).expect("cleanup");
+}
+
+/// Renvoie `true` si le texte contient une couleur hexadécimale codée en dur.
+fn contains_hardcoded_hex(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    for (index, byte) in bytes.iter().enumerate() {
+        if *byte != b'#' {
+            continue;
+        }
+        // Ne pas confondre les directives Svelte `{#each`, `{#if`, `{/if`...
+        // avec une couleur hexadécimale (en particulier `#eac` dans `{#each`).
+        if index > 0 && (bytes[index - 1] == b'{' || bytes[index - 1] == b'/') {
+            continue;
+        }
+        let digits = bytes[index + 1..]
+            .iter()
+            .take(9)
+            .take_while(|byte| byte.is_ascii_hexdigit())
+            .count();
+        if (3..=8).contains(&digits) {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn planner_canvas_and_niche_forge_ui_enforce_zero_form_tokens_css_and_size_budgets() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/ui-v2/src");
+    let components = [
+        "components/SidebarActivePlanTracker.svelte",
+        "components/planner/plannerCanvasLayout.ts",
+        "components/planner/PlannerStepCard.svelte",
+        "components/planner/PlannerNodeInspector.svelte",
+        "components/planner/PlannerCanvasStage.svelte",
+        "components/planner/PlannerCanvasScreen.svelte",
+        "components/planner/PlannerNicheForgeView.svelte",
+        "styles/planner-canvas.css",
+        "styles/planner-niche-forge.css",
+        "lib/activePlanner.svelte.ts",
+    ];
+    for relative in components {
+        let path = root.join(relative);
+        let bytes = std::fs::read(&path).unwrap_or_else(|error| {
+            panic!("Fichier UI v2 introuvable ({relative}) : {error}");
+        });
+        assert!(
+            bytes.len() < 46_080,
+            "{relative} pèse {} octets (plafond 46 080)",
+            bytes.len()
+        );
+        let text = String::from_utf8(bytes).expect("UTF-8 valide");
+        assert!(
+            !text.to_lowercase().contains("<form"),
+            "{relative} contient une balise form interdite"
+        );
+        if relative.ends_with(".css") || relative.starts_with("components/planner/") {
+            assert!(
+                !contains_hardcoded_hex(&text),
+                "{relative} contient une couleur hexadécimale codée en dur"
+            );
+        }
+    }
+    assert!(contains_hardcoded_hex("color: #fff;"));
+    assert!(contains_hardcoded_hex("color: #101010;"));
+    assert!(!contains_hardcoded_hex("{#each steps as step (step.id)}"));
+}

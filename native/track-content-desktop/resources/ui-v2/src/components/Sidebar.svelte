@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
   import ActivityBar from './ActivityBar.svelte';
+  import SidebarActivePlanTracker from './SidebarActivePlanTracker.svelte';
   import { app } from '../lib/state.svelte';
   import { studio } from '../lib/studio.svelte';
   import { workspaceHub } from '../lib/workspaceHub.svelte';
@@ -94,6 +95,7 @@
 
   const AGENT_SCREENS = [
     { id: 'home', label: 'Accueil agents', icon: 'home' },
+    { id: 'planner_canvas', label: 'Toile Planificateur', icon: 'node' },
     { id: 'agent_scripts', label: 'Scripts agents', icon: 'scripts' },
     { id: 'production', label: 'Nouvelle production', icon: 'production' },
   ] as const;
@@ -181,6 +183,8 @@
         <span class="sb-proj-title">{app.activeProject.title || 'Aucun projet actif'}</span>
         <Icon name="chevronRight" size={11} />
       </button>
+
+      <SidebarActivePlanTracker />
 
       <div class="sb-section-head">
         <span class="sb-section-title">Vues du Studio</span>
@@ -404,6 +408,8 @@
           </button>
         {/each}
       </div>
+
+      <SidebarActivePlanTracker />
 
       <div class="sb-sep"></div>
 

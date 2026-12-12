@@ -2,6 +2,7 @@ use crate::catalog;
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod active_planner;
 mod agent_runs;
 mod agent_scripts;
 mod autopilot;
@@ -16,6 +17,7 @@ mod google_drive;
 mod imports;
 mod media_catalog;
 mod motion;
+mod niche_forge;
 mod projects;
 mod results;
 pub(crate) mod schemas;
@@ -82,6 +84,8 @@ fn dispatch(args: &[String]) -> Result<(), String> {
     match args {
         [command, rest @ ..] if command == "creators" => creators::dispatch(rest),
         [command, rest @ ..] if command == "autopilot" => autopilot::dispatch(rest),
+        [command, rest @ ..] if command == "niche-forge" => niche_forge::dispatch(rest),
+        [command, rest @ ..] if command == "active-planner" => active_planner::dispatch(rest),
         [command, rest @ ..] if command == "benchmark" => benchmark::dispatch(rest),
         [command, rest @ ..] if command == "workspace" => workspace::dispatch(rest),
         [command, action] if command == "storage" && action == "stats" => storage::stats(),
@@ -1227,6 +1231,8 @@ fn print_help() {
   agent shortcuts\n\
   benchmark summary|blueprint|list|create|evaluate|delete|gaps\n\
   autopilot status|runs|run|decisions|next-action\n\
+  niche-forge summary|study-pack|channels|style|skills|template|pack|sync-dna\n\
+  active-planner status|list|init|show|next|complete|block|insert-step|skip|receipts\n\
   Storage SQLite: storage stats | storage compact [--apply] [--vacuum] [--keep-revisions N] [--retention-days N] [--prune-browser-storage]\n\
   desktop inspect [--depth summary|full] [--domains <list>]\n\
   settings show\n\

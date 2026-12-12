@@ -1650,6 +1650,7 @@
   gap: 8px;
 }
 .toast.success { box-shadow: var(--shadow-popup), inset 3px 0 0 var(--success); }
+.toast.warning { box-shadow: var(--shadow-popup), inset 3px 0 0 var(--warning); }
 .toast.error { box-shadow: var(--shadow-popup), inset 3px 0 0 var(--error); }
 .toast.info { box-shadow: var(--shadow-popup), inset 3px 0 0 var(--accent); }
 

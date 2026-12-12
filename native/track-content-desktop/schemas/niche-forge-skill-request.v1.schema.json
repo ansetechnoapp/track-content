@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "niche-forge-skill-request.v1",
+  "title": "Niche Forge skill request",
+  "description": "Création ou mise à jour idempotente (par slug) d'un Niche Skill exécutable borné.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["slug", "phase", "title", "objective", "rules"],
+  "properties": {
+    "channelId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "slug": { "type": "string", "pattern": "^[A-Za-z0-9_-]{2,64}$" },
+    "phase": { "enum": ["ideation", "script", "audio", "visuals", "assembly", "benchmark_audit", "delivery"] },
+    "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+    "objective": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "rules": {
+      "type": "array", "minItems": 1, "maxItems": 12,
+      "items": { "type": "string", "minLength": 1, "maxLength": 240 }
+    },
+    "parameters": { "type": "object" },
+    "allowedCommands": {
+      "type": "array", "maxItems": 10,
+      "items": { "type": "string", "minLength": 1, "maxLength": 240 }
+    },
+    "autoChecks": { "type": "array", "maxItems": 10, "items": { "$ref": "#/$defs/autoCheck" } },
+    "sourceCreatorIds": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 120 } },
+    "priority": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 },
+    "enabled": { "type": "boolean", "default": true }
+  },
+  "$defs": {
+    "autoCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "operator", "value", "label"],
+      "properties": {
+        "kind": { "enum": ["non_empty_artifact", "file_exists", "max_static_span_sec", "target_lufs_range", "has_world_applied", "zero_clip_overlap", "min_clip_count", "min_word_count", "human_decision_resolved", "custom_receipt_flag"] },
+        "operator": { "enum": ["eq", "lte", "gte", "range", "exists"] },
+        "value": {},
+        "label": { "type": "string", "minLength": 1, "maxLength": 160 }
+      }
+    }
+  }
+}

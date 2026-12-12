@@ -79,6 +79,14 @@ pub(crate) const SCHEMAS: &[SchemaFile] = &[
     schema!("autopilot-run-request.v1.schema.json"),
     schema!("autopilot-decision-request.v1.schema.json"),
     schema!("autopilot-resolve-request.v1.schema.json"),
+    schema!("niche-forge-channels-batch.v1.schema.json"),
+    schema!("niche-forge-style-request.v1.schema.json"),
+    schema!("niche-forge-skill-request.v1.schema.json"),
+    schema!("niche-forge-template-request.v1.schema.json"),
+    schema!("active-planner-init-request.v1.schema.json"),
+    schema!("active-planner-complete-request.v1.schema.json"),
+    schema!("active-planner-block-request.v1.schema.json"),
+    schema!("active-planner-insert-step-request.v1.schema.json"),
 ];
 
 /// `agent-artifact-text.v1.schema.json` becomes `agent-artifact-text.v1`.
@@ -236,26 +244,45 @@ mod tests {
             tts(serde_json::json!({"action": "approve"})),
             tts(serde_json::json!({"action": "insert"})),
             tts(serde_json::json!({"action": "close"})),
-            review(serde_json::json!({"review": "comparison", "transport": "step", "step_frames": -1})),
+            review(
+                serde_json::json!({"review": "comparison", "transport": "step", "step_frames": -1}),
+            ),
             review(serde_json::json!({"review": "comparison", "slot": 1, "linked": true})),
             review(serde_json::json!({"review": "comparison", "montage_linked": false})),
             review(serde_json::json!({"review": "video", "version_id": "v1"})),
             review(serde_json::json!({"review": "video", "transport": "first"})),
-            review(serde_json::json!({"review": "design", "revision_id": "rev-1", "anchor_mode": "point", "zoom": 2.0})),
+            review(
+                serde_json::json!({"review": "design", "revision_id": "rev-1", "anchor_mode": "point", "zoom": 2.0}),
+            ),
             review(serde_json::json!({"review": "design", "fit": true})),
         ] {
-            assert!(validator.is_valid(&command), "valid command rejected: {command}");
+            assert!(
+                validator.is_valid(&command),
+                "valid command rejected: {command}"
+            );
         }
 
         for command in [
             tts(serde_json::json!({"action": "generate"})),
             tts(serde_json::json!({"action": "close", "text": "unexpected"})),
-            tts(serde_json::json!({"action": "generate", "text": "x", "purpose": "audition", "voice": "02", "language": "fr", "profile": "natural"})),
-            tts(serde_json::json!({"action": "generate", "text": "x", "purpose": "audition", "voice": "fr-FR-DeniseNeural", "language": "fr", "profile": "natural"})),
-            tts(serde_json::json!({"action": "generate", "text": "x", "purpose": "audition", "voice": "denise", "language": "en", "profile": "natural"})),
-            tts(serde_json::json!({"action": "generate", "text": "x", "purpose": "audition", "voice": "FR-fr-HENRINEURAL", "language": "fr", "profile": "natural"})),
-            tts(serde_json::json!({"action": "generate", "text": "x".repeat(1_501), "purpose": "audition", "voice": "female", "language": "fr", "profile": "natural"})),
-            review(serde_json::json!({"review": "comparison", "transport": "step", "step_frames": 0})),
+            tts(
+                serde_json::json!({"action": "generate", "text": "x", "purpose": "audition", "voice": "02", "language": "fr", "profile": "natural"}),
+            ),
+            tts(
+                serde_json::json!({"action": "generate", "text": "x", "purpose": "audition", "voice": "fr-FR-DeniseNeural", "language": "fr", "profile": "natural"}),
+            ),
+            tts(
+                serde_json::json!({"action": "generate", "text": "x", "purpose": "audition", "voice": "denise", "language": "en", "profile": "natural"}),
+            ),
+            tts(
+                serde_json::json!({"action": "generate", "text": "x", "purpose": "audition", "voice": "FR-fr-HENRINEURAL", "language": "fr", "profile": "natural"}),
+            ),
+            tts(
+                serde_json::json!({"action": "generate", "text": "x".repeat(1_501), "purpose": "audition", "voice": "female", "language": "fr", "profile": "natural"}),
+            ),
+            review(
+                serde_json::json!({"review": "comparison", "transport": "step", "step_frames": 0}),
+            ),
             review(serde_json::json!({"review": "comparison", "slot": 5, "linked": true})),
             review(serde_json::json!({"review": "comparison", "linked": true})),
             review(serde_json::json!({"review": "comparison"})),
@@ -266,7 +293,10 @@ mod tests {
             review(serde_json::json!({"review": "design", "fit": true, "zoom": 1.0})),
             review(serde_json::json!({"review": "design"})),
         ] {
-            assert!(!validator.is_valid(&command), "invalid command accepted: {command}");
+            assert!(
+                !validator.is_valid(&command),
+                "invalid command accepted: {command}"
+            );
         }
     }
 
@@ -307,10 +337,18 @@ mod tests {
         for command in [
             chronology(serde_json::json!({"action": "create"})),
             chronology(serde_json::json!({"action": "select", "composition_id": "composition-a"})),
-            chronology(serde_json::json!({"action": "rename", "composition_id": "composition-a", "name": "Chronologie 01"})),
-            chronology(serde_json::json!({"action": "duplicate", "composition_id": "composition-a"})),
-            chronology(serde_json::json!({"action": "set_primary", "composition_id": "composition-a"})),
-            chronology(serde_json::json!({"action": "delete", "composition_id": "composition-a", "expected_revision": 7})),
+            chronology(
+                serde_json::json!({"action": "rename", "composition_id": "composition-a", "name": "Chronologie 01"}),
+            ),
+            chronology(
+                serde_json::json!({"action": "duplicate", "composition_id": "composition-a"}),
+            ),
+            chronology(
+                serde_json::json!({"action": "set_primary", "composition_id": "composition-a"}),
+            ),
+            chronology(
+                serde_json::json!({"action": "delete", "composition_id": "composition-a", "expected_revision": 7}),
+            ),
             timeline(serde_json::json!("seek_start")),
             timeline(serde_json::json!("seek_end")),
             timeline(serde_json::json!({"step_frames": {"frames": -10_000}})),
@@ -318,16 +356,25 @@ mod tests {
             timeline(serde_json::json!({"step_seconds": {"seconds": -3600}})),
             timeline(serde_json::json!({"step_seconds": {"seconds": 3600}})),
         ] {
-            assert!(validator.is_valid(&command), "valid command rejected: {command}");
+            assert!(
+                validator.is_valid(&command),
+                "valid command rejected: {command}"
+            );
         }
 
         for command in [
             chronology(serde_json::json!({"action": "create", "name": "unexpected"})),
             chronology(serde_json::json!({"action": "select"})),
-            chronology(serde_json::json!({"action": "rename", "composition_id": "composition-a", "name": " "})),
-            chronology(serde_json::json!({"action": "delete", "composition_id": "", "expected_revision": 7})),
+            chronology(
+                serde_json::json!({"action": "rename", "composition_id": "composition-a", "name": " "}),
+            ),
+            chronology(
+                serde_json::json!({"action": "delete", "composition_id": "", "expected_revision": 7}),
+            ),
             chronology(serde_json::json!({"action": "delete", "composition_id": "composition-a"})),
-            chronology(serde_json::json!({"action": "delete", "composition_id": "composition-a", "expected_revision": -1})),
+            chronology(
+                serde_json::json!({"action": "delete", "composition_id": "composition-a", "expected_revision": -1}),
+            ),
             timeline(serde_json::json!({"step_frames": {"frames": 0}})),
             timeline(serde_json::json!({"step_frames": {"frames": 10_001}})),
             timeline(serde_json::json!({"step_seconds": {"seconds": 0}})),
@@ -335,7 +382,10 @@ mod tests {
             timeline(serde_json::json!({"step_seconds": {"seconds": 3601}})),
             timeline(serde_json::json!({"seek_start": {}})),
         ] {
-            assert!(!validator.is_valid(&command), "invalid command accepted: {command}");
+            assert!(
+                !validator.is_valid(&command),
+                "invalid command accepted: {command}"
+            );
         }
     }
 
@@ -387,12 +437,22 @@ mod tests {
             shell(serde_json::json!({"editing_studio_compact_layout": true})),
             shell(serde_json::json!({"reset_layout": true})),
             panel(serde_json::json!({"action": "close_tab", "tab": "dossier"})),
-            panel(serde_json::json!({"action": "open_dossier", "folder_id": "00000016", "active_document": null})),
-            panel(serde_json::json!({"action": "open_dossier", "folder_id": "00000016", "active_document": "prompt:Scenes/scene-01.md"})),
+            panel(
+                serde_json::json!({"action": "open_dossier", "folder_id": "00000016", "active_document": null}),
+            ),
+            panel(
+                serde_json::json!({"action": "open_dossier", "folder_id": "00000016", "active_document": "prompt:Scenes/scene-01.md"}),
+            ),
             panel(serde_json::json!({"action": "select_document", "active_document": "users.md"})),
-            panel(serde_json::json!({"action": "open_media", "path": "C:/medias/00000016/01_sources/images/source.png"})),
-            panel(serde_json::json!({"action": "open_media", "path": "\\\\server\\share\\source.png"})),
-            panel(serde_json::json!({"action": "open_artifact_preview", "artifact_id": "artifact-0f3b7c21"})),
+            panel(
+                serde_json::json!({"action": "open_media", "path": "C:/medias/00000016/01_sources/images/source.png"}),
+            ),
+            panel(
+                serde_json::json!({"action": "open_media", "path": "\\\\server\\share\\source.png"}),
+            ),
+            panel(
+                serde_json::json!({"action": "open_artifact_preview", "artifact_id": "artifact-0f3b7c21"}),
+            ),
             panel(serde_json::json!({"action": "close_media"})),
             request(serde_json::json!({"action": "navigate", "destination": "history"})),
             request(serde_json::json!({"action": "navigate", "destination": "sites"})),
@@ -400,13 +460,20 @@ mod tests {
             request(serde_json::json!({"action": "navigate", "destination": "module:motion"})),
             timeline("play"),
         ] {
-            assert!(validator.is_valid(&command), "valid command rejected: {command}");
+            assert!(
+                validator.is_valid(&command),
+                "valid command rejected: {command}"
+            );
         }
 
         for command in [
             panel(serde_json::json!({"action": "open_artifact_preview", "artifact_id": ""})),
-            panel(serde_json::json!({"action": "open_artifact_preview", "artifact_id": "../artifact"})),
-            panel(serde_json::json!({"action": "open_artifact_preview", "artifact_id": "artifact-a", "path": "C:/outside.png"})),
+            panel(
+                serde_json::json!({"action": "open_artifact_preview", "artifact_id": "../artifact"}),
+            ),
+            panel(
+                serde_json::json!({"action": "open_artifact_preview", "artifact_id": "artifact-a", "path": "C:/outside.png"}),
+            ),
             request(serde_json::json!({"action": "navigate", "destination": "reference:missing"})),
             request(serde_json::json!({"action": "navigate", "destination": "module:unknown"})),
             shell(serde_json::json!({})),
@@ -416,14 +483,24 @@ mod tests {
             shell(serde_json::json!({"reset_layout": false})),
             shell(serde_json::json!({"unknown_setting": true})),
             panel(serde_json::json!({"action": "close_tab", "tab": "output"})),
-            panel(serde_json::json!({"action": "open_dossier", "folder_id": "00000016", "document": "users.md"})),
+            panel(
+                serde_json::json!({"action": "open_dossier", "folder_id": "00000016", "document": "users.md"}),
+            ),
             panel(serde_json::json!({"action": "select_document", "document": "users.md"})),
-            panel(serde_json::json!({"action": "select_document", "active_document": "prompt:Scenes/../outside.md"})),
+            panel(
+                serde_json::json!({"action": "select_document", "active_document": "prompt:Scenes/../outside.md"}),
+            ),
             panel(serde_json::json!({"action": "select_document", "active_document": "prompt:."})),
             panel(serde_json::json!({"action": "select_document", "active_document": "prompt:.."})),
-            panel(serde_json::json!({"action": "select_document", "active_document": "prompt:Scenes/."})),
-            panel(serde_json::json!({"action": "select_document", "active_document": "prompt:Scenes/.."})),
-            panel(serde_json::json!({"action": "open_media", "path": "medias/00000016/source.png"})),
+            panel(
+                serde_json::json!({"action": "select_document", "active_document": "prompt:Scenes/."}),
+            ),
+            panel(
+                serde_json::json!({"action": "select_document", "active_document": "prompt:Scenes/.."}),
+            ),
+            panel(
+                serde_json::json!({"action": "open_media", "path": "medias/00000016/source.png"}),
+            ),
             timeline("step_backward_frame"),
             timeline("step_forward_frame"),
             timeline("step_backward_second"),
@@ -431,7 +508,10 @@ mod tests {
             timeline("go_to_start"),
             timeline("go_to_end"),
         ] {
-            assert!(!validator.is_valid(&command), "invalid command accepted: {command}");
+            assert!(
+                !validator.is_valid(&command),
+                "invalid command accepted: {command}"
+            );
         }
     }
 
@@ -476,7 +556,10 @@ mod tests {
                 "operation": {"action": "analyze", "composition_id": "comp-1", "clip_id": "clip-1", "sensitivity": "prudent"}
             })),
         ] {
-            assert!(validator.is_valid(&valid), "valid Lot 2 command rejected: {valid}");
+            assert!(
+                validator.is_valid(&valid),
+                "valid Lot 2 command rejected: {valid}"
+            );
         }
 
         for invalid in [
@@ -496,7 +579,10 @@ mod tests {
                 "operation": {"action": "analyze", "composition_id": "comp-1", "clip_id": "clip-1", "sensitivity": "aggressive"}
             })),
         ] {
-            assert!(!validator.is_valid(&invalid), "invalid Lot 2 command accepted: {invalid}");
+            assert!(
+                !validator.is_valid(&invalid),
+                "invalid Lot 2 command accepted: {invalid}"
+            );
         }
     }
 
@@ -542,27 +628,44 @@ mod tests {
 
         for valid in [
             review(serde_json::json!({"review": "comparison", "visible_count": 3})),
-            review(serde_json::json!({"review": "comparison", "slot": 2, "source_id": "reference-1"})),
-            review(serde_json::json!({"review": "comparison", "slot": 1, "seek_us": 1500000, "loop_in_us": 0, "loop_out_us": 2000000})),
-            review(serde_json::json!({"review": "comparison", "focused_slot": 2, "visible_count": 2})),
-            review(serde_json::json!({"review": "design", "compare": true, "pan": [10.0, -5.0], "sync_composition": true})),
-            capture(serde_json::json!({"action": "select_video", "video_path": "C:/medias/clip.mp4"})),
+            review(
+                serde_json::json!({"review": "comparison", "slot": 2, "source_id": "reference-1"}),
+            ),
+            review(
+                serde_json::json!({"review": "comparison", "slot": 1, "seek_us": 1500000, "loop_in_us": 0, "loop_out_us": 2000000}),
+            ),
+            review(
+                serde_json::json!({"review": "comparison", "focused_slot": 2, "visible_count": 2}),
+            ),
+            review(
+                serde_json::json!({"review": "design", "compare": true, "pan": [10.0, -5.0], "sync_composition": true}),
+            ),
+            capture(
+                serde_json::json!({"action": "select_video", "video_path": "C:/medias/clip.mp4"}),
+            ),
             capture(serde_json::json!({"action": "set_mode", "mode": "every_second"})),
             capture(serde_json::json!({"action": "extract"})),
             capture(serde_json::json!({"action": "select_frame", "index": 3})),
             capture(serde_json::json!({"action": "step_frame", "delta": -1})),
             capture(serde_json::json!({"action": "purge", "confirm": false})),
             visuals(serde_json::json!({"action": "select", "placement_id": "placement-1"})),
-            visuals(serde_json::json!({"action": "reload_document", "confirm_discard_dirty": true})),
+            visuals(
+                serde_json::json!({"action": "reload_document", "confirm_discard_dirty": true}),
+            ),
             visuals(serde_json::json!({"action": "save_draft"})),
         ] {
-            assert!(validator.is_valid(&valid), "valid Lot 3 command rejected: {valid}");
+            assert!(
+                validator.is_valid(&valid),
+                "valid Lot 3 command rejected: {valid}"
+            );
         }
 
         for invalid in [
             review(serde_json::json!({"review": "comparison", "visible_count": 5})),
             review(serde_json::json!({"review": "comparison", "source_id": "reference-1"})),
-            review(serde_json::json!({"review": "comparison", "slot": 1, "clear_slot": true, "seek_us": 0})),
+            review(
+                serde_json::json!({"review": "comparison", "slot": 1, "clear_slot": true, "seek_us": 0}),
+            ),
             review(serde_json::json!({"review": "comparison", "slot": 1, "seek_us": -1})),
             review(serde_json::json!({"review": "design", "pan": [20000.0, 0.0]})),
             review(serde_json::json!({"review": "design", "fit": true, "pan": [5.0, 0.0]})),
@@ -573,7 +676,10 @@ mod tests {
             visuals(serde_json::json!({"action": "select"})),
             visuals(serde_json::json!({"action": "reload_document"})),
         ] {
-            assert!(!validator.is_valid(&invalid), "invalid Lot 3 command accepted: {invalid}");
+            assert!(
+                !validator.is_valid(&invalid),
+                "invalid Lot 3 command accepted: {invalid}"
+            );
         }
     }
 
@@ -662,27 +768,63 @@ mod tests {
         });
 
         for command in [
-            request(serde_json::json!({"action":"studio_skills_control","project_id":"project-a","operation":{"action":"create","section":"audio","skill":skill}})),
-            request(serde_json::json!({"action":"studio_skills_control","project_id":"project-a","operation":{"action":"create","section":"visual_research","skill":skill}})),
-            request(serde_json::json!({"action":"studio_skills_control","project_id":"project-a","operation":{"action":"hard_delete","section":"audio","id":"skill-1","confirm":true}})),
-            request(serde_json::json!({"action":"studio_capcut_control","project_id":"project-a","operation":{"action":"run_preflight"}})),
-            request(serde_json::json!({"action":"studio_capcut_control","project_id":"project-a","operation":{"action":"set_transition_workspace","open":false}})),
-            request(serde_json::json!({"action":"browser_control","operation":{"action":"create_session","name":"Recherche"}})),
-            request(serde_json::json!({"action":"browser_control","operation":{"action":"activate_tab","page_id":"page-1"}})),
+            request(
+                serde_json::json!({"action":"studio_skills_control","project_id":"project-a","operation":{"action":"create","section":"audio","skill":skill}}),
+            ),
+            request(
+                serde_json::json!({"action":"studio_skills_control","project_id":"project-a","operation":{"action":"create","section":"visual_research","skill":skill}}),
+            ),
+            request(
+                serde_json::json!({"action":"studio_skills_control","project_id":"project-a","operation":{"action":"hard_delete","section":"audio","id":"skill-1","confirm":true}}),
+            ),
+            request(
+                serde_json::json!({"action":"studio_capcut_control","project_id":"project-a","operation":{"action":"run_preflight"}}),
+            ),
+            request(
+                serde_json::json!({"action":"studio_capcut_control","project_id":"project-a","operation":{"action":"set_transition_workspace","open":false}}),
+            ),
+            request(
+                serde_json::json!({"action":"browser_control","operation":{"action":"create_session","name":"Recherche"}}),
+            ),
+            request(
+                serde_json::json!({"action":"browser_control","operation":{"action":"activate_tab","page_id":"page-1"}}),
+            ),
         ] {
-            assert!(desktop.is_valid(&command), "valid command rejected: {command}");
+            assert!(
+                desktop.is_valid(&command),
+                "valid command rejected: {command}"
+            );
         }
         for command in [
-            request(serde_json::json!({"action":"studio_skills_control","project_id":"project-a","operation":{"action":"hard_delete","section":"audio","id":"skill-1","confirm":false}})),
-            request(serde_json::json!({"action":"studio_skills_control","project_id":"project-a","operation":{"action":"create","section":"audio","skill":{"name_fr":" "}}})),
-            request(serde_json::json!({"action":"studio_capcut_control","project_id":"project-a","operation":{"action":"plan_apply"}})),
-            request(serde_json::json!({"action":"browser_control","operation":{"action":"create_session","name":"a".repeat(49)}})),
-            request(serde_json::json!({"action":"browser_control","operation":{"action":"create_session","name":" "}})),
-            request(serde_json::json!({"action":"studio_audio_tts","project_id":"project-a","operation":{"action":"generate_gemini","text":"a".repeat(1501),"purpose":"audition","voice":"Kore","authorization":"demande-explicite"}})),
-            request(serde_json::json!({"action":"studio_audio_tts","project_id":"project-a","operation":{"action":"open_gemini","text":"Bonjour","voice":"invalid voice"}})),
-            request(serde_json::json!({"action":"studio_audio_tts","project_id":"project-a","operation":{"action":"regenerate_candidate","clip_id":"clip-1","text":" "}})),
+            request(
+                serde_json::json!({"action":"studio_skills_control","project_id":"project-a","operation":{"action":"hard_delete","section":"audio","id":"skill-1","confirm":false}}),
+            ),
+            request(
+                serde_json::json!({"action":"studio_skills_control","project_id":"project-a","operation":{"action":"create","section":"audio","skill":{"name_fr":" "}}}),
+            ),
+            request(
+                serde_json::json!({"action":"studio_capcut_control","project_id":"project-a","operation":{"action":"plan_apply"}}),
+            ),
+            request(
+                serde_json::json!({"action":"browser_control","operation":{"action":"create_session","name":"a".repeat(49)}}),
+            ),
+            request(
+                serde_json::json!({"action":"browser_control","operation":{"action":"create_session","name":" "}}),
+            ),
+            request(
+                serde_json::json!({"action":"studio_audio_tts","project_id":"project-a","operation":{"action":"generate_gemini","text":"a".repeat(1501),"purpose":"audition","voice":"Kore","authorization":"demande-explicite"}}),
+            ),
+            request(
+                serde_json::json!({"action":"studio_audio_tts","project_id":"project-a","operation":{"action":"open_gemini","text":"Bonjour","voice":"invalid voice"}}),
+            ),
+            request(
+                serde_json::json!({"action":"studio_audio_tts","project_id":"project-a","operation":{"action":"regenerate_candidate","clip_id":"clip-1","text":" "}}),
+            ),
         ] {
-            assert!(!desktop.is_valid(&command), "invalid command accepted: {command}");
+            assert!(
+                !desktop.is_valid(&command),
+                "invalid command accepted: {command}"
+            );
         }
 
         let edit_schema: serde_json::Value =
@@ -708,7 +850,10 @@ mod tests {
             serde_json::json!({"schema_version":1,"action":"create","section":"unknown","skill":skill}),
             serde_json::json!({"schema_version":1,"action":"create","section":"audio","skill":{"name_fr":" "}}),
         ] {
-            assert!(!edit.is_valid(&invalid), "invalid skills edit accepted: {invalid}");
+            assert!(
+                !edit.is_valid(&invalid),
+                "invalid skills edit accepted: {invalid}"
+            );
         }
 
         let prompt_schema: serde_json::Value =
@@ -721,14 +866,20 @@ mod tests {
             serde_json::json!({"schema_version":1,"project_id":"project-1","composition_id":"comp-1","section":"video_montage","skill_id":"skill-1","clip_id":null}),
             serde_json::json!({"schema_version":1,"project_id":"project-1","composition_id":"comp-1","section":"visual_research","skill_id":"skill-1"}),
         ] {
-            assert!(prompt.is_valid(&valid), "valid prompt request rejected: {valid}");
+            assert!(
+                prompt.is_valid(&valid),
+                "valid prompt request rejected: {valid}"
+            );
         }
         for invalid in [
             serde_json::json!({"schema_version":1,"project_id":"project-1","composition_id":"comp-1","section":"audio"}),
             serde_json::json!({"schema_version":1,"project_id":"project-1","composition_id":"comp-1","section":"unknown","skill_id":"skill-1"}),
             serde_json::json!({"schema_version":1,"project_id":"project-1","composition_id":"comp-1","section":"audio","skill_id":"skill-1","playhead_us":-1}),
         ] {
-            assert!(!prompt.is_valid(&invalid), "invalid prompt request accepted: {invalid}");
+            assert!(
+                !prompt.is_valid(&invalid),
+                "invalid prompt request accepted: {invalid}"
+            );
         }
     }
 }

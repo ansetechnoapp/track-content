@@ -1,0 +1,674 @@
+//! Style multi-créateurs, Niche Skills exécutables et export de pack.
+
+use super::store::{ForgeContext, NicheForgeStore};
+use super::{
+    AUTO_CHECK_KINDS, AUTO_CHECK_OPERATORS, AutoCheckSpec, ForgeError, ForgeResult, NichePackExport,
+    NicheSkillRecord, NicheStyleProfile, SFX_DENSITIES, STYLE_STATUSES, database_error,
+    normalize_keys, now_ms, serialization_error, text_between, text_list,
+};
+use crate::autopilot::AUTOPILOT_STAGES;
+use rusqlite::{OptionalExtension, Row, params};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StyleSourceCreator {
+    pub creator_id: String,
+    pub creator_title: String,
+    #[serde(default)]
+    pub youtube_channel_id: String,
+    #[serde(default)]
+    pub studied_video_ids: Vec<String>,
+    pub adopted_strengths: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct HookFormula {
+    pub target_duration_sec: u32,
+    pub opening_pattern: String,
+    pub retention_triggers: Vec<String>,
+    pub visual_proof_rule: String,
+}
+
+impl Default for HookFormula {
+    fn default() -> Self {
+        Self {
+            target_duration_sec: 18,
+            opening_pattern: String::new(),
+            retention_triggers: Vec::new(),
+            visual_proof_rule: String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct PacingRules {
+    pub target_cut_interval_sec: f64,
+    pub max_static_span_sec: f64,
+    pub max_silence_ms: u32,
+    pub chapter_beat_interval_sec: u32,
+}
+
+impl Default for PacingRules {
+    fn default() -> Self {
+        Self {
+            target_cut_interval_sec: 3.5,
+            max_static_span_sec: 4.5,
+            max_silence_ms: 450,
+            chapter_beat_interval_sec: 90,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct VisualGrammar {
+    pub default_world_id: Option<String>,
+    pub broll_ratio_pct: u32,
+    pub motion_ratio_pct: u32,
+    pub stage25d_ratio_pct: u32,
+    pub typography_notes: String,
+    pub transition_rules: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct AudioSignature {
+    pub target_lufs: f64,
+    pub voice_cadence_notes: String,
+    pub music_ducking_db: f64,
+    pub sfx_density: String,
+    pub sfx_palette: Vec<String>,
+}
+
+impl Default for AudioSignature {
+    fn default() -> Self {
+        Self {
+            target_lufs: -14.0,
+            voice_cadence_notes: String::new(),
+            music_ducking_db: -16.0,
+            sfx_density: "medium".to_owned(),
+            sfx_palette: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct NarrativeArc {
+    pub act_structure: Vec<String>,
+    pub rehook_cadence_sec: u32,
+    pub closing_pattern: String,
+}
+
+impl Default for NarrativeArc {
+    fn default() -> Self {
+        Self {
+            act_structure: Vec::new(),
+            rehook_cadence_sec: 75,
+            closing_pattern: String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct ThumbnailFormula {
+    pub max_words: u32,
+    pub composition_rule: String,
+    pub contrast_palette: Vec<String>,
+    pub focal_subject_rule: String,
+}
+
+impl Default for ThumbnailFormula {
+    fn default() -> Self {
+        Self {
+            max_words: 4,
+            composition_rule: String::new(),
+            contrast_palette: Vec::new(),
+            focal_subject_rule: String::new(),
+        }
+    }
+}
+
+fn in_range(value: f64, min: f64, max: f64, label: &str) -> ForgeResult<()> {
+    if value.is_finite() && (min..=max).contains(&value) {
+        Ok(())
+    } else {
+        Err(ForgeError::invalid(format!(
+            "{label} doit être compris entre {min} et {max}."
+        )))
+    }
+}
+
+fn in_range_u32(value: u32, min: u32, max: u32, label: &str) -> ForgeResult<()> {
+    in_range(f64::from(value), f64::from(min), f64::from(max), label)
+}
+
+impl HookFormula {
+    fn normalize(mut self) -> ForgeResult<Self> {
+        in_range_u32(self.target_duration_sec, 3, 90, "hookFormula.targetDurationSec")?;
+        self.opening_pattern = free_text(&self.opening_pattern, 500, "hookFormula.openingPattern")?;
+        self.retention_triggers =
+            text_list(&self.retention_triggers, 10, 240, "hookFormula.retentionTriggers")?;
+        self.visual_proof_rule = free_text(&self.visual_proof_rule, 400, "hookFormula.visualProofRule")?;
+        Ok(self)
+    }
+}
+
+impl PacingRules {
+    fn normalize(self) -> ForgeResult<Self> {
+        in_range(self.target_cut_interval_sec, 0.5, 30.0, "pacingRules.targetCutIntervalSec")?;
+        in_range(self.max_static_span_sec, 1.0, 30.0, "pacingRules.maxStaticSpanSec")?;
+        in_range_u32(self.max_silence_ms, 50, 3000, "pacingRules.maxSilenceMs")?;
+        in_range_u32(self.chapter_beat_interval_sec, 15, 600, "pacingRules.chapterBeatIntervalSec")?;
+        Ok(self)
+    }
+}
+
+impl VisualGrammar {
+    fn normalize(mut self) -> ForgeResult<Self> {
+        self.default_world_id = match self.default_world_id.take() {
+            Some(id) => Some(text_between(&id, 1, 120, "visualGrammar.defaultWorldId")?),
+            None => None,
+        };
+        for (value, label) in [
+            (self.broll_ratio_pct, "visualGrammar.brollRatioPct"),
+            (self.motion_ratio_pct, "visualGrammar.motionRatioPct"),
+            (self.stage25d_ratio_pct, "visualGrammar.stage25dRatioPct"),
+        ] {
+            in_range_u32(value, 0, 100, label)?;
+        }
+        self.typography_notes = free_text(&self.typography_notes, 500, "visualGrammar.typographyNotes")?;
+        self.transition_rules = text_list(&self.transition_rules, 12, 240, "visualGrammar.transitionRules")?;
+        Ok(self)
+    }
+}
+
+impl AudioSignature {
+    fn normalize(mut self) -> ForgeResult<Self> {
+        in_range(self.target_lufs, -24.0, -8.0, "audioSignature.targetLufs")?;
+        in_range(self.music_ducking_db, -40.0, 0.0, "audioSignature.musicDuckingDb")?;
+        if !SFX_DENSITIES.contains(&self.sfx_density.as_str()) {
+            return Err(ForgeError::invalid(
+                "audioSignature.sfxDensity doit valoir low, medium ou high.",
+            ));
+        }
+        self.voice_cadence_notes = free_text(&self.voice_cadence_notes, 500, "audioSignature.voiceCadenceNotes")?;
+        self.sfx_palette = text_list(&self.sfx_palette, 15, 120, "audioSignature.sfxPalette")?;
+        Ok(self)
+    }
+}
+
+impl NarrativeArc {
+    fn normalize(mut self) -> ForgeResult<Self> {
+        in_range_u32(self.rehook_cadence_sec, 20, 300, "narrativeArc.rehookCadenceSec")?;
+        self.act_structure = text_list(&self.act_structure, 10, 240, "narrativeArc.actStructure")?;
+        self.closing_pattern = free_text(&self.closing_pattern, 400, "narrativeArc.closingPattern")?;
+        Ok(self)
+    }
+}
+
+impl ThumbnailFormula {
+    fn normalize(mut self) -> ForgeResult<Self> {
+        in_range_u32(self.max_words, 0, 10, "thumbnailFormula.maxWords")?;
+        self.composition_rule = free_text(&self.composition_rule, 400, "thumbnailFormula.compositionRule")?;
+        self.contrast_palette = text_list(&self.contrast_palette, 8, 60, "thumbnailFormula.contrastPalette")?;
+        self.focal_subject_rule = free_text(&self.focal_subject_rule, 400, "thumbnailFormula.focalSubjectRule")?;
+        Ok(self)
+    }
+}
+
+fn free_text(value: &str, max: usize, label: &str) -> ForgeResult<String> {
+    text_between(value, 0, max, label)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StyleRequest {
+    title: String,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    editorial_identity: String,
+    #[serde(default)]
+    source_creators: Vec<StyleSourceCreator>,
+    #[serde(default)]
+    hook_formula: HookFormula,
+    #[serde(default)]
+    pacing_rules: PacingRules,
+    #[serde(default)]
+    visual_grammar: VisualGrammar,
+    #[serde(default)]
+    audio_signature: AudioSignature,
+    #[serde(default)]
+    narrative_arc: NarrativeArc,
+    #[serde(default)]
+    thumbnail_formula: ThumbnailFormula,
+    #[serde(default)]
+    avoid_rules: Vec<String>,
+    #[serde(default)]
+    synthesized_by_agent: String,
+    #[serde(default)]
+    allow_single_creator: Option<bool>,
+}
+
+fn normalize_sources(sources: Vec<StyleSourceCreator>) -> ForgeResult<Vec<StyleSourceCreator>> {
+    if sources.len() > 10 {
+        return Err(ForgeError::invalid("sourceCreators : 10 créateurs maximum."));
+    }
+    sources
+        .into_iter()
+        .map(|mut source| {
+            source.creator_id = text_between(&source.creator_id, 1, 120, "sourceCreators.creatorId")?;
+            source.creator_title = text_between(&source.creator_title, 1, 200, "sourceCreators.creatorTitle")?;
+            source.youtube_channel_id = free_text(&source.youtube_channel_id, 64, "sourceCreators.youtubeChannelId")?;
+            source.studied_video_ids = text_list(&source.studied_video_ids, 50, 64, "sourceCreators.studiedVideoIds")?;
+            if source.adopted_strengths.is_empty() {
+                return Err(ForgeError::invalid(
+                    "Chaque créateur source doit apporter 1 à 8 forces adoptées.",
+                ));
+            }
+            source.adopted_strengths = text_list(&source.adopted_strengths, 8, 240, "sourceCreators.adoptedStrengths")?;
+            Ok(source)
+        })
+        .collect()
+}
+
+fn json_column<T: DeserializeOwned>(row: &Row<'_>, index: usize) -> rusqlite::Result<T> {
+    let raw: String = row.get(index)?;
+    serde_json::from_str(&raw).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(index, rusqlite::types::Type::Text, Box::new(error))
+    })
+}
+
+pub(super) const STYLE_COLUMNS: &str = "profile_id,account_id,channel_id,version,status,title,\
+    editorial_identity,source_creators_json,hook_formula_json,pacing_rules_json,\
+    visual_grammar_json,audio_signature_json,narrative_arc_json,thumbnail_formula_json,\
+    avoid_rules_json,synthesized_by_agent,created_at_ms,updated_at_ms";
+
+pub(super) fn style_from_row(row: &Row<'_>) -> rusqlite::Result<NicheStyleProfile> {
+    Ok(NicheStyleProfile {
+        profile_id: row.get(0)?,
+        account_id: row.get(1)?,
+        channel_id: row.get(2)?,
+        version: row.get(3)?,
+        status: row.get(4)?,
+        title: row.get(5)?,
+        editorial_identity: row.get(6)?,
+        source_creators: json_column(row, 7)?,
+        hook_formula: json_column(row, 8)?,
+        pacing_rules: json_column(row, 9)?,
+        visual_grammar: json_column(row, 10)?,
+        audio_signature: json_column(row, 11)?,
+        narrative_arc: json_column(row, 12)?,
+        thumbnail_formula: json_column(row, 13)?,
+        avoid_rules: json_column(row, 14)?,
+        synthesized_by_agent: row.get(15)?,
+        created_at_ms: row.get(16)?,
+        updated_at_ms: row.get(17)?,
+    })
+}
+
+const SKILL_COLUMNS: &str = "skill_id,account_id,channel_id,slug,phase,title,objective,rules_json,\
+    parameters_json,allowed_commands_json,auto_checks_json,source_creator_ids_json,priority,\
+    enabled,created_at_ms,updated_at_ms";
+
+pub(super) fn skill_from_row(row: &Row<'_>) -> rusqlite::Result<NicheSkillRecord> {
+    Ok(NicheSkillRecord {
+        skill_id: row.get(0)?,
+        account_id: row.get(1)?,
+        channel_id: row.get(2)?,
+        slug: row.get(3)?,
+        phase: row.get(4)?,
+        title: row.get(5)?,
+        objective: row.get(6)?,
+        rules: json_column(row, 7)?,
+        parameters: json_column(row, 8)?,
+        allowed_commands: json_column(row, 9)?,
+        auto_checks: json_column(row, 10)?,
+        source_creator_ids: json_column(row, 11)?,
+        priority: row.get(12)?,
+        enabled: row.get::<_, i64>(13)? != 0,
+        created_at_ms: row.get(14)?,
+        updated_at_ms: row.get(15)?,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SkillRequest {
+    slug: String,
+    phase: String,
+    title: String,
+    objective: String,
+    rules: Vec<String>,
+    #[serde(default)]
+    parameters: Option<Value>,
+    #[serde(default)]
+    allowed_commands: Vec<String>,
+    #[serde(default)]
+    auto_checks: Vec<AutoCheckSpec>,
+    #[serde(default)]
+    source_creator_ids: Vec<String>,
+    #[serde(default)]
+    priority: Option<i64>,
+    #[serde(default)]
+    enabled: Option<bool>,
+}
+
+pub(super) fn validate_phase(phase: &str) -> ForgeResult<()> {
+    if AUTOPILOT_STAGES.contains(&phase) {
+        Ok(())
+    } else {
+        Err(ForgeError::invalid(format!(
+            "Phase inconnue : {phase}. Valeurs admises : {}.",
+            AUTOPILOT_STAGES.join(", ")
+        )))
+    }
+}
+
+pub(super) fn validate_slug(raw: &str, label: &str) -> ForgeResult<String> {
+    let slug = raw.trim().to_lowercase();
+    let valid = (2..=64).contains(&slug.chars().count())
+        && slug
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
+    if valid {
+        Ok(slug)
+    } else {
+        Err(ForgeError::invalid(format!(
+            "{label} doit compter 2 à 64 caractères parmi [a-z0-9_-]."
+        )))
+    }
+}
+
+pub(super) fn validate_checks(checks: Vec<AutoCheckSpec>) -> ForgeResult<Vec<AutoCheckSpec>> {
+    if checks.len() > 10 {
+        return Err(ForgeError::invalid("autoChecks : 10 contrôles maximum."));
+    }
+    checks
+        .into_iter()
+        .map(|mut check| {
+            if !AUTO_CHECK_KINDS.contains(&check.kind.as_str()) {
+                return Err(ForgeError::invalid(format!(
+                    "autoChecks.kind inconnu : {}.",
+                    check.kind
+                )));
+            }
+            if !AUTO_CHECK_OPERATORS.contains(&check.operator.as_str()) {
+                return Err(ForgeError::invalid(format!(
+                    "autoChecks.operator inconnu : {}.",
+                    check.operator
+                )));
+            }
+            check.label = text_between(&check.label, 1, 160, "autoChecks.label")?;
+            Ok(check)
+        })
+        .collect()
+}
+
+fn to_json(value: &impl Serialize) -> ForgeResult<String> {
+    serde_json::to_string(value).map_err(serialization_error)
+}
+
+impl NicheForgeStore {
+    pub fn style_get(&self, channel_id: Option<&str>) -> ForgeResult<Option<NicheStyleProfile>> {
+        let context = self.active_context(channel_id)?;
+        self.style_for(&context)
+    }
+
+    pub(super) fn style_for(&self, context: &ForgeContext) -> ForgeResult<Option<NicheStyleProfile>> {
+        self.database
+            .connection
+            .query_row(
+                &format!(
+                    "SELECT {STYLE_COLUMNS} FROM niche_style_profiles
+                     WHERE account_id=?1 AND channel_id=?2"
+                ),
+                params![context.account_id, context.channel_id],
+                style_from_row,
+            )
+            .optional()
+            .map_err(database_error)
+    }
+
+    pub fn save_style(
+        &mut self,
+        channel_id: Option<&str>,
+        payload: &Value,
+    ) -> ForgeResult<NicheStyleProfile> {
+        self.ensure_unlocked()?;
+        let context = self.active_context(channel_id)?;
+        let request: StyleRequest = serde_json::from_value(normalize_keys(payload))
+            .map_err(|error| ForgeError::invalid(format!("Requête de style invalide : {error}")))?;
+        let status = request.status.unwrap_or_else(|| "draft".to_owned());
+        if !STYLE_STATUSES.contains(&status.as_str()) {
+            return Err(ForgeError::invalid(
+                "status doit valoir draft, ready ou needs_refresh.",
+            ));
+        }
+        let sources = normalize_sources(request.source_creators)?;
+        if status == "ready" && sources.len() < 2 && request.allow_single_creator != Some(true) {
+            return Err(ForgeError::new(
+                "multi_creator_required",
+                "Un style de niche prêt à l'emploi doit synthétiser au moins 2 créateurs différents (ou préciser allowSingleCreator: true).",
+            ));
+        }
+        let title = text_between(&request.title, 1, 120, "title")?;
+        let identity = free_text(&request.editorial_identity, 1000, "editorialIdentity")?;
+        let avoid = text_list(&request.avoid_rules, 20, 240, "avoidRules")?;
+        let agent = free_text(&request.synthesized_by_agent, 120, "synthesizedByAgent")?;
+        let columns = [
+            to_json(&sources)?,
+            to_json(&request.hook_formula.normalize()?)?,
+            to_json(&request.pacing_rules.normalize()?)?,
+            to_json(&request.visual_grammar.normalize()?)?,
+            to_json(&request.audio_signature.normalize()?)?,
+            to_json(&request.narrative_arc.normalize()?)?,
+            to_json(&request.thumbnail_formula.normalize()?)?,
+            to_json(&avoid)?,
+        ];
+        let now = now_ms();
+        let updated = self
+            .database
+            .connection
+            .execute(
+                "UPDATE niche_style_profiles SET version=version+1,status=?1,title=?2,
+                     editorial_identity=?3,source_creators_json=?4,hook_formula_json=?5,
+                     pacing_rules_json=?6,visual_grammar_json=?7,audio_signature_json=?8,
+                     narrative_arc_json=?9,thumbnail_formula_json=?10,avoid_rules_json=?11,
+                     synthesized_by_agent=?12,updated_at_ms=?13
+                 WHERE account_id=?14 AND channel_id=?15",
+                params![
+                    status, title, identity, columns[0], columns[1], columns[2], columns[3],
+                    columns[4], columns[5], columns[6], columns[7], agent, now,
+                    context.account_id, context.channel_id
+                ],
+            )
+            .map_err(database_error)?;
+        if updated == 0 {
+            self.database
+                .connection
+                .execute(
+                    &format!(
+                        "INSERT INTO niche_style_profiles ({STYLE_COLUMNS})
+                         VALUES(?1,?2,?3,1,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?16)"
+                    ),
+                    params![
+                        format!("sty_{}", Uuid::new_v4().simple()),
+                        context.account_id, context.channel_id, status, title, identity,
+                        columns[0], columns[1], columns[2], columns[3], columns[4], columns[5],
+                        columns[6], columns[7], agent, now
+                    ],
+                )
+                .map_err(database_error)?;
+        }
+        self.style_for(&context)?
+            .ok_or_else(|| ForgeError::new("style_not_found", "Le style enregistré est introuvable."))
+    }
+
+    pub fn skills_list(
+        &self,
+        channel_id: Option<&str>,
+        phase: Option<&str>,
+        enabled_only: bool,
+    ) -> ForgeResult<Vec<NicheSkillRecord>> {
+        let context = self.active_context(channel_id)?;
+        if let Some(phase) = phase {
+            validate_phase(phase)?;
+        }
+        self.skills_for(&context, phase, enabled_only)
+    }
+
+    pub(super) fn skills_for(
+        &self,
+        context: &ForgeContext,
+        phase: Option<&str>,
+        enabled_only: bool,
+    ) -> ForgeResult<Vec<NicheSkillRecord>> {
+        let mut statement = self
+            .database
+            .connection
+            .prepare(&format!(
+                "SELECT {SKILL_COLUMNS} FROM niche_skills
+                 WHERE account_id=?1 AND channel_id=?2 AND (?3 IS NULL OR phase=?3)
+                   AND (?4=0 OR enabled=1)
+                 ORDER BY priority DESC, slug ASC"
+            ))
+            .map_err(database_error)?;
+        let rows = statement
+            .query_map(
+                params![context.account_id, context.channel_id, phase, i64::from(enabled_only)],
+                skill_from_row,
+            )
+            .map_err(database_error)?;
+        rows.map(|row| row.map_err(database_error)).collect()
+    }
+
+    pub fn upsert_skill(
+        &mut self,
+        channel_id: Option<&str>,
+        payload: &Value,
+    ) -> ForgeResult<NicheSkillRecord> {
+        self.ensure_unlocked()?;
+        let context = self.active_context(channel_id)?;
+        let request: SkillRequest = serde_json::from_value(normalize_keys(payload))
+            .map_err(|error| ForgeError::invalid(format!("Requête de skill invalide : {error}")))?;
+        let slug = validate_slug(&request.slug, "slug")?;
+        validate_phase(&request.phase)?;
+        let title = text_between(&request.title, 1, 100, "title")?;
+        let objective = text_between(&request.objective, 1, 300, "objective")?;
+        if request.rules.is_empty() {
+            return Err(ForgeError::invalid("rules : 1 à 12 règles impératives requises."));
+        }
+        let rules = text_list(&request.rules, 12, 240, "rules")?;
+        let commands = text_list(&request.allowed_commands, 10, 240, "allowedCommands")?;
+        let checks = validate_checks(request.auto_checks)?;
+        let creator_ids = text_list(&request.source_creator_ids, 20, 120, "sourceCreatorIds")?;
+        let parameters = request.parameters.unwrap_or_else(|| serde_json::json!({}));
+        if !parameters.is_object() || to_json(&parameters)?.len() > 8 * 1024 {
+            return Err(ForgeError::invalid(
+                "parameters doit être un objet JSON de moins de 8 Ko.",
+            ));
+        }
+        let priority = request.priority.unwrap_or(50);
+        if !(1..=100).contains(&priority) {
+            return Err(ForgeError::invalid("priority doit être compris entre 1 et 100."));
+        }
+        let enabled = i64::from(request.enabled.unwrap_or(true));
+        let now = now_ms();
+        let existing: Option<String> = self
+            .database
+            .connection
+            .query_row(
+                "SELECT skill_id FROM niche_skills WHERE channel_id=?1 AND slug=?2",
+                params![context.channel_id, slug],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(database_error)?;
+        let skill_id = existing.clone().unwrap_or_else(|| format!("skl_{}", Uuid::new_v4().simple()));
+        let values = (
+            to_json(&rules)?,
+            to_json(&parameters)?,
+            to_json(&commands)?,
+            to_json(&checks)?,
+            to_json(&creator_ids)?,
+        );
+        if existing.is_some() {
+            self.database
+                .connection
+                .execute(
+                    "UPDATE niche_skills SET phase=?1,title=?2,objective=?3,rules_json=?4,
+                         parameters_json=?5,allowed_commands_json=?6,auto_checks_json=?7,
+                         source_creator_ids_json=?8,priority=?9,enabled=?10,updated_at_ms=?11
+                     WHERE skill_id=?12",
+                    params![
+                        request.phase, title, objective, values.0, values.1, values.2, values.3,
+                        values.4, priority, enabled, now, skill_id
+                    ],
+                )
+                .map_err(database_error)?;
+        } else {
+            self.database
+                .connection
+                .execute(
+                    &format!(
+                        "INSERT INTO niche_skills ({SKILL_COLUMNS})
+                         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?15)"
+                    ),
+                    params![
+                        skill_id, context.account_id, context.channel_id, slug, request.phase,
+                        title, objective, values.0, values.1, values.2, values.3, values.4,
+                        priority, enabled, now
+                    ],
+                )
+                .map_err(database_error)?;
+        }
+        self.database
+            .connection
+            .query_row(
+                &format!("SELECT {SKILL_COLUMNS} FROM niche_skills WHERE skill_id=?1"),
+                [&skill_id],
+                skill_from_row,
+            )
+            .map_err(database_error)
+    }
+
+    pub fn delete_skill(&mut self, skill_id: &str) -> ForgeResult<Value> {
+        self.ensure_unlocked()?;
+        let context = self.active_context(None)?;
+        let deleted = self
+            .database
+            .connection
+            .execute(
+                "DELETE FROM niche_skills WHERE skill_id=?1 AND account_id=?2 AND channel_id=?3",
+                params![skill_id.trim(), context.account_id, context.channel_id],
+            )
+            .map_err(database_error)?;
+        if deleted == 0 {
+            return Err(ForgeError::new(
+                "skill_not_found",
+                "Ce Niche Skill n’existe pas dans la niche active.",
+            ));
+        }
+        Ok(serde_json::json!({ "deleted": true, "skillId": skill_id.trim() }))
+    }
+
+    pub fn pack_export(&self, channel_id: Option<&str>) -> ForgeResult<NichePackExport> {
+        let context = self.active_context(channel_id)?;
+        Ok(NichePackExport {
+            channel: self.channel_record(&context)?,
+            style: self.style_for(&context)?,
+            skills: self.skills_for(&context, None, false)?,
+            template: self.template_for(&context)?,
+            exported_at_ms: now_ms(),
+        })
+    }
+}

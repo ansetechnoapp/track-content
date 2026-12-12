@@ -6,6 +6,7 @@ import type {
   ScreenId,
   StudioViewOverrides,
 } from '../types';
+import { activePlanner } from '../activePlanner.svelte';
 import { creatorsRadar } from '../creatorsRadar.svelte';
 import { autopilot } from '../autopilot.svelte';
 import { capabilityLab } from '../capabilityLab.svelte';
@@ -65,6 +66,14 @@ export function applyShellPushEvent(
   }
   if (event === 'autopilot.updated') {
     autopilot.applyPush(payload);
+    return;
+  }
+  if (event === 'active_planner.updated') {
+    activePlanner.applyPlannerPush(payload);
+    return;
+  }
+  if (event === 'niche_forge.updated') {
+    activePlanner.applyForgePush(payload);
     return;
   }
   if (event === 'workspace.changed') {

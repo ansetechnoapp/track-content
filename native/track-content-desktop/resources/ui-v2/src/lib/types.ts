@@ -3,6 +3,7 @@
 export type ScreenId =
   | 'editing_studio'
   | 'home'
+  | 'planner_canvas'
   | 'agent_scripts'
   | 'production'
   | 'settings'
@@ -464,7 +465,7 @@ export interface SystemDiagnostics {
   pid: number;
 }
 
-export type ToastKind = 'info' | 'success' | 'error';
+export type ToastKind = 'info' | 'success' | 'warning' | 'error';
 
 export type BrowserSurfaceKind = 'navigator' | 'hyperframes_studio';
 

@@ -6,6 +6,7 @@ export function drawerForScreen(screen: ScreenId): ActivityDrawerId | null {
     case 'projects':
     case 'import': return 'projects';
     case 'home':
+    case 'planner_canvas':
     case 'agent_scripts':
     case 'production': return 'agents';
     case 'browser':

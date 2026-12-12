@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "niche-forge-channels-batch.v1",
+  "title": "Niche Forge channels batch import request",
+  "description": "Import express d'un groupe de liens de chaînes YouTube dans la niche active (max 30 entrées uniques).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "channelId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "urls": {
+      "type": "array",
+      "maxItems": 30,
+      "items": { "type": "string", "minLength": 1, "maxLength": 512 }
+    },
+    "rawText": { "type": "string", "maxLength": 16000 },
+    "notes": { "type": "string", "maxLength": 500 },
+    "syncAfter": { "type": "boolean", "default": false }
+  },
+  "anyOf": [
+    { "required": ["urls"] },
+    { "required": ["rawText"] }
+  ]
+}

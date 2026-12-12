@@ -26,6 +26,7 @@
   const loadStudioFrameReview = () => import('./components/studio/frame-review/StudioFrameReviewView.svelte');
   const loadStudioVideoReview = () => import('./components/studio/video-review/StudioVideoReviewView.svelte');
   const loadStudioCodeArtefacts = () => import('./components/studio/code-artefacts/StudioCodeArtefactsView.svelte');
+  const loadPlannerCanvasScreen = () => import('./components/planner/PlannerCanvasScreen.svelte');
   const loadMotionScreen = () => import('./components/motion/MotionScreen.svelte');
   const loadProductionScreen = () => import('./components/production/ProductionScreen.svelte');
   const loadWorkspaceScreens = () => import('./components/screens/WorkspaceScreens.svelte');
@@ -245,6 +246,8 @@
         <AsyncView loader={loadStudioVideoReview} />
       {:else if app.screen === 'editing_studio' && app.studioView === 'code_artefacts'}
         <AsyncView loader={loadStudioCodeArtefacts} />
+      {:else if app.screen === 'planner_canvas'}
+        <AsyncView loader={loadPlannerCanvasScreen} />
       {:else if app.screen === 'motion'}
         <AsyncView loader={loadMotionScreen} />
       {:else if app.screen === 'production'}

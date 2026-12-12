@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "niche-forge-style-request.v1",
+  "title": "Niche Forge multi-creator style request",
+  "description": "Synthèse multi-créateurs du Style Personnalisé d'une niche (6 axes bornés).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title"],
+  "properties": {
+    "channelId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "status": { "enum": ["draft", "ready", "needs_refresh"], "default": "draft" },
+    "editorialIdentity": { "type": "string", "maxLength": 1000 },
+    "allowSingleCreator": { "type": "boolean" },
+    "synthesizedByAgent": { "type": "string", "maxLength": 120 },
+    "avoidRules": {
+      "type": "array", "maxItems": 20,
+      "items": { "type": "string", "minLength": 1, "maxLength": 240 }
+    },
+    "sourceCreators": {
+      "type": "array", "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["creatorId", "creatorTitle", "adoptedStrengths"],
+        "properties": {
+          "creatorId": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "creatorTitle": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "youtubeChannelId": { "type": "string", "maxLength": 64 },
+          "studiedVideoIds": {
+            "type": "array", "maxItems": 50,
+            "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+          },
+          "adoptedStrengths": {
+            "type": "array", "minItems": 1, "maxItems": 8,
+            "items": { "type": "string", "minLength": 1, "maxLength": 240 }
+          }
+        }
+      }
+    },
+    "hookFormula": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "targetDurationSec": { "type": "integer", "minimum": 3, "maximum": 90 },
+        "openingPattern": { "type": "string", "maxLength": 500 },
+        "retentionTriggers": { "type": "array", "maxItems": 10, "items": { "type": "string", "maxLength": 240 } },
+        "visualProofRule": { "type": "string", "maxLength": 400 }
+      }
+    },
+    "pacingRules": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "targetCutIntervalSec": { "type": "number", "minimum": 0.5, "maximum": 30 },
+        "maxStaticSpanSec": { "type": "number", "minimum": 1, "maximum": 30 },
+        "maxSilenceMs": { "type": "integer", "minimum": 50, "maximum": 3000 },
+        "chapterBeatIntervalSec": { "type": "integer", "minimum": 15, "maximum": 600 }
+      }
+    },
+    "visualGrammar": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "defaultWorldId": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "brollRatioPct": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "motionRatioPct": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "stage25dRatioPct": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "typographyNotes": { "type": "string", "maxLength": 500 },
+        "transitionRules": { "type": "array", "maxItems": 12, "items": { "type": "string", "maxLength": 240 } }
+      }
+    },
+    "audioSignature": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "targetLufs": { "type": "number", "minimum": -24, "maximum": -8 },
+        "voiceCadenceNotes": { "type": "string", "maxLength": 500 },
+        "musicDuckingDb": { "type": "number", "minimum": -40, "maximum": 0 },
+        "sfxDensity": { "enum": ["low", "medium", "high"] },
+        "sfxPalette": { "type": "array", "maxItems": 15, "items": { "type": "string", "maxLength": 120 } }
+      }
+    },
+    "narrativeArc": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "actStructure": { "type": "array", "maxItems": 10, "items": { "type": "string", "maxLength": 240 } },
+        "rehookCadenceSec": { "type": "integer", "minimum": 20, "maximum": 300 },
+        "closingPattern": { "type": "string", "maxLength": 400 }
+      }
+    },
+    "thumbnailFormula": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "maxWords": { "type": "integer", "minimum": 0, "maximum": 10 },
+        "compositionRule": { "type": "string", "maxLength": 400 },
+        "contrastPalette": { "type": "array", "maxItems": 8, "items": { "type": "string", "maxLength": 60 } },
+        "focalSubjectRule": { "type": "string", "maxLength": 400 }
+      }
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "active-planner-complete-request.v1.schema.json",
+  "title": "Active planner complete request v1",
+  "description": "Reçu d'étape vérifié de façon déterministe par Rust avant clôture.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "agentId": { "type": "string", "maxLength": 120 },
+    "summary": { "type": "string", "maxLength": 2000 },
+    "artifacts": {
+      "type": "array",
+      "maxItems": 20,
+      "items": { "type": "string", "minLength": 1, "maxLength": 400 }
+    },
+    "metrics": { "type": "object" },
+    "flags": { "type": "object" },
+    "previewMeta": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "type": "string", "maxLength": 64 },
+        "thumbnailPath": { "type": "string", "maxLength": 400 },
+        "studioView": { "type": "string", "maxLength": 64 },
+        "timecodeSec": { "type": "number", "minimum": 0 }
+      }
+    },
+    "compositionId": { "type": "string", "maxLength": 128 }
+  }
+}

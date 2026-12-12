@@ -81,6 +81,7 @@
   const SCREEN_ORDER: ScreenId[] = [
     'editing_studio',
     'home',
+    'planner_canvas',
     'projects',
     'agent_scripts',
     'production',

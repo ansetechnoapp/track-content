@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "active-planner-init-request.v1.schema.json",
+  "title": "Active planner init request v1",
+  "description": "Instancie les étapes du gabarit de niche pour un projet.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+    "goalSummary": { "type": "string", "maxLength": 2000 },
+    "agentId": { "type": "string", "maxLength": 120 },
+    "reset": { "type": "boolean" },
+    "forceReset": { "type": "boolean" },
+    "maxAttemptsPerStep": { "type": "integer", "minimum": 1, "maximum": 6 }
+  }
+}

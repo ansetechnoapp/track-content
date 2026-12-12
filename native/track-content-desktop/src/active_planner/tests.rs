@@ -1,0 +1,954 @@
+use super::store::ActivePlannerStore;
+use crate::editing_studio::{
+    Composition, CompositionAsset, CompositionAssetKind, ImageClip, stage_worlds::StageWorldConfig,
+};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use uuid::Uuid;
+
+fn isolated() -> (ActivePlannerStore, PathBuf) {
+    let root = std::env::temp_dir().join(format!("active-planner-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&root).expect("temp root");
+    let store = ActivePlannerStore::from_path(&root).expect("store");
+    (store, root)
+}
+
+fn register_project(store: &ActivePlannerStore, project_id: &str) {
+    store
+        .database
+        .connection
+        .execute(
+            "INSERT OR IGNORE INTO project_registry
+             (folder_id,project_id,title,draft_id,archived,link_status,
+              observed_capcut_title,link_issue,source_fingerprint,updated_at_ms)
+             VALUES(?1,?2,?3,NULL,0,'missing',NULL,NULL,?4,1)",
+            rusqlite::params![
+                format!("folder-{project_id}"),
+                project_id,
+                format!("Projet {project_id}"),
+                "0".repeat(64)
+            ],
+        )
+        .expect("project");
+}
+
+fn check(kind: &str, operator: &str, value: Value) -> Value {
+    json!({ "kind": kind, "operator": operator, "value": value, "label": format!("{kind}") })
+}
+
+fn step(key: &str, phase: &str, gate: Option<&str>, checks: Vec<Value>) -> Value {
+    json!({
+        "stepKey": key,
+        "phase": phase,
+        "title": format!("Étape {key}"),
+        "objective": "Objectif de test",
+        "requiresHumanGate": gate.is_some(),
+        "decisionKind": gate,
+        "allowedCommands": ["active-planner next"],
+        "autoChecks": checks,
+    })
+}
+
+fn plan_with_steps(store: &mut ActivePlannerStore, project_id: &str, steps: Vec<Value>) {
+    let mut steps = steps;
+    while steps.len() < 3 {
+        steps.push(step(
+            &format!("filler_{}", steps.len() + 1),
+            "delivery",
+            None,
+            Vec::new(),
+        ));
+    }
+    store
+        .forge
+        .compile_template(
+            None,
+            Some(&json!({ "mode": "custom", "title": "Gabarit test", "steps": steps })),
+        )
+        .expect("template");
+    store.init_plan(project_id, None).expect("plan initialised");
+}
+
+fn image_composition(
+    store: &mut ActivePlannerStore,
+    project_id: &str,
+    spans: &[(i64, i64)],
+    world: Option<&str>,
+    base: Option<&Composition>,
+) -> Composition {
+    let mut composition = match base {
+        Some(base) => base.clone(),
+        None => Composition::blank(project_id, "Montage de test"),
+    };
+    composition.assets.clear();
+    composition.image_clips.clear();
+    composition.assets.push(CompositionAsset {
+        asset_id: "asset_img".to_owned(),
+        kind: CompositionAssetKind::Image,
+        name: "Image".to_owned(),
+        path: "captures/scene.png".to_owned(),
+        sha256: "a".repeat(64),
+        duration_us: 60_000_000,
+        width: 1920,
+        height: 1080,
+        fps_num: 0,
+        fps_den: 1,
+        waveform_path: None,
+    });
+    for (index, (start, duration)) in spans.iter().enumerate() {
+        composition.image_clips.push(ImageClip {
+            clip_id: format!("clip_{}", index + 1),
+            asset_id: "asset_img".to_owned(),
+            track_id: "track-1".to_owned(),
+            start_us: *start,
+            duration_us: *duration,
+            design_frame_id: None,
+            scene_id: None,
+            auto_timing: false,
+        });
+    }
+    composition.stage_world = world.map(|world_id| StageWorldConfig {
+        world_id: world_id.to_owned(),
+        background_hex: "#101010".to_owned(),
+        gradient_hex: None,
+        texture_kind: Default::default(),
+        texture_opacity: 0.0,
+        blend_with_original: 0.0,
+        warmth: 0.0,
+        contrast: 0.0,
+        saturation: 0.0,
+        vignette: 0.0,
+        grain: 0.0,
+    });
+    store.studio.save_composition(&composition).expect("save")
+}
+
+fn receipt(summary: &str, artifacts: Vec<&str>, metrics: Value, flags: Value) -> Value {
+    json!({
+        "agentId": "small-agent-v1",
+        "summary": summary,
+        "artifacts": artifacts,
+        "metrics": metrics,
+        "flags": flags,
+    })
+}
+
+fn auto_plan(store: &mut ActivePlannerStore, project_id: &str) {
+    store.init_plan(project_id, None).expect("auto plan");
+}
+
+#[test]
+fn init_plan_auto_compiles_missing_niche_template_creates_18_steps_and_is_idempotent() {
+    let (mut store, _root) = isolated();
+    let detail = store.init_plan("proj_init", None).expect("init");
+    assert_eq!(detail.steps.len(), 18);
+    assert_eq!(detail.plan.total_steps, 18);
+    assert_eq!(detail.steps[0].status, "active");
+    assert_eq!(
+        detail.plan.current_step_id.as_deref(),
+        Some(detail.steps[0].step_id.as_str())
+    );
+    assert!(
+        detail.steps[1..]
+            .iter()
+            .all(|step| step.status == "pending")
+    );
+
+    let again = store.init_plan("proj_init", None).expect("idempotent");
+    assert_eq!(again.plan.plan_id, detail.plan.plan_id);
+
+    let reset = store
+        .init_plan(
+            "proj_init",
+            Some(&json!({ "reset": true, "title": "Nouveau plan" })),
+        )
+        .expect("reset");
+    assert_ne!(reset.plan.plan_id, detail.plan.plan_id);
+    assert_eq!(reset.plan.title, "Nouveau plan");
+    assert_eq!(reset.steps.len(), 18);
+
+    store
+        .database
+        .connection
+        .execute(
+            "UPDATE active_plans SET status='completed' WHERE project_id='proj_init'",
+            [],
+        )
+        .expect("mark");
+    let force_required = store
+        .init_plan("proj_init", Some(&json!({ "reset": true })))
+        .expect_err("completed plan reset requires forceReset");
+    assert_eq!(force_required.code, "force_reset_required");
+    let forced = store
+        .init_plan(
+            "proj_init",
+            Some(&json!({ "reset": true, "forceReset": true })),
+        )
+        .expect("reset");
+    assert_eq!(forced.steps.len(), 18);
+}
+
+#[test]
+fn next_mission_returns_bounded_packet_under_6000_bytes_with_single_niche_skill_and_style_hints() {
+    let (mut store, _root) = isolated();
+    store
+        .forge
+        .save_style(
+            None,
+            &json!({
+                "title": "Style archive noir",
+                "editorialIdentity": "Archives et mystères",
+                "pacingRules": { "maxStaticSpanSec": 3.0, "targetCutIntervalSec": 2.5 },
+                "audioSignature": { "targetLufs": -15.0 },
+                "visualGrammar": { "defaultWorldId": "noir-archive" },
+                "avoidRules": ["Pas de clone", "Pas de zoom gratuit"]
+            }),
+        )
+        .expect("style saved");
+    let big = "x".repeat(2500);
+    for (slug, phase) in [
+        ("idea_angle_selection", "ideation"),
+        ("hook_draft", "script"),
+        ("audio_lufs_mix", "audio"),
+    ] {
+        store
+            .forge
+            .upsert_skill(
+                None,
+                &json!({
+                    "slug": slug,
+                    "phase": phase,
+                    "title": format!("Skill {slug}"),
+                    "objective": "Objectif",
+                    "rules": ["Règle"],
+                    "parameters": { "blobA": big, "blobB": big },
+                    "autoChecks": [check("non_empty_artifact", "exists", json!(true))]
+                }),
+            )
+            .expect("skill saved");
+    }
+    auto_plan(&mut store, "proj_mission");
+    let packet = store.next_mission(Some("proj_mission")).expect("mission");
+    let skill = packet.niche_skill.as_ref().expect("skill");
+    assert_eq!(skill.slug, "idea_angle_selection");
+    assert_eq!(
+        packet.style_hints.default_world_id.as_deref(),
+        Some("noir-archive")
+    );
+    assert!(
+        packet
+            .complete_command_hint
+            .starts_with("track-content-desktop active-planner complete")
+    );
+    assert!(packet.budget_bytes <= 6_000);
+    let serialized = serde_json::to_vec(&packet).expect("serialisable");
+    assert!(
+        serialized.len() <= 6_000,
+        "serialized length {}",
+        serialized.len()
+    );
+    assert_eq!(packet.budget_bytes, serialized.len());
+    assert_eq!(packet.progress.total_steps, 18);
+}
+
+#[test]
+fn complete_step_passes_non_empty_artifact_file_exists_and_min_word_count_and_advances_step() {
+    let (mut store, root) = isolated();
+    plan_with_steps(
+        &mut store,
+        "proj_words",
+        vec![
+            step(
+                "write_hook",
+                "script",
+                None,
+                vec![
+                    check("non_empty_artifact", "exists", json!(true)),
+                    check("file_exists", "exists", json!(true)),
+                    check("min_word_count", "gte", json!(20)),
+                    check("min_word_count", "gte", json!(100)),
+                ],
+            ),
+            step("write_body", "script", None, Vec::new()),
+            step("wrap_up", "delivery", None, Vec::new()),
+        ],
+    );
+    let file = root.join("hook.md");
+    std::fs::write(&file, "mot ".repeat(120)).expect("file");
+    let report = store
+        .complete_step(
+            "proj_words",
+            "write_hook",
+            Some(&receipt(
+                "Accroche rédigée et vérifiée.",
+                vec![file.to_str().unwrap()],
+                json!({}),
+                json!({}),
+            )),
+        )
+        .expect("complete");
+    assert!(report.passed, "diagnostic: {}", report.diagnostic);
+    assert_eq!(report.step.status, "done");
+    assert_eq!(
+        report.next_step.as_ref().map(|step| step.step_key.as_str()),
+        Some("write_body")
+    );
+    assert_eq!(report.plan.completed_steps, 1);
+    let receipts = store
+        .list_receipts("proj_words", None, 10)
+        .expect("receipts");
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].outcome, "passed");
+    let mission = store.next_mission(Some("proj_words")).expect("mission");
+    let previous = mission.previous_step_summary.expect("summary");
+    assert_eq!(previous.step_key, "write_hook");
+    assert_eq!(previous.artifact_paths.len(), 1);
+}
+
+#[test]
+fn verifier_checks_real_composition_for_max_static_span_has_world_and_zero_clip_overlap() {
+    let (mut store, _root) = isolated();
+    register_project(&store, "proj_compo");
+    plan_with_steps(
+        &mut store,
+        "proj_compo",
+        vec![step(
+            "rough_cut",
+            "assembly",
+            None,
+            vec![
+                check("max_static_span_sec", "lte", json!(3.0)),
+                check("has_world_applied", "eq", json!("noir_investigation")),
+                check("zero_clip_overlap", "exists", json!(true)),
+            ],
+        )],
+    );
+    let broken = image_composition(
+        &mut store,
+        "proj_compo",
+        &[(0, 3_000_000), (2_000_000, 3_000_000)],
+        None,
+        None,
+    );
+    let report = store
+        .complete_step(
+            "proj_compo",
+            "rough_cut",
+            Some(&receipt("Montage brut.", vec![], json!({}), json!({}))),
+        )
+        .expect("complete");
+    assert!(!report.passed);
+    assert!(!report.escalated);
+    assert!(
+        report.diagnostic.contains("clip_1"),
+        "{}",
+        report.diagnostic
+    );
+    assert!(
+        report.diagnostic.contains("clip_2"),
+        "{}",
+        report.diagnostic
+    );
+    assert!(
+        report.diagnostic.contains("noir_investigation"),
+        "{}",
+        report.diagnostic
+    );
+
+    image_composition(
+        &mut store,
+        "proj_compo",
+        &[(0, 2_500_000), (2_500_000, 2_500_000)],
+        Some("noir_investigation"),
+        Some(&broken),
+    );
+    let report = store
+        .complete_step(
+            "proj_compo",
+            "rough_cut",
+            Some(&receipt("Montage corrigé.", vec![], json!({}), json!({}))),
+        )
+        .expect("complete");
+    assert!(report.passed, "diagnostic: {}", report.diagnostic);
+}
+
+#[test]
+fn verifier_checks_target_lufs_range_min_clip_count_and_custom_receipt_flag() {
+    let (mut store, _root) = isolated();
+    register_project(&store, "proj_mix");
+    plan_with_steps(
+        &mut store,
+        "proj_mix",
+        vec![step(
+            "mix_audio",
+            "audio",
+            None,
+            vec![
+                check("target_lufs_range", "range", json!([-15.5, -13.5])),
+                check("min_clip_count", "gte", json!(2)),
+                check(
+                    "custom_receipt_flag",
+                    "eq",
+                    json!({ "key": "briefLocked", "expected": true }),
+                ),
+            ],
+        )],
+    );
+    image_composition(
+        &mut store,
+        "proj_mix",
+        &[(0, 2_500_000), (2_500_000, 2_500_000)],
+        None,
+        None,
+    );
+    let failed = store
+        .complete_step(
+            "proj_mix",
+            "mix_audio",
+            Some(&receipt(
+                "Mix mesuré.",
+                vec![],
+                json!({ "measuredLufs": -18.0 }),
+                json!({}),
+            )),
+        )
+        .expect("complete");
+    assert!(!failed.passed);
+    let lufs = failed
+        .check_results
+        .iter()
+        .find(|result| result.kind == "target_lufs_range")
+        .expect("lufs result");
+    assert!(!lufs.passed);
+
+    let passed = store
+        .complete_step(
+            "proj_mix",
+            "mix_audio",
+            Some(&receipt(
+                "Mix conforme.",
+                vec![],
+                json!({ "measuredLufs": -14.2 }),
+                json!({ "briefLocked": true }),
+            )),
+        )
+        .expect("complete");
+    assert!(passed.passed, "diagnostic: {}", passed.diagnostic);
+}
+
+#[test]
+fn complete_step_auto_escalates_to_human_decision_after_three_failed_attempts() {
+    let (mut store, _root) = isolated();
+    plan_with_steps(
+        &mut store,
+        "proj_escalate",
+        vec![step(
+            "write_hook",
+            "script",
+            None,
+            vec![check("non_empty_artifact", "exists", json!(true))],
+        )],
+    );
+    let mut last = None;
+    for _ in 0..3 {
+        last = Some(
+            store
+                .complete_step(
+                    "proj_escalate",
+                    "write_hook",
+                    Some(&receipt("", vec![], json!({}), json!({}))),
+                )
+                .expect("complete"),
+        );
+    }
+    let report = last.expect("third report");
+    assert!(!report.passed);
+    assert!(report.escalated);
+    let decision_id = report.decision_id.clone().expect("decision id");
+    assert_eq!(report.step.attempt_count, 3);
+    assert_eq!(report.step.status, "waiting_human");
+    assert_eq!(report.plan.status, "waiting_human");
+    let decisions = store
+        .autopilot
+        .list_decisions(Some("proj_escalate"), Some("all"))
+        .expect("decisions");
+    let card = decisions
+        .iter()
+        .find(|decision| decision.decision_id == decision_id)
+        .expect("card");
+    assert!(card.blocking);
+    assert_eq!(card.status, "pending");
+}
+
+#[test]
+fn resolving_human_decision_auto_resyncs_step_back_to_active_and_resets_attempts() {
+    let (mut store, _root) = isolated();
+    plan_with_steps(
+        &mut store,
+        "proj_resync",
+        vec![step(
+            "write_hook",
+            "script",
+            Some("review_segment"),
+            vec![
+                check("non_empty_artifact", "exists", json!(true)),
+                check("human_decision_resolved", "eq", json!(true)),
+            ],
+        )],
+    );
+    let mut decision_id = None;
+    for _ in 0..3 {
+        let report = store
+            .complete_step(
+                "proj_resync",
+                "write_hook",
+                Some(&receipt("", vec![], json!({}), json!({}))),
+            )
+            .expect("complete");
+        if report.escalated {
+            decision_id = report.decision_id;
+        }
+    }
+    let decision_id = decision_id.expect("escalated");
+    store
+        .autopilot
+        .resolve_decision(
+            &decision_id,
+            &json!({ "responseText": "Validé par l'humain" }),
+        )
+        .expect("resolved");
+    let packet = store.next_mission(Some("proj_resync")).expect("mission");
+    let step_view = packet.step.expect("step");
+    assert_eq!(step_view.status, "active");
+    assert_eq!(step_view.attempt_count, 0);
+    let report = store
+        .complete_step(
+            "proj_resync",
+            "write_hook",
+            Some(&receipt(
+                "Accroche validée par l'humain.",
+                vec![],
+                json!({}),
+                json!({}),
+            )),
+        )
+        .expect("complete");
+    assert!(report.passed, "diagnostic: {}", report.diagnostic);
+}
+
+#[test]
+fn block_step_with_request_decision_creates_autopilot_card_and_pauses_without_decision() {
+    let (mut store, _root) = isolated();
+    plan_with_steps(
+        &mut store,
+        "proj_block",
+        vec![
+            step("write_hook", "script", None, Vec::new()),
+            step("write_body", "script", None, Vec::new()),
+        ],
+    );
+    let with_decision = store
+        .block_step(
+            "proj_block",
+            "write_hook",
+            Some(&json!({
+                "reason": "Besoin d'un arbitrage éditorial.",
+                "requestDecision": true,
+                "decision": {
+                    "kind": "choice",
+                    "title": "Quel angle ?",
+                    "prompt": "Choisissez un angle.",
+                    "options": [
+                        { "id": "angle_a", "label": "Angle A" },
+                        { "id": "angle_b", "label": "Angle B" }
+                    ]
+                }
+            })),
+        )
+        .expect("block");
+    assert!(with_decision.escalated);
+    assert!(with_decision.decision_id.is_some());
+    assert_eq!(with_decision.step.status, "waiting_human");
+    assert_eq!(with_decision.plan.status, "waiting_human");
+
+    plan_with_steps(
+        &mut store,
+        "proj_block_paused",
+        vec![
+            step("write_hook", "script", None, Vec::new()),
+            step("write_body", "script", None, Vec::new()),
+        ],
+    );
+    let paused = store
+        .block_step(
+            "proj_block_paused",
+            "write_hook",
+            Some(&json!({ "reason": "Média manquant.", "requestDecision": false })),
+        )
+        .expect("block");
+    assert!(!paused.escalated);
+    assert!(paused.decision_id.is_none());
+    assert_eq!(paused.step.status, "blocked");
+    assert_eq!(paused.plan.status, "paused");
+}
+
+#[test]
+fn insert_step_reorders_subsequent_steps_and_enforces_40_step_cap() {
+    let (mut store, _root) = isolated();
+    auto_plan(&mut store, "proj_insert");
+    let detail = store
+        .insert_step(
+            "proj_insert",
+            Some(&json!({
+                "afterStepKey": "idea_angle_selection",
+                "stepKey": "fix_angle",
+                "phase": "ideation",
+                "title": "Corriger l'angle",
+                "objective": "Réparer l'angle refusé.",
+                "autoChecks": [check("non_empty_artifact", "exists", json!(true))]
+            })),
+        )
+        .expect("insert");
+    assert_eq!(detail.steps.len(), 19);
+    let orders: Vec<u32> = detail.steps.iter().map(|step| step.order_index).collect();
+    assert_eq!(orders, (1..=19).collect::<Vec<u32>>());
+    assert_eq!(detail.steps[1].step_key, "fix_angle");
+    assert_eq!(detail.plan.total_steps, 19);
+
+    let duplicate = store
+        .insert_step(
+            "proj_insert",
+            Some(&json!({
+                "stepKey": "fix_angle",
+                "phase": "ideation",
+                "title": "Doublon"
+            })),
+        )
+        .expect_err("duplicate key rejected");
+    assert_eq!(duplicate.code, "duplicate_step_key");
+
+    let mut index = 0;
+    while store
+        .plan_for_project("proj_insert")
+        .expect("plan")
+        .expect("plan exists")
+        .total_steps
+        < 40
+    {
+        index += 1;
+        store
+            .insert_step(
+                "proj_insert",
+                Some(&json!({
+                    "stepKey": format!("extra_{index}"),
+                    "phase": "script",
+                    "title": format!("Extra {index}")
+                })),
+            )
+            .expect("insert");
+    }
+    let capped = store
+        .insert_step(
+            "proj_insert",
+            Some(&json!({ "stepKey": "extra_over", "phase": "script", "title": "Trop" })),
+        )
+        .expect_err("cap enforced");
+    assert_eq!(capped.code, "plan_step_limit_reached");
+}
+
+#[test]
+fn skip_step_advances_optional_step_but_blocks_unresolved_human_gate() {
+    let (mut store, _root) = isolated();
+    auto_plan(&mut store, "proj_skip");
+    let gated = store
+        .skip_step("proj_skip", "idea_angle_selection", Some("hors sujet"))
+        .expect_err("gate blocks skip");
+    assert_eq!(gated.code, "human_gate_required");
+    let detail = store
+        .skip_step("proj_skip", "project_brief_lock", Some("déjà couvert"))
+        .expect("skip");
+    let skipped = detail
+        .steps
+        .iter()
+        .find(|step| step.step_key == "project_brief_lock")
+        .expect("skipped step");
+    assert_eq!(skipped.status, "skipped");
+    assert_eq!(detail.plan.completed_steps, 1);
+    assert_eq!(
+        detail.plan.current_step_id.as_deref(),
+        Some(detail.steps[0].step_id.as_str())
+    );
+}
+
+#[test]
+fn active_planner_enforces_channel_isolation_and_account_pin_lock() {
+    let (mut store, _root) = isolated();
+    plan_with_steps(
+        &mut store,
+        "proj_scope",
+        vec![step("write_hook", "script", None, Vec::new())],
+    );
+    let other = store
+        .hub
+        .create_channel(&json!({ "name": "Niche B" }), true)
+        .expect("channel");
+    let mismatch = store.show_plan("proj_scope").expect_err("scope mismatch");
+    assert_eq!(mismatch.code, "project_scope_mismatch");
+    let plans = store.list_plans(None, None).expect("plans");
+    assert!(plans.is_empty());
+
+    store
+        .database
+        .connection
+        .execute(
+            "INSERT OR REPLACE INTO app_settings(setting_key,value_json,updated_at_ms)
+             VALUES('workspace.session_locked','\"true\"',1)",
+            [],
+        )
+        .expect("lock");
+    let locked = store
+        .init_plan("proj_scope", None)
+        .expect_err("locked account");
+    assert_eq!(locked.code, "account_locked");
+    for error in [
+        store
+            .complete_step("proj_scope", "write_hook", Some(&json!({})))
+            .expect_err("complete is locked"),
+        store
+            .block_step(
+                "proj_scope",
+                "write_hook",
+                Some(&json!({ "reason": "Verrouillé" })),
+            )
+            .expect_err("block is locked"),
+        store
+            .insert_step(
+                "proj_scope",
+                Some(&json!({
+                    "stepKey": "locked_insert",
+                    "phase": "script",
+                    "title": "Insertion"
+                })),
+            )
+            .expect_err("insert is locked"),
+        store
+            .skip_step("proj_scope", "write_hook", Some("Verrouillé"))
+            .expect_err("skip is locked"),
+        store
+            .sync_decisions_for_project("proj_scope")
+            .expect_err("decision synchronization is locked"),
+    ] {
+        assert_eq!(error.code, "account_locked");
+    }
+    store
+        .database
+        .connection
+        .execute(
+            "INSERT OR REPLACE INTO app_settings(setting_key,value_json,updated_at_ms)
+             VALUES('workspace.session_locked','\"false\"',2)",
+            [],
+        )
+        .expect("unlock");
+    store
+        .hub
+        .activate_channel(&other.channel_id)
+        .expect("restore");
+}
+
+#[test]
+fn status_returns_none_active_plan_when_project_has_no_plan_yet() {
+    let (mut store, _root) = isolated();
+    plan_with_steps(
+        &mut store,
+        "proj_scope",
+        vec![step("write_hook", "script", None, Vec::new())],
+    );
+    let summary = store.status(Some("proj_inexistant")).expect("status");
+    assert!(summary.active_plan.is_none());
+    assert_eq!(summary.plan_count, 1);
+
+    store
+        .hub
+        .create_channel(&json!({ "name": "Niche B" }), true)
+        .expect("channel");
+    let mismatch = store
+        .status(Some("proj_scope"))
+        .expect_err("scope mismatch");
+    assert_eq!(mismatch.code, "project_scope_mismatch");
+    let other = store.status(Some("proj_inexistant")).expect("status");
+    assert!(other.active_plan.is_none());
+}
+
+#[test]
+fn show_plan_and_next_mission_remain_readable_when_account_locked_and_report_sync_changed() {
+    let (mut store, _root) = isolated();
+    plan_with_steps(
+        &mut store,
+        "proj_sync",
+        vec![step(
+            "write_hook",
+            "script",
+            Some("review_segment"),
+            vec![check("non_empty_artifact", "exists", json!(true))],
+        )],
+    );
+    let (_, synced) = store.show_plan_with_sync("proj_sync").expect("show");
+    assert!(!synced);
+
+    let mut decision_id = None;
+    for _ in 0..3 {
+        let report = store
+            .complete_step(
+                "proj_sync",
+                "write_hook",
+                Some(&receipt("", vec![], json!({}), json!({}))),
+            )
+            .expect("complete");
+        if report.escalated {
+            decision_id = report.decision_id;
+        }
+    }
+    let decision_id = decision_id.expect("escalated");
+    store
+        .autopilot
+        .resolve_decision(&decision_id, &json!({ "responseText": "Validé" }))
+        .expect("resolved");
+    let (detail, synced) = store.show_plan_with_sync("proj_sync").expect("show");
+    assert!(synced);
+    assert_eq!(detail.plan.status, "active");
+
+    store
+        .database
+        .connection
+        .execute(
+            "INSERT OR REPLACE INTO app_settings(setting_key,value_json,updated_at_ms)
+             VALUES('workspace.session_locked','\"true\"',3)",
+            [],
+        )
+        .expect("lock");
+    let (detail, synced) = store.show_plan_with_sync("proj_sync").expect("locked show");
+    assert!(!synced);
+    assert_eq!(detail.steps.len(), 3);
+    let (packet, synced) = store
+        .next_mission_with_sync(Some("proj_sync"))
+        .expect("locked next");
+    assert!(!synced);
+    assert_eq!(packet.project_id, "proj_sync");
+}
+
+#[test]
+fn small_agent_loop_completes_custom_multi_step_plan_and_validates_all_four_v1_schemas() {
+    let (mut store, _root) = isolated();
+    store
+        .forge
+        .compile_template(
+            None,
+            Some(&json!({
+                "mode": "custom",
+                "title": "Gabarit petit agent",
+                "steps": [
+                    step("draft_hook", "script", None, vec![check("non_empty_artifact", "exists", json!(true))]),
+                    step("approve_hook", "script", Some("choice"), vec![
+                        check("non_empty_artifact", "exists", json!(true)),
+                        check("human_decision_resolved", "eq", json!(true))
+                    ]),
+                    step("draft_body", "script", None, vec![check("min_word_count", "gte", json!(5))]),
+                    step("ship", "delivery", None, Vec::new())
+                ]
+            })),
+        )
+        .expect("template");
+    store
+        .init_plan("proj_loop", Some(&json!({ "maxAttemptsPerStep": 1 })))
+        .expect("plan");
+
+    let mut guard = 0;
+    loop {
+        guard += 1;
+        assert!(guard < 30, "boucle d'agent non terminée");
+        let packet = store.next_mission(Some("proj_loop")).expect("mission");
+        if packet.plan_status == "waiting_human" {
+            let decision = packet
+                .pending_human_decisions
+                .first()
+                .expect("decision")
+                .decision_id
+                .clone();
+            store
+                .autopilot
+                .resolve_decision(
+                    &decision,
+                    &json!({ "selectedOptionId": "continue_with_adjustments" }),
+                )
+                .expect("resolved");
+            continue;
+        }
+        if packet.plan_status == "completed" {
+            break;
+        }
+        let step_view = packet.step.expect("step");
+        let summary = format!(
+            "Étape {} produite et consolidée proprement pour la niche.",
+            step_view.step_key
+        );
+        store
+            .complete_step(
+                "proj_loop",
+                &step_view.step_key,
+                Some(&json!({ "agentId": "small-agent-v1", "summary": summary })),
+            )
+            .expect("complete");
+    }
+    let detail = store.show_plan("proj_loop").expect("show");
+    assert_eq!(detail.plan.status, "completed");
+    assert_eq!(detail.plan.completed_steps, 4);
+
+    for (name, valid, invalid) in [
+        (
+            "active-planner-init-request.v1.schema.json",
+            json!({ "title": "Angle", "reset": true, "maxAttemptsPerStep": 2 }),
+            json!({ "reset": "oui" }),
+        ),
+        (
+            "active-planner-complete-request.v1.schema.json",
+            json!({
+                "agentId": "small-agent-v1",
+                "summary": "Montage brut assemblé.",
+                "artifacts": ["docs/scripts/hook.md"],
+                "metrics": { "measuredLufs": -14.2 },
+                "flags": { "briefLocked": true }
+            }),
+            json!({ "artifacts": ["ok"], "unexpected": 1 }),
+        ),
+        (
+            "active-planner-block-request.v1.schema.json",
+            json!({ "reason": "Média manquant.", "requestDecision": true }),
+            json!({ "reason": "" }),
+        ),
+        (
+            "active-planner-insert-step-request.v1.schema.json",
+            json!({
+                "stepKey": "fix_hook",
+                "phase": "script",
+                "title": "Corriger",
+                "autoChecks": [check("min_word_count", "gte", json!(100))]
+            }),
+            json!({ "stepKey": "fix_hook", "phase": "inconnue", "title": "Corriger" }),
+        ),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("schemas")
+            .join(name);
+        let schema: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json");
+        let validator = jsonschema::validator_for(&schema).expect("schema");
+        assert!(
+            validator.is_valid(&valid),
+            "{name} doit accepter le payload valide"
+        );
+        assert!(
+            !validator.is_valid(&invalid),
+            "{name} doit refuser le payload invalide"
+        );
+    }
+}

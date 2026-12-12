@@ -1,44 +1,48 @@
 //! Embedded local HTTP/1.1 + WebSocket bridge serving UI v2 assets, secure media streaming, and Rust RPC.
 
-pub mod handlers;
-pub mod inspect;
-pub mod drive;
-pub mod home;
+pub mod active_planner;
+pub mod autopilot;
 pub mod browser;
+pub mod capability_lab;
 pub(crate) mod cli_notify;
+pub mod creators_radar;
+pub mod drive;
 mod embedded_ui;
+pub mod handlers;
+pub mod home;
 pub mod hyperframes;
+pub mod inspect;
+pub mod motion;
+pub mod niche_forge;
+#[cfg(test)]
+mod parity_contract_tests;
+pub mod production;
 pub mod protocol;
-pub mod studio_audio;
 pub mod render_controller;
+pub mod scripts;
 pub mod studio_assets;
+pub mod studio_audio;
 pub mod studio_comparison;
 pub mod studio_data;
-pub mod studio_silence;
+pub mod studio_frame_review;
+pub mod studio_motion_ops;
 pub mod studio_rhythm;
+pub mod studio_silence;
 pub mod studio_stage_compose;
 pub mod studio_stage_ops;
 pub mod studio_text_audio;
 pub mod studio_timeline_ops;
-pub mod studio_visuals;
-pub mod studio_frame_review;
-pub mod studio_motion_ops;
 pub mod studio_video_review;
+pub mod studio_visuals;
 pub mod workspace_data;
 pub mod workspace_hub;
-pub mod creators_radar;
-pub mod capability_lab;
-pub mod autopilot;
-pub mod motion;
-pub mod production;
-pub mod scripts;
 pub mod ws;
-#[cfg(test)]
-mod parity_contract_tests;
 
 // Alias de compatibilité interne pour les anciens chemins historiques.
 
+use browser::{BrowserUiCommand, SharedBrowserHostState};
 use handlers::BridgeContext;
+use hyperframes::SharedHyperframesHostState;
 use protocol::{PushEvent, RpcRequest, RpcResponse, WindowCommand};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -52,8 +56,6 @@ use std::sync::{
 use std::thread;
 use std::time::Duration;
 use ws::EventHub;
-use browser::{BrowserUiCommand, SharedBrowserHostState};
-use hyperframes::SharedHyperframesHostState;
 
 const MAX_MEDIA_CHUNK_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_DROPPED_MEDIA_BYTES: u64 = 512 * 1024 * 1024;
@@ -168,7 +170,8 @@ impl UiBridgeServer {
             session_file: None,
         };
         if write_session_file {
-            server.session_file = write_ui_v2_session_receipt(port, &server.token, &server.entry_url(None));
+            server.session_file =
+                write_ui_v2_session_receipt(port, &server.token, &server.entry_url(None));
         }
         Ok(server)
     }
@@ -595,7 +598,9 @@ fn handle_connection(
                     .invalidate_composition(composition_id);
                 if let Ok(store) = crate::editing_studio::StudioStore::open()
                     && let Ok(list) = store.list_compositions(project_id)
-                    && let Some(composition) = list.into_iter().find(|c| c.composition_id == composition_id)
+                    && let Some(composition) = list
+                        .into_iter()
+                        .find(|c| c.composition_id == composition_id)
                 {
                     hub.broadcast(&protocol::PushEvent::new(
                         "studio.composition.updated",
@@ -748,7 +753,13 @@ fn handle_media_drop_upload(
             "error": { "code": "temp_dir_failed", "message": format!("Dossier temporaire indisponible : {error}") }
         })
         .to_string();
-        let _ = write_http_response(out, 200, "OK", "application/json; charset=utf-8", body.as_bytes());
+        let _ = write_http_response(
+            out,
+            200,
+            "OK",
+            "application/json; charset=utf-8",
+            body.as_bytes(),
+        );
         return;
     }
     let temp_path = temp_dir.join(format!("{}_{}", uuid::Uuid::new_v4().simple(), safe_name));
@@ -773,7 +784,13 @@ fn handle_media_drop_upload(
             "error": { "code": "upload_failed", "message": format!("Lecture du fichier déposé impossible : {error}") }
         })
         .to_string();
-        let _ = write_http_response(out, 200, "OK", "application/json; charset=utf-8", body.as_bytes());
+        let _ = write_http_response(
+            out,
+            200,
+            "OK",
+            "application/json; charset=utf-8",
+            body.as_bytes(),
+        );
         return;
     }
 
@@ -873,7 +890,9 @@ fn serve_local_media(
     let mime = embedded_ui::content_type_for_path(&resolved.to_string_lossy());
 
     if let Some((start, end)) = parse_byte_range(range_header, total) {
-        let capped_end = end.min(start.saturating_add(MAX_MEDIA_CHUNK_BYTES - 1)).min(total - 1);
+        let capped_end = end
+            .min(start.saturating_add(MAX_MEDIA_CHUNK_BYTES - 1))
+            .min(total - 1);
         let len = (capped_end - start + 1) as usize;
         if file.seek(SeekFrom::Start(start)).is_err() {
             return;
@@ -1063,7 +1082,10 @@ mod tests {
 
     #[test]
     fn sanitize_drop_filename_strips_traversal_and_unsafe_chars() {
-        assert_eq!(sanitize_drop_filename("../../rush été 01.mp4"), "rush__t__01.mp4");
+        assert_eq!(
+            sanitize_drop_filename("../../rush été 01.mp4"),
+            "rush__t__01.mp4"
+        );
         assert!(sanitize_drop_filename("C:\\Users\\demo\\clip.png").ends_with("clip.png"));
         assert_eq!(sanitize_drop_filename("..."), "media.bin");
     }

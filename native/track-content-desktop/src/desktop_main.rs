@@ -1,10 +1,14 @@
+pub mod active_planner;
 mod agent_cli;
 mod agent_contract;
 pub mod agent_registry;
 mod agent_runtime;
 mod artifact_access;
+pub mod autopilot;
 mod browser_cdp;
+pub mod capability_lab;
 mod catalog;
+pub mod creators_radar;
 mod demo_media;
 mod desktop_data;
 mod domain;
@@ -22,6 +26,7 @@ mod migration;
 mod migration_tests;
 mod motion;
 mod motion_templates;
+pub mod niche_forge;
 #[allow(clippy::duplicate_mod)]
 mod offscreen_renderer_contract;
 mod planner;
@@ -42,11 +47,8 @@ mod ui_bridge;
 mod ui_v2;
 mod webview_host;
 mod worker;
-mod worktree_runtime;
 pub mod workspace_hub;
-pub mod creators_radar;
-pub mod capability_lab;
-pub mod autopilot;
+mod worktree_runtime;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AgentCliErrorKind {
@@ -133,11 +135,9 @@ fn resolve_launch_mode(args: &[String]) -> LaunchMode {
     let ui_bridge_only_requested = args
         .iter()
         .any(|argument| argument == "--ui-bridge-only" || argument == "--ui=v2-bridge");
-    let dev_url = args.iter().find_map(|argument| {
-        argument
-            .strip_prefix("--ui-v2-dev-url=")
-            .map(str::to_owned)
-    });
+    let dev_url = args
+        .iter()
+        .find_map(|argument| argument.strip_prefix("--ui-v2-dev-url=").map(str::to_owned));
     let remaining: Vec<String> = args
         .iter()
         .filter(|argument| {

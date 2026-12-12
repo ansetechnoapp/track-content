@@ -374,6 +374,7 @@ export const WORK_PANEL_TABS: WorkPanelTab[] = [
 export const SCREEN_META: Record<ScreenId, { label: string; icon: string }> = {
   editing_studio: { label: 'Studio de montage', icon: 'play' },
   home: { label: 'Accueil agents', icon: 'home' },
+  planner_canvas: { label: 'Planificateur actif', icon: 'node' },
   agent_scripts: { label: 'Scripts agents', icon: 'scripts' },
   production: { label: 'Nouvelle production', icon: 'production' },
   settings: { label: 'Paramètres', icon: 'settings' },
@@ -387,6 +388,7 @@ export const SCREEN_META: Record<ScreenId, { label: string; icon: string }> = {
 export const SCREEN_ORDER: ScreenId[] = [
   'editing_studio',
   'home',
+  'planner_canvas',
   'agent_scripts',
   'production',
   'settings',
@@ -400,6 +402,7 @@ export const SCREEN_ORDER: ScreenId[] = [
 export const MAIN_WORKSPACE_SCREENS: ScreenId[] = [
   'editing_studio',
   'home',
+  'planner_canvas',
   'production',
   'motion',
   'agent_scripts',

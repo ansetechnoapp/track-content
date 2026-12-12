@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "active-planner-insert-step-request.v1.schema.json",
+  "title": "Active planner insert step request v1",
+  "description": "Insère une étape corrective bornée dans un plan actif.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["stepKey", "phase", "title"],
+  "properties": {
+    "afterStepKey": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "stepKey": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "phase": {
+      "type": "string",
+      "enum": [
+        "ideation",
+        "script",
+        "audio",
+        "visuals",
+        "assembly",
+        "benchmark_audit",
+        "delivery"
+      ]
+    },
+    "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+    "objective": { "type": "string", "maxLength": 300 },
+    "requiresHumanGate": { "type": "boolean" },
+    "decisionKind": {
+      "type": "string",
+      "enum": ["choice", "review_segment", "provide_asset", "unlock_gate"]
+    },
+    "skillSlug": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "allowedCommands": {
+      "type": "array",
+      "maxItems": 10,
+      "items": { "type": "string", "minLength": 1, "maxLength": 240 }
+    },
+    "autoChecks": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "operator", "value", "label"],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "non_empty_artifact",
+              "file_exists",
+              "max_static_span_sec",
+              "target_lufs_range",
+              "has_world_applied",
+              "zero_clip_overlap",
+              "min_clip_count",
+              "min_word_count",
+              "human_decision_resolved",
+              "custom_receipt_flag"
+            ]
+          },
+          "operator": {
+            "type": "string",
+            "enum": ["eq", "lte", "gte", "range", "exists"]
+          },
+          "value": {},
+          "label": { "type": "string", "minLength": 1, "maxLength": 160 }
+        }
+      }
+    }
+  }
+}
