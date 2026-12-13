@@ -69,6 +69,17 @@ pub(super) fn handle_projects_activate(
             format!("Projet introuvable : {project_id}"),
         ))?;
 
+    if let Ok(mut store) = crate::workspace_hub::store::WorkspaceHubStore::open()
+        && let Ok(status) = store.status_json()
+        && let Some(target_channel_id) =
+            resolve_channel_switch_for_project(&status, &project.project_id)?
+    {
+        let updated_status = store
+            .activate_channel(&target_channel_id)
+            .map_err(|error| (error.code, error.message))?;
+        events.push(PushEvent::new("workspace.changed", updated_status));
+    }
+
     database
         .set_setting_text("active_project_id", &project.project_id)
         .map_err(|error| ("db_write_failed", error))?;
@@ -100,6 +111,81 @@ pub(super) fn handle_projects_activate(
     });
     events.push(PushEvent::new("project.changed", payload.clone()));
     Ok(payload)
+}
+
+fn resolve_channel_switch_for_project(
+    status: &Value,
+    project_id: &str,
+) -> Result<Option<String>, (&'static str, String)> {
+    let Some(binding) = status
+        .get("projectChannelMap")
+        .and_then(Value::as_object)
+        .and_then(|map| map.get(project_id))
+    else {
+        return Ok(None);
+    };
+    let owner_account_id = binding
+        .get("accountId")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let active_account_id = status
+        .get("activeAccount")
+        .and_then(|account| account.get("accountId"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !owner_account_id.is_empty()
+        && !active_account_id.is_empty()
+        && owner_account_id != active_account_id
+    {
+        return Err((
+            "project_wrong_account",
+            format!("Ce projet appartient au compte {owner_account_id}."),
+        ));
+    }
+    let owner_channel_id = binding
+        .get("channelId")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let active_channel_id = status
+        .get("activeChannel")
+        .and_then(|channel| channel.get("channelId"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !owner_channel_id.is_empty() && owner_channel_id != active_channel_id {
+        return Ok(Some(owner_channel_id.to_owned()));
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod channel_alignment_tests {
+    use super::*;
+
+    #[test]
+    fn resolve_channel_switch_handles_same_account_and_wrong_account() {
+        let status = json!({
+            "activeAccount": { "accountId": "acc-1" },
+            "activeChannel": { "channelId": "chan-a" },
+            "projectChannelMap": {
+                "proj-same": { "channelId": "chan-a", "accountId": "acc-1" },
+                "proj-other-chan": { "channelId": "chan-b", "accountId": "acc-1" },
+                "proj-other-acc": { "channelId": "chan-c", "accountId": "acc-2" }
+            }
+        });
+        assert_eq!(
+            resolve_channel_switch_for_project(&status, "proj-same").unwrap(),
+            None
+        );
+        assert_eq!(
+            resolve_channel_switch_for_project(&status, "proj-other-chan").unwrap(),
+            Some("chan-b".to_owned())
+        );
+        assert!(resolve_channel_switch_for_project(&status, "proj-other-acc").is_err());
+        assert_eq!(
+            resolve_channel_switch_for_project(&status, "proj-unmapped").unwrap(),
+            None
+        );
+    }
 }
 
 pub(super) fn handle_projects_create(

@@ -91,6 +91,8 @@
             "has_world_applied",
             "zero_clip_overlap",
             "min_clip_count",
+            "min_audio_clip_count",
+            "composition_exists",
             "min_word_count",
             "human_decision_resolved",
             "custom_receipt_flag"

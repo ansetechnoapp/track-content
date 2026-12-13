@@ -176,10 +176,7 @@ fn audio_state_json(context: &BridgeContext, composition: &Composition) -> Value
         },
         "projectResults": results,
         "projectResultsError": results_error,
-        "voice": {
-            "available": false,
-            "notice": "La génération Edge TTS / Google Gemini reste pilotée par le runtime d’agents : elle n’est pas encore exposée par le pont UI v2.",
-        },
+        "voice": crate::editing_studio::voice_studio::status_summary_json(),
         "audacity": {
             "available": true,
             "notice": "Liaison Audacity (.aup3) exposée via studio.audio.audacity.*.",

@@ -154,7 +154,16 @@ export interface AudioStatePayload {
   rowFlags: Record<'voice' | 'music' | 'effects', AudioRowFlags>;
   projectResults: ProjectAudioResult[];
   projectResultsError: string | null;
-  voice: { available: boolean; notice: string };
+  voice: {
+    available: boolean;
+    edgeAvailable?: boolean;
+    geminiKeyConfigured?: boolean;
+    geminiKeySource?: 'keyring' | 'env_process' | 'env_user' | 'none';
+    geminiKeyMaskedHint?: string | null;
+    dailyGeminiRequests?: number;
+    activeChannelVoiceId?: string | null;
+    notice: string;
+  };
   audacity: { available: boolean; notice: string };
   meter: { available: boolean; notice: string };
 }

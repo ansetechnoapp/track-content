@@ -53,7 +53,7 @@ class WorkspaceHubStore {
   error = $state('');
   modalOpen = $state(false);
   modalTab = $state<WorkspaceTab>('account');
-  filterSidebarByChannel = $state(false);
+  filterSidebarByChannel = $state(true);
 
   hydrateFromBootstrap(summary: WorkspaceBootstrapSummary): void {
     this.activeAccount = summary.activeAccount;
@@ -133,6 +133,12 @@ class WorkspaceHubStore {
     const binding = this.projectChannelMap[projectId];
     if (binding) return binding.channelId === this.activeChannel?.channelId;
     return this.activeChannel?.isDefault ?? false;
+  }
+
+  channelForProject(projectId: string): WorkspaceChannelSummary | null {
+    const binding = this.projectChannelMap[projectId];
+    if (!binding) return null;
+    return this.channels.find((channel) => channel.channelId === binding.channelId) ?? null;
   }
 
   private async mutate(method: string, params: Record<string, unknown>): Promise<void> {

@@ -19,6 +19,7 @@
   import { app } from '../../lib/state.svelte';
   import { studio } from '../../lib/studio.svelte';
   import { tooltip } from '../../lib/tooltip';
+  import { workspaceHub } from '../../lib/workspaceHub.svelte';
 
   const loadTabSequences = () => import('./TabSequences.svelte');
   const loadTabText = () => import('./TabText.svelte');
@@ -28,6 +29,17 @@
   const loadRhythmGeneratorPanel = () => import('./rhythm/RhythmGeneratorPanel.svelte');
 
   let { mode = 'montage' }: { mode?: 'montage' | 'timeline' | 'rhythm' } = $props();
+  const activeProjectId = $derived(app.activeProject.projectId);
+  const projectChannel = $derived(
+    activeProjectId ? workspaceHub.channelForProject(activeProjectId) : null
+  );
+  const channelMismatch = $derived(
+    Boolean(
+      activeProjectId &&
+      workspaceHub.activeChannel &&
+      !workspaceHub.projectBelongsToActiveChannel(activeProjectId)
+    )
+  );
   let rootEl = $state<HTMLElement | null>(null);
   let rootWidth = $state(1200);
   let rootHeight = $state(900);
@@ -183,6 +195,34 @@
 />
 
 <div class="studio-root" bind:this={rootEl}>
+  {#if channelMismatch && workspaceHub.activeChannel}
+    <div class="niche-guard-banner" role="status">
+      <span class="niche-guard-text">
+        Discordance : ce projet appartient à <strong>{projectChannel?.name ?? 'une autre niche'}</strong>
+        (niche active : <strong>{workspaceHub.activeChannel.name}</strong>).
+      </span>
+      <div class="niche-guard-actions">
+        {#if projectChannel}
+          <button
+            type="button"
+            class="niche-guard-btn"
+            disabled={workspaceHub.loading}
+            onclick={() => void workspaceHub.activateChannel(projectChannel.channelId)}
+          >
+            Basculer sur la chaîne du projet
+          </button>
+        {/if}
+        <button
+          type="button"
+          class="niche-guard-btn primary"
+          disabled={workspaceHub.loading}
+          onclick={() => void workspaceHub.assignProject(activeProjectId, workspaceHub.activeChannel!.channelId)}
+        >
+          Rattacher ce projet à la niche active
+        </button>
+      </div>
+    </div>
+  {/if}
   {#if compact}
     <div class="studio-compact-bar">
       {#each (rhythmView
@@ -415,5 +455,42 @@
     white-space: pre-wrap;
     word-break: break-word;
     margin: 0;
+  }
+  .niche-guard-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--warning);
+    background: var(--warning-soft);
+    color: var(--text-primary);
+    font-size: 12px;
+  }
+  .niche-guard-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .niche-guard-btn {
+    padding: 4px 10px;
+    border: 1px solid var(--separator);
+    border-radius: var(--radius-capsule);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .niche-guard-btn.primary {
+    border-color: var(--accent-stroke);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .niche-guard-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 </style>

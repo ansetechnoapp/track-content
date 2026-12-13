@@ -78,11 +78,16 @@ pub(crate) fn validate_checks(checks: &[AutoCheckSpec]) -> PlannerResult<()> {
             "target_lufs_range" => check.value.as_f64().is_some_and(|value| {
                 value.is_finite() && matches!(check.operator.as_str(), "eq" | "lte" | "gte")
             }),
-            "min_clip_count" | "min_word_count" => check.value.as_f64().is_some_and(|value| {
-                value.is_finite()
-                    && value >= 0.0
-                    && matches!(check.operator.as_str(), "eq" | "lte" | "gte")
-            }),
+            "min_clip_count" | "min_audio_clip_count" | "min_word_count" => {
+                check.value.as_f64().is_some_and(|value| {
+                    value.is_finite()
+                        && value >= 0.0
+                        && matches!(check.operator.as_str(), "eq" | "lte" | "gte")
+                })
+            }
+            "composition_exists" => {
+                check.operator == "exists" || matches!(&check.value, Value::Bool(true))
+            }
             "has_world_applied" => {
                 matches!(&check.value, Value::Bool(true))
                     || check
@@ -123,7 +128,12 @@ pub(crate) fn evaluate(
     let composition = if step.auto_checks.iter().any(|check| {
         matches!(
             check.kind.as_str(),
-            "max_static_span_sec" | "has_world_applied" | "zero_clip_overlap" | "min_clip_count"
+            "max_static_span_sec"
+                | "has_world_applied"
+                | "zero_clip_overlap"
+                | "min_clip_count"
+                | "min_audio_clip_count"
+                | "composition_exists"
         )
     }) {
         load_composition(store, plan, request)?
@@ -372,6 +382,47 @@ fn evaluate_check(
                     "Chevauchement de clips sur une même piste.".to_owned()
                 },
             )
+        }
+        "composition_exists" => match composition {
+            Some(comp) => result(
+                check,
+                true,
+                json!({ "compositionId": comp.composition_id, "revision": comp.revision }),
+                "Composition Studio présente sur le projet.".to_owned(),
+            ),
+            None => result(
+                check,
+                false,
+                Value::Null,
+                "Aucune composition Studio trouvée : créez-la via editing-studio timeline create avant de clôturer.".to_owned(),
+            ),
+        },
+        "min_audio_clip_count" => {
+            let Some(comp) = composition else {
+                return result(
+                    check,
+                    false,
+                    json!(0),
+                    "Aucune composition Studio trouvée pour compter les clips audio.".to_owned(),
+                );
+            };
+            let count = comp
+                .audio_clips
+                .iter()
+                .filter(|clip| !comp.disabled_clip_ids.contains(&clip.clip_id))
+                .count();
+            let threshold = check.value.as_f64().unwrap_or(0.0);
+            let passed = compare(count as f64, &check.operator, threshold).unwrap_or(false);
+            let message = if passed {
+                format!(
+                    "{count} clip(s) audio actif(s) présent(s) sur la timeline (seuil : {threshold})."
+                )
+            } else {
+                format!(
+                    "Seulement {count} clip(s) audio actif(s) sur la timeline (attendu : {threshold}). Utilisez editing-studio timeline import-asset + insert-media ou editing-studio audio voice."
+                )
+            };
+            result(check, passed, json!(count), message)
         }
         "min_clip_count" => {
             let measured = match composition {

@@ -22,7 +22,7 @@ pub use store_skills::{
 
 pub const STYLE_STATUSES: [&str; 3] = ["draft", "ready", "needs_refresh"];
 pub const SFX_DENSITIES: [&str; 3] = ["low", "medium", "high"];
-pub const AUTO_CHECK_KINDS: [&str; 10] = [
+pub const AUTO_CHECK_KINDS: [&str; 12] = [
     "non_empty_artifact",
     "file_exists",
     "max_static_span_sec",
@@ -30,6 +30,8 @@ pub const AUTO_CHECK_KINDS: [&str; 10] = [
     "has_world_applied",
     "zero_clip_overlap",
     "min_clip_count",
+    "min_audio_clip_count",
+    "composition_exists",
     "min_word_count",
     "human_decision_resolved",
     "custom_receipt_flag",

@@ -1,0 +1,827 @@
+//! Orchestrateur unifié Voice Studio 0 € :
+//! - Audition / Narration complète / Régénération segment
+//! - Découpage macro-blocs Quota-Safe + pacing Free Tier + reprise bloc par bloc
+//! - Assemblage WAV 48 kHz mono, nettoyage silences > 400 ms, normalisation -14.0 LUFS
+//! - Import officiel en prise candidate (`VoiceoverCandidateStatus::Candidate`)
+
+use super::system_command;
+use super::{
+    DEFAULT_CHUNK_TARGET_CHARS, DEFAULT_PACING_MS, GenerationPurpose, VoiceError, VoiceErrorKind,
+    VoiceMode, VoiceProvider, VoiceResult, active_account_id, clean_script_for_tts, edge_runner,
+    gemini_client::{self, GeminiSynthesisPart, GeminiSynthesisRequest},
+    keyring_store,
+    store::{
+        VoiceSessionChunk, VoiceSessionRecord, VoiceStudioStore, now_ms, voice_studio_media_root,
+    },
+    validate_gemini_model,
+};
+use crate::editing_studio::composition::{CompositionAssetKind, CompositionTrack};
+use crate::editing_studio::{
+    AudioClip, AudioClipKind, StudioStore, VoiceoverCandidateStatus, VoiceoverGenerationMetadata,
+    VoiceoverProvider,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceGenerateRequest {
+    pub project_id: Option<String>,
+    pub composition_id: Option<String>,
+    pub provider: VoiceProvider,
+    pub model: Option<String>,
+    pub mode: Option<VoiceMode>,
+    pub purpose: Option<GenerationPurpose>,
+    pub voice_id: String,
+    pub secondary_voice_id: Option<String>,
+    pub text: String,
+    pub style: Option<String>,
+    pub edge_profile: Option<String>,
+    pub edge_rate_percent: Option<i32>,
+    pub clean_markdown: Option<bool>,
+    pub chunk_target_chars: Option<usize>,
+    pub pacing_ms: Option<u64>,
+    pub trim_silences_ms: Option<u64>,
+    pub normalize_lufs: Option<bool>,
+    pub broadcast_master: Option<bool>,
+    pub user_authorization: Option<String>,
+    pub target_start_us: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceGenerateResult {
+    pub session_id: String,
+    pub status: String,
+    pub provider: String,
+    pub model: String,
+    pub voice_id: String,
+    pub total_chunks: usize,
+    pub completed_chunks: usize,
+    pub output_wav_path: Option<String>,
+    pub duration_sec: Option<f64>,
+    pub measured_lufs: Option<f64>,
+    pub true_peak_db: Option<f64>,
+    pub last_error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VoiceSessionOptions {
+    mode: VoiceMode,
+    secondary_voice_id: Option<String>,
+    edge_profile: Option<String>,
+    edge_rate_percent: Option<i32>,
+    pacing_ms: u64,
+    trim_silences_ms: u64,
+    normalize_lufs: bool,
+}
+
+impl Default for VoiceSessionOptions {
+    fn default() -> Self {
+        Self {
+            mode: VoiceMode::Solo,
+            secondary_voice_id: None,
+            edge_profile: None,
+            edge_rate_percent: None,
+            pacing_ms: DEFAULT_PACING_MS,
+            trim_silences_ms: 400,
+            normalize_lufs: true,
+        }
+    }
+}
+
+pub fn session_work_dir(session_id: &str) -> PathBuf {
+    voice_studio_media_root()
+        .join("voice-studio-work")
+        .join(session_id)
+}
+
+/// Si une ancienne session pointe hors `Desktop/editing-studio/` (ex. `Desktop/voice-studio-work/`),
+/// copie une fois son WAV final sous `editing-studio/voice-studio-work/` afin que `/api/media`
+/// puisse le lire dans le lecteur audio UI v2 sans 404.
+pub fn ensure_session_preview_in_media_root(session: &mut VoiceSessionRecord) -> bool {
+    let Some(raw_path) = session.output_wav_path.as_deref() else {
+        return false;
+    };
+    let source = PathBuf::from(raw_path);
+    if !source.is_file() {
+        return false;
+    }
+    let media_root = voice_studio_media_root();
+    if let (Ok(canon_src), Ok(canon_root)) = (source.canonicalize(), media_root.canonicalize())
+        && canon_src.starts_with(&canon_root)
+    {
+        return false;
+    }
+    let target_dir = session_work_dir(&session.session_id);
+    if std::fs::create_dir_all(&target_dir).is_err() {
+        return false;
+    }
+    let target = target_dir.join("final_voice.wav");
+    if (!target.is_file()) && std::fs::copy(&source, &target).is_err() {
+        return false;
+    }
+    session.output_wav_path = Some(target.to_string_lossy().to_string());
+    if session.duration_sec.is_none() {
+        session.duration_sec = probe_wav_duration_sec(&target);
+    }
+    true
+}
+
+pub fn concat_wavs_with_gap(
+    wavs: &[PathBuf],
+    gap_ms: u64,
+    work_dir: &Path,
+    out_wav: &Path,
+) -> VoiceResult<()> {
+    if wavs.is_empty() {
+        return Err(VoiceError::invalid("Aucun fichier WAV à concaténer."));
+    }
+    if wavs.len() == 1 {
+        let output = system_command("ffmpeg")
+            .args([
+                "-y",
+                "-i",
+                &wavs[0].to_string_lossy(),
+                "-ac",
+                "1",
+                "-ar",
+                "48000",
+                "-c:a",
+                "pcm_s16le",
+                &out_wav.to_string_lossy(),
+            ])
+            .output()
+            .map_err(|e| {
+                VoiceError::new("ffmpeg_failed", e.to_string(), VoiceErrorKind::FfmpegError)
+            })?;
+        if !output.status.success() {
+            return Err(VoiceError::new(
+                "ffmpeg_failed",
+                String::from_utf8_lossy(&output.stderr).to_string(),
+                VoiceErrorKind::FfmpegError,
+            ));
+        }
+        return Ok(());
+    }
+
+    let silence_wav = work_dir.join("silence_gap.wav");
+    let gap_sec = format!("{:.3}", (gap_ms as f64) / 1_000.0);
+    let sil_out = system_command("ffmpeg")
+        .args([
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=mono",
+            "-t",
+            &gap_sec,
+            "-c:a",
+            "pcm_s16le",
+            &silence_wav.to_string_lossy(),
+        ])
+        .output()
+        .map_err(|e| VoiceError::new("ffmpeg_failed", e.to_string(), VoiceErrorKind::FfmpegError))?;
+    if !sil_out.status.success() {
+        return Err(VoiceError::new(
+            "ffmpeg_failed",
+            String::from_utf8_lossy(&sil_out.stderr).to_string(),
+            VoiceErrorKind::FfmpegError,
+        ));
+    }
+
+    let concat_list = work_dir.join("concat_list.txt");
+    let mut list_content = String::new();
+    for (idx, wav) in wavs.iter().enumerate() {
+        let escaped = wav.to_string_lossy().replace('\'', "'\\''");
+        list_content.push_str(&format!("file '{escaped}'\n"));
+        if idx + 1 < wavs.len() && gap_ms > 0 {
+            let sil_escaped = silence_wav.to_string_lossy().replace('\'', "'\\''");
+            list_content.push_str(&format!("file '{sil_escaped}'\n"));
+        }
+    }
+    std::fs::write(&concat_list, list_content).map_err(|e| {
+        VoiceError::new("io_error", e.to_string(), VoiceErrorKind::StoreError)
+    })?;
+
+    let output = system_command("ffmpeg")
+        .args([
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            &concat_list.to_string_lossy(),
+            "-ac",
+            "1",
+            "-ar",
+            "48000",
+            "-c:a",
+            "pcm_s16le",
+            &out_wav.to_string_lossy(),
+        ])
+        .output()
+        .map_err(|e| VoiceError::new("ffmpeg_failed", e.to_string(), VoiceErrorKind::FfmpegError))?;
+    if !output.status.success() {
+        return Err(VoiceError::new(
+            "ffmpeg_failed",
+            String::from_utf8_lossy(&output.stderr).to_string(),
+            VoiceErrorKind::FfmpegError,
+        ));
+    }
+    Ok(())
+}
+
+fn parse_loudnorm_metrics(stderr: &str) -> Option<(f64, f64, f64, f64, f64)> {
+    let start = stderr.rfind('{')?;
+    let end = stderr[start..].find('}')?;
+    let json_str = &stderr[start..=start + end];
+    let v: Value = serde_json::from_str(json_str).ok()?;
+    let input_i = v.get("input_i").and_then(Value::as_str)?.parse::<f64>().ok()?;
+    let input_tp = v.get("input_tp").and_then(Value::as_str)?.parse::<f64>().ok()?;
+    let input_lra = v.get("input_lra").and_then(Value::as_str)?.parse::<f64>().ok()?;
+    let input_thresh = v.get("input_thresh").and_then(Value::as_str)?.parse::<f64>().ok()?;
+    let target_offset = v.get("target_offset").and_then(Value::as_str)?.parse::<f64>().ok()?;
+    Some((input_i, input_tp, input_lra, input_thresh, target_offset))
+}
+
+fn parse_loudnorm_output_metrics(stderr: &str) -> Option<(f64, f64)> {
+    let start = stderr.rfind('{')?;
+    let end = stderr[start..].find('}')?;
+    let json_str = &stderr[start..=start + end];
+    let v: Value = serde_json::from_str(json_str).ok()?;
+    let output_i = v.get("output_i").and_then(Value::as_str)?.parse::<f64>().ok()?;
+    let output_tp = v.get("output_tp").and_then(Value::as_str)?.parse::<f64>().ok()?;
+    Some((output_i, output_tp))
+}
+
+fn post_process_broadcast(
+    raw_wav: &Path,
+    final_wav: &Path,
+    trim_silences_ms: u64,
+    normalize_lufs: bool,
+) -> VoiceResult<(Option<f64>, Option<f64>, Option<f64>)> {
+    let mut base_filters = Vec::new();
+    if trim_silences_ms > 0 {
+        let min_sil = format!("{:.3}", (trim_silences_ms as f64) / 1_000.0);
+        base_filters.push(format!(
+            "silenceremove=stop_periods=-1:stop_duration={min_sil}:stop_threshold=-42dB"
+        ));
+    }
+
+    if !normalize_lufs && base_filters.is_empty() {
+        std::fs::copy(raw_wav, final_wav).map_err(|e| {
+            VoiceError::new("io_error", e.to_string(), VoiceErrorKind::StoreError)
+        })?;
+        return Ok((probe_wav_duration_sec(final_wav), None, None));
+    }
+
+    if !normalize_lufs {
+        let output = system_command("ffmpeg")
+            .args([
+                "-y",
+                "-i",
+                &raw_wav.to_string_lossy(),
+                "-af",
+                &base_filters.join(","),
+                "-ac",
+                "1",
+                "-ar",
+                "48000",
+                "-c:a",
+                "pcm_s16le",
+                &final_wav.to_string_lossy(),
+            ])
+            .output()
+            .map_err(|e| VoiceError::new("ffmpeg_failed", e.to_string(), VoiceErrorKind::FfmpegError))?;
+        if !output.status.success() {
+            return Err(VoiceError::new(
+                "ffmpeg_failed",
+                String::from_utf8_lossy(&output.stderr).to_string(),
+                VoiceErrorKind::FfmpegError,
+            ));
+        }
+        return Ok((probe_wav_duration_sec(final_wav), None, None));
+    }
+
+    base_filters.push("highpass=f=75".to_owned());
+    base_filters.push("acompressor=threshold=-18dB:ratio=2.5:attack=15:release=180".to_owned());
+    let pass1_filter = format!(
+        "{},loudnorm=I=-14.0:TP=-1.5:LRA=11:print_format=json",
+        base_filters.join(",")
+    );
+    let pass1 = system_command("ffmpeg")
+        .args(["-y", "-i", &raw_wav.to_string_lossy(), "-af", &pass1_filter, "-f", "null", "-"])
+        .output()
+        .map_err(|e| VoiceError::new("ffmpeg_failed", e.to_string(), VoiceErrorKind::FfmpegError))?;
+    let pass1_stderr = String::from_utf8_lossy(&pass1.stderr);
+    let measured = parse_loudnorm_metrics(&pass1_stderr);
+
+    let loudnorm_pass2 = if let Some((mi, mtp, mlra, mth, offset)) = measured {
+        format!(
+            "loudnorm=I=-14.0:TP=-1.5:LRA=11:measured_I={mi:.2}:measured_TP={mtp:.2}:measured_LRA={mlra:.2}:measured_thresh={mth:.2}:offset={offset:.2}:linear=true:print_format=json"
+        )
+    } else {
+        "loudnorm=I=-14.0:TP=-1.5:LRA=11:print_format=json".to_owned()
+    };
+    base_filters.push(loudnorm_pass2);
+
+    let pass2 = system_command("ffmpeg")
+        .args([
+            "-y",
+            "-i",
+            &raw_wav.to_string_lossy(),
+            "-af",
+            &base_filters.join(","),
+            "-ac",
+            "1",
+            "-ar",
+            "48000",
+            "-c:a",
+            "pcm_s16le",
+            &final_wav.to_string_lossy(),
+        ])
+        .output()
+        .map_err(|e| VoiceError::new("ffmpeg_failed", e.to_string(), VoiceErrorKind::FfmpegError))?;
+    if !pass2.status.success() {
+        return Err(VoiceError::new(
+            "ffmpeg_failed",
+            String::from_utf8_lossy(&pass2.stderr).to_string(),
+            VoiceErrorKind::FfmpegError,
+        ));
+    }
+
+    let pass2_stderr = String::from_utf8_lossy(&pass2.stderr);
+    let final_metrics = parse_loudnorm_output_metrics(&pass2_stderr);
+    let duration_sec = probe_wav_duration_sec(final_wav);
+    let (measured_lufs, true_peak_db) = match final_metrics {
+        Some((i, tp)) => (Some(i), Some(tp)),
+        None => (None, None),
+    };
+    Ok((duration_sec, measured_lufs, true_peak_db))
+}
+
+pub fn probe_wav_duration_sec(wav_path: &Path) -> Option<f64> {
+    let output = system_command("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            &wav_path.to_string_lossy(),
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse::<f64>()
+        .ok()
+}
+
+/// Prépare et persiste la session en statut `"running"` avant le lancement asynchrone,
+/// afin que l'UI dispose immédiatement du `sessionId` pour le suivi WebSocket + polling.
+pub fn prepare_generation_session(req: &VoiceGenerateRequest) -> VoiceResult<VoiceSessionRecord> {
+    let purpose = req.purpose.unwrap_or_default();
+    let mode = req.mode.unwrap_or_default();
+    let clean_md = req.clean_markdown.unwrap_or(true);
+    let prepared_text = if clean_md {
+        clean_script_for_tts(&req.text, req.provider)
+    } else {
+        req.text.trim().to_owned()
+    };
+    if prepared_text.is_empty() {
+        return Err(VoiceError::invalid("Le texte à synthétiser est vide."));
+    }
+
+    let model = match req.provider {
+        VoiceProvider::Gemini => validate_gemini_model(req.model.as_deref())?,
+        VoiceProvider::EdgeTts => "edge-tts-local".to_owned(),
+    };
+
+    let target_chars = req
+        .chunk_target_chars
+        .unwrap_or(DEFAULT_CHUNK_TARGET_CHARS);
+    let raw_chunks = match req.provider {
+        VoiceProvider::Gemini => super::split_into_quota_safe_chunks(&prepared_text, target_chars),
+        VoiceProvider::EdgeTts => vec![prepared_text],
+    };
+
+    let session_id = format!("vs_{}", uuid::Uuid::new_v4().simple());
+    let work_dir = session_work_dir(&session_id);
+    std::fs::create_dir_all(&work_dir).map_err(|e| {
+        VoiceError::new("io_error", e.to_string(), VoiceErrorKind::StoreError)
+    })?;
+
+    let chunks: Vec<VoiceSessionChunk> = raw_chunks
+        .into_iter()
+        .enumerate()
+        .map(|(index, text)| VoiceSessionChunk {
+            index,
+            text,
+            style: req.style.clone(),
+            wav_path: None,
+            status: "pending".to_owned(),
+            error: None,
+        })
+        .collect();
+
+    let options = VoiceSessionOptions {
+        mode,
+        secondary_voice_id: req.secondary_voice_id.clone(),
+        edge_profile: req.edge_profile.clone(),
+        edge_rate_percent: req.edge_rate_percent,
+        pacing_ms: req.pacing_ms.unwrap_or(DEFAULT_PACING_MS),
+        trim_silences_ms: req
+            .trim_silences_ms
+            .unwrap_or(if purpose == GenerationPurpose::FullNarration { 400 } else { 0 }),
+        normalize_lufs: req
+            .normalize_lufs
+            .unwrap_or(req.broadcast_master.unwrap_or(purpose == GenerationPurpose::FullNarration)),
+    };
+
+    let now = now_ms();
+    let session = VoiceSessionRecord {
+        session_id,
+        project_id: req.project_id.clone().unwrap_or_default(),
+        composition_id: req.composition_id.clone().unwrap_or_default(),
+        provider: req.provider.as_str().to_owned(),
+        model,
+        voice_id: req.voice_id.clone(),
+        style: req.style.clone(),
+        status: "running".to_owned(),
+        total_chunks: chunks.len(),
+        completed_chunks: 0,
+        chunks_json: serde_json::to_string(&chunks).unwrap_or_else(|_| "[]".to_owned()),
+        options_json: serde_json::to_string(&options).unwrap_or_else(|_| "{}".to_owned()),
+        output_wav_path: None,
+        duration_sec: None,
+        measured_lufs: None,
+        true_peak_db: None,
+        last_error: None,
+        created_at_ms: now,
+        updated_at_ms: now,
+    };
+
+    let store = VoiceStudioStore::open()?;
+    store.upsert_session(&session)?;
+    Ok(session)
+}
+
+pub fn prepare_resume_session(session_id: &str) -> VoiceResult<VoiceSessionRecord> {
+    let store = VoiceStudioStore::open()?;
+    let mut session = store.get_session(session_id)?.ok_or_else(|| {
+        VoiceError::new(
+            "session_not_found",
+            format!("Session vocale introuvable : {session_id}"),
+            VoiceErrorKind::NotFound,
+        )
+    })?;
+    session.status = "running".to_owned();
+    session.last_error = None;
+    session.updated_at_ms = now_ms();
+    store.upsert_session(&session)?;
+    Ok(session)
+}
+
+pub fn run_prepared_session<F>(session_id: &str, mut on_progress: F) -> VoiceResult<VoiceGenerateResult>
+where
+    F: FnMut(usize, usize, &str),
+{
+    let store = VoiceStudioStore::open()?;
+    let mut session = store.get_session(session_id)?.ok_or_else(|| {
+        VoiceError::new(
+            "session_not_found",
+            format!("Session vocale introuvable : {session_id}"),
+            VoiceErrorKind::NotFound,
+        )
+    })?;
+    let options: VoiceSessionOptions =
+        serde_json::from_str(&session.options_json).unwrap_or_default();
+    execute_session_chunks(&store, &mut session, &options, &mut on_progress)
+}
+
+pub fn run_generation<F>(
+    req: &VoiceGenerateRequest,
+    on_progress: F,
+) -> VoiceResult<VoiceGenerateResult>
+where
+    F: FnMut(usize, usize, &str),
+{
+    let prepared = prepare_generation_session(req)?;
+    run_prepared_session(&prepared.session_id, on_progress)
+}
+
+pub fn resume_session<F>(session_id: &str, on_progress: F) -> VoiceResult<VoiceGenerateResult>
+where
+    F: FnMut(usize, usize, &str),
+{
+    let prepared = prepare_resume_session(session_id)?;
+    run_prepared_session(&prepared.session_id, on_progress)
+}
+
+fn execute_session_chunks<F>(
+    store: &VoiceStudioStore,
+    session: &mut VoiceSessionRecord,
+    options: &VoiceSessionOptions,
+    on_progress: &mut F,
+) -> VoiceResult<VoiceGenerateResult>
+where
+    F: FnMut(usize, usize, &str),
+{
+    match execute_session_chunks_inner(store, session, options, on_progress) {
+        Ok(res) => Ok(res),
+        Err(err) => {
+            if session.status != "paused_quota" {
+                session.status = "failed".to_owned();
+            }
+            session.last_error = Some(err.message.clone());
+            session.updated_at_ms = now_ms();
+            let _ = store.upsert_session(session);
+            Err(err)
+        }
+    }
+}
+
+fn execute_session_chunks_inner<F>(
+    store: &VoiceStudioStore,
+    session: &mut VoiceSessionRecord,
+    options: &VoiceSessionOptions,
+    on_progress: &mut F,
+) -> VoiceResult<VoiceGenerateResult>
+where
+    F: FnMut(usize, usize, &str),
+{
+    let provider = VoiceProvider::parse(&session.provider)?;
+    let work_dir = session_work_dir(&session.session_id);
+    std::fs::create_dir_all(&work_dir).map_err(|e| {
+        VoiceError::new("io_error", e.to_string(), VoiceErrorKind::StoreError)
+    })?;
+
+    let mut chunks: Vec<VoiceSessionChunk> =
+        serde_json::from_str(&session.chunks_json).unwrap_or_default();
+    let total = chunks.len();
+
+    let gemini_key = if provider == VoiceProvider::Gemini {
+        let account_id = active_account_id();
+        let (key, _) = keyring_store::resolve_gemini_api_key(&account_id)
+            .ok_or_else(VoiceError::missing_key)?;
+        Some(key)
+    } else {
+        None
+    };
+
+    for idx in 0..total {
+        if chunks[idx].status == "done"
+            && chunks[idx]
+                .wav_path
+                .as_deref()
+                .is_some_and(|p| Path::new(p).exists())
+        {
+            continue;
+        }
+        on_progress(idx + 1, total, "synthesizing");
+        let chunk_wav = work_dir.join(format!("chunk_{idx:03}.wav"));
+
+        match provider {
+            VoiceProvider::EdgeTts => {
+                let prosody = edge_runner::resolve_edge_profile(
+                    options.edge_profile.as_deref(),
+                    options.edge_rate_percent,
+                );
+                let edge_work = work_dir.join(format!("edge_{idx:03}"));
+                edge_runner::synthesize_edge_to_wav(
+                    &session.voice_id,
+                    options.secondary_voice_id.as_deref(),
+                    options.mode,
+                    &chunks[idx].text,
+                    prosody,
+                    &edge_work,
+                    &chunk_wav,
+                )?;
+            }
+            VoiceProvider::Gemini => {
+                let api_key = gemini_key.as_deref().ok_or_else(VoiceError::missing_key)?;
+                let synth_req = GeminiSynthesisRequest {
+                    model: session.model.clone(),
+                    mode: options.mode,
+                    voice_id: session.voice_id.clone(),
+                    secondary_voice_id: options.secondary_voice_id.clone(),
+                    parts: vec![GeminiSynthesisPart {
+                        text: chunks[idx].text.clone(),
+                        style: chunks[idx].style.clone(),
+                    }],
+                };
+
+                let mut attempt = 0u8;
+                let wav_bytes = loop {
+                    match gemini_client::synthesize_audio(api_key, &synth_req) {
+                        Ok(bytes) => break bytes,
+                        Err(err) => {
+                            if let VoiceErrorKind::RateLimited { .. } = err.kind {
+                                if attempt < 2 {
+                                    let wait_secs = if attempt == 0 { 10 } else { 25 };
+                                    attempt += 1;
+                                    std::thread::sleep(std::time::Duration::from_secs(wait_secs));
+                                    continue;
+                                }
+                                session.status = "paused_quota".to_owned();
+                                session.chunks_json =
+                                    serde_json::to_string(&chunks).unwrap_or_default();
+                                return Err(err);
+                            }
+                            session.chunks_json =
+                                serde_json::to_string(&chunks).unwrap_or_default();
+                            return Err(err);
+                        }
+                    }
+                };
+
+                std::fs::write(&chunk_wav, &wav_bytes).map_err(|e| {
+                    VoiceError::new("io_error", e.to_string(), VoiceErrorKind::StoreError)
+                })?;
+                let _ = store.record_quota_usage(
+                    "gemini",
+                    &session.model,
+                    1,
+                    chunks[idx].text.chars().count() as i64,
+                );
+
+                if idx + 1 < total && options.pacing_ms > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(options.pacing_ms));
+                }
+            }
+        }
+
+        chunks[idx].status = "done".to_owned();
+        chunks[idx].wav_path = Some(chunk_wav.to_string_lossy().to_string());
+        chunks[idx].error = None;
+        session.completed_chunks = chunks.iter().filter(|c| c.status == "done").count();
+        session.chunks_json = serde_json::to_string(&chunks).unwrap_or_default();
+        session.updated_at_ms = now_ms();
+        store.upsert_session(session)?;
+    }
+
+    on_progress(total, total, "mastering");
+    let chunk_paths: Vec<PathBuf> = chunks
+        .iter()
+        .filter_map(|c| c.wav_path.as_ref().map(PathBuf::from))
+        .collect();
+    let raw_concat = work_dir.join("raw_concat.wav");
+    concat_wavs_with_gap(&chunk_paths, 320, &work_dir, &raw_concat)?;
+
+    let final_wav = work_dir.join("final_voice.wav");
+    let (duration_sec, measured_lufs, true_peak_db) = post_process_broadcast(
+        &raw_concat,
+        &final_wav,
+        options.trim_silences_ms,
+        options.normalize_lufs,
+    )?;
+
+    session.status = "completed".to_owned();
+    session.output_wav_path = Some(final_wav.to_string_lossy().to_string());
+    session.duration_sec = duration_sec;
+    session.measured_lufs = measured_lufs;
+    session.true_peak_db = true_peak_db;
+    session.last_error = None;
+    session.updated_at_ms = now_ms();
+    store.upsert_session(session)?;
+    on_progress(total, total, "completed");
+
+    Ok(VoiceGenerateResult {
+        session_id: session.session_id.clone(),
+        status: session.status.clone(),
+        provider: session.provider.clone(),
+        model: session.model.clone(),
+        voice_id: session.voice_id.clone(),
+        total_chunks: session.total_chunks,
+        completed_chunks: session.completed_chunks,
+        output_wav_path: session.output_wav_path.clone(),
+        duration_sec,
+        measured_lufs,
+        true_peak_db,
+        last_error: session.last_error.clone(),
+    })
+}
+
+/// Importe le WAV finalisé d'une session dans la composition active en **prise candidate**.
+pub fn insert_candidate_clip(
+    project_id: &str,
+    composition_id: Option<&str>,
+    session_id: &str,
+    start_us: i64,
+) -> VoiceResult<Value> {
+    let voice_store = VoiceStudioStore::open()?;
+    let session = voice_store.get_session(session_id)?.ok_or_else(|| {
+        VoiceError::new(
+            "session_not_found",
+            format!("Session vocale introuvable : {session_id}"),
+            VoiceErrorKind::NotFound,
+        )
+    })?;
+    let wav_path = session.output_wav_path.as_deref().ok_or_else(|| {
+        VoiceError::invalid("Cette session n'a pas encore de fichier WAV finalisé.")
+    })?;
+
+    let mut studio = StudioStore::open().map_err(|e| {
+        VoiceError::new("store_open_failed", e, VoiceErrorKind::StoreError)
+    })?;
+    let compositions = studio.list_compositions(project_id).map_err(|e| {
+        VoiceError::new("compositions_load_failed", e, VoiceErrorKind::StoreError)
+    })?;
+    let mut composition = match composition_id {
+        Some(id) => compositions
+            .into_iter()
+            .find(|c| c.composition_id == id)
+            .ok_or_else(|| VoiceError::new("composition_not_found", "Composition introuvable.", VoiceErrorKind::NotFound))?,
+        None => compositions
+            .into_iter()
+            .next()
+            .ok_or_else(|| VoiceError::new("composition_not_found", "Aucun montage pour ce projet.", VoiceErrorKind::NotFound))?,
+    };
+
+    let asset = crate::editing_studio::import_composition_asset(
+        project_id,
+        &composition.composition_id,
+        Path::new(wav_path),
+        CompositionAssetKind::Audio,
+    )
+    .map_err(|e| VoiceError::new("asset_import_failed", e, VoiceErrorKind::StoreError))?;
+    let asset_id = asset.asset_id.clone();
+    let duration_us = asset.duration_us.max(500_000);
+    let dest_str = asset.path.clone();
+    composition.assets.push(asset);
+
+    if !composition.tracks.iter().any(|t| t.track_id == "voiceover") {
+        composition.tracks.push(CompositionTrack {
+            track_id: "voiceover".to_owned(),
+            name: "Voix off".to_owned(),
+            visible: true,
+            muted: false,
+            locked: false,
+        });
+    }
+
+    let chunks: Vec<VoiceSessionChunk> =
+        serde_json::from_str(&session.chunks_json).unwrap_or_default();
+    let source_text = chunks
+        .iter()
+        .map(|c| c.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+
+    let clip_id = format!("vo_{}", uuid::Uuid::new_v4().simple());
+    let provider_enum = match session.provider.as_str() {
+        "gemini" => VoiceoverProvider::Gemini,
+        _ => VoiceoverProvider::EdgeTts,
+    };
+    let clip = AudioClip {
+        clip_id: clip_id.clone(),
+        asset_id: asset_id.clone(),
+        track_id: "voiceover".to_owned(),
+        kind: AudioClipKind::Voiceover,
+        start_us: start_us.max(0),
+        source_in_us: 0,
+        duration_us,
+        gain: 1.0,
+        fade_in_us: 0,
+        fade_out_us: 0,
+        narration_text: source_text.clone(),
+        voiceover_generation: Some(VoiceoverGenerationMetadata {
+            status: VoiceoverCandidateStatus::Candidate,
+            provider: provider_enum,
+            source_text,
+            voice: session.voice_id.clone(),
+            language: "fr-FR".to_owned(),
+            take: 1,
+            generation_id: session.session_id.clone(),
+            settings: json!({
+                "model": session.model,
+                "style": session.style,
+                "wavPath": dest_str,
+            }),
+        }),
+    };
+    composition.audio_clips.push(clip);
+    composition.validate().map_err(|e| {
+        VoiceError::new("composition_invalid", e, VoiceErrorKind::StoreError)
+    })?;
+    studio.save_composition(&composition).map_err(|e| {
+        VoiceError::new("composition_save_failed", e, VoiceErrorKind::StoreError)
+    })?;
+
+    Ok(json!({
+        "ok": true,
+        "clipId": clip_id,
+        "assetId": asset_id,
+        "compositionId": composition.composition_id,
+        "status": "candidate",
+    }))
+}

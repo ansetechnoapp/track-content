@@ -3,6 +3,7 @@
   import { app } from '../../lib/state.svelte';
   import { studio } from '../../lib/studio.svelte';
   import { browser } from '../../lib/browser.svelte';
+  import { voiceStudio } from '../../lib/voiceStudio.svelte';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
   import { creatorsRadar } from '../../lib/creatorsRadar.svelte';
   import type { BrowserViewportRect } from '../../lib/types';
@@ -50,6 +51,7 @@
 
   const externalOverlayActive = $derived(
     app.popover !== null ||
+    voiceStudio.labOpen ||
       app.createModalOpen ||
       app.commandPaletteOpen ||
       workspaceHub.modalOpen ||
@@ -163,6 +165,7 @@
     app.workPanelDock;
     studioModalOverlayActive;
     browser.overlayOccluding;
+    voiceStudio.labOpen;
     requestAnimationFrame(syncViewport);
   });
 

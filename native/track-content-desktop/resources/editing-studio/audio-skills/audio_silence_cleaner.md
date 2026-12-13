@@ -11,3 +11,9 @@ Examiner les plages proposées, retirer de la sélection celles qui contiennent 
 ## Directives pour l'agent
 - Respecter les repères script : veiller à ce que les coupes ne désynchronisent pas les passages texte ou sous-titres associés.
 - Ne pas couper les consonnes finales ni les résonances; écouter les raccords avant d'appliquer les coupes.
+
+## Matérialisation Studio-First (Obligatoire pour les agents)
+1. Vérifier ou créer la composition via `editing-studio timeline list <project-id>` puis `editing-studio timeline create <req.json>`.
+2. Générer ou importer la voix via `editing-studio audio voice ...` (Voice Studio V1) ou `editing-studio timeline import-asset` + `editing-studio timeline insert-media` (`audio_kind: "voiceover"`).
+3. Synchroniser le script via `editing-studio text-audio edit` (`set_script`) pour que l'utilisateur puisse lire, couper, masquer les pistes et commenter directement dans le Studio.
+4. En cas de retour utilisateur horodaté, capitaliser la leçon via `active-planner project-skills upsert` (puis `promote` si durable).

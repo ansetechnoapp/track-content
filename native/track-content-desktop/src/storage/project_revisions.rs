@@ -225,6 +225,133 @@ impl Database {
             .map_err(|error| format!("Impossible de valider la nouvelle révision : {error}"))?;
         Ok(next_revision)
     }
+
+    pub fn ensure_native_initial_revision(
+        &self,
+        project_id: &str,
+        title: &str,
+    ) -> Result<bool, String> {
+        let project_id = project_id.trim();
+        let title = title.trim();
+        if project_id.is_empty() || title.is_empty() {
+            return Err("project_id et title doivent être non vides.".to_owned());
+        }
+        let has_revision: bool = self
+            .connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM project_revisions WHERE project_id=?1)",
+                [project_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| format!("Impossible de vérifier project_revisions : {error}"))?;
+        if has_revision {
+            return Ok(false);
+        }
+
+        let existing_project: Option<(i64, Option<i64>)> = self
+            .connection
+            .query_row(
+                "SELECT current_revision, archived_at_ms FROM projects WHERE project_id=?1",
+                [project_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|error| format!("Impossible de vérifier projects : {error}"))?;
+
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as i64;
+
+        match existing_project {
+            Some((current_revision, archived_at_ms)) => {
+                if current_revision != 1 || archived_at_ms.is_some() {
+                    return Ok(false);
+                }
+            }
+            None => {
+                self.connection
+                    .execute(
+                        "INSERT INTO projects(project_id,title,current_revision,source,created_at_ms,updated_at_ms) VALUES(?1,?2,1,'native',?3,?3)",
+                        params![project_id, title, now_ms],
+                    )
+                    .map_err(|error| format!("Impossible d'insérer le projet natif : {error}"))?;
+            }
+        }
+
+        let content_json = serde_json::json!({
+            "schemaVersion": 5,
+            "revision": 1,
+            "updatedAt": crate::media::now_iso8601(),
+            "projectId": project_id,
+            "title": title,
+            "capcutDrafts": [],
+            "media": []
+        });
+        let raw_json = serde_json::to_string(&content_json)
+            .map_err(|error| format!("Impossible de sérialiser la révision 1 : {error}"))?;
+
+        self.connection
+            .execute(
+                "INSERT INTO project_revisions(project_id,revision,title,content_json,source,source_fingerprint,created_at_ms) VALUES(?1,1,?2,?3,'native',NULL,?4)",
+                params![project_id, title, raw_json, now_ms],
+            )
+            .map_err(|error| format!("Impossible d'insérer la révision 1 : {error}"))?;
+        Ok(true)
+    }
+
+    pub fn ensure_native_initial_revision_from_registry(
+        &self,
+        project_id: &str,
+    ) -> Result<bool, String> {
+        let project_id = project_id.trim();
+        if project_id.is_empty() {
+            return Ok(false);
+        }
+        let title: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT title FROM project_registry WHERE project_id=?1 AND archived=0",
+                [project_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| format!("Impossible de lire project_registry : {error}"))?;
+        let Some(title) = title else {
+            return Ok(false);
+        };
+
+        let existing_project: Option<(i64, Option<String>, Option<i64>)> = self
+            .connection
+            .query_row(
+                "SELECT current_revision, source, archived_at_ms FROM projects WHERE project_id=?1",
+                [project_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(|error| format!("Impossible de vérifier projects : {error}"))?;
+        if let Some((current_revision, source, archived_at_ms)) = existing_project
+            && (current_revision != 1
+                || source.as_deref() != Some("native")
+                || archived_at_ms.is_some())
+        {
+            return Ok(false);
+        }
+
+        let has_revision: bool = self
+            .connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM project_revisions WHERE project_id=?1)",
+                [project_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| format!("Impossible de vérifier project_revisions : {error}"))?;
+        if has_revision {
+            return Ok(false);
+        }
+
+        self.ensure_native_initial_revision(project_id, &title)
+    }
 }
 
 #[cfg(test)]
@@ -350,6 +477,102 @@ mod tests {
             active_error,
             "La révision courante 2 du projet active-missing est absente."
         );
+
+        drop(database);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn ensure_native_initial_revision_creates_project_and_rev1_and_is_idempotent() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-rev1-idempotent-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let database = Database::open_at(&root).unwrap();
+
+        assert!(
+            database
+                .ensure_native_initial_revision("proj-rev1", "Projet Rev 1")
+                .unwrap()
+        );
+        assert!(
+            !database
+                .ensure_native_initial_revision("proj-rev1", "Projet Rev 1")
+                .unwrap()
+        );
+
+        let (revision, content) = database.load_project_revision("proj-rev1").unwrap();
+        assert_eq!(revision, 1);
+        assert_eq!(content["projectId"], "proj-rev1");
+        assert_eq!(content["title"], "Projet Rev 1");
+        assert_eq!(content["media"], json!([]));
+
+        drop(database);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn ensure_native_initial_revision_from_registry_heals_legacy_native_project_with_missing_rev1() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-rev1-heal-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let database = Database::open_at(&root).unwrap();
+
+        database
+            .connection
+            .execute(
+                "INSERT INTO project_registry(folder_id,project_id,title,draft_id,archived,link_status,source_fingerprint,updated_at_ms)
+                 VALUES('00000017','proj-0017','EP01 ASML',NULL,0,'missing','0000',1)",
+                [],
+            )
+            .unwrap();
+        database
+            .connection
+            .execute(
+                "INSERT INTO projects(project_id,title,current_revision,source,created_at_ms,updated_at_ms)
+                 VALUES('proj-0017','EP01 ASML',1,'native',1,1)",
+                [],
+            )
+            .unwrap();
+
+        assert!(
+            database
+                .ensure_native_initial_revision_from_registry("proj-0017")
+                .unwrap()
+        );
+        let (revision, content) = database.load_project_revision("proj-0017").unwrap();
+        assert_eq!(revision, 1);
+        assert_eq!(content["projectId"], "proj-0017");
+
+        drop(database);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn ensure_native_initial_revision_never_masks_corrupted_revision_two() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-rev2-corrupt-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let database = Database::open_at(&root).unwrap();
+
+        database
+            .connection
+            .execute(
+                "INSERT INTO projects(project_id,title,current_revision,source,created_at_ms,updated_at_ms)
+                 VALUES('proj-corrupt','Corrupt',2,'native',1,1)",
+                [],
+            )
+            .unwrap();
+
+        assert!(
+            !database
+                .ensure_native_initial_revision("proj-corrupt", "Corrupt")
+                .unwrap()
+        );
+        let err = database.load_project_revision("proj-corrupt").unwrap_err();
+        assert!(err.contains("La révision courante 2"));
 
         drop(database);
         fs::remove_dir_all(root).unwrap();

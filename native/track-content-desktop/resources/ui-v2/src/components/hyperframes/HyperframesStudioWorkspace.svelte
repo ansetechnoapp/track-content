@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { app } from '../../lib/state.svelte';
   import { hyperframes } from '../../lib/hyperframes.svelte';
+  import { voiceStudio } from '../../lib/voiceStudio.svelte';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
   import { creatorsRadar } from '../../lib/creatorsRadar.svelte';
   import type { HyperframesViewportRect } from '../../lib/types';
@@ -34,6 +35,7 @@
       app.createModalOpen ||
       app.commandPaletteOpen ||
       workspaceHub.modalOpen ||
+      voiceStudio.labOpen ||
       workspaceHub.locked ||
       creatorsRadar.activePlayerVideo !== null ||
       app.sidebarHoverOpen;

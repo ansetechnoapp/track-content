@@ -6,7 +6,7 @@ use crate::ui_bridge::{
     protocol::PushEvent,
     render_controller, studio_assets, studio_audio, studio_comparison, studio_data,
     studio_frame_review, studio_motion_ops, studio_rhythm, studio_stage_ops, studio_text_audio,
-    studio_timeline_ops, studio_video_review, studio_visuals, workspace_data,
+    studio_timeline_ops, studio_video_review, studio_visuals, studio_voice, workspace_data,
 };
 use serde_json::{Value, json};
 
@@ -20,6 +20,13 @@ pub(super) fn dispatch(
     let result = match method {
         m if m.starts_with("studio.stage.") => {
             if let Some(res) = studio_stage_ops::dispatch(m, pid, params) {
+                res
+            } else {
+                return None;
+            }
+        }
+        m if m.starts_with("studio.audio.voice.") => {
+            if let Some(res) = studio_voice::dispatch(m, pid, params, context, events) {
                 res
             } else {
                 return None;

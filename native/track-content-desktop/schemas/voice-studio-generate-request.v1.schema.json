@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "voice-studio-generate-request.v1.schema.json",
+  "title": "VoiceStudioGenerateRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["provider", "voiceId", "text"],
+  "properties": {
+    "projectId": { "type": "string" },
+    "compositionId": { "type": "string" },
+    "provider": { "type": "string", "enum": ["gemini", "edge_tts"] },
+    "model": {
+      "type": "string",
+      "enum": ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "edge-tts-local"]
+    },
+    "mode": { "type": "string", "enum": ["solo", "duo"] },
+    "purpose": { "type": "string", "enum": ["audition", "full_narration", "segment"] },
+    "voiceId": { "type": "string", "minLength": 1 },
+    "secondaryVoiceId": { "type": "string" },
+    "text": { "type": "string", "minLength": 1 },
+    "style": { "type": "string" },
+    "edgeProfile": { "type": "string", "enum": ["standard", "narratif", "dynamique"] },
+    "edgeRatePercent": { "type": "integer", "minimum": -30, "maximum": 30 },
+    "cleanMarkdown": { "type": "boolean" },
+    "chunkTargetChars": { "type": "integer", "minimum": 400, "maximum": 3200 },
+    "pacingMs": { "type": "integer", "minimum": 0, "maximum": 30000 },
+    "trimSilencesMs": { "type": "integer", "minimum": 0, "maximum": 5000 },
+    "normalizeLufs": { "type": "boolean" },
+    "broadcastMaster": { "type": "boolean" },
+    "userAuthorization": {
+      "type": "string",
+      "enum": ["demande-explicite", "permission-explicite"]
+    },
+    "targetStartUs": { "type": "integer", "minimum": 0 }
+  }
+}

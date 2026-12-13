@@ -1,0 +1,454 @@
+//! Voice Studio Natif 0 € (Google Gemini 3.8 TTS Free Tier + Edge TTS local).
+//!
+//! Politique stricte 0 EUR :
+//! - Gemini 3.8 (`gemini-3.8-flash-tts`, `gemini-3.8-flash-lite-tts`) via AI Studio Free Tier
+//! - Edge TTS local gratuit illimité (`tts_catalog.rs`)
+//! - Aucun endpoint payant (`texttospeech.googleapis.com` interdit, clonage `replicated` différé en V2)
+
+pub mod edge_runner;
+pub mod gemini_client;
+pub mod keyring_store;
+pub mod pipeline;
+pub mod store;
+
+#[cfg(test)]
+mod tests;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::fmt;
+
+pub const GEMINI_MODEL_FLASH: &str = "gemini-3.8-flash-tts";
+pub const GEMINI_MODEL_FLASH_LITE: &str = "gemini-3.8-flash-lite-tts";
+pub const DEFAULT_CHUNK_TARGET_CHARS: usize = 1_800;
+pub const MIN_CHUNK_TARGET_CHARS: usize = 400;
+pub const MAX_CHUNK_TARGET_CHARS: usize = 3_200;
+pub const DEFAULT_PACING_MS: u64 = 4_500;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VoiceErrorKind {
+    InvalidInput,
+    MissingApiKey,
+    KeyringError,
+    StoreError,
+    RateLimited { retry_after_ms: u64 },
+    BillingRequiredBlocked,
+    FeatureDeferredTier1,
+    EdgeUnavailable,
+    ForbiddenVoice,
+    NetworkError,
+    FfmpegError,
+    NotFound,
+}
+
+#[derive(Clone, Debug)]
+pub struct VoiceError {
+    pub code: &'static str,
+    pub message: String,
+    pub kind: VoiceErrorKind,
+}
+
+impl VoiceError {
+    pub fn new(code: &'static str, message: impl Into<String>, kind: VoiceErrorKind) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            kind,
+        }
+    }
+
+    pub fn invalid(message: impl Into<String>) -> Self {
+        Self::new("invalid_input", message, VoiceErrorKind::InvalidInput)
+    }
+
+    pub fn missing_key() -> Self {
+        Self::new(
+            "missing_gemini_api_key",
+            "Aucune clé API Google AI Studio configurée. Ouvre Studio Voix → Clé AI Studio (0 €) pour en enregistrer une.",
+            VoiceErrorKind::MissingApiKey,
+        )
+    }
+
+    pub fn rate_limited(retry_after_ms: u64, message: impl Into<String>) -> Self {
+        Self::new(
+            "gemini_rate_limited",
+            message,
+            VoiceErrorKind::RateLimited { retry_after_ms },
+        )
+    }
+
+    pub fn billing_blocked(message: impl Into<String>) -> Self {
+        Self::new(
+            "billing_required_blocked",
+            message,
+            VoiceErrorKind::BillingRequiredBlocked,
+        )
+    }
+
+    pub fn deferred_tier1() -> Self {
+        Self::new(
+            "FEATURE_DEFERRED_TIER1",
+            "Le clonage vocal requiert un compte API Gemini Tier 1 Payant (prévu en Lot V2). Utilise Voice Design / Remix gratuitement en V1.",
+            VoiceErrorKind::FeatureDeferredTier1,
+        )
+    }
+}
+
+impl fmt::Display for VoiceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "[{}] {}", self.code, self.message)
+    }
+}
+
+pub type VoiceResult<T> = Result<T, VoiceError>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceProvider {
+    Gemini,
+    EdgeTts,
+}
+
+impl VoiceProvider {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Gemini => "gemini",
+            Self::EdgeTts => "edge_tts",
+        }
+    }
+
+    pub fn parse(raw: &str) -> VoiceResult<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "gemini" | "google_gemini" => Ok(Self::Gemini),
+            "edge" | "edge_tts" | "edge-tts" => Ok(Self::EdgeTts),
+            other => Err(VoiceError::invalid(format!(
+                "Fournisseur vocal inconnu : {other}. Attendu : gemini ou edge_tts."
+            ))),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceMode {
+    Solo,
+    Duo,
+}
+
+impl Default for VoiceMode {
+    fn default() -> Self {
+        Self::Solo
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GenerationPurpose {
+    Audition,
+    FullNarration,
+    Segment,
+}
+
+impl Default for GenerationPurpose {
+    fn default() -> Self {
+        Self::Audition
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudioVoicePreset {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub gender: &'static str,
+    pub tone: &'static str,
+    pub recommended_for: &'static str,
+    pub default_tag: &'static str,
+}
+
+pub const GEMINI_STUDIO_VOICES: &[StudioVoicePreset] = &[
+    StudioVoicePreset { id: "Kore", name: "Kore", gender: "F", tone: "Chaleureuse, posée, documentaire", recommended_for: "Narration FR claire & posée", default_tag: "Warm storyteller" },
+    StudioVoicePreset { id: "Leda", name: "Leda", gender: "F", tone: "Douce, intime, narrative", recommended_for: "Récits sensibles & portraits", default_tag: "Warm storyteller" },
+    StudioVoicePreset { id: "Zephyr", name: "Zephyr", gender: "F", tone: "Lumineuse, fluide, moderne", recommended_for: "Explainers & tech", default_tag: "Documentary calm" },
+    StudioVoicePreset { id: "Aoede", name: "Aoede", gender: "F", tone: "Expressive, mélodique", recommended_for: "Storytelling & culture", default_tag: "Warm storyteller" },
+    StudioVoicePreset { id: "Achernar", name: "Achernar", gender: "F", tone: "Claire, articulée, journalistique", recommended_for: "Enquêtes & analyses", default_tag: "Investigative serious" },
+    StudioVoicePreset { id: "Callirrhoe", name: "Callirrhoe", gender: "F", tone: "Calme, fluide, posée", recommended_for: "Documentaires longs", default_tag: "Documentary calm" },
+    StudioVoicePreset { id: "Despina", name: "Despina", gender: "F", tone: "Vive, engageante", recommended_for: "Hooks & intros", default_tag: "Energetic hook" },
+    StudioVoicePreset { id: "Erinome", name: "Erinome", gender: "F", tone: "Grave, sérieuse, sobre", recommended_for: "Investigation & géopolitique", default_tag: "Investigative serious" },
+    StudioVoicePreset { id: "Laomedeia", name: "Laomedeia", gender: "F", tone: "Chaude, rassurante", recommended_for: "Vulgarisation", default_tag: "Documentary calm" },
+    StudioVoicePreset { id: "Pulcherrima", name: "Pulcherrima", gender: "F", tone: "Élégante, théâtrale", recommended_for: "Histoire & essais", default_tag: "Warm storyteller" },
+    StudioVoicePreset { id: "Schedar", name: "Schedar", gender: "F", tone: "Directe, précise", recommended_for: "Synthèses & chiffres", default_tag: "Investigative serious" },
+    StudioVoicePreset { id: "Sulafat", name: "Sulafat", gender: "F", tone: "Veloutée, mystérieuse", recommended_for: "Suspense & tension", default_tag: "Tense whisper" },
+    StudioVoicePreset { id: "Vindemiatrix", name: "Vindemiatrix", gender: "F", tone: "Mature, autoritaire", recommended_for: "Éditoriaux", default_tag: "Investigative serious" },
+    StudioVoicePreset { id: "Puck", name: "Puck", gender: "M", tone: "Dynamique, malicieux, proche", recommended_for: "YouTube storytelling & hooks", default_tag: "Energetic hook" },
+    StudioVoicePreset { id: "Charon", name: "Charon", gender: "M", tone: "Profond, posé, cinématique", recommended_for: "Documentaires & enquêtes", default_tag: "Documentary calm" },
+    StudioVoicePreset { id: "Fenrir", name: "Fenrir", gender: "M", tone: "Intense, grave, dramatique", recommended_for: "True crime & tension", default_tag: "Tense whisper" },
+    StudioVoicePreset { id: "Algieba", name: "Algieba", gender: "M", tone: "Chaleureux, assuré", recommended_for: "Narration générale", default_tag: "Warm storyteller" },
+    StudioVoicePreset { id: "Alnilam", name: "Alnilam", gender: "M", tone: "Clair, structuré, pédagogique", recommended_for: "Tutoriels & analyses", default_tag: "Documentary calm" },
+    StudioVoicePreset { id: "Enceladus", name: "Enceladus", gender: "M", tone: "Doux, murmuré, immersif", recommended_for: "Récits nocturnes", default_tag: "Tense whisper" },
+    StudioVoicePreset { id: "Iapetus", name: "Iapetus", gender: "M", tone: "Solide, crédible, sobre", recommended_for: "Reportages", default_tag: "Investigative serious" },
+    StudioVoicePreset { id: "Orus", name: "Orus", gender: "M", tone: "Ferme, incisif", recommended_for: "Débats & essais", default_tag: "Investigative serious" },
+    StudioVoicePreset { id: "Rasalgethi", name: "Rasalgethi", gender: "M", tone: "Riche, posé, littéraire", recommended_for: "Biographies", default_tag: "Warm storyteller" },
+    StudioVoicePreset { id: "Sadachbia", name: "Sadachbia", gender: "M", tone: "Fluide, accessible", recommended_for: "Formats courts", default_tag: "Energetic hook" },
+    StudioVoicePreset { id: "Sadaltager", name: "Sadaltager", gender: "M", tone: "Calme, analytique", recommended_for: "Tech & économie", default_tag: "Documentary calm" },
+    StudioVoicePreset { id: "Umbriel", name: "Umbriel", gender: "M", tone: "Sombre, feutré", recommended_for: "Mystères", default_tag: "Tense whisper" },
+    StudioVoicePreset { id: "Zubenelgenubi", name: "Zubenelgenubi", gender: "M", tone: "Autoritaire, grave", recommended_for: "Bandes-annonces", default_tag: "Investigative serious" },
+    StudioVoicePreset { id: "Achird", name: "Achird", gender: "M", tone: "Jeune, vif, spontané", recommended_for: "Vlogs & intros", default_tag: "Energetic hook" },
+    StudioVoicePreset { id: "Algenib", name: "Algenib", gender: "M", tone: "Chaleureux, posé", recommended_for: "Documentaires doux", default_tag: "Warm storyteller" },
+    StudioVoicePreset { id: "Autonoe", name: "Autonoe", gender: "F", tone: "Sereine, contemplative", recommended_for: "Essais visuels", default_tag: "Documentary calm" },
+    StudioVoicePreset { id: "Gacrux", name: "Gacrux", gender: "F", tone: "Assurée, expressive", recommended_for: "Chroniques", default_tag: "Warm storyteller" },
+];
+
+pub const STYLE_PRESETS: &[(&str, &str)] = &[
+    ("Documentary calm", "Calm, measured documentary narrator, clear French diction"),
+    ("Warm storyteller", "Warm, engaging storyteller, natural pacing and gentle emphasis"),
+    ("Tense whisper", "Low, tense, hushed investigative tone with controlled pauses"),
+    ("Investigative serious", "Serious, authoritative investigative journalist tone"),
+    ("Energetic hook", "Crisp, energetic opening hook with upward inflection"),
+];
+
+pub fn validate_gemini_model(raw: Option<&str>) -> VoiceResult<String> {
+    let model = raw
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(GEMINI_MODEL_FLASH);
+    match model {
+        GEMINI_MODEL_FLASH | GEMINI_MODEL_FLASH_LITE => Ok(model.to_owned()),
+        other if other.starts_with("gemini-2.5") || other.starts_with("gemini-3.1") => {
+            Err(VoiceError::invalid(format!(
+                "Modèle Gemini retiré ou non autorisé en V1 : {other}. Utilise '{GEMINI_MODEL_FLASH}' ou '{GEMINI_MODEL_FLASH_LITE}'."
+            )))
+        }
+        other => Err(VoiceError::invalid(format!(
+            "Modèle Gemini non supporté : {other}. Modèles autorisés : {GEMINI_MODEL_FLASH}, {GEMINI_MODEL_FLASH_LITE}."
+        ))),
+    }
+}
+
+/// Nettoie les marqueurs Markdown/éditoriaux avant synthèse TTS.
+pub fn clean_script_for_tts(raw: &str, provider: VoiceProvider) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed == "---" || trimmed == "***" {
+            out.push('\n');
+            continue;
+        }
+        let without_heading = trimmed.trim_start_matches('#').trim_start();
+        let cleaned = without_heading
+            .replace("**", "")
+            .replace("__", "")
+            .replace("[pause]", match provider {
+                VoiceProvider::Gemini => "<short pause>",
+                VoiceProvider::EdgeTts => "\n",
+            });
+        out.push_str(&cleaned);
+        out.push('\n');
+    }
+    out.trim().to_owned()
+}
+
+/// Détecte les balises expressives `<...>` et transcriptions `/IPA/` présentes dans un texte.
+#[cfg(test)]
+pub fn detect_expressive_markers(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'<' {
+            if let Some(rel_end) = text[i..].find('>') {
+                let tag = &text[i..=i + rel_end];
+                if !tag.contains('\n') && tag.len() <= 32 {
+                    found.push(tag.to_owned());
+                    i += rel_end + 1;
+                    continue;
+                }
+            }
+        } else if bytes[i] == b'/'
+            && i + 1 < bytes.len()
+            && !bytes[i + 1].is_ascii_whitespace()
+            && let Some(rel_end) = text[i + 1..].find('/')
+        {
+            let ipa = &text[i..=i + 1 + rel_end];
+            if !ipa.contains('\n') && ipa.len() >= 3 && ipa.len() <= 48 {
+                found.push(ipa.to_owned());
+                i += rel_end + 2;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Retourne vrai si l'index octet `idx` tombe à l'intérieur d'une balise `<...>` ou `/IPA/`.
+fn is_inside_protected_span(text: &str, idx: usize) -> bool {
+    let prefix = &text[..idx];
+    if let Some(open_lt) = prefix.rfind('<') {
+        let close_lt = prefix.rfind('>');
+        if close_lt.is_none_or(|c| c < open_lt) && text[open_lt..].contains('>') {
+            return true;
+        }
+    }
+    let slash_count = prefix.bytes().filter(|&b| b == b'/').count();
+    if slash_count % 2 == 1
+        && let Some(next_slash) = text[idx..].find('/')
+        && !text[idx..idx + next_slash].contains('\n')
+        && next_slash <= 48
+    {
+        return true;
+    }
+    false
+}
+
+/// Découpe un script en macro-blocs Quota-Safe sans couper au milieu d'une phrase,
+/// d'une balise `<...>` ou d'une transcription `/IPA/`.
+pub fn split_into_quota_safe_chunks(text: &str, target_chars: usize) -> Vec<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let target = target_chars.clamp(MIN_CHUNK_TARGET_CHARS, MAX_CHUNK_TARGET_CHARS);
+    if trimmed.chars().count() <= target {
+        return vec![trimmed.to_owned()];
+    }
+
+    let mut chunks = Vec::new();
+    let mut start = 0usize;
+    let total_len = trimmed.len();
+
+    while start < total_len {
+        let remaining = &trimmed[start..];
+        if remaining.chars().count() <= target {
+            let tail = remaining.trim();
+            if !tail.is_empty() {
+                chunks.push(tail.to_owned());
+            }
+            break;
+        }
+
+        // Trouver l'offset octet correspondant approximativement à `target` chars
+        let mut max_byte = remaining
+            .char_indices()
+            .nth(target)
+            .map_or(remaining.len(), |(idx, _)| idx);
+        let min_byte = remaining
+            .char_indices()
+            .nth(target / 3)
+            .map_or(0, |(idx, _)| idx);
+
+        let window = &remaining[..max_byte];
+        let mut split_at = None;
+
+        // 1. Double saut de ligne (paragraphe / acte)
+        if let Some(pos) = window.rfind("\n\n")
+            && pos >= min_byte
+            && !is_inside_protected_span(remaining, pos)
+        {
+            split_at = Some(pos + 2);
+        }
+        // 2. Fin de phrase (. ? !)
+        if split_at.is_none() {
+            for (idx, ch) in window.char_indices().rev() {
+                if idx < min_byte {
+                    break;
+                }
+                if matches!(ch, '.' | '?' | '!') {
+                    let after = idx + ch.len_utf8();
+                    let next_ok = remaining[after..]
+                        .chars()
+                        .next()
+                        .is_none_or(|c| c.is_whitespace());
+                    if next_ok && !is_inside_protected_span(remaining, after) {
+                        split_at = Some(after);
+                        break;
+                    }
+                }
+            }
+        }
+        // 3. Saut de ligne simple ou espace
+        if split_at.is_none() {
+            for (idx, ch) in window.char_indices().rev() {
+                if idx < min_byte {
+                    break;
+                }
+                if ch == '\n' || ch == ' ' {
+                    let after = idx + ch.len_utf8();
+                    if !is_inside_protected_span(remaining, after) {
+                        split_at = Some(after);
+                        break;
+                    }
+                }
+            }
+        }
+        // 4. Fallback sûr hors balise
+        if split_at.is_none() {
+            while max_byte < remaining.len() && is_inside_protected_span(remaining, max_byte) {
+                max_byte += remaining[max_byte..]
+                    .chars()
+                    .next()
+                    .map_or(1, char::len_utf8);
+            }
+            split_at = Some(max_byte);
+        }
+
+        let cut = split_at.unwrap_or(remaining.len()).min(remaining.len());
+        let piece = remaining[..cut].trim();
+        if !piece.is_empty() {
+            chunks.push(piece.to_owned());
+        }
+        start += cut;
+        while start < total_len && trimmed[start..].starts_with(char::is_whitespace) {
+            start += trimmed[start..]
+                .chars()
+                .next()
+                .map_or(1, char::len_utf8);
+        }
+    }
+
+    chunks
+}
+
+pub(crate) use crate::system_command::background_command as system_command;
+
+pub fn active_account_id() -> String {
+    crate::workspace_hub::store::WorkspaceHubStore::open()
+        .ok()
+        .and_then(|hub| hub.bootstrap_summary().ok())
+        .map(|summary| summary.active_account.account_id)
+        .filter(|id| !id.trim().is_empty())
+        .unwrap_or_else(|| "acc_default".to_owned())
+}
+
+/// Résumé live pour `studio_audio::audio_state_json` et `studio.audio.voice.status`.
+pub fn status_summary_json() -> Value {
+    let account_id = active_account_id();
+    let key_status = keyring_store::gemini_key_status(&account_id);
+    let edge_available = edge_runner::is_edge_tts_available();
+    let daily_gemini_requests = store::VoiceStudioStore::open()
+        .ok()
+        .and_then(|s| s.today_gemini_request_count().ok())
+        .unwrap_or(0);
+    let active_channel_voice_id = store::VoiceStudioStore::open()
+        .ok()
+        .and_then(|s| s.default_profile_for_account(&account_id).ok().flatten())
+        .map(|p| p.voice_id);
+
+    let available = edge_available || key_status.configured;
+    let notice = if available {
+        "Voice Studio 0 € prêt (Edge TTS local et/ou Gemini 3.8 Free Tier).".to_owned()
+    } else {
+        "Configure une clé gratuite Google AI Studio (0 €) ou installe edge-tts pour activer la synthèse vocale.".to_owned()
+    };
+
+    json!({
+        "available": available,
+        "edgeAvailable": edge_available,
+        "geminiKeyConfigured": key_status.configured,
+        "geminiKeySource": key_status.source,
+        "geminiKeyMaskedHint": key_status.masked_hint,
+        "dailyGeminiRequests": daily_gemini_requests,
+        "activeChannelVoiceId": active_channel_voice_id,
+        "notice": notice,
+    })
+}

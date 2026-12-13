@@ -43,6 +43,7 @@ fn load_request(
     }
     let records = crate::media::validate_catalog(&request.media)?;
     let database = Database::open()?;
+    let _ = database.ensure_native_initial_revision_from_registry(&request.project_id)?;
     let (revision, content) = database.load_project_revision(&request.project_id)?;
     if revision != request.expected_revision {
         return Err(format!(
@@ -86,6 +87,7 @@ fn load_records(project_id: &str) -> Result<(i64, Vec<crate::media::ContentMedia
         return Err("project_id est obligatoire.".to_owned());
     }
     let database = Database::open()?;
+    let _ = database.ensure_native_initial_revision_from_registry(project_id)?;
     let (revision, content) = database.load_project_revision(project_id)?;
     let artifacts = crate::media::artifact_values(&database.list_artifacts(project_id)?);
     let assets = crate::media::media_asset_values(&database.list_project_media_assets(project_id)?);

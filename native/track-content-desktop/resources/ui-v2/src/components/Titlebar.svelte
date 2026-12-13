@@ -10,6 +10,17 @@
   import { tooltip } from '../lib/tooltip';
 
   const projectTitle = $derived(app.activeProject.title || 'Aucun projet actif');
+  const activeProjectId = $derived(app.activeProject.projectId);
+  const projectChannel = $derived(
+    activeProjectId ? workspaceHub.channelForProject(activeProjectId) : null
+  );
+  const channelMismatch = $derived(
+    Boolean(
+      activeProjectId &&
+      workspaceHub.activeChannel &&
+      !workspaceHub.projectBelongsToActiveChannel(activeProjectId)
+    )
+  );
   const rightActive = $derived(!app.isBrowser && app.workPanelVisible && app.effectiveDock === 'right');
   const bottomActive = $derived(!app.isBrowser && app.workPanelVisible && app.effectiveDock === 'bottom');
   const bottomDisabled = $derived(isFixedRightDock(app.screen));
@@ -302,11 +313,20 @@
     <button
       type="button"
       class="project-capsule"
-      use:tooltip={{ label: projectTitle, detail: 'Ouvrir ou masquer le panneau Projets' }}
+      class:mismatch={channelMismatch}
+      use:tooltip={{
+        label: projectTitle,
+        detail: channelMismatch
+          ? `Discordance niche : projet rattaché à ${projectChannel?.name ?? 'une autre chaîne'}`
+          : 'Ouvrir ou masquer le panneau Projets',
+      }}
       onclick={() => app.toggleSidebar()}
     >
       <span class="cap-icon"><Icon name="folder" size={13.5} /></span>
       <span class="cap-title">{projectTitle}</span>
+      {#if channelMismatch}
+        <span class="cap-mismatch" aria-label="Discordance niche et projet">!</span>
+      {/if}
       <span class="cap-caret"><Icon name="chevronDown" size={11} /></span>
     </button>
     <div class="tb-drag"></div>
@@ -565,5 +585,22 @@
   .workspace-account-name {
     max-width: 100px;
     color: var(--text-muted);
+  }
+  .project-capsule.mismatch {
+    border-color: var(--warning);
+    background: var(--warning-soft);
+  }
+  .cap-mismatch {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    border-radius: var(--radius-pill);
+    background: var(--warning);
+    color: var(--bg-app);
+    font-size: 10px;
+    font-weight: 800;
+    flex-shrink: 0;
   }
 </style>

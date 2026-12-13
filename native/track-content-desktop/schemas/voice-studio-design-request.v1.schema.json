@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "voice-studio-design-request.v1.schema.json",
+  "title": "VoiceStudioDesignRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["mode", "prompt", "sampleText"],
+  "properties": {
+    "mode": { "type": "string", "enum": ["prompted", "remixed"] },
+    "prompt": { "type": "string", "minLength": 3 },
+    "baseVoice": { "type": "string" },
+    "sampleText": { "type": "string", "minLength": 2 },
+    "displayName": { "type": "string" },
+    "channelId": { "type": "string" },
+    "defaultStyle": { "type": "string" },
+    "setAsDefault": { "type": "boolean" }
+  }
+}

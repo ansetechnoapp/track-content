@@ -1,5 +1,8 @@
 //! Atelier Audio CLI (`editing-studio audio *`).
 
+#[path = "voice_ops.rs"]
+pub mod voice_ops;
+
 use crate::agent_cli::print_json;
 use crate::editing_studio::{StudioStore, build_track_ducking_edits, load_project_audio_results};
 use crate::ui_bridge::cli_notify::notify_composition_changed;
@@ -21,6 +24,7 @@ fn require_str<'a>(val: &'a Value, key: &str) -> Result<&'a str, String> {
 
 pub fn handle_audio_cli(args: &[String]) -> Result<(), String> {
     match args {
+        [sub, rest @ ..] if sub == "voice" => voice_ops::handle_voice_cli(rest),
         [sub, project_id] if sub == "results" => {
             let results = load_project_audio_results(project_id)?;
             print_json(&json!({ "project_id": project_id, "results": results }))

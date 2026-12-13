@@ -35,6 +35,7 @@ pub mod studio_text_audio;
 pub mod studio_timeline_ops;
 pub mod studio_video_review;
 pub mod studio_visuals;
+pub mod studio_voice;
 pub mod workspace_data;
 pub mod workspace_hub;
 pub mod ws;

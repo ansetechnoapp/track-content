@@ -1,0 +1,10 @@
+{
+  "engine": "edge-tts",
+  "voice": "fr-FR-RemyMultilingualNeural",
+  "rate": "-4%",
+  "pitch": "-1Hz",
+  "durationSec": 569.09,
+  "sampleRate": 48000,
+  "sizeBytes": 54632718,
+  "segments": 8
+}

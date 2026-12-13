@@ -24,6 +24,9 @@ mod project_skills_tests;
 #[cfg(test)]
 mod benchmark_e2e_tests;
 
+#[cfg(test)]
+mod verifier_studio_first_tests;
+
 use crate::niche_forge::{AutoCheckSpec, NichePlanTemplate, NicheSkillRecord};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

@@ -1,5 +1,6 @@
 use super::handlers::BridgeContext;
 use super::protocol::PushEvent;
+use crate::storage::Database;
 use crate::workspace_hub::store::WorkspaceHubStore;
 use serde_json::{Value, json};
 
@@ -9,7 +10,7 @@ type RpcResult = Result<Value, RpcError>;
 pub fn dispatch(
     method: &str,
     params: &Value,
-    _context: &BridgeContext,
+    context: &BridgeContext,
     events: &mut Vec<PushEvent>,
 ) -> Option<RpcResult> {
     if !method.starts_with("workspace.") {
@@ -40,7 +41,10 @@ pub fn dispatch(
         )
         .and_then(|account_id| {
             optional_string(params, &["pin"]).and_then(|pin| {
-                store.login_account(&account_id, pin.as_deref()).map_err(rpc_error)
+                let status = store.login_account(&account_id, pin.as_deref()).map_err(rpc_error)?;
+                align_active_project_to_channel(&status, context, events);
+                events.push(PushEvent::new("workspace.changed", status.clone()));
+                Ok(status)
             })
         }),
         "workspace.account.update" => {
@@ -83,9 +87,10 @@ pub fn dispatch(
         }
         "workspace.channel.activate" => {
             required_string(params, &["channelId", "channel_id"]).and_then(|channel_id| {
-                store
-                    .activate_channel(&channel_id)
-                    .map_err(rpc_error)
+                let status = store.activate_channel(&channel_id).map_err(rpc_error)?;
+                align_active_project_to_channel(&status, context, events);
+                events.push(PushEvent::new("workspace.changed", status.clone()));
+                Ok(status)
             })
         }
         "workspace.channel.update" => {
@@ -201,4 +206,124 @@ fn to_json(value: impl serde::Serialize) -> crate::workspace_hub::HubResult<Valu
 
 fn rpc_error(error: crate::workspace_hub::HubError) -> (&'static str, String) {
     (error.code, error.message)
+}
+
+fn project_belongs_to_channel(
+    status: &Value,
+    project_id: &str,
+    channel_id: &str,
+) -> bool {
+    if project_id.is_empty() || channel_id.is_empty() {
+        return false;
+    }
+    status
+        .get("projectChannelMap")
+        .and_then(Value::as_object)
+        .and_then(|map| map.get(project_id))
+        .and_then(|binding| binding.get("channelId"))
+        .and_then(Value::as_str)
+        == Some(channel_id)
+}
+
+fn align_active_project_to_channel(
+    status: &Value,
+    context: &BridgeContext,
+    events: &mut Vec<PushEvent>,
+) {
+    let active_channel_id = status
+        .get("activeChannel")
+        .and_then(|channel| channel.get("channelId"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let current_project_id = {
+        let state = context
+            .session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.active_project_id.clone()
+    };
+    if project_belongs_to_channel(status, &current_project_id, active_channel_id) {
+        return;
+    }
+    let Ok(mut database) = Database::open() else {
+        return;
+    };
+    let Ok((active_projects, _archived)) =
+        super::handlers::load_project_lists(&database)
+    else {
+        return;
+    };
+    let matched = active_projects
+        .into_iter()
+        .find(|project| project_belongs_to_channel(status, &project.project_id, active_channel_id));
+    if let Some(project) = matched {
+        let draft_id = project.draft_id.clone().unwrap_or_default();
+        let _ = database.set_setting_text("active_project_id", &project.project_id);
+        {
+            let mut state = context
+                .session
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.active_project_id = project.project_id.clone();
+            state.active_folder_id = project.folder_id.clone();
+            state.active_project_title = project.title.clone();
+            state.active_draft_id = draft_id.clone();
+        }
+        context.notify_host_wakeup();
+        events.push(PushEvent::new(
+            "project.changed",
+            json!({
+                "activeProject": {
+                    "projectId": project.project_id,
+                    "folderId": project.folder_id,
+                    "title": project.title,
+                    "draftId": draft_id,
+                }
+            }),
+        ));
+    } else if !current_project_id.is_empty() {
+        let _ = database.set_setting_text("active_project_id", "");
+        {
+            let mut state = context
+                .session
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.active_project_id.clear();
+            state.active_folder_id.clear();
+            state.active_project_title.clear();
+            state.active_draft_id.clear();
+        }
+        context.notify_host_wakeup();
+        events.push(PushEvent::new(
+            "project.changed",
+            json!({
+                "activeProject": {
+                    "projectId": "",
+                    "folderId": "",
+                    "title": "",
+                    "draftId": "",
+                }
+            }),
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_belongs_to_channel_checks_map_and_ids() {
+        let status = json!({
+            "projectChannelMap": {
+                "proj-1": { "channelId": "chan-a", "accountId": "acc-1" },
+                "proj-2": { "channelId": "chan-b", "accountId": "acc-1" }
+            }
+        });
+        assert!(project_belongs_to_channel(&status, "proj-1", "chan-a"));
+        assert!(!project_belongs_to_channel(&status, "proj-1", "chan-b"));
+        assert!(!project_belongs_to_channel(&status, "proj-missing", "chan-a"));
+        assert!(!project_belongs_to_channel(&status, "", "chan-a"));
+        assert!(!project_belongs_to_channel(&status, "proj-1", ""));
+    }
 }

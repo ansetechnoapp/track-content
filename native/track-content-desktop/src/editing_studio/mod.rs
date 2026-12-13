@@ -50,6 +50,7 @@ mod text_audio_proposals;
 mod text_motion_templates;
 mod text_presets;
 pub mod thumbnail_composer;
+pub mod voice_studio;
 #[cfg(test)]
 pub(crate) use motion_template_builder::MOTION_CATEGORY;
 pub(crate) use motion_template_builder::{build_motion_template_manifest, motion_slug};

@@ -9,6 +9,7 @@ pub mod catalog_cli_stage;
 pub mod catalog_cli_studio;
 pub mod catalog_cli_studio_ext;
 pub mod catalog_cli_tools;
+pub mod catalog_cli_voice;
 pub mod catalog_cli_workspace;
 pub mod catalog_live;
 pub mod catalog_scripts;
@@ -162,6 +163,7 @@ pub fn registry() -> &'static [CommandDescriptor] {
             let mut all = Vec::new();
             all.extend(catalog_cli::cli_commands());
             all.extend(catalog_cli_tools::cli_tools_commands());
+            all.extend(catalog_cli_voice::entries());
             all.extend(catalog_cli_workspace::cli_workspace_commands());
             all.extend(catalog_cli_creators::cli_creators_commands());
             all.extend(catalog_cli_capability_lab::cli_capability_lab_commands());

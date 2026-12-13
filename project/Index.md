@@ -4,14 +4,14 @@ Registre local des dossiers et de leur correspondance avec Track Content Studio 
 
 Le classement par type de contenu est une **vue calculée** de ce registre : l'autorité du type est le champ `Type de contenu` du projet Studio, recopié dans chaque `Info.md`. Aucun dossier-projet n'est déplacé, renommé ou regroupé physiquement selon son type; les dossiers restent des identifiants numériques immuables à la racine. Les paragraphes qui suivent sont rédigés à la main ; tout le reste de la page est généré par `tools/project-dossier-manager.mjs`.
 
-## État du registre — 2026-11-14
+## État du registre — 2026-12-13
 
 | Mesure | Résultat observé |
 |---|---:|
-| Dossiers-projets à la racine | 16 |
+| Dossiers-projets à la racine | 17 |
 | Projets Studio dans la base D1 locale | 16 |
 | Projets CapCut trouvés sur le PC | 36 |
-| Dossiers dont la correspondance Studio est documentée | 16 |
+| Dossiers dont la correspondance Studio est documentée | 17 |
 | Dossiers avec un brouillon CapCut lié | 13 |
 | Dossiers dont le type de contenu est confirmé | 7 |
 
@@ -44,6 +44,7 @@ Les tables « Dossiers locaux », « Répertoire par type », « Projets Studio 
 | [00000015](./00000015/Info.md) | `Les mots prennent le rythme` | Démonstration | `projet-67646b26-ebf9-4cc2-8572-e635d36b6073` | `223E5020-29C4-4913-9620-855C86DB224A` | Studio ↔ CapCut vérifiée; création locale par script |
 | [00000016](./00000016/Info.md) | `L'énigme de Chevaline : 8 minutes, 25 douilles, 0 mobile` | Récit documentaire | `projet-93c33ff9-7199-4c6b-9bac-4342b2502069` | `0A6785C7-AD27-4875-83E4-18B98475B878` | Studio ↔ CapCut vérifiée; création locale par script |
 
+| [00000017](./00000017/Info.md) | `EP01 — ASML : Le monopole invisible de l'IA` | Non classé | `projet-495c77b5-9bb0-400f-a755-23a2c328536b` | `À renseigner` | Natif Desktop (création locale Rust) |
 ## Répertoire par type
 
 Vue générée à partir de la colonne « Type de contenu » ci-dessus; elle n’implique aucun déplacement de dossier.
@@ -85,8 +86,8 @@ Après toute modification, vérifier que chaque dossier apparaît une seule fois
 
 ## Compteur de dossiers
 
-- Dernier identifiant attribué : `00000016`
-- Prochain identifiant : `00000017`
+- Dernier identifiant attribué : `00000017`
+- Prochain identifiant : `00000018`
 
 Calcul : `prochain = max(dernier identifiant attribué, plus grand identifiant de dossier existant) + 1`. Le compteur ne baisse jamais, même si un dossier manque; les numéros archivés restent réservés.
 
