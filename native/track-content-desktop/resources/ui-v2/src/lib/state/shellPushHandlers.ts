@@ -11,6 +11,7 @@ import { creatorsRadar } from '../creatorsRadar.svelte';
 import { autopilot } from '../autopilot.svelte';
 import { capabilityLab } from '../capabilityLab.svelte';
 import { workspaceHub } from '../workspaceHub.svelte';
+import { channelPlan } from '../channelPlan.svelte';
 
 export interface AgentMessageEntry {
   message_id?: string;
@@ -74,6 +75,10 @@ export function applyShellPushEvent(
   }
   if (event === 'niche_forge.updated') {
     activePlanner.applyForgePush(payload);
+    return;
+  }
+  if (event === 'channel_plan.updated') {
+    channelPlan.applyPush(payload);
     return;
   }
   if (event === 'workspace.changed') {

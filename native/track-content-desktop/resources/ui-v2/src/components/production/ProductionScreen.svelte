@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { app } from '../../lib/state.svelte';
+  import { activePlanner } from '../../lib/activePlanner.svelte';
   import { production, type ProductionStage } from '../../lib/production.svelte';
   import AsyncView from '../AsyncView.svelte';
   import ProductionRecipeStep from './ProductionRecipeStep.svelte';
@@ -13,6 +14,11 @@
   let activeSection = $state<'radar' | 'workshop'>('workshop');
 
   const loadCreatorsRadar = () => import('./CreatorsRadarView.svelte');
+
+  function openUnifiedPlanner(mode: 'channel' | 'plan'): void {
+    activePlanner.setWorkspaceMode(mode);
+    app.openScreen('planner_canvas');
+  }
 
   const STEPS: Array<{ index: ProductionStage; num: string; label: string }> = [
     { index: 0, num: '01', label: 'Profil' },
@@ -57,10 +63,10 @@
   {:else}
     <div class="page-header prod-header">
       <div>
-        <div class="panel-eyebrow">ATELIER NATIF · NOUVELLE PRODUCTION</div>
+        <div class="panel-eyebrow">PRESETS DE DÉMARRAGE · RECETTES DE SECOURS</div>
         <h1 class="page-title">Choisir une recette et préparer son plan</h1>
         <p class="page-sub">
-          Prépare la recette et le plan pour le projet actif, lance les contrôles locaux, valide la revue humaine puis poursuis dans Scripts agents ou le Studio.
+          Presets rapides de démarrage si la niche n'a pas encore son Plan Chaîne ou son Gabarit compilé. Pour planifier une série et lancer un montage vivant suivi par l'agent, utilise le Cockpit Plan Chaîne / Plan Projet.
         </p>
       </div>
 
@@ -76,6 +82,21 @@
         </div>
         <button class="btn small" onclick={openProjectsSelector}>
           Changer de projet actif…
+        </button>
+      </div>
+    </div>
+
+    <div class="prod-unified-bridge">
+      <div class="prod-unified-copy">
+        <strong>Cockpit unifié (recommandé)</strong>
+        <span>Planifie tes futurs sujets dans le Plan Chaîne et lance-les en 1 clic vers un Plan Projet vivant sur la Toile.</span>
+      </div>
+      <div class="prod-unified-actions">
+        <button type="button" class="btn small primary" onclick={() => openUnifiedPlanner('channel')}>
+          Ouvrir Plan Chaîne
+        </button>
+        <button type="button" class="btn small" onclick={() => openUnifiedPlanner('plan')}>
+          Ouvrir Plan Projet
         </button>
       </div>
     </div>
@@ -185,6 +206,34 @@
     padding: 9px 12px;
     border-radius: 8px;
     font-size: 12.5px;
+  }
+  .prod-unified-bridge {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    border-radius: var(--radius-card);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+  }
+  .prod-unified-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  .prod-unified-copy strong {
+    color: var(--text-primary);
+    font-size: 12.5px;
+  }
+  .prod-unified-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
   }
   .prod-banner.error {
     background: color-mix(in srgb, var(--error) 16%, transparent);

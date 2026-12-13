@@ -71,6 +71,7 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
             let (channel, request) = read_request(rest)?;
             let style = store.save_style(channel.as_deref(), &request).map_err(display_error)?;
             notify_updated(&store)?;
+            notify_workspace_changed()?;
             print(&style)
         }
         [section, action, rest @ ..] if section == "skills" && action == "list" => {
@@ -89,11 +90,13 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
             let (channel, request) = read_request(rest)?;
             let skill = store.upsert_skill(channel.as_deref(), &request).map_err(display_error)?;
             notify_updated(&store)?;
+            notify_workspace_changed()?;
             print(&skill)
         }
         [section, action, skill_id] if section == "skills" && action == "delete" => {
             let deleted = store.delete_skill(skill_id).map_err(display_error)?;
             notify_updated(&store)?;
+            notify_workspace_changed()?;
             print(&deleted)
         }
         [section, action, rest @ ..] if section == "template" && action == "get" => {
@@ -183,6 +186,12 @@ fn read_request(args: &[String]) -> Result<(Option<String>, Value), String> {
 fn notify_updated(store: &NicheForgeStore) -> Result<(), String> {
     let summary = store.summary_json(None).map_err(display_error)?;
     crate::ui_bridge::cli_notify::notify_event("niche_forge.updated", summary);
+    Ok(())
+}
+
+fn notify_workspace_changed() -> Result<(), String> {
+    let workspace = crate::workspace_hub::bootstrap_summary_json()?;
+    crate::ui_bridge::cli_notify::notify_event("workspace.changed", workspace);
     Ok(())
 }
 

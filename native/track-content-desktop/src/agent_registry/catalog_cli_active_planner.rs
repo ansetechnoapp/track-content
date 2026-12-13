@@ -1,4 +1,4 @@
-//! Registre SSOT des 10 commandes CLI `cli.active_planner.*` (parité RPC 1:1).
+//! Registre SSOT des 18 commandes CLI `cli.active_planner.*` (parité RPC 1:1).
 
 use super::catalog_cli::cli;
 use super::{Category, CommandDescriptor, Domain, HumanGate, RiskLevel};
@@ -254,6 +254,182 @@ pub fn cli_active_planner_commands() -> Vec<CommandDescriptor> {
             ),
             "active_planner.receipts",
         ),
+        with_rpc(
+            cli(
+                "cli.active_planner.project_skills_list",
+                Runs,
+                Inspect,
+                "Skills projet",
+                "Lister les skills projet (couche 2) d'un projet.",
+                "active-planner project-skills list <project-id> [--phase <phase>] [--enabled-only]",
+                &["active-planner project-skills list"],
+                KEYWORDS,
+                None,
+                R::Read,
+                H::None,
+                true,
+                false,
+                &[],
+                &[],
+                &["cli.active_planner.show"],
+                "track-content-desktop active-planner project-skills list project-id --enabled-only",
+            ),
+            "active_planner.project_skills.list",
+        ),
+        with_rpc(
+            cli(
+                "cli.active_planner.project_skills_upsert",
+                Runs,
+                Category::Edit,
+                "Enregistrer skill projet",
+                "Créer ou mettre à jour un skill projet (couche 2).",
+                "active-planner project-skills upsert <project-id> <request.json>",
+                &["active-planner project-skills upsert"],
+                KEYWORDS,
+                Some("active-planner-project-skill-request.v1"),
+                R::Write,
+                H::None,
+                false,
+                false,
+                &[],
+                &[],
+                &["cli.active_planner.project_skills_list"],
+                "track-content-desktop active-planner project-skills upsert project-id skill.json",
+            ),
+            "active_planner.project_skills.upsert",
+        ),
+        with_rpc(
+            cli(
+                "cli.active_planner.project_skills_delete",
+                Runs,
+                Category::Edit,
+                "Supprimer skill projet",
+                "Supprimer un skill projet (couche 2).",
+                "active-planner project-skills delete <project-id> <skill-id-or-slug>",
+                &["active-planner project-skills delete"],
+                KEYWORDS,
+                None,
+                R::Write,
+                H::None,
+                false,
+                false,
+                &[],
+                &[],
+                &["cli.active_planner.project_skills_list"],
+                "track-content-desktop active-planner project-skills delete project-id my-skill",
+            ),
+            "active_planner.project_skills.delete",
+        ),
+        with_rpc(
+            cli(
+                "cli.active_planner.project_skills_promote",
+                Runs,
+                Category::Edit,
+                "Promouvoir skill projet",
+                "Promouvoir un skill projet vers un Niche Skill de la chaîne.",
+                "active-planner project-skills promote <project-id> <skill-id-or-slug> [<request.json>]",
+                &["active-planner project-skills promote"],
+                KEYWORDS,
+                Some("active-planner-promote-skill-request.v1"),
+                R::Write,
+                H::None,
+                false,
+                false,
+                &[],
+                &[],
+                &["cli.active_planner.project_skills_list"],
+                "track-content-desktop active-planner project-skills promote project-id my-skill",
+            ),
+            "active_planner.project_skills.promote",
+        ),
+        with_rpc(
+            cli(
+                "cli.active_planner.effective_skill",
+                Runs,
+                Inspect,
+                "Skill effectif",
+                "Résoudre le skill effectif fusionné (Global -> Chaîne -> Projet) pour une étape.",
+                "active-planner effective-skill <project-id> <step-id-or-key>",
+                &["active-planner effective-skill"],
+                KEYWORDS,
+                None,
+                R::Read,
+                H::None,
+                true,
+                false,
+                &[],
+                &[],
+                &["cli.active_planner.next"],
+                "track-content-desktop active-planner effective-skill project-id step-key",
+            ),
+            "active_planner.effective_skill",
+        ),
+        with_rpc(
+            cli(
+                "cli.active_planner.update_step",
+                Runs,
+                Category::Edit,
+                "Affiner étape",
+                "Affiner une étape active ou à venir du plan projet.",
+                "active-planner update-step <project-id> <step-id-or-key> <request.json>",
+                &["active-planner update-step"],
+                KEYWORDS,
+                Some("active-planner-update-step-request.v1"),
+                R::Write,
+                H::None,
+                false,
+                false,
+                &[],
+                &[],
+                &["cli.active_planner.show"],
+                "track-content-desktop active-planner update-step project-id step-key update.json",
+            ),
+            "active_planner.update_step",
+        ),
+        with_rpc(
+            cli(
+                "cli.active_planner.reopen_step",
+                Runs,
+                Category::Edit,
+                "Rouvrir étape",
+                "Rouvrir transactionnellement une étape clôturée ou bloquée.",
+                "active-planner reopen-step <project-id> <step-id-or-key> <request.json>",
+                &["active-planner reopen-step"],
+                KEYWORDS,
+                Some("active-planner-reopen-step-request.v1"),
+                R::Write,
+                H::None,
+                false,
+                false,
+                &[],
+                &[],
+                &["cli.active_planner.show"],
+                "track-content-desktop active-planner reopen-step project-id step-key reopen.json",
+            ),
+            "active_planner.reopen_step",
+        ),
+        with_rpc(
+            cli(
+                "cli.active_planner.promote_step",
+                Runs,
+                Category::Edit,
+                "Promouvoir étape",
+                "Promouvoir une étape du plan projet vers le gabarit de la chaîne.",
+                "active-planner promote-step <project-id> <step-id-or-key> [<request.json>]",
+                &["active-planner promote-step"],
+                KEYWORDS,
+                Some("active-planner-promote-step-request.v1"),
+                R::Write,
+                H::None,
+                false,
+                false,
+                &[],
+                &[],
+                &["cli.active_planner.show"],
+                "track-content-desktop active-planner promote-step project-id step-key",
+            ),
+            "active_planner.promote_step",
+        ),
     ]
 }
 
@@ -263,7 +439,7 @@ mod tests {
     use crate::agent_registry::Domain;
 
     #[test]
-    fn ten_cli_commands_have_exact_rpc_parity_and_schema_ids() {
+    fn eighteen_cli_commands_have_exact_rpc_parity_and_schema_ids() {
         let commands = cli_active_planner_commands();
         let expected = [
             ("status", "active_planner.status", None),
@@ -292,6 +468,34 @@ mod tests {
             ),
             ("skip", "active_planner.skip", None),
             ("receipts", "active_planner.receipts", None),
+            ("project_skills_list", "active_planner.project_skills.list", None),
+            (
+                "project_skills_upsert",
+                "active_planner.project_skills.upsert",
+                Some("active-planner-project-skill-request.v1"),
+            ),
+            ("project_skills_delete", "active_planner.project_skills.delete", None),
+            (
+                "project_skills_promote",
+                "active_planner.project_skills.promote",
+                Some("active-planner-promote-skill-request.v1"),
+            ),
+            ("effective_skill", "active_planner.effective_skill", None),
+            (
+                "update_step",
+                "active_planner.update_step",
+                Some("active-planner-update-step-request.v1"),
+            ),
+            (
+                "reopen_step",
+                "active_planner.reopen_step",
+                Some("active-planner-reopen-step-request.v1"),
+            ),
+            (
+                "promote_step",
+                "active_planner.promote_step",
+                Some("active-planner-promote-step-request.v1"),
+            ),
         ];
         assert_eq!(commands.len(), expected.len());
         for (command, (suffix, rpc, schema)) in commands.iter().zip(expected) {
@@ -329,7 +533,7 @@ mod tests {
     }
 
     #[test]
-    fn four_v1_schemas_are_referenced_by_the_ten_commands() {
+    fn nine_v1_schemas_are_referenced_by_the_eighteen_commands() {
         let mut schemas: Vec<String> = cli_active_planner_commands()
             .into_iter()
             .filter_map(|command| command.schema_id)
@@ -342,6 +546,11 @@ mod tests {
                 "active-planner-complete-request.v1".to_owned(),
                 "active-planner-init-request.v1".to_owned(),
                 "active-planner-insert-step-request.v1".to_owned(),
+                "active-planner-project-skill-request.v1".to_owned(),
+                "active-planner-promote-skill-request.v1".to_owned(),
+                "active-planner-promote-step-request.v1".to_owned(),
+                "active-planner-reopen-step-request.v1".to_owned(),
+                "active-planner-update-step-request.v1".to_owned(),
             ]
         );
     }

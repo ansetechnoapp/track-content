@@ -2,6 +2,7 @@ import { bridge } from './ipc';
 import { app } from './state.svelte';
 import { studio } from './studio.svelte';
 import { workspaceHub } from './workspaceHub.svelte';
+import { channelPlan } from './channelPlan.svelte';
 import { autopilot, type DecisionResolvePayload } from './autopilot.svelte';
 
 export interface AutoCheckSpec {
@@ -149,8 +150,77 @@ export interface NicheSkillRecord {
   parameters: unknown;
   allowedCommands: string[];
   autoChecks: AutoCheckSpec[];
+  extendsGlobalSkills?: string[];
   priority: number;
   enabled: boolean;
+}
+
+export interface ProjectSkillRecord {
+  projectSkillId: string;
+  accountId: string;
+  channelId: string;
+  projectId: string;
+  slug: string;
+  scopeKind: 'project' | 'phase' | 'step' | string;
+  scopeValue: string;
+  baseNicheSkillSlug: string | null;
+  title: string;
+  objective: string;
+  rulesAdd: string[];
+  rulesReplace: string[];
+  parametersOverride: unknown;
+  allowedCommandsAdd: string[];
+  autoChecksOverride: AutoCheckSpec[];
+  origin: 'topic_seed' | 'agent_discovered' | 'human_decision' | string;
+  originDecisionId: string | null;
+  promotedToNicheSkillId: string | null;
+  priority: number;
+  enabled: boolean;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface EffectiveRuleItem {
+  text: string;
+  source: 'niche' | 'project' | 'human_decision' | string;
+  sourceId: string;
+}
+
+export interface GlobalSkillHintDigest {
+  id: string;
+  section: string;
+  title: string;
+  summary: string;
+  useWhen: string;
+}
+
+export interface EffectiveStepSkill {
+  projectId: string;
+  stepId: string;
+  stepKey: string;
+  phase: string;
+  baseNicheSkillSlug: string | null;
+  baseNicheSkillTitle: string | null;
+  objective: string;
+  globalHints: GlobalSkillHintDigest[];
+  rules: EffectiveRuleItem[];
+  parameters: unknown;
+  allowedCommands: string[];
+  autoChecks: AutoCheckSpec[];
+  appliedProjectSkillIds: string[];
+  appliedProjectSkillSlugs: string[];
+}
+
+export interface PromoteSkillReport {
+  projectSkill: ProjectSkillRecord;
+  nicheSkill: NicheSkillRecord;
+  createdNewNicheSkill: boolean;
+}
+
+export interface PromoteStepReport {
+  step: ActivePlanStepRecord;
+  template: NichePlanTemplate;
+  createdNewTemplateStep: boolean;
 }
 
 export interface PlannerCreator {
@@ -259,13 +329,18 @@ class ActivePlannerStore {
   creators = $state<PlannerCreator[]>([]);
   selectedNodeId = $state<string | null>(null);
   viewMode = $state<'canvas' | 'list'>('canvas');
-  workspaceMode = $state<'plan' | 'forge'>('plan');
+  workspaceMode = $state<'channel' | 'forge' | 'plan'>('plan');
   studyPack = $state<NicheStudyPack | null>(null);
   template = $state<NichePlanTemplate | null>(null);
   batchImportReport = $state<BatchImportReport | null>(null);
   importingChannels = $state(false);
   compilingTemplate = $state(false);
-  syncingDna = $state(false);
+  projectSkills = $state<ProjectSkillRecord[]>([]);
+  selectedEffectiveSkill = $state<EffectiveStepSkill | null>(null);
+  loadingEffectiveSkill = $state(false);
+  reopeningStepId = $state<string | null>(null);
+  promotingStepId = $state<string | null>(null);
+  promotingSkillId = $state<string | null>(null);
   followAgent = $state(true);
   focusRequestSeq = $state(0);
   loading = $state(false);
@@ -274,6 +349,7 @@ class ActivePlannerStore {
 
   private loadSequence = 0;
   private forgeSequence = 0;
+  private effectiveSequence = 0;
   private activeChannelId = '';
   private activeProjectId = '';
   private pushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -341,6 +417,8 @@ class ActivePlannerStore {
       this.studyPack = null;
       this.template = null;
       this.batchImportReport = null;
+      this.projectSkills = [];
+      this.selectedEffectiveSkill = null;
       this.loading = false;
       this.error = '';
     }
@@ -372,12 +450,21 @@ class ActivePlannerStore {
       this.forgeSkills = asList<NicheSkillRecord>(skills, 'skills');
       this.creators = asList<PlannerCreator>(creators, 'creators');
       const targetProjectId = selectedProjectId || status?.activePlan?.projectId || '';
-      if (targetProjectId && status?.activePlan) {
-        const detail = await bridge.call<ActivePlanDetail>('active_planner.show', {
-          projectId: targetProjectId,
-        });
+      if (targetProjectId) {
+        const [detail, projectSkillsRaw] = await Promise.all([
+          status?.activePlan
+            ? bridge.call<ActivePlanDetail>('active_planner.show', { projectId: targetProjectId })
+            : Promise.resolve(null),
+          bridge
+            .call<{ projectSkills?: ProjectSkillRecord[] } | ProjectSkillRecord[]>(
+              'active_planner.project_skills.list',
+              { projectId: targetProjectId, enabledOnly: false },
+            )
+            .catch(() => []),
+        ]);
         if (sequence !== this.loadSequence) return;
         this.detail = detail ?? null;
+        this.projectSkills = asList<ProjectSkillRecord>(projectSkillsRaw, 'projectSkills');
         // La toile reste dégagée au chargement : le tiroir ne s'ouvre qu'au clic.
         const steps = this.detail?.steps ?? [];
         if (
@@ -386,9 +473,14 @@ class ActivePlannerStore {
           !steps.some((step) => step.stepId === this.selectedNodeId)
         ) {
           this.selectedNodeId = null;
+          this.selectedEffectiveSkill = null;
+        } else if (this.selectedStep) {
+          void this.loadEffectiveSkill(targetProjectId, this.selectedStep.stepKey);
         }
       } else {
         this.detail = null;
+        this.projectSkills = [];
+        this.selectedEffectiveSkill = null;
       }
       if (sequence !== this.loadSequence) return;
       if (targetProjectId && autopilot.activeRun?.projectId !== targetProjectId) {
@@ -404,9 +496,140 @@ class ActivePlannerStore {
     }
   }
 
-  setWorkspaceMode(mode: 'plan' | 'forge'): void {
+  setWorkspaceMode(mode: 'channel' | 'forge' | 'plan'): void {
     this.workspaceMode = mode;
     if (mode === 'forge') void this.loadForgeDetails().catch(() => undefined);
+    if (mode === 'channel') void channelPlan.loadBoard({ quiet: true }).catch(() => undefined);
+  }
+
+  projectSkillsForStep(step: ActivePlanStepRecord): ProjectSkillRecord[] {
+    return this.projectSkills.filter(
+      (skill) =>
+        skill.enabled &&
+        (skill.scopeKind === 'project' ||
+          (skill.scopeKind === 'phase' && skill.scopeValue === step.phase) ||
+          (skill.scopeKind === 'step' && skill.scopeValue === step.stepKey)),
+    );
+  }
+
+  hasRevisionsForStep(stepId: string): boolean {
+    return this.receipts.some(
+      (receipt) =>
+        receipt.stepId === stepId &&
+        (receipt.outcome === 'reopened' || receipt.outcome === 'refined'),
+    );
+  }
+
+  async loadEffectiveSkill(projectId: string, stepRef: string): Promise<void> {
+    if (!projectId || !stepRef) {
+      this.selectedEffectiveSkill = null;
+      return;
+    }
+    const sequence = ++this.effectiveSequence;
+    this.loadingEffectiveSkill = true;
+    try {
+      const effective = await bridge.call<EffectiveStepSkill>('active_planner.effective_skill', {
+        projectId,
+        stepKey: stepRef,
+      });
+      if (sequence !== this.effectiveSequence) return;
+      this.selectedEffectiveSkill = effective ?? null;
+    } catch {
+      if (sequence === this.effectiveSequence) {
+        this.selectedEffectiveSkill = null;
+      }
+    } finally {
+      if (sequence === this.effectiveSequence) {
+        this.loadingEffectiveSkill = false;
+      }
+    }
+  }
+
+  async reopenStep(stepKey: string, reason: string): Promise<boolean> {
+    const projectId = this.plan?.projectId || app.activeProject.projectId;
+    if (!projectId) return false;
+    this.reopeningStepId = stepKey;
+    try {
+      await bridge.call('active_planner.reopen_step', {
+        projectId,
+        stepKey,
+        reason: reason.trim() || 'Amélioration demandée depuis la Toile',
+      });
+      await this.loadForContext(projectId, { quiet: true });
+      app.notify('success', 'Étape rouverte pour amélioration.');
+      return true;
+    } catch (error) {
+      this.notifyError(error);
+      return false;
+    } finally {
+      this.reopeningStepId = null;
+    }
+  }
+
+  async promoteStepToTemplate(stepKey: string): Promise<boolean> {
+    const projectId = this.plan?.projectId || app.activeProject.projectId;
+    if (!projectId) return false;
+    this.promotingStepId = stepKey;
+    try {
+      const report = await bridge.call<PromoteStepReport>('active_planner.promote_step', {
+        projectId,
+        stepKey,
+        useEffectiveChecks: true,
+      });
+      await this.loadForContext(projectId, { quiet: true });
+      await this.loadForgeDetails();
+      app.notify(
+        'success',
+        report.createdNewTemplateStep
+          ? 'Étape ajoutée au Gabarit de la chaîne.'
+          : 'Étape mise à jour dans le Gabarit de la chaîne.',
+      );
+      return true;
+    } catch (error) {
+      this.notifyError(error);
+      return false;
+    } finally {
+      this.promotingStepId = null;
+    }
+  }
+
+  async promoteProjectSkillToNiche(skillIdOrSlug: string, phase?: string): Promise<boolean> {
+    const projectId = this.plan?.projectId || app.activeProject.projectId;
+    if (!projectId) return false;
+    this.promotingSkillId = skillIdOrSlug;
+    try {
+      const report = await bridge.call<PromoteSkillReport>('active_planner.project_skills.promote', {
+        projectId,
+        projectSkillId: skillIdOrSlug,
+        ...(phase ? { phase } : {}),
+      });
+      await this.loadForContext(projectId, { quiet: true });
+      await this.loadForgeDetails();
+      app.notify(
+        'success',
+        report.createdNewNicheSkill
+          ? 'Skill projet promu vers la Chaîne.'
+          : 'Skill Chaîne enrichi depuis le Skill projet.',
+      );
+      return true;
+    } catch (error) {
+      this.notifyError(error);
+      return false;
+    } finally {
+      this.promotingSkillId = null;
+    }
+  }
+
+  async openProjectPlan(projectId: string): Promise<void> {
+    if (!projectId) return;
+    if (projectId !== app.activeProject.projectId) {
+      await bridge.call('projects.activate', { projectId });
+      await app.bootstrap();
+    }
+    this.workspaceMode = 'plan';
+    this.selectedNodeId = null;
+    this.selectedEffectiveSkill = null;
+    await this.loadForContext(projectId, { quiet: false });
   }
 
   private activeChannelIdNow(): string {
@@ -486,21 +709,6 @@ class ActivePlannerStore {
       this.notifyError(error);
     } finally {
       this.compilingTemplate = false;
-    }
-  }
-
-  async syncDnaFromStyle(): Promise<void> {
-    const channelId = this.activeChannelIdNow();
-    if (!channelId) return;
-    this.syncingDna = true;
-    try {
-      await bridge.call('niche_forge.sync_dna', { channelId });
-      await this.reloadForge(channelId);
-      app.notify('success', 'ADN de la niche synchronisé avec le Style et les Skills actifs.');
-    } catch (error) {
-      this.notifyError(error);
-    } finally {
-      this.syncingDna = false;
     }
   }
 

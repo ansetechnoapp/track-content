@@ -145,7 +145,7 @@ fn load_studio_view_overrides(database: &Database) -> Value {
         .unwrap_or_else(|| json!({}))
 }
 
-pub(super) fn build_bootstrap_payload(
+pub(crate) fn build_bootstrap_payload(
     context: &BridgeContext,
 ) -> Result<Value, (&'static str, String)> {
     let database = Database::open().map_err(|error| ("db_open_failed", error))?;

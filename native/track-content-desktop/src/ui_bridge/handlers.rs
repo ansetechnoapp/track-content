@@ -12,6 +12,7 @@ mod shell_handlers;
 mod studio_dispatch;
 
 pub(super) use projects_handlers::{load_project_lists, project_title_for};
+pub(super) use shell_handlers::build_bootstrap_payload;
 
 use super::browser::{BrowserUiCommand, SharedBrowserHostState};
 use super::hyperframes::SharedHyperframesHostState;
@@ -431,6 +432,15 @@ pub fn dispatch(request: &RpcRequest, context: &BridgeContext) -> (RpcResponse, 
                         Err((
                             "unknown_method",
                             format!("Méthode du planificateur actif inconnue : {m}"),
+                        ))
+                    })
+            }
+            m if m.starts_with("channel_plan.") => {
+                super::channel_plan::dispatch(m, &request.params, context, &mut events)
+                    .unwrap_or_else(|| {
+                        Err((
+                            "unknown_method",
+                            format!("Méthode du plan de chaîne inconnue : {m}"),
                         ))
                     })
             }

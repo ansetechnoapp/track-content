@@ -42,10 +42,37 @@ impl ActivePlannerStore {
             });
 
         let style_hints = self.style_hints(&context, &plan)?;
-        let niche_skill = current
-            .map(|step| self.skill_digest(&plan, step))
-            .transpose()?
-            .flatten();
+        let effective = current
+            .map(|step| self.resolve_for_step(&plan, step))
+            .transpose()?;
+        let niche_skill = effective.as_ref().and_then(|eff| {
+            if eff.base_niche_skill_slug.is_none() && eff.applied_project_skill_ids.is_empty() {
+                None
+            } else {
+                Some(MissionSkillDigest {
+                    slug: eff
+                        .base_niche_skill_slug
+                        .clone()
+                        .or_else(|| eff.applied_project_skill_slugs.first().cloned())
+                        .unwrap_or_else(|| "project-overlay".to_owned()),
+                    title: eff
+                        .base_niche_skill_title
+                        .clone()
+                        .unwrap_or_else(|| "Overlay Projet".to_owned()),
+                    objective: clip(&eff.objective, 180),
+                    rules: eff.rules.iter().map(|r| clip(&r.text, 160)).collect(),
+                    parameters: eff.parameters.clone(),
+                })
+            }
+        });
+        let global_skill_hints = effective
+            .as_ref()
+            .map(|eff| eff.global_hints.clone())
+            .unwrap_or_default();
+        let applied_project_skill_ids = effective
+            .as_ref()
+            .map(|eff| eff.applied_project_skill_ids.clone())
+            .unwrap_or_default();
 
         let previous = current.and_then(|step| previous_step_context(&steps, step));
 
@@ -80,15 +107,29 @@ impl ActivePlannerStore {
 
             niche_skill,
 
+            global_skill_hints,
+
+            applied_project_skill_ids,
+
             style_hints,
 
-            allowed_commands: current
-                .map(|step| step.allowed_commands.clone())
-                .unwrap_or_default(),
+            allowed_commands: effective
+                .as_ref()
+                .map(|eff| eff.allowed_commands.clone())
+                .unwrap_or_else(|| {
+                    current
+                        .map(|step| step.allowed_commands.clone())
+                        .unwrap_or_default()
+                }),
 
-            auto_checks: current
-                .map(|step| step.auto_checks.clone())
-                .unwrap_or_default(),
+            auto_checks: effective
+                .as_ref()
+                .map(|eff| eff.auto_checks.clone())
+                .unwrap_or_else(|| {
+                    current
+                        .map(|step| step.auto_checks.clone())
+                        .unwrap_or_default()
+                }),
 
             previous_step_summary: previous,
 
@@ -157,37 +198,6 @@ impl ActivePlannerStore {
             thumbnail_max_words: 4,
             avoid_rules: dna.avoid_rules.into_iter().take(5).collect(),
         })
-    }
-
-    fn skill_digest(
-        &self,
-
-        plan: &ActivePlanRecord,
-
-        step: &ActivePlanStepRecord,
-    ) -> PlannerResult<Option<MissionSkillDigest>> {
-        let Some(slug) = step.skill_slug.as_deref() else {
-            return Ok(None);
-        };
-        let skills = self
-            .forge
-            .skills_list(Some(&plan.channel_id), None, true)
-            .map_err(super::from_forge)?;
-        let Some(skill) = skills.into_iter().find(|skill| skill.slug == slug) else {
-            return Ok(None);
-        };
-        Ok(Some(MissionSkillDigest {
-            slug: skill.slug,
-            title: clip(&skill.title, 100),
-            objective: clip(&skill.objective, 400),
-            rules: skill
-                .rules
-                .iter()
-                .take(6)
-                .map(|rule| clip(rule, 240))
-                .collect(),
-            parameters: skill.parameters,
-        }))
     }
 
     fn pending_decisions(&self, project_id: &str) -> PlannerResult<Vec<PendingDecisionSummary>> {
@@ -283,6 +293,9 @@ fn fit_budget(packet: &mut MissionPacket) -> PlannerResult<()> {
             if serialized_len(packet)? <= MISSION_BUDGET_BYTES {
                 return Ok(());
             }
+        }
+        if packet.global_skill_hints.pop().is_some() {
+            continue;
         }
         if let Some(skill) = packet.niche_skill.as_mut()
             && shrink_value(&mut skill.parameters)

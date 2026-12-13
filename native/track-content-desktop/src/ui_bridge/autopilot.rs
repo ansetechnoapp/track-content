@@ -95,10 +95,23 @@ pub fn dispatch(
             }),
         "autopilot.decisions.resolve" => {
             required_string(params, &["decisionId", "decision_id"]).and_then(|decision_id| {
-                store
+                let mut resolution_struct = store
                     .resolve_decision(&decision_id, &request_payload(params))
-                    .map_err(rpc_error)
-                    .and_then(to_json)
+                    .map_err(rpc_error)?;
+                if let Some(candidate) = resolution_struct.project_skill_candidate.as_ref() {
+                    let mut planner = crate::active_planner::store::ActivePlannerStore::open()
+                        .map_err(|err| (err.code, err.message))?;
+                    planner
+                        .capture_project_skill_from_decision(candidate)
+                        .map_err(|err| (err.code, err.message))?;
+                    resolution_struct.project_skill_saved = true;
+                    if let Ok(summary) = planner.status(None)
+                        && let Ok(val) = serde_json::to_value(summary)
+                    {
+                        events.push(PushEvent::new("active_planner.updated", val));
+                    }
+                }
+                to_json(resolution_struct)
                     .and_then(|resolution| {
                         let directive_saved = resolution
                             .get("directiveSaved")

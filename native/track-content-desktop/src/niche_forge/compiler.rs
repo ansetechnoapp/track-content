@@ -310,6 +310,27 @@ struct TemplateRequest {
     steps: Vec<PlanTemplateStep>,
 }
 
+fn validate_single_template_step(mut step: PlanTemplateStep) -> ForgeResult<PlanTemplateStep> {
+    step.step_key = validate_slug(&step.step_key, "stepKey")?;
+    validate_phase(&step.phase)?;
+    step.title = text_between(&step.title, 1, 100, "steps.title")?;
+    step.objective = text_between(&step.objective, 0, 300, "steps.objective")?;
+    if let Some(kind) = &step.decision_kind
+        && !DECISION_KINDS.contains(&kind.as_str())
+    {
+        return Err(ForgeError::invalid(format!(
+            "decisionKind inconnu : {kind}."
+        )));
+    }
+    if let Some(slug) = step.skill_slug.take() {
+        step.skill_slug = Some(validate_slug(&slug, "skillSlug")?);
+    }
+    step.allowed_commands =
+        text_list(&step.allowed_commands, 10, 240, "steps.allowedCommands")?;
+    step.auto_checks = validate_checks(step.auto_checks)?;
+    Ok(step)
+}
+
 fn validate_custom(steps: Vec<PlanTemplateStep>) -> ForgeResult<Vec<PlanTemplateStep>> {
     if !(3..=32).contains(&steps.len()) {
         return Err(ForgeError::invalid(
@@ -318,30 +339,14 @@ fn validate_custom(steps: Vec<PlanTemplateStep>) -> ForgeResult<Vec<PlanTemplate
     }
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::with_capacity(steps.len());
-    for (index, mut step) in steps.into_iter().enumerate() {
-        step.step_key = validate_slug(&step.step_key, "stepKey")?;
+    for (index, step) in steps.into_iter().enumerate() {
+        let mut step = validate_single_template_step(step)?;
         if !seen.insert(step.step_key.clone()) {
             return Err(ForgeError::invalid(format!(
                 "stepKey dupliqué : {}.",
                 step.step_key
             )));
         }
-        validate_phase(&step.phase)?;
-        step.title = text_between(&step.title, 1, 100, "steps.title")?;
-        step.objective = text_between(&step.objective, 0, 300, "steps.objective")?;
-        if let Some(kind) = &step.decision_kind
-            && !DECISION_KINDS.contains(&kind.as_str())
-        {
-            return Err(ForgeError::invalid(format!(
-                "decisionKind inconnu : {kind}."
-            )));
-        }
-        if let Some(slug) = step.skill_slug.take() {
-            step.skill_slug = Some(validate_slug(&slug, "skillSlug")?);
-        }
-        step.allowed_commands =
-            text_list(&step.allowed_commands, 10, 240, "steps.allowedCommands")?;
-        step.auto_checks = validate_checks(step.auto_checks)?;
         step.order_index = index as u32 + 1;
         out.push(step);
     }
@@ -472,5 +477,77 @@ impl NicheForgeStore {
         self.template_for(&context)?.ok_or_else(|| {
             ForgeError::new("template_not_found", "Le gabarit compilé est introuvable.")
         })
+    }
+
+    pub fn upsert_template_step(
+        &mut self,
+        channel_id: Option<&str>,
+        step: PlanTemplateStep,
+        after_step_key: Option<&str>,
+    ) -> ForgeResult<(NichePlanTemplate, bool)> {
+        self.ensure_unlocked()?;
+        let context = self.active_context(channel_id)?;
+        let step = validate_single_template_step(step)?;
+        let mut template = match self.template_for(&context)? {
+            Some(existing) => existing,
+            None => self.compile_template(Some(&context.channel_id), None)?,
+        };
+        let created;
+        if let Some(pos) = template
+            .steps
+            .iter()
+            .position(|existing| existing.step_key == step.step_key)
+        {
+            template.steps[pos] = step;
+            created = false;
+        } else {
+            if template.steps.len() >= 32 {
+                return Err(ForgeError::new(
+                    "template_step_limit_reached",
+                    "Un gabarit de niche ne peut dépasser 32 étapes.",
+                ));
+            }
+            let insert_at = if let Some(anchor) = after_step_key.map(str::trim).filter(|s| !s.is_empty()) {
+                let anchor_pos = template
+                    .steps
+                    .iter()
+                    .position(|existing| existing.step_key == anchor)
+                    .ok_or_else(|| {
+                        ForgeError::new(
+                            "step_not_found",
+                            format!("Étape d'ancrage introuvable dans le gabarit : {anchor}."),
+                        )
+                    })?;
+                anchor_pos + 1
+            } else if let Some(last_same_phase) = template
+                .steps
+                .iter()
+                .rposition(|existing| existing.phase == step.phase)
+            {
+                last_same_phase + 1
+            } else {
+                template.steps.len()
+            };
+            template.steps.insert(insert_at, step);
+            created = true;
+        }
+        for (index, item) in template.steps.iter_mut().enumerate() {
+            item.order_index = index as u32 + 1;
+        }
+        let steps_json = serde_json::to_string(&template.steps).map_err(super::serialization_error)?;
+        let now = now_ms();
+        self.database
+            .connection
+            .execute(
+                "UPDATE niche_plan_templates
+                 SET version=version+1,steps_json=?1,updated_at_ms=?2
+                 WHERE account_id=?3 AND channel_id=?4",
+                params![steps_json, now, context.account_id, context.channel_id],
+            )
+            .map_err(database_error)?;
+        let updated = self.template_for(&context)?.ok_or_else(|| {
+            ForgeError::new("template_not_found", "Le gabarit mis à jour est introuvable.")
+        })?;
+        Ok((updated, created))
     }
 }

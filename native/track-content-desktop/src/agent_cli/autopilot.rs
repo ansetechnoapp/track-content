@@ -86,9 +86,22 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
             if section == "decisions" && action == "resolve" =>
         {
             let request = read_request(path)?;
-            let resolution = store
+            let mut resolution = store
                 .resolve_decision(decision_id, &request)
                 .map_err(display_error)?;
+            if let Some(candidate) = resolution.project_skill_candidate.as_ref() {
+                let mut planner = crate::active_planner::store::ActivePlannerStore::open()
+                    .map_err(|err| err.message)?;
+                planner
+                    .capture_project_skill_from_decision(candidate)
+                    .map_err(|err| err.message)?;
+                resolution.project_skill_saved = true;
+                if let Ok(summary) = planner.status(None)
+                    && let Ok(val) = serde_json::to_value(summary)
+                {
+                    crate::ui_bridge::cli_notify::notify_event("active_planner.updated", val);
+                }
+            }
             notify_updated(&store)?;
             print(&resolution)
         }

@@ -2,17 +2,22 @@
   import { untrack } from 'svelte';
   import Icon from '../Icon.svelte';
   import PlannerCanvasStage from './PlannerCanvasStage.svelte';
+  import PlannerChannelPlanView from './PlannerChannelPlanView.svelte';
   import PlannerNicheForgeView from './PlannerNicheForgeView.svelte';
   import PlannerNodeInspector from './PlannerNodeInspector.svelte';
   import { PHASE_ORDER, phaseMeta } from './plannerCanvasLayout';
   import { activePlanner, NICHE_CORE_ID } from '../../lib/activePlanner.svelte';
+  import { channelPlan } from '../../lib/channelPlan.svelte';
   import { app } from '../../lib/state.svelte';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
   import '../../styles/planner-canvas.css';
+  import '../../styles/planner-channel-plan.css';
 
   const plan = $derived(activePlanner.plan);
-  const isForge = $derived(activePlanner.workspaceMode === 'forge');
-  const showInspector = $derived(!isForge && activePlanner.selectedNodeId !== null);
+  const mode = $derived(activePlanner.workspaceMode);
+  const isChannel = $derived(mode === 'channel');
+  const isForge = $derived(mode === 'forge');
+  const showInspector = $derived(mode === 'plan' && activePlanner.selectedNodeId !== null);
   const channel = $derived(workspaceHub.activeChannel);
   const forgeCreatorCount = $derived(activePlanner.forgeSummary?.creatorCount ?? 0);
   const planStatusLabel = $derived(
@@ -64,6 +69,7 @@
   function refresh(): void {
     void activePlanner.loadForContext(app.activeProject.projectId || undefined, { quiet: false });
     void activePlanner.loadForgeDetails().catch(() => undefined);
+    if (isChannel) void channelPlan.loadBoard({ quiet: false });
   }
 
   $effect(() => {
@@ -96,17 +102,31 @@
     <div class="pc-segmented" role="group" aria-label="Mode de travail">
       <button
         type="button"
-        class:active={!isForge}
-        onclick={() => activePlanner.setWorkspaceMode('plan')}>Plan Vidéo</button
+        class:active={isChannel}
+        onclick={() => activePlanner.setWorkspaceMode('channel')}>Plan Chaîne</button
       >
       <button
         type="button"
         class:active={isForge}
-        onclick={() => activePlanner.setWorkspaceMode('forge')}>Forge de Niche</button
+        onclick={() => activePlanner.setWorkspaceMode('forge')}>Forge &amp; Skills</button
+      >
+      <button
+        type="button"
+        class:active={mode === 'plan'}
+        onclick={() => activePlanner.setWorkspaceMode('plan')}>Plan Projet</button
       >
     </div>
 
-    {#if isForge}
+    {#if isChannel}
+      <div class="pc-pill-progress">
+        <span class="pc-chip">{channelPlan.summary?.totalItems ?? 0} sujet(s)</span>
+        <span class="pc-chip ok">{channelPlan.readyCount} prêt(s)</span>
+        <span class="pc-chip">{channelPlan.inProductionCount} en prod</span>
+        {#if (channelPlan.summary?.openGapsCount ?? 0) > 0}
+          <span class="pc-chip warn">{channelPlan.summary?.openGapsCount ?? 0} gap(s)</span>
+        {/if}
+      </div>
+    {:else if isForge}
       <div class="pc-pill-progress">
         <span
           class="pc-chip"
@@ -122,6 +142,9 @@
             ? 'v' + activePlanner.template.version
             : 'à compiler'}
         </span>
+        {#if activePlanner.forgeStyle}
+          <span class="pc-chip ok">ADN auto-sync</span>
+        {/if}
       </div>
     {:else}
       <div class="pc-pill-progress">
@@ -129,6 +152,9 @@
           {activePlanner.completedCount} / {activePlanner.totalCount} · {activePlanner.progressPct} %
         </span>
         <span class="pc-chip" class:warn={plan?.status === 'waiting_human'}>{planStatusLabel}</span>
+        {#if activePlanner.projectSkills.length > 0}
+          <span class="pc-chip">{activePlanner.projectSkills.length} skill(s) projet</span>
+        {/if}
       </div>
 
       <button
@@ -169,14 +195,16 @@
     </button>
   </header>
 
-  {#if plan && !isForge}
+  {#if plan && mode === 'plan'}
     <div class="pc-progress-rail" aria-hidden="true">
       <div class="pc-progress-rail-fill" style="width:{activePlanner.progressPct}%"></div>
     </div>
   {/if}
 
   <div class="pc-body">
-    {#if isForge}
+    {#if isChannel}
+      <PlannerChannelPlanView />
+    {:else if isForge}
       <PlannerNicheForgeView />
     {:else if activePlanner.viewMode === 'canvas'}
       <PlannerCanvasStage inspectorOpen={showInspector} />
@@ -219,7 +247,7 @@
       </div>
     {/if}
 
-    {#if !plan && !isForge && activePlanner.viewMode === 'canvas'}
+    {#if !plan && mode === 'plan' && activePlanner.viewMode === 'canvas'}
       <div class="pc-empty-card">
         <span class="pc-empty-eyebrow"><Icon name="node" size={12} /> Plan géré automatiquement par l’agent</span>
         <h2 class="pc-empty-title">Aucun plan actif sur ce projet</h2>

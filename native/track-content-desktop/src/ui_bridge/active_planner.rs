@@ -81,6 +81,9 @@ fn handle(
             if report.escalated {
                 emit_autopilot(store, events)?;
             }
+            if report.plan.status == "completed" {
+                emit_channel_plan(events);
+            }
             to_json(report)
         }
         "active_planner.block" => {
@@ -109,6 +112,9 @@ fn handle(
                 .skip_step(&project, &step, reason.as_deref())
                 .map_err(rpc_error)?;
             emit_active_planner(store, events)?;
+            if detail.plan.status == "completed" {
+                emit_channel_plan(events);
+            }
             to_json(detail)
         }
         "active_planner.receipts" => {
@@ -119,6 +125,96 @@ fn handle(
                 .list_receipts(&project, step.as_deref(), limit)
                 .map_err(rpc_error)?;
             Ok(json!({ "receipts": receipts }))
+        }
+        "active_planner.project_skills.list" => {
+            let project = required_string(params, &["projectId", "project_id"])?;
+            let phase = optional_string(params, &["phase"])?;
+            let enabled_only = params
+                .get("enabledOnly")
+                .or_else(|| params.get("enabled_only"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let skills = store
+                .list_project_skills(&project, phase.as_deref(), enabled_only)
+                .map_err(rpc_error)?;
+            Ok(json!({ "projectSkills": skills }))
+        }
+        "active_planner.project_skills.upsert" => {
+            let project = required_string(params, &["projectId", "project_id"])?;
+            let skill = store
+                .upsert_project_skill(&project, &payload)
+                .map_err(rpc_error)?;
+            emit_active_planner(store, events)?;
+            to_json(skill)
+        }
+        "active_planner.project_skills.delete" => {
+            let project = required_string(params, &["projectId", "project_id"])?;
+            let skill_ref = required_string(
+                params,
+                &["projectSkillId", "project_skill_id", "skillId", "skill_id", "slug"],
+            )?;
+            let deleted = store
+                .delete_project_skill(&project, &skill_ref)
+                .map_err(rpc_error)?;
+            emit_active_planner(store, events)?;
+            Ok(deleted)
+        }
+        "active_planner.project_skills.promote" => {
+            let project = required_string(params, &["projectId", "project_id"])?;
+            let skill_ref = required_string(
+                params,
+                &["projectSkillId", "project_skill_id", "skillId", "skill_id", "slug"],
+            )?;
+            let report = store
+                .promote_project_skill_to_niche(&project, &skill_ref, Some(&payload))
+                .map_err(rpc_error)?;
+            emit_active_planner(store, events)?;
+            if let Ok(summary) = store.forge.summary_json(None) {
+                events.push(PushEvent::new("niche_forge.updated", summary));
+            }
+            if let Ok(workspace) = crate::workspace_hub::bootstrap_summary_json() {
+                events.push(PushEvent::new("workspace.changed", workspace));
+            }
+            to_json(report)
+        }
+        "active_planner.effective_skill" => {
+            let project = required_string(params, &["projectId", "project_id"])?;
+            let step = required_string(params, &["stepId", "step_id", "stepKey", "step_key"])?;
+            let effective = store
+                .resolve_effective_skill(&project, &step)
+                .map_err(rpc_error)?;
+            to_json(effective)
+        }
+        "active_planner.update_step" => {
+            let project = required_string(params, &["projectId", "project_id"])?;
+            let step = required_string(params, &["stepId", "step_id", "stepKey", "step_key"])?;
+            let detail = store
+                .update_step(&project, &step, &payload)
+                .map_err(rpc_error)?;
+            emit_active_planner(store, events)?;
+            to_json(detail)
+        }
+        "active_planner.reopen_step" => {
+            let project = required_string(params, &["projectId", "project_id"])?;
+            let step = required_string(params, &["stepId", "step_id", "stepKey", "step_key"])?;
+            let detail = store
+                .reopen_step(&project, &step, &payload)
+                .map_err(rpc_error)?;
+            emit_active_planner(store, events)?;
+            emit_channel_plan(events);
+            to_json(detail)
+        }
+        "active_planner.promote_step" => {
+            let project = required_string(params, &["projectId", "project_id"])?;
+            let step = required_string(params, &["stepId", "step_id", "stepKey", "step_key"])?;
+            let report = store
+                .promote_step_to_template(&project, &step, Some(&payload))
+                .map_err(rpc_error)?;
+            emit_active_planner(store, events)?;
+            if let Ok(summary) = store.forge.summary_json(None) {
+                events.push(PushEvent::new("niche_forge.updated", summary));
+            }
+            to_json(report)
         }
         _ => Err((
             "unknown_method",
@@ -159,13 +255,31 @@ fn request_payload(method: &str, params: &Value) -> Value {
                 "limit",
                 "status",
             ],
-            "active_planner.block" => &[
+            "active_planner.block"
+            | "active_planner.update_step"
+            | "active_planner.reopen_step"
+            | "active_planner.promote_step" => &[
                 "projectId",
                 "project_id",
                 "stepId",
                 "step_id",
                 "stepKey",
                 "step_key",
+                "channelId",
+                "channel_id",
+                "accountId",
+                "account_id",
+                "limit",
+                "status",
+            ],
+            "active_planner.project_skills.promote" => &[
+                "projectId",
+                "project_id",
+                "projectSkillId",
+                "project_skill_id",
+                "skillId",
+                "skill_id",
+                "slug",
                 "channelId",
                 "channel_id",
                 "accountId",
@@ -272,6 +386,14 @@ fn emit_active_planner(
     Ok(())
 }
 
+fn emit_channel_plan(events: &mut Vec<PushEvent>) {
+    if let Ok(store) = crate::channel_plan::store::ChannelPlanStore::open()
+        && let Ok(summary) = store.summary_json(None)
+    {
+        events.push(PushEvent::new("channel_plan.updated", summary));
+    }
+}
+
 fn emit_autopilot(store: &ActivePlannerStore, events: &mut Vec<PushEvent>) -> Result<(), RpcError> {
     let summary = store
         .autopilot
@@ -325,5 +447,37 @@ mod tests {
         );
         assert!(completed.get("stepKey").is_none());
         assert_eq!(completed.get("summary"), Some(&json!("Fait")));
+    }
+
+    #[test]
+    fn flat_rpc_payload_strips_envelopes_for_r1_routes_and_preserves_upsert_slug() {
+        for method in [
+            "active_planner.update_step",
+            "active_planner.reopen_step",
+            "active_planner.promote_step",
+        ] {
+            let out = request_payload(
+                method,
+                &json!({ "projectId": "p1", "stepKey": "s1", "title": "T" }),
+            );
+            assert!(out.get("projectId").is_none());
+            assert!(out.get("stepKey").is_none());
+            assert_eq!(out.get("title"), Some(&json!("T")));
+        }
+
+        let promoted = request_payload(
+            "active_planner.project_skills.promote",
+            &json!({ "projectId": "p1", "slug": "sk1", "phase": "script" }),
+        );
+        assert!(promoted.get("projectId").is_none());
+        assert!(promoted.get("slug").is_none());
+        assert_eq!(promoted.get("phase"), Some(&json!("script")));
+
+        let upserted = request_payload(
+            "active_planner.project_skills.upsert",
+            &json!({ "projectId": "p1", "slug": "sk1", "title": "Sk1" }),
+        );
+        assert!(upserted.get("projectId").is_none());
+        assert_eq!(upserted.get("slug"), Some(&json!("sk1")));
     }
 }

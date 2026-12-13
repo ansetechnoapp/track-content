@@ -8,6 +8,7 @@ pub mod autopilot;
 mod browser_cdp;
 pub mod capability_lab;
 mod catalog;
+pub mod channel_plan;
 pub mod creators_radar;
 mod demo_media;
 mod desktop_data;

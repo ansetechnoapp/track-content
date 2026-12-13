@@ -14,6 +14,10 @@
     "remember_directive": { "type": "boolean" },
     "rememberDirective": { "type": "boolean" },
     "directive_text": { "type": "string", "maxLength": 240 },
-    "directiveText": { "type": "string", "maxLength": 240 }
+    "directiveText": { "type": "string", "maxLength": 240 },
+    "save_as_project_skill": { "type": "boolean" },
+    "saveAsProjectSkill": { "type": "boolean" },
+    "project_skill_scope": { "enum": ["", "phase", "project"] },
+    "projectSkillScope": { "enum": ["", "phase", "project"] }
   }
 }

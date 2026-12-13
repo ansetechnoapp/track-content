@@ -84,6 +84,8 @@ pub struct NicheSkillRecord {
     pub allowed_commands: Vec<String>,
     pub auto_checks: Vec<AutoCheckSpec>,
     pub source_creator_ids: Vec<String>,
+    #[serde(default)]
+    pub extends_global_skills: Vec<String>,
     pub priority: u32,
     pub enabled: bool,
     pub created_at_ms: i64,

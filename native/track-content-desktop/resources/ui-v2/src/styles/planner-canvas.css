@@ -219,3 +219,107 @@
   .pc-edge.active, .pc-edge.skill-flow, .pc-card.is-active, .pc-card.is-waiting { animation: none; }
   .pc-world.animated, .pc-progress-rail-fill, .pc-progress-fill { transition: none; }
 }
+
+/* R3: Micro-badges, provenance G/C/P/H & Actions Plan Vivant */
+.pc-mini-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  font-size: 9px;
+  font-weight: 600;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.pc-mini-tag.human {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.pc-mini-tag.rev {
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.pc-prov-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.pc-prov-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  font-size: 10px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.pc-prov-badge.g {
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+}
+
+.pc-prov-badge.c {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+}
+
+.pc-prov-badge.p {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.pc-prov-badge.h {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.pc-eff-rule {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.pc-skill-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pc-living-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pc-reopen-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+
+.pc-reopen-input {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font-size: 11px;
+}
+
+.pc-reopen-btns {
+  display: flex;
+  gap: 6px;
+}

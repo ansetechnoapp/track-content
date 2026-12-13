@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "channel-plan-launch-request.v1",
+  "title": "Channel plan launch request v1",
+  "description": "Optional request body for `channel-plan launch` and `channel_plan.launch`.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "channelId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "projectId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "projectTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "force": { "type": "boolean" },
+    "agentId": { "type": "string", "maxLength": 120 },
+    "maxAttemptsPerStep": { "type": "integer", "minimum": 1, "maximum": 6 }
+  }
+}

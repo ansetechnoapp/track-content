@@ -85,6 +85,33 @@ CREATE TABLE IF NOT EXISTS active_plan_receipts (
 );
 CREATE INDEX IF NOT EXISTS idx_active_plan_receipts_project
     ON active_plan_receipts(project_id, created_at_ms DESC);
+CREATE TABLE IF NOT EXISTS project_skills (
+    project_skill_id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    slug TEXT NOT NULL,
+    scope_kind TEXT NOT NULL DEFAULT 'project',
+    scope_value TEXT NOT NULL DEFAULT '',
+    base_niche_skill_slug TEXT,
+    title TEXT NOT NULL,
+    objective TEXT NOT NULL DEFAULT '',
+    rules_add_json TEXT NOT NULL DEFAULT '[]',
+    rules_replace_json TEXT NOT NULL DEFAULT '[]',
+    parameters_override_json TEXT NOT NULL DEFAULT '{}',
+    allowed_commands_add_json TEXT NOT NULL DEFAULT '[]',
+    auto_checks_override_json TEXT NOT NULL DEFAULT '[]',
+    origin TEXT NOT NULL DEFAULT 'agent_discovered',
+    origin_decision_id TEXT,
+    promoted_to_niche_skill_id TEXT,
+    priority INTEGER NOT NULL DEFAULT 60,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL,
+    UNIQUE(project_id, slug)
+);
+CREATE INDEX IF NOT EXISTS idx_project_skills_scope
+    ON project_skills(account_id, channel_id, project_id, enabled, scope_kind, priority DESC);
 ";
 
 pub(crate) const PLAN_COLUMNS: &str = "plan_id,account_id,channel_id,project_id,run_id,\

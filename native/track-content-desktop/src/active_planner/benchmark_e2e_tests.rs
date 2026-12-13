@@ -494,10 +494,13 @@ fn planner_canvas_and_niche_forge_ui_enforce_zero_form_tokens_css_and_size_budge
         "components/planner/PlannerNodeInspector.svelte",
         "components/planner/PlannerCanvasStage.svelte",
         "components/planner/PlannerCanvasScreen.svelte",
+        "components/planner/PlannerChannelPlanView.svelte",
         "components/planner/PlannerNicheForgeView.svelte",
         "styles/planner-canvas.css",
+        "styles/planner-channel-plan.css",
         "styles/planner-niche-forge.css",
         "lib/activePlanner.svelte.ts",
+        "lib/channelPlan.svelte.ts",
     ];
     for relative in components {
         let path = root.join(relative);

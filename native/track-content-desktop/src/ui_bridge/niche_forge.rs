@@ -58,6 +58,7 @@ fn handle(
                 .save_style(scope.as_deref().or(channel), &body)
                 .map_err(rpc_error)?;
             emit_updated(store, events)?;
+            emit_workspace_changed(events)?;
             to_json(style)
         }
         "niche_forge.skills.list" => {
@@ -74,6 +75,7 @@ fn handle(
                 .upsert_skill(scope.as_deref().or(channel), &body)
                 .map_err(rpc_error)?;
             emit_updated(store, events)?;
+            emit_workspace_changed(events)?;
             to_json(skill)
         }
         "niche_forge.skills.delete" => {
@@ -82,6 +84,7 @@ fn handle(
                 .ok_or(("invalid_params", "Paramètre requis : skillId.".to_owned()))?;
             let deleted = store.delete_skill(&skill_id).map_err(rpc_error)?;
             emit_updated(store, events)?;
+            emit_workspace_changed(events)?;
             Ok(deleted)
         }
         "niche_forge.template.get" => {
@@ -197,6 +200,13 @@ fn to_json<T: Serialize>(value: T) -> RpcResult {
 fn emit_updated(store: &NicheForgeStore, events: &mut Vec<PushEvent>) -> Result<(), RpcError> {
     let summary = store.summary_json(None).map_err(rpc_error)?;
     events.push(PushEvent::new("niche_forge.updated", summary));
+    Ok(())
+}
+
+fn emit_workspace_changed(events: &mut Vec<PushEvent>) -> Result<(), RpcError> {
+    let workspace = crate::workspace_hub::bootstrap_summary_json()
+        .map_err(|error| ("workspace_error", error))?;
+    events.push(PushEvent::new("workspace.changed", workspace));
     Ok(())
 }
 

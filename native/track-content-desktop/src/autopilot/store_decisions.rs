@@ -63,6 +63,10 @@ struct ResolveRequest {
     remember_directive: bool,
     #[serde(alias = "directive_text")]
     directive_text: String,
+    #[serde(alias = "save_as_project_skill")]
+    save_as_project_skill: bool,
+    #[serde(alias = "project_skill_scope")]
+    project_skill_scope: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -70,6 +74,9 @@ struct ResolveRequest {
 pub struct DecisionResolution {
     pub decision: HumanDecisionCard,
     pub directive_saved: bool,
+    pub project_skill_saved: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_skill_candidate: Option<crate::autopilot::ProjectSkillCandidate>,
 }
 
 impl AutopilotStore {
@@ -263,10 +270,40 @@ impl AutopilotStore {
             )
             .map_err(database_error)?;
         self.resume_if_unblocked(&decision, &context, now)?;
+        let raw_candidate = if !request.directive_text.trim().is_empty() {
+            request.directive_text.trim()
+        } else {
+            request.response_text.trim()
+        };
+        let candidate_text: String = raw_candidate.chars().take(240).collect();
+        let project_skill_candidate = if request.save_as_project_skill && !candidate_text.is_empty() {
+            let scope_kind = if request.project_skill_scope.trim() == "project" {
+                "project".to_owned()
+            } else {
+                "phase".to_owned()
+            };
+            let scope_value = if scope_kind == "project" {
+                String::new()
+            } else {
+                decision.stage.clone()
+            };
+            Some(crate::autopilot::ProjectSkillCandidate {
+                project_id: decision.project_id.clone(),
+                decision_id: decision.decision_id.clone(),
+                stage: decision.stage.clone(),
+                scope_kind,
+                scope_value,
+                directive_text: candidate_text,
+            })
+        } else {
+            None
+        };
         let decision = self.decision_in_context(decision_id, &context)?;
         Ok(DecisionResolution {
             decision,
             directive_saved,
+            project_skill_saved: false,
+            project_skill_candidate,
         })
     }
 
@@ -346,7 +383,8 @@ impl AutopilotStore {
                 )
                 .map_err(database_error)?;
         }
-        Ok(())
+        let _ = ();
+    Ok(())
     }
 
     fn remember_directive(
@@ -520,6 +558,7 @@ fn validate_decision_request(request: &DecisionRequest) -> AutopilotResult<()> {
             "Le timecode doit être compris entre 0 et 86400 secondes.",
         ));
     }
+    let _ = ();
     Ok(())
 }
 
@@ -531,6 +570,13 @@ fn validate_resolve_request(request: &ResolveRequest) -> AutopilotResult<()> {
         ("directiveText", Some(request.directive_text.as_str()), 240),
     ] {
         validate_optional_text(field, value, limit)?;
+    }
+    let scope = request.project_skill_scope.trim();
+    if !matches!(scope, "" | "phase" | "project") {
+        return Err(AutopilotError::new(
+            "invalid_payload",
+            "projectSkillScope doit valoir phase ou project.",
+        ));
     }
     Ok(())
 }

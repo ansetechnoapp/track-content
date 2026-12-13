@@ -27,7 +27,7 @@ mod script_visuals_check;
 mod script_visuals_edit;
 mod script_visuals_store;
 mod script_visuals_transfer;
-mod skill_catalog;
+pub(crate) mod skill_catalog;
 mod skills_edit;
 pub mod stage_director;
 pub mod stage_puppet;

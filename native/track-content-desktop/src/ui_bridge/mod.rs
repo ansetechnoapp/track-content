@@ -4,6 +4,7 @@ pub mod active_planner;
 pub mod autopilot;
 pub mod browser;
 pub mod capability_lab;
+pub mod channel_plan;
 pub(crate) mod cli_notify;
 pub mod creators_radar;
 pub mod drive;

@@ -141,5 +141,16 @@ pub type AutopilotResult<T> = Result<T, AutopilotError>;
 
 pub mod store;
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectSkillCandidate {
+    pub project_id: String,
+    pub decision_id: String,
+    pub stage: String,
+    pub scope_kind: String,
+    pub scope_value: String,
+    pub directive_text: String,
+}
+
 #[cfg(test)]
 mod tests;

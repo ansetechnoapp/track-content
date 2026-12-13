@@ -2,6 +2,9 @@
   import { onMount } from 'svelte';
   import { creatorsRadar, type CreatorsRadarTab, type RadarVideo } from '../../lib/creatorsRadar.svelte';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
+  import { channelPlan } from '../../lib/channelPlan.svelte';
+  import { activePlanner } from '../../lib/activePlanner.svelte';
+  import { app } from '../../lib/state.svelte';
 
   const tabs: Array<{ id: CreatorsRadarTab; label: string; count: (count: CreatorsRadarSummaryCounts) => number }> = [
     { id: 'followed', label: 'Suivis', count: (c) => c.followed },
@@ -89,6 +92,17 @@
   async function produce(video: RadarVideo): Promise<void> {
     await creatorsRadar.openPlayer(video);
     window.dispatchEvent(new CustomEvent('creators-radar-produce'));
+  }
+
+  async function sendToChannelPlan(video: RadarVideo): Promise<void> {
+    if (workspaceHub.locked || busyAction) return;
+    await runAction(async () => {
+      const created = await channelPlan.createItemFromVideo(video.videoId);
+      if (created) {
+        activePlanner.setWorkspaceMode('channel');
+        app.openScreen('planner_canvas');
+      }
+    });
   }
 
   function openDiscovery(): void {
@@ -268,6 +282,12 @@
               <button type="button" class="button" class:triaged={video.status === 'to_study'} disabled={workspaceHub.locked} onclick={() => void runAction(() => creatorsRadar.updateVideo(video.videoId, { status: video.status === 'to_study' ? 'inbox' : 'to_study' }).then(() => creatorsRadar.loadVideos()))}>
                 {video.status === 'to_study' ? 'À creuser ✓' : 'À creuser'}
               </button>
+              <button
+                type="button"
+                class="button"
+                disabled={workspaceHub.locked || busyAction || channelPlan.busyItemId === video.videoId}
+                onclick={() => void sendToChannelPlan(video)}
+              >+ Plan Chaîne</button>
               <button type="button" class="button primary" onclick={() => void produce(video)}>Produire</button>
             </div>
           </div>

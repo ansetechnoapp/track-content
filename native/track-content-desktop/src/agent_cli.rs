@@ -8,6 +8,7 @@ mod agent_scripts;
 mod autopilot;
 mod benchmark;
 mod capcut;
+mod channel_plan;
 mod creators;
 mod desktop;
 mod dossiers;
@@ -86,6 +87,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         [command, rest @ ..] if command == "autopilot" => autopilot::dispatch(rest),
         [command, rest @ ..] if command == "niche-forge" => niche_forge::dispatch(rest),
         [command, rest @ ..] if command == "active-planner" => active_planner::dispatch(rest),
+        [command, rest @ ..] if command == "channel-plan" => channel_plan::dispatch(rest),
         [command, rest @ ..] if command == "benchmark" => benchmark::dispatch(rest),
         [command, rest @ ..] if command == "workspace" => workspace::dispatch(rest),
         [command, action] if command == "storage" && action == "stats" => storage::stats(),
@@ -1233,6 +1235,7 @@ fn print_help() {
   autopilot status|runs|run|decisions|next-action\n\
   niche-forge summary|study-pack|channels|style|skills|template|pack|sync-dna\n\
   active-planner status|list|init|show|next|complete|block|insert-step|skip|receipts\n\
+  channel-plan summary|board|pillars|items|launch\n\
   Storage SQLite: storage stats | storage compact [--apply] [--vacuum] [--keep-revisions N] [--retention-days N] [--prune-browser-storage]\n\
   desktop inspect [--depth summary|full] [--domains <list>]\n\
   settings show\n\

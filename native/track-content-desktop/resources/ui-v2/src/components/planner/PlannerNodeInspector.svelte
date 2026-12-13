@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Icon from '../Icon.svelte';
   import { activePlanner, NICHE_CORE_ID } from '../../lib/activePlanner.svelte';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
@@ -6,10 +7,24 @@
 
   let { onclose }: { onclose: () => void } = $props();
 
+  let reopenOpen = $state(false);
+  let reopenReason = $state('Amélioration demandée depuis la Toile');
+
   const selectedStep = $derived(activePlanner.selectedStep);
   const isCore = $derived(activePlanner.selectedNodeId === NICHE_CORE_ID || !selectedStep);
   const style = $derived(activePlanner.forgeStyle);
+  const effective = $derived(activePlanner.selectedEffectiveSkill);
   const decision = $derived(selectedStep ? activePlanner.decisionForStep(selectedStep) : null);
+  const locked = $derived(workspaceHub.locked);
+
+  $effect(() => {
+    const stepKey = selectedStep?.stepKey ?? '';
+    const projectId = activePlanner.plan?.projectId ?? '';
+    reopenOpen = false;
+    if (stepKey && projectId) {
+      untrack(() => void activePlanner.loadEffectiveSkill(projectId, stepKey));
+    }
+  });
   const stepReceipts = $derived(
     selectedStep
       ? activePlanner.receipts.filter((receipt) => receipt.stepId === selectedStep.stepId)
@@ -134,15 +149,61 @@
         <div class="pc-marker"><span>Miniature</span><b>{style ? `${style.thumbnailFormula.maxWords} mots` : '—'}</b></div>
       </div>
 
-      <div class="pc-inspector-section">Skills actifs</div>
+      <div class="pc-inspector-section">Skills Niveau Chaîne</div>
       {#if activePlanner.forgeSkills.length === 0}
         <p class="pc-inspector-note">Aucun Niche Skill compilé pour cette niche.</p>
       {:else}
         <ul class="pc-skill-list">
           {#each activePlanner.forgeSkills as skill (skill.skillId)}
             <li class="pc-skill-row">
-              <span class="pc-skill-name">{skill.title}</span>
-              <span class="pc-chip">{skill.rules.length} règle(s) · {skill.autoChecks.length} check(s)</span>
+              <div class="pc-skill-head">
+                <span class="pc-skill-name">{skill.title}</span>
+                <span class="pc-chip">{skill.rules.length} règle(s) · {skill.autoChecks.length} check(s)</span>
+              </div>
+              {#if skill.extendsGlobalSkills && skill.extendsGlobalSkills.length > 0}
+                <div class="pc-prov-row">
+                  {#each skill.extendsGlobalSkills as gSlug (gSlug)}
+                    <span class="pc-prov-badge g">G · {gSlug}</span>
+                  {/each}
+                </div>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      {/if}
+
+      <div class="pc-inspector-section">Skills Niveau Projet ({activePlanner.projectSkills.length})</div>
+      {#if activePlanner.projectSkills.length === 0}
+        <p class="pc-inspector-note">Aucun Skill Projet actif sur ce projet.</p>
+      {:else}
+        <ul class="pc-skill-list">
+          {#each activePlanner.projectSkills as pSkill (pSkill.projectSkillId)}
+            {@const originLabel = pSkill.origin === 'human_decision' ? '◆ Humain' : pSkill.origin === 'topic_seed' ? 'Brief sujet' : 'Agent'}
+            {@const scopeLabel = pSkill.scopeKind === 'project' ? 'projet' : `${pSkill.scopeKind}:${pSkill.scopeValue}`}
+            <li class="pc-skill-row">
+              <div class="pc-skill-head">
+                <span class="pc-skill-name">{pSkill.title}</span>
+                <span class="pc-chip">{scopeLabel}</span>
+                <span class="pc-chip">{originLabel}</span>
+              </div>
+              {#if pSkill.rulesAdd.length > 0 || pSkill.rulesReplace.length > 0}
+                <p class="pc-inspector-note">{[...pSkill.rulesAdd, ...pSkill.rulesReplace].slice(0, 2).join(' · ')}</p>
+              {/if}
+              {#if pSkill.promotedToNicheSkillId}
+                <span class="pc-chip ok">Promu ✓</span>
+              {:else}
+                <button
+                  type="button"
+                  class="pc-btn"
+                  disabled={locked || activePlanner.promotingSkillId === pSkill.projectSkillId}
+                  onclick={() => void activePlanner.promoteProjectSkillToNiche(
+                    pSkill.projectSkillId,
+                    pSkill.scopeKind === 'project' ? (activePlanner.activeStep?.phase || 'assembly') : undefined,
+                  )}
+                >
+                  Promouvoir vers la Chaîne
+                </button>
+              {/if}
             </li>
           {/each}
         </ul>
@@ -164,7 +225,29 @@
         <Icon name="play" size={12} /> Ouvrir dans le Studio
       </button>
 
-      {#if appliedSkill}
+      {#if effective}
+        <div class="pc-inspector-section">Skill Effectif (Global → Chaîne → Projet)</div>
+        {#if effective.globalHints.length > 0}
+          <div class="pc-prov-row">
+            {#each effective.globalHints as hint (hint.id)}
+              <span class="pc-prov-badge g" title={hint.useWhen ? `${hint.summary} — ${hint.useWhen}` : hint.summary}>G · {hint.title}</span>
+            {/each}
+          </div>
+        {/if}
+        <ul class="pc-rule-list">
+          {#each effective.rules as rule, index (`${rule.source}:${rule.sourceId}:${index}`)}
+            {@const tag = rule.source === 'human_decision' ? '◆' : rule.source === 'niche' ? 'C' : 'P'}
+            {@const cls = rule.source === 'human_decision' ? 'h' : rule.source === 'niche' ? 'c' : 'p'}
+            <li class="pc-eff-rule">
+              <span class="pc-prov-badge {cls}">{tag}</span>
+              <span>{rule.text}</span>
+            </li>
+          {/each}
+        </ul>
+        {#if effective.allowedCommands.length > 0}
+          <div class="pc-command">{effective.allowedCommands.join(' · ')}</div>
+        {/if}
+      {:else if appliedSkill}
         <div class="pc-inspector-section">Skill appliqué · {appliedSkill.title}</div>
         <ul class="pc-rule-list">
           {#each appliedSkill.rules as rule (rule)}
@@ -175,6 +258,55 @@
           <div class="pc-command">{appliedSkill.allowedCommands.join(' · ')}</div>
         {/if}
       {/if}
+
+      <div class="pc-inspector-section">Actions Plan Vivant</div>
+      <div class="pc-living-actions">
+        {#if selectedStep.status === 'done' || selectedStep.status === 'skipped' || selectedStep.status === 'blocked'}
+          {#if !reopenOpen}
+            <button
+              type="button"
+              class="pc-btn block"
+              disabled={locked}
+              onclick={() => (reopenOpen = true)}
+            >
+              ↺ Rouvrir pour améliorer
+            </button>
+          {:else}
+            <div class="pc-reopen-box">
+              <input
+                type="text"
+                class="pc-reopen-input"
+                bind:value={reopenReason}
+                placeholder="Motif de reprise..."
+              />
+              <div class="pc-reopen-btns">
+                <button
+                  type="button"
+                  class="pc-btn primary"
+                  disabled={locked || activePlanner.reopeningStepId === selectedStep.stepKey}
+                  onclick={async () => {
+                    const ok = await activePlanner.reopenStep(selectedStep.stepKey, reopenReason);
+                    if (ok) reopenOpen = false;
+                  }}
+                >
+                  Confirmer la reprise
+                </button>
+                <button type="button" class="pc-btn" onclick={() => (reopenOpen = false)}>
+                  Annuler
+                </button>
+              </div>
+            </div>
+          {/if}
+        {/if}
+        <button
+          type="button"
+          class="pc-btn block"
+          disabled={locked || activePlanner.promotingStepId === selectedStep.stepKey}
+          onclick={() => void activePlanner.promoteStepToTemplate(selectedStep.stepKey)}
+        >
+          Promouvoir dans le Gabarit Chaîne
+        </button>
+      </div>
 
       <div class="pc-inspector-section">Vérifications Rust</div>
       {#if checks.length === 0}
@@ -221,11 +353,13 @@
       {/if}
 
       {#if stepReceipts.length > 0}
-        <div class="pc-inspector-section">Reçus récents</div>
+        <div class="pc-inspector-section">Journal des révisions &amp; reçus</div>
         <ul class="pc-receipt-list">
-          {#each stepReceipts.slice(0, 4) as receipt (receipt.receiptId)}
+          {#each stepReceipts.slice(0, 6) as receipt (receipt.receiptId)}
+            {@const tone = receipt.outcome === 'passed' ? 'ok' : receipt.outcome === 'failed' || receipt.outcome === 'escalated' ? 'ko' : 'warn'}
+            {@const label = receipt.outcome === 'refined' ? 'Affiné' : receipt.outcome === 'reopened' ? '↺ Rouvert' : receipt.outcome}
             <li>
-              <span class="pc-chip">{receipt.outcome}</span>
+              <span class="pc-chip {tone}">{label}</span>
               <span class="pc-receipt-text">{receipt.summary || 'Sans résumé'}</span>
             </li>
           {/each}
@@ -291,12 +425,13 @@
   list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px;
 }
 .pc-skill-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 6px;
+  display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 5px 7px;
   border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); background: var(--bg-surface);
 }
 .pc-skill-name { font-size: 10.5px; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pc-rule-list li { font-size: 10.5px; color: var(--text-secondary); padding-left: 10px; position: relative; line-height: 1.4; }
-.pc-rule-list li::before { content: '•'; position: absolute; left: 2px; color: var(--accent); }
+.pc-rule-list li:not(.pc-eff-rule) { font-size: 10.5px; color: var(--text-secondary); padding-left: 10px; position: relative; line-height: 1.4; }
+.pc-rule-list li:not(.pc-eff-rule)::before { content: '•'; position: absolute; left: 2px; color: var(--accent); }
+.pc-rule-list li.pc-eff-rule { padding-left: 0; font-size: 10.5px; color: var(--text-secondary); line-height: 1.4; }
 .pc-check-row {
   display: grid; grid-template-columns: 14px 1fr auto; gap: 3px 6px; align-items: center;
   padding: 4px 6px; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);

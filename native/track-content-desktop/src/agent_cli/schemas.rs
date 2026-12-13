@@ -87,6 +87,15 @@ pub(crate) const SCHEMAS: &[SchemaFile] = &[
     schema!("active-planner-complete-request.v1.schema.json"),
     schema!("active-planner-block-request.v1.schema.json"),
     schema!("active-planner-insert-step-request.v1.schema.json"),
+    schema!("active-planner-project-skill-request.v1.schema.json"),
+    schema!("active-planner-promote-skill-request.v1.schema.json"),
+    schema!("active-planner-update-step-request.v1.schema.json"),
+    schema!("active-planner-reopen-step-request.v1.schema.json"),
+    schema!("active-planner-promote-step-request.v1.schema.json"),
+    schema!("channel-plan-pillar-request.v1.schema.json"),
+    schema!("channel-plan-item-request.v1.schema.json"),
+    schema!("channel-plan-reorder-request.v1.schema.json"),
+    schema!("channel-plan-launch-request.v1.schema.json"),
 ];
 
 /// `agent-artifact-text.v1.schema.json` becomes `agent-artifact-text.v1`.

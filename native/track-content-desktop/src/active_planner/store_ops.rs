@@ -113,7 +113,10 @@ impl ActivePlannerStore {
                 "Seule l'étape active du plan peut être clôturée.",
             ));
         }
-        let mut check_results = verifier::evaluate(self, &plan, &step, &request)?;
+        let effective = self.resolve_for_step(&plan, &step)?;
+        let mut evaluated_step = step.clone();
+        evaluated_step.auto_checks = effective.auto_checks;
+        let mut check_results = verifier::evaluate(self, &plan, &evaluated_step, &request)?;
 
         let all_passed = check_results.iter().all(|check| check.passed);
 
@@ -370,6 +373,13 @@ impl ActivePlannerStore {
                 plan.updated_at_ms = now;
 
                 self.save_plan(plan)?;
+
+                self.sync_channel_plan_item_status(
+                    plan,
+                    "in_production",
+                    "ready_to_publish",
+                    now,
+                )?;
 
                 Ok(None)
             }
@@ -823,7 +833,56 @@ impl ActivePlannerStore {
 
         self.save_plan(&plan)?;
 
+        if plan.status == "completed" {
+            self.sync_channel_plan_item_status(
+                &plan,
+                "in_production",
+                "ready_to_publish",
+                now,
+            )?;
+        }
+
         self.show_plan(&plan.project_id)
+    }
+
+    /// Retour doux `active_planner -> channel_plan_items`, sans dépendance de module.
+    pub(crate) fn sync_channel_plan_item_status(
+        &self,
+        plan: &ActivePlanRecord,
+        from_status: &str,
+        to_status: &str,
+        now: i64,
+    ) -> PlannerResult<bool> {
+        let table_exists: i64 = self
+            .database
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                 WHERE type='table' AND name='channel_plan_items'",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(database_error)?;
+        if table_exists == 0 {
+            return Ok(false);
+        }
+        let changed = self
+            .database
+            .connection
+            .execute(
+                "UPDATE channel_plan_items SET status=?1, updated_at_ms=?2
+                 WHERE account_id=?3 AND channel_id=?4 AND linked_project_id=?5 AND status=?6",
+                params![
+                    to_status,
+                    now,
+                    plan.account_id,
+                    plan.channel_id,
+                    plan.project_id,
+                    from_status
+                ],
+            )
+            .map_err(database_error)?;
+        Ok(changed > 0)
     }
 
     fn gate_resolved(

@@ -68,11 +68,6 @@
       .catch(() => undefined);
   }
 
-  function syncDna(): void {
-    if (activePlanner.syncingDna || locked) return;
-    void activePlanner.syncDnaFromStyle();
-  }
-
   function compileTemplate(): void {
     if (activePlanner.compilingTemplate || locked) return;
     void activePlanner.compileTemplateAuto();
@@ -240,15 +235,7 @@
       {/if}
 
       <div class="pnf-actions end">
-        <button
-          type="button"
-          class="pnf-btn primary"
-          disabled={activePlanner.syncingDna || locked}
-          onclick={syncDna}
-        >
-          <Icon name={activePlanner.syncingDna ? 'loader' : 'refresh'} size={12} />
-          {activePlanner.syncingDna ? 'Synchronisation…' : 'Synchroniser ADN'}
-        </button>
+        <span class="pnf-badge ok">ADN auto-synchronisé</span>
       </div>
     {:else}
       <p class="pnf-note">
@@ -286,6 +273,11 @@
               <span class="pnf-pill {skill.enabled ? 'ok' : 'idle'}">
                 {skill.enabled ? 'actif' : 'inactif'}
               </span>
+              {#if skill.extendsGlobalSkills && skill.extendsGlobalSkills.length > 0}
+                {#each skill.extendsGlobalSkills as globalSlug (globalSlug)}
+                  <span class="pnf-pill">Global · {globalSlug}</span>
+                {/each}
+              {/if}
             </div>
             <div class="pnf-rules">
               {#each skill.rules.slice(0, 4) as rule (rule)}

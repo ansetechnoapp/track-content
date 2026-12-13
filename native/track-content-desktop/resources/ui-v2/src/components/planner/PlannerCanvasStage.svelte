@@ -230,7 +230,7 @@
       <span class="pc-core-eyebrow"><Icon name="sparkles" size={11} /> Noyau de niche</span>
       <span class="pc-core-title">{styleTitle}</span>
       <span class="pc-core-sub">
-        {activePlanner.creators.length} créateur(s) · {activePlanner.forgeSkills.length} skill(s)
+        {activePlanner.creators.length} créateur(s) · {activePlanner.forgeSkills.length} chaîne · {activePlanner.projectSkills.length} projet
       </span>
     </div>
 

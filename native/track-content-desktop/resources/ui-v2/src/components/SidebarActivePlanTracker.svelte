@@ -74,6 +74,9 @@
       <span class="sapt-label">
         {plan ? `Plan actif · ${activePlanner.completedCount}/${activePlanner.totalCount}` : 'Plan prêt'}
       </span>
+      {#if activePlanner.projectSkills.length > 0}
+        <span class="sapt-pill" title="{activePlanner.projectSkills.length} skill(s) projet actif(s)">+{activePlanner.projectSkills.length}P</span>
+      {/if}
     </button>
     <button
       type="button"
@@ -113,6 +116,9 @@
             <span class="sapt-glyph">{glyph(step.status)}</span>
             <span class="sapt-num">{String(step.orderIndex).padStart(2, '0')}</span>
             <span class="sapt-title">{step.title}</span>
+            {#if activePlanner.hasRevisionsForStep(step.stepId)}
+              <span class="sapt-rev" title="Étape affinée ou rouverte">↺</span>
+            {/if}
           </button>
         {/each}
       {/each}
@@ -235,6 +241,22 @@
   .sapt-num { font-family: var(--font-mono); font-size: 8.5px; color: var(--text-muted); flex: none; }
   .sapt-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sapt-empty { font-size: 9.5px; color: var(--text-muted); padding: 3px; }
+  .sapt-pill {
+    margin-left: auto;
+    flex: none;
+    padding: 0 5px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 8.5px;
+    font-weight: 700;
+    line-height: 14px;
+  }
+  .sapt-rev {
+    flex: none;
+    font-size: 9.5px;
+    color: var(--warning);
+  }
 
   @keyframes sapt-pulse { 50% { opacity: 0.45; } }
   @media (prefers-reduced-motion: reduce) {

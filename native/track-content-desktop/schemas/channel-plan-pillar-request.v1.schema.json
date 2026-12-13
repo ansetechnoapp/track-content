@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "channel-plan-pillar-request.v1",
+  "title": "Channel plan pillar request v1",
+  "description": "Request body for `channel-plan pillars upsert` and `channel_plan.pillars.upsert`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["slug", "title"],
+  "properties": {
+    "channelId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9_-]{2,64}$"
+    },
+    "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+    "description": { "type": "string", "maxLength": 500 },
+    "targetSharePct": { "type": "integer", "minimum": 0, "maximum": 100 },
+    "defaultFormat": {
+      "type": "string",
+      "enum": ["deep_dive", "case_study", "breakdown", "narrative", "comparison"]
+    },
+    "priority": { "type": "integer", "minimum": 1, "maximum": 100 },
+    "archived": { "type": "boolean" }
+  }
+}

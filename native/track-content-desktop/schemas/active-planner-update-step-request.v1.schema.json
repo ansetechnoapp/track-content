@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "active-planner-update-step-request.v1",
+  "title": "Active Planner update step request",
+  "description": "Affinage non destructif d'une étape active ou à venir du plan projet.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+    "objective": { "type": "string", "maxLength": 300 },
+    "skillSlug": { "type": "string", "pattern": "^[A-Za-z0-9_-]{2,64}$" },
+    "clearSkillSlug": { "type": "boolean" },
+    "allowedCommands": {
+      "type": "array",
+      "maxItems": 10,
+      "items": { "type": "string", "minLength": 1, "maxLength": 240 }
+    },
+    "autoChecks": {
+      "type": "array",
+      "maxItems": 12,
+      "items": { "$ref": "#/$defs/autoCheck" }
+    },
+    "requiresHumanGate": { "type": "boolean" },
+    "decisionKind": { "enum": ["choice", "review_segment", "provide_asset", "unlock_gate"] },
+    "previewMeta": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "type": "string", "maxLength": 64 },
+        "thumbnailPath": { "type": "string", "maxLength": 400 },
+        "studioView": { "type": "string", "maxLength": 64 },
+        "timecodeSec": { "type": "number", "minimum": 0 }
+      }
+    },
+    "note": { "type": "string", "maxLength": 500 },
+    "agentId": { "type": "string", "maxLength": 120 }
+  },
+  "$defs": {
+    "autoCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "operator", "value", "label"],
+      "properties": {
+        "kind": { "enum": ["non_empty_artifact", "file_exists", "max_static_span_sec", "target_lufs_range", "has_world_applied", "zero_clip_overlap", "min_clip_count", "min_word_count", "human_decision_resolved", "custom_receipt_flag"] },
+        "operator": { "enum": ["eq", "lte", "gte", "range", "exists"] },
+        "value": {},
+        "label": { "type": "string", "minLength": 1, "maxLength": 160 }
+      }
+    }
+  }
+}

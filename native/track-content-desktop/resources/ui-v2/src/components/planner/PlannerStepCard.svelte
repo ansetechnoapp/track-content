@@ -15,6 +15,9 @@
   } = $props();
 
   const decision = $derived(activePlanner.decisionForStep(step));
+  const stepProjectSkills = $derived(activePlanner.projectSkillsForStep(step));
+  const hasHumanOverlay = $derived(stepProjectSkills.some((s) => s.origin === 'human_decision'));
+  const hasRevisions = $derived(activePlanner.hasRevisionsForStep(step.stepId));
   const passedChecks = $derived(step.lastCheckResults.filter((result) => result.passed).length);
   const totalChecks = $derived(
     Math.max(step.autoChecks.length, step.lastCheckResults.length, 0),
@@ -121,6 +124,18 @@
   <div class="pc-card-head">
     <span class="pc-num">{String(step.orderIndex).padStart(2, '0')}</span>
     <span class="pc-badge">{statusBadge}</span>
+    {#if stepProjectSkills.length > 0}
+      <span
+        class="pc-mini-tag"
+        class:human={hasHumanOverlay}
+        title="{stepProjectSkills.length} skill(s) projet actif(s)"
+      >
+        {hasHumanOverlay ? '◆P' : '+P'}{stepProjectSkills.length}
+      </span>
+    {/if}
+    {#if hasRevisions}
+      <span class="pc-mini-tag rev" title="Étape affinée ou rouverte">↺</span>
+    {/if}
     {#if step.attemptCount > 0}
       <span class="pc-attempts">{step.attemptCount}/{step.maxAttempts}</span>
     {/if}

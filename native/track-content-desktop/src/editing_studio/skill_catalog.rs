@@ -2,7 +2,20 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::text_motion_templates::MotionSkillItem;
+use super::audio_skills::audio_skills_catalog;
+use super::text_motion_templates::{motion_skills_catalog, MotionSkillItem};
+use super::video_montage_skills::video_montage_skills_catalog;
+use super::visual_research_skills::visual_research_skills_catalog;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalSkillHint {
+    pub id: String,
+    pub section: String,
+    pub name_fr: String,
+    pub summary_fr: String,
+    pub use_when_fr: String,
+}
 
 pub(crate) const SKILL_CATALOGS_SETTING_KEY: &str = "editing_studio_skill_catalogs_v1";
 pub(crate) const TEXT_MOTION_SKILLS_DELETED_KEY: &str = "editing_studio_text_motion_skills_deleted";
@@ -240,6 +253,38 @@ pub(crate) fn save_skill_catalogs(state: &SkillCatalogsState) -> Result<(), Stri
     crate::storage::Database::open()?.set_setting_value(SKILL_CATALOGS_SETTING_KEY, &value)
 }
 
+pub(crate) fn find_global_skill_hint(skill_id: &str) -> Option<GlobalSkillHint> {
+    let needle = skill_id.trim();
+    if needle.is_empty() {
+        return None;
+    }
+    let state = load_skill_catalogs().unwrap_or_default();
+    let sections = [
+        (SkillSection::TextMotion, "text_motion", motion_skills_catalog()),
+        (SkillSection::VideoMontage, "video_montage", video_montage_skills_catalog()),
+        (SkillSection::Audio, "audio", audio_skills_catalog()),
+        (
+            SkillSection::VisualResearch,
+            "visual_research",
+            visual_research_skills_catalog(),
+        ),
+    ];
+    for (section, section_key, base) in sections {
+        for item in state.merge(section, base) {
+            if item.id.eq_ignore_ascii_case(needle) {
+                return Some(GlobalSkillHint {
+                    id: item.id,
+                    section: section_key.to_owned(),
+                    name_fr: item.name_fr,
+                    summary_fr: item.summary_fr,
+                    use_when_fr: item.use_when_fr,
+                });
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -424,5 +469,19 @@ mod tests {
         assert!(merged.iter().any(|skill| skill.name_fr == "Nom enregistré"));
         assert!(merged.iter().any(|skill| skill.name_fr == "Skill créé"));
         assert!(!merged.iter().any(|skill| skill.id == "removed"));
+    }
+
+    #[test]
+    fn find_global_skill_hint_resolves_builtin_tools() {
+        let broll = find_global_skill_hint("broll_insert").expect("broll_insert should exist");
+        assert_eq!(broll.section, "video_montage");
+        assert!(!broll.name_fr.is_empty());
+
+        let lufs = find_global_skill_hint("audio_normalization_lufs")
+            .expect("audio_normalization_lufs should exist");
+        assert_eq!(lufs.section, "audio");
+        assert!(!lufs.name_fr.is_empty());
+
+        assert!(find_global_skill_hint("inexistant").is_none());
     }
 }

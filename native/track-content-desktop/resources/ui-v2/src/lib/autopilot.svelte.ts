@@ -95,6 +95,8 @@ export interface DecisionResolvePayload {
   providedPath?: string;
   rememberDirective?: boolean;
   directiveText?: string;
+  saveAsProjectSkill?: boolean;
+  projectSkillScope?: 'phase' | 'project';
 }
 
 interface ListResponse<T> {

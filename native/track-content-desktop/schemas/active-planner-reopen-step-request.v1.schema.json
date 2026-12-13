@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "active-planner-reopen-step-request.v1",
+  "title": "Active Planner reopen step request",
+  "description": "Réouverture transactionnelle d'une étape clôturée ou bloquée pour reprise.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["reason"],
+  "properties": {
+    "reason": { "type": "string", "minLength": 1, "maxLength": 1000 },
+    "objective": { "type": "string", "maxLength": 300 },
+    "agentId": { "type": "string", "maxLength": 120 },
+    "clearLinkedDecision": { "type": "boolean", "default": false }
+  }
+}

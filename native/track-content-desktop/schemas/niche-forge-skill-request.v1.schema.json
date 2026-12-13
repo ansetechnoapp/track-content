@@ -23,6 +23,10 @@
     },
     "autoChecks": { "type": "array", "maxItems": 10, "items": { "$ref": "#/$defs/autoCheck" } },
     "sourceCreatorIds": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 120 } },
+    "extendsGlobalSkills": {
+      "type": "array", "maxItems": 4,
+      "items": { "type": "string", "pattern": "^[A-Za-z0-9_-]{2,64}$" }
+    },
     "priority": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 },
     "enabled": { "type": "boolean", "default": true }
   },

@@ -1,0 +1,589 @@
+//! 12 tests hors-ligne du plan de chaîne, sur SQLite temporaire isolée.
+
+use super::store::ChannelPlanStore;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use uuid::Uuid;
+
+struct Fixture {
+    store: ChannelPlanStore,
+    root: PathBuf,
+}
+
+impl Fixture {
+    fn cleanup(self) {
+        let root = self.root.clone();
+        drop(self);
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+fn fixture() -> Fixture {
+    let root = std::env::temp_dir().join(format!("channel-plan-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&root).expect("temp root");
+    let store = ChannelPlanStore::from_path(&root).expect("channel plan store");
+    Fixture { store, root }
+}
+
+fn create_item(store: &mut ChannelPlanStore, payload: Value) -> super::ChannelPlanItemRecord {
+    store.upsert_item(None, &payload).expect("item created")
+}
+
+fn approve(store: &mut ChannelPlanStore, item_id: &str) {
+    store
+        .set_item_status(None, item_id, "approved", None)
+        .expect("item approved");
+}
+
+fn register_project(store: &ChannelPlanStore, project_id: &str) {
+    store
+        .database
+        .connection
+        .execute(
+            "INSERT OR IGNORE INTO projects(project_id,title,created_at_ms,updated_at_ms)
+             VALUES(?1,?2,1,1)",
+            rusqlite::params![project_id, format!("Projet {project_id}")],
+        )
+        .expect("project fixture");
+}
+
+fn launch(
+    store: &mut ChannelPlanStore,
+    item_id: &str,
+    project_id: &'static str,
+) -> super::LaunchItemReport {
+    register_project(store, project_id);
+    store
+        .launch_item_with_creator(None, item_id, None, |_title| {
+            Ok(json!({ "projectId": project_id, "folderId": format!("folder-{project_id}") }))
+        })
+        .expect("item launched")
+}
+
+fn simple_template(store: &mut ChannelPlanStore) {
+    store
+        .planner
+        .forge
+        .compile_template(
+            None,
+            Some(&json!({
+                "mode": "custom",
+                "title": "Gabarit plan chaîne",
+                "steps": [
+                    {
+                        "stepKey": "project_brief_lock",
+                        "phase": "ideation",
+                        "title": "Verrouiller le brief",
+                        "objective": "Figer la promesse.",
+                        "requiresHumanGate": false
+                    },
+                    {
+                        "stepKey": "hook_draft",
+                        "phase": "script",
+                        "title": "Rédiger l'accroche",
+                        "objective": "Écrire l'accroche.",
+                        "requiresHumanGate": false
+                    },
+                    {
+                        "stepKey": "final_export_and_archive",
+                        "phase": "delivery",
+                        "title": "Export final",
+                        "objective": "Exporter la vidéo.",
+                        "requiresHumanGate": false
+                    }
+                ]
+            })),
+        )
+        .expect("custom template");
+}
+
+fn finish_plan(store: &mut ChannelPlanStore, project_id: &str) {
+    for _ in 0..60 {
+        let packet = store
+            .planner
+            .next_mission(Some(project_id))
+            .expect("mission");
+        let Some(step) = packet.step else {
+            break;
+        };
+        store
+            .planner
+            .complete_step(
+                project_id,
+                &step.step_key,
+                Some(&json!({ "summary": "Étape terminée", "agentId": "test" })),
+            )
+            .expect("step completed");
+    }
+}
+
+#[test]
+fn pillars_crud_cap_and_safe_delete_detaches_items() {
+    let mut fixture = fixture();
+    let store = &mut fixture.store;
+    for index in 0..super::MAX_PILLARS_PER_CHANNEL {
+        store
+            .upsert_pillar(
+                None,
+                &json!({ "slug": format!("serie-{index}"), "title": format!("Série {index}") }),
+            )
+            .expect("pillar created");
+    }
+    let updated = store
+        .upsert_pillar(None, &json!({ "slug": "serie-0", "title": "Série renommée" }))
+        .expect("idempotent upsert");
+    assert_eq!(updated.title, "Série renommée");
+    let limit = store
+        .upsert_pillar(None, &json!({ "slug": "serie-extra", "title": "Trop" }))
+        .expect_err("cap enforced");
+    assert_eq!(limit.code, "pillar_limit_reached");
+    let item = create_item(store, json!({ "title": "Sujet", "pillarId": "serie-0" }));
+    assert_eq!(item.pillar_id.as_deref(), Some(updated.pillar_id.as_str()));
+    let deleted = store.delete_pillar(None, "serie-0").expect("pillar deleted");
+    assert_eq!(deleted["detachedItems"], json!(1));
+    let reloaded = store.get_item(None, &item.item_id).expect("item reloaded");
+    assert!(reloaded.pillar_id.is_none());
+    let channel_a = store.summary(None).expect("summary").channel_id;
+    store
+        .hub
+        .create_channel(&json!({ "name": "Chaîne B" }), true)
+        .expect("channel B");
+    let shared = store
+        .upsert_pillar(None, &json!({ "slug": "serie-1", "title": "Série B" }))
+        .expect("same slug in another channel");
+    assert_eq!(shared.slug, "serie-1");
+    assert_ne!(shared.channel_id, channel_a);
+    let pillars_a = store
+        .list_pillars(Some(&channel_a), true)
+        .expect("channel A pillars");
+    assert_eq!(pillars_a.len(), super::MAX_PILLARS_PER_CHANNEL - 1);
+    assert!(pillars_a.iter().any(|pillar| pillar.slug == "serie-1"));
+    fixture.cleanup();
+}
+
+#[test]
+fn items_crud_scoping_and_validation_guards() {
+    let mut fixture = fixture();
+    let store = &mut fixture.store;
+    let item = create_item(
+        store,
+        json!({
+            "title": "Sujet A",
+            "angle": "Angle A",
+            "sourceVideoIds": ["video-1", "video-1"]
+        }),
+    );
+    assert_eq!(item.source_video_ids, vec!["video-1".to_owned()]);
+    let forced = store
+        .upsert_item(None, &json!({ "title": "Interdit", "status": "in_production" }))
+        .expect_err("launch required");
+    assert_eq!(forced.code, "invalid_status_transition");
+    let pillar = store
+        .upsert_pillar(None, &json!({ "slug": "serie-a", "title": "Série A" }))
+        .expect("pillar");
+    let updated = store
+        .upsert_item(
+            None,
+            &json!({ "itemId": item.item_id, "title": "Sujet A modifié", "pillarId": "serie-a" }),
+        )
+        .expect("item updated");
+    assert_eq!(updated.pillar_id.as_deref(), Some(pillar.pillar_id.as_str()));
+    assert_eq!(updated.title, "Sujet A modifié");
+    assert_eq!(updated.angle, "Angle A");
+    assert_eq!(updated.source_video_ids, vec!["video-1".to_owned()]);
+    let publish_guard = store
+        .upsert_item(
+            None,
+            &json!({ "itemId": item.item_id, "title": "Sujet A modifié", "status": "published" }),
+        )
+        .expect_err("project required");
+    assert_eq!(publish_guard.code, "project_required_for_publish");
+    let bad_date = store
+        .upsert_item(
+            None,
+            &json!({ "itemId": item.item_id, "title": "Sujet A modifié", "plannedPublishDate": "2026-13-40" }),
+        )
+        .expect_err("impossible date");
+    assert_eq!(bad_date.code, "invalid_payload");
+    let channel_b = store
+        .hub
+        .create_channel(&json!({ "name": "Chaîne B" }), true)
+        .expect("channel B");
+    assert!(!channel_b.channel_id.is_empty());
+    let leaked = store.get_item(None, &item.item_id).expect_err("isolated");
+    assert_eq!(leaked.code, "item_not_found");
+    fixture.cleanup();
+}
+
+#[test]
+fn items_status_transitions_and_delete_guard_for_in_production() {
+    let mut fixture = fixture();
+    let store = &mut fixture.store;
+    let item = create_item(store, json!({ "title": "Sujet statut" }));
+    let launch_guard = store
+        .set_item_status(None, &item.item_id, "in_production", None)
+        .expect_err("launch required");
+    assert_eq!(launch_guard.code, "use_launch_required");
+    let publish_guard = store
+        .set_item_status(None, &item.item_id, "ready_to_publish", None)
+        .expect_err("project required");
+    assert_eq!(publish_guard.code, "project_required_for_publish");
+    approve(store, &item.item_id);
+    store
+        .database
+        .connection
+        .execute(
+            "UPDATE channel_plan_items SET status='in_production', linked_project_id='projet-x'
+             WHERE item_id=?1",
+            [&item.item_id],
+        )
+        .expect("forced production fixture");
+    let guard = store
+        .delete_item(None, &item.item_id)
+        .expect_err("production protected");
+    assert_eq!(guard.code, "item_in_production");
+    fixture.cleanup();
+}
+
+#[test]
+fn reorder_items_updates_priorities_atomically_and_rejects_foreign_ids() {
+    let mut fixture = fixture();
+    let store = &mut fixture.store;
+    let first = create_item(store, json!({ "title": "Sujet 1" }));
+    let second = create_item(store, json!({ "title": "Sujet 2" }));
+    let third = create_item(store, json!({ "title": "Sujet 3" }));
+    let ordered = store
+        .reorder_items(
+            None,
+            &json!({ "itemIds": [third.item_id, first.item_id, second.item_id] }),
+        )
+        .expect("reorder");
+    let ids: Vec<&str> = ordered.iter().map(|item| item.item_id.as_str()).collect();
+    assert_eq!(ids, vec![third.item_id.as_str(), first.item_id.as_str(), second.item_id.as_str()]);
+    assert_eq!(ordered[0].priority, 100);
+    assert_eq!(ordered[2].priority, 98);
+    let channel_a = store.summary(None).expect("summary").channel_id;
+    store
+        .hub
+        .create_channel(&json!({ "name": "Chaîne B" }), true)
+        .expect("channel B");
+    let foreign = create_item(store, json!({ "title": "Étranger" }));
+    store.hub.activate_channel(&channel_a).expect("channel A");
+    let error = store
+        .reorder_items(
+            None,
+            &json!({ "itemIds": [first.item_id, foreign.item_id] }),
+        )
+        .expect_err("foreign id rejected");
+    assert_eq!(error.code, "item_not_found");
+    let unchanged = store.get_item(None, &first.item_id).expect("item");
+    assert_eq!(unchanged.priority, 99);
+    fixture.cleanup();
+}
+
+#[test]
+fn create_item_from_video_imports_outlier_and_patterns_into_topic_seed() {
+    let mut fixture = fixture();
+    let store = &mut fixture.store;
+    let video = store
+        .creators
+        .add_video_by_url(
+            None,
+            "https://youtu.be/video000001",
+            "inbox",
+            Some("Vidéo étalon"),
+            Some("Créateur suivi"),
+        )
+        .expect("video");
+    store
+        .creators
+        .add_pattern(
+            None,
+            &video.video_id,
+            &json!({
+                "start_sec": 0,
+                "end_sec": 5,
+                "category": "hook",
+                "title": "Accroche rapide",
+                "technique_notes": "Coupe sèche après deux secondes"
+            }),
+        )
+        .expect("pattern");
+    let item = store
+        .create_item_from_video(None, &video.video_id, None)
+        .expect("item from video");
+    assert_eq!(item.source_video_ids, vec![video.video_id.clone()]);
+    assert!((60..=3600).contains(&item.target_duration_sec));
+    assert!(item.angle.contains("Outlier"));
+    assert_eq!(item.project_skill_seed.rules_add.len(), 1);
+    assert!(item.project_skill_seed.rules_add[0].contains("Coupe sèche"));
+    fixture.cleanup();
+}
+
+#[test]
+fn board_aggregates_pillars_status_counts_and_open_capability_gaps() {
+    let mut fixture = fixture();
+    let store = &mut fixture.store;
+    store
+        .upsert_pillar(None, &json!({ "slug": "serie-board", "title": "Série board" }))
+        .expect("pillar");
+    store
+        .capability_lab
+        .create_gap(
+            None,
+            &json!({
+                "title": "Écart de rendu",
+                "layer": "rust",
+                "severity": "high",
+                "symptom": "Rendu incomplet",
+                "proposed_solution": "Ajouter la capacité"
+            }),
+        )
+        .expect("gap");
+    let item = create_item(store, json!({ "title": "Sujet prêt" }));
+    approve(store, &item.item_id);
+    let board = store.board(None, None, None).expect("board");
+    assert_eq!(board.summary.open_gaps_count, 1);
+    assert_eq!(board.open_gaps.len(), 1);
+    assert_eq!(board.pillars.len(), 1);
+    assert_eq!(
+        board.summary.next_ready_item.as_ref().map(|item| item.item_id.as_str()),
+        Some(item.item_id.as_str())
+    );
+    fixture.cleanup();
+}
+
+#[test]
+fn launch_item_enforces_approval_and_prevents_double_launch() {
+    let mut fixture = fixture();
+    let store = &mut fixture.store;
+    let idea = create_item(store, json!({ "title": "Sujet idée" }));
+    let not_approved = store
+        .launch_item_with_creator(None, &idea.item_id, None, |_| Ok(json!({})))
+        .expect_err("approval required");
+    assert_eq!(not_approved.code, "item_not_approved");
+    store
+        .set_item_status(None, &idea.item_id, "dropped", None)
+        .expect("dropped");
+    let dropped = store
+        .launch_item_with_creator(None, &idea.item_id, Some(&json!({ "force": true })), |_| {
+            Ok(json!({}))
+        })
+        .expect_err("dropped rejected");
+    assert_eq!(dropped.code, "item_dropped");
+    let approved = create_item(store, json!({ "title": "Sujet approuvé" }));
+    approve(store, &approved.item_id);
+    let report = launch(store, &approved.item_id, "projet-7");
+    assert_eq!(report.project_id, "projet-7");
+    let second = store
+        .launch_item_with_creator(None, &approved.item_id, None, |_| Ok(json!({})))
+        .expect_err("double launch rejected");
+    assert_eq!(second.code, "item_already_launched");
+    let (extracted, body) = super::extract_channel_id(&json!({ "channelId": "c1", "force": true }))
+        .expect("channelId extracted");
+    assert_eq!(extracted.as_deref(), Some("c1"));
+    assert_eq!(body, json!({ "force": true }));
+    let channel_a = store.summary(None).expect("summary").channel_id;
+    let other = create_item(store, json!({ "title": "Sujet autre chaîne" }));
+    approve(store, &other.item_id);
+    store
+        .hub
+        .create_channel(&json!({ "name": "Chaîne B" }), true)
+        .expect("channel B");
+    let inactive = store
+        .launch_item_with_creator(Some(&channel_a), &other.item_id, Some(&json!({ "force": true })), |_| {
+            Ok(json!({}))
+        })
+        .expect_err("inactive channel rejected");
+    assert_eq!(inactive.code, "channel_not_active");
+    fixture.cleanup();
+}
+
+#[test]
+fn launch_item_atomically_creates_plan_contextualizes_steps_and_seeds_topic_skill() {
+    let mut fixture = fixture();
+    let store = &mut fixture.store;
+    let item = create_item(
+        store,
+        json!({
+            "title": "Sujet riche",
+            "angle": "Angle éditorial",
+            "hookSeed": "Accroche forte",
+            "thumbnailConcept": "Miniature contrastée",
+            "projectSkillSeed": { "rulesAdd": ["Règle de sujet"] }
+        }),
+    );
+    approve(store, &item.item_id);
+    let report = launch(store, &item.item_id, "projet-18");
+    assert!(report.created_new_project);
+    assert_eq!(report.folder_id.as_deref(), Some("folder-projet-18"));
+    assert_eq!(report.step_count, 18);
+    assert_eq!(report.plan.total_steps, 18);
+    assert!(report.contextualized_steps.contains(&"project_brief_lock".to_owned()));
+    assert!(report.contextualized_steps.contains(&"hook_draft".to_owned()));
+    assert!(report.topic_seed_skill.is_some());
+    let role: String = store
+        .database
+        .connection
+        .query_row(
+            "SELECT role FROM workspace_channel_projects WHERE project_id=?1",
+            ["projet-18"],
+            |row| row.get(0),
+        )
+        .expect("production binding");
+    assert_eq!(role, "production");
+    let packet = store
+        .planner
+        .next_mission(Some("projet-18"))
+        .expect("mission");
+    let bytes = serde_json::to_vec(&packet).expect("packet json");
+    assert!(bytes.len() <= 6_000);
+    assert!(String::from_utf8_lossy(&bytes).contains("topic-seed"));
+    fixture.cleanup();
+}
+
+#[test]
+fn completing_launched_plan_auto_marks_channel_plan_item_ready_to_publish() {
+    let mut fixture = fixture();
+    let store = &mut fixture.store;
+    simple_template(store);
+    let item = create_item(store, json!({ "title": "Sujet complet" }));
+    approve(store, &item.item_id);
+    let report = launch(store, &item.item_id, "projet-9");
+    finish_plan(store, &report.project_id);
+    let reloaded = store.get_item(None, &item.item_id).expect("item");
+    assert_eq!(reloaded.status, "ready_to_publish");
+    fixture.cleanup();
+}
+
+#[test]
+fn reopening_completed_plan_reverts_item_to_in_production_then_ready_again() {
+    let mut fixture = fixture();
+    let store = &mut fixture.store;
+    simple_template(store);
+    let item = create_item(store, json!({ "title": "Sujet repris" }));
+    approve(store, &item.item_id);
+    let report = launch(store, &item.item_id, "projet-10");
+    finish_plan(store, &report.project_id);
+    store
+        .planner
+        .reopen_step(
+            &report.project_id,
+            "final_export_and_archive",
+            &json!({ "reason": "Améliorer la fin", "agentId": "test" }),
+        )
+        .expect("reopened");
+    let reopened = store.get_item(None, &item.item_id).expect("item");
+    assert_eq!(reopened.status, "in_production");
+    finish_plan(store, &report.project_id);
+    let closed = store.get_item(None, &item.item_id).expect("item");
+    assert_eq!(closed.status, "ready_to_publish");
+    fixture.cleanup();
+}
+
+#[test]
+fn pin_lock_and_cross_channel_isolation_guard_all_mutations() {
+    let mut fixture = fixture();
+    let store = &mut fixture.store;
+    store
+        .hub
+        .create_account(
+            &json!({ "handle": "verrou", "display_name": "Compte verrouillé", "pin": "1234" }),
+            true,
+        )
+        .expect("account with pin");
+    let channel_a = store.summary(None).expect("summary").channel_id;
+    store
+        .upsert_pillar(None, &json!({ "slug": "serie-lock", "title": "Série verrou" }))
+        .expect("pillar");
+    let item = create_item(store, json!({ "title": "Sujet verrou" }));
+    store.hub.lock_account().expect("account locked");
+    assert_eq!(
+        store
+            .upsert_pillar(None, &json!({ "slug": "serie-x", "title": "X" }))
+            .expect_err("locked pillar")
+            .code,
+        "account_locked"
+    );
+    assert_eq!(
+        store
+            .upsert_item(None, &json!({ "title": "X" }))
+            .expect_err("locked item")
+            .code,
+        "account_locked"
+    );
+    assert_eq!(
+        store
+            .reorder_items(None, &json!({ "itemIds": [item.item_id] }))
+            .expect_err("locked reorder")
+            .code,
+        "account_locked"
+    );
+    assert_eq!(
+        store
+            .launch_item_with_creator(None, &item.item_id, Some(&json!({ "force": true })), |_| {
+                Ok(json!({}))
+            })
+            .expect_err("locked launch")
+            .code,
+        "account_locked"
+    );
+    store.hub.unlock_account(Some("1234")).expect("unlocked");
+    store
+        .hub
+        .create_channel(&json!({ "name": "Chaîne isolée" }), true)
+        .expect("other channel");
+    let leaked = store
+        .get_item(None, &item.item_id)
+        .expect_err("cross channel hidden");
+    assert_eq!(leaked.code, "item_not_found");
+    let other = store.list_pillars(None, true).expect("channel B pillars");
+    assert!(other.is_empty());
+    let original = store
+        .list_pillars(Some(&channel_a), true)
+        .expect("channel A pillars");
+    assert_eq!(original.len(), 1);
+    fixture.cleanup();
+}
+
+#[test]
+fn r2_v1_schemas_validate_real_and_reject_invalid_payloads() {
+    fn validator(content: &str) -> jsonschema::Validator {
+        let schema: Value = serde_json::from_str(content).expect("schema json");
+        jsonschema::validator_for(&schema).expect("schema compiles")
+    }
+    let pillar = validator(include_str!(
+        "../../schemas/channel-plan-pillar-request.v1.schema.json"
+    ));
+    assert!(pillar.is_valid(&json!({ "slug": "serie-a", "title": "Série A" })));
+    assert!(!pillar.is_valid(&json!({ "slug": "A", "title": "Série A" })));
+    assert!(!pillar.is_valid(&json!({ "slug": "serie-a" })));
+    let item = validator(include_str!(
+        "../../schemas/channel-plan-item-request.v1.schema.json"
+    ));
+    assert!(item.is_valid(&json!({
+        "title": "Sujet",
+        "status": "approved",
+        "projectSkillSeed": {
+            "rulesAdd": ["Règle"],
+            "autoChecksOverride": [
+                { "kind": "non_empty_artifact", "operator": "exists", "value": true, "label": "Artefact" }
+            ]
+        }
+    })));
+    assert!(!item.is_valid(&json!({ "title": "Sujet", "status": "invalide" })));
+    assert!(!item.is_valid(&json!({ "angle": "Sans titre" })));
+    let reorder = validator(include_str!(
+        "../../schemas/channel-plan-reorder-request.v1.schema.json"
+    ));
+    assert!(reorder.is_valid(&json!({ "itemIds": ["a", "b"] })));
+    assert!(!reorder.is_valid(&json!({ "itemIds": [] })));
+    assert!(!reorder.is_valid(&json!({ "itemIds": ["a", "a"] })));
+    let launch = validator(include_str!(
+        "../../schemas/channel-plan-launch-request.v1.schema.json"
+    ));
+    assert!(launch.is_valid(&json!({ "force": true, "maxAttemptsPerStep": 2 })));
+    assert!(launch.is_valid(&json!({})));
+    assert!(!launch.is_valid(&json!({ "maxAttemptsPerStep": 0 })));
+    assert!(!launch.is_valid(&json!({ "projectId": 3 })));
+}

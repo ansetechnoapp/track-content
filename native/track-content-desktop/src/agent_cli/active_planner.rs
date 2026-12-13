@@ -3,7 +3,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-const USAGE: &str = "Commande active-planner invalide. Routes : status, list, init, show, next, complete, block, insert-step, skip, receipts.";
+const USAGE: &str = "Commande active-planner invalide. Routes : status, list, init, show, next, complete, block, insert-step, update-step, reopen-step, promote-step, skip, receipts, project-skills, effective-skill.";
 
 struct Arguments {
     positional: Vec<String>,
@@ -86,6 +86,9 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
             if report.escalated {
                 notify_autopilot(&store)?;
             }
+            if report.plan.status == "completed" {
+                notify_channel_plan();
+            }
             print(&report)
         }
         [action, project_id, step, path] if action == "block" => {
@@ -112,7 +115,103 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
                 .skip_step(project_id, step, parsed.value("--reason"))
                 .map_err(display_error)?;
             notify_active_planner(&store)?;
+            if detail.plan.status == "completed" {
+                notify_channel_plan();
+            }
             print(&detail)
+        }
+        [section, action, project_id, rest @ ..]
+            if section == "project-skills" && action == "list" =>
+        {
+            let enabled_only = rest.iter().any(|arg| arg == "--enabled-only");
+            let filtered: Vec<String> = rest
+                .iter()
+                .filter(|arg| arg.as_str() != "--enabled-only")
+                .cloned()
+                .collect();
+            let parsed = parse(&filtered, &["--phase"])?;
+            parsed.expect(0)?;
+            let skills = store
+                .list_project_skills(project_id, parsed.value("--phase"), enabled_only)
+                .map_err(display_error)?;
+            print(&json!({ "projectSkills": skills }))
+        }
+        [section, action, project_id, path]
+            if section == "project-skills" && action == "upsert" =>
+        {
+            let request = read_request(path)?;
+            let skill = store
+                .upsert_project_skill(project_id, &request)
+                .map_err(display_error)?;
+            notify_active_planner(&store)?;
+            print(&skill)
+        }
+        [section, action, project_id, skill_ref]
+            if section == "project-skills" && action == "delete" =>
+        {
+            let deleted = store
+                .delete_project_skill(project_id, skill_ref)
+                .map_err(display_error)?;
+            notify_active_planner(&store)?;
+            print(&deleted)
+        }
+        [section, action, project_id, skill_ref, rest @ ..]
+            if section == "project-skills" && action == "promote" =>
+        {
+            let request = match rest {
+                [] => None,
+                [path] => Some(read_request(path)?),
+                _ => return Err(USAGE.to_owned()),
+            };
+            let report = store
+                .promote_project_skill_to_niche(project_id, skill_ref, request.as_ref())
+                .map_err(display_error)?;
+            notify_active_planner(&store)?;
+            if let Ok(summary) = store.forge.summary_json(None) {
+                crate::ui_bridge::cli_notify::notify_event("niche_forge.updated", summary);
+            }
+            if let Ok(workspace) = crate::workspace_hub::bootstrap_summary_json() {
+                crate::ui_bridge::cli_notify::notify_event("workspace.changed", workspace);
+            }
+            print(&report)
+        }
+        [action, project_id, step_ref] if action == "effective-skill" => {
+            let effective = store
+                .resolve_effective_skill(project_id, step_ref)
+                .map_err(display_error)?;
+            print(&effective)
+        }
+        [action, project_id, step_ref, path] if action == "update-step" => {
+            let request = read_request(path)?;
+            let detail = store
+                .update_step(project_id, step_ref, &request)
+                .map_err(display_error)?;
+            notify_active_planner(&store)?;
+            print(&detail)
+        }
+        [action, project_id, step_ref, path] if action == "reopen-step" => {
+            let request = read_request(path)?;
+            let detail = store
+                .reopen_step(project_id, step_ref, &request)
+                .map_err(display_error)?;
+            notify_active_planner(&store)?;
+            notify_channel_plan();
+            print(&detail)
+        }
+        [action, project_id, step_ref, rest @ ..] if action == "promote-step" => {
+            let request = match rest {
+                [] => None,
+                [path] => Some(read_request(path)?),
+                _ => return Err(USAGE.to_owned()),
+            };
+            let report = store
+                .promote_step_to_template(project_id, step_ref, request.as_ref())
+                .map_err(display_error)?;
+            notify_active_planner(&store)?;
+            if let Ok(summary) = store.forge.summary_json(None) {
+                crate::ui_bridge::cli_notify::notify_event("niche_forge.updated", summary);
+            }
+            print(&report)
         }
         [action, project_id, rest @ ..] if action == "receipts" => {
             let parsed = parse(rest, &["--step-id", "--limit"])?;
@@ -178,6 +277,14 @@ fn notify_active_planner(store: &ActivePlannerStore) -> Result<(), String> {
         .map_err(|error| format!("Résumé du planificateur invalide : {error}"))?;
     crate::ui_bridge::cli_notify::notify_event("active_planner.updated", summary);
     Ok(())
+}
+
+fn notify_channel_plan() {
+    if let Ok(store) = crate::channel_plan::store::ChannelPlanStore::open()
+        && let Ok(summary) = store.summary_json(None)
+    {
+        crate::ui_bridge::cli_notify::notify_event("channel_plan.updated", summary);
+    }
 }
 
 fn notify_autopilot(store: &ActivePlannerStore) -> Result<(), String> {

@@ -1,0 +1,338 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import Icon from '../Icon.svelte';
+  import { app } from '../../lib/state.svelte';
+  import { workspaceHub } from '../../lib/workspaceHub.svelte';
+  import { activePlanner } from '../../lib/activePlanner.svelte';
+  import {
+    channelPlan,
+    type ChannelPlanBucket,
+    type ChannelPlanItemRecord,
+    type ChannelPlanItemStatus,
+  } from '../../lib/channelPlan.svelte';
+
+  const PILLAR_CMD = 'track-content-desktop channel-plan pillars upsert <pillar.json>';
+  const ITEM_CMD = 'track-content-desktop channel-plan items upsert <item.json>';
+
+  const BUCKETS: Array<{ id: ChannelPlanBucket; label: string }> = [
+    { id: 'all', label: 'Tous' },
+    { id: 'review', label: 'À valider' },
+    { id: 'ready', label: 'Prêts' },
+    { id: 'active', label: 'En prod' },
+    { id: 'publish', label: 'À publier' },
+    { id: 'published', label: 'Publiés' },
+  ];
+
+  $effect(() => {
+    const channelId = workspaceHub.activeChannel?.channelId ?? '';
+    if (channelId) {
+      untrack(() => void channelPlan.loadBoard({ quiet: true, channelId }));
+    }
+  });
+
+  function bucketCount(bucket: ChannelPlanBucket): number | null {
+    if (bucket === 'review') return channelPlan.reviewCount;
+    if (bucket === 'ready') return channelPlan.readyCount;
+    if (bucket === 'active') return channelPlan.inProductionCount;
+    if (bucket === 'publish') return channelPlan.publishCount;
+    if (bucket === 'published') return channelPlan.publishedCount;
+    return null;
+  }
+
+  function statusLabel(status: ChannelPlanItemStatus): string {
+    if (status === 'idea') return 'Idée';
+    if (status === 'proposed') return 'Proposé';
+    if (status === 'approved') return 'Approuvé';
+    if (status === 'scheduled') return 'Planifié';
+    if (status === 'in_production') return 'En production';
+    if (status === 'ready_to_publish') return 'Prêt à publier';
+    if (status === 'published') return 'Publié';
+    return 'Abandonné';
+  }
+
+  function statusTone(status: ChannelPlanItemStatus): string {
+    if (status === 'approved' || status === 'scheduled' || status === 'published') return 'ok';
+    if (status === 'in_production' || status === 'ready_to_publish') return 'active';
+    if (status === 'proposed' || status === 'idea') return 'warn';
+    return 'muted';
+  }
+
+  const locked = $derived(workspaceHub.locked);
+
+  function pillarTitle(pillarId: string | null): string {
+    if (!pillarId) return 'Sans pilier';
+    return channelPlan.pillars.find((p) => p.pillarId === pillarId)?.title ?? 'Sans pilier';
+  }
+
+  function copyCli(cmd: string): void {
+    app.copyText(cmd, 'Commande copiée dans le presse-papiers.');
+  }
+
+  async function handleLaunch(item: ChannelPlanItemRecord, force = false): Promise<void> {
+    const report = await channelPlan.launchItem(item.itemId, force ? { force: true } : undefined);
+    if (report?.projectId) {
+      await activePlanner.openProjectPlan(report.projectId);
+    }
+  }
+</script>
+
+<div class="pcp-root">
+  <section class="pcp-island">
+    <header class="pcp-island-head">
+      <div>
+        <h2>Piliers &amp; Séries de la chaîne</h2>
+        <p class="pcp-sub">Répartition éditoriale et formats cibles.</p>
+      </div>
+      <button
+        type="button"
+        class="pcp-btn"
+        onclick={() => void channelPlan.loadBoard()}
+        disabled={channelPlan.loading}
+      >
+        <Icon name="refresh" size={14} />
+        <span>Actualiser</span>
+      </button>
+    </header>
+
+    {#if channelPlan.pillars.length > 0}
+      <div class="pcp-pillars">
+        <button
+          type="button"
+          class="pcp-pillar-pill"
+          class:active={channelPlan.filterPillarId === 'all'}
+          onclick={() => (channelPlan.filterPillarId = 'all')}
+        >
+          <span>Tous</span>
+          <span class="pcp-count">{channelPlan.summary?.totalItems ?? 0}</span>
+        </button>
+        {#each channelPlan.pillars as pillar (pillar.pillarId)}
+          <button
+            type="button"
+            class="pcp-pillar-pill"
+            class:active={channelPlan.filterPillarId === pillar.pillarId}
+            onclick={() => (channelPlan.filterPillarId = pillar.pillarId)}
+          >
+            <span>{pillar.title}</span>
+            {#if pillar.defaultFormat}
+              <span class="pcp-tag">{pillar.defaultFormat}</span>
+            {/if}
+            {#if pillar.targetSharePct > 0}
+              <span class="pcp-tag">{pillar.targetSharePct}%</span>
+            {/if}
+            <span class="pcp-count">{pillar.itemCount}</span>
+          </button>
+        {/each}
+      </div>
+    {:else}
+      <div class="pcp-empty-inline">
+        <span>Aucun pilier éditorial défini pour cette chaîne.</span>
+        <button type="button" class="pcp-btn" onclick={() => void copyCli(PILLAR_CMD)}>
+          <Icon name="copy" size={13} />
+          <span>Copier commande agent</span>
+        </button>
+      </div>
+    {/if}
+  </section>
+
+  <section class="pcp-island">
+    <header class="pcp-island-head">
+      <div>
+        <h2>File des futurs sujets vidéo</h2>
+        <p class="pcp-sub">Pipeline éditorial de l'idée jusqu'au lancement en projet.</p>
+      </div>
+      <div class="pcp-buckets" role="tablist" aria-label="Filtres de statut">
+        {#each BUCKETS as bucket (bucket.id)}
+          {@const count = bucketCount(bucket.id)}
+          <button
+            type="button"
+            class="pcp-bucket-btn"
+            class:active={channelPlan.filterBucket === bucket.id}
+            onclick={() => (channelPlan.filterBucket = bucket.id)}
+          >
+            <span>{bucket.label}</span>
+            {#if count !== null}
+              <span class="pcp-count">{count}</span>
+            {/if}
+          </button>
+        {/each}
+      </div>
+    </header>
+
+    {#if channelPlan.error}
+      <div class="pcp-error">{channelPlan.error}</div>
+    {/if}
+
+    {#if channelPlan.filteredItems.length > 0}
+      <div class="pcp-grid">
+        {#each channelPlan.filteredItems as item, idx (item.itemId)}
+          {@const busy = channelPlan.busyItemId === item.itemId}
+          {@const inProd = item.status === 'in_production'}
+          <article class="pcp-card tone-{statusTone(item.status)}">
+            <div class="pcp-card-top">
+              <span class="pcp-badge {statusTone(item.status)}">{statusLabel(item.status)}</span>
+              <span class="pcp-tag">{pillarTitle(item.pillarId)}</span>
+              {#if item.targetDurationSec > 0}
+                <span class="pcp-meta">{Math.max(1, Math.round(item.targetDurationSec / 60))} min</span>
+              {/if}
+              {#if item.plannedPublishDate}
+                <span class="pcp-meta">{item.plannedPublishDate}</span>
+              {/if}
+              <span class="pcp-prio">P{item.priority}</span>
+            </div>
+
+            <h3 class="pcp-title">{item.title}</h3>
+            {#if item.angle}
+              <p class="pcp-angle">{item.angle}</p>
+            {/if}
+
+            {#if item.hookSeed || item.thumbnailConcept}
+              <ul class="pcp-seeds">
+                {#if item.hookSeed}
+                  <li><strong>Hook :</strong> {item.hookSeed}</li>
+                {/if}
+                {#if item.thumbnailConcept}
+                  <li><strong>Miniature :</strong> {item.thumbnailConcept}</li>
+                {/if}
+              </ul>
+            {/if}
+
+            {#if item.sourceVideoIds.length > 0 || item.projectSkillSeed.rulesAdd.length > 0 || item.sourceGapIds.length > 0}
+              <div class="pcp-feeds">
+                {#if item.sourceVideoIds.length > 0}
+                  <span class="pcp-feed-tag">{item.sourceVideoIds.length} outlier(s)</span>
+                {/if}
+                {#if item.projectSkillSeed.rulesAdd.length > 0}
+                  <span class="pcp-feed-tag">{item.projectSkillSeed.rulesAdd.length} règle(s) sujet</span>
+                {/if}
+                {#if item.sourceGapIds.length > 0}
+                  <span class="pcp-feed-tag warn">{item.sourceGapIds.length} gap(s)</span>
+                {/if}
+              </div>
+            {/if}
+
+            <div class="pcp-actions">
+              {#if item.status === 'idea' || item.status === 'proposed'}
+                <button
+                  type="button"
+                  class="pcp-btn primary"
+                  disabled={busy || locked}
+                  onclick={() => void channelPlan.setItemStatus(item.itemId, 'approved')}
+                >
+                  <span>Approuver</span>
+                </button>
+                <button
+                  type="button"
+                  class="pcp-btn"
+                  disabled={busy || locked}
+                  onclick={() => void handleLaunch(item, true)}
+                >
+                  <Icon name="play" size={13} />
+                  <span>Lancer (forcer)</span>
+                </button>
+              {:else if item.status === 'approved' || item.status === 'scheduled'}
+                <button
+                  type="button"
+                  class="pcp-btn primary"
+                  disabled={busy || locked}
+                  onclick={() => void handleLaunch(item, false)}
+                >
+                  <Icon name="play" size={13} />
+                  <span>Lancer en Projet</span>
+                </button>
+              {:else if item.status === 'in_production'}
+                {#if item.linkedProjectId}
+                  <button
+                    type="button"
+                    class="pcp-btn primary"
+                    disabled={busy}
+                    onclick={() => void activePlanner.openProjectPlan(item.linkedProjectId!)}
+                  >
+                    <Icon name="link" size={13} />
+                    <span>Ouvrir le Plan Projet</span>
+                  </button>
+                {/if}
+              {:else if item.status === 'ready_to_publish'}
+                {#if item.linkedProjectId}
+                  <button
+                    type="button"
+                    class="pcp-btn"
+                    disabled={busy}
+                    onclick={() => void activePlanner.openProjectPlan(item.linkedProjectId!)}
+                  >
+                    <span>Ouvrir le Plan Projet</span>
+                  </button>
+                {/if}
+                <button
+                  type="button"
+                  class="pcp-btn primary"
+                  disabled={busy || locked}
+                  onclick={() => void channelPlan.setItemStatus(item.itemId, 'published')}
+                >
+                  <span>Marquer publié</span>
+                </button>
+              {/if}
+
+              <div class="pcp-spacer"></div>
+
+              {#if !inProd}
+                <button
+                  type="button"
+                  class="pcp-icon-btn"
+                  title="Monter la priorité"
+                  disabled={busy || locked || idx === 0}
+                  onclick={() => void channelPlan.moveItemPriority(item.itemId, 'up')}
+                >↑</button>
+                <button
+                  type="button"
+                  class="pcp-icon-btn"
+                  title="Baisser la priorité"
+                  disabled={busy || locked || idx === channelPlan.filteredItems.length - 1}
+                  onclick={() => void channelPlan.moveItemPriority(item.itemId, 'down')}
+                >↓</button>
+                <button
+                  type="button"
+                  class="pcp-icon-btn danger"
+                  title="Supprimer le sujet"
+                  disabled={busy || locked}
+                  onclick={() => void channelPlan.deleteItem(item.itemId)}
+                >✕</button>
+              {/if}
+            </div>
+          </article>
+        {/each}
+      </div>
+    {:else}
+      <div class="pcp-empty">
+        <p>Aucun sujet dans ce filtre. Les agents peuvent alimenter le plan chaîne via la CLI.</p>
+        <button type="button" class="pcp-btn" onclick={() => void copyCli(ITEM_CMD)}>
+          <Icon name="copy" size={13} />
+          <span>Copier commande agent</span>
+        </button>
+      </div>
+    {/if}
+  </section>
+
+  <section class="pcp-island">
+    <header class="pcp-island-head">
+      <div>
+        <h2>Écarts de capacité ouverts</h2>
+        <p class="pcp-sub">Limites techniques connues avant de lancer un sujet.</p>
+      </div>
+    </header>
+    {#if channelPlan.openGaps.length > 0}
+      <div class="pcp-gaps">
+        {#each channelPlan.openGaps as gap (gap.gapId)}
+          <div class="pcp-gap-row">
+            <span class="pcp-badge warn">{gap.severity}</span>
+            <span class="pcp-gap-title">{gap.title}</span>
+            <span class="pcp-tag">{gap.layer}</span>
+          </div>
+        {/each}
+      </div>
+    {:else}
+      <div class="pcp-ok-line">
+        <span class="pcp-badge ok">✓ Aucun écart logiciel bloquant ouvert</span>
+      </div>
+    {/if}
+  </section>
+</div>

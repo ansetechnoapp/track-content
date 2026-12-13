@@ -7,7 +7,10 @@
 //! l'autopilote. Tout reste isolé par `(account_id, channel_id)`.
 
 pub mod mission;
+pub mod plan_evolution;
 pub mod plan_init;
+pub mod project_skills;
+pub mod skill_resolver;
 pub mod store;
 pub mod store_ops;
 pub mod verifier;
@@ -16,9 +19,12 @@ pub mod verifier;
 mod tests;
 
 #[cfg(test)]
+mod project_skills_tests;
+
+#[cfg(test)]
 mod benchmark_e2e_tests;
 
-use crate::niche_forge::AutoCheckSpec;
+use crate::niche_forge::{AutoCheckSpec, NichePlanTemplate, NicheSkillRecord};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -219,6 +225,91 @@ pub struct PendingDecisionSummary {
     pub blocking: bool,
 }
 
+pub const PROJECT_SKILL_SCOPES: [&str; 3] = ["project", "phase", "step"];
+pub const PROJECT_SKILL_ORIGINS: [&str; 3] =
+    ["topic_seed", "agent_discovered", "human_decision"];
+pub const MAX_PROJECT_SKILLS_PER_PROJECT: usize = 24;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectSkillRecord {
+    pub project_skill_id: String,
+    pub account_id: String,
+    pub channel_id: String,
+    pub project_id: String,
+    pub slug: String,
+    pub scope_kind: String,
+    pub scope_value: String,
+    pub base_niche_skill_slug: Option<String>,
+    pub title: String,
+    pub objective: String,
+    pub rules_add: Vec<String>,
+    pub rules_replace: Vec<String>,
+    pub parameters_override: Value,
+    pub allowed_commands_add: Vec<String>,
+    pub auto_checks_override: Vec<AutoCheckSpec>,
+    pub origin: String,
+    pub origin_decision_id: Option<String>,
+    pub promoted_to_niche_skill_id: Option<String>,
+    pub priority: u32,
+    pub enabled: bool,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectiveRuleItem {
+    pub text: String,
+    pub source: String,
+    pub source_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalSkillHintDigest {
+    pub id: String,
+    pub section: String,
+    pub title: String,
+    pub summary: String,
+    pub use_when: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectiveStepSkill {
+    pub project_id: String,
+    pub step_id: String,
+    pub step_key: String,
+    pub phase: String,
+    pub base_niche_skill_slug: Option<String>,
+    pub base_niche_skill_title: Option<String>,
+    pub objective: String,
+    pub global_hints: Vec<GlobalSkillHintDigest>,
+    pub rules: Vec<EffectiveRuleItem>,
+    pub parameters: Value,
+    pub allowed_commands: Vec<String>,
+    pub auto_checks: Vec<AutoCheckSpec>,
+    pub applied_project_skill_ids: Vec<String>,
+    pub applied_project_skill_slugs: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromoteSkillReport {
+    pub project_skill: ProjectSkillRecord,
+    pub niche_skill: NicheSkillRecord,
+    pub created_new_niche_skill: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromoteStepReport {
+    pub step: ActivePlanStepRecord,
+    pub template: NichePlanTemplate,
+    pub created_new_template_step: bool,
+}
+
 /// Colis de mission borné : tout ce qu'un petit agent doit savoir en un appel.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -231,6 +322,8 @@ pub struct MissionPacket {
     pub progress: MissionProgress,
     pub step: Option<MissionStep>,
     pub niche_skill: Option<MissionSkillDigest>,
+    pub global_skill_hints: Vec<GlobalSkillHintDigest>,
+    pub applied_project_skill_ids: Vec<String>,
     pub style_hints: MissionStyleHints,
     pub allowed_commands: Vec<String>,
     pub auto_checks: Vec<AutoCheckSpec>,
@@ -337,7 +430,12 @@ pub(crate) fn normalize_keys(value: &Value) -> Value {
             let mut out = serde_json::Map::new();
             for (key, item) in map {
                 let key = camel_case(key);
-                let item = if key == "parameters" || key == "flags" || key == "metrics" {
+                let item = if key == "parameters"
+                    || key == "parametersOverride"
+                    || key == "parameters_override"
+                    || key == "flags"
+                    || key == "metrics"
+                {
                     item.clone()
                 } else {
                     normalize_keys(item)

@@ -3,7 +3,13 @@
   import { bridge } from '../lib/ipc';
   import { app } from '../lib/state.svelte';
   import { autopilot, type DecisionResolvePayload, type HumanDecisionCard } from '../lib/autopilot.svelte';
+  import { activePlanner } from '../lib/activePlanner.svelte';
   import { workspaceHub } from '../lib/workspaceHub.svelte';
+
+  function openProjectPlan(): void {
+    activePlanner.setWorkspaceMode('plan');
+    app.openScreen('planner_canvas');
+  }
 
   const stages = [
     { id: 'ideation', label: 'Idéation' },
@@ -27,6 +33,7 @@
     responseText: string;
     providedPath: string;
     rememberDirective: boolean;
+    saveAsProjectSkill: boolean;
   };
   let drafts = $state<Record<string, Draft>>({});
 
@@ -44,6 +51,7 @@
       responseText: '',
       providedPath: '',
       rememberDirective: false,
+      saveAsProjectSkill: false,
     };
   }
 
@@ -67,6 +75,7 @@
       ...(responseText ?? draft.responseText ? { responseText: responseText ?? draft.responseText } : {}),
       ...(draft.providedPath ? { providedPath: draft.providedPath } : {}),
       ...(draft.rememberDirective ? { rememberDirective: true } : {}),
+      ...(draft.saveAsProjectSkill ? { saveAsProjectSkill: true, projectSkillScope: 'phase' as const } : {}),
     };
   }
 
@@ -131,17 +140,20 @@
 <section class="autopilot-queue" aria-label="Autopilote et décisions humaines">
   <header class="queue-heading">
     <div>
-      <div class="eyebrow">AUTOPILOTE · 7 ÉTAPES</div>
-      <h3>Parcours de production</h3>
+      <div class="eyebrow">GOUVERNANCE · DÉCISIONS ◆</div>
+      <h3>Boîte de décisions humaines</h3>
     </div>
-    <button
-      class="run-action"
-      type="button"
-      disabled={!app.activeProject.projectId || workspaceHub.locked || autopilot.busy || autopilot.activeRun?.status === 'completed'}
-      onclick={() => void toggleRun()}
-    >
-      {#if autopilot.busy}Patientez…{:else if autopilot.activeRun?.status === 'running' || autopilot.activeRun?.status === 'waiting_human'}Pause{:else if autopilot.activeRun?.status === 'paused'}Reprendre{:else}Lancer l’autopilote{/if}
-    </button>
+    <div class="queue-actions">
+      <button class="secondary-action" type="button" onclick={openProjectPlan}>Plan Projet</button>
+      <button
+        class="run-action"
+        type="button"
+        disabled={!app.activeProject.projectId || workspaceHub.locked || autopilot.busy || autopilot.activeRun?.status === 'completed'}
+        onclick={() => void toggleRun()}
+      >
+        {#if autopilot.busy}Patientez…{:else if autopilot.activeRun?.status === 'running' || autopilot.activeRun?.status === 'waiting_human'}Pause{:else if autopilot.activeRun?.status === 'paused'}Reprendre{:else}Lancer l’autopilote{/if}
+      </button>
+    </div>
   </header>
 
   <div class="run-status" class:waiting={autopilot.activeRun?.status === 'waiting_human'}>
@@ -207,6 +219,10 @@
               <input type="checkbox" checked={draftFor(card).rememberDirective} onchange={(event) => updateDraft(card, { rememberDirective: event.currentTarget.checked })} />
               Mémoriser comme directive pour mes agents
             </label>
+            <label class="remember">
+              <input type="checkbox" checked={draftFor(card).saveAsProjectSkill} onchange={(event) => updateDraft(card, { saveAsProjectSkill: event.currentTarget.checked })} />
+              Appliquer comme Skill Projet sur cette phase
+            </label>
             <button
               class="submit-action"
               type="button"
@@ -223,6 +239,10 @@
             <label class="remember">
               <input type="checkbox" checked={draftFor(card).rememberDirective} onchange={(event) => updateDraft(card, { rememberDirective: event.currentTarget.checked })} />
               Mémoriser comme directive pour mes agents
+            </label>
+            <label class="remember">
+              <input type="checkbox" checked={draftFor(card).saveAsProjectSkill} onchange={(event) => updateDraft(card, { saveAsProjectSkill: event.currentTarget.checked })} />
+              Appliquer comme Skill Projet sur cette phase
             </label>
             <div class="action-row">
               <button class="submit-action" type="button" disabled={autopilot.busy} onclick={() => void resolve(card)}>Valider</button>
@@ -263,7 +283,7 @@
 
 <style>
   .autopilot-queue { display:flex; flex-direction:column; gap:9px; padding:10px; border:1px solid var(--border-subtle); border-radius:var(--radius-panel); background:var(--bg-panel); color:var(--text-primary); }
-  .queue-heading,.decisions-heading,.card-badges,.action-row { display:flex; align-items:center; gap:7px; }
+  .queue-heading,.decisions-heading,.card-badges,.action-row,.queue-actions { display:flex; align-items:center; gap:7px; }
   .queue-heading,.decisions-heading { justify-content:space-between; }
   .eyebrow { color:var(--text-muted); font-size:9px; font-weight:700; letter-spacing:.08em; }
   h3,h4,p { margin:0; }

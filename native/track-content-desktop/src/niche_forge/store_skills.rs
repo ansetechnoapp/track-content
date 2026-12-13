@@ -317,7 +317,7 @@ pub(super) fn style_from_row(row: &Row<'_>) -> rusqlite::Result<NicheStyleProfil
 
 const SKILL_COLUMNS: &str = "skill_id,account_id,channel_id,slug,phase,title,objective,rules_json,\
     parameters_json,allowed_commands_json,auto_checks_json,source_creator_ids_json,priority,\
-    enabled,created_at_ms,updated_at_ms";
+    enabled,created_at_ms,updated_at_ms,extends_global_skills_json";
 
 pub(super) fn skill_from_row(row: &Row<'_>) -> rusqlite::Result<NicheSkillRecord> {
     Ok(NicheSkillRecord {
@@ -333,6 +333,7 @@ pub(super) fn skill_from_row(row: &Row<'_>) -> rusqlite::Result<NicheSkillRecord
         allowed_commands: json_column(row, 9)?,
         auto_checks: json_column(row, 10)?,
         source_creator_ids: json_column(row, 11)?,
+        extends_global_skills: json_column(row, 16)?,
         priority: row.get(12)?,
         enabled: row.get::<_, i64>(13)? != 0,
         created_at_ms: row.get(14)?,
@@ -356,6 +357,8 @@ struct SkillRequest {
     auto_checks: Vec<AutoCheckSpec>,
     #[serde(default)]
     source_creator_ids: Vec<String>,
+    #[serde(default)]
+    extends_global_skills: Vec<String>,
     #[serde(default)]
     priority: Option<i64>,
     #[serde(default)]
@@ -509,6 +512,7 @@ impl NicheForgeStore {
                 )
                 .map_err(database_error)?;
         }
+        let _ = self.sync_dna_for_context(&context)?;
         self.style_for(&context)?
             .ok_or_else(|| ForgeError::new("style_not_found", "Le style enregistré est introuvable."))
     }
@@ -571,6 +575,18 @@ impl NicheForgeStore {
         let commands = text_list(&request.allowed_commands, 10, 240, "allowedCommands")?;
         let checks = validate_checks(request.auto_checks)?;
         let creator_ids = text_list(&request.source_creator_ids, 20, 120, "sourceCreatorIds")?;
+        if request.extends_global_skills.len() > 4 {
+            return Err(ForgeError::invalid(
+                "extendsGlobalSkills : 4 éléments maximum.",
+            ));
+        }
+        let mut extends_global_skills = Vec::new();
+        for raw in &request.extends_global_skills {
+            let clean = validate_slug(raw, "extendsGlobalSkills")?;
+            if !extends_global_skills.contains(&clean) {
+                extends_global_skills.push(clean);
+            }
+        }
         let parameters = request.parameters.unwrap_or_else(|| serde_json::json!({}));
         if !parameters.is_object() || to_json(&parameters)?.len() > 8 * 1024 {
             return Err(ForgeError::invalid(
@@ -600,6 +616,7 @@ impl NicheForgeStore {
             to_json(&commands)?,
             to_json(&checks)?,
             to_json(&creator_ids)?,
+            to_json(&extends_global_skills)?,
         );
         if existing.is_some() {
             self.database
@@ -607,11 +624,12 @@ impl NicheForgeStore {
                 .execute(
                     "UPDATE niche_skills SET phase=?1,title=?2,objective=?3,rules_json=?4,
                          parameters_json=?5,allowed_commands_json=?6,auto_checks_json=?7,
-                         source_creator_ids_json=?8,priority=?9,enabled=?10,updated_at_ms=?11
-                     WHERE skill_id=?12",
+                         source_creator_ids_json=?8,priority=?9,enabled=?10,updated_at_ms=?11,
+                         extends_global_skills_json=?12
+                     WHERE skill_id=?13",
                     params![
                         request.phase, title, objective, values.0, values.1, values.2, values.3,
-                        values.4, priority, enabled, now, skill_id
+                        values.4, priority, enabled, now, values.5, skill_id
                     ],
                 )
                 .map_err(database_error)?;
@@ -621,24 +639,27 @@ impl NicheForgeStore {
                 .execute(
                     &format!(
                         "INSERT INTO niche_skills ({SKILL_COLUMNS})
-                         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?15)"
+                         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?15,?16)"
                     ),
                     params![
                         skill_id, context.account_id, context.channel_id, slug, request.phase,
                         title, objective, values.0, values.1, values.2, values.3, values.4,
-                        priority, enabled, now
+                        priority, enabled, now, values.5
                     ],
                 )
                 .map_err(database_error)?;
         }
-        self.database
+        let saved = self
+            .database
             .connection
             .query_row(
                 &format!("SELECT {SKILL_COLUMNS} FROM niche_skills WHERE skill_id=?1"),
                 [&skill_id],
                 skill_from_row,
             )
-            .map_err(database_error)
+            .map_err(database_error)?;
+        let _ = self.sync_dna_for_context(&context)?;
+        Ok(saved)
     }
 
     pub fn delete_skill(&mut self, skill_id: &str) -> ForgeResult<Value> {
@@ -658,6 +679,7 @@ impl NicheForgeStore {
                 "Ce Niche Skill n’existe pas dans la niche active.",
             ));
         }
+        let _ = self.sync_dna_for_context(&context)?;
         Ok(serde_json::json!({ "deleted": true, "skillId": skill_id.trim() }))
     }
 

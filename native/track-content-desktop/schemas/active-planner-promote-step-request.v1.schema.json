@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "active-planner-promote-step-request.v1",
+  "title": "Active Planner promote step to template request",
+  "description": "Promotion d'une étape du plan projet vers le gabarit de plan de la chaîne.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "targetStepKey": { "type": "string", "pattern": "^[A-Za-z0-9_-]{2,64}$" },
+    "afterStepKey": { "type": "string", "pattern": "^[A-Za-z0-9_-]{2,64}$" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+    "objective": { "type": "string", "maxLength": 300 },
+    "useEffectiveChecks": { "type": "boolean", "default": true }
+  }
+}

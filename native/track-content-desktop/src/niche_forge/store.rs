@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS niche_skills (
     allowed_commands_json TEXT NOT NULL DEFAULT '[]',
     auto_checks_json TEXT NOT NULL DEFAULT '[]',
     source_creator_ids_json TEXT NOT NULL DEFAULT '[]',
+    extends_global_skills_json TEXT NOT NULL DEFAULT '[]',
     priority INTEGER NOT NULL DEFAULT 50,
     enabled INTEGER NOT NULL DEFAULT 1,
     created_at_ms INTEGER NOT NULL,
@@ -129,7 +130,33 @@ impl NicheForgeStore {
         self.database
             .connection
             .execute_batch(SCHEMA_SQL)
-            .map_err(database_error)
+            .map_err(database_error)?;
+        self.ensure_niche_skills_columns()
+    }
+
+    fn ensure_niche_skills_columns(&self) -> ForgeResult<()> {
+        let mut statement = self
+            .database
+            .connection
+            .prepare("PRAGMA table_info(niche_skills)")
+            .map_err(database_error)?;
+        let columns = statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(database_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(database_error)?;
+        if !columns
+            .iter()
+            .any(|column| column == "extends_global_skills_json")
+        {
+            self.database
+                .connection
+                .execute_batch(
+                    "ALTER TABLE niche_skills ADD COLUMN extends_global_skills_json TEXT NOT NULL DEFAULT '[]';",
+                )
+                .map_err(database_error)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn active_context(&self, channel_id: Option<&str>) -> ForgeResult<ForgeContext> {
@@ -349,18 +376,16 @@ impl NicheForgeStore {
         })
     }
 
-    pub fn sync_dna(&mut self, channel_id: Option<&str>) -> ForgeResult<SyncDnaReport> {
-        self.ensure_unlocked()?;
-        let context = self.active_context(channel_id)?;
-        let style = self.style_for(&context)?.ok_or_else(|| {
-            ForgeError::new(
-                "style_not_found",
-                "Enregistrez d’abord un style de niche avant de synchroniser l’ADN.",
-            )
-        })?;
-        let skills = self.skills_for(&context, None, true)?;
+    pub(super) fn sync_dna_for_context(
+        &mut self,
+        context: &ForgeContext,
+    ) -> ForgeResult<Option<SyncDnaReport>> {
+        let Some(style) = self.style_for(context)? else {
+            return Ok(None);
+        };
+        let skills = self.skills_for(context, None, true)?;
         let slugs: Vec<String> = skills.iter().take(20).map(|skill| skill.slug.clone()).collect();
-        let mut dna = self.channel_record(&context)?.dna;
+        let mut dna = self.channel_record(context)?.dna;
         if !style.editorial_identity.is_empty() {
             dna.editorial_promise = style.editorial_identity.clone();
         }
@@ -376,11 +401,22 @@ impl NicheForgeStore {
             .hub
             .update_channel(&context.channel_id, &json!({ "dna": dna_value }))
             .map_err(from_hub)?;
-        Ok(SyncDnaReport {
-            channel_id: context.channel_id,
+        Ok(Some(SyncDnaReport {
+            channel_id: context.channel_id.clone(),
             profile_version: style.version,
             synced_skill_slugs: slugs,
             updated_dna: channel.dna,
+        }))
+    }
+
+    pub fn sync_dna(&mut self, channel_id: Option<&str>) -> ForgeResult<SyncDnaReport> {
+        self.ensure_unlocked()?;
+        let context = self.active_context(channel_id)?;
+        self.sync_dna_for_context(&context)?.ok_or_else(|| {
+            ForgeError::new(
+                "style_not_found",
+                "Enregistrez d’abord un style de niche avant de synchroniser l’ADN.",
+            )
         })
     }
 }
