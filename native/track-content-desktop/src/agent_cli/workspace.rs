@@ -93,8 +93,9 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
             notify_workspace(&store)?;
             print_json(&binding)
         }
+        [group, rest @ ..] if group == "lease" => super::workspace_leases::dispatch(rest),
         _ => Err(
-            "Commande workspace invalide. Consultez `workspace status`, `workspace account` ou `workspace channel`."
+            "Commande workspace invalide. Consultez `workspace status`, `workspace account`, `workspace channel` ou `workspace lease`."
                 .to_owned(),
         ),
     }

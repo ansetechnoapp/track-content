@@ -49,6 +49,7 @@ mod ui_v2;
 mod webview_host;
 mod worker;
 pub mod workspace_hub;
+pub mod workspace_leases;
 mod worktree_runtime;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -6,8 +6,66 @@ Moteur natif intégré dans **Studio → Audio → Voix** et en CLI (`track-cont
 - `gemini-3.8-flash-tts` (défaut narration & expressivité)
 - `gemini-3.8-flash-lite-tts` (auditions rapides & économie de quota)
 
-## Fonctionnalités
+Les anciens modèles `gemini-2.5-*` et `gemini-3.1-*` sont rejetés. Le clonage `replicated` reste
+bloqué (`FEATURE_DEFERRED_TIER1`). Aucun appel vers `texttospeech.googleapis.com`.
+
+## Fonctionnalités Lot V1
 - **Voice Design & Remix** (`POST /v1beta/voices`, `prompted` / `remixed`)
 - **Bibliothèque 2 000+ voix** (`GET /v1beta/voices`, cache SQLite 24h)
 - **30 voix studio intégrées** (`Kore`, `Leda`, `Zephyr`, `Charon`, `Puck`, etc.)
-- **Mode Quota-Safe** : découpage en macro-blocs (`1 800` car.), pacing `4 500 ms`, reprise bloc par bloc sur HTTP 429, normalisation `-14.0 LUFS`.
+- **Mode Quota-Safe** : découpage en macro-blocs, pacing, reprise bloc par bloc sur HTTP 429,
+  normalisation `-14.0 LUFS`.
+
+## Workflow Lot V2 (multi-voix, chutier, rétention)
+
+### 1. `plan <request.json>` — estimer avant d'appeler
+`studio.audio.voice.plan` calcule sans requête réseau : caractères, mots, durée estimée, blocs par
+voix, requêtes totales, concurrence, pacing et attente prévue. Il renvoie aussi les avertissements
+(audition > 600 caractères, plus de 6 voix en Gemini). Schéma :
+`voice-studio-batch-generate-request.v1`.
+
+### 2. `generate-batch <request.json> [--dry-run]` — file d'attente non bloquante
+- **Gemini Free Tier** : séquentiel, 1 voix à la fois, `4 000 ms` entre deux voix.
+- **Edge TTS** : pool borné à `2` threads, `350 ms` de décalage entre tâches.
+- `voiceIds` : 1 à 10 voix (dédoublonnées, ordre conservé).
+- `skipDuplicates: true` réutilise une prise identique déjà terminée : **0 requête API**.
+- Sur `HTTP 429`, la voix courante et toutes les voix suivantes passent en `paused_quota` ; les
+  prises déjà terminées restent écoutables.
+- Annulation réelle : jetons d'annulation partagés, sommeil interruptible par tranches de `200 ms`.
+
+### 3. `batch-resume <batch-id>` — reprendre un lot
+Repasse uniquement les voix `paused_quota` ou `interrupted` en file. Les prises terminées ne sont
+jamais régénérées.
+
+### 4. `cancel <session-or-batch-id>` — annuler prise ou lot
+`vs_*` annule une prise. `vb_*` annule la voix en cours et marque immédiatement les voix encore en
+file comme `cancelled`.
+
+### 5. `sessions`, `pin`, `delete` — chutier persistant
+- `sessions [--project-id ID] [--provider P] [--pinned] [--uninserted] [--limit N]`
+- `pin <session-id> [--unpin]` : une prise épinglée est protégée du nettoyage.
+- `delete <request.json>` : refuse les prises `running`/`queued`, supprime la ligne et
+  `voice-studio-work/{sessionId}/`. Les assets déjà copiés dans la composition restent intacts.
+
+### 6. `insert-batch <request.json>` — insertion groupée
+`layout: "sequential"` place les prises bout à bout (`gapUs` par défaut `350 000`). 
+`layout: "stacked_tracks"` empile les voix au même timecode : piste `voiceover` audible, puis
+`voiceover_alt_1..N` mutées pour une comparaison A/B sur la timeline. Une seule validation
+`composition.validate()` et une seule sauvegarde atomique.
+
+### 7. `preview <provider> <voice-id>` — aperçu 3 s
+Cache permanent dans `voice-previews/`. Un fichier de plus de 1 024 octets est relu tel quel :
+**0 requête API**. Aucun quota consommé pour un aperçu déjà généré.
+
+### 8. `retention-get` / `retention-set` / `retention-cleanup` — nettoyage configurable
+- Mode par défaut : `manual` — **aucune suppression automatique**.
+- Mode `auto` : au plus une fois toutes les 6 heures.
+- Protections par défaut : prises épinglées ★ et prises déjà insérées.
+- `retention-cleanup` sans `--apply` est un dry-run. Les suppressions restent strictement
+  confinées à `voice-studio-work/vs_*` : jamais `voice-previews/`, jamais `voice-samples/`, jamais
+  les assets d'une composition.
+
+## Garde-fous
+- `userAuthorization` (`demande-explicite` / `permission-explicite`) requis pour Gemini.
+- Aucune commande externe non protégée : tout passe par `system_command::background_command`.
+- 22 routes RPC `studio.audio.voice.*` ont chacune une commande CLI 1:1 dans le registre SSOT.

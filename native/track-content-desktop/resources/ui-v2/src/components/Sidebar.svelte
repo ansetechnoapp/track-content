@@ -1,16 +1,26 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import Icon from './Icon.svelte';
   import ActivityBar from './ActivityBar.svelte';
   import SidebarActivePlanTracker from './SidebarActivePlanTracker.svelte';
   import { app } from '../lib/state.svelte';
   import { studio } from '../lib/studio.svelte';
   import { workspaceHub } from '../lib/workspaceHub.svelte';
+  import { workspaceLeases, type ResourceLease } from '../lib/workspaceLeases.svelte';
   import { activityDrawerMeta } from '../lib/activityBar';
   import { STUDIO_VIEW_PHASES } from '../lib/catalog';
   import type { ActivityDrawerId, ProjectRow } from '../lib/types';
 
   let scrollEl: HTMLElement | null = $state(null);
   let searchInputEl: HTMLInputElement | null = $state(null);
+
+  onMount(() => {
+    workspaceLeases.init();
+  });
+
+  function leaseBadgeTitle(leases: ResourceLease[]): string {
+    return leases.map((l) => `${l.ownerLabel} (${l.scopeKind})`).join(', ');
+  }
 
   const query = $derived(app.sidebarSearchQuery.trim().toLowerCase());
   const filteredActive = $derived(
@@ -181,6 +191,14 @@
         ></span>
         <span class="sb-proj-folder">{app.activeProject.folderId || '—'}</span>
         <span class="sb-proj-title">{app.activeProject.title || 'Aucun projet actif'}</span>
+        {#if app.activeProject.projectId && workspaceLeases.agentLeasesForProject(app.activeProject.projectId).length > 0}
+          <span
+            class="sb-agent-lease-pill"
+            title={leaseBadgeTitle(workspaceLeases.agentLeasesForProject(app.activeProject.projectId))}
+          >
+            ⚡ {workspaceLeases.agentLeasesForProject(app.activeProject.projectId).length}
+          </span>
+        {/if}
         <Icon name="chevronRight" size={11} />
       </button>
 
@@ -317,6 +335,14 @@
                 ></span>
                 <span class="sb-proj-folder">{project.folder_id}</span>
                 <span class="sb-proj-title">{project.title}</span>
+                {#if workspaceLeases.agentLeasesForProject(project.project_id).length > 0}
+                  <span
+                    class="sb-agent-lease-pill"
+                    title={leaseBadgeTitle(workspaceLeases.agentLeasesForProject(project.project_id))}
+                  >
+                    ⚡ {workspaceLeases.agentLeasesForProject(project.project_id).length}
+                  </span>
+                {/if}
               </button>
               <button
                 type="button"
@@ -652,5 +678,18 @@
   .sb-channel-filter button.active {
     background: var(--bg-surface-hover);
     color: var(--text-primary);
+  }
+  .sb-agent-lease-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 1px 6px;
+    font-size: 10px;
+    font-weight: 600;
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid var(--accent-stroke);
+    border-radius: var(--radius-capsule);
+    flex-shrink: 0;
   }
 </style>

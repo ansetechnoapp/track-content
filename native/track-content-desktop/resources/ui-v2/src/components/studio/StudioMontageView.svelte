@@ -5,6 +5,7 @@
   import StudioPreviewStage from './StudioPreviewStage.svelte';
   import StudioInspector from './StudioInspector.svelte';
   import StudioTimelineStrip from './StudioTimelineStrip.svelte';
+  import ZoneLockShield from './ZoneLockShield.svelte';
   import {
     COMPOSITION_COMPACT_PANES,
     COMPOSITION_LIBRARY_TAB,
@@ -338,8 +339,15 @@
     {#if showInspectorPanel}
       <section
         class="studio-island"
+        style="position:relative;"
         class:studio-col-hidden={compact && !timelineView && compactPane !== 'inspector'}
       >
+        <ZoneLockShield
+          projectId={activeProjectId}
+          scope="timeline_all"
+          resourceId={studio.activeCompId || '*'}
+          zoneLabel="Inspecteur"
+        />
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
           class="col-resizer left"
@@ -370,11 +378,19 @@
     onkeydown={resizeTimelineByKeyboard}
   ></div>
 
-  <StudioTimelineStrip
-    expandedTimeline={timelineView}
-    {rhythmView}
-    timelineHeightPx={timelineHeightPx}
-  />
+  <div class="studio-timeline-shield-wrap" style="position:relative; flex:0 0 auto;">
+    <StudioTimelineStrip
+      expandedTimeline={timelineView}
+      {rhythmView}
+      timelineHeightPx={timelineHeightPx}
+    />
+    <ZoneLockShield
+      projectId={activeProjectId}
+      scope="timeline_all"
+      resourceId={studio.activeCompId || '*'}
+      zoneLabel="Timeline"
+    />
+  </div>
 </div>
 
 {#if studio.skillGuideModal}

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/workspace-lease-control-request.v1.schema.json",
+  "title": "Demande de contrôle de bail de zone",
+  "description": "Heartbeat, libération et déverrouillage forcé d'un bail (workspace lease heartbeat|release|force-unlock).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["leaseId"],
+  "properties": {
+    "leaseId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ownerId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ttlMs": {
+      "type": "integer",
+      "minimum": 5000,
+      "maximum": 120000
+    },
+    "taskSummary": {
+      "type": "string"
+    },
+    "progressCurrent": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "progressTotal": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "confirm": {
+      "type": "boolean"
+    }
+  }
+}

@@ -1,4 +1,4 @@
-//! Tests unitaires hors-ligne pour Voice Studio 0 € (>= 14 tests).
+//! Tests unitaires hors-ligne pour Voice Studio 0 € (>= 24 tests, 0 réseau).
 
 use super::edge_runner::{resolve_edge_profile, validate_edge_voice_id};
 use super::gemini_client::{
@@ -11,11 +11,16 @@ use super::store::{
     VoiceProfileRecord, VoiceSessionRecord, VoiceStudioStore, now_ms, voice_studio_media_root,
 };
 use super::{
-    GEMINI_MODEL_FLASH, GEMINI_MODEL_FLASH_LITE, GEMINI_STUDIO_VOICES, VoiceErrorKind, VoiceMode,
-    VoiceProvider, clean_script_for_tts, detect_expressive_markers, split_into_quota_safe_chunks,
+    AUDITION_RECOMMENDED_MAX_CHARS, GEMINI_MODEL_FLASH, GEMINI_MODEL_FLASH_LITE, GEMINI_STUDIO_VOICES,
+    GenerationPurpose, VoiceErrorKind, VoiceMode, VoicePlanRequest, VoiceProvider,
+    clean_script_for_tts, compute_generation_fingerprint, detect_expressive_markers,
+    estimate_generation_plan, split_for_generation, split_into_quota_safe_chunks,
     validate_gemini_model,
 };
+use super::queue::{self, VoiceBatchGenerateRequest};
+use super::retention::{self, VoiceRetentionPolicy};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use std::time::Instant;
 
 #[test]
 fn studio_voices_catalog_has_30_presets() {
@@ -230,6 +235,12 @@ fn sqlite_store_persists_profiles_sessions_and_quota() {
         last_error: Some("HTTP 429".to_owned()),
         created_at_ms: now,
         updated_at_ms: now,
+        batch_id: None,
+        purpose: "audition".to_owned(),
+        pinned: false,
+        inserted_count: 0,
+        fingerprint: None,
+        display_label: None,
     };
     store.upsert_session(&session).unwrap();
     let loaded = store.get_session("vs_test").unwrap().unwrap();
@@ -287,6 +298,425 @@ fn library_cache_stores_and_retrieves_within_ttl() {
     assert!(cached.contains("Kore"));
 }
 
+fn sample_session(id: &str, status: &str, age_ms: i64) -> VoiceSessionRecord {
+    let created = now_ms() - age_ms;
+    VoiceSessionRecord {
+        session_id: id.to_owned(),
+        project_id: "proj_v2".to_owned(),
+        composition_id: "comp_v2".to_owned(),
+        provider: "edge_tts".to_owned(),
+        model: "edge-tts-local".to_owned(),
+        voice_id: "fr-FR-RemyMultilingualNeural".to_owned(),
+        style: None,
+        status: status.to_owned(),
+        total_chunks: 1,
+        completed_chunks: 1,
+        chunks_json: "[]".to_owned(),
+        options_json: "{}".to_owned(),
+        output_wav_path: None,
+        duration_sec: Some(1.0),
+        measured_lufs: Some(-14.0),
+        true_peak_db: Some(-1.5),
+        last_error: None,
+        created_at_ms: created,
+        updated_at_ms: created,
+        batch_id: None,
+        purpose: "audition".to_owned(),
+        pinned: false,
+        inserted_count: 0,
+        fingerprint: None,
+        display_label: Some("Remy".to_owned()),
+    }
+}
+
+#[test]
+fn plan_adapts_chunks_and_warns_on_long_audition() {
+    let long_text = "Phrase de test très longue. ".repeat(40);
+    let gemini = estimate_generation_plan(&VoicePlanRequest {
+        provider: VoiceProvider::Gemini,
+        model: None,
+        mode: None,
+        purpose: Some(GenerationPurpose::Audition),
+        text: long_text.clone(),
+        voice_ids: vec!["Kore".to_owned()],
+        clean_markdown: None,
+        chunk_target_chars: None,
+        pacing_ms: None,
+    })
+    .unwrap();
+    assert!(gemini.char_count > AUDITION_RECOMMENDED_MAX_CHARS);
+    assert!(gemini.audition_text_too_long);
+    assert_eq!(gemini.concurrency, 1);
+    assert!(!gemini.warnings.is_empty());
+    assert_eq!(gemini.pacing_ms, 4_000);
+    assert_eq!(gemini.voice_count, 1);
+
+    let edge = estimate_generation_plan(&VoicePlanRequest {
+        provider: VoiceProvider::EdgeTts,
+        model: None,
+        mode: None,
+        purpose: Some(GenerationPurpose::Segment),
+        text: "Bonjour.".to_owned(),
+        voice_ids: vec!["fr-FR-RemyMultilingualNeural".to_owned()],
+        clean_markdown: None,
+        chunk_target_chars: None,
+        pacing_ms: None,
+    })
+    .unwrap();
+    assert_eq!(edge.concurrency, 2);
+    assert!(!edge.audition_text_too_long);
+}
+
+#[test]
+fn split_duo_preserves_speaker_turns() {
+    let mut text = String::new();
+    for index in 0..6 {
+        text.push_str(&format!(
+            "Locuteur {}: Réplique numéro {index} avec assez de contenu pour occuper de la place.\n",
+            if index % 2 == 0 { 1 } else { 2 }
+        ));
+    }
+    let chunks = split_for_generation(
+        &text,
+        VoiceProvider::Gemini,
+        GenerationPurpose::Segment,
+        VoiceMode::Duo,
+        Some(400),
+    );
+    assert!(chunks.len() >= 2, "chunks={chunks:?}");
+    for chunk in &chunks {
+        for line in chunk.lines() {
+            assert!(
+                line.to_lowercase().starts_with("locuteur 1:")
+                    || line.to_lowercase().starts_with("locuteur 2:"),
+                "tour de parole coupé : {chunk}"
+            );
+        }
+    }
+}
+
+#[test]
+fn fingerprint_is_stable_and_detects_changes() {
+    let base = compute_generation_fingerprint(
+        VoiceProvider::Gemini,
+        GEMINI_MODEL_FLASH,
+        VoiceMode::Solo,
+        "Kore",
+        None,
+        Some("Documentary calm"),
+        "Bonjour le monde.",
+        None,
+        None,
+        400,
+        true,
+    );
+    let again = compute_generation_fingerprint(
+        VoiceProvider::Gemini,
+        GEMINI_MODEL_FLASH,
+        VoiceMode::Solo,
+        "Kore",
+        None,
+        Some("Documentary calm"),
+        "Bonjour le monde.",
+        None,
+        None,
+        400,
+        true,
+    );
+    assert_eq!(base, again);
+    assert_eq!(base.len(), 64);
+
+    let other_voice = compute_generation_fingerprint(
+        VoiceProvider::Gemini,
+        GEMINI_MODEL_FLASH,
+        VoiceMode::Solo,
+        "Charon",
+        None,
+        Some("Documentary calm"),
+        "Bonjour le monde.",
+        None,
+        None,
+        400,
+        true,
+    );
+    assert_ne!(base, other_voice);
+    let other_style = compute_generation_fingerprint(
+        VoiceProvider::Gemini,
+        GEMINI_MODEL_FLASH,
+        VoiceMode::Solo,
+        "Kore",
+        None,
+        Some("Tense whisper"),
+        "Bonjour le monde.",
+        None,
+        None,
+        400,
+        true,
+    );
+    assert_ne!(base, other_style);
+}
+
+#[test]
+fn store_migrates_v1_sessions_and_persists_pin_and_inserted_count() {
+    let store = VoiceStudioStore::open_in_memory().unwrap();
+    let session = sample_session("vs_pin", "completed", 0);
+    store.upsert_session(&session).unwrap();
+
+    let loaded = store.get_session("vs_pin").unwrap().unwrap();
+    assert_eq!(loaded.purpose, "audition");
+    assert!(!loaded.pinned);
+    assert_eq!(loaded.inserted_count, 0);
+    assert!(loaded.batch_id.is_none());
+
+    let pinned = store.set_session_pinned("vs_pin", true).unwrap();
+    assert!(pinned.pinned);
+    store.increment_session_inserted("vs_pin").unwrap();
+    store.increment_session_inserted("vs_pin").unwrap();
+
+    let filter = super::store::SessionListFilter {
+        pinned_only: true,
+        limit: 10,
+        ..Default::default()
+    };
+    let pinned_sessions = store.list_sessions_filtered(&filter).unwrap();
+    assert_eq!(pinned_sessions.len(), 1);
+    assert_eq!(pinned_sessions[0].inserted_count, 2);
+
+    let uninserted = store
+        .list_sessions_filtered(&super::store::SessionListFilter {
+            uninserted_only: true,
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(uninserted.is_empty());
+}
+
+#[test]
+fn orphan_running_sessions_marked_interrupted_on_recovery() {
+    let store = VoiceStudioStore::open_in_memory().unwrap();
+    store
+        .upsert_session(&sample_session("vs_running", "running", 0))
+        .unwrap();
+    store
+        .upsert_session(&sample_session("vs_queued", "queued", 0))
+        .unwrap();
+    store
+        .upsert_session(&sample_session("vs_done", "completed", 0))
+        .unwrap();
+
+    let changed = store.mark_orphaned_running_sessions_interrupted().unwrap();
+    assert_eq!(changed, 2);
+    assert_eq!(
+        store.get_session("vs_running").unwrap().unwrap().status,
+        "interrupted"
+    );
+    assert_eq!(
+        store.get_session("vs_queued").unwrap().unwrap().status,
+        "interrupted"
+    );
+    assert_eq!(
+        store.get_session("vs_done").unwrap().unwrap().status,
+        "completed"
+    );
+}
+
+#[test]
+fn cancel_token_interrupts_sleep_quickly() {
+    let token_id = "vs_cancel_probe";
+    queue::register_cancel_token(token_id);
+    assert!(!queue::is_cancelled(token_id));
+    let started = Instant::now();
+    queue::request_cancel(token_id);
+    assert!(queue::interruptible_sleep_ms(5_000, &[token_id]));
+    assert!(started.elapsed().as_millis() < 500);
+    queue::unregister_cancel_token(token_id);
+    assert!(!queue::request_cancel(token_id));
+}
+
+#[test]
+fn batch_preparation_deduplicates_voices_and_respects_max_limit() {
+    let store = VoiceStudioStore::open_in_memory().unwrap();
+    let request = |voices: Vec<&str>, skip: Option<bool>| VoiceBatchGenerateRequest {
+        project_id: Some("proj_v2".to_owned()),
+        composition_id: None,
+        provider: VoiceProvider::EdgeTts,
+        model: None,
+        mode: None,
+        purpose: Some(GenerationPurpose::Audition),
+        voice_ids: voices.into_iter().map(str::to_owned).collect(),
+        secondary_voice_id: None,
+        text: "Bonjour, ceci est un test de lot.".to_owned(),
+        style: None,
+        edge_profile: None,
+        edge_rate_percent: None,
+        clean_markdown: None,
+        chunk_target_chars: None,
+        pacing_ms: None,
+        trim_silences_ms: None,
+        normalize_lufs: None,
+        skip_duplicates: skip,
+        user_authorization: None,
+    };
+
+    let dedup = queue::prepare_batch_generation_with_store(
+        &store,
+        &request(
+            vec![
+                "fr-FR-RemyMultilingualNeural",
+                "fr-FR-RemyMultilingualNeural",
+                "fr-FR-VivienneMultilingualNeural",
+            ],
+            None,
+        ),
+    )
+    .unwrap();
+    assert_eq!(dedup.batch.total_items, 2);
+    assert_eq!(dedup.queued_session_ids.len(), 2);
+    assert!(dedup.reused_sessions.is_empty());
+
+    let too_many: Vec<String> = (0..11).map(|index| format!("voix_{index}")).collect();
+    let mut oversized = request(vec!["fr-FR-RemyMultilingualNeural"], None);
+    oversized.voice_ids = too_many;
+    let error = queue::prepare_batch_generation_with_store(&store, &oversized).unwrap_err();
+    assert_eq!(error.kind, VoiceErrorKind::InvalidInput);
+
+    let wav_path = std::env::temp_dir().join(format!("vs_dedupe_{}.wav", std::process::id()));
+    std::fs::write(&wav_path, b"RIFF-demo").unwrap();
+    let mut completed = store
+        .get_session(&dedup.queued_session_ids[0])
+        .unwrap()
+        .unwrap();
+    completed.status = "completed".to_owned();
+    completed.output_wav_path = Some(wav_path.to_string_lossy().to_string());
+    store.upsert_session(&completed).unwrap();
+
+    let reused = queue::prepare_batch_generation_with_store(
+        &store,
+        &request(
+            vec![
+                "fr-FR-RemyMultilingualNeural",
+                "fr-FR-VivienneMultilingualNeural",
+            ],
+            Some(true),
+        ),
+    )
+    .unwrap();
+    assert_eq!(reused.reused_sessions.len(), 1);
+    assert_eq!(reused.queued_session_ids.len(), 1);
+    let _ = std::fs::remove_file(&wav_path);
+}
+
+#[test]
+fn retention_policy_defaults_to_manual_and_never_auto_deletes() {
+    let store = VoiceStudioStore::open_in_memory().unwrap();
+    store
+        .upsert_session(&sample_session("vs_old_unprotected", "completed", 40 * 86_400_000))
+        .unwrap();
+
+    let policy = store.get_retention_policy("acc_test").unwrap();
+    assert_eq!(policy.mode, "manual");
+    assert_eq!(policy.retention_days, 30);
+    assert_eq!(policy.max_takes_per_project, 0);
+    assert!(policy.protect_pinned);
+    assert!(policy.protect_inserted);
+    assert_eq!(policy.last_auto_cleanup_ms, 0);
+
+    assert!(retention::maybe_run_auto_cleanup(&store, "acc_test").unwrap().is_none());
+    assert!(store.get_session("vs_old_unprotected").unwrap().is_some());
+}
+
+#[test]
+fn retention_cleanup_dry_run_and_apply_respect_pins_inserted_and_active() {
+    let store = VoiceStudioStore::open_in_memory().unwrap();
+    let old = 40 * 86_400_000;
+    store
+        .upsert_session(&sample_session("vs_eligible", "completed", old))
+        .unwrap();
+    let mut pinned = sample_session("vs_pinned", "completed", old);
+    pinned.pinned = true;
+    store.upsert_session(&pinned).unwrap();
+    let mut inserted = sample_session("vs_inserted", "completed", old);
+    inserted.inserted_count = 2;
+    store.upsert_session(&inserted).unwrap();
+    store
+        .upsert_session(&sample_session("vs_active", "running", old))
+        .unwrap();
+
+    let temp_root =
+        std::env::temp_dir().join(format!("tc_voice_ret_{}", uuid::Uuid::new_v4().simple()));
+    let work_root = temp_root.join("voice-studio-work");
+    let preview_root = temp_root.join("voice-previews");
+    std::fs::create_dir_all(work_root.join("vs_eligible")).unwrap();
+    std::fs::create_dir_all(work_root.join("vs_pinned")).unwrap();
+    std::fs::create_dir_all(&preview_root).unwrap();
+    std::fs::write(work_root.join("vs_eligible/final_voice.wav"), b"RIFF1234").unwrap();
+    std::fs::write(work_root.join("vs_pinned/final_voice.wav"), b"RIFF5678").unwrap();
+    let sentinel = temp_root.join("sentinel.txt");
+    std::fs::write(&sentinel, b"keep").unwrap();
+
+    let policy = VoiceRetentionPolicy::default_for("acc_test");
+    let dry =
+        retention::run_cleanup_in_roots(&store, &policy, true, &work_root, &preview_root)
+            .unwrap();
+    assert!(dry.dry_run);
+    assert_eq!(dry.eligible_session_ids, vec!["vs_eligible".to_owned()]);
+    assert!(dry.deleted_session_ids.is_empty());
+    assert!(dry.estimated_reclaim_bytes > 0);
+    assert_eq!(dry.reclaimed_bytes, 0);
+    assert_eq!(dry.skipped_active_ids, vec!["vs_active".to_owned()]);
+    assert!(store.get_session("vs_eligible").unwrap().is_some());
+    assert!(work_root.join("vs_eligible").exists());
+
+    let applied =
+        retention::run_cleanup_in_roots(&store, &policy, false, &work_root, &preview_root)
+            .unwrap();
+    assert_eq!(applied.deleted_session_ids, vec!["vs_eligible".to_owned()]);
+    assert!(applied.reclaimed_bytes > 0);
+    assert!(!work_root.join("vs_eligible").exists());
+    assert!(work_root.join("vs_pinned").exists());
+    assert!(sentinel.exists());
+    assert!(store.get_session("vs_eligible").unwrap().is_none());
+    assert!(store.get_session("vs_pinned").unwrap().is_some());
+    assert!(store.get_session("vs_inserted").unwrap().is_some());
+    assert!(store.get_session("vs_active").unwrap().is_some());
+
+    let _ = std::fs::remove_dir_all(&temp_root);
+}
+
+#[test]
+fn delete_sessions_skips_active_and_removes_completed_work_dir() {
+    let store = VoiceStudioStore::open_in_memory().unwrap();
+    store
+        .upsert_session(&sample_session("vs_busy", "running", 0))
+        .unwrap();
+    store
+        .upsert_session(&sample_session("vs_keepable", "completed", 0))
+        .unwrap();
+
+    let temp_root =
+        std::env::temp_dir().join(format!("tc_voice_ret_{}", uuid::Uuid::new_v4().simple()));
+    let work_root = temp_root.join("voice-studio-work");
+    std::fs::create_dir_all(work_root.join("vs_busy")).unwrap();
+    std::fs::create_dir_all(work_root.join("vs_keepable")).unwrap();
+    std::fs::write(work_root.join("vs_keepable/final_voice.wav"), b"RIFF9999").unwrap();
+
+    let result = retention::delete_sessions_now_in_root(
+        &store,
+        &["vs_busy".to_owned(), "vs_keepable".to_owned()],
+        &work_root,
+    )
+    .unwrap();
+    assert_eq!(result["skippedActiveIds"][0], "vs_busy");
+    assert_eq!(result["deletedSessionIds"][0], "vs_keepable");
+    assert!(store.get_session("vs_busy").unwrap().is_some());
+    assert!(store.get_session("vs_keepable").unwrap().is_none());
+    assert!(work_root.join("vs_busy").exists());
+    assert!(!work_root.join("vs_keepable").exists());
+
+    let _ = std::fs::remove_dir_all(&temp_root);
+}
+
 #[test]
 fn voice_studio_media_paths_stay_inside_editing_studio_root() {
     let root = voice_studio_media_root();
@@ -296,4 +726,35 @@ fn voice_studio_media_paths_stay_inside_editing_studio_root() {
     );
     let work = session_work_dir("vs_demo");
     assert!(work.starts_with(&root));
+}
+
+#[test]
+fn solo_and_batch_fingerprints_match_for_identical_params() {
+    let solo = compute_generation_fingerprint(
+        VoiceProvider::Gemini,
+        GEMINI_MODEL_FLASH_LITE,
+        VoiceMode::Solo,
+        "Kore",
+        None,
+        Some("Documentary calm"),
+        "Bonjour le monde.",
+        None,
+        None,
+        400,
+        true,
+    );
+    let batch = compute_generation_fingerprint(
+        VoiceProvider::Gemini,
+        GEMINI_MODEL_FLASH_LITE,
+        VoiceMode::Solo,
+        "Kore",
+        None,
+        Some("Documentary calm"),
+        "Bonjour le monde.",
+        None,
+        None,
+        400,
+        true,
+    );
+    assert_eq!(solo, batch);
 }

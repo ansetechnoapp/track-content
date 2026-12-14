@@ -38,6 +38,7 @@ pub mod studio_visuals;
 pub mod studio_voice;
 pub mod workspace_data;
 pub mod workspace_hub;
+pub mod workspace_leases;
 pub mod ws;
 
 // Alias de compatibilité interne pour les anciens chemins historiques.

@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/workspace-lease-acquire-request.v1.schema.json",
+  "title": "Demande d'acquisition de bail de zone",
+  "description": "Bail exclusif ou partagé sur une zone d'édition d'un projet (workspace lease acquire).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["projectId", "scopeKind", "ownerId"],
+  "properties": {
+    "projectId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Identifiant du projet protégé; l'isolation entre projets est stricte."
+    },
+    "scopeKind": {
+      "type": "string",
+      "enum": [
+        "timeline_all",
+        "timeline_track",
+        "script",
+        "audio_voice_queue",
+        "visuals",
+        "render",
+        "cleanup"
+      ]
+    },
+    "resourceId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Identifiant de ressource; '*' protège tout le projet pour cette portée."
+    },
+    "ownerKind": {
+      "type": "string",
+      "enum": ["agent", "background_job", "human_ui"]
+    },
+    "ownerId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ownerLabel": {
+      "type": "string"
+    },
+    "ownerPid": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["exclusive", "shared_read"]
+    },
+    "taskSummary": {
+      "type": "string"
+    },
+    "ttlMs": {
+      "type": "integer",
+      "minimum": 5000,
+      "maximum": 120000
+    },
+    "progressCurrent": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "progressTotal": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

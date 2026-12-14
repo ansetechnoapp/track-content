@@ -9,6 +9,8 @@ pub mod edge_runner;
 pub mod gemini_client;
 pub mod keyring_store;
 pub mod pipeline;
+pub mod queue;
+pub mod retention;
 pub mod store;
 
 #[cfg(test)]
@@ -25,6 +27,19 @@ pub const MIN_CHUNK_TARGET_CHARS: usize = 400;
 pub const MAX_CHUNK_TARGET_CHARS: usize = 3_200;
 pub const DEFAULT_PACING_MS: u64 = 4_500;
 
+/// Plafonds de calibration adaptative (Lot V2).
+pub const SAFE_NARRATION_MAX_CHUNK_CHARS: usize = 2_600;
+pub const DUO_CHUNK_TARGET_CHARS: usize = 1_200;
+pub const DUO_MAX_CHUNK_CHARS: usize = 1_800;
+pub const AUDITION_RECOMMENDED_MAX_CHARS: usize = 600;
+pub const GEMINI_FREE_BATCH_PACING_MS: u64 = 4_000;
+pub const MIN_BATCH_PACING_MS: u64 = 2_000;
+pub const MAX_BATCH_PACING_MS: u64 = 10_000;
+pub const EDGE_BATCH_PACING_MS: u64 = 350;
+pub const EDGE_MAX_CONCURRENCY: usize = 2;
+pub const MAX_VOICES_PER_BATCH: usize = 10;
+pub const GEMINI_RECOMMENDED_AUDITION_VOICES: usize = 6;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VoiceErrorKind {
     InvalidInput,
@@ -39,6 +54,7 @@ pub enum VoiceErrorKind {
     NetworkError,
     FfmpegError,
     NotFound,
+    Cancelled,
 }
 
 #[derive(Clone, Debug)]
@@ -85,10 +101,18 @@ impl VoiceError {
         )
     }
 
+    pub fn cancelled() -> Self {
+        Self::new(
+            "voice_generation_cancelled",
+            "Génération annulée par l'utilisateur.",
+            VoiceErrorKind::Cancelled,
+        )
+    }
+
     pub fn deferred_tier1() -> Self {
         Self::new(
             "FEATURE_DEFERRED_TIER1",
-            "Le clonage vocal requiert un compte API Gemini Tier 1 Payant (prévu en Lot V2). Utilise Voice Design / Remix gratuitement en V1.",
+            "Le clonage vocal requiert un compte API Gemini Tier 1 Payant (prévu en Lot V3). Utilise Voice Design / Remix gratuitement en V1/V2.",
             VoiceErrorKind::FeatureDeferredTier1,
         )
     }
@@ -407,6 +431,299 @@ pub fn split_into_quota_safe_chunks(text: &str, target_chars: usize) -> Vec<Stri
     }
 
     chunks
+}
+
+/// Résout la taille de bloc adaptée au but et au mode demandés.
+pub fn resolve_chunk_target_chars(
+    purpose: GenerationPurpose,
+    mode: VoiceMode,
+    override_chars: Option<usize>,
+) -> usize {
+    let default_target = match (mode, purpose) {
+        (VoiceMode::Duo, _) => DUO_CHUNK_TARGET_CHARS,
+        (VoiceMode::Solo, GenerationPurpose::FullNarration) => DEFAULT_CHUNK_TARGET_CHARS,
+        (VoiceMode::Solo, GenerationPurpose::Audition | GenerationPurpose::Segment) => {
+            DEFAULT_CHUNK_TARGET_CHARS
+        }
+    };
+    let requested = override_chars.unwrap_or(default_target);
+    match mode {
+        VoiceMode::Duo => requested.clamp(MIN_CHUNK_TARGET_CHARS, DUO_MAX_CHUNK_CHARS),
+        VoiceMode::Solo => requested.clamp(MIN_CHUNK_TARGET_CHARS, SAFE_NARRATION_MAX_CHUNK_CHARS),
+    }
+}
+
+fn is_speaker_turn_start(line: &str) -> bool {
+    let lower = line.trim_start().to_ascii_lowercase();
+    [
+        "locuteur 1:",
+        "locuteur 2:",
+        "speaker 1:",
+        "speaker 2:",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix))
+}
+
+/// Regroupe des tours de parole complets sans jamais couper une réplique.
+fn pack_speaker_turns(text: &str, target: usize) -> Vec<String> {
+    let mut turns: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for line in text.lines() {
+        if is_speaker_turn_start(line) && !current.trim().is_empty() {
+            turns.push(current.trim().to_owned());
+            current.clear();
+        }
+        if !current.is_empty() {
+            current.push('\n');
+        }
+        current.push_str(line);
+    }
+    if !current.trim().is_empty() {
+        turns.push(current.trim().to_owned());
+    }
+    if turns.is_empty() {
+        return split_into_quota_safe_chunks(text, target);
+    }
+
+    let mut out: Vec<String> = Vec::new();
+    let mut buffer = String::new();
+    for turn in turns {
+        if turn.chars().count() > target {
+            if !buffer.trim().is_empty() {
+                out.push(buffer.trim().to_owned());
+                buffer.clear();
+            }
+            out.extend(split_into_quota_safe_chunks(&turn, target));
+            continue;
+        }
+        if buffer.is_empty() {
+            buffer = turn;
+        } else if buffer.chars().count() + 1 + turn.chars().count() <= target {
+            buffer.push('\n');
+            buffer.push_str(&turn);
+        } else {
+            out.push(buffer.trim().to_owned());
+            buffer = turn;
+        }
+    }
+    if !buffer.trim().is_empty() {
+        out.push(buffer.trim().to_owned());
+    }
+    out
+}
+
+/// Découpe adaptative selon fournisseur, but et mode (tours de parole respectés en duo).
+pub fn split_for_generation(
+    text: &str,
+    provider: VoiceProvider,
+    purpose: GenerationPurpose,
+    mode: VoiceMode,
+    override_chars: Option<usize>,
+) -> Vec<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    if provider == VoiceProvider::EdgeTts {
+        return vec![trimmed.to_owned()];
+    }
+    let target = resolve_chunk_target_chars(purpose, mode, override_chars);
+    match mode {
+        VoiceMode::Duo => pack_speaker_turns(trimmed, target),
+        VoiceMode::Solo => split_into_quota_safe_chunks(trimmed, target),
+    }
+}
+
+/// Dédoublonne en conservant l'ordre et en ignorant les entrées vides.
+pub fn dedup_non_empty(ids: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in ids {
+        let trimmed = id.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !out.iter().any(|existing| existing == trimmed) {
+            out.push(trimmed.to_owned());
+        }
+    }
+    out
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoicePlanRequest {
+    pub provider: VoiceProvider,
+    pub model: Option<String>,
+    pub mode: Option<VoiceMode>,
+    pub purpose: Option<GenerationPurpose>,
+    pub text: String,
+    pub voice_ids: Vec<String>,
+    pub clean_markdown: Option<bool>,
+    pub chunk_target_chars: Option<usize>,
+    pub pacing_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceGenerationPlan {
+    pub provider: String,
+    pub model: String,
+    pub purpose: GenerationPurpose,
+    pub mode: VoiceMode,
+    pub voice_count: usize,
+    pub char_count: usize,
+    pub word_count: usize,
+    pub estimated_duration_sec: f64,
+    pub chunk_target_chars: usize,
+    pub chunks_per_voice: usize,
+    pub total_requests: usize,
+    pub concurrency: usize,
+    pub pacing_ms: u64,
+    pub estimated_wait_sec: u64,
+    pub audition_text_too_long: bool,
+    pub warnings: Vec<String>,
+}
+
+/// Estimateur déterministe pré-lancement (0 requête réseau, 0 €).
+pub fn estimate_generation_plan(req: &VoicePlanRequest) -> VoiceResult<VoiceGenerationPlan> {
+    let purpose = req.purpose.unwrap_or_default();
+    let mode = req.mode.unwrap_or_default();
+    let provider = req.provider;
+    let model = match provider {
+        VoiceProvider::Gemini => validate_gemini_model(req.model.as_deref())?,
+        VoiceProvider::EdgeTts => "edge-tts-local".to_owned(),
+    };
+    let cleaned = if req.clean_markdown.unwrap_or(true) {
+        clean_script_for_tts(&req.text, provider)
+    } else {
+        req.text.trim().to_owned()
+    };
+    let char_count = cleaned.chars().count();
+    let word_count = cleaned.split_whitespace().count();
+    let raw_duration = if char_count > 0 {
+        ((char_count as f64) / 15.5).max(1.0)
+    } else {
+        0.0
+    };
+    let estimated_duration_sec = (raw_duration * 10.0).round() / 10.0;
+
+    let voices = dedup_non_empty(&req.voice_ids);
+    if voices.len() > MAX_VOICES_PER_BATCH {
+        return Err(VoiceError::invalid("Maximum 10 voix par lot."));
+    }
+    let voice_count = voices.len().max(1);
+    let chunk_target_chars = resolve_chunk_target_chars(purpose, mode, req.chunk_target_chars);
+    let chunks_per_voice = if cleaned.is_empty() {
+        0
+    } else {
+        split_for_generation(&cleaned, provider, purpose, mode, req.chunk_target_chars).len()
+    };
+    let total_requests = chunks_per_voice.saturating_mul(voice_count);
+    let concurrency = match provider {
+        VoiceProvider::Gemini => 1,
+        VoiceProvider::EdgeTts => EDGE_MAX_CONCURRENCY,
+    };
+    let pacing_ms = match provider {
+        VoiceProvider::Gemini => req
+            .pacing_ms
+            .unwrap_or(GEMINI_FREE_BATCH_PACING_MS)
+            .clamp(MIN_BATCH_PACING_MS, MAX_BATCH_PACING_MS),
+        VoiceProvider::EdgeTts => EDGE_BATCH_PACING_MS,
+    };
+    let estimated_wait_sec = match provider {
+        VoiceProvider::Gemini => {
+            (total_requests as u64) * 6
+                + (total_requests.saturating_sub(1) as u64) * (pacing_ms / 1_000)
+        }
+        VoiceProvider::EdgeTts => total_requests.div_ceil(concurrency) as u64 * 3,
+    };
+
+    let mut warnings = Vec::new();
+    let audition_text_too_long =
+        purpose == GenerationPurpose::Audition && char_count > AUDITION_RECOMMENDED_MAX_CHARS;
+    if audition_text_too_long {
+        warnings.push(format!(
+            "Texte d'audition de {char_count} caractères (> {AUDITION_RECOMMENDED_MAX_CHARS}) : teste les 2 premières phrases, ou bascule en Narration complète pour économiser ton quota Free Tier."
+        ));
+    }
+    if provider == VoiceProvider::Gemini && voice_count > GEMINI_RECOMMENDED_AUDITION_VOICES {
+        warnings.push(format!(
+            "{voice_count} voix sélectionnées (> {GEMINI_RECOMMENDED_AUDITION_VOICES}) : chaque voix consomme son propre quota Gemini Free Tier."
+        ));
+    }
+
+    Ok(VoiceGenerationPlan {
+        provider: provider.as_str().to_owned(),
+        model,
+        purpose,
+        mode,
+        voice_count,
+        char_count,
+        word_count,
+        estimated_duration_sec,
+        chunk_target_chars,
+        chunks_per_voice,
+        total_requests,
+        concurrency,
+        pacing_ms,
+        estimated_wait_sec,
+        audition_text_too_long,
+        warnings,
+    })
+}
+
+/// Empreinte SHA-256 déterministe d'une configuration de génération.
+pub fn compute_generation_fingerprint(
+    provider: VoiceProvider,
+    model: &str,
+    mode: VoiceMode,
+    voice_id: &str,
+    secondary_voice_id: Option<&str>,
+    style: Option<&str>,
+    cleaned_text: &str,
+    edge_profile: Option<&str>,
+    edge_rate_percent: Option<i32>,
+    trim_silences_ms: u64,
+    normalize_lufs: bool,
+) -> String {
+    use sha2::{Digest, Sha256};
+    let mode_str = match mode {
+        VoiceMode::Solo => "solo",
+        VoiceMode::Duo => "duo",
+    };
+    let normalized = [
+        provider.as_str().to_owned(),
+        model.trim().to_owned(),
+        mode_str.to_owned(),
+        voice_id.trim().to_owned(),
+        secondary_voice_id.unwrap_or("").trim().to_owned(),
+        style.unwrap_or("").trim().to_owned(),
+        cleaned_text.trim().to_owned(),
+        edge_profile.unwrap_or("").trim().to_owned(),
+        edge_rate_percent.map(|v| v.to_string()).unwrap_or_default(),
+        trim_silences_ms.to_string(),
+        normalize_lufs.to_string(),
+    ]
+    .join("\u{1f}");
+    let mut hasher = Sha256::new();
+    hasher.update(normalized.as_bytes());
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+static ORPHAN_RECOVERY_DONE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+/// Répare une seule fois par processus les sessions laissées `running`/`queued`.
+pub fn recover_orphaned_sessions_once() {
+    ORPHAN_RECOVERY_DONE.get_or_init(|| {
+        if let Ok(store) = store::VoiceStudioStore::open() {
+            let _ = store.mark_orphaned_running_sessions_interrupted();
+        }
+    });
 }
 
 pub(crate) use crate::system_command::background_command as system_command;

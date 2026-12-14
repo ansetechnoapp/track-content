@@ -10,6 +10,10 @@
   import MotionToolRail from './MotionToolRail.svelte';
   import MotionCanvasRibbon from './MotionCanvasRibbon.svelte';
   import MotionRightInspector from './MotionRightInspector.svelte';
+  import ZoneLockShield from '../ZoneLockShield.svelte';
+  import { app } from '../../../lib/state.svelte';
+
+  const activeProjectId = $derived(app.activeProject.projectId);
   import MotionDopeSheetPanel from './MotionDopeSheetPanel.svelte';
   import MotionCurvePanel from './MotionCurvePanel.svelte';
   import MotionStageCastPanel from './MotionStageCastPanel.svelte';
@@ -188,16 +192,38 @@
     </div>
 
     {#if motionWorkspace.workspaceMode === 'stage'}
-      <MotionStageInspector />
+      <div style="position:relative; display:flex; flex-direction:column; min-height:0;">
+        <MotionStageInspector />
+        <ZoneLockShield
+          projectId={activeProjectId}
+          scope="timeline_all"
+          resourceId={studio.activeCompId || '*'}
+          zoneLabel="Inspecteur Motion"
+        />
+      </div>
     {:else if motionWorkspace.rightInspectorOpen}
-      <MotionRightInspector />
+      <div style="position:relative; display:flex; flex-direction:column; min-height:0;">
+        <MotionRightInspector />
+        <ZoneLockShield
+          projectId={activeProjectId}
+          scope="timeline_all"
+          resourceId={studio.activeCompId || '*'}
+          zoneLabel="Inspecteur Motion"
+        />
+      </div>
     {/if}
   </div>
 
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="row-resizer" onpointerdown={startVerticalResize}></div>
 
-  <div class="motion-workspace-bottom" style="flex: 0 0 {bottomHeightPx}px;">
+  <div class="motion-workspace-bottom" style="position:relative; flex: 0 0 {bottomHeightPx}px;">
+    <ZoneLockShield
+      projectId={activeProjectId}
+      scope="timeline_all"
+      resourceId={studio.activeCompId || '*'}
+      zoneLabel="Timeline Motion"
+    />
     {#if motionWorkspace.timelineMode === 'actions'}
       <MotionActionBarsTimeline />
     {:else}

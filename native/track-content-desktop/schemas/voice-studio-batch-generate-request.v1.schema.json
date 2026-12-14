@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "voice-studio-batch-generate-request.v1.schema.json",
+  "title": "VoiceStudioBatchGenerateRequest",
+  "description": "Requête de génération multi-voix en file (Gemini Free Tier séquentiel ou Edge TTS parallèle ×2).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["provider", "voiceIds", "text"],
+  "properties": {
+    "projectId": { "type": "string" },
+    "compositionId": { "type": "string" },
+    "provider": { "type": "string", "enum": ["gemini", "edge_tts"] },
+    "voiceIds": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "text": { "type": "string", "minLength": 1 },
+    "model": {
+      "type": "string",
+      "enum": ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "edge-tts-local"]
+    },
+    "mode": { "type": "string", "enum": ["solo", "duo"] },
+    "purpose": { "type": "string", "enum": ["audition", "full_narration", "segment"] },
+    "secondaryVoiceId": { "type": "string" },
+    "style": { "type": "string" },
+    "edgeProfile": { "type": "string", "enum": ["standard", "narratif", "dynamique"] },
+    "edgeRatePercent": { "type": "integer", "minimum": -30, "maximum": 30 },
+    "cleanMarkdown": { "type": "boolean" },
+    "chunkTargetChars": { "type": "integer", "minimum": 400, "maximum": 3200 },
+    "pacingMs": { "type": "integer", "minimum": 2000, "maximum": 10000 },
+    "trimSilencesMs": { "type": "integer", "minimum": 0, "maximum": 5000 },
+    "normalizeLufs": { "type": "boolean" },
+    "skipDuplicates": { "type": "boolean" },
+    "userAuthorization": {
+      "type": "string",
+      "enum": ["demande-explicite", "permission-explicite"]
+    }
+  }
+}

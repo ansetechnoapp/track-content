@@ -1,10 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { bridge } from '../../../lib/ipc';
   import { audio } from '../../../lib/audio.svelte';
   import { studio } from '../../../lib/studio.svelte';
   import { voiceStudio } from '../../../lib/voiceStudio.svelte';
+  import type {
+    VoiceGenerationPlan,
+    VoiceSessionSummary,
+  } from '../../../lib/voiceStudioTypes';
   import VoiceLabModal from './VoiceLabModal.svelte';
+  import VoiceMultiSelector from './VoiceMultiSelector.svelte';
+  import VoiceTakeBinPanel from './VoiceTakeBinPanel.svelte';
 
   let {
     projectId = '',
@@ -16,64 +21,61 @@
     scriptText?: string;
   } = $props();
 
+  type Purpose = 'audition' | 'full_narration' | 'segment';
+
   let provider = $state<'edge_tts' | 'gemini'>('edge_tts');
   let geminiModel = $state<'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts'>('gemini-3.8-flash-tts');
-  let purpose = $state<'audition' | 'full_narration' | 'segment'>('audition');
+  let purpose = $state<Purpose>('audition');
   let mode = $state<'solo' | 'duo'>('solo');
-  let voiceId = $state('fr-FR-RemyMultilingualNeural');
+  let voiceIds = $state<string[]>(['fr-FR-RemyMultilingualNeural']);
   let secondaryVoiceId = $state('fr-FR-VivienneMultilingualNeural');
   let stylePrompt = $state('Documentary calm');
   let edgeProfile = $state<'standard' | 'narratif' | 'dynamique'>('narratif');
   let edgeRatePercent = $state(-4);
   let trimSilences = $state(true);
   let normalizeLufs = $state(true);
+  let skipDuplicates = $state(true);
   let text = $state('');
   let textareaEl = $state<HTMLTextAreaElement | null>(null);
-  let insertStatus = $state<string | null>(null);
+  let spellcheckToggle = $state<boolean | null>(null);
+  let submitting = $state(false);
+  let submitError = $state<string | null>(null);
+  let serverPlan = $state<VoiceGenerationPlan | null>(null);
 
   let effectiveProjectId = $derived(projectId || studio.activeComp?.project_id || '');
   let effectiveCompositionId = $derived(compositionId || studio.activeComp?.composition_id || '');
   let effectiveScriptText = $derived(
-    scriptText || audio.passages.map((p) => p.text).join('\n\n'),
+    scriptText || audio.passages.map((passage) => passage.text).join('\n\n'),
   );
   let selectedVoiceClip = $derived.by(() => {
-    if (audio.selectedClip && audio.selectedClip.kind === 'voiceover') {
-      return audio.selectedClip;
-    }
+    if (audio.selectedClip && audio.selectedClip.kind === 'voiceover') return audio.selectedClip;
     const comp = studio.activeComp;
     if (!comp) return null;
-    return comp.audio_clips.find((c) => c.kind === 'voiceover') ?? null;
+    return comp.audio_clips.find((clip) => clip.kind === 'voiceover') ?? null;
   });
-  let estimatedBlocks = $derived.by(() => {
-    const len = text.trim().length;
-    if (len === 0) return 0;
-    return provider === 'gemini' ? Math.max(1, Math.ceil(len / 1800)) : 1;
-  });
-  let pausedSession = $derived.by(() =>
-    voiceStudio.recentSessions.find((s) => s.status === 'paused_quota'),
+  let containsMarkers = $derived(/[</]/.test(text));
+  let spellcheckEnabled = $derived(spellcheckToggle ?? !containsMarkers);
+  let charCount = $derived(text.trim().length);
+  let fallbackVoiceId = $derived(
+    provider === 'gemini' ? voiceStudio.status.activeChannelVoiceId || 'Kore' : 'fr-FR-RemyMultilingualNeural',
   );
-  let stageLabel = $derived.by(() => {
-    switch (voiceStudio.progressStage) {
-      case 'started':
-        return 'Démarrage';
-      case 'resuming':
-        return 'Reprise';
-      case 'synthesizing':
-        return 'Synthèse';
-      case 'mastering':
-        return 'Mastering';
-      default:
-        return 'Génération';
+  let effectiveVoiceIds = $derived(voiceIds.length > 0 ? voiceIds : [fallbackVoiceId]);
+  let voiceCount = $derived(Math.max(1, effectiveVoiceIds.length));
+
+  const EXPRESSIVE_TAGS = ['<short pause>', '<long pause>', '<breath>', '<sigh>', '<laugh>', '/IPA/'];
+
+  let localEstimate = $derived.by(() => {
+    const seconds = charCount === 0 ? 0 : Math.max(1, Math.round(charCount / 15.5));
+    if (provider === 'gemini') {
+      const chunks = charCount === 0 ? 0 : Math.max(1, Math.ceil(charCount / 1_800));
+      const requests = chunks * voiceCount;
+      const wait = requests * 6 + Math.max(0, requests - 1) * 4;
+      return `${charCount} car. · ~${seconds} s · ${voiceCount} voix sélectionnée(s) = ${requests} req Gemini (~${wait} s · 0 €)`;
     }
+    return `Edge TTS · ${voiceCount} voix (parallèle ×2 · gratuit illimité · ~${seconds} s de voix)`;
   });
-  const EXPRESSIVE_TAGS = [
-    '<short pause>',
-    '<long pause>',
-    '<breath>',
-    '<sigh>',
-    '<laugh>',
-    '/IPA/',
-  ];
+
+  let auditionTooLong = $derived(purpose === 'audition' && charCount > 600);
 
   onMount(() => {
     voiceStudio.initListeners();
@@ -81,16 +83,31 @@
     void voiceStudio.loadCatalog(false);
   });
 
-  function switchProvider(next: 'edge_tts' | 'gemini') {
-    provider = next;
-    if (next === 'gemini') {
-      voiceId = voiceStudio.status.activeChannelVoiceId || 'Kore';
-      secondaryVoiceId = 'Charon';
-    } else {
-      voiceId = 'fr-FR-RemyMultilingualNeural';
-      secondaryVoiceId = 'fr-FR-VivienneMultilingualNeural';
+  $effect(() => {
+    if (charCount === 0) {
+      serverPlan = null;
+      return;
     }
-  }
+    const timer = setTimeout(() => {
+      void voiceStudio
+        .planGeneration({
+          provider,
+          model: provider === 'gemini' ? geminiModel : undefined,
+          mode,
+          purpose,
+          text,
+          voiceIds: effectiveVoiceIds,
+          cleanMarkdown: true,
+        })
+        .then((plan) => {
+          serverPlan = plan;
+        })
+        .catch(() => {
+          serverPlan = null;
+        });
+    }, 450);
+    return () => clearTimeout(timer);
+  });
 
   function insertTagAtCursor(tag: string) {
     if (!textareaEl) {
@@ -103,51 +120,78 @@
     requestAnimationFrame(() => {
       if (textareaEl) {
         textareaEl.focus();
-        const pos = start + tag.length;
-        textareaEl.setSelectionRange(pos, pos);
+        const position = start + tag.length;
+        textareaEl.setSelectionRange(position, position);
       }
     });
   }
 
-  async function runGenerate() {
-    insertStatus = null;
+  function keepFirstTwoSentences() {
+    const sentences = text.match(/[^.!?]+[.!?]+/g) ?? [];
+    const kept = sentences.slice(0, 2).join(' ').trim();
+    text = kept || text.slice(0, 240);
+  }
+
+  function switchProvider(next: 'edge_tts' | 'gemini') {
+    provider = next;
+    voiceIds = [next === 'gemini' ? voiceStudio.status.activeChannelVoiceId || 'Kore' : 'fr-FR-RemyMultilingualNeural'];
+    secondaryVoiceId = next === 'gemini' ? 'Charon' : 'fr-FR-VivienneMultilingualNeural';
+  }
+
+  function reuseParams(session: VoiceSessionSummary) {
+    if (session.style) stylePrompt = session.style;
+    if (session.provider === 'gemini') {
+      provider = 'gemini';
+      if (
+        session.model === 'gemini-3.8-flash-tts' ||
+        session.model === 'gemini-3.8-flash-lite-tts'
+      ) {
+        geminiModel = session.model;
+      }
+    } else {
+      provider = 'edge_tts';
+    }
+    if (
+      session.purpose === 'audition' ||
+      session.purpose === 'full_narration' ||
+      session.purpose === 'segment'
+    ) {
+      purpose = session.purpose;
+    }
+    voiceIds = [session.voiceId];
+    if (session.sourceText && session.sourceText.trim().length > 0) {
+      text = session.sourceText;
+    }
+    mode = 'solo';
+  }
+
+  async function runBatch() {
+    if (text.trim().length === 0) return;
+    submitting = true;
+    submitError = null;
     try {
-      await voiceStudio.generate({
+      await voiceStudio.generateBatch({
         projectId: effectiveProjectId,
         compositionId: effectiveCompositionId || undefined,
         provider,
-        model: provider === 'gemini' ? geminiModel : 'edge-tts-local',
+        model: provider === 'gemini' ? geminiModel : undefined,
         mode,
         purpose,
-        voiceId,
+        voiceIds: effectiveVoiceIds,
         secondaryVoiceId: mode === 'duo' ? secondaryVoiceId : undefined,
         text,
-        style: provider === 'gemini' ? stylePrompt : undefined,
+        style: provider === 'gemini' ? stylePrompt || undefined : undefined,
         edgeProfile: provider === 'edge_tts' ? edgeProfile : undefined,
         edgeRatePercent: provider === 'edge_tts' ? edgeRatePercent : undefined,
         trimSilencesMs: trimSilences ? 400 : 0,
         normalizeLufs,
+        skipDuplicates,
         userAuthorization: 'demande-explicite',
       });
-    } catch (e) {
-      voiceStudio.lastError = e instanceof Error ? e.message : String(e);
-    }
-  }
-
-  async function insertCandidate() {
-    if (!voiceStudio.lastResult?.sessionId) return;
-    insertStatus = null;
-    try {
-      await voiceStudio.insertCandidate(
-        effectiveProjectId,
-        effectiveCompositionId || undefined,
-        voiceStudio.lastResult.sessionId,
-        selectedVoiceClip?.start_us ?? 0,
-      );
-      await audio.refresh();
-      insertStatus = 'Prise candidate ajoutée sur la piste Voix (À VALIDER).';
-    } catch (e) {
-      insertStatus = e instanceof Error ? e.message : String(e);
+    } catch (error) {
+      submitError = error instanceof Error ? error.message : String(error);
+    } finally {
+      submitting = false;
     }
   }
 </script>
@@ -172,9 +216,7 @@
       <span class="vg-dot" class:ok={voiceStudio.status.geminiKeyConfigured}></span>
       Google Gemini 3.8 · Gratuit AI Studio
     </button>
-    <span class="vg-quota-badge">
-      {voiceStudio.status.dailyGeminiRequests} req aujourd'hui · 0 €
-    </span>
+    <span class="vg-quota-badge">{voiceStudio.status.dailyGeminiRequests} req aujourd'hui · 0 €</span>
     <button type="button" class="vg-lab-btn" onclick={() => (voiceStudio.labOpen = true)}>
       Studio Voix (2 000+ & Créer)
     </button>
@@ -183,9 +225,7 @@
   {#if provider === 'gemini' && !voiceStudio.status.geminiKeyConfigured}
     <div class="vg-banner">
       <span>Clé Google AI Studio non configurée.</span>
-      <button type="button" onclick={() => (voiceStudio.labOpen = true)}>
-        Configurer clé gratuite (0 €)
-      </button>
+      <button type="button" onclick={() => (voiceStudio.labOpen = true)}>Configurer clé gratuite (0 €)</button>
     </div>
   {/if}
 
@@ -202,30 +242,12 @@
   </div>
 
   <div class="vg-controls">
-    <label class="vg-field">
-      <span>Voix</span>
-      <select bind:value={voiceId}>
-        {#if provider === 'edge_tts'}
-          {#each voiceStudio.edgeVoices as v}
-            <option value={v.id}>{v.label} ({v.language})</option>
-          {/each}
-        {:else}
-          {#if voiceStudio.customProfiles.length > 0}
-            <optgroup label="Mes voix conçues / chaîne">
-              {#each voiceStudio.customProfiles as p}
-                <option value={p.voiceId}>{p.displayName} {p.isChannelDefault ? '★' : ''}</option>
-              {/each}
-            </optgroup>
-          {/if}
-          <optgroup label="30 Voix Studio Gemini 3.8">
-            {#each voiceStudio.geminiStudioVoices as v}
-              <option value={v.id}>{v.name} ({v.gender}) · {v.tone}</option>
-            {/each}
-          </optgroup>
-        {/if}
-      </select>
-    </label>
-
+    <VoiceMultiSelector
+      bind:selected={voiceIds}
+      {provider}
+      {purpose}
+      maxVoices={10}
+    />
     {#if provider === 'gemini'}
       <label class="vg-field">
         <span>Modèle</span>
@@ -248,7 +270,6 @@
         <input type="range" min="-30" max="30" bind:value={edgeRatePercent} />
       </label>
     {/if}
-
     <label class="vg-field">
       <span>Mode</span>
       <select bind:value={mode}>
@@ -256,18 +277,17 @@
         <option value="duo">Duo (Locuteur 1 / 2)</option>
       </select>
     </label>
-
     {#if mode === 'duo'}
       <label class="vg-field">
         <span>Locuteur 2</span>
         <select bind:value={secondaryVoiceId}>
           {#if provider === 'edge_tts'}
-            {#each voiceStudio.edgeVoices as v}
-              <option value={v.id}>{v.label} ({v.language})</option>
+            {#each voiceStudio.edgeVoices as voice}
+              <option value={voice.id}>{voice.label} ({voice.language})</option>
             {/each}
           {:else}
-            {#each voiceStudio.geminiStudioVoices as v}
-              <option value={v.id}>{v.name} ({v.gender})</option>
+            {#each voiceStudio.geminiStudioVoices as voice}
+              <option value={voice.id}>{voice.name} ({voice.gender})</option>
             {/each}
           {/if}
         </select>
@@ -276,46 +296,46 @@
   </div>
 
   {#if provider === 'gemini'}
-    <div class="vg-style-bar">
-      <input type="text" bind:value={stylePrompt} placeholder="Consigne de jeu (en anglais)…" />
+    <label class="vg-field vg-field-wide">
+      <span>Consigne de jeu (optionnelle)</span>
+      <input type="text" bind:value={stylePrompt} placeholder="Ex. Calm, measured documentary narrator" />
+    </label>
+    <div class="vg-chips">
       {#each voiceStudio.stylePresets as preset}
-        <button type="button" class="vg-chip" onclick={() => (stylePrompt = preset.label)}>
+        <button
+          type="button"
+          class="vg-chip"
+          class:active={stylePrompt === preset.prompt || stylePrompt === preset.label}
+          onclick={() => (stylePrompt = preset.prompt)}
+        >
           {preset.label}
         </button>
       {/each}
     </div>
-    <div class="vg-tags-bar">
+    <div class="vg-chips">
       {#each EXPRESSIVE_TAGS as tag}
         <button type="button" class="vg-chip" onclick={() => insertTagAtCursor(tag)}>{tag}</button>
       {/each}
     </div>
   {/if}
 
-  {#if purpose === 'full_narration'}
+  {#if purpose === 'full_narration' && effectiveScriptText}
     <div class="vg-banner">
-      <span>Découpage Quota-Safe : {estimatedBlocks} bloc(s)</span>
-      {#if effectiveScriptText}
-        <button type="button" class="vg-secondary" onclick={() => (text = effectiveScriptText)}>
-          Charger le script de l'onglet Texte
-        </button>
-      {/if}
+      <span>Découpage Quota-Safe automatique.</span>
+      <button type="button" class="vg-secondary" onclick={() => (text = effectiveScriptText)}>
+        Charger le script de l'onglet Texte
+      </button>
     </div>
   {/if}
-  {#if purpose === 'segment' && selectedVoiceClip}
+  {#if purpose === 'segment' && selectedVoiceClip?.narration_text}
     <div class="vg-banner">
       <span>Segment sélectionné : {selectedVoiceClip.clip_id}</span>
-      {#if selectedVoiceClip.narration_text}
-        <button type="button" class="vg-secondary" onclick={() => (text = selectedVoiceClip.narration_text)}>
-          Charger texte du clip
-        </button>
-      {/if}
-    </div>
-  {/if}
-  {#if pausedSession}
-    <div class="vg-banner">
-      <span>Session en pause quota ({pausedSession.completedChunks}/{pausedSession.totalChunks} blocs)</span>
-      <button type="button" class="vg-secondary" onclick={() => void voiceStudio.resumeSession(pausedSession.sessionId)}>
-        Reprendre
+      <button
+        type="button"
+        class="vg-secondary"
+        onclick={() => (text = selectedVoiceClip?.narration_text ?? '')}
+      >
+        Charger texte du clip
       </button>
     </div>
   {/if}
@@ -323,65 +343,78 @@
   <textarea
     bind:this={textareaEl}
     bind:value={text}
+    lang="fr"
+    spellcheck={spellcheckEnabled}
     rows="6"
     placeholder={mode === 'duo'
       ? 'Locuteur 1: Bonjour.\nLocuteur 2: Salut !'
       : 'Saisis ou colle ton texte de narration ici…'}
   ></textarea>
 
+  <div class="vg-estimate">
+    <span class="vg-estimate-main">{localEstimate}</span>
+    {#if serverPlan}
+      <span class="vg-muted">
+        Plan confirmé : {serverPlan.chunksPerVoice} bloc(s)/voix · {serverPlan.totalRequests} req ·
+        ~{serverPlan.estimatedWaitSec} s d'attente
+      </span>
+    {/if}
+    <label class="vg-inline">
+      <input
+        type="checkbox"
+        checked={spellcheckEnabled}
+        onchange={() => (spellcheckToggle = !spellcheckEnabled)}
+      />
+      Vérif. ortho
+    </label>
+  </div>
+
+  {#if auditionTooLong}
+    <div class="vg-warn">
+      <span>
+        {charCount} caractères pour une audition : teste les 2 premières phrases plutôt qu'une
+        narration entière.
+      </span>
+      <button type="button" class="vg-secondary" onclick={keepFirstTwoSentences}>
+        Garder les 2 premières phrases
+      </button>
+      <button type="button" class="vg-secondary" onclick={() => (purpose = 'full_narration')}>
+        Basculer en Narration complète
+      </button>
+    </div>
+  {/if}
+
   <div class="vg-options">
     <label><input type="checkbox" bind:checked={trimSilences} /> Nettoyer silences &gt; 400 ms</label>
     <label><input type="checkbox" bind:checked={normalizeLufs} /> Master -14.0 LUFS</label>
-    {#if voiceStudio.generating}
-      <button
-        type="button"
-        class="vg-secondary"
-        onclick={() => void voiceStudio.resetTrackingAndRefresh()}
-      >
-        Actualiser
-      </button>
-    {/if}
-    <button
-      type="button"
-      class="vg-primary"
-      onclick={runGenerate}
-      disabled={voiceStudio.generating || !text.trim()}
-    >
-      {voiceStudio.generating
-        ? `${stageLabel} (${voiceStudio.progressCurrent}/${voiceStudio.progressTotal})…`
-        : 'Générer la voix (0 €)'}
+    <label title="Une prise identique déjà terminée est réutilisée sans nouvel appel API">
+      <input type="checkbox" bind:checked={skipDuplicates} /> Ignorer doublons identiques (0 req)
+    </label>
+    <button type="button" class="vg-primary" onclick={runBatch} disabled={submitting || charCount === 0}>
+      {#if submitting}
+        Envoi en file…
+      {:else if provider === 'gemini'}
+        {`Générer ${voiceCount} voix (${serverPlan?.totalRequests ?? Math.max(1, Math.ceil(charCount / 1800)) * voiceCount} req · 0 €)`}
+      {:else}
+        {`Générer ${voiceCount} voix (Edge · gratuit)`}
+      {/if}
     </button>
   </div>
 
-  {#if voiceStudio.lastError}
-    <p class="vg-err">{voiceStudio.lastError}</p>
-  {/if}
+  {#if submitError}<p class="vg-err">{submitError}</p>{/if}
 
-  {#if voiceStudio.lastResult?.outputWavPath}
-    <div class="vg-result">
-      <div class="vg-metrics">
-        <strong>{voiceStudio.lastResult.voiceId || voiceStudio.lastResult.provider}</strong>
-        <span>{voiceStudio.lastResult.model}</span>
-      </div>
-      <audio controls src={bridge.mediaUrl(voiceStudio.lastResult.outputWavPath)}></audio>
-      <div class="vg-metrics">
-        <span>Durée : {voiceStudio.lastResult.durationSec?.toFixed(1) ?? '-'} s</span>
-        <span>LUFS : {voiceStudio.lastResult.measuredLufs?.toFixed(1) ?? '-'}</span>
-        <span>True Peak : {voiceStudio.lastResult.truePeakDb?.toFixed(1) ?? '-'} dBTP</span>
-      </div>
-      <button type="button" class="vg-primary" onclick={insertCandidate}>
-        Insérer la prise candidate
-      </button>
-      {#if insertStatus}
-        <p class="vg-info">{insertStatus}</p>
-      {/if}
-    </div>
-  {/if}
+  <VoiceTakeBinPanel
+    projectId={effectiveProjectId}
+    compositionId={effectiveCompositionId}
+    defaultStartUs={selectedVoiceClip?.start_us ?? 0}
+    onReuseParams={reuseParams}
+  />
+
   <VoiceLabModal
     bind:open={voiceStudio.labOpen}
     onSelectVoice={(id) => {
       provider = 'gemini';
-      voiceId = id;
+      voiceIds = [id];
     }}
   />
 </div>
@@ -396,9 +429,11 @@
   .vg-engines,
   .vg-steps,
   .vg-controls,
-  .vg-style-bar,
-  .vg-tags-bar,
-  .vg-options {
+  .vg-chips,
+  .vg-options,
+  .vg-estimate,
+  .vg-warn,
+  .vg-banner {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
@@ -408,12 +443,13 @@
   .vg-steps button,
   .vg-chip,
   .vg-lab-btn,
-  .vg-secondary {
+  .vg-secondary,
+  .vg-options button {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     padding: 6px 10px;
-    border-radius: var(--radius-sm, 6px);
+    border-radius: var(--radius-sm);
     border: 1px solid var(--separator);
     background: var(--bg-panel);
     color: var(--text-primary);
@@ -421,33 +457,38 @@
     font-size: 0.82rem;
   }
   .vg-engine-btn.active,
-  .vg-steps button.active {
+  .vg-steps button.active,
+  .vg-chip.active {
     border-color: var(--accent);
-    background: var(--bg-surface);
+    background: var(--bg-surface-hover);
   }
   .vg-dot {
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--text-secondary);
+    background: var(--text-muted);
   }
   .vg-dot.ok {
     background: var(--success);
   }
   .vg-quota-badge {
     font-size: 0.78rem;
-    color: var(--text-secondary);
+    color: var(--text-muted);
     margin-left: auto;
   }
-  .vg-banner {
-    display: flex;
+  .vg-banner,
+  .vg-warn {
     justify-content: space-between;
-    align-items: center;
     padding: 8px 12px;
     border: 1px solid var(--separator);
-    border-radius: var(--radius-sm, 6px);
+    border-radius: var(--radius-sm);
     background: var(--bg-panel);
     font-size: 0.82rem;
+  }
+  .vg-warn {
+    background: var(--warning-soft);
+    border-color: var(--warning);
+    color: var(--warning);
   }
   .vg-field {
     display: flex;
@@ -455,13 +496,31 @@
     gap: 3px;
     font-size: 0.78rem;
   }
+  .vg-field-wide {
+    width: 100%;
+  }
+  .vg-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.76rem;
+    color: var(--text-secondary);
+  }
+  .vg-muted {
+    color: var(--text-muted);
+    font-size: 0.74rem;
+  }
+  .vg-estimate-main {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+  }
   select,
   input[type='text'],
   textarea {
     background: var(--bg-panel);
     color: var(--text-primary);
     border: 1px solid var(--separator);
-    border-radius: var(--radius-sm, 6px);
+    border-radius: var(--radius-sm);
     padding: 6px 10px;
     font-size: 0.85rem;
   }
@@ -469,32 +528,17 @@
     background: var(--accent);
     color: var(--bg-surface);
     border: none;
-    border-radius: var(--radius-sm, 6px);
+    border-radius: var(--radius-sm);
     padding: 7px 14px;
     cursor: pointer;
     margin-left: auto;
   }
-  .vg-result {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px;
-    border: 1px solid var(--separator);
-    border-radius: var(--radius-sm, 6px);
-    background: var(--bg-panel);
-  }
-  .vg-metrics {
-    display: flex;
-    gap: 14px;
-    font-size: 0.8rem;
-    color: var(--text-secondary);
+  .vg-primary:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
   .vg-err {
     color: var(--error);
-    font-size: 0.82rem;
-  }
-  .vg-info {
-    color: var(--accent);
     font-size: 0.82rem;
   }
 </style>

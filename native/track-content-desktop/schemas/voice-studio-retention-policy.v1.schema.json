@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "voice-studio-retention-policy.v1.schema.json",
+  "title": "VoiceStudioRetentionPolicy",
+  "description": "Politique de rétention du chutier vocal. Mode manual (défaut) : aucune suppression automatique.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["mode"],
+  "properties": {
+    "mode": { "type": "string", "enum": ["manual", "auto"] },
+    "retentionDays": { "type": "integer", "minimum": 1, "maximum": 365 },
+    "maxTakesPerProject": { "type": "integer", "minimum": 0, "maximum": 500 },
+    "protectPinned": { "type": "boolean" },
+    "protectInserted": { "type": "boolean" }
+  }
+}

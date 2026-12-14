@@ -1,13 +1,22 @@
-//! Sous-commandes CLI `editing-studio audio voice *` (10 routes 1:1 avec `studio.audio.voice.*`).
+//! Sous-commandes CLI `editing-studio audio voice *` (22 routes 1:1 avec `studio.audio.voice.*`).
 
 use crate::agent_cli::print_json;
 use crate::editing_studio::voice_studio::{
-    VoiceProvider,
+    VoicePlanRequest, VoiceProvider,
+    estimate_generation_plan,
     pipeline::{self, VoiceGenerateRequest},
+    queue::{self, VoiceBatchGenerateRequest},
     split_into_quota_safe_chunks,
 };
 use crate::ui_bridge::{cli_notify::notify_composition_changed, studio_voice};
 use serde_json::{Value, json};
+
+const BATCH_GENERATE_SCHEMA: &str =
+    include_str!("../../../schemas/voice-studio-batch-generate-request.v1.schema.json");
+const BATCH_INSERT_SCHEMA: &str =
+    include_str!("../../../schemas/voice-studio-batch-insert-request.v1.schema.json");
+const RETENTION_SCHEMA: &str =
+    include_str!("../../../schemas/voice-studio-retention-policy.v1.schema.json");
 
 fn read_json_file(path: &str) -> Result<Value, String> {
     let raw = std::fs::read_to_string(path)
@@ -56,6 +65,24 @@ fn validate_schema_node(schema: &Value, value: &Value, path: &str) -> Result<(),
             .is_some_and(|max| len > max as usize)
         {
             return Err(format!("{path}: texte trop long"));
+        }
+    }
+
+    if let Some(items) = value.as_array() {
+        if let Some(min) = schema.get("minItems").and_then(Value::as_u64)
+            && items.len() < min as usize
+        {
+            return Err(format!("{path}: moins de {min} élément(s) requis"));
+        }
+        if let Some(max) = schema.get("maxItems").and_then(Value::as_u64)
+            && items.len() > max as usize
+        {
+            return Err(format!("{path}: plus de {max} élément(s) autorisé(s)"));
+        }
+        if let Some(item_schema) = schema.get("items") {
+            for (index, item) in items.iter().enumerate() {
+                validate_schema_node(item_schema, item, &format!("{path}[{index}]"))?;
+            }
         }
     }
 
@@ -229,8 +256,173 @@ pub fn handle_voice_cli(args: &[String]) -> Result<(), String> {
             }
             print_json(&res)
         }
+        [sub, req_path] if sub == "plan" => {
+            let payload = read_json_file(req_path)?;
+            validate_against_schema(BATCH_GENERATE_SCHEMA, &payload)?;
+            let res = studio_voice::handle_plan(&payload).map_err(|(c, m)| format!("[{c}] {m}"))?;
+            print_json(&res)
+        }
+        [sub, req_path, rest @ ..] if sub == "generate-batch" => {
+            let dry_run = rest.iter().any(|flag| flag == "--dry-run");
+            let payload = read_json_file(req_path)?;
+            validate_against_schema(BATCH_GENERATE_SCHEMA, &payload)?;
+            let req: VoiceBatchGenerateRequest = serde_json::from_value(payload)
+                .map_err(|e| format!("Requête lot invalide : {e}"))?;
+            if req.provider == VoiceProvider::Gemini {
+                let auth = req.user_authorization.as_deref().unwrap_or("");
+                if auth != "demande-explicite" && auth != "permission-explicite" {
+                    return Err(
+                        "Garde-fou Free Tier : userAuthorization ('demande-explicite' ou 'permission-explicite') requis pour Gemini."
+                            .to_owned(),
+                    );
+                }
+            }
+            if dry_run {
+                let plan = estimate_generation_plan(&VoicePlanRequest {
+                    provider: req.provider,
+                    model: req.model.clone(),
+                    mode: req.mode,
+                    purpose: req.purpose,
+                    text: req.text.clone(),
+                    voice_ids: req.voice_ids.clone(),
+                    clean_markdown: req.clean_markdown,
+                    chunk_target_chars: req.chunk_target_chars,
+                    pacing_ms: req.pacing_ms,
+                })
+                .map_err(|e| format!("[{}] {}", e.code, e.message))?;
+                return print_json(&json!({ "dryRun": true, "plan": plan }));
+            }
+            let prepared = queue::prepare_batch_generation(&req)
+                .map_err(|e| format!("[{}] {}", e.code, e.message))?;
+            queue::run_prepared_batch(&prepared.batch.batch_id, |_| {})
+                .map_err(|e| format!("[{}] {}", e.code, e.message))?;
+            print_json(&json!({
+                "ok": true,
+                "batchId": prepared.batch.batch_id,
+                "queuedSessionIds": prepared.queued_session_ids,
+                "plan": prepared.plan,
+            }))
+        }
+        [sub, batch_id] if sub == "batch-resume" => {
+            let prepared = queue::prepare_resume_batch(batch_id)
+                .map_err(|e| format!("[{}] {}", e.code, e.message))?;
+            queue::run_prepared_batch(&prepared.batch.batch_id, |_| {})
+                .map_err(|e| format!("[{}] {}", e.code, e.message))?;
+            print_json(&json!({
+                "ok": true,
+                "batchId": prepared.batch.batch_id,
+                "queuedSessionIds": prepared.queued_session_ids,
+            }))
+        }
+        [sub, target] if sub == "cancel" => {
+            let mut events = Vec::new();
+            let res = studio_voice::handle_cancel(&json!({ "targetId": target }), &mut events)
+                .map_err(|(c, m)| format!("[{c}] {m}"))?;
+            print_json(&res)
+        }
+        [sub, rest @ ..] if sub == "sessions" => {
+            let mut payload = json!({ "limit": 100 });
+            let mut index = 0;
+            while index < rest.len() {
+                match rest[index].as_str() {
+                    "--project-id" if index + 1 < rest.len() => {
+                        payload["projectId"] = json!(rest[index + 1]);
+                        index += 2;
+                    }
+                    "--provider" if index + 1 < rest.len() => {
+                        payload["provider"] = json!(rest[index + 1]);
+                        index += 2;
+                    }
+                    "--batch-id" if index + 1 < rest.len() => {
+                        payload["batchId"] = json!(rest[index + 1]);
+                        index += 2;
+                    }
+                    "--search" if index + 1 < rest.len() => {
+                        payload["search"] = json!(rest[index + 1]);
+                        index += 2;
+                    }
+                    "--limit" if index + 1 < rest.len() => {
+                        payload["limit"] = json!(rest[index + 1].parse::<u64>().unwrap_or(100));
+                        index += 2;
+                    }
+                    "--pinned" => {
+                        payload["pinned"] = json!(true);
+                        index += 1;
+                    }
+                    "--uninserted" => {
+                        payload["uninserted"] = json!(true);
+                        index += 1;
+                    }
+                    other => return Err(format!("Option inconnue pour sessions : {other}")),
+                }
+            }
+            let res = studio_voice::handle_sessions_list(&payload)
+                .map_err(|(c, m)| format!("[{c}] {m}"))?;
+            print_json(&res)
+        }
+        [sub, rest @ ..] if sub == "pin" => {
+            let Some((session_id, flags)) = rest.split_first() else {
+                return Err("Identifiant de prise requis pour pin.".to_owned());
+            };
+            let pinned = !flags.iter().any(|flag| flag == "--unpin");
+            let mut events = Vec::new();
+            let res =
+                studio_voice::handle_sessions_pin(&json!({ "sessionId": session_id, "pinned": pinned }), &mut events)
+                    .map_err(|(c, m)| format!("[{c}] {m}"))?;
+            print_json(&res)
+        }
+        [sub, req_path] if sub == "delete" => {
+            let payload = read_json_file(req_path)?;
+            let mut events = Vec::new();
+            let res = studio_voice::handle_sessions_delete(&payload, &mut events)
+                .map_err(|(c, m)| format!("[{c}] {m}"))?;
+            print_json(&res)
+        }
+        [sub, req_path] if sub == "insert-batch" => {
+            let payload = read_json_file(req_path)?;
+            validate_against_schema(BATCH_INSERT_SCHEMA, &payload)?;
+            let project_id = payload
+                .get("projectId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let mut events = Vec::new();
+            let res = studio_voice::handle_insert_candidates_batch(&project_id, &payload, &mut events)
+                .map_err(|(c, m)| format!("[{c}] {m}"))?;
+            if !project_id.is_empty()
+                && let Some(comp_id) = res.get("compositionId").and_then(Value::as_str)
+            {
+                notify_composition_changed(&project_id, comp_id, 0, false);
+            }
+            print_json(&res)
+        }
+        [sub, provider, voice_id] if sub == "preview" => {
+            let res = studio_voice::handle_preview_sample(
+                &json!({ "provider": provider, "voiceId": voice_id }),
+            )
+            .map_err(|(c, m)| format!("[{c}] {m}"))?;
+            print_json(&res)
+        }
+        [sub] if sub == "retention-get" => {
+            let res = studio_voice::handle_retention_get().map_err(|(c, m)| format!("[{c}] {m}"))?;
+            print_json(&res)
+        }
+        [sub, req_path] if sub == "retention-set" => {
+            let payload = read_json_file(req_path)?;
+            validate_against_schema(RETENTION_SCHEMA, &payload)?;
+            let res = studio_voice::handle_retention_set(&payload)
+                .map_err(|(c, m)| format!("[{c}] {m}"))?;
+            print_json(&res)
+        }
+        [sub, rest @ ..] if sub == "retention-cleanup" => {
+            let apply = rest.iter().any(|flag| flag == "--apply");
+            let mut events = Vec::new();
+            let res = studio_voice::handle_retention_cleanup(&json!({ "apply": apply }), &mut events)
+                .map_err(|(c, m)| format!("[{c}] {m}"))?;
+            print_json(&res)
+        }
         _ => Err(
-            "Sous-commande voice inconnue. Attendu : status | api-key-save | api-key-delete | catalog | design | set-default | profile-delete | generate | resume | insert-candidate"
+            "Sous-commande voice inconnue. Attendu : status | api-key-save | api-key-delete | catalog | design | set-default | profile-delete | generate | resume | insert-candidate | plan | generate-batch | batch-resume | cancel | sessions | pin | delete | insert-batch | preview | retention-get | retention-set | retention-cleanup"
                 .to_owned(),
         ),
     }

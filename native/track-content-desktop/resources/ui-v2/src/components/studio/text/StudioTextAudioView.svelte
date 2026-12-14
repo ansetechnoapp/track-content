@@ -7,6 +7,8 @@
   import TextAudioTimeline from './TextAudioTimeline.svelte';
   import ProposalTimelineRow from './ProposalTimelineRow.svelte';
   import { studio } from '../../../lib/studio.svelte';
+  import { app } from '../../../lib/state.svelte';
+  import ZoneLockShield from '../ZoneLockShield.svelte';
   import {
     TEXT_AUDIO_LAYOUT,
     resolveTextAudioWidths,
@@ -162,6 +164,12 @@
       class:studio-col-hidden={widths.compact && textAudio.compactPane !== 'script'}
     >
       <TextAudioLeftPanel />
+      <ZoneLockShield
+        projectId={app.activeProject.projectId}
+        scope="script"
+        resourceId={app.activeProject.projectId || '*'}
+        zoneLabel="Script"
+      />
       {#if !stacked}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
@@ -194,6 +202,12 @@
         ></div>
       {/if}
       <TextAudioInspector />
+      <ZoneLockShield
+        projectId={app.activeProject.projectId}
+        scope="timeline_all"
+        resourceId={studio.activeCompId || '*'}
+        zoneLabel="Inspecteur Texte"
+      />
     </section>
   </div>
 
@@ -211,8 +225,14 @@
     <ProposalTimelineRow />
   {/if}
 
-  <div class="ta-timeline" style="height:{stacked ? 320 : timelineHeight}px;">
+  <div class="ta-timeline" style="position:relative; height:{stacked ? 320 : timelineHeight}px;">
     <TextAudioTimeline />
+    <ZoneLockShield
+      projectId={app.activeProject.projectId}
+      scope="timeline_all"
+      resourceId={studio.activeCompId || '*'}
+      zoneLabel="Timeline Texte"
+    />
   </div>
 </div>
 

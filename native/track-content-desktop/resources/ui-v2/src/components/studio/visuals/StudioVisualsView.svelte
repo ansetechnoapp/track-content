@@ -10,6 +10,7 @@
   import { app } from '../../../lib/state.svelte';
   import { visuals } from '../../../lib/visualsStore.svelte';
   import { studio } from '../../../lib/studio.svelte';
+  import ZoneLockShield from '../ZoneLockShield.svelte';
   import { bridge } from '../../../lib/ipc';
   import type { ScriptVisualCandidate } from '../../../lib/visualsTypes';
 
@@ -293,7 +294,13 @@
       </section>
     </div>
   {:else if visuals.section === 'script_passages'}
-    <section class="studio-island sections-full">
+    <section class="studio-island sections-full" style="position:relative;">
+      <ZoneLockShield
+        projectId={app.activeProject.projectId}
+        scope="visuals"
+        resourceId={app.activeProject.projectId || '*'}
+        zoneLabel="Visuels"
+      />
       <div class="panel-title">Script &amp; Passages ({passages.length})</div>
       {#each passages as passage (passage.passage_id)}
         <button class="passage-row" class:selected={visuals.selectedPassageId === passage.passage_id} onclick={() => (visuals.selectedPassageId = passage.passage_id)}>
@@ -318,8 +325,14 @@
     ondblclick={() => visuals.setTimelineHeight(260)}
   ></div>
 
-  <div class="visuals-timeline-wrap" style={`height:${timelineHeight}px; flex:0 0 auto;`}>
+  <div class="visuals-timeline-wrap" style={`position:relative; height:${timelineHeight}px; flex:0 0 auto;`}>
     <VisualsTimeline />
+    <ZoneLockShield
+      projectId={app.activeProject.projectId}
+      scope="timeline_all"
+      resourceId={studio.activeCompId || '*'}
+      zoneLabel="Timeline Visuels"
+    />
   </div>
 </div>
 
@@ -336,7 +349,7 @@
   .visuals-columns { display:grid; grid-template-columns:minmax(310px,.36fr) minmax(260px,1fr) minmax(300px,.30fr); gap:8px; flex:1 1 auto; min-height:0; }
   .visuals-columns.compact { grid-template-columns:minmax(0,1fr); }
   .studio-island { background:var(--bg-panel); border:1px solid var(--border-subtle); border-radius:8px; min-height:0; overflow:auto; }
-  .gallery,.inspector { padding:10px; }
+  .gallery,.inspector { padding:10px; position:relative; }
   .preview { overflow:hidden; display:flex; flex-direction:column; }
   .hidden-pane { display:none; }
   .compact-tabs { display:flex; gap:4px; height:38px; }

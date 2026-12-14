@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "voice-studio-batch-insert-request.v1.schema.json",
+  "title": "VoiceStudioBatchInsertRequest",
+  "description": "Insertion groupée de plusieurs prises vocales sur la timeline (séquentiel ou pistes empilées A/B).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["projectId", "sessionIds"],
+  "properties": {
+    "projectId": { "type": "string", "minLength": 1 },
+    "compositionId": { "type": "string" },
+    "sessionIds": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "startUs": { "type": "integer", "minimum": 0 },
+    "layout": { "type": "string", "enum": ["sequential", "stacked_tracks"] },
+    "gapUs": { "type": "integer", "minimum": 0, "maximum": 5000000 }
+  }
+}

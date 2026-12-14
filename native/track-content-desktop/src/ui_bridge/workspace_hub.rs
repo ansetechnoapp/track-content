@@ -16,6 +16,9 @@ pub fn dispatch(
     if !method.starts_with("workspace.") {
         return None;
     }
+    if method.starts_with("workspace.lease.") {
+        return super::workspace_leases::dispatch(method, params, events);
+    }
     let mut store = match WorkspaceHubStore::open() {
         Ok(store) => store,
         Err(error) => return Some(Err((error.code, error.message))),

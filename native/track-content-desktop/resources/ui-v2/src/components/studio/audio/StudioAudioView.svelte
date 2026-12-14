@@ -5,6 +5,10 @@
   import AudioInspector from './AudioInspector.svelte';
   import AudioTimeline from './AudioTimeline.svelte';
   import { studio } from '../../../lib/studio.svelte';
+  import { app } from '../../../lib/state.svelte';
+  import ZoneLockShield from '../ZoneLockShield.svelte';
+
+  const activeProjectId = $derived(app.activeProject.projectId);
   import {
     AUDIO_LAYOUT,
     audio,
@@ -173,6 +177,12 @@
       class:studio-col-hidden={compact && audio.compactPanel !== 'sources'}
     >
       <AudioLeftPanel />
+      <ZoneLockShield
+        projectId={activeProjectId}
+        scope="audio_voice_queue"
+        resourceId={activeProjectId || '*'}
+        zoneLabel="File audio"
+      />
       {#if !stacked}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
@@ -205,6 +215,12 @@
         ></div>
       {/if}
       <AudioInspector />
+      <ZoneLockShield
+        projectId={activeProjectId}
+        scope="timeline_all"
+        resourceId={studio.activeCompId || '*'}
+        zoneLabel="Mixage"
+      />
     </section>
   </div>
 
@@ -218,8 +234,14 @@
     ></div>
   {/if}
 
-  <div class="aa-timeline" style="height:{stacked ? AUDIO_LAYOUT.timelineDefault : timelineHeight}px;">
+  <div class="aa-timeline" style="position:relative; height:{stacked ? AUDIO_LAYOUT.timelineDefault : timelineHeight}px;">
     <AudioTimeline />
+    <ZoneLockShield
+      projectId={activeProjectId}
+      scope="timeline_all"
+      resourceId={studio.activeCompId || '*'}
+      zoneLabel="Timeline Audio"
+    />
   </div>
 </div>
 

@@ -1,111 +1,32 @@
 /**
- * Store Svelte 5 dédié au Voice Studio 0 € (Google Gemini 3.8 Free Tier + Edge TTS local).
- * Déporté hors de `audio.svelte.ts` pour respecter le plafond strict < 45 Ko.
- *
- * Double suivi WebSocket + polling de secours (1,2 s) sur `studio.audio.voice.status`
- * afin que le bouton ne reste jamais bloqué si un événement WebSocket est manqué.
+ * Store Svelte 5 du Voice Studio 0 € (Gemini 3.8 Free Tier + Edge TTS local).
+ * Suivi multi-tâches non bloquant : le chutier, l'écoute et la navigation ne sont
+ * jamais bloqués par une génération en cours.
  */
 import { bridge } from './ipc';
+import {
+  ACTIVE_SESSION_STATUSES,
+  type EdgeVoiceItem,
+  type GeminiStudioVoice,
+  type StylePreset,
+  type VoiceBatchAccepted,
+  type VoiceBatchSummary,
+  type VoiceCleanupReport,
+  type VoiceGenerationPlan,
+  type VoiceProfile,
+  type VoiceRetentionPolicy,
+  type VoiceSamplePreview,
+  type VoiceSessionSummary,
+  type VoiceStorageStats,
+  type VoiceStudioStatus,
+} from './voiceStudioTypes';
 
-export interface VoiceStudioStatus {
-  available: boolean;
-  edgeAvailable: boolean;
-  geminiKeyConfigured: boolean;
-  geminiKeySource: 'keyring' | 'env_process' | 'env_user' | 'none';
-  geminiKeyMaskedHint?: string | null;
-  dailyGeminiRequests: number;
-  activeChannelVoiceId?: string | null;
-  notice: string;
-}
-
-export interface EdgeVoiceItem {
-  id: string;
-  label: string;
-  language: string;
-  gender: string;
-}
-
-export interface GeminiStudioVoice {
-  id: string;
-  name: string;
-  gender: string;
-  tone: string;
-  recommendedFor: string;
-  defaultTag: string;
-}
-
-export interface VoiceProfile {
-  profileId: string;
-  accountId: string;
-  channelId: string;
-  provider: string;
-  voiceId: string;
-  displayName: string;
-  mode: string;
-  baseVoice?: string | null;
-  designPrompt?: string | null;
-  defaultStyle?: string | null;
-  samplePath?: string | null;
-  isChannelDefault: boolean;
-}
-
-export interface StylePreset {
-  label: string;
-  prompt: string;
-}
-
-export interface VoiceSessionSummary {
-  sessionId: string;
-  projectId: string;
-  compositionId: string;
-  provider: string;
-  model: string;
-  voiceId: string;
-  style?: string | null;
-  status: string;
-  totalChunks: number;
-  completedChunks: number;
-  outputWavPath?: string | null;
-  durationSec?: number | null;
-  measuredLufs?: number | null;
-  truePeakDb?: number | null;
-  lastError?: string | null;
-  createdAtMs?: number;
-  updatedAtMs?: number;
-}
-
-export interface VoiceGenerateResult {
-  sessionId: string;
-  status: string;
-  provider: string;
-  model: string;
-  voiceId?: string;
-  totalChunks: number;
-  completedChunks: number;
-  outputWavPath?: string | null;
-  durationSec?: number | null;
-  measuredLufs?: number | null;
-  truePeakDb?: number | null;
-  lastError?: string | null;
-}
+export type * from './voiceStudioTypes';
 
 const POLL_INTERVAL_MS = 1_200;
 
-function sessionToResult(session: VoiceSessionSummary): VoiceGenerateResult {
-  return {
-    sessionId: session.sessionId,
-    status: session.status,
-    provider: session.provider,
-    model: session.model,
-    voiceId: session.voiceId,
-    totalChunks: session.totalChunks,
-    completedChunks: session.completedChunks,
-    outputWavPath: session.outputWavPath ?? null,
-    durationSec: session.durationSec ?? null,
-    measuredLufs: session.measuredLufs ?? null,
-    truePeakDb: session.truePeakDb ?? null,
-    lastError: session.lastError ?? null,
-  };
+function isActive(session: VoiceSessionSummary): boolean {
+  return ACTIVE_SESSION_STATUSES.includes(session.status);
 }
 
 class VoiceStudioStore {
@@ -122,17 +43,53 @@ class VoiceStudioStore {
   customProfiles = $state<VoiceProfile[]>([]);
   extendedLibrary = $state<Record<string, unknown> | null>(null);
   stylePresets = $state<StylePreset[]>([]);
-  recentSessions = $state<VoiceSessionSummary[]>([]);
 
-  generating = $state(false);
-  activeSessionId = $state<string | null>(null);
-  progressCurrent = $state(0);
-  progressTotal = $state(0);
-  progressStage = $state('');
-  lastResult = $state<VoiceGenerateResult | null>(null);
+  /* --- Chutier multi-sélection ------------------------------------------- */
+  sessions = $state<VoiceSessionSummary[]>([]);
+  batches = $state<VoiceBatchSummary[]>([]);
+  selectedSessionIds = $state<string[]>([]);
+  lastSelectedSessionId = $state<string | null>(null);
+  playingSessionId = $state<string | null>(null);
+  previewCachePaths = $state<Record<string, string>>({});
+  previewLoadingKey = $state<string | null>(null);
+
+  /* --- Rétention ---------------------------------------------------------- */
+  retentionPolicy = $state<VoiceRetentionPolicy | null>(null);
+  storageStats = $state<VoiceStorageStats | null>(null);
+  lastCleanupReport = $state<VoiceCleanupReport | null>(null);
+
+  /* --- Filtres du chutier ------------------------------------------------ */
+  activeProjectId = $state('');
+  filterProjectScope = $state<'active' | 'all'>('active');
+  filterProvider = $state<'all' | 'gemini' | 'edge_tts'>('all');
+  filterPinned = $state(false);
+  filterUninserted = $state(false);
+
   lastError = $state<string | null>(null);
   labOpen = $state(false);
   loadingCatalog = $state(false);
+  loadingSessions = $state(false);
+
+  activeSessionIds = $derived.by(() =>
+    this.sessions.filter(isActive).map((session) => session.sessionId),
+  );
+  hasActiveJobs = $derived.by(() => this.activeSessionIds.length > 0);
+  visibleSessions = $derived.by(() => {
+    const scope = this.filterProjectScope;
+    const project = this.activeProjectId;
+    const provider = this.filterProvider;
+    return this.sessions.filter((session) => {
+      if (scope === 'active' && project && session.projectId !== project) return false;
+      if (provider !== 'all' && session.provider !== provider) return false;
+      if (this.filterPinned && !session.pinned) return false;
+      if (this.filterUninserted && (session.insertedCount ?? 0) > 0) return false;
+      return true;
+    });
+  });
+  selectableTakes = $derived.by(() =>
+    this.visibleSessions.filter((s) => s.status === 'completed' && Boolean(s.outputWavPath)),
+  );
+  selectedCount = $derived.by(() => this.selectedSessionIds.length);
 
   private unsubEvents: (() => void) | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -142,54 +99,34 @@ class VoiceStudioStore {
     if (this.unsubEvents) return;
     this.unsubEvents = bridge.onEvent((event: string, payload: unknown) => {
       if (event === 'studio.audio.voice.progress') {
-        const p = payload as {
-          sessionId?: string;
-          current?: number;
-          total?: number;
-          stage?: string;
-        };
-        if (this.activeSessionId && p.sessionId && p.sessionId !== this.activeSessionId) {
-          return;
+        const p = payload as { sessionId?: string; stage?: string };
+        if (p.sessionId && p.sessionId !== '') {
+          void this.loadSessions();
         }
-        if (p.sessionId) this.activeSessionId = p.sessionId;
-        this.progressCurrent = p.current ?? this.progressCurrent;
-        this.progressTotal = Math.max(1, p.total ?? this.progressTotal);
-        this.progressStage = p.stage ?? '';
-      } else if (event === 'studio.audio.voice.completed') {
-        const p = payload as {
-          ok?: boolean;
-          sessionId?: string;
-          result?: VoiceGenerateResult;
-          error?: { code?: string; message?: string };
-        };
-        if (this.activeSessionId && p.sessionId && p.sessionId !== this.activeSessionId) {
-          return;
-        }
-        this.stopPolling();
-        this.generating = false;
-        this.activeSessionId = null;
-        this.progressStage = p.ok ? 'completed' : 'failed';
-        if (p.ok && p.result) {
-          this.lastResult = p.result;
-          this.lastError = null;
-        } else if (p.error) {
-          this.lastError = p.error.message ?? 'Erreur de génération vocale.';
-        }
+      } else if (event === 'studio.audio.voice.batch.progress') {
+        void this.loadSessions();
+        this.ensurePolling();
+      } else if (
+        event === 'studio.audio.voice.completed' ||
+        event === 'studio.audio.voice.batch.completed' ||
+        event === 'studio.audio.voice.sessions.changed'
+      ) {
+        void this.loadSessions();
         void this.refreshStatus();
       }
     });
   }
 
-  private startPolling() {
-    this.stopPolling();
+  private ensurePolling() {
+    if (this.pollTimer !== null) return;
     this.pollTimer = setInterval(() => {
-      if (!this.generating) {
+      if (!this.hasActiveJobs) {
         this.stopPolling();
         return;
       }
       if (this.pollInFlight) return;
       this.pollInFlight = true;
-      void this.refreshStatus().finally(() => {
+      void this.loadSessions().finally(() => {
         this.pollInFlight = false;
       });
     }, POLL_INTERVAL_MS);
@@ -202,53 +139,39 @@ class VoiceStudioStore {
     }
   }
 
-  private reconcileSessions(sessions: VoiceSessionSummary[]) {
-    if (this.generating) {
-      const tracked = this.activeSessionId
-        ? sessions.find((s) => s.sessionId === this.activeSessionId)
-        : sessions[0];
-      if (!tracked) return;
-      this.progressCurrent = tracked.completedChunks;
-      this.progressTotal = Math.max(1, tracked.totalChunks);
-      if (tracked.status === 'completed') {
-        this.stopPolling();
-        this.generating = false;
-        this.activeSessionId = null;
-        this.progressStage = 'completed';
-        this.lastResult = sessionToResult(tracked);
-        this.lastError = null;
-      } else if (tracked.status === 'failed' || tracked.status === 'paused_quota') {
-        this.stopPolling();
-        this.generating = false;
-        this.activeSessionId = null;
-        this.progressStage = tracked.status;
-        this.lastError =
-          tracked.lastError ??
-          (tracked.status === 'paused_quota'
-            ? 'Quota Free Tier temporairement atteint : clique sur Reprendre.'
-            : 'Erreur lors de la génération vocale.');
-      }
-      return;
+  async refreshStatus() {
+    const res = await bridge.call<VoiceStudioStatus>('studio.audio.voice.status', {});
+    this.status = res;
+    this.batches = res.recentBatches ?? this.batches;
+    this.storageStats = res.storageStats ?? this.storageStats;
+    this.retentionPolicy = res.retentionPolicy ?? this.retentionPolicy;
+    if (this.sessions.length === 0 && res.recentSessions) {
+      this.sessions = res.recentSessions;
     }
-
-    if (!this.lastResult) {
-      const latestCompleted = sessions.find(
-        (s) => s.status === 'completed' && Boolean(s.outputWavPath),
-      );
-      if (latestCompleted) {
-        this.lastResult = sessionToResult(latestCompleted);
-      }
-    }
+    if (this.hasActiveJobs) this.ensurePolling();
+    else this.stopPolling();
   }
 
-  async refreshStatus() {
-    const res = await bridge.call<
-      VoiceStudioStatus & { recentSessions?: VoiceSessionSummary[] }
-    >('studio.audio.voice.status', {});
-    this.status = res;
-    if (res.recentSessions) {
-      this.recentSessions = res.recentSessions;
-      this.reconcileSessions(res.recentSessions);
+  async loadSessions() {
+    this.loadingSessions = true;
+    try {
+      const res = await bridge.call<{ sessions?: VoiceSessionSummary[] }>(
+        'studio.audio.voice.sessions.list',
+        { limit: 300 },
+      );
+      this.sessions = res.sessions ?? [];
+      const selectableIds = new Set(
+        this.sessions
+          .filter((session) => session.status === 'completed' && Boolean(session.outputWavPath))
+          .map((session) => session.sessionId),
+      );
+      this.selectedSessionIds = this.selectedSessionIds.filter((id) => selectableIds.has(id));
+      if (this.hasActiveJobs) this.ensurePolling();
+      else this.stopPolling();
+    } catch (error) {
+      this.lastError = error instanceof Error ? error.message : String(error);
+    } finally {
+      this.loadingSessions = false;
     }
   }
 
@@ -261,10 +184,7 @@ class VoiceStudioStore {
         customProfiles?: VoiceProfile[];
         extendedLibrary?: Record<string, unknown> | null;
         stylePresets?: StylePreset[];
-      }>('studio.audio.voice.catalog', {
-        provider: 'all',
-        refresh,
-      });
+      }>('studio.audio.voice.catalog', { provider: 'all', refresh });
       this.edgeVoices = res.edgeVoices ?? [];
       this.geminiStudioVoices = res.geminiStudioVoices ?? [];
       this.customProfiles = res.customProfiles ?? [];
@@ -315,64 +235,93 @@ class VoiceStudioStore {
     await this.loadCatalog(false);
   }
 
-  async generate(params: Record<string, unknown>) {
+  /* --- Planification & génération ---------------------------------------- */
+
+  async planGeneration(params: Record<string, unknown>): Promise<VoiceGenerationPlan> {
+    const res = await bridge.call<{ plan: VoiceGenerationPlan }>(
+      'studio.audio.voice.plan',
+      params,
+    );
+    return res.plan;
+  }
+
+  async generateBatch(params: Record<string, unknown>): Promise<VoiceBatchAccepted> {
     this.initListeners();
-    this.generating = true;
     this.lastError = null;
-    this.progressCurrent = 0;
-    this.progressTotal = 1;
-    this.progressStage = 'started';
     try {
-      const res = await bridge.call<{
-        accepted?: boolean;
-        sessionId?: string;
-        totalChunks?: number;
-      }>('studio.audio.voice.generate', params);
-      if (res?.sessionId) this.activeSessionId = res.sessionId;
-      if (res?.totalChunks) this.progressTotal = Math.max(1, res.totalChunks);
-      this.startPolling();
-    } catch (e) {
-      this.stopPolling();
-      this.generating = false;
-      this.activeSessionId = null;
-      this.lastError = e instanceof Error ? e.message : String(e);
-      throw e;
+      const res = await bridge.call<VoiceBatchAccepted>(
+        'studio.audio.voice.generate_batch',
+        params,
+      );
+      await this.loadSessions();
+      this.ensurePolling();
+      return res;
+    } catch (error) {
+      this.lastError = error instanceof Error ? error.message : String(error);
+      throw error;
     }
+  }
+
+  async resumeBatch(batchId: string) {
+    await bridge.call('studio.audio.voice.batch.resume', { batchId });
+    await this.loadSessions();
+    this.ensurePolling();
   }
 
   async resumeSession(sessionId: string) {
-    this.initListeners();
-    this.generating = true;
-    this.activeSessionId = sessionId;
-    this.lastError = null;
-    this.progressStage = 'resuming';
+    const session = this.sessions.find((item) => item.sessionId === sessionId);
+    if (session?.batchId) {
+      await this.resumeBatch(session.batchId);
+      return;
+    }
+    await bridge.call('studio.audio.voice.session.resume', { sessionId });
+    await this.loadSessions();
+    this.ensurePolling();
+  }
+
+  async cancelTarget(targetId: string) {
+    await bridge.call('studio.audio.voice.cancel', { targetId });
+    await this.loadSessions();
+  }
+
+  /* --- Chutier ------------------------------------------------------------ */
+
+  async togglePin(sessionId: string, pinned?: boolean, refresh = true): Promise<void> {
+    const current = this.sessions.find((session) => session.sessionId === sessionId);
+    const next = pinned ?? !(current?.pinned ?? false);
     try {
-      const res = await bridge.call<{
-        accepted?: boolean;
-        sessionId?: string;
-        totalChunks?: number;
-        completedChunks?: number;
-      }>('studio.audio.voice.session.resume', { sessionId });
-      if (res?.totalChunks) this.progressTotal = Math.max(1, res.totalChunks);
-      if (typeof res?.completedChunks === 'number') {
-        this.progressCurrent = res.completedChunks;
+      await bridge.call('studio.audio.voice.sessions.pin', { sessionId, pinned: next });
+      if (refresh) {
+        await this.loadSessions();
       }
-      this.startPolling();
-    } catch (e) {
-      this.stopPolling();
-      this.generating = false;
-      this.activeSessionId = null;
-      this.lastError = e instanceof Error ? e.message : String(e);
-      throw e;
+    } catch (error: unknown) {
+      this.lastError = error instanceof Error ? error.message : String(error);
     }
   }
 
-  async resetTrackingAndRefresh() {
-    this.stopPolling();
-    this.generating = false;
-    this.activeSessionId = null;
-    this.progressStage = '';
-    await this.refreshStatus();
+  async deleteSessions(sessionIds: string[]) {
+    if (sessionIds.length === 0) return;
+    await bridge.call('studio.audio.voice.sessions.delete', { sessionIds });
+    this.selectedSessionIds = this.selectedSessionIds.filter(
+      (id) => !sessionIds.includes(id),
+    );
+    await this.loadSessions();
+  }
+
+  async insertCandidatesBatch(params: {
+    projectId: string;
+    compositionId?: string;
+    sessionIds: string[];
+    layout?: 'sequential' | 'stacked_tracks';
+    startUs?: number;
+    gapUs?: number;
+  }) {
+    const res = await bridge.call<{ insertedCount?: number }>(
+      'studio.audio.voice.insert_candidates_batch',
+      params,
+    );
+    await this.loadSessions();
+    return res;
   }
 
   async insertCandidate(
@@ -381,12 +330,107 @@ class VoiceStudioStore {
     sessionId: string,
     startUs = 0,
   ) {
-    return bridge.call('studio.audio.voice.insert_candidate', {
+    const res = await bridge.call('studio.audio.voice.insert_candidate', {
       projectId,
       compositionId,
       sessionId,
       startUs,
     });
+    await this.loadSessions();
+    return res;
+  }
+
+  async previewVoiceSample(provider: string, voiceId: string, model?: string) {
+    const key = `${provider}:${voiceId}`;
+    if (this.previewCachePaths[key]) return this.previewCachePaths[key];
+    this.previewLoadingKey = key;
+    try {
+      const res = await bridge.call<{ preview: VoiceSamplePreview }>(
+        'studio.audio.voice.preview_sample',
+        { provider, voiceId, model },
+      );
+      this.previewCachePaths = { ...this.previewCachePaths, [key]: res.preview.wavPath };
+      return res.preview.wavPath;
+    } finally {
+      this.previewLoadingKey = null;
+    }
+  }
+
+  /* --- Sélection multiple ------------------------------------------------- */
+
+  toggleSelection(sessionId: string) {
+    this.selectedSessionIds = this.selectedSessionIds.includes(sessionId)
+      ? this.selectedSessionIds.filter((id) => id !== sessionId)
+      : [...this.selectedSessionIds, sessionId];
+    this.lastSelectedSessionId = sessionId;
+  }
+
+  selectRange(sessionId: string) {
+    const ids = this.selectableTakes.map((session) => session.sessionId);
+    const anchor = this.lastSelectedSessionId ?? sessionId;
+    const from = ids.indexOf(anchor);
+    const to = ids.indexOf(sessionId);
+    if (from < 0 || to < 0) {
+      this.toggleSelection(sessionId);
+      return;
+    }
+    const [start, end] = from <= to ? [from, to] : [to, from];
+    const range = ids.slice(start, end + 1);
+    this.selectedSessionIds = Array.from(new Set([...this.selectedSessionIds, ...range]));
+    this.lastSelectedSessionId = sessionId;
+  }
+
+  selectAllVisible() {
+    this.selectedSessionIds = this.selectableTakes.map((session) => session.sessionId);
+  }
+
+  clearSelection() {
+    this.selectedSessionIds = [];
+    this.lastSelectedSessionId = null;
+  }
+
+  togglePlayback(sessionId: string) {
+    this.playingSessionId = this.playingSessionId === sessionId ? null : sessionId;
+  }
+
+  /* --- Rétention ---------------------------------------------------------- */
+
+  async loadRetention() {
+    const res = await bridge.call<{
+      policy: VoiceRetentionPolicy;
+      stats: VoiceStorageStats;
+    }>('studio.audio.voice.retention.get', {});
+    this.retentionPolicy = res.policy;
+    this.storageStats = res.stats;
+  }
+
+  async saveRetentionPolicy(patch: {
+    mode: 'manual' | 'auto';
+    retentionDays?: number;
+    maxTakesPerProject?: number;
+    protectPinned?: boolean;
+    protectInserted?: boolean;
+  }) {
+    const res = await bridge.call<{ policy: VoiceRetentionPolicy }>(
+      'studio.audio.voice.retention.set',
+      patch,
+    );
+    this.retentionPolicy = res.policy;
+    await this.loadRetention();
+  }
+
+  async runRetentionCleanup(apply: boolean) {
+    const res = await bridge.call<{ report: VoiceCleanupReport }>(
+      'studio.audio.voice.retention.cleanup',
+      { apply },
+    );
+    this.lastCleanupReport = res.report;
+    this.storageStats = res.report.statsBefore;
+    if (apply) {
+      await this.loadSessions();
+      await this.loadRetention();
+    }
+    return res.report;
   }
 }
 

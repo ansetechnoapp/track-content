@@ -112,7 +112,7 @@
           3. Créer & Remixer
         </button>
         <button type="button" class:active={activeTab === 'cloning'} onclick={() => (activeTab = 'cloning')}>
-          4. Clonage (V2)
+          4. Clonage (V3)
         </button>
       </nav>
 
@@ -238,7 +238,7 @@
           </div>
         {:else}
           <div class="vl-card">
-            <h4>Clonage vocal (Voice Replication) — Différé en Lot V2</h4>
+            <h4>Clonage vocal (Voice Replication) — Différé en Lot V3</h4>
             <p class="vl-info">
               Le clonage vocal requiert un compte API Gemini Tier 1 payant. Par politique stricte 0 €,
               il est désactivé en V1. Utilise <strong>Créer & Remixer</strong> gratuitement en V1.

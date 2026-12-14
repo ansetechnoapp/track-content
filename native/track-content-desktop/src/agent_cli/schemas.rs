@@ -73,6 +73,8 @@ pub(crate) const SCHEMAS: &[SchemaFile] = &[
     schema!("voice-tts-request.v1.schema.json"),
     schema!("workspace-account-request.v1.schema.json"),
     schema!("workspace-channel-request.v1.schema.json"),
+    schema!("workspace-lease-acquire-request.v1.schema.json"),
+    schema!("workspace-lease-control-request.v1.schema.json"),
     schema!("creators-creator-request.v1.schema.json"),
     schema!("creators-pattern-request.v1.schema.json"),
     schema!("capability-blueprint-request.v1.schema.json"),
@@ -98,6 +100,9 @@ pub(crate) const SCHEMAS: &[SchemaFile] = &[
     schema!("channel-plan-item-request.v1.schema.json"),
     schema!("channel-plan-reorder-request.v1.schema.json"),
     schema!("channel-plan-launch-request.v1.schema.json"),
+    schema!("voice-studio-batch-generate-request.v1.schema.json"),
+    schema!("voice-studio-batch-insert-request.v1.schema.json"),
+    schema!("voice-studio-retention-policy.v1.schema.json"),
 ];
 
 /// `agent-artifact-text.v1.schema.json` becomes `agent-artifact-text.v1`.

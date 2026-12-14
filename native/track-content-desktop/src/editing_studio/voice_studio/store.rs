@@ -4,13 +4,20 @@
 //! à l'ouverture (`voice_studio_profiles`, `voice_studio_library_cache`,
 //! `voice_studio_sessions`, `voice_studio_quota_log`).
 
+use super::retention::VoiceRetentionPolicy;
 use super::{VoiceError, VoiceErrorKind, VoiceResult};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const LIBRARY_CACHE_TTL_MS: i64 = 24 * 60 * 60 * 1_000;
+
+/// Liste de colonnes commune à toutes les lectures de `voice_studio_sessions`.
+const SESSION_COLUMNS: &str = "session_id, project_id, composition_id, provider, model, voice_id, \
+     style, status, total_chunks, completed_chunks, chunks_json, options_json, output_wav_path, \
+     duration_sec, measured_lufs, true_peak_db, last_error, created_at_ms, updated_at_ms, \
+     batch_id, purpose, pinned, inserted_count, fingerprint, display_label";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,6 +71,50 @@ pub struct VoiceSessionRecord {
     pub last_error: Option<String>,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
+    #[serde(default)]
+    pub batch_id: Option<String>,
+    #[serde(default)]
+    pub purpose: String,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub inserted_count: usize,
+    #[serde(default)]
+    pub fingerprint: Option<String>,
+    #[serde(default)]
+    pub display_label: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceBatchRecord {
+    pub batch_id: String,
+    pub project_id: String,
+    pub composition_id: String,
+    pub provider: String,
+    pub model: String,
+    pub purpose: String,
+    pub status: String,
+    pub total_items: usize,
+    pub completed_items: usize,
+    pub failed_items: usize,
+    pub pacing_ms: u64,
+    pub concurrency: usize,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+}
+
+/// Filtre optionnel du chutier multi-sélection.
+#[derive(Clone, Debug, Default)]
+pub struct SessionListFilter {
+    pub project_id: Option<String>,
+    pub provider: Option<String>,
+    pub batch_id: Option<String>,
+    pub pinned_only: bool,
+    pub uninserted_only: bool,
+    pub search: Option<String>,
+    pub limit: usize,
+    pub sort: Option<String>,
 }
 
 pub struct VoiceStudioStore {
@@ -196,6 +247,38 @@ impl VoiceStudioStore {
                     true_peak_db REAL,
                     last_error TEXT,
                     created_at_ms INTEGER NOT NULL,
+                    updated_at_ms INTEGER NOT NULL,
+                    batch_id TEXT,
+                    purpose TEXT NOT NULL DEFAULT 'audition',
+                    pinned INTEGER NOT NULL DEFAULT 0,
+                    inserted_count INTEGER NOT NULL DEFAULT 0,
+                    fingerprint TEXT,
+                    display_label TEXT
+                );
+                CREATE TABLE IF NOT EXISTS voice_studio_batches (
+                    batch_id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL,
+                    composition_id TEXT NOT NULL,
+                    provider TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    purpose TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    total_items INTEGER NOT NULL,
+                    completed_items INTEGER NOT NULL,
+                    failed_items INTEGER NOT NULL,
+                    pacing_ms INTEGER NOT NULL,
+                    concurrency INTEGER NOT NULL,
+                    created_at_ms INTEGER NOT NULL,
+                    updated_at_ms INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS voice_studio_retention_policy (
+                    account_id TEXT PRIMARY KEY,
+                    mode TEXT NOT NULL DEFAULT 'manual',
+                    retention_days INTEGER NOT NULL DEFAULT 30,
+                    max_takes_per_project INTEGER NOT NULL DEFAULT 0,
+                    protect_pinned INTEGER NOT NULL DEFAULT 1,
+                    protect_inserted INTEGER NOT NULL DEFAULT 1,
+                    last_auto_cleanup_ms INTEGER NOT NULL DEFAULT 0,
                     updated_at_ms INTEGER NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS voice_studio_quota_log (
@@ -231,6 +314,16 @@ impl VoiceStudioStore {
             "ALTER TABLE voice_studio_sessions ADD COLUMN true_peak_db REAL",
             [],
         );
+        for statement in [
+            "ALTER TABLE voice_studio_sessions ADD COLUMN batch_id TEXT",
+            "ALTER TABLE voice_studio_sessions ADD COLUMN purpose TEXT NOT NULL DEFAULT 'audition'",
+            "ALTER TABLE voice_studio_sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE voice_studio_sessions ADD COLUMN inserted_count INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE voice_studio_sessions ADD COLUMN fingerprint TEXT",
+            "ALTER TABLE voice_studio_sessions ADD COLUMN display_label TEXT",
+        ] {
+            let _ = self.conn.execute(statement, []);
+        }
         Ok(())
     }
 
@@ -428,8 +521,9 @@ impl VoiceStudioStore {
                     session_id, project_id, composition_id, provider, model, voice_id, style,
                     status, total_chunks, completed_chunks, chunks_json, options_json,
                     output_wav_path, duration_sec, measured_lufs, true_peak_db,
-                    last_error, created_at_ms, updated_at_ms
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+                    last_error, created_at_ms, updated_at_ms, batch_id, purpose, pinned,
+                    inserted_count, fingerprint, display_label
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)
                  ON CONFLICT(session_id) DO UPDATE SET
                     status = excluded.status,
                     completed_chunks = excluded.completed_chunks,
@@ -440,7 +534,13 @@ impl VoiceStudioStore {
                     measured_lufs = excluded.measured_lufs,
                     true_peak_db = excluded.true_peak_db,
                     last_error = excluded.last_error,
-                    updated_at_ms = excluded.updated_at_ms",
+                    updated_at_ms = excluded.updated_at_ms,
+                    batch_id = excluded.batch_id,
+                    purpose = excluded.purpose,
+                    pinned = excluded.pinned,
+                    inserted_count = excluded.inserted_count,
+                    fingerprint = excluded.fingerprint,
+                    display_label = excluded.display_label",
                 params![
                     session.session_id,
                     session.project_id,
@@ -461,6 +561,12 @@ impl VoiceStudioStore {
                     session.last_error,
                     session.created_at_ms,
                     session.updated_at_ms,
+                    session.batch_id,
+                    if session.purpose.is_empty() { "audition".to_owned() } else { session.purpose.clone() },
+                    if session.pinned { 1 } else { 0 },
+                    session.inserted_count as i64,
+                    session.fingerprint,
+                    session.display_label,
                 ],
             )
             .map_err(|e| {
@@ -490,17 +596,21 @@ impl VoiceStudioStore {
             last_error: row.get(16)?,
             created_at_ms: row.get(17)?,
             updated_at_ms: row.get(18)?,
+            batch_id: row.get(19)?,
+            purpose: row.get(20)?,
+            pinned: row.get::<_, i64>(21)? != 0,
+            inserted_count: row.get::<_, i64>(22)?.max(0) as usize,
+            fingerprint: row.get(23)?,
+            display_label: row.get(24)?,
         })
     }
 
     pub fn get_session(&self, session_id: &str) -> VoiceResult<Option<VoiceSessionRecord>> {
         self.conn
             .query_row(
-                "SELECT session_id, project_id, composition_id, provider, model, voice_id, style,
-                        status, total_chunks, completed_chunks, chunks_json, options_json,
-                        output_wav_path, duration_sec, measured_lufs, true_peak_db,
-                        last_error, created_at_ms, updated_at_ms
-                 FROM voice_studio_sessions WHERE session_id = ?1",
+                &format!(
+                    "SELECT {SESSION_COLUMNS} FROM voice_studio_sessions WHERE session_id = ?1"
+                ),
                 params![session_id],
                 Self::session_from_row,
             )
@@ -514,13 +624,9 @@ impl VoiceStudioStore {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT session_id, project_id, composition_id, provider, model, voice_id, style,
-                        status, total_chunks, completed_chunks, chunks_json, options_json,
-                        output_wav_path, duration_sec, measured_lufs, true_peak_db,
-                        last_error, created_at_ms, updated_at_ms
-                 FROM voice_studio_sessions
-                 ORDER BY updated_at_ms DESC
-                 LIMIT ?1",
+                &format!(
+                    "SELECT {SESSION_COLUMNS} FROM voice_studio_sessions ORDER BY updated_at_ms DESC LIMIT ?1"
+                ),
             )
             .map_err(|e| {
                 VoiceError::new("store_read_failed", e.to_string(), VoiceErrorKind::StoreError)
@@ -555,6 +661,383 @@ impl VoiceStudioStore {
                     request_count = voice_studio_quota_log.request_count + excluded.request_count,
                     char_count = voice_studio_quota_log.char_count + excluded.char_count",
                 params![day, provider, model, requests, chars],
+            )
+            .map_err(|e| {
+                VoiceError::new("store_write_failed", e.to_string(), VoiceErrorKind::StoreError)
+            })?;
+        Ok(())
+    }
+
+    fn collect_sessions(
+        mut stmt: rusqlite::Statement<'_>,
+        args: &[&dyn rusqlite::ToSql],
+    ) -> VoiceResult<Vec<VoiceSessionRecord>> {
+        let rows = stmt.query_map(args, Self::session_from_row).map_err(|e| {
+            VoiceError::new("store_read_failed", e.to_string(), VoiceErrorKind::StoreError)
+        })?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| {
+                VoiceError::new("store_read_failed", e.to_string(), VoiceErrorKind::StoreError)
+            })?);
+        }
+        Ok(out)
+    }
+
+    pub fn list_all_sessions(&self) -> VoiceResult<Vec<VoiceSessionRecord>> {
+        let stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT {SESSION_COLUMNS} FROM voice_studio_sessions ORDER BY created_at_ms DESC"
+            ))
+            .map_err(|e| {
+                VoiceError::new("store_read_failed", e.to_string(), VoiceErrorKind::StoreError)
+            })?;
+        Self::collect_sessions(stmt, &[])
+    }
+
+    /// Chutier filtré et trié : épinglées d'abord, puis les plus récentes.
+    pub fn list_sessions_filtered(
+        &self,
+        filter: &SessionListFilter,
+    ) -> VoiceResult<Vec<VoiceSessionRecord>> {
+        let order = if filter.sort.as_deref() == Some("created") {
+            "ORDER BY created_at_ms DESC"
+        } else {
+            "ORDER BY pinned DESC, created_at_ms DESC"
+        };
+        let stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT {SESSION_COLUMNS} FROM voice_studio_sessions {order}"
+            ))
+            .map_err(|e| {
+                VoiceError::new("store_read_failed", e.to_string(), VoiceErrorKind::StoreError)
+            })?;
+        let mut sessions = Self::collect_sessions(stmt, &[])?;
+        let search = filter
+            .search
+            .as_deref()
+            .map(|value| value.trim().to_lowercase())
+            .filter(|value| !value.is_empty());
+        sessions.retain(|session| {
+            if let Some(project_id) = filter.project_id.as_deref()
+                && !project_id.is_empty()
+                && session.project_id != project_id
+            {
+                return false;
+            }
+            if let Some(provider) = filter.provider.as_deref()
+                && !provider.is_empty()
+                && session.provider != provider
+            {
+                return false;
+            }
+            if let Some(batch_id) = filter.batch_id.as_deref()
+                && !batch_id.is_empty()
+                && session.batch_id.as_deref() != Some(batch_id)
+            {
+                return false;
+            }
+            if filter.pinned_only && !session.pinned {
+                return false;
+            }
+            if filter.uninserted_only && session.inserted_count > 0 {
+                return false;
+            }
+            if let Some(needle) = search.as_deref() {
+                let haystack = format!(
+                    "{} {} {} {}",
+                    session.voice_id,
+                    session.display_label.clone().unwrap_or_default(),
+                    session.style.clone().unwrap_or_default(),
+                    session.chunks_json
+                )
+                .to_lowercase();
+                if !haystack.contains(needle) {
+                    return false;
+                }
+            }
+            true
+        });
+        let limit = if filter.limit == 0 {
+            100
+        } else {
+            filter.limit.clamp(1, 300)
+        };
+        sessions.truncate(limit);
+        Ok(sessions)
+    }
+
+    /// Retrouve une prise déjà terminée dont le WAV existe encore sur disque.
+    pub fn find_completed_by_fingerprint(
+        &self,
+        fingerprint: &str,
+    ) -> VoiceResult<Option<VoiceSessionRecord>> {
+        let stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT {SESSION_COLUMNS} FROM voice_studio_sessions \
+                 WHERE fingerprint = ?1 AND status = 'completed' ORDER BY created_at_ms DESC"
+            ))
+            .map_err(|e| {
+                VoiceError::new("store_read_failed", e.to_string(), VoiceErrorKind::StoreError)
+            })?;
+        let sessions = Self::collect_sessions(stmt, &[&fingerprint])?;
+        Ok(sessions.into_iter().find(|session| {
+            session
+                .output_wav_path
+                .as_deref()
+                .is_some_and(|path| Path::new(path).is_file())
+        }))
+    }
+
+    pub fn set_session_pinned(
+        &self,
+        session_id: &str,
+        pinned: bool,
+    ) -> VoiceResult<VoiceSessionRecord> {
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE voice_studio_sessions SET pinned = ?1, updated_at_ms = ?2 WHERE session_id = ?3",
+                params![if pinned { 1 } else { 0 }, now_ms(), session_id],
+            )
+            .map_err(|e| {
+                VoiceError::new("store_write_failed", e.to_string(), VoiceErrorKind::StoreError)
+            })?;
+        if changed == 0 {
+            return Err(VoiceError::new(
+                "session_not_found",
+                format!("Session vocale introuvable : {session_id}"),
+                VoiceErrorKind::NotFound,
+            ));
+        }
+        self.get_session(session_id)?.ok_or_else(|| {
+            VoiceError::new(
+                "session_not_found",
+                format!("Session vocale introuvable : {session_id}"),
+                VoiceErrorKind::NotFound,
+            )
+        })
+    }
+
+    pub fn increment_session_inserted(&self, session_id: &str) -> VoiceResult<()> {
+        self.conn
+            .execute(
+                "UPDATE voice_studio_sessions
+                 SET inserted_count = inserted_count + 1, updated_at_ms = ?1
+                 WHERE session_id = ?2",
+                params![now_ms(), session_id],
+            )
+            .map_err(|e| {
+                VoiceError::new("store_write_failed", e.to_string(), VoiceErrorKind::StoreError)
+            })?;
+        Ok(())
+    }
+
+    pub fn delete_session_row(&self, session_id: &str) -> VoiceResult<Option<VoiceSessionRecord>> {
+        let existing = self.get_session(session_id)?;
+        self.conn
+            .execute(
+                "DELETE FROM voice_studio_sessions WHERE session_id = ?1",
+                params![session_id],
+            )
+            .map_err(|e| {
+                VoiceError::new("store_write_failed", e.to_string(), VoiceErrorKind::StoreError)
+            })?;
+        Ok(existing)
+    }
+
+    /// Marque les sessions et lots laissés actifs par un arrêt brutal.
+    pub fn mark_orphaned_running_sessions_interrupted(&self) -> VoiceResult<usize> {
+        let message = "Interrompue lors de la fermeture précédente : clique sur Reprendre.";
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE voice_studio_sessions
+                 SET status = 'interrupted', last_error = ?1, updated_at_ms = ?2
+                 WHERE status IN ('running', 'queued')",
+                params![message, now_ms()],
+            )
+            .map_err(|e| {
+                VoiceError::new("store_write_failed", e.to_string(), VoiceErrorKind::StoreError)
+            })?;
+        let _ = self.conn.execute(
+            "UPDATE voice_studio_batches SET status = 'interrupted', updated_at_ms = ?1
+             WHERE status IN ('running', 'queued')",
+            params![now_ms()],
+        );
+        Ok(changed)
+    }
+
+    pub fn upsert_batch(&self, batch: &VoiceBatchRecord) -> VoiceResult<()> {
+        self.conn
+            .execute(
+                "INSERT INTO voice_studio_batches (
+                    batch_id, project_id, composition_id, provider, model, purpose, status,
+                    total_items, completed_items, failed_items, pacing_ms, concurrency,
+                    created_at_ms, updated_at_ms
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                 ON CONFLICT(batch_id) DO UPDATE SET
+                    status = excluded.status,
+                    total_items = excluded.total_items,
+                    completed_items = excluded.completed_items,
+                    failed_items = excluded.failed_items,
+                    pacing_ms = excluded.pacing_ms,
+                    concurrency = excluded.concurrency,
+                    updated_at_ms = excluded.updated_at_ms",
+                params![
+                    batch.batch_id,
+                    batch.project_id,
+                    batch.composition_id,
+                    batch.provider,
+                    batch.model,
+                    batch.purpose,
+                    batch.status,
+                    batch.total_items as i64,
+                    batch.completed_items as i64,
+                    batch.failed_items as i64,
+                    batch.pacing_ms as i64,
+                    batch.concurrency as i64,
+                    batch.created_at_ms,
+                    batch.updated_at_ms,
+                ],
+            )
+            .map_err(|e| {
+                VoiceError::new("store_write_failed", e.to_string(), VoiceErrorKind::StoreError)
+            })?;
+        Ok(())
+    }
+
+    fn batch_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<VoiceBatchRecord> {
+        Ok(VoiceBatchRecord {
+            batch_id: row.get(0)?,
+            project_id: row.get(1)?,
+            composition_id: row.get(2)?,
+            provider: row.get(3)?,
+            model: row.get(4)?,
+            purpose: row.get(5)?,
+            status: row.get(6)?,
+            total_items: row.get::<_, i64>(7)?.max(0) as usize,
+            completed_items: row.get::<_, i64>(8)?.max(0) as usize,
+            failed_items: row.get::<_, i64>(9)?.max(0) as usize,
+            pacing_ms: row.get::<_, i64>(10)?.max(0) as u64,
+            concurrency: row.get::<_, i64>(11)?.max(0) as usize,
+            created_at_ms: row.get(12)?,
+            updated_at_ms: row.get(13)?,
+        })
+    }
+
+    pub fn get_batch(&self, batch_id: &str) -> VoiceResult<Option<VoiceBatchRecord>> {
+        self.conn
+            .query_row(
+                "SELECT batch_id, project_id, composition_id, provider, model, purpose, status,
+                        total_items, completed_items, failed_items, pacing_ms, concurrency,
+                        created_at_ms, updated_at_ms
+                 FROM voice_studio_batches WHERE batch_id = ?1",
+                params![batch_id],
+                Self::batch_from_row,
+            )
+            .optional()
+            .map_err(|e| {
+                VoiceError::new("store_read_failed", e.to_string(), VoiceErrorKind::StoreError)
+            })
+    }
+
+    pub fn list_sessions_by_batch(&self, batch_id: &str) -> VoiceResult<Vec<VoiceSessionRecord>> {
+        let stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT {SESSION_COLUMNS} FROM voice_studio_sessions \
+                 WHERE batch_id = ?1 ORDER BY created_at_ms ASC"
+            ))
+            .map_err(|e| {
+                VoiceError::new("store_read_failed", e.to_string(), VoiceErrorKind::StoreError)
+            })?;
+        Self::collect_sessions(stmt, &[&batch_id])
+    }
+
+    pub fn list_recent_batches(&self, limit: usize) -> VoiceResult<Vec<VoiceBatchRecord>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT batch_id, project_id, composition_id, provider, model, purpose, status,
+                        total_items, completed_items, failed_items, pacing_ms, concurrency,
+                        created_at_ms, updated_at_ms
+                 FROM voice_studio_batches ORDER BY updated_at_ms DESC LIMIT ?1",
+            )
+            .map_err(|e| {
+                VoiceError::new("store_read_failed", e.to_string(), VoiceErrorKind::StoreError)
+            })?;
+        let rows = stmt
+            .query_map(params![limit as i64], Self::batch_from_row)
+            .map_err(|e| {
+                VoiceError::new("store_read_failed", e.to_string(), VoiceErrorKind::StoreError)
+            })?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| {
+                VoiceError::new("store_read_failed", e.to_string(), VoiceErrorKind::StoreError)
+            })?);
+        }
+        Ok(out)
+    }
+
+    /// Politique de rétention d'un compte ; `manual` par défaut, donc 0 suppression auto.
+    pub fn get_retention_policy(&self, account_id: &str) -> VoiceResult<VoiceRetentionPolicy> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT account_id, mode, retention_days, max_takes_per_project,
+                        protect_pinned, protect_inserted, last_auto_cleanup_ms, updated_at_ms
+                 FROM voice_studio_retention_policy WHERE account_id = ?1",
+                params![account_id],
+                |row| {
+                    Ok(VoiceRetentionPolicy {
+                        account_id: row.get(0)?,
+                        mode: row.get(1)?,
+                        retention_days: row.get::<_, i64>(2)?.clamp(0, 365) as u32,
+                        max_takes_per_project: row.get::<_, i64>(3)?.clamp(0, 500) as u32,
+                        protect_pinned: row.get::<_, i64>(4)? != 0,
+                        protect_inserted: row.get::<_, i64>(5)? != 0,
+                        last_auto_cleanup_ms: row.get(6)?,
+                        updated_at_ms: row.get(7)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| {
+                VoiceError::new("store_read_failed", e.to_string(), VoiceErrorKind::StoreError)
+            })?;
+        Ok(row.unwrap_or_else(|| VoiceRetentionPolicy::default_for(account_id)))
+    }
+
+    pub fn upsert_retention_policy(&self, policy: &VoiceRetentionPolicy) -> VoiceResult<()> {
+        self.conn
+            .execute(
+                "INSERT INTO voice_studio_retention_policy (
+                    account_id, mode, retention_days, max_takes_per_project,
+                    protect_pinned, protect_inserted, last_auto_cleanup_ms, updated_at_ms
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 ON CONFLICT(account_id) DO UPDATE SET
+                    mode = excluded.mode,
+                    retention_days = excluded.retention_days,
+                    max_takes_per_project = excluded.max_takes_per_project,
+                    protect_pinned = excluded.protect_pinned,
+                    protect_inserted = excluded.protect_inserted,
+                    last_auto_cleanup_ms = excluded.last_auto_cleanup_ms,
+                    updated_at_ms = excluded.updated_at_ms",
+                params![
+                    policy.account_id,
+                    policy.mode,
+                    policy.retention_days as i64,
+                    policy.max_takes_per_project as i64,
+                    if policy.protect_pinned { 1 } else { 0 },
+                    if policy.protect_inserted { 1 } else { 0 },
+                    policy.last_auto_cleanup_ms,
+                    policy.updated_at_ms,
+                ],
             )
             .map_err(|e| {
                 VoiceError::new("store_write_failed", e.to_string(), VoiceErrorKind::StoreError)

@@ -17,6 +17,12 @@ pub(super) fn dispatch(
     context: &BridgeContext,
     events: &mut Vec<PushEvent>,
 ) -> Option<Result<Value, (&'static str, String)>> {
+    // Garde centralisé : aucune mutation ne contourne le bail de zone détenu par un agent.
+    if let Err((code, message)) =
+        crate::workspace_leases::guard::assert_ui_rpc_writable(method, pid, params)
+    {
+        return Some(Err((code, message)));
+    }
     let result = match method {
         m if m.starts_with("studio.stage.") => {
             if let Some(res) = studio_stage_ops::dispatch(m, pid, params) {

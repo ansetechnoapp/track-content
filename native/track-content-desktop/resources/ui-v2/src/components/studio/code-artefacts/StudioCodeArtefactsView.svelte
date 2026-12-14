@@ -4,13 +4,16 @@
   import { studio } from '../../../lib/studio.svelte';
   import { codeArtefacts as s } from '../../../lib/codeArtefactsStore.svelte';
   import StudioTimelineStrip from '../StudioTimelineStrip.svelte';
+  import ZoneLockShield from '../ZoneLockShield.svelte';
   import CodeArtefactsFiltersPanel from './CodeArtefactsFiltersPanel.svelte';
   import CodeArtefactsListPanel from './CodeArtefactsListPanel.svelte';
   import CodeArtefactsInspectorPanel from './CodeArtefactsInspectorPanel.svelte';
   import CodeArtefactsPurgeModal from './CodeArtefactsPurgeModal.svelte';
+  import VoiceRetentionPolicyCard from './VoiceRetentionPolicyCard.svelte';
   import '../../../styles/studio-code-artefacts.css';
   let root = $state<HTMLElement | null>(null);
   let width = $state(1100);
+  let retentionOpen = $state(false);
   let timelineHeight = 250;
   onMount(() => {
     s.start();
@@ -44,9 +47,22 @@
       <button class="ca-header-button" onclick={()=>s.setShowTimeline(!s.showTimeline)}>{s.showTimeline?'Masquer':'Afficher'} la timeline</button>
     </div>
   </header>
+  <details class="ca-retention-fold" bind:open={retentionOpen}>
+    <summary>
+      <span class="ca-eyebrow">NETTOYAGE VOCAL</span>
+      <span>Chutier, épinglage & politique de rétention</span>
+    </summary>
+    {#if retentionOpen}<VoiceRetentionPolicyCard />{/if}
+  </details>
   {#if s.error}<div class="ca-message error">{s.error}<button onclick={()=>s.error=null}>×</button></div>{/if}
   {#if s.notice}<div class="ca-message notice">{s.notice}<button onclick={()=>s.notice=null}>×</button></div>{/if}
-  <div class="ca-columns" class:with-timeline={s.showTimeline}>
+  <div class="ca-columns" style="position:relative;" class:with-timeline={s.showTimeline}>
+    <ZoneLockShield
+      projectId={app.activeProject.projectId}
+      scope="cleanup"
+      resourceId={app.activeProject.projectId || '*'}
+      zoneLabel="Nettoyage"
+    />
     <CodeArtefactsFiltersPanel />
     <CodeArtefactsListPanel />
     <CodeArtefactsInspectorPanel />
@@ -59,3 +75,21 @@
   {/if}
 </div>
 <CodeArtefactsPurgeModal />
+
+<style>
+  .ca-retention-fold {
+    margin: 0 12px;
+    border: 1px solid var(--separator);
+    border-radius: var(--radius-card);
+    background: var(--bg-panel);
+  }
+  .ca-retention-fold summary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    cursor: pointer;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+  }
+</style>
