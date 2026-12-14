@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ARTIFACT_SORTS, ARTIFACT_ZONES, type ScannedProjectArtifact } from '../../../lib/codeArtefactsTypes';
+  import { ARTIFACT_CATEGORIES, ARTIFACT_KINDS, ARTIFACT_SORTS, ARTIFACT_ZONES, type ScannedProjectArtifact } from '../../../lib/codeArtefactsTypes';
   import { codeArtefacts as s, artifactKindOf, artifactRoleLabel, artifactZoneOf, formatArtifactBytes } from '../../../lib/codeArtefactsStore.svelte';
   const statusLabels: Record<string,string> = { active_in_timeline:'Sur la timeline', source_recipe:'Code source', superseded_draft:'Rendu obsolète', intermediate_staging:'Temporaire / staging', orphan_unreferenced:'Orphelin', active_job_running:'Calcul en cours', protected_project_file:'Fichier protégé', execution_state_unknown:'État à vérifier' };
   function clearFilters() { s.category='all'; s.zoneFilter=null; s.onlyUnusedOnTimeline=false; s.kindFilter='all'; s.roleFilter='all'; s.hideProtected=false; s.searchQuery=''; }
@@ -17,7 +17,7 @@
   function scope() {
     if (s.zoneFilter) return ARTIFACT_ZONES.find((z)=>z.id===s.zoneFilter)?.label.toUpperCase() ?? 'ZONE';
     if (s.category==='unused'||s.onlyUnusedOnTimeline) return 'HORS TIMELINE';
-    if (s.category!=='all') return s.category.replaceAll('_',' ').toUpperCase();
+    if (s.category!=='all') return (ARTIFACT_CATEGORIES.find((c) => c.id === s.category)?.label ?? s.category).toUpperCase();
     return 'INVENTAIRE';
   }
 </script>
@@ -39,8 +39,8 @@
     <div class="ca-chips">
       {#if s.zoneFilter}<button onclick={()=>(s.zoneFilter=null)}>Zone : {ARTIFACT_ZONES.find((z)=>z.id===s.zoneFilter)?.short} ×</button>{/if}
       {#if s.onlyUnusedOnTimeline}<button onclick={()=>(s.onlyUnusedOnTimeline=false)}>Hors timeline ×</button>{/if}
-      {#if s.category!=='all'}<button onclick={()=>(s.category='all')}>Statut : {s.category} ×</button>{/if}
-      {#if s.kindFilter!=='all'}<button onclick={()=>(s.kindFilter='all')}>Type : {s.kindFilter} ×</button>{/if}
+      {#if s.category!=='all'}<button onclick={()=>(s.category='all')}>Statut : {ARTIFACT_CATEGORIES.find((c) => c.id === s.category)?.label ?? s.category} ×</button>{/if}
+      {#if s.kindFilter!=='all'}<button onclick={()=>(s.kindFilter='all')}>Type : {ARTIFACT_KINDS.find((k) => k.id === s.kindFilter)?.label ?? s.kindFilter} ×</button>{/if}
       {#if s.roleFilter!=='all'}<button onclick={()=>(s.roleFilter='all')}>Rôle : {artifactRoleLabel(s.roleFilter)} ×</button>{/if}
       {#if s.hideProtected}<button onclick={()=>(s.hideProtected=false)}>Protégés masqués ×</button>{/if}
       <button class="ca-clear" onclick={clearFilters}>Tout réinitialiser</button>

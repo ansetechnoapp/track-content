@@ -20,7 +20,7 @@ $ErrorActionPreference = "Stop"
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-$script:WatcherVersion = "3.0.2"
+$script:WatcherVersion = "3.0.3"
 $script:WatcherPidOwned = $false
 
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
@@ -1690,6 +1690,8 @@ function Process-IncomingBundle {
         Mode = if ($docsOnly) { "docs-only" } else { "full" }
         BuildStartedAt = [DateTime]::UtcNow
         StepResults = @{}
+        Steps = @()
+        StepIndex = 0
         Async = $null
         CurrentStep = ""
     }
@@ -2153,6 +2155,7 @@ if ($Once) {
 
 while ($true) {
     Start-Sleep -Milliseconds ([int]($PollSeconds * 1000))
+    try {
     $now = Get-Date
 
     $scopeChanged = Process-CloudScopeRequest
@@ -2199,7 +2202,7 @@ while ($true) {
             }
             $script:LastFingerprint = $fingerprint
             $script:PendingSince = $null
-            Update-RepoPulse
+            Update-RepoPulse | Out-Null
             Write-BridgeStatus -RunState "idle" -Stage "idle" -ActiveScope $activeScope -SnapshotSha $pub.Sha -LastBundle $state.lastBundle -LastStatus $state.lastStatus -FilesIncluded $pub.Count -ElapsedSec 0
         }
     } else {
@@ -2211,12 +2214,15 @@ while ($true) {
         $script:LastHeartbeatAt = $now
     }
     if (($now - $script:LastPulseAt).TotalSeconds -ge 60) {
-        Update-RepoPulse
+        Update-RepoPulse | Out-Null
     }
     if (($now - $script:LastMaintenanceAt).TotalSeconds -ge 300) {
-        Invoke-EphemeralMaintenance
-        Invoke-BundlePruning -State $state
+        Invoke-EphemeralMaintenance | Out-Null
+        Invoke-BundlePruning -State $state | Out-Null
         $script:LastMaintenanceAt = $now
     }
-    Update-LiveLogs
+    Update-LiveLogs | Out-Null
+    } catch {
+        Write-BridgeLog -Level ERROR -Message "Watcher loop error: $($_.Exception.Message)"
+    }
 }

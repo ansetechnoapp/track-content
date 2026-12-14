@@ -27,7 +27,7 @@
 
   let { data, busy = false, error = null, onSave, onAction, onRefresh }: Props = $props();
 
-  let draft = $state<MotionDraft | null>(cloneDraft(data.templateDraft));
+  let draft = $state<MotionDraft | null>(null);
   let quality = $state<'preview' | 'final'>('preview');
   let search = $state('');
   let categoryId = $state('');
@@ -41,7 +41,7 @@
   let engineStage = $state<'idle' | 'preflight' | 'plan' | 'render'>('idle');
   let saveStatus = $state('');
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
-  let latestIncomingSignature = JSON.stringify(data.templateDraft ?? null);
+  let latestIncomingSignature = '';
   let latestSubmittedSignature = '';
 
   $effect(() => {

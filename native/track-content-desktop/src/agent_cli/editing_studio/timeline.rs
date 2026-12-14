@@ -22,6 +22,77 @@ const MAX_TIMELINE_OPERATIONS: usize = 1_000;
 const MAX_SCENE_CANDIDATES: usize = 200;
 const MAX_PREVIEW_RANGE_US: i64 = 180_000_000;
 
+/// Auto-bail `TimelineAll` + checkpoint de lot pour une commande CLI d'écriture.
+#[cfg(not(test))]
+struct TimelineWriteGuard {
+    lease: crate::workspace_leases::scoped::ScopedZoneLease,
+    checkpoint: String,
+}
+
+#[cfg(not(test))]
+fn begin_timeline_write(
+    project_id: &str,
+    composition: &Composition,
+    summary: &str,
+) -> Result<TimelineWriteGuard, String> {
+    let (owner_id, owner_label) = crate::workspace_leases::scoped::resolve_cli_owner(
+        "cli_timeline",
+        "Agent Timeline",
+    );
+    let lease = crate::workspace_leases::scoped::ScopedZoneLease::acquire(
+        crate::workspace_leases::LeaseAcquireRequest {
+            account_id: None,
+            project_id: project_id.to_owned(),
+            scope_kind: Some(crate::workspace_leases::LeaseScopeKind::TimelineAll),
+            resource_id: Some(composition.composition_id.clone()),
+            owner_kind: Some(crate::workspace_leases::LeaseOwnerKind::Agent),
+            owner_id: owner_id.clone(),
+            owner_label: owner_label.clone(),
+            owner_pid: Some(std::process::id()),
+            mode: None,
+            task_summary: summary.to_owned(),
+            ttl_ms: None,
+            progress_current: None,
+            progress_total: None,
+        },
+        None,
+        true,
+    )
+    .map_err(|error| error.message)?;
+    let checkpoint = match lease.lease_id() {
+        Some(lease_id) => crate::workspace_leases::snapshots::record_composition_checkpoint(
+            None,
+            lease_id,
+            &crate::workspace_leases::active_account_id(),
+            project_id,
+            composition,
+            &owner_id,
+            &owner_label,
+            summary,
+        )
+        .unwrap_or_default(),
+        None => String::new(),
+    };
+    Ok(TimelineWriteGuard { lease, checkpoint })
+}
+
+#[cfg(not(test))]
+impl TimelineWriteGuard {
+    fn finish(&self, saved: &Composition) {
+        if self.checkpoint.is_empty() {
+            return;
+        }
+        if let Some(lease_id) = self.lease.lease_id() {
+            let _ = crate::workspace_leases::snapshots::finalize_checkpoint_after_revision(
+                None,
+                lease_id,
+                &saved.composition_id,
+                saved.revision,
+            );
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateRequest {
@@ -509,6 +580,12 @@ pub fn edit(request_path: &str) -> Result<(), String> {
         &request.expected_asset_hashes,
     )?;
     verify_expected_asset_hashes(&composition, &request.expected_asset_hashes)?;
+    #[cfg(not(test))]
+    let write_guard = begin_timeline_write(
+        &request.project_id,
+        &composition,
+        "Édition de la timeline",
+    )?;
 
     let mut operation_results = Vec::with_capacity(request.operations.len());
     for (index, operation) in request.operations.iter().enumerate() {
@@ -526,6 +603,8 @@ pub fn edit(request_path: &str) -> Result<(), String> {
     // All edits are validated in memory first. The store performs one
     // revision-checked SQLite transaction for the complete batch.
     let saved = store.save_composition(&composition)?;
+    #[cfg(not(test))]
+    write_guard.finish(&saved);
     print_json(&json!({
         "schema_version": SCHEMA_VERSION,
         "project_id": request.project_id,
@@ -557,6 +636,9 @@ pub fn sequence(request_path: &str) -> Result<(), String> {
         ));
     }
 
+    #[cfg(not(test))]
+    let write_guard =
+        begin_timeline_write(&request.project_id, &composition, "Édition des séquences")?;
     for (index, operation) in request.sequence_operations.iter().enumerate() {
         composition
             .apply_sequence_edit(operation)
@@ -564,6 +646,8 @@ pub fn sequence(request_path: &str) -> Result<(), String> {
     }
 
     let saved = store.save_composition(&composition)?;
+    #[cfg(not(test))]
+    write_guard.finish(&saved);
     print_json(&json!({
         "schema_version": SCHEMA_VERSION,
         "project_id": request.project_id,
@@ -647,6 +731,9 @@ pub fn insert_media(request_path: &str) -> Result<(), String> {
             request.expected_revision, composition.revision
         ));
     }
+    #[cfg(not(test))]
+    let write_guard =
+        begin_timeline_write(&request.project_id, &composition, "Insertion de média")?;
     let (source_path, kind) = crate::agent_cli::resolve_timeline_media_source(
         &request.project_id,
         request.expected_media_revision,
@@ -719,6 +806,8 @@ pub fn insert_media(request_path: &str) -> Result<(), String> {
             composition.set_video_fit_mode(&clip_id, fit_mode)?;
         }
         let saved = store.save_composition(&composition)?;
+        #[cfg(not(test))]
+        write_guard.finish(&saved);
         Ok(json!({
             "schema_version": SCHEMA_VERSION,
             "inserted": true,
@@ -747,8 +836,13 @@ pub fn rename_composition(request_path: &str) -> Result<(), String> {
     let mut store = StudioStore::open()?;
     let mut composition = find_composition(&store, &request.project_id, &request.composition_id)?;
     require_composition_revision(&composition, request.expected_revision)?;
+    #[cfg(not(test))]
+    let write_guard =
+        begin_timeline_write(&request.project_id, &composition, "Renommage du montage")?;
     composition.name = name;
     let saved = store.save_composition(&composition)?;
+    #[cfg(not(test))]
+    write_guard.finish(&saved);
     print_json(&json!({
         "schema_version": SCHEMA_VERSION,
         "project_id": request.project_id,

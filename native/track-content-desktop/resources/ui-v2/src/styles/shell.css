@@ -1559,6 +1559,11 @@
   position: fixed;
   inset: 0;
   z-index: 90;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  appearance: none;
 }
 .popover {
   position: fixed;

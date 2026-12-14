@@ -5,9 +5,13 @@
 //! donnés. Deux projets différents ne se bloquent jamais.
 
 pub mod guard;
+pub mod scoped;
+pub mod snapshots;
 pub mod store;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_w2;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

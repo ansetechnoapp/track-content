@@ -139,8 +139,8 @@
 
   let rulerHover = $state<{ us: number; x: number; top: number; height: number } | null>(null);
   let previewAxisUs = $state<number | null>(null);
-  let suppressRulerClick = false;
-  let suppressNextClipClick = false;
+  let suppressRulerClick = $state(false);
+  let suppressNextClipClick = $state(false);
   let autoScrollRaf: number | null = null;
   let lastPointerPos = { x: 0, y: 0, ctrlKey: false };
   let activeDragPointerId: number | null = null;

@@ -22,10 +22,10 @@
 </script>
 
 {#if videoReview.batchDialogOpen}
-  <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="vr-modal-scrim" onclick={() => (videoReview.batchDialogOpen = false)}>
-    <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-    <div class="vr-modal wide" onclick={(event) => event.stopPropagation()} role="dialog" aria-modal="true" aria-label="Préparer la demande de corrections">
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div class="vr-modal wide" onclick={(event) => event.stopPropagation()} role="dialog" aria-modal="true" aria-label="Préparer la demande de corrections" tabindex="-1">
       <h2>Préparer la demande de corrections</h2>
       <p class="vr-caption">
         Version de départ : {videoReview.currentRender?.name ?? 'Rendu'} · Version
@@ -69,10 +69,10 @@
 {/if}
 
 {#if videoReview.importDialogOpen}
-  <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="vr-modal-scrim" onclick={() => void videoReview.cancelImport()}>
-    <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-    <div class="vr-modal" onclick={(event) => event.stopPropagation()} role="dialog" aria-modal="true" aria-label="Ajouter un rendu">
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div class="vr-modal" onclick={(event) => event.stopPropagation()} role="dialog" aria-modal="true" aria-label="Ajouter un rendu" tabindex="-1">
       <h2>Ajouter un rendu</h2>
       <p class="mono vr-caption">{videoReview.importFileName || 'Fichier MP4'}</p>
       <p class="vr-caption">
@@ -115,10 +115,10 @@
 {/if}
 
 {#if infoVersion}
-  <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="vr-modal-scrim" onclick={() => (videoReview.infoDialogVersionId = null)}>
-    <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-    <div class="vr-modal" onclick={(event) => event.stopPropagation()} role="dialog" aria-modal="true" aria-label="Informations de la version">
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div class="vr-modal" onclick={(event) => event.stopPropagation()} role="dialog" aria-modal="true" aria-label="Informations de la version" tabindex="-1">
       <h2>Informations de la version</h2>
       <p>Durée : {formatTimestamp(infoVersion.duration_us / 1_000_000)}</p>
       <p>Dimensions : {infoVersion.width} × {infoVersion.height}</p>
@@ -135,10 +135,10 @@
 {/if}
 
 {#if videoReview.historyCommentId}
-  <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="vr-modal-scrim" onclick={() => videoReview.closeHistory()}>
-    <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-    <div class="vr-modal" onclick={(event) => event.stopPropagation()} role="dialog" aria-modal="true" aria-label="Historique du commentaire">
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div class="vr-modal" onclick={(event) => event.stopPropagation()} role="dialog" aria-modal="true" aria-label="Historique du commentaire" tabindex="-1">
       <h2>Historique du commentaire</h2>
       {#if videoReview.historyLoading}
         <p class="vr-caption">Chargement de l’historique…</p>

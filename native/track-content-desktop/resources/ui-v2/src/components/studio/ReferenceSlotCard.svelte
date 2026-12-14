@@ -124,7 +124,7 @@
         <Icon name="chevronDown" size={11} />
       </button>
       {#if mediaMenuOpen && mediaMenuAnchor}
-        <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+        <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
         <div class="cmp-media-backdrop" use:portalToBody onclick={() => (mediaMenuOpen = false)}></div>
         <div class="cmp-media-popover" use:portalToBody use:clampToViewport={mediaMenuAnchor}>
           <button
@@ -192,7 +192,7 @@
     {/if}
   </header>
 
-  <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
   <div class="cmp-video-box" class:has-source={Boolean(slot.source)} onclick={togglePlay}>
     {#if slot.source}
       <video

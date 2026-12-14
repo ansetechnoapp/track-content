@@ -13,13 +13,17 @@
     TIMELINE_MAX_PX_PER_SEC,
   } from '../../../lib/studio/timelineViewport.svelte';
   import { bridge } from '../../../lib/ipc';
+  import { app } from '../../../lib/state.svelte';
   import { studio } from '../../../lib/studio.svelte';
   import { visuals } from '../../../lib/visualsStore.svelte';
+  import { workspaceLeases } from '../../../lib/workspaceLeases.svelte';
+  import ZoneLockShield from '../ZoneLockShield.svelte';
   import {
     candidatePreviewUrl,
     computeVisualsTimelineEndUs,
     findVoiceTrackAndClips,
     formatVisualsDeltaSec,
+    isAudioOnlyTrack,
     resolveDefaultTransferTrackId,
     snapVisualsUs,
   } from './visualsTimelineHelpers';
@@ -174,11 +178,18 @@
     return candidates.find((c) => c.candidate_id === id) ?? null;
   }
 
+  function isTransferableTrack(track: (typeof tracks)[number]): boolean {
+    return !track.locked && !isAudioOnlyTrack(comp, track);
+  }
+
   function startPassageDrag(e: PointerEvent, p: typeof timedPassages[number]): void {
     if (studio.toolMode === 'split') return;
     if (e.button !== 0 || visuals.scriptTrackLocked) return;
     e.stopPropagation();
     studio.setTimelineDragActive(true);
+    if (app.activeProject.projectId) {
+      workspaceLeases.touchHumanActivity(app.activeProject.projectId, 'visuals', app.activeProject.projectId || '*');
+    }
     visuals.selectPassage(p.passage_id);
     studio.seek(p.start_us);
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -210,6 +221,9 @@
       return;
     }
     studio.setTimelineDragActive(true);
+    if (app.activeProject.projectId) {
+      workspaceLeases.touchHumanActivity(app.activeProject.projectId, 'visuals', app.activeProject.projectId || '*');
+    }
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const ox = e.clientX - rect.left;
     const mode = ox < 7 ? 'trim-left' : ox > rect.width - 7 ? 'trim-right' : 'move';
@@ -242,6 +256,9 @@
       return;
     }
     studio.setTimelineDragActive(true);
+    if (app.activeProject.projectId) {
+      workspaceLeases.touchHumanActivity(app.activeProject.projectId, 'timeline_all', studio.activeCompId || '*');
+    }
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const ox = e.clientX - rect.left;
     const mode = ox < 7 ? 'trim-left' : ox > rect.width - 7 ? 'trim-right' : 'move';
@@ -259,6 +276,13 @@
 
   function handleWindowMove(e: PointerEvent): void {
     if (!dragging) return;
+    if (app.activeProject.projectId) {
+      if (dragging.kind === 'clip') {
+        workspaceLeases.touchHumanActivity(app.activeProject.projectId, 'timeline_all', studio.activeCompId || '*');
+      } else {
+        workspaceLeases.touchHumanActivity(app.activeProject.projectId, 'visuals', app.activeProject.projectId || '*');
+      }
+    }
     const deltaUs = Math.round(((e.clientX - dragging.startX) / pxPerSec) * 1_000_000);
     if (dragging.kind === 'passage') {
       const span = dragging.origEnd - dragging.origStart;
@@ -442,7 +466,9 @@
         bind:value={visuals.targetTrackId}
       >
         {#each tracks as track (track.track_id)}
-          <option value={track.track_id}>{track.name}{track.locked ? ' (verrouillée)' : ''}</option>
+          <option value={track.track_id} disabled={!isTransferableTrack(track)}>
+            {track.name}{isAudioOnlyTrack(comp, track) ? ' (audio)' : ''}{track.locked ? ' (verrouillée)' : ''}
+          </option>
         {/each}
       </select>
       <button
@@ -491,7 +517,14 @@
           ▸ Préparation · {passages.length} passages · {placements.length} placements · Déplier
         </button>
       {:else}
-        <!-- 1. Script / Passages -->
+        <div class="vt-prep-group" style="position:relative;">
+          <ZoneLockShield
+            projectId={app.activeProject.projectId}
+            scope="visuals"
+            resourceId={app.activeProject.projectId || '*'}
+            zoneLabel="Préparation Visuels"
+          />
+          <!-- 1. Script / Passages -->
         <div class="vt-row" style="height:38px;">
           <div class="vt-head">
             <span class="vt-name">Script / Passages</span>
@@ -643,6 +676,7 @@
             {/each}
           </div>
         </div>
+        </div>
       {/if}
 
       <!-- Pistes réelles du montage actif -->
@@ -650,8 +684,18 @@
         {@const isTarget = track.track_id === visuals.targetTrackId}
         {@const trackClips = studio.allClips.filter((c) => c.trackId === track.track_id)}
         <div class="vt-row" style="height:36px;">
-          <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div class="vt-head" class:is-target={isTarget} onclick={() => (visuals.targetTrackId = track.track_id)}>
+          <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+          <div
+            class="vt-head"
+            class:is-target={isTarget}
+            onclick={() => {
+              if (isTransferableTrack(track)) {
+                visuals.targetTrackId = track.track_id;
+              } else {
+                app.notify('info', 'Sélectionne une piste vidéo ou image déverrouillée comme cible.');
+              }
+            }}
+          >
             <span class="vt-name">{track.name}</span>
             {#if isTarget}<span class="vt-target-tag">CIBLE</span>{/if}
             <div class="tl-track-actions">
@@ -711,7 +755,7 @@
 {#if ctxMenu}
   {@const menuPl = placements.find((p) => p.placement_id === ctxMenu?.placementId)}
   {#if menuPl}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
     <div class="tl-ctx-menu" style={`left:${ctxMenu.x}px; top:${ctxMenu.y}px;`} onclick={(e) => e.stopPropagation()}>
       <button type="button" class="tl-ctx-item" onclick={() => { void visuals.apply([{ op: 'set_placement_review_state', placement_id: menuPl.placement_id, review_state: 'approved' }]); ctxMenu = null; }}>
         Valider ce placement
@@ -749,25 +793,25 @@
   .vt-lane.is-hidden { opacity: 0.4; }
   .vt-block { position: absolute; top: 3px; bottom: 3px; border-radius: 5px; display: flex; align-items: center; gap: 4px; overflow: hidden; font-size: 10.5px; cursor: grab; user-select: none; }
   .vt-block:not(.tl-clip) { border: 1px solid var(--border); background: var(--bg-surface); padding: 0 6px; }
-  .vt-block.selected { box-shadow: inset 0 0 0 2px #ffffff, 0 0 0 2.5px var(--accent), 0 3px 12px color-mix(in srgb, var(--accent) 42%, transparent); z-index: 10; font-weight: 700; }
-  .vt-passage.illustrated { border-color: rgba(34, 197, 94, 0.55); }
-  .vt-passage.illustrated .vt-dot { width: 6px; height: 6px; border-radius: 50%; background: #22c55e; flex-shrink: 0; }
-  .vt-passage.unillustrated { background-image: repeating-linear-gradient(-45deg, transparent, transparent 5px, rgba(245, 158, 11, 0.12) 5px, rgba(245, 158, 11, 0.12) 10px); }
-  .vt-voice { background: color-mix(in srgb, #14b8a6 16%, var(--bg-surface)); border-color: rgba(20, 184, 166, 0.45); }
+  .vt-block.selected { box-shadow: inset 0 0 0 2px var(--accent-fg), 0 0 0 2.5px var(--accent), 0 3px 12px color-mix(in srgb, var(--accent) 42%, transparent); z-index: 10; font-weight: 700; }
+  .vt-passage.illustrated { border-color: color-mix(in srgb, var(--success) 55%, transparent); }
+  .vt-passage.illustrated .vt-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success); flex-shrink: 0; }
+  .vt-passage.unillustrated { background-image: repeating-linear-gradient(-45deg, transparent, transparent 5px, var(--warning-soft) 5px, var(--warning-soft) 10px); }
+  .vt-voice { background: color-mix(in srgb, var(--accent) 16%, var(--bg-surface)); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
   .vt-wave { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0.55; }
-  .vt-wave path { fill: #147568; }
+  .vt-wave path { fill: var(--accent); }
   .vt-thumb { width: 22px; height: 22px; object-fit: cover; border-radius: 3px; flex-shrink: 0; }
   .vt-lbl { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
   .vt-badge { font-size: 9px; padding: 1px 4px; border-radius: 3px; font-weight: 700; flex-shrink: 0; }
-  .vt-placement.state-proposed .vt-badge { background: rgba(245, 158, 11, 0.2); color: #d97706; }
-  .vt-placement.state-approved .vt-badge { background: rgba(34, 197, 94, 0.2); color: #16a34a; }
-  .vt-placement.state-reserved .vt-badge { background: rgba(148, 163, 184, 0.25); color: var(--text-muted); }
+  .vt-placement.state-proposed .vt-badge { background: var(--warning-soft); color: var(--warning); }
+  .vt-placement.state-approved .vt-badge { background: var(--success-soft); color: var(--success); }
+  .vt-placement.state-reserved .vt-badge { background: color-mix(in srgb, var(--text-muted) 20%, transparent); color: var(--text-muted); }
   .vt-handle { position: absolute; top: 0; bottom: 0; width: 7px; cursor: ew-resize; }
   .vt-handle.left { left: 0; }
   .vt-handle.right { right: 0; }
-  .vt-block.selected .vt-handle::after { content: ''; position: absolute; top: 3px; bottom: 3px; width: 3px; border-radius: 2px; background: #fff; box-shadow: 0 0 0 1px var(--accent); }
+  .vt-block.selected .vt-handle::after { content: ''; position: absolute; top: 3px; bottom: 3px; width: 3px; border-radius: 2px; background: var(--accent-fg); box-shadow: 0 0 0 1px var(--accent); }
   .vt-block.selected .vt-handle.left::after { left: 1px; }
   .vt-block.selected .vt-handle.right::after { right: 1px; }
-  .vt-delta { position: absolute; top: -16px; left: 4px; font-size: 9.5px; background: #111; color: #fff; padding: 1px 4px; border-radius: 3px; pointer-events: none; }
+  .vt-delta { position: absolute; top: -16px; left: 4px; font-size: 9.5px; background: var(--bg-panel); color: var(--text-primary); border: 1px solid var(--border); padding: 1px 4px; border-radius: 3px; pointer-events: none; }
   .vt-drop-ghost { position: absolute; top: 3px; bottom: 3px; border: 2px dashed var(--accent); background: var(--accent-soft); border-radius: 5px; pointer-events: none; }
 </style>

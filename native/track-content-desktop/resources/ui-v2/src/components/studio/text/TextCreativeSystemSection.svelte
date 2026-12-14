@@ -20,9 +20,9 @@
   );
   const engineLocked = $derived(textAudio.busy);
 
-  let costProfile = $state(creative.cost_profile ?? 'balanced');
-  let intention = $state(creative.intention ?? '');
-  let constraints = $state((creative.constraints ?? []).join(', '));
+  let costProfile = $state('balanced');
+  let intention = $state('');
+  let constraints = $state('');
 
   $effect(() => {
     costProfile = creative.cost_profile ?? 'balanced';

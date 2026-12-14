@@ -8,6 +8,10 @@ use super::protocol::PushEvent;
 use super::ws::EventHub;
 use crate::editing_studio::{CompositionRenderStatus, StudioStore, Workspace as StudioWorkspace};
 use crate::host_window::HostWakeup;
+use crate::workspace_leases::scoped::ScopedZoneLease;
+use crate::workspace_leases::{
+    LeaseAcquireRequest, LeaseOwnerKind, LeaseScopeKind,
+};
 use serde_json::{Value, json};
 use std::sync::{
     Arc, Mutex,
@@ -231,6 +235,7 @@ fn render_worker_loop(
     let mut workspace = StudioWorkspace::default();
     let headless_ctx = HostWakeup::noop();
     let mut last_broadcast = String::new();
+    let mut active_lease: Option<ScopedZoneLease> = None;
 
     loop {
         let timeout = if workspace.composition_render.running() {
@@ -245,12 +250,43 @@ fn render_worker_loop(
                 composition_id,
                 reply,
             }) => {
-                let res = start_on_workspace(&mut workspace, &project_id, &composition_id);
+                active_lease = None;
+                let request = LeaseAcquireRequest {
+                    account_id: None,
+                    project_id: project_id.clone(),
+                    scope_kind: Some(LeaseScopeKind::Render),
+                    resource_id: Some(composition_id.clone()),
+                    owner_kind: Some(LeaseOwnerKind::BackgroundJob),
+                    owner_id: "render_worker".to_owned(),
+                    owner_label: "Export vidéo".to_owned(),
+                    owner_pid: None,
+                    mode: None,
+                    task_summary: "Rendu de la composition".to_owned(),
+                    ttl_ms: None,
+                    progress_current: Some(0),
+                    progress_total: Some(100),
+                };
+                let res = match ScopedZoneLease::acquire(request, hub.clone(), false) {
+                    Ok(lease) => {
+                        active_lease = Some(lease);
+                        start_on_workspace(&mut workspace, &project_id, &composition_id)
+                    }
+                    Err(error) => Err(error.message),
+                };
+                if res.is_err() {
+                    active_lease = None;
+                }
                 if let Ok(ref payload) = res {
                     *cached_status
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner) = payload.clone();
                     broadcast_if_changed(&hub, payload, &mut last_broadcast);
+                } else {
+                    let payload = serialize_workspace_status(&workspace, &project_id);
+                    *cached_status
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = payload.clone();
+                    broadcast_if_changed(&hub, &payload, &mut last_broadcast);
                 }
                 let _ = reply.send(res);
             }
@@ -272,6 +308,21 @@ fn render_worker_loop(
         }
 
         if workspace.composition_render.running()
+            && let Some(lease) = active_lease.as_mut()
+        {
+            let status = workspace.composition_render.status.as_ref();
+            let pct = status
+                .map(|value| (value.progress.clamp(0.0, 1.0) * 100.0).round() as u32)
+                .unwrap_or(0);
+            let message = status
+                .map(|value| value.message.clone())
+                .unwrap_or_default();
+            if lease.heartbeat_if_due(4_000, Some(pct), Some(100), Some(message.as_str())) {
+                workspace.cancel_composition_render();
+            }
+        }
+
+        if workspace.composition_render.running()
             || workspace.composition_render.status.is_some()
         {
             workspace.poll_composition_render(&headless_ctx);
@@ -280,6 +331,11 @@ fn render_worker_loop(
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = payload.clone();
             broadcast_if_changed(&hub, &payload, &mut last_broadcast);
+        }
+
+        if !workspace.composition_render.running() {
+            // Libération RAII immédiate + diffusion `workspace.leases.changed`.
+            active_lease = None;
         }
     }
 }

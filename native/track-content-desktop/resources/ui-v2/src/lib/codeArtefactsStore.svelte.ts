@@ -309,7 +309,11 @@ export class CodeArtefactsStore {
         catch(error) { failures.push(`${relativePath}: ${error instanceof Error?error.message:'échec'}`); break; }
       }
       this.notice=deleted?`${deleted} artefact(s) supprimé(s) · ${formatArtifactBytes(freed)} libérés.`:null;
-      if(failures.length) this.error=`Purge partielle : ${failures.join(' · ')}`;
+      if(failures.length) {
+        const remaining = Math.max(0, paths.length - deleted - 1);
+        const suffix = remaining > 0 ? ` (${remaining} élément(s) restant(s) non traité(s))` : '';
+        this.error=`Purge partielle : ${failures.join(' · ')}${suffix}`;
+      }
       this.purging=false;
       await this.scan(true);
     } finally { this.purging=false; }

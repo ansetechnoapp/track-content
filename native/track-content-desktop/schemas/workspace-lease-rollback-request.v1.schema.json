@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/workspace-lease-rollback-request.v1.schema.json",
+  "title": "Demande d'annulation groupée d'un lot agent",
+  "description": "Restaure le checkpoint avant mutation d'un lot agent (workspace lease rollback <checkpoint-id> --confirm).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["checkpointId", "confirm"],
+  "properties": {
+    "checkpointId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "confirm": {
+      "type": "boolean"
+    },
+    "accountId": {
+      "type": "string"
+    }
+  }
+}

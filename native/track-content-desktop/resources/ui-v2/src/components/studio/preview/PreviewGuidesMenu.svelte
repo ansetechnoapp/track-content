@@ -59,8 +59,7 @@
     {formatZoomLabel(zoom)} ▾
   </button>
   {#if zoomOpen}
-    <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
-    <div class="popover-backdrop" onclick={() => (zoomOpen = false)}></div>
+    <button type="button" class="popover-backdrop" aria-label="Fermer" onclick={() => (zoomOpen = false)}></button>
     <div class="stage-dropdown stage-dropdown-right" style="width: 164px;">
       {#each ZOOM_PRESETS as preset (String(preset))}
         <button
@@ -116,8 +115,7 @@
     <Icon name="thirds" size={13} />
   </button>
   {#if guidesOpen}
-    <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
-    <div class="popover-backdrop" onclick={() => (guidesOpen = false)}></div>
+    <button type="button" class="popover-backdrop" aria-label="Fermer" onclick={() => (guidesOpen = false)}></button>
     <div class="stage-dropdown stage-dropdown-right" style="width: 224px;">
       <div class="menu-section-label">GUIDES & REPÈRES</div>
       <button

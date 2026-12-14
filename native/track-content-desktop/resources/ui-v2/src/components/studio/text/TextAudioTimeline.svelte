@@ -2,6 +2,7 @@
   import { flushSync } from 'svelte';
   import { app } from '../../../lib/state.svelte';
   import { studio } from '../../../lib/studio.svelte';
+  import { workspaceLeases } from '../../../lib/workspaceLeases.svelte';
   import {
     timelineViewport,
     TIMELINE_MIN_PX_PER_SEC,
@@ -161,7 +162,13 @@
     let nextStart = originalStart;
     let nextDuration = originalDuration;
     studio.setTimelineDragActive(true);
+    if (app.activeProject.projectId) {
+      workspaceLeases.touchHumanActivity(app.activeProject.projectId, 'timeline_all', studio.activeCompId || '*');
+    }
     const onMove = (ev: PointerEvent) => {
+      if (app.activeProject.projectId) {
+        workspaceLeases.touchHumanActivity(app.activeProject.projectId, 'timeline_all', studio.activeCompId || '*');
+      }
       const snap = studio.autoSnap ? TEXT_AUDIO_LAYOUT.snappingPx : 0;
       const deltaPx = ev.clientX - startX;
       const snapped = snap > 0 ? Math.round(deltaPx / snap) * snap : deltaPx;
@@ -250,13 +257,8 @@
   }
 
   function toggleMic(): void {
-    micArmed = !micArmed;
-    app.notify(
-      'info',
-      micArmed
-        ? 'Enregistrement voix-off : la capture micro native reste branchée sur le lot Audio (Vue 5).'
-        : 'Enregistrement voix-off désarmé.',
-    );
+    app.openStudioView('audio_workshop');
+    app.notify('info', 'Atelier Audio ouvert pour l’enregistrement voix-off.');
   }
 
   function split(): void {
@@ -315,12 +317,11 @@
   <span class="tl-context-pill" use:tooltip={{ label: pill }}>{pill}</span>
 {/snippet}
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
 <section
   class="studio-timeline is-fill tt-root"
   bind:this={rootEl}
   style="--tl-head-w:{headWidth}px;"
-  role="region"
   aria-label="Timeline Texte & Audio"
   onclick={() => closeMenu()}
   ondragover={onDragOver}
@@ -614,8 +615,8 @@
     top: 4px;
     height: 21px;
     border-radius: 5px;
-    border: 1px solid rgba(217, 160, 48, 0.55);
-    background: rgba(245, 197, 66, 0.2);
+    border: 1px solid color-mix(in srgb, var(--warning) 55%, transparent);
+    background: var(--warning-soft);
     color: var(--text-primary);
     font-size: 10px;
     padding: 0 5px;
@@ -632,7 +633,7 @@
     z-index: 6;
   }
   .tt-passage.live {
-    background: rgba(245, 197, 66, 0.36);
+    background: color-mix(in srgb, var(--warning) 36%, transparent);
   }
   .tt-empty {
     position: absolute;

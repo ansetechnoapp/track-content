@@ -32,6 +32,20 @@ export interface ResourceLease {
   expiresAtMs: number;
 }
 
+export interface LeaseRollbackCheckpointSummary {
+  checkpointId: string;
+  leaseId: string;
+  projectId: string;
+  compositionId: string;
+  ownerId: string;
+  ownerLabel: string;
+  taskSummary: string;
+  beforeRevision: number;
+  afterRevision: number;
+  rolledBack: boolean;
+  createdAtMs: number;
+}
+
 const ACTIVE_POLL_MS = 2_000;
 const IDLE_POLL_MS = 10_000;
 const HUMAN_TOUCH_THROTTLE_MS = 2_000;
@@ -87,7 +101,12 @@ class WorkspaceLeasesStore {
   leases = $state<ResourceLease[]>([]);
   loading = $state(false);
   lastError = $state<string | null>(null);
+  jobsTrayOpen = $state(false);
+  checkpoints = $state<LeaseRollbackCheckpointSummary[]>([]);
   hasActiveAgentLeases = $derived(this.leases.some((lease) => lease.ownerKind !== 'human_ui'));
+  totalActiveAgentLeases = $derived(
+    this.leases.filter((lease) => lease.ownerKind !== 'human_ui').length,
+  );
 
   private initialized = false;
   private activeTimer: number | null = null;
@@ -181,6 +200,38 @@ class WorkspaceLeasesStore {
         },
       })
       .catch(() => undefined);
+  }
+
+  toggleJobsTray(): void {
+    this.jobsTrayOpen = !this.jobsTrayOpen;
+  }
+
+  closeJobsTray(): void {
+    this.jobsTrayOpen = false;
+  }
+
+  /** Lots agent annulables du projet : rechargés à l'ouverture du centre de tâches. */
+  async loadCheckpoints(projectId?: string): Promise<void> {
+    try {
+      const response = await bridge.call<{ checkpoints: LeaseRollbackCheckpointSummary[] }>(
+        'workspace.lease.checkpoints',
+        { projectId, limit: 15 },
+      );
+      this.checkpoints = response?.checkpoints ?? [];
+      this.lastError = null;
+    } catch (error) {
+      this.lastError = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  /** Annule tout un lot agent : restaure son checkpoint avant mutation. */
+  async rollbackCheckpoint(checkpointId: string, projectId?: string): Promise<unknown> {
+    const result = await bridge.call('workspace.lease.rollback', {
+      checkpointId,
+      confirm: true,
+    });
+    await Promise.all([this.loadCheckpoints(projectId), this.refresh()]);
+    return result;
   }
 
   /** Coupe le polling (démontage de la fenêtre). */

@@ -139,8 +139,7 @@
         <span>{studio.importingMedia ? 'Import…' : 'Importer ▾'}</span>
       </button>
       {#if importMenuOpen}
-        <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
-        <div class="popover-backdrop" onclick={() => (importMenuOpen = false)}></div>
+        <button type="button" class="popover-backdrop" aria-label="Fermer" onclick={() => (importMenuOpen = false)}></button>
         <div class="import-dropdown">
           <button
             class="menu-item"
@@ -267,7 +266,7 @@
         <div class="media-grid">
           {#each filteredCompAssets as asset (asset.asset_id)}
             {@const count = usageCounts[asset.asset_id] ?? 0}
-            <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+            <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
             <div
               class="media-card"
               class:selected={studio.selectedImageAssetIds.includes(asset.asset_id)}
@@ -323,7 +322,18 @@
                 <span class="media-name" title={asset.name}>{asset.name}</span>
                 <span class="media-sub">
                   <span>{asset.missing ? 'Introuvable' : asset.kind}</span>
-                  {#if asset.width > 0 && asset.height > 0}
+                  {#if asset.missing}
+                    <button
+                      type="button"
+                      class="btn xs"
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        void studio.pickImportMedia();
+                      }}
+                    >
+                      Relocaliser
+                    </button>
+                  {:else if asset.width > 0 && asset.height > 0}
                     <span class="mono">{asset.width}×{asset.height}</span>
                   {/if}
                 </span>
@@ -345,6 +355,18 @@
             >
               <Icon name={asset.kind === 'audio' ? 'mic' : asset.kind === 'video' ? 'play' : 'media'} size={14} />
               <span class="media-name" style="flex:1;">{asset.name}</span>
+              {#if asset.missing}
+                <button
+                  type="button"
+                  class="btn xs"
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    void studio.pickImportMedia();
+                  }}
+                >
+                  Relocaliser
+                </button>
+              {/if}
               {#if count > 0}<span class="badge accent">×{count}</span>{/if}
               {#if asset.duration_us > 0}
                 <span class="mono muted" style="font-size:10.5px;">{formatDurationShort(asset.duration_us)}</span>
@@ -446,14 +468,26 @@
         <button
           class="seg-btn"
           class:active={studio.sourcingProvider === 'pixabay'}
-          onclick={() => (studio.sourcingProvider = 'pixabay')}
+          onclick={() => {
+            if (studio.sourcingProvider !== 'pixabay') {
+              studio.sourcingProvider = 'pixabay';
+              studio.sourcingItems = [];
+              studio.sourcingStatusMsg = '';
+            }
+          }}
         >
           Pixabay
         </button>
         <button
           class="seg-btn"
           class:active={studio.sourcingProvider === 'pexels'}
-          onclick={() => (studio.sourcingProvider = 'pexels')}
+          onclick={() => {
+            if (studio.sourcingProvider !== 'pexels') {
+              studio.sourcingProvider = 'pexels';
+              studio.sourcingItems = [];
+              studio.sourcingStatusMsg = '';
+            }
+          }}
         >
           Pexels
         </button>
@@ -462,14 +496,26 @@
         <button
           class="seg-btn"
           class:active={studio.sourcingMediaType === 'videos'}
-          onclick={() => (studio.sourcingMediaType = 'videos')}
+          onclick={() => {
+            if (studio.sourcingMediaType !== 'videos') {
+              studio.sourcingMediaType = 'videos';
+              studio.sourcingItems = [];
+              studio.sourcingStatusMsg = '';
+            }
+          }}
         >
           Vidéos
         </button>
         <button
           class="seg-btn"
           class:active={studio.sourcingMediaType === 'photos'}
-          onclick={() => (studio.sourcingMediaType = 'photos')}
+          onclick={() => {
+            if (studio.sourcingMediaType !== 'photos') {
+              studio.sourcingMediaType = 'photos';
+              studio.sourcingItems = [];
+              studio.sourcingStatusMsg = '';
+            }
+          }}
         >
           Photos
         </button>
@@ -477,8 +523,11 @@
     </div>
 
     {#if !providerKeySaved(studio.sourcingProvider)}
-      <div class="empty-box">
-        Aucune clé API enregistrée pour <strong>{studio.sourcingProvider}</strong>. Ajoutez-la depuis la vue Sites / Navigateur.
+      <div class="empty-box" style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+        <span>Aucune clé API enregistrée pour <strong>{studio.sourcingProvider}</strong>.</span>
+        <button type="button" class="btn xs primary" onclick={() => app.openScreen('settings')}>
+          Configurer la clé API
+        </button>
       </div>
     {/if}
 
@@ -555,8 +604,7 @@
 </div>
 
 {#if contextAsset}
-  <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
-  <div class="popover-backdrop" onclick={() => (contextAsset = null)}></div>
+  <button type="button" class="popover-backdrop" aria-label="Fermer" onclick={() => (contextAsset = null)}></button>
   <div class="popover" style="left:{contextAsset.x}px; top:{contextAsset.y}px;">
     <div class="menu-section-label">{contextAsset.name}</div>
     <button
@@ -573,23 +621,12 @@
     >
       <span>Ajouter à la tête de lecture</span>
     </button>
-    {#if contextAsset.kind === 'image'}
-      <button
-        class="menu-item"
-        onclick={() => {
-          contextAsset = null;
-          app.notify('info', 'Vectorisation SVG : utilisez le flux Images → Vectoriser dans le Studio.');
-        }}
-      >
-        <span>Vectoriser (SVG)</span>
-      </button>
-    {/if}
   </div>
 {/if}
 
 <style>
   .media-wrap { display: flex; flex-direction: column; gap: 8px; min-height: 100%; border-radius: 8px; transition: box-shadow 120ms ease, background 120ms ease; }
-  .media-wrap.os-drop-active { box-shadow: inset 0 0 0 2px var(--accent); background: rgba(20, 168, 184, 0.08); }
+  .media-wrap.os-drop-active { box-shadow: inset 0 0 0 2px var(--accent); background: var(--accent-soft); }
   .media-top-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
   .import-menu-wrap { position: relative; }
   .import-dropdown {

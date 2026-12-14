@@ -144,6 +144,21 @@ impl StudioStore {
         })
     }
 
+    /// Test-only: Studio isolé sur un profil temporaire (`temp_dir`).
+    #[cfg(test)]
+    pub fn from_root(root: &std::path::Path) -> Result<Self, String> {
+        let database = Database::open_at(root)?;
+        let studio_root = root.join("editing-studio");
+        fs::create_dir_all(&studio_root).map_err(|error| {
+            format!("Impossible de préparer le dossier Desktop du Studio : {error}")
+        })?;
+        Ok(Self {
+            database,
+            desktop_root: root.to_path_buf(),
+            canonical_project_root: None,
+        })
+    }
+
     pub fn active_project(&self, project_id: &str) -> Result<ProjectRegistryProjection, String> {
         let cached = self.database.list_project_registry(false)?;
         let projects = match &self.canonical_project_root {

@@ -20,9 +20,9 @@
 </script>
 
 {#if app.createModalOpen}
-  <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
   <div class="modal-scrim" onclick={resetAndClose}>
-    <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+    <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
     <div class="modal-card" style="width:min(540px, 94vw);" onclick={(e) => e.stopPropagation()}>
       <div class="panel-eyebrow">Registre canonique · Étape {step === 'format' ? '1/2' : '2/2'}</div>
       <h2 style="margin:2px 0 6px;">Nouveau projet vidéo</h2>

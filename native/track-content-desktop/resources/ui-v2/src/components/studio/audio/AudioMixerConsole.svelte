@@ -148,7 +148,7 @@
     {/each}
 
     {#if duckMenuOpen}
-      <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+      <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
       <div class="duck-menu" onclick={(event) => event.stopPropagation()}>
         <div class="duck-title">Atténuation sous la voix</div>
         {#each DUCK_PRESETS as preset (preset.id)}

@@ -4,7 +4,6 @@
   import { studio } from '../../../lib/studio.svelte';
   import { codeArtefacts as s, artifactZoneOf, formatArtifactBytes } from '../../../lib/codeArtefactsStore.svelte';
   import type { ScannedProjectArtifact } from '../../../lib/codeArtefactsTypes';
-  let localRole = $state('');
   let selected = $derived(s.selectedArtifact);
   let linkedPurgeable = $derived.by(() => {
     const paths = new Set(selected?.generated_outputs ?? []);
@@ -15,7 +14,7 @@
   let zoneRows = $derived(s.zoneTotals);
   let total = $derived(Math.max(1,s.totalBytes));
   function time(us:number) { const ms=Math.floor(Math.max(0,us)/1e3);const hours=Math.floor(ms/3_600_000);const minutes=Math.floor(ms/60_000)%60;const seconds=Math.floor(ms/1_000)%60;return `${String(hours).padStart(2,'0')}:${String(minutes).padStart(2,'0')}:${String(seconds).padStart(2,'0')}.${String(ms%1_000).padStart(3,'0')}`; }
-  async function copy(text:string, message:string) { await navigator.clipboard.writeText(text); s.notice=message; }
+  async function copy(text:string, message:string) { await app.copyText(text, message); }
 </script>
 
 <div class="ca-panel ca-inspector">
@@ -54,13 +53,13 @@
     <div class="ca-path" title={selected.relative_project_path}>{selected.relative_project_path}</div>
     <div class="ca-button-row"><button class="ca-action secondary" onclick={() => s.revealInExplorer(selected.relative_project_path)}>Ouvrir dans l’Explorateur</button><button class="ca-action secondary" onclick={() => void copy(selected.relative_project_path,'Chemin relatif copié.')}>Copier chemin relatif</button></div>
     <dl class="ca-meta"><dt>Type</dt><dd>{selected.is_code?'Code / ':selected.is_directory?'Dossier · ':''}{selected.extension}</dd><dt>Taille</dt><dd>{formatArtifactBytes(selected.size_bytes)}</dd><dt>Modifié</dt><dd>{new Date(selected.modified_ms).toLocaleString('fr-FR')}</dd>{#if selected.sha256}<dt>SHA-256</dt><dd><button class="ca-hash" title={selected.sha256} onclick={() => void copy(selected.sha256!,'Empreinte SHA-256 copiée.')}>{selected.sha256.slice(0,16)}… · Copier</button></dd>{/if}</dl>
-    <label class="ca-role-select">Rôle<select class="ca-select" value={selected.creative_role} disabled={s.classifying} onchange={(event)=>{const role=(event.currentTarget.value as typeof selected.creative_role);localRole=role;void s.classifyRole(selected.relative_project_path,role);}}>{#each ARTIFACT_ROLES as role}<option value={role.id}>{role.label}</option>{/each}</select></label>
+    <label class="ca-role-select">Rôle<select class="ca-select" value={selected.creative_role} disabled={s.classifying} onchange={(event)=>{const role=(event.currentTarget.value as typeof selected.creative_role);void s.classifyRole(selected.relative_project_path,role);}}>{#each ARTIFACT_ROLES as role}<option value={role.id}>{role.label}</option>{/each}</select></label>
     {#if selected.timeline_usages.length}<div class="ca-eyebrow ca-section-title">UTILISATION SUR LA TIMELINE ({selected.timeline_usages.length})</div><div class="ca-usages">{#each selected.timeline_usages as usage}<button onclick={() => s.focusTimelineUsage(usage)}>{usage.chronology_name} · {usage.track_name} · {time(usage.time_us)}</button>{/each}</div>{/if}
     {#if selected.purge_block_reason}<div class="ca-block-reason">{selected.purge_block_reason}</div>{/if}
     {#if selected.produced_by_code}<div class="ca-eyebrow ca-section-title">PRODUIT PAR</div>{@const source=s.snapshot?.artifacts.find((item)=>item.absolute_path===selected.produced_by_code)}{#if source}<button class="ca-related" onclick={() => s.select(source.id)}>{source.relative_project_path}</button>{:else}<div class="ca-small">{selected.produced_by_code}</div>{/if}{/if}
     {#if selected.generated_outputs.length}<div class="ca-eyebrow ca-section-title">SORTIES ASSOCIÉES ({selected.generated_outputs.length})</div>{#each selected.generated_outputs as output}{@const item=s.snapshot?.artifacts.find((candidate)=>candidate.absolute_path===output)}{#if item}<button class="ca-related" onclick={() => s.select(item.id)}>{item.relative_project_path}</button>{/if}{/each}{/if}
     {#if selected.is_code}<div class="ca-code-head"><div class="ca-eyebrow ca-section-title">APERÇU DU CODE SOURCE</div>{#if s.previewContents}<button class="ca-link" onclick={() => void copy(s.previewContents!,'Code copié.')}>Copier</button>{/if}</div><pre class="ca-code">{s.previewLoading?'Chargement…':s.previewTooLarge?'Le fichier dépasse la limite de prévisualisation (512 Kio).':s.previewContents??''}</pre>{/if}
-    {#if selected.purgeable}<button class="ca-action ca-delete" disabled={!s.canExecutePurge} onclick={() => s.requestPurge([selected.relative_project_path])}>Supprimer définitivement · libère {formatArtifactBytes(selected.size_bytes)}</button>
-    {:else if selected.is_code && linkedPurgeable.length}<button class="ca-action ca-delete" disabled={!s.canExecutePurge} onclick={() => s.requestPurge(linkedPurgeable.map((item)=>item.relative_project_path))}>Purger {linkedPurgeable.length} sortie(s) temporaire(s) liée(s)</button>{/if}
+    {#if selected.purgeable}<button class="ca-action danger ca-delete" disabled={!s.canExecutePurge} onclick={() => s.requestPurge([selected.relative_project_path])}>Supprimer définitivement · libère {formatArtifactBytes(selected.size_bytes)}</button>
+    {:else if selected.is_code && linkedPurgeable.length}<button class="ca-action danger ca-delete" disabled={!s.canExecutePurge} onclick={() => s.requestPurge(linkedPurgeable.map((item)=>item.relative_project_path))}>Purger {linkedPurgeable.length} sortie(s) temporaire(s) liée(s)</button>{/if}
   {/if}
 </div>

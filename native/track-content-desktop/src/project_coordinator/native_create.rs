@@ -69,12 +69,27 @@ pub(super) fn run_native_at(
     }
 
     let iso_date = current_iso_date();
+    let index_path = root.join("Index.md");
+    let index_text = fs::read_to_string(&index_path).map_err(|error| {
+        format!("Lecture de {} impossible : {error}", index_path.display())
+    })?;
+    let updated_index = index_md::update_index_for_native_project(
+        &index_text,
+        &folder_id,
+        &project_id,
+        title,
+        &iso_date,
+    )?;
+
     fs::create_dir(&project_dir).map_err(|error| {
         format!(
             "Création du dossier projet impossible ({}) : {error}",
             project_dir.display()
         )
     })?;
+
+    let mut registry_written = false;
+    let mut index_written = false;
 
     let write_docs_result = (|| -> Result<(), String> {
         let info_md = render_info_md(&folder_id, &project_id, title, &iso_date);
@@ -87,41 +102,53 @@ pub(super) fn run_native_at(
         index_md::write_atomic(&project_dir.join("Prompts.md"), &prompts_md)?;
         index_md::write_atomic(&project_dir.join("users.md"), &users_md)?;
 
-        let index_path = root.join("Index.md");
-        let index_text = fs::read_to_string(&index_path).map_err(|error| {
-            format!("Lecture de {} impossible : {error}", index_path.display())
-        })?;
-        let updated_index = index_md::update_index_for_native_project(
-            &index_text,
-            &folder_id,
-            &project_id,
-            title,
-            &iso_date,
-        )?;
-        index_md::write_atomic(&index_path, &updated_index)?;
-
         let fingerprint = compute_fingerprint(&folder_id, &project_id, title);
         let updated_at_ms = current_unix_ms();
-        database.connection.execute(
-            "INSERT OR REPLACE INTO project_registry (
-                folder_id, project_id, title, draft_id, archived, link_status,
-                observed_capcut_title, link_issue, source_fingerprint, updated_at_ms
-            ) VALUES (?1, ?2, ?3, NULL, 0, ?4, NULL, NULL, ?5, ?6)",
-            rusqlite::params![
-                folder_id,
-                project_id,
-                title,
-                "missing",
-                fingerprint,
-                updated_at_ms,
-            ],
-        ).map_err(|error| format!("Enregistrement SQLite project_registry impossible : {error}"))?;
+        database
+            .connection
+            .execute(
+                "INSERT OR REPLACE INTO project_registry (
+                    folder_id, project_id, title, draft_id, archived, link_status,
+                    observed_capcut_title, link_issue, source_fingerprint, updated_at_ms
+                ) VALUES (?1, ?2, ?3, NULL, 0, ?4, NULL, NULL, ?5, ?6)",
+                rusqlite::params![
+                    folder_id,
+                    project_id,
+                    title,
+                    "missing",
+                    fingerprint,
+                    updated_at_ms,
+                ],
+            )
+            .map_err(|error| format!("Enregistrement SQLite project_registry impossible : {error}"))?;
+        registry_written = true;
+
         database.ensure_native_initial_revision(&project_id, title)?;
+
+        index_md::write_atomic(&index_path, &updated_index)?;
+        index_written = true;
 
         Ok(())
     })();
 
     if let Err(error) = write_docs_result {
+        if index_written {
+            let _ = index_md::write_atomic(&index_path, &index_text);
+        }
+        if registry_written {
+            let _ = database.connection.execute(
+                "DELETE FROM project_revisions WHERE project_id = ?1",
+                rusqlite::params![&project_id],
+            );
+            let _ = database.connection.execute(
+                "DELETE FROM projects WHERE project_id = ?1",
+                rusqlite::params![&project_id],
+            );
+            let _ = database.connection.execute(
+                "DELETE FROM project_registry WHERE project_id = ?1",
+                rusqlite::params![&project_id],
+            );
+        }
         let _ = fs::remove_dir_all(&project_dir);
         return Err(error);
     }

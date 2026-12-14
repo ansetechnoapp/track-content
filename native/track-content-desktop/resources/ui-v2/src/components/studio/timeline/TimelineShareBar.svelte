@@ -56,7 +56,7 @@
               {target.trackIds ? `Pistes : ${target.trackIds.length}` : 'Pistes : toutes'}
             </button>
             {#if shareScopeOpen === idx}
-              <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+              <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
               <div
                 class="tl-ctx-menu"
                 style="left:0; top:20px; min-width:160px;"

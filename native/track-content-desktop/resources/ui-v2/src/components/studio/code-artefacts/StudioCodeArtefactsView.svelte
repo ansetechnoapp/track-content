@@ -14,7 +14,52 @@
   let root = $state<HTMLElement | null>(null);
   let width = $state(1100);
   let retentionOpen = $state(false);
-  let timelineHeight = 250;
+  const TIMELINE_HEIGHT_KEY = 'tc_ui_v2_code_artefacts_timeline_height';
+  function loadTimelineHeight(): number {
+    try {
+      const raw = window.localStorage.getItem(TIMELINE_HEIGHT_KEY);
+      const parsed = raw ? Number(raw) : NaN;
+      if (Number.isFinite(parsed)) return Math.max(160, Math.min(460, Math.round(parsed)));
+    } catch {
+      // ignore storage errors
+    }
+    return 250;
+  }
+  function saveTimelineHeight(next: number): void {
+    const clamped = Math.max(160, Math.min(460, Math.round(next)));
+    timelineHeight = clamped;
+    try {
+      window.localStorage.setItem(TIMELINE_HEIGHT_KEY, String(clamped));
+    } catch {
+      // ignore storage errors
+    }
+  }
+  let timelineHeight = $state(loadTimelineHeight());
+  function startTimelineResize(event: PointerEvent): void {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const handleEl = event.currentTarget as HTMLElement | null;
+    try {
+      handleEl?.setPointerCapture(event.pointerId);
+    } catch {
+      // ignore if capture is unavailable
+    }
+    const startY = event.clientY;
+    const startH = timelineHeight;
+    const onMove = (ev: PointerEvent) => {
+      saveTimelineHeight(startH + (startY - ev.clientY));
+    };
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      window.removeEventListener('blur', cleanup);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
+    window.addEventListener('blur', cleanup);
+  }
   onMount(() => {
     s.start();
     const observer=new ResizeObserver((entries)=>{width=entries[0]?.contentRect.width??width;});
@@ -68,9 +113,22 @@
     <CodeArtefactsInspectorPanel />
   </div>
   {#if s.showTimeline}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      class="row-resizer"
+      title="Glisser pour redimensionner la timeline (double-clic pour réinitialiser)"
+      onpointerdown={startTimelineResize}
+      ondblclick={() => saveTimelineHeight(250)}
+    ></div>
     <div class="ca-timeline-label"><span class="ca-eyebrow">TIMELINE DU PROJET</span><span>{s.purging?'Timeline désactivée pendant la purge':'Cliquer sur un usage sélectionne la chronologie, le clip et le timecode.'}</span></div>
-    <div class="ca-timeline" class:disabled={s.purging} aria-disabled={s.purging} inert={s.purging} style={`height:${timelineHeight}px`}>
+    <div class="ca-timeline" class:disabled={s.purging} aria-disabled={s.purging} inert={s.purging} style={`position:relative; height:${timelineHeight}px`}>
       <StudioTimelineStrip expandedTimeline={false} timelineHeightPx={timelineHeight} />
+      <ZoneLockShield
+        projectId={app.activeProject.projectId}
+        scope="timeline_all"
+        resourceId={studio.activeCompId || '*'}
+        zoneLabel="Timeline"
+      />
     </div>
   {/if}
 </div>

@@ -128,3 +128,12 @@
 .ca-modal footer { display:flex; gap:7px; justify-content:flex-end; }
 .ca-modal footer .ca-action { min-width:120px; }
 @container (max-width:779px) { .ca-header { flex-wrap:wrap; } .ca-header-title { flex:1; } .ca-status-pill { font-size:9px; } .ca-header-actions { width:100%; justify-content:flex-end; } .ca-timeline-label span:last-child { display:none; } }
+
+.ca-action.danger {
+  border-color: color-mix(in srgb, var(--error) 45%, transparent);
+  background: var(--error-soft);
+  color: var(--error);
+}
+.ca-action.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--error) 24%, transparent);
+}

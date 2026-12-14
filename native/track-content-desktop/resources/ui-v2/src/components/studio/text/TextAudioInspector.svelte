@@ -11,6 +11,15 @@
     review: false,
   });
 
+  let lastPassageId = $state<string | null>(null);
+  $effect(() => {
+    const pid = textAudio.selectedPassageId;
+    if (pid && pid !== lastPassageId) {
+      open.comprehension = true;
+    }
+    lastPassageId = pid;
+  });
+
   const passage = $derived(textAudio.selectedPassage);
   const diagnostics = $derived(textAudio.selectedDiagnostics);
   const records = $derived(textAudio.reviewRecords);
@@ -88,7 +97,7 @@
               disabled={!selectedTokenId}
               onchange={toggleAccent}
             />
-            Accent sémantique {selectedTokenId ? '' : '(sélectionne un mot dans la timeline)'}
+            Accent sémantique {selectedTokenId ? '' : '(sélectionne un mot-clé dans le passage)'}
           </label>
           <label class="insp-field">
             <span>Motif</span>
@@ -290,7 +299,7 @@
     font-size: 11px;
   }
   .insp-diag-sev {
-    color: var(--warning, #e6b34a);
+    color: var(--warning);
     text-transform: uppercase;
     font-size: 9.5px;
     letter-spacing: 0.04em;

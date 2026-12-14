@@ -105,7 +105,7 @@
       {/each}
       {#each pathData.keyPoints as kp (kp.frame)}
         {@const isCurrent = kp.frame === currentFrame}
-        <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+        <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
         <rect
           x={kp.canvasX - 0.8}
           y={kp.canvasY - 0.8}

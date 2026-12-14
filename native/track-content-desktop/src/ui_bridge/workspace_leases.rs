@@ -20,6 +20,8 @@ pub fn dispatch(method: &str, params: &Value, events: &mut Vec<PushEvent>) -> Op
         "workspace.lease.request_cancel" => handle_request_cancel(params, events),
         "workspace.lease.force_unlock" => handle_force_unlock(params, events),
         "workspace.lease.check" => handle_check(params),
+        "workspace.lease.checkpoints" => handle_checkpoints(params),
+        "workspace.lease.rollback" => handle_rollback(params, events),
         _ => return None,
     };
     Some(result)
@@ -136,6 +138,61 @@ fn handle_force_unlock(params: &Value, events: &mut Vec<PushEvent>) -> RpcResult
         .map_err(rpc_error)?;
     emit(events, &lease, "force_unlock");
     Ok(serde_json::to_value(&lease).unwrap_or(Value::Null))
+}
+
+fn handle_checkpoints(params: &Value) -> RpcResult {
+    let account_id = account_param(params);
+    let project_id = text_param(params, &["projectId", "project_id"]);
+    let limit = params
+        .get("limit")
+        .and_then(Value::as_u64)
+        .unwrap_or(20)
+        .clamp(1, 50) as usize;
+    let checkpoints = crate::workspace_leases::snapshots::list_checkpoints(
+        None,
+        &account_id,
+        project_id.as_deref(),
+        limit,
+    )
+    .map_err(rpc_error)?;
+    Ok(json!({ "checkpoints": checkpoints }))
+}
+
+fn handle_rollback(params: &Value, events: &mut Vec<PushEvent>) -> RpcResult {
+    let account_id = account_param(params);
+    let checkpoint_id = text_param(params, &["checkpointId", "checkpoint_id"]).ok_or((
+        "invalid_params",
+        "checkpointId est requis.".to_owned(),
+    ))?;
+    let confirm = params
+        .get("confirm")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let result = crate::workspace_leases::snapshots::rollback_checkpoint(
+        None,
+        &account_id,
+        &checkpoint_id,
+        confirm,
+    )
+    .map_err(rpc_error)?;
+    let project_id = result["projectId"].as_str().unwrap_or_default().to_owned();
+    let composition_id = result["compositionId"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    events.push(PushEvent::new(
+        "studio.composition.updated",
+        json!({
+            "projectId": project_id,
+            "compositionId": composition_id,
+            "revision": result["newRevision"].as_u64().unwrap_or_default(),
+        }),
+    ));
+    events.push(PushEvent::new(
+        "workspace.leases.changed",
+        json!({ "projectId": project_id, "action": "rollback" }),
+    ));
+    Ok(result)
 }
 
 fn handle_check(params: &Value) -> RpcResult {

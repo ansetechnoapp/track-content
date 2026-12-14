@@ -26,7 +26,7 @@ mod shortcuts;
 mod speech_review;
 mod storage;
 mod workspace;
-mod workspace_leases;
+pub(crate) mod workspace_leases;
 
 pub(crate) fn resolve_timeline_media_source(
     project_id: &str,

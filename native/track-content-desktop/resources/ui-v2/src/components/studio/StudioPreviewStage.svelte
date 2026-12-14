@@ -5,34 +5,27 @@
   import { app } from '../../lib/state.svelte';
   import { formatTimecode, studio, type TextTreatmentEntry } from '../../lib/studio.svelte';
   import AsyncView from '../AsyncView.svelte';
-  import PreviewGuidesOverlay from './preview/PreviewGuidesOverlay.svelte';
   import MotionStageAtmosphereOverlay from './motion-workspace/MotionStageAtmosphereOverlay.svelte';
   import PreviewHeaderBar from './preview/PreviewHeaderBar.svelte';
-  import { applyStageOverlayEvaluation, applyStageVisualEvaluation } from './motion-workspace/motionStageHelpers';
+  import PreviewCanvasLayers from './preview/PreviewCanvasLayers.svelte';
+  import PreviewExpandedBar from './preview/PreviewExpandedBar.svelte';
   import PreviewTransformOverlay from './preview/PreviewTransformOverlay.svelte';
-  import { applyCamera25dTransform, type LiveCamera25dPreview } from './motion-workspace/motionSuperpowersHelpers';
+  import type { LiveCamera25dPreview } from './motion-workspace/motionSuperpowersHelpers';
   import { motionWorkspace } from '../../lib/motionWorkspace.svelte';
   import type { CompositionClipMask, VectorRigSpec } from '../../lib/types';
   import PreviewTransportBar from './preview/PreviewTransportBar.svelte';
+  import { buildAudioPlaybackSpecs, computeClipEffectsStyle } from './preview/previewHelpers';
   import {
-    buildAudioPlaybackSpecs,
-    boxStyleCss,
-    buildTextTreatmentCss,
-    computeClipEffectsStyle,
-    computeSlowZoomScale,
-    fitModeForClip,
-  } from './preview/previewHelpers';
+    computeOverlayLayerStyle,
+    computeVisualLayerStyle,
+    isVideoLayerMuted as isVideoLayerMutedHelper,
+    syncPreviewVideoElements,
+  } from './preview/previewMediaSync';
   import { previewLive } from './preview/previewLiveState.svelte';
-  import {
-    computeClipMaskCssParts,
-    evaluateEffectiveClipTransform,
-    renderVectorRigToSvgMarkup,
-  } from './preview/previewVectorRig';
   import {
     buildStageCanvasBoxes,
     captureStageFramePng,
     isActiveAtPlayhead,
-    resolveDraftNumber,
     type StageVisualLayer,
   } from './preview/previewStageModel';
   import {
@@ -378,76 +371,37 @@
   });
 
   function isVideoLayerMuted(layer: StageVisualLayer): boolean {
-    return (
-      studio.montageSoloMuted ||
-      mutedTrackIds.has(layer.trackId) ||
-      mutedSourceIds.has(layer.clipId) ||
-      Boolean(comp?.clip_visual_variations?.[layer.clipId]?.mute_source_audio)
-    );
+    return isVideoLayerMutedHelper(comp, layer, studio.montageSoloMuted, mutedTrackIds, mutedSourceIds);
   }
 
   function layerTransformStyle(layer: StageVisualLayer): string {
-    const localUs = Math.max(0, studio.playheadUs - layer.startUs);
-    const eff = evaluateEffectiveClipTransform(comp, layer.clipId, localUs, studio.playheadUs, (id, prop, t) =>
-      studio.evaluateProperty(id, prop === 'Rotation' ? 'RotationDegrees' : prop, t)
-    );
-    const cam = liveCamera25d?.enabled ? applyCamera25dTransform(eff, layer.trackId, liveCamera25d) : eff;
-    const sx = resolveDraftNumber(liveTransformDraft, layer.clipId, 'scaleX', cam.scaleX);
-    const sy = resolveDraftNumber(liveTransformDraft, layer.clipId, 'scaleY', cam.scaleY);
-    const px = resolveDraftNumber(liveTransformDraft, layer.clipId, 'posX', cam.posX) * stageScale;
-    const py = resolveDraftNumber(liveTransformDraft, layer.clipId, 'posY', cam.posY) * stageScale;
-    const rot = resolveDraftNumber(liveTransformDraft, layer.clipId, 'rotationDeg', cam.rotationDeg);
-    const op = eff.opacity;
-    const vars = comp?.clip_visual_variations?.[layer.clipId];
-    const flipX = vars?.flip_horizontal ? -1 : 1;
-    const cropScale = vars?.reframe_crop ? 1.04 : 1.0;
-    const slowZoom = computeSlowZoomScale(comp, layer.clipId, localUs, layer.durationUs);
-    const fx = computeClipEffectsStyle(comp, layer.clipId);
-    const effectiveMask =
-      liveMaskOverride?.clipId === layer.clipId
-        ? liveMaskOverride.mask
-        : comp?.clip_masks?.[layer.clipId];
-    const maskParts = computeClipMaskCssParts(effectiveMask);
-    const mergedFilter = [fx.filter !== 'none' ? fx.filter : '', maskParts.extraFilter ?? '']
-      .filter(Boolean)
-      .join(' ');
-    const z = trackZIndex(layer.trackId);
-    const fxSx = sx * flipX * cropScale * slowZoom;
-    const fxSy = sy * cropScale * slowZoom;
-    const hasTx =
-      Math.abs(px) > 0.01 ||
-      Math.abs(py) > 0.01 ||
-      Math.abs(rot) > 0.01 ||
-      Math.abs(fxSx - 1) > 0.001 ||
-      Math.abs(fxSy - 1) > 0.001;
-    const txCss = hasTx ? ` transform: translate(${px}px, ${py}px) rotate(${rot}deg) scale(${fxSx}, ${fxSy});` : '';
-    const opCss = op < 0.999 ? ` opacity: ${op};` : '';
-    return applyStageVisualEvaluation(comp, layer.clipId, z, studio.playheadUs, stageScale, `z-index:${z};${txCss}${opCss}${mergedFilter ? ` filter: ${mergedFilter};` : ''}${fx.mixBlendMode !== 'normal' ? ` mix-blend-mode: ${fx.mixBlendMode};` : ''}${maskParts.css}`);
+    return computeVisualLayerStyle({
+      comp,
+      layer,
+      playheadUs: studio.playheadUs,
+      stageScale,
+      liveTransformDraft,
+      liveCamera25d,
+      liveMaskOverride,
+      evaluateProperty: (id, prop, t) => studio.evaluateProperty(id, prop, t),
+      trackZIndex,
+    });
   }
 
   function overlayKeyframeStyle(clipId: string, startUs: number, trackId: string): string {
-    const localUs = Math.max(0, studio.playheadUs - startUs);
-    const eff = evaluateEffectiveClipTransform(comp, clipId, localUs, studio.playheadUs, (id, prop, t) =>
-      studio.evaluateProperty(id, prop === 'Rotation' ? 'RotationDegrees' : prop, t)
-    );
-    const cam = liveCamera25d?.enabled ? applyCamera25dTransform(eff, trackId, liveCamera25d) : eff;
-    const sx = resolveDraftNumber(liveTransformDraft, clipId, 'scaleX', cam.scaleX);
-    const sy = resolveDraftNumber(liveTransformDraft, clipId, 'scaleY', cam.scaleY);
-    const px = resolveDraftNumber(liveTransformDraft, clipId, 'posX', cam.posX) * stageScale;
-    const py = resolveDraftNumber(liveTransformDraft, clipId, 'posY', cam.posY) * stageScale;
-    const rot = resolveDraftNumber(liveTransformDraft, clipId, 'rotationDeg', cam.rotationDeg);
-    const op = eff.opacity;
-    const fx = computeClipEffectsStyle(comp, clipId);
-    const effectiveMask =
-      liveMaskOverride?.clipId === clipId
-        ? liveMaskOverride.mask
-        : comp?.clip_masks?.[clipId];
-    const maskParts = computeClipMaskCssParts(effectiveMask);
-    const mergedFilter = [fx.filter !== 'none' ? fx.filter : '', maskParts.extraFilter ?? '']
-      .filter(Boolean)
-      .join(' ');
-    const z = trackZIndex(trackId);
-    return applyStageOverlayEvaluation(comp, clipId, z, studio.playheadUs, stageScale, `z-index:${z}; opacity:${op}; transform: translate(calc(-50% + ${px}px), calc(-50% + ${py}px)) rotate(${rot}deg) scale(${sx}, ${sy});${mergedFilter ? ` filter: ${mergedFilter};` : ''}${fx.mixBlendMode !== 'normal' ? ` mix-blend-mode: ${fx.mixBlendMode};` : ''}${maskParts.css}`);
+    return computeOverlayLayerStyle({
+      comp,
+      clipId,
+      startUs,
+      trackId,
+      playheadUs: studio.playheadUs,
+      stageScale,
+      liveTransformDraft,
+      liveCamera25d,
+      liveMaskOverride,
+      evaluateProperty: (id, prop, t) => studio.evaluateProperty(id, prop, t),
+      trackZIndex,
+    });
   }
 
   const textTreatmentMap = $derived.by(() => {
@@ -583,75 +537,37 @@
   });
 
   $effect(() => {
-    const t = studio.playheadUs;
-    const isPlaying = studio.playing && !isSuspendedByExpanded;
-    if (isSuspendedByExpanded) {
-      for (const el of Object.values(videoRefs)) {
-        if (el && !el.paused) el.pause();
-      }
-      if (blurVideoEl && !blurVideoEl.paused) blurVideoEl.pause();
-      return;
-    }
-    const masterVol = Math.max(0, Math.min(1, studio.masterVolume * (studio.monitorDim ? 0.2512 : 1.0)));
-    for (const layer of activeVisualLayers) {
-      if (layer.kind !== 'video') continue;
-      const el = videoRefs[layer.clipId];
-      if (!el) continue;
-      const clipRate = comp?.video_playback_rates?.[layer.clipId] ?? 1.0;
-      const effRate = Math.max(0.25, Math.min(4.0, clipRate * studio.playbackRate));
-      if (Math.abs(el.playbackRate - effRate) > 0.001) el.playbackRate = effRate;
-      el.muted = isVideoLayerMuted(layer);
-      el.volume = masterVol;
-
-      const targetSec = Math.max(0, ((t - layer.startUs) * clipRate + layer.sourceInUs) / 1_000_000);
-      const drift = Math.abs(el.currentTime - targetSec);
-      const threshold = isPlaying ? 0.12 : 0.03;
-      if (drift > threshold && !el.seeking && el.readyState >= 1) {
-        try {
-          el.currentTime = targetSec;
-        } catch {
-          // video metadata not loaded yet
-        }
-      }
-      if (isPlaying && el.paused) {
-        void el.play().catch(() => undefined);
-      } else if (!isPlaying && !el.paused) {
-        el.pause();
-      }
-    }
-
-    if (blurVideoEl && primaryVisual?.kind === 'video') {
-      const clipRate = comp?.video_playback_rates?.[primaryVisual.clipId] ?? 1.0;
-      const effRate = Math.max(0.25, Math.min(4.0, clipRate * studio.playbackRate));
-      if (Math.abs(blurVideoEl.playbackRate - effRate) > 0.001) blurVideoEl.playbackRate = effRate;
-      const targetSec = Math.max(
-        0,
-        ((t - primaryVisual.startUs) * clipRate + primaryVisual.sourceInUs) / 1_000_000,
-      );
-      const drift = Math.abs(blurVideoEl.currentTime - targetSec);
-      const threshold = isPlaying ? 0.12 : 0.03;
-      if (drift > threshold && !blurVideoEl.seeking && blurVideoEl.readyState >= 1) {
-        try {
-          blurVideoEl.currentTime = targetSec;
-        } catch {
-          // ignore
-        }
-      }
-      if (isPlaying && blurVideoEl.paused) {
-        void blurVideoEl.play().catch(() => undefined);
-      } else if (!isPlaying && !blurVideoEl.paused) {
-        blurVideoEl.pause();
-      }
-    }
+    syncPreviewVideoElements({
+      comp,
+      playheadUs: studio.playheadUs,
+      isPlaying: studio.playing && !isSuspendedByExpanded,
+      isSuspendedByExpanded,
+      playbackRate: studio.playbackRate,
+      masterVolume: studio.masterVolume,
+      monitorDim: studio.monitorDim,
+      activeVisualLayers,
+      primaryVisual,
+      videoRefs,
+      blurVideoEl,
+      isLayerMuted: isVideoLayerMuted,
+    });
   });
 
-  function bindVideoEl(node: HTMLVideoElement, clipId: string) {
-    videoRefs[clipId] = node;
-    return {
-      destroy() {
-        delete videoRefs[clipId];
-      },
-    };
+  function handleRegisterVideoEl(clipId: string, node: HTMLVideoElement | null) {
+    if (node) {
+      videoRefs[clipId] = node;
+    } else {
+      delete videoRefs[clipId];
+    }
+  }
+
+  function handleClipLoadState(clipId: string, loading: boolean, error?: string | null) {
+    loadingClips[clipId] = loading;
+    if (error === null) {
+      delete errorClips[clipId];
+    } else if (typeof error === 'string') {
+      errorClips[clipId] = error;
+    }
   }
 
   function onStageDrop(event: DragEvent): void {
@@ -717,34 +633,7 @@
 </script>
 
 {#if expandedMode}
-  <div class="expanded-controls-bar">
-    <button type="button" class="btn sm" onclick={() => (studio.expandedPreviewOpen = false)}>
-      Retour au montage
-    </button>
-    <button type="button" class="btn xs" onclick={() => studio.stepFrame(-1)}>−1 image</button>
-    <button type="button" class="btn xs" onclick={() => studio.stepFrame(1)}>+1 image</button>
-    <input
-      class="text-input mono"
-      style="width:88px; height:24px;"
-      type="number"
-      step={Number((1 / fps).toFixed(4))}
-      min="0"
-      max={studio.durationUs / 1_000_000}
-      value={(studio.playheadUs / 1_000_000).toFixed(3)}
-      onchange={(e) => studio.seek(Number(e.currentTarget.value) * 1_000_000)}
-    />
-    <button type="button" class="btn xs" disabled={!comp} onclick={() => void studio.splitAtPlayhead()}>
-      Couper au curseur
-    </button>
-    <button
-      type="button"
-      class="btn xs"
-      disabled={studio.undoStack.length === 0}
-      onclick={() => void studio.undo()}
-    >
-      Annuler
-    </button>
-  </div>
+  <PreviewExpandedBar {fps} hasComp={Boolean(comp)} />
 {/if}
 
 <PreviewHeaderBar
@@ -780,7 +669,7 @@
     </div>
   {:else}
     <div class="stage-zoom-surface" style={zoomSurfaceStyle}>
-      <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+      <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
       <div
         bind:this={stageFrameEl}
         class="stage-frame {ratioClass}"
@@ -814,206 +703,36 @@
             ? `background:${activeBgColor};`
             : ''}
       >
-        <div class="stage-clip-mask">
-          <MotionStageAtmosphereOverlay layer="backdrop" {comp} playheadUs={studio.playheadUs} {stageFrameEl} />
-          {#if primaryVisual && activeBgMode === 'blur'}
-            {#if primaryVisual.kind === 'image'}
-              <img class="stage-layer-blur-bg" src={bridge.mediaUrl(primaryVisual.path)} crossorigin="anonymous" alt="" />
-            {:else}
-              <video
-                bind:this={blurVideoEl}
-                class="stage-layer-blur-bg"
-                muted
-                playsinline
-                preload="auto"
-                crossorigin="anonymous"
-                src={bridge.mediaUrl(primaryVisual.path)}
-                onloadedmetadata={(e) => {
-                  const el = e.currentTarget;
-                  const clipRate = comp?.video_playback_rates?.[primaryVisual.clipId] ?? 1.0;
-                  const targetSec = Math.max(
-                    0,
-                    ((studio.playheadUs - primaryVisual.startUs) * clipRate + primaryVisual.sourceInUs) / 1_000_000,
-                  );
-                  try {
-                    el.currentTime = targetSec;
-                  } catch {
-                    // ignore
-                  }
-                  if (studio.playing && !isSuspendedByExpanded) {
-                    void el.play().catch(() => undefined);
-                  }
-                }}
-              ></video>
-            {/if}
-          {/if}
-
-          {#each activeVisualLayers as layer (layer.clipId)}
-            {#if layer.kind === 'image'}
-              <img
-                data-clip-id={layer.clipId}
-                class="stage-layer-media"
-                crossorigin="anonymous"
-                class:cover={fitModeForClip(comp, layer.clipId) === 'cover'}
-                style={layerTransformStyle(layer)}
-                src={bridge.mediaUrl(layer.path)}
-                alt="Aperçu visuel"
-                onload={() => {
-                  loadingClips[layer.clipId] = false;
-                  delete errorClips[layer.clipId];
-                }}
-                onerror={() => {
-                  loadingClips[layer.clipId] = false;
-                  errorClips[layer.clipId] = `Média introuvable ou illisible : ${layer.path.split(/[\\/]/).pop() ?? layer.clipId}`;
-                }}
-              />
-            {:else}
-              <video
-                use:bindVideoEl={layer.clipId}
-                class="stage-layer-media"
-                class:cover={fitModeForClip(comp, layer.clipId) === 'cover'}
-                style={layerTransformStyle(layer)}
-                src={bridge.mediaUrl(layer.path)}
-                preload="auto"
-                crossorigin="anonymous"
-                muted={isVideoLayerMuted(layer)}
-                playsinline
-                onloadstart={() => {
-                  loadingClips[layer.clipId] = true;
-                }}
-                onwaiting={() => {
-                  loadingClips[layer.clipId] = true;
-                }}
-                oncanplay={(e) => {
-                  loadingClips[layer.clipId] = false;
-                  delete errorClips[layer.clipId];
-                  if (studio.playing && !isSuspendedByExpanded && e.currentTarget.paused) {
-                    void e.currentTarget.play().catch(() => undefined);
-                  }
-                }}
-                onloadedmetadata={(e) => {
-                  const el = e.currentTarget;
-                  const clipRate = comp?.video_playback_rates?.[layer.clipId] ?? 1.0;
-                  const targetSec = Math.max(
-                    0,
-                    ((studio.playheadUs - layer.startUs) * clipRate + layer.sourceInUs) / 1_000_000,
-                  );
-                  try {
-                    el.currentTime = targetSec;
-                  } catch {
-                    // ignore
-                  }
-                  if (studio.playing && !isSuspendedByExpanded) {
-                    void el.play().catch(() => undefined);
-                  }
-                }}
-                onerror={() => {
-                  loadingClips[layer.clipId] = false;
-                  errorClips[layer.clipId] = `Média introuvable ou illisible : ${layer.path.split(/[\\/]/).pop() ?? layer.clipId}`;
-                }}
-              ></video>
-            {/if}
-          {/each}
-
-          {#if maxVignette > 0}
-            <div class="stage-vignette-overlay" style="opacity:{maxVignette}"></div>
-          {/if}
-
-          {#if studio.previewQuality !== 'full'}
-            <div class="stage-quality-badge mono">
-              {studio.previewQuality === 'half' ? '1/2' : '1/4'}
-            </div>
-          {/if}
-
-          {#if anyLoading}
-            <div class="stage-loading-pill">Chargement…</div>
-          {/if}
-
-          {#if firstError}
-            <div class="stage-error-banner" role="alert">{firstError}</div>
-          {/if}
-
-          {#each activeGraphics as g (g.clip_id)}
-            {@const gLeft = liveTransformDraft?.clipId === g.clip_id && liveTransformDraft.xPercent !== undefined ? liveTransformDraft.xPercent : g.x_percent}
-            {@const gTop = liveTransformDraft?.clipId === g.clip_id && liveTransformDraft.yPercent !== undefined ? liveTransformDraft.yPercent : g.y_percent}
-            {@const gLocalUs = Math.max(0, studio.playheadUs - g.start_us)}
-            {@const gProg = g.duration_us > 0 ? Math.min(1, gLocalUs / g.duration_us) : 0}
-            {@const gIntro = Math.min(1, gLocalUs / Math.min(500_000, Math.max(1, g.duration_us * 0.35)))}
-            {@const activeRig = liveVectorRigOverride?.clipId === g.clip_id ? liveVectorRigOverride.rig : g.box_style?.vector_rig}
-            <div
-              data-clip-id={g.clip_id}
-              class="stage-graphic-overlay"
-              style="
-                left:{gLeft}%;
-                top:{gTop}%;
-                color:{g.color_hex};
-                {overlayKeyframeStyle(g.clip_id, g.start_us, g.track_id)}
-                {boxStyleCss(g.box_style, stageScale)}
-                {activeRig ? `width:${g.box_style?.width_percent ?? 28}%;height:${g.box_style?.height_percent ?? 28}%;background:transparent;border:none;` : ''}
-              "
-            >
-              {#if activeRig}
-                {@html renderVectorRigToSvgMarkup(activeRig, g.color_hex, gProg, gIntro)}
-              {/if}
-              {#if g.placeholder_label}
-                <span>{g.placeholder_label}</span>
-              {/if}
-            </div>
-          {/each}
-
-          {#each activeTexts as tx (tx.clip_id)}
-            {@const txLeft = liveTransformDraft?.clipId === tx.clip_id && liveTransformDraft.xPercent !== undefined ? liveTransformDraft.xPercent : tx.x_percent}
-            {@const txTop = liveTransformDraft?.clipId === tx.clip_id && liveTransformDraft.yPercent !== undefined ? liveTransformDraft.yPercent : tx.y_percent}
-            {@const txTreatment = textTreatmentMap.get(tx.clip_id)}
-            <div
-              data-clip-id={tx.clip_id}
-              class="stage-text-overlay"
-              class:plain={!tx.box_style && !txTreatment?.background}
-              style="
-                left:{txLeft}%;
-                top:{txTop}%;
-                color:{tx.color_hex};
-                font-size:{Math.max(10, Math.round(tx.font_size_px * stageScale))}px;
-                font-weight:{tx.bold ? 800 : 500};
-                text-align:{tx.alignment || 'center'};
-                {editingTextClipId === tx.clip_id ? 'visibility:hidden;' : ''}
-                {overlayKeyframeStyle(tx.clip_id, tx.start_us, tx.track_id)}
-                {(tx.box_style?.background_color_hex || txTreatment?.background) && !txTreatment?.shadow ? 'text-shadow:none;' : ''}
-                {boxStyleCss(tx.box_style, stageScale)}
-                {buildTextTreatmentCss(txTreatment, stageScale)}
-              "
-            >
-              {tx.text}
-            </div>
-          {/each}
-
-          {#each activeQuizzes as quiz (quiz.clip_id)}
-            <div
-              data-clip-id={quiz.clip_id}
-              class="stage-quiz-card"
-              style="
-                left:50%;
-                top:50%;
-                {overlayKeyframeStyle(quiz.clip_id, quiz.start_us, quiz.track_id)}
-                background:{quiz.background_color || '#121822'};
-                border-color:{quiz.accent_color || 'var(--accent)'};
-              "
-            >
-              <div style="font-size:10px; font-weight:700; color:{quiz.accent_color || 'var(--accent)'};">QUIZ</div>
-              <div style="font-size:13px; font-weight:700; color:#f0f2f7;">
-                {quiz.draft?.question || 'Question du quiz'}
-              </div>
-            </div>
-          {/each}
-
-          <MotionStageAtmosphereOverlay layer="lights" {comp} playheadUs={studio.playheadUs} {stageFrameEl} />
-          <PreviewGuidesOverlay
-            prefs={overlayPrefs}
-            compWidth={comp.width}
-            compHeight={comp.height}
-            {snapGuides}
-          />
-        </div>
+        <PreviewCanvasLayers
+          {comp}
+          playheadUs={studio.playheadUs}
+          playing={studio.playing}
+          {isSuspendedByExpanded}
+          {stageScale}
+          {stageFrameEl}
+          {activeVisualLayers}
+          {primaryVisual}
+          {activeGraphics}
+          {activeTexts}
+          {activeQuizzes}
+          {textTreatmentMap}
+          {activeBgMode}
+          {maxVignette}
+          previewQuality={studio.previewQuality}
+          {anyLoading}
+          {firstError}
+          {liveTransformDraft}
+          {editingTextClipId}
+          {liveVectorRigOverride}
+          {overlayPrefs}
+          {snapGuides}
+          bind:blurVideoEl
+          onRegisterVideoEl={handleRegisterVideoEl}
+          onClipLoadState={handleClipLoadState}
+          {layerTransformStyle}
+          {overlayKeyframeStyle}
+          {isVideoLayerMuted}
+        />
 
         {#if wireframeMode && interactiveCanvas}
           <div class="stage-wireframe-layer">

@@ -13,6 +13,7 @@ export const STUDIO_VIEWS = [
 
 export const WORKSPACE_SCREENS = [
   { id: 'home', folder: 'Accueil agents', label: 'Accueil agents', fixedRightDock: false },
+  { id: 'planner_canvas', folder: 'Planificateur actif', label: 'Planificateur actif', fixedRightDock: false },
   { id: 'agent_scripts', folder: 'Scripts agents', label: 'Scripts agents', fixedRightDock: false },
   { id: 'production', folder: 'Nouvelle production', label: 'Nouvelle production', fixedRightDock: false },
   { id: 'settings', folder: 'Paramètres', label: 'Paramètres', fixedRightDock: false },
@@ -42,7 +43,17 @@ export const VIEWPORT_MEDIUM = { width: 1360, height: 860 };
 export const VIEWPORT_MAX = { width: 1920, height: 1028 };
 
 function standardAnglesForStudioView(view, { project, theme }) {
-  const base = { screen: 'editing_studio', studioView: view.id, project, theme, libraryDrawerOpen: false, createModalOpen: false, popover: null };
+  const base = {
+    screen: 'editing_studio',
+    studioView: view.id,
+    project,
+    theme,
+    activityDrawer: 'studio',
+    activityBarPosition: 'bottom',
+    libraryDrawerOpen: false,
+    createModalOpen: false,
+    popover: null,
+  };
   const items = [
     {
       label: `${view.label} — Fenêtre standard (1360×860), sidebar ouverte, panneau fermé`,
@@ -76,6 +87,51 @@ function standardAnglesForStudioView(view, { project, theme }) {
     },
   ];
 
+  if (view.id === 'timeline') {
+    items.push(
+      {
+        label: `${view.label} — Onglet Dope Sheet (1920×1028)`,
+        viewport: VIEWPORT_MAX,
+        state: { ...base, sidebarOpen: true, workPanelVisible: false, clickText: 'Dope Sheet' },
+      },
+      {
+        label: `${view.label} — Onglet Courbes (1920×1028)`,
+        viewport: VIEWPORT_MAX,
+        state: { ...base, sidebarOpen: true, workPanelVisible: false, clickText: 'Courbes' },
+      },
+    );
+  }
+
+  if (view.id === 'audio_workshop') {
+    items.push(
+      {
+        label: `${view.label} — Onglet Audacity (1920×1028)`,
+        viewport: VIEWPORT_MAX,
+        state: { ...base, sidebarOpen: true, workPanelVisible: false, clickText: 'Audacity' },
+      },
+      {
+        label: `${view.label} — Onglet Voix (1920×1028)`,
+        viewport: VIEWPORT_MAX,
+        state: { ...base, sidebarOpen: true, workPanelVisible: false, clickText: 'Voix' },
+      },
+    );
+  }
+
+  if (view.id === 'script_visuals') {
+    items.push(
+      {
+        label: `${view.label} — Onglet Script & Passages (1920×1028)`,
+        viewport: VIEWPORT_MAX,
+        state: { ...base, sidebarOpen: true, workPanelVisible: false, clickText: 'Script & Passages' },
+      },
+      {
+        label: `${view.label} — Onglet Skills (1920×1028)`,
+        viewport: VIEWPORT_MAX,
+        state: { ...base, sidebarOpen: true, workPanelVisible: false, clickText: 'Skills' },
+      },
+    );
+  }
+
   if (view.id === 'rhythm') {
     items.push(
       {
@@ -95,7 +151,15 @@ function standardAnglesForStudioView(view, { project, theme }) {
 }
 
 function standardAnglesForWorkspaceScreen(screen, { project, theme }) {
-  const base = { screen: screen.id, project, theme, libraryDrawerOpen: false, createModalOpen: false, popover: null };
+  const base = {
+    screen: screen.id,
+    project,
+    theme,
+    activityBarPosition: 'bottom',
+    libraryDrawerOpen: false,
+    createModalOpen: false,
+    popover: null,
+  };
   const items = [
     {
       label: `${screen.label} — Fenêtre standard (1360×860), sidebar ouverte, panneau fermé`,
@@ -140,6 +204,71 @@ function standardAnglesForWorkspaceScreen(screen, { project, theme }) {
     }
   }
 
+  if (screen.id === 'planner_canvas') {
+    items.push(
+      {
+        label: `${screen.label} — Mode Plan Chaîne (1920×1028)`,
+        viewport: VIEWPORT_MAX,
+        state: { ...base, sidebarOpen: true, workPanelVisible: false, plannerMode: 'channel' },
+      },
+      {
+        label: `${screen.label} — Mode Forge & Skills (1920×1028)`,
+        viewport: VIEWPORT_MAX,
+        state: { ...base, sidebarOpen: true, workPanelVisible: false, plannerMode: 'forge' },
+      },
+      {
+        label: `${screen.label} — Mode Plan Projet (1920×1028)`,
+        viewport: VIEWPORT_MAX,
+        state: { ...base, sidebarOpen: true, workPanelVisible: false, plannerMode: 'plan' },
+      },
+    );
+  }
+
+  if (screen.id === 'production') {
+    items.push(
+      {
+        label: `${screen.label} — Hub Créateurs & Veille (1920×1028)`,
+        viewport: VIEWPORT_MAX,
+        state: { ...base, sidebarOpen: true, workPanelVisible: false, clickText: 'Hub Créateurs' },
+      },
+      {
+        label: `${screen.label} — Hub Créateurs & Veille (1360×860)`,
+        viewport: VIEWPORT_MEDIUM,
+        state: { ...base, sidebarOpen: true, workPanelVisible: false, clickText: 'Hub Créateurs' },
+      },
+    );
+  }
+
+  if (screen.id === 'motion') {
+    items.push(
+      {
+        label: `${screen.label} — Templates vidéo (1920×1028)`,
+        viewport: VIEWPORT_MAX,
+        state: { ...base, sidebarOpen: true, workPanelVisible: false, clickText: 'Templates vidéo' },
+      },
+      {
+        label: `${screen.label} — Ambiances / Worlds (1920×1028)`,
+        viewport: VIEWPORT_MAX,
+        state: { ...base, sidebarOpen: true, workPanelVisible: false, clickText: 'Ambiances' },
+      },
+    );
+  }
+
+  if (screen.id === 'projects') {
+    items.push(
+      {
+        label: `${screen.label} — Onglet Médias du projet (1920×1028)`,
+        viewport: VIEWPORT_MAX,
+        state: { ...base, sidebarOpen: true, workPanelVisible: false, projectsTab: 'media' },
+      },
+      {
+        label: `${screen.label} — Onglet Importer (1920×1028)`,
+        viewport: VIEWPORT_MAX,
+        state: { ...base, sidebarOpen: true, workPanelVisible: false, projectsTab: 'import' },
+      },
+    );
+  }
+
   if (screen.id === 'settings') {
     items.push(
       {
@@ -172,7 +301,17 @@ export function buildAllScreensPlan({ project = null, theme = 'light', includeMo
   const groups = [];
 
   if (includeMontagePanels) {
-    const base = { screen: 'editing_studio', studioView: 'montage_video', project, theme, sidebarOpen: true, workPanelVisible: false, libraryDrawerOpen: false, createModalOpen: false, popover: null };
+    const base = {
+      screen: 'editing_studio',
+      studioView: 'montage_video',
+      project,
+      theme,
+      sidebarOpen: true,
+      workPanelVisible: false,
+      libraryDrawerOpen: false,
+      createModalOpen: false,
+      popover: null,
+    };
     groups.push({
       folder: 'Montage vidéo - Panneaux',
       items: [
@@ -203,8 +342,41 @@ export function buildAllScreensPlan({ project = null, theme = 'light', includeMo
     });
   }
 
+  // Barre d'activité & Tiroirs latéraux
+  const railBase = {
+    screen: 'editing_studio',
+    studioView: 'montage_video',
+    project,
+    theme,
+    sidebarOpen: true,
+    workPanelVisible: false,
+    leftTab: 'Médias',
+    popover: null,
+  };
+  groups.push({
+    folder: 'Barre d’activité & Tiroirs',
+    items: [
+      { label: 'Tiroir Projets (1360×860)', viewport: VIEWPORT_MEDIUM, state: { ...railBase, activityDrawer: 'projects' } },
+      { label: 'Tiroir Agents & Production (1360×860)', viewport: VIEWPORT_MEDIUM, state: { ...railBase, activityDrawer: 'agents' } },
+      { label: 'Tiroir Espaces & Moteurs (1360×860)', viewport: VIEWPORT_MEDIUM, state: { ...railBase, activityDrawer: 'workspaces' } },
+      { label: 'Tiroir Activité & Sync (1360×860)', viewport: VIEWPORT_MEDIUM, state: { ...railBase, activityDrawer: 'activity' } },
+      { label: 'Rail vertical gauche (side, 1920×1028)', viewport: VIEWPORT_MAX, state: { ...railBase, activityBarPosition: 'side', activityDrawer: 'studio' } },
+    ],
+  });
+
   // Popovers & Modales
-  const modalBase = { screen: 'editing_studio', studioView: 'montage_video', project, theme, sidebarOpen: true, workPanelVisible: false, leftTab: 'Médias', libraryDrawerOpen: false, createModalOpen: false, popover: null };
+  const modalBase = {
+    screen: 'editing_studio',
+    studioView: 'montage_video',
+    project,
+    theme,
+    sidebarOpen: true,
+    workPanelVisible: false,
+    leftTab: 'Médias',
+    libraryDrawerOpen: false,
+    createModalOpen: false,
+    popover: null,
+  };
   groups.push({
     folder: 'Menus & Modales',
     items: [
@@ -218,6 +390,10 @@ export function buildAllScreensPlan({ project = null, theme = 'light', includeMo
       { label: 'Popover Contexte actif (context)', viewport: VIEWPORT_MEDIUM, state: { ...modalBase, popover: 'context' } },
       { label: 'Menu Outils locaux (work-panel-add)', viewport: VIEWPORT_MEDIUM, state: { ...modalBase, popover: 'work-panel-add' } },
       { label: 'Modale Nouveau projet (ProjectCreateModal)', viewport: VIEWPORT_MEDIUM, state: { ...modalBase, createModalOpen: true } },
+      { label: 'Palette de commandes Ctrl+K (CommandPaletteModal)', viewport: VIEWPORT_MEDIUM, state: { ...modalBase, commandPaletteOpen: true } },
+      { label: 'Espace de travail & Chaînes (WorkspaceHubModal)', viewport: VIEWPORT_MEDIUM, state: { ...modalBase, workspaceHubTab: 'channels' } },
+      { label: 'Centre de tâches & Baux (JobsTrayPopover)', viewport: VIEWPORT_MEDIUM, state: { ...modalBase, jobsTrayOpen: true } },
+      { label: 'Aperçu agrandi (ExpandedPreviewModal)', viewport: VIEWPORT_MAX, state: { ...modalBase, expandedPreviewOpen: true } },
     ],
   });
 

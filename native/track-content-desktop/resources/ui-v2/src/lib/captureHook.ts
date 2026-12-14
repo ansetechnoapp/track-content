@@ -1,11 +1,19 @@
 import { app } from './state.svelte';
 import { studio } from './studio.svelte';
-import type { DockSide, PopoverKind, SettingsDashboardTab } from './types';
+import { settingsStore } from './settings.svelte';
+import { activePlanner } from './activePlanner.svelte';
+import { workspaceHub } from './workspaceHub.svelte';
+import { workspaceLeases } from './workspaceLeases.svelte';
+import type { ActivityBarPosition, ActivityDrawerId, DockSide, PopoverKind, SettingsDashboardTab } from './types';
 
 export interface CaptureStateOptions {
   project?: string;
   screen?: string;
   studioView?: string;
+  plannerMode?: 'channel' | 'forge' | 'plan';
+  activityDrawer?: ActivityDrawerId;
+  activityBarPosition?: ActivityBarPosition;
+  projectsTab?: 'projects' | 'media' | 'import';
   sidebarOpen?: boolean;
   workPanelVisible?: boolean;
   workPanelTab?: string;
@@ -15,11 +23,15 @@ export interface CaptureStateOptions {
   workPanelHeight?: number;
   leftTab?: string;
   libraryDrawerOpen?: boolean;
+  expandedPreviewOpen?: boolean;
   settingsTab?: SettingsDashboardTab;
   theme?: 'light' | 'dark' | 'auto';
   density?: 'standard' | 'compact';
   popover?: PopoverKind | null;
   createModalOpen?: boolean;
+  commandPaletteOpen?: boolean;
+  workspaceHubTab?: 'account' | 'channels' | 'members' | null;
+  jobsTrayOpen?: boolean;
   clickText?: string | string[];
   clickSelector?: string | string[];
   keepToasts?: boolean;
@@ -29,13 +41,13 @@ export interface CaptureStateOptions {
 const POPOVER_ANCHOR_SELECTORS: Partial<Record<PopoverKind, string>> = {
   'app-menu': '.tb-menu-btn',
   'section-selector': '.sb-brand-btn',
-  'create-menu': '.sb-primary-btn',
-  messages: 'button[title="Messages du Studio"]',
+  'create-menu': '.sb-primary-btn, .sb-header-actions button[title="Nouveau projet ou montage"]',
+  messages: 'button[title="Messages du Studio"], .tb-context-btn, .tb-actions-group > button:nth-of-type(3)',
   'studio-views': '.sb-views-toggle',
-  'new-tab': '.tb-add-tab, .tabstrip-add',
-  drive: '.tb-drive-btn',
-  context: '.tb-context-btn',
-  'work-panel-add': '.tb-wp-add, .wp-title-only button',
+  'new-tab': '.tb-add-tab, .tabstrip-add, .tabstrip:not(.hidden) button[title="Ouvrir une vue ou un espace de travail"], .tb-menu-btn',
+  drive: '.tb-drive-btn, .tb-actions-group > button:first-of-type',
+  context: '.tb-context-btn, .tb-actions-group > button:nth-of-type(3)',
+  'work-panel-add': '.tb-wp-add, .tb-panel-cluster > button:first-child, .wp-title-only button',
 };
 
 function sleep(ms: number): Promise<void> {
@@ -52,6 +64,19 @@ function nextFrames(count = 2): Promise<void> {
     };
     window.requestAnimationFrame(step);
   });
+}
+
+async function waitLoadingGone(timeoutMs = 4500): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const loadingEl = document.querySelector('.visuals-root .empty-state, .ca-empty');
+    const text = (loadingEl?.textContent ?? '').trim();
+    if (!text.includes('Chargement des visuels') && !text.includes('Analyse du stockage')) {
+      break;
+    }
+    await sleep(80);
+  }
+  await nextFrames(3);
 }
 
 function clickByText(label: string): boolean {
@@ -102,7 +127,7 @@ export function installCaptureHook(): void {
   }
 
   window.__TC_CAPTURE__ = {
-    version: 1,
+    version: 2,
 
     async ready(timeoutMs = 15_000): Promise<boolean> {
       const deadline = Date.now() + timeoutMs;
@@ -117,13 +142,19 @@ export function installCaptureHook(): void {
       if (document.fonts && typeof document.fonts.ready?.then === 'function') {
         await Promise.race([document.fonts.ready, sleep(1500)]);
       }
-      await nextFrames(3);
+      await nextFrames(4);
       return app.data !== null;
     },
 
     async applyState(opts: CaptureStateOptions = {}) {
       const clicked: string[] = [];
       const warnings: string[] = [];
+
+      // Reset transient overlays unless explicitly requested
+      if (opts.commandPaletteOpen !== true) app.commandPaletteOpen = false;
+      if (opts.workspaceHubTab === undefined || opts.workspaceHubTab === null) workspaceHub.closeModal();
+      if (opts.jobsTrayOpen !== true) workspaceLeases.closeJobsTray();
+      if (opts.expandedPreviewOpen !== true) studio.expandedPreviewOpen = false;
 
       if (opts.theme) {
         const effective =
@@ -157,6 +188,19 @@ export function installCaptureHook(): void {
         app.openScreen(opts.screen);
       }
 
+      if (opts.plannerMode) {
+        activePlanner.setWorkspaceMode(opts.plannerMode);
+      }
+      if (opts.activityBarPosition) {
+        app.activityBarPosition = opts.activityBarPosition;
+      }
+      if (opts.activityDrawer) {
+        app.selectActivityDrawer(opts.activityDrawer, false);
+      }
+      if (opts.projectsTab) {
+        app.projectsScreenTab = opts.projectsTab;
+      }
+
       if (typeof opts.sidebarOpen === 'boolean') {
         app.sidebarOpen = opts.sidebarOpen;
         app.sidebarHoverOpen = false;
@@ -182,15 +226,31 @@ export function installCaptureHook(): void {
       if (typeof opts.libraryDrawerOpen === 'boolean') {
         studio.libraryDrawerOpen = opts.libraryDrawerOpen;
       }
+      if (typeof opts.expandedPreviewOpen === 'boolean') {
+        studio.expandedPreviewOpen = opts.expandedPreviewOpen;
+      }
       if (opts.settingsTab) {
-        const { settingsStore } = await import('./settings.svelte');
         settingsStore.activeTab = opts.settingsTab;
       }
       if (typeof opts.createModalOpen === 'boolean') {
         app.createModalOpen = opts.createModalOpen;
       }
+      if (typeof opts.commandPaletteOpen === 'boolean') {
+        app.commandPaletteOpen = opts.commandPaletteOpen;
+      }
+      if (opts.workspaceHubTab) {
+        workspaceHub.openModal(opts.workspaceHubTab);
+      }
+      if (typeof opts.jobsTrayOpen === 'boolean') {
+        workspaceLeases.jobsTrayOpen = opts.jobsTrayOpen;
+      }
 
-      await nextFrames(3);
+      // Allow AsyncView chunks and async studio stores to load and render
+      await sleep(140);
+      await nextFrames(4);
+      if (opts.studioView === 'script_visuals' || opts.studioView === 'code_artefacts') {
+        await waitLoadingGone(4500);
+      }
 
       if (opts.popover === null) {
         app.closePopover();
@@ -213,7 +273,8 @@ export function installCaptureHook(): void {
       for (const sel of selectors) {
         if (clickBySelector(sel)) {
           clicked.push(`selector:${sel}`);
-          await nextFrames(2);
+          await sleep(100);
+          await nextFrames(3);
         } else {
           warnings.push(`click_selector_not_found:${sel}`);
         }
@@ -227,7 +288,8 @@ export function installCaptureHook(): void {
       for (const label of texts) {
         if (clickByText(label)) {
           clicked.push(`text:${label}`);
-          await nextFrames(2);
+          await sleep(100);
+          await nextFrames(3);
         } else {
           warnings.push(`click_text_not_found:${label}`);
         }
@@ -237,8 +299,8 @@ export function installCaptureHook(): void {
         app.toast = null;
       }
 
-      await sleep(opts.settleMs ?? 150);
-      await nextFrames(2);
+      await sleep(opts.settleMs ?? 200);
+      await nextFrames(3);
       if (!opts.keepToasts) {
         app.toast = null;
         await nextFrames(1);
@@ -271,6 +333,7 @@ export function installCaptureHook(): void {
         '.montage-left',
         '.montage-center',
         '.montage-right',
+        '.pc-screen',
       ];
       const landmarks: Record<string, { x: number; y: number; width: number; height: number }> = {};
       for (const sel of landmarkSelectors) {
@@ -289,6 +352,9 @@ export function installCaptureHook(): void {
       return {
         screen: app.screen,
         studioView: app.studioView,
+        plannerMode: activePlanner.workspaceMode,
+        activityDrawer: app.activityDrawer,
+        activityBarPosition: app.activityBarPosition,
         activeProject: app.activeProject,
         sidebarOpen: app.sidebarOpen,
         workPanelVisible: app.workPanelVisible,
@@ -297,6 +363,7 @@ export function installCaptureHook(): void {
         workPanelExpanded: app.workPanelExpanded,
         leftTab: studio.leftTab,
         libraryDrawerOpen: studio.libraryDrawerOpen,
+        settingsTab: settingsStore.activeTab,
         theme: document.documentElement.getAttribute('data-theme'),
         density: document.documentElement.getAttribute('data-density'),
         viewport: { width: window.innerWidth, height: window.innerHeight },

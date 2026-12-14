@@ -24,6 +24,47 @@ use std::{
 
 pub const SCHEMA_VERSION: u32 = 1;
 const MAX_IMPORT_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Auto-bail `Visuals` (et `TimelineAll` quand le montage est écrit) pour la CLI.
+#[cfg(not(test))]
+fn begin_visuals_write(
+    project_id: &str,
+    composition_id: Option<&str>,
+    summary: &str,
+    writes_timeline: bool,
+) -> Result<Vec<crate::workspace_leases::scoped::ScopedZoneLease>, String> {
+    use crate::workspace_leases::{LeaseScopeKind, scoped};
+    let (owner_id, owner_label) = scoped::resolve_cli_owner("cli_visuals", "Agent Visuels");
+    let request = |scope: LeaseScopeKind, resource_id: &str| {
+        crate::workspace_leases::LeaseAcquireRequest {
+            account_id: None,
+            project_id: project_id.to_owned(),
+            scope_kind: Some(scope),
+            resource_id: Some(resource_id.to_owned()),
+            owner_kind: Some(crate::workspace_leases::LeaseOwnerKind::Agent),
+            owner_id: owner_id.clone(),
+            owner_label: owner_label.clone(),
+            owner_pid: Some(std::process::id()),
+            mode: None,
+            task_summary: summary.to_owned(),
+            ttl_ms: None,
+            progress_current: None,
+            progress_total: None,
+        }
+    };
+    let mut leases = vec![
+        scoped::ScopedZoneLease::acquire(request(LeaseScopeKind::Visuals, project_id), None, true)
+            .map_err(|error| error.message)?,
+    ];
+    if writes_timeline {
+        let resource = composition_id.unwrap_or("*");
+        leases.push(
+            scoped::ScopedZoneLease::acquire(request(LeaseScopeKind::TimelineAll, resource), None, true)
+                .map_err(|error| error.message)?,
+        );
+    }
+    Ok(leases)
+}
 const MAX_CANDIDATES: usize = 100;
 const MAX_PASSAGES: usize = 100;
 const MAX_PLACEMENTS: usize = 200;
@@ -515,6 +556,13 @@ pub fn import(args: &[String]) -> Result<(), String> {
         }));
     }
 
+    #[cfg(not(test))]
+    let _visuals_leases = begin_visuals_write(
+        &request.project_id,
+        request.composition_id.as_deref(),
+        "Import des visuels du script",
+        false,
+    )?;
     store.active_project(&request.project_id)?;
     let compositions = store.list_compositions(&request.project_id)?;
     let target_composition_id = if request.new_chronology {
@@ -761,6 +809,13 @@ struct TransferAllOptions {
 
 pub fn transfer_all(args: &[String]) -> Result<(), String> {
     let options = parse_transfer_all_options(args)?;
+    #[cfg(not(test))]
+    let _visuals_leases = begin_visuals_write(
+        &options.project_id,
+        options.composition_id.as_deref(),
+        "Transfert groupé des visuels",
+        true,
+    )?;
     let mut store = StudioStore::open()?;
     let response = transfer_all_with_store(&mut store, &options)?;
     print_json(&response)
@@ -1172,6 +1227,13 @@ fn validate_edit_header(request: &EditRequest) -> Result<(), String> {
 pub fn edit(request_path: &str) -> Result<(), String> {
     let request: EditRequest = read_json(request_path, MAX_IMPORT_BYTES)?;
     validate_edit_header(&request)?;
+    #[cfg(not(test))]
+    let _visuals_leases = begin_visuals_write(
+        &request.project_id,
+        request.composition_id.as_deref(),
+        "Édition des visuels du script",
+        false,
+    )?;
     let mut store = StudioStore::open()?;
     let document = crate::editing_studio::apply_script_visual_edits_for_composition(
         &mut store,
@@ -1223,6 +1285,13 @@ pub fn transfer(args: &[String]) -> Result<(), String> {
     {
         return Err("project_id, composition_id, track_id et placement_id sont obligatoires.".into());
     }
+    #[cfg(not(test))]
+    let _visuals_leases = begin_visuals_write(
+        &request.project_id,
+        Some(&request.composition_id),
+        "Transfert d'un visuel vers le montage",
+        true,
+    )?;
     let mut store = StudioStore::open()?;
     let document = store
         .load_script_visual_document_for_composition(

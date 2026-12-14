@@ -1,4 +1,4 @@
-//! CLI `workspace lease ...` (parité 1:1 avec les 7 RPC `workspace.lease.*`).
+//! CLI `workspace lease ...` (parité 1:1 avec les 9 RPC `workspace.lease.*`).
 
 use super::print_json;
 use crate::workspace_leases::store::WorkspaceLeaseStore;
@@ -19,8 +19,12 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
         [action, project_id, scope, rest @ ..] if action == "check" => {
             check(project_id, scope, rest)
         }
+        [action, rest @ ..] if action == "checkpoints" => checkpoints(rest),
+        [action, checkpoint_id, rest @ ..] if action == "rollback" => {
+            rollback(checkpoint_id, rest)
+        }
         _ => Err(
-            "Commande `workspace lease` invalide. Utilise `workspace lease list|acquire|heartbeat|release|request-cancel|force-unlock|check`."
+            "Commande `workspace lease` invalide. Utilise `workspace lease list|acquire|heartbeat|release|request-cancel|force-unlock|check|checkpoints|rollback`."
                 .to_owned(),
         ),
     }
@@ -153,12 +157,77 @@ fn force_unlock(lease_id: &str, args: &[String]) -> Result<(), String> {
     print_lease(&lease)
 }
 
+pub(crate) fn parse_check_options(args: &[String]) -> Result<(String, Option<String>), String> {
+    let mut resource_id: Option<String> = None;
+    let mut owner_id: Option<String> = None;
+    let mut index = 0usize;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--resource-id" => {
+                if resource_id.is_some() {
+                    return Err("Option --resource-id en double".to_owned());
+                }
+                let value = args
+                    .get(index + 1)
+                    .ok_or_else(|| "Valeur manquante pour --resource-id".to_owned())?;
+                resource_id = Some(value.clone());
+                index += 2;
+            }
+            "--owner-id" => {
+                if owner_id.is_some() {
+                    return Err("Option --owner-id en double".to_owned());
+                }
+                let value = args
+                    .get(index + 1)
+                    .ok_or_else(|| "Valeur manquante pour --owner-id".to_owned())?;
+                owner_id = Some(value.clone());
+                index += 2;
+            }
+            option => return Err(format!("Option ou argument inattendu : {option}")),
+        }
+    }
+    Ok((resource_id.unwrap_or_else(|| "*".to_owned()), owner_id))
+}
+
+pub(crate) fn parse_checkpoints_options(args: &[String]) -> Result<(Option<String>, usize), String> {
+    let mut project_id: Option<String> = None;
+    let mut limit: Option<usize> = None;
+    let mut index = 0usize;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--project-id" => {
+                if project_id.is_some() {
+                    return Err("Option --project-id en double".to_owned());
+                }
+                let value = args
+                    .get(index + 1)
+                    .ok_or_else(|| "Valeur manquante pour --project-id".to_owned())?;
+                project_id = Some(value.clone());
+                index += 2;
+            }
+            "--limit" => {
+                if limit.is_some() {
+                    return Err("Option --limit en double".to_owned());
+                }
+                let value = args
+                    .get(index + 1)
+                    .ok_or_else(|| "Valeur manquante pour --limit".to_owned())?;
+                let parsed = value
+                    .parse::<usize>()
+                    .map_err(|_| format!("Valeur --limit invalide : {value}"))?;
+                limit = Some(parsed.clamp(1, 50));
+                index += 2;
+            }
+            option => return Err(format!("Option ou argument inattendu : {option}")),
+        }
+    }
+    Ok((project_id, limit.unwrap_or(20)))
+}
+
 fn check(project_id: &str, scope: &str, args: &[String]) -> Result<(), String> {
     let scope_kind = LeaseScopeKind::parse(scope)
         .ok_or_else(|| format!("Portée de bail inconnue : {scope}"))?;
-    let resource_id =
-        option_value(args, "--resource-id")?.unwrap_or_else(|| "*".to_owned());
-    let owner_id = option_value(args, "--owner-id")?;
+    let (resource_id, owner_id) = parse_check_options(args)?;
     let result = store()?
         .check_access(
             &crate::workspace_leases::active_account_id(),
@@ -170,6 +239,51 @@ fn check(project_id: &str, scope: &str, args: &[String]) -> Result<(), String> {
         )
         .map_err(fail)?;
     print_json(&serde_json::to_value(result).map_err(|error| error.to_string())?)
+}
+
+fn checkpoints(args: &[String]) -> Result<(), String> {
+    let (project_id, limit) = parse_checkpoints_options(args)?;
+    let checkpoints = crate::workspace_leases::snapshots::list_checkpoints(
+        None,
+        &crate::workspace_leases::active_account_id(),
+        project_id.as_deref(),
+        limit,
+    )
+    .map_err(fail)?;
+    print_json(&json!({ "checkpoints": checkpoints }))
+}
+
+fn rollback(checkpoint_id: &str, args: &[String]) -> Result<(), String> {
+    let mut confirm = false;
+    for argument in args {
+        match argument.as_str() {
+            "--confirm" => confirm = true,
+            option => return Err(format!("Option ou argument inattendu : {option}")),
+        }
+    }
+    let result = crate::workspace_leases::snapshots::rollback_checkpoint(
+        None,
+        &crate::workspace_leases::active_account_id(),
+        checkpoint_id,
+        confirm,
+    )
+    .map_err(fail)?;
+    let project_id = result["projectId"].as_str().unwrap_or_default().to_owned();
+    let composition_id = result["compositionId"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    crate::ui_bridge::cli_notify::notify_composition_changed(
+        &project_id,
+        &composition_id,
+        result["newRevision"].as_u64().unwrap_or_default(),
+        false,
+    );
+    crate::ui_bridge::cli_notify::notify_event(
+        "workspace.leases.changed",
+        json!({ "projectId": project_id, "action": "rollback" }),
+    );
+    print_json(&result)
 }
 
 fn read_request(path: &str) -> Result<Value, String> {

@@ -67,7 +67,7 @@
           {workAreaScopeLabel} ▾
         </button>
         {#if workScopeOpen}
-          <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+          <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
           <div class="tl-ctx-menu" style="left:0; top:22px; min-width:170px;" onclick={(e) => e.stopPropagation()}>
             <button
               class="tl-ctx-item"
@@ -109,7 +109,7 @@
           </span>
         </button>
         {#if quickActionsOpen}
-          <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+          <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
           <div class="tl-ctx-menu" style="left:0; top:24px;" onclick={(e) => e.stopPropagation()}>
             <button
               class="tl-ctx-item"

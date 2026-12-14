@@ -52,6 +52,9 @@
 <div class="script-wrap">
   <div class="script-header">
     <span class="script-count">{textAudio.wordsCount} mot(s) · {passages.length} élément(s)</span>
+    <span class="script-save-pill" class:pending={textAudio.scriptSyncPending}>
+      {textAudio.scriptSyncPending ? 'Enregistrement…' : 'Synchronisé'}
+    </span>
     <button
       class="script-sync"
       class:active={sync}
@@ -197,14 +200,14 @@
     font-size: 11px;
     padding: 3px 8px;
     border-radius: 999px;
-    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.14));
+    border: 1px solid var(--border-subtle);
     background: transparent;
     color: var(--text-secondary);
     cursor: pointer;
   }
   .script-sync.active {
-    color: var(--accent, #6aa8ff);
-    border-color: var(--accent, #6aa8ff);
+    color: var(--accent);
+    border-color: var(--accent);
   }
   .script-editor {
     width: 100%;
@@ -223,7 +226,7 @@
     font-size: 11px;
   }
   .script-section {
-    border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+    border-top: 1px solid var(--border-subtle);
     padding-top: 8px;
   }
   .script-section-head {
@@ -265,15 +268,15 @@
     gap: 4px;
     padding: 6px 8px;
     border-radius: 8px;
-    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
-    background: var(--bg-panel-raised, rgba(255, 255, 255, 0.02));
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
   }
   .passage-card.selected {
-    border-color: var(--accent, #6aa8ff);
+    border-color: var(--accent);
   }
   .passage-card.live {
-    background: rgba(245, 197, 66, 0.14);
-    border-color: rgba(245, 197, 66, 0.55);
+    background: var(--warning-soft);
+    border-color: color-mix(in srgb, var(--warning) 55%, transparent);
   }
   .passage-head {
     display: flex;
@@ -293,7 +296,7 @@
     font-size: 10px;
     padding: 2px 7px;
     border-radius: 999px;
-    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.16));
+    border: 1px solid var(--border-subtle);
     background: transparent;
     color: var(--text-secondary);
     cursor: pointer;
@@ -303,16 +306,29 @@
     border-color: var(--text-primary);
   }
   .passage-review.st-needs_review {
-    color: var(--warning, #e6b34a);
-    border-color: var(--warning, #e6b34a);
+    color: var(--warning);
+    border-color: var(--warning);
   }
   .passage-review.st-in_progress {
-    color: var(--accent, #6aa8ff);
-    border-color: var(--accent, #6aa8ff);
+    color: var(--accent);
+    border-color: var(--accent);
   }
   .passage-diag {
     font-size: 10px;
-    color: var(--warning, #e6b34a);
+    color: var(--warning);
+  }
+  .script-save-pill {
+    font-size: 10px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--bg-surface);
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+  }
+  .script-save-pill.pending {
+    color: var(--warning);
+    border-color: var(--warning);
+    background: var(--warning-soft);
   }
   .passage-text {
     width: 100%;
@@ -325,7 +341,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 5px;
-    border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+    border-top: 1px solid var(--border-subtle);
     padding-top: 8px;
   }
 </style>

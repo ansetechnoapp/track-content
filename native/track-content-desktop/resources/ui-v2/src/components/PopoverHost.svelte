@@ -43,8 +43,7 @@
 
 {#if pop}
   {#if !pop.transient}
-    <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
-    <div class="popover-backdrop" onclick={() => app.closePopover()}></div>
+    <button type="button" class="popover-backdrop" aria-label="Fermer" onclick={() => app.closePopover()}></button>
   {/if}
 
   {#key `${pop.kind}:${pop.extra?.id ?? ''}:${pop.left}:${pop.top}:${popAlign}`}

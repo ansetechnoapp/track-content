@@ -10,6 +10,7 @@
 import { bridge } from './ipc';
 import { app } from './state.svelte';
 import { studio } from './studio.svelte';
+import { workspaceLeases } from './workspaceLeases.svelte';
 import type {
   CapcutCaptionStatus,
   PassageReviewState,
@@ -193,6 +194,7 @@ export class TextAudioStore {
   capcutLoading = $state(false);
 
   scriptDraft = $state('');
+  scriptSyncPending = $state(false);
   private scriptDraftCompositionId = '';
   private scriptApplyTimer: number | null = null;
   private initialized = false;
@@ -200,7 +202,22 @@ export class TextAudioStore {
   init(): void {
     if (this.initialized) return;
     this.initialized = true;
+    bridge.onEvent((event, payload) => {
+      if (event !== 'studio.composition.updated') return;
+      const ev = payload as { projectId?: string } | null;
+      if (
+        ev?.projectId === app.activeProject.projectId &&
+        app.isStudio &&
+        app.studioView === 'text_audio_workshop' &&
+        !this.busy &&
+        !this.scriptSyncPending &&
+        !studio.timelineDragActive
+      ) {
+        void this.refresh();
+      }
+    });
     app.onProjectChanged(() => {
+      void this.flushScriptDraft();
       this.state = null;
       this.selectedPassageId = null;
       void this.refresh();
@@ -469,6 +486,14 @@ export class TextAudioStore {
 
   setScriptDraft(text: string): void {
     this.scriptDraft = text;
+    this.scriptSyncPending = true;
+    if (app.activeProject.projectId) {
+      workspaceLeases.touchHumanActivity(
+        app.activeProject.projectId,
+        'script',
+        app.activeProject.projectId || '*',
+      );
+    }
     if (this.scriptApplyTimer !== null) window.clearTimeout(this.scriptApplyTimer);
     this.scriptApplyTimer = window.setTimeout(() => {
       this.scriptApplyTimer = null;
@@ -476,15 +501,42 @@ export class TextAudioStore {
     }, 700);
   }
 
-  async commitScript(): Promise<void> {
-    const textAudio = this.textAudio;
-    if (!textAudio) return;
-    if (textAudio.script === this.scriptDraft) return;
-    if (textAudio.script_timeline_sync) {
-      await this.applyEdits([{ action: 'reconcile_script_live', text: this.scriptDraft }]);
-      return;
+  async flushScriptDraft(): Promise<void> {
+    if (this.scriptApplyTimer !== null) {
+      window.clearTimeout(this.scriptApplyTimer);
+      this.scriptApplyTimer = null;
     }
-    await this.applyEdits([{ action: 'set_script', text: this.scriptDraft }]);
+    const projectId = app.activeProject.projectId;
+    const compositionId = this.state?.compositionId;
+    const sync = this.textAudio?.script_timeline_sync ?? false;
+    const savedScript = this.textAudio?.script ?? '';
+    const draft = this.scriptDraft;
+    this.scriptSyncPending = false;
+    if (!projectId || !compositionId || draft === savedScript) return;
+    try {
+      await bridge.call('studio.text_audio.apply', {
+        projectId,
+        compositionId,
+        operations: [{ action: sync ? 'reconcile_script_live' : 'set_script', text: draft }],
+      });
+    } catch {
+      // ignore errors if project switched during flush
+    }
+  }
+
+  async commitScript(): Promise<void> {
+    try {
+      const textAudio = this.textAudio;
+      if (!textAudio) return;
+      if (textAudio.script === this.scriptDraft) return;
+      if (textAudio.script_timeline_sync) {
+        await this.applyEdits([{ action: 'reconcile_script_live', text: this.scriptDraft }]);
+        return;
+      }
+      await this.applyEdits([{ action: 'set_script', text: this.scriptDraft }]);
+    } finally {
+      this.scriptSyncPending = false;
+    }
   }
 
   async generateClipsFromScript(): Promise<void> {

@@ -6,8 +6,20 @@
   import { studio } from '../lib/studio.svelte';
   import { autopilot } from '../lib/autopilot.svelte';
   import { workspaceHub } from '../lib/workspaceHub.svelte';
+  import { workspaceLeases } from '../lib/workspaceLeases.svelte';
+  import { voiceStudio } from '../lib/voiceStudio.svelte';
   import { isFixedRightDock, workPanelDockTooltip } from '../lib/catalog';
   import { tooltip } from '../lib/tooltip';
+
+  const activeTasksCount = $derived.by(() => {
+    const agentLeases = workspaceLeases.leases.filter(
+      (l) =>
+        l.ownerKind !== 'human_ui' &&
+        !(app.renderStatus.running && l.scopeKind === 'render') &&
+        !(voiceStudio.activeSessionIds.length > 0 && l.scopeKind === 'audio_voice_queue'),
+    ).length;
+    return agentLeases + voiceStudio.activeSessionIds.length + (app.renderStatus.running ? 1 : 0);
+  });
 
   const projectTitle = $derived(app.activeProject.title || 'Aucun projet actif');
   const activeProjectId = $derived(app.activeProject.projectId);
@@ -333,6 +345,23 @@
   </div>
 
   <div class="tb-right">
+    <button
+      type="button"
+      class="icon-btn"
+      class:active={workspaceLeases.jobsTrayOpen}
+      use:tooltip={{
+        label:
+          activeTasksCount > 0
+            ? `Centre de tâches · ${activeTasksCount} actif${activeTasksCount > 1 ? 's' : ''}`
+            : 'Centre de tâches & Agents',
+      }}
+      onclick={() => workspaceLeases.toggleJobsTray()}
+    >
+      <Icon name="layers" size={14} />
+      {#if activeTasksCount > 0}
+        <span class="icon-badge-count">{activeTasksCount > 9 ? '9+' : activeTasksCount}</span>
+      {/if}
+    </button>
     {#if app.isStudio}
       <div class="tb-studio-group" role="group" aria-label="Actions du Studio">
         <button

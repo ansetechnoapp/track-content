@@ -502,11 +502,70 @@ where
         return Ok(());
     }
 
+    let lease = prepare_batch_lease(&batch);
     match provider {
-        VoiceProvider::Gemini => run_gemini_worker(&store, &mut batch, &pending, &on_event),
-        VoiceProvider::EdgeTts => run_edge_worker(&store, &mut batch, &pending, Arc::new(on_event)),
+        VoiceProvider::Gemini => {
+            run_gemini_worker(&store, &mut batch, &pending, &on_event, &lease)
+        }
+        VoiceProvider::EdgeTts => {
+            run_edge_worker(&store, &mut batch, &pending, Arc::new(on_event), &lease)
+        }
     }
+    drop(lease);
     Ok(())
+}
+
+type SharedBatchLease = Arc<Mutex<Option<crate::workspace_leases::scoped::ScopedZoneLease>>>;
+
+/// Sous `cargo test`, aucun bail : la base du profil n'est jamais ouverte.
+#[cfg(test)]
+fn prepare_batch_lease(_batch: &VoiceBatchRecord) -> SharedBatchLease {
+    Arc::new(Mutex::new(None))
+}
+
+/// Auto-bail `AudioVoiceQueue` partagé par les workers du lot.
+#[cfg(not(test))]
+fn prepare_batch_lease(batch: &VoiceBatchRecord) -> SharedBatchLease {
+    if batch.project_id.trim().is_empty() {
+        return Arc::new(Mutex::new(None));
+    }
+    {
+        let request = crate::workspace_leases::LeaseAcquireRequest {
+            account_id: None,
+            project_id: batch.project_id.clone(),
+            scope_kind: Some(crate::workspace_leases::LeaseScopeKind::AudioVoiceQueue),
+            resource_id: Some(batch.project_id.clone()),
+            owner_kind: Some(crate::workspace_leases::LeaseOwnerKind::BackgroundJob),
+            owner_id: format!("voice_batch_{}", batch.batch_id),
+            owner_label: "File Vocale".to_owned(),
+            owner_pid: None,
+            mode: None,
+            task_summary: format!("Génération {} voix", batch.total_items),
+            ttl_ms: None,
+            progress_current: Some(0),
+            progress_total: Some(u32::try_from(batch.total_items).unwrap_or(u32::MAX)),
+        };
+        let lease = crate::workspace_leases::scoped::ScopedZoneLease::acquire_best_effort(
+            request, None, true,
+        );
+        Arc::new(Mutex::new(lease))
+    }
+}
+
+/// Heartbeat borné (4 s) : retourne `true` si l'utilisateur veut reprendre la main.
+fn lease_cancel_requested(shared: &SharedBatchLease, completed: usize, total: usize) -> bool {
+    let Ok(mut guard) = shared.lock() else {
+        return false;
+    };
+    let Some(lease) = guard.as_mut() else {
+        return false;
+    };
+    lease.heartbeat_if_due(
+        4_000,
+        Some(u32::try_from(completed).unwrap_or(u32::MAX)),
+        Some(u32::try_from(total).unwrap_or(u32::MAX)),
+        None,
+    )
 }
 
 fn run_gemini_worker<F>(
@@ -514,11 +573,15 @@ fn run_gemini_worker<F>(
     batch: &mut VoiceBatchRecord,
     pending: &[String],
     on_event: &F,
+    lease: &SharedBatchLease,
 ) where
     F: Fn(BatchEvent) + Send + Sync,
 {
     let batch_id = batch.batch_id.clone();
     for (index, session_id) in pending.iter().enumerate() {
+        if lease_cancel_requested(lease, batch.completed_items, batch.total_items) {
+            request_cancel(&batch_id);
+        }
         if is_cancelled(&batch_id) {
             let next = pending[index..].to_vec();
             set_sessions_status(store, &next, "cancelled", Some("Lot annulé par l'utilisateur."));
@@ -590,12 +653,14 @@ fn run_edge_worker<F>(
     batch: &mut VoiceBatchRecord,
     pending: &[String],
     on_event: Arc<F>,
+    lease: &SharedBatchLease,
 ) where
     F: Fn(BatchEvent) + Send + Sync + 'static,
 {
     let ids = Arc::new(pending.to_vec());
     let cursor = Arc::new(AtomicUsize::new(0));
     let batch_id = batch.batch_id.clone();
+    let total_items = batch.total_items;
     let workers = EDGE_MAX_CONCURRENCY.min(ids.len().max(1));
     let mut handles = Vec::new();
 
@@ -603,6 +668,7 @@ fn run_edge_worker<F>(
         let ids = Arc::clone(&ids);
         let cursor = Arc::clone(&cursor);
         let callback = Arc::clone(&on_event);
+        let worker_lease = Arc::clone(lease);
         let worker_batch_id = batch_id.clone();
         handles.push(std::thread::spawn(move || {
             loop {
@@ -631,6 +697,9 @@ fn run_edge_worker<F>(
                     });
                 });
                 unregister_cancel_token(&session_id);
+                if lease_cancel_requested(&worker_lease, index + 1, total_items) {
+                    request_cancel(&worker_batch_id);
+                }
             }
         }));
     }

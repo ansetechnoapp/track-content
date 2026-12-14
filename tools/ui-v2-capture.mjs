@@ -34,6 +34,10 @@ function parseArgs(argv) {
     project: null,
     screen: null,
     view: null,
+    plannerMode: null,
+    activityDrawer: null,
+    activityBarPosition: null,
+    projectsTab: null,
     viewport: '1360x860',
     sidebar: null,
     dock: null,
@@ -41,11 +45,15 @@ function parseArgs(argv) {
     dockExpanded: false,
     panel: null,
     libraryDrawer: false,
+    expandedPreview: false,
     settingsTab: null,
     theme: 'light',
     density: null,
     popover: null,
     createModal: false,
+    commandPalette: false,
+    workspaceHubTab: null,
+    jobsTray: false,
     clickText: [],
     clickSelector: [],
     selector: null,
@@ -110,6 +118,18 @@ function parseArgs(argv) {
       case '--view':
         opts.view = next();
         break;
+      case '--planner-mode':
+        opts.plannerMode = next();
+        break;
+      case '--activity-drawer':
+        opts.activityDrawer = next();
+        break;
+      case '--activity-bar':
+        opts.activityBarPosition = next();
+        break;
+      case '--projects-tab':
+        opts.projectsTab = next();
+        break;
       case '--viewport':
         opts.viewport = next();
         break;
@@ -131,6 +151,9 @@ function parseArgs(argv) {
       case '--library-drawer':
         opts.libraryDrawer = true;
         break;
+      case '--expanded-preview':
+        opts.expandedPreview = true;
+        break;
       case '--settings-tab':
         opts.settingsTab = next();
         break;
@@ -145,6 +168,15 @@ function parseArgs(argv) {
         break;
       case '--create-modal':
         opts.createModal = true;
+        break;
+      case '--command-palette':
+        opts.commandPalette = true;
+        break;
+      case '--workspace-hub':
+        opts.workspaceHubTab = next();
+        break;
+      case '--jobs-tray':
+        opts.jobsTray = true;
         break;
       case '--click-text':
         opts.clickText.push(next());
@@ -186,8 +218,12 @@ Modes :
                                   Capture tous les écrans sous tous les angles classés par dossier
 
 Options de ciblage :
-  --screen <id>                   Écran (editing_studio, home, agent_scripts, production, settings, browser, motion, hyperframes_studio, projects, import)
+  --screen <id>                   Écran (editing_studio, home, planner_canvas, agent_scripts, production, settings, browser, motion, hyperframes_studio, projects, import)
   --view <id>                     Vue Studio (montage_video, reference_comparison, timeline, text_audio_workshop, audio_workshop, script_visuals, rhythm, code_artefacts, frame_review, video_review)
+  --planner-mode <mode>           Mode Planificateur actif (channel, forge, plan)
+  --activity-drawer <id>          Tiroir Barre d’activité (studio, projects, agents, workspaces, activity)
+  --activity-bar <pos>            Position Barre d’activité (bottom, side, top, hidden)
+  --projects-tab <tab>            Onglet Projets & Médias (projects, media, import)
   --project <folderId|projectId>  Projet actif (ex: 00000016)
   --viewport <WxH>                Résolution (défaut: 1360x860, ex: 1920x1028)
   --sidebar open|closed           État de la barre latérale
@@ -291,6 +327,10 @@ function buildStateFromCli(opts) {
   if (opts.project) state.project = opts.project;
   if (opts.screen) state.screen = opts.screen;
   if (opts.view) state.studioView = opts.view;
+  if (opts.plannerMode) state.plannerMode = opts.plannerMode;
+  if (opts.activityDrawer) state.activityDrawer = opts.activityDrawer;
+  if (opts.activityBarPosition) state.activityBarPosition = opts.activityBarPosition;
+  if (opts.projectsTab) state.projectsTab = opts.projectsTab;
   if (opts.sidebar === 'open') state.sidebarOpen = true;
   if (opts.sidebar === 'closed') state.sidebarOpen = false;
   if (opts.dock === 'closed') {
@@ -303,10 +343,14 @@ function buildStateFromCli(opts) {
   if (opts.dockExpanded) state.workPanelExpanded = true;
   if (opts.panel) state.leftTab = opts.panel;
   if (opts.libraryDrawer) state.libraryDrawerOpen = true;
+  if (opts.expandedPreview) state.expandedPreviewOpen = true;
   if (opts.settingsTab) state.settingsTab = opts.settingsTab;
   if (opts.density) state.density = opts.density;
   if (opts.popover) state.popover = opts.popover === 'none' ? null : opts.popover;
   if (opts.createModal) state.createModalOpen = true;
+  if (opts.commandPalette) state.commandPaletteOpen = true;
+  if (opts.workspaceHubTab) state.workspaceHubTab = opts.workspaceHubTab;
+  if (opts.jobsTray) state.jobsTrayOpen = true;
   if (opts.clickText.length > 0) state.clickText = opts.clickText;
   if (opts.clickSelector.length > 0) state.clickSelector = opts.clickSelector;
   return state;

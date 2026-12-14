@@ -2,6 +2,8 @@
   import { untrack } from 'svelte';
   import StudioPreviewStage from '../StudioPreviewStage.svelte';
   import VisualsTimeline from './VisualsTimeline.svelte';
+  import TabSkills from '../TabSkills.svelte';
+  import StudioSkillModals from '../StudioSkillModals.svelte';
   import {
     candidateMediaPath,
     candidatePreviewUrl as helperCandidatePreviewUrl,
@@ -21,17 +23,27 @@
   function startTimelineResize(e: PointerEvent): void {
     if (e.button !== 0) return;
     e.preventDefault();
+    const handleEl = e.currentTarget as HTMLElement | null;
+    try {
+      handleEl?.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if capture is unavailable
+    }
     const startY = e.clientY;
     const startH = timelineHeight;
     const onMove = (ev: PointerEvent) => {
       visuals.setTimelineHeight(startH - (ev.clientY - startY));
     };
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      window.removeEventListener('blur', cleanup);
     };
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
+    window.addEventListener('blur', cleanup);
   }
 
   const compact = $derived(rootWidth < 876);
@@ -97,9 +109,49 @@
       },
     ]);
   }
+  function onKeydown(event: KeyboardEvent): void {
+    const target = event.target as HTMLElement | null;
+    const editable =
+      !!target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable);
+    if (editable) return;
+    const mod = event.ctrlKey || event.metaKey;
+    const key = event.key.toLowerCase();
+    if (mod && key === 'z') {
+      event.preventDefault();
+      if (event.shiftKey) void studio.redo();
+      else void studio.undo();
+      return;
+    }
+    if (mod && key === 'y') {
+      event.preventDefault();
+      void studio.redo();
+      return;
+    }
+    if (event.code === 'Space') {
+      event.preventDefault();
+      studio.togglePlay();
+      return;
+    }
+    if (key === 's' && !mod && !event.altKey) {
+      event.preventDefault();
+      if (studio.selectedClipId) void studio.splitAtPlayhead();
+      else if (visuals.selectedPlacementId) void visuals.splitSelectedPlacement(studio.playheadUs);
+      return;
+    }
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      event.preventDefault();
+      if (studio.selectedClipId) void studio.deleteSelectedClip(false);
+      else if (visuals.selectedPlacementId) void visuals.deleteSelectedPlacement();
+    }
+  }
 </script>
 
-<div class="studio-root visuals-root" bind:this={rootEl} tabindex="-1">
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="studio-root visuals-root" bind:this={rootEl} tabindex="-1" onkeydown={onKeydown}>
   <header class="visuals-header">
     <nav class="visuals-tabs" aria-label="Sections Visuels">
       <button class:active={visuals.section === 'visuals'} onclick={() => selectSection('visuals')}>Visuels</button>
@@ -125,10 +177,23 @@
     </div>
   {/if}
 
+  {#if visuals.error && visuals.state}
+    <div class="visuals-error-banner" role="alert">
+      <span>{visuals.error}</span>
+      <div class="visuals-error-actions">
+        <button class="btn xs" onclick={() => void visuals.refresh()}>Réessayer</button>
+        <button class="btn xs" onclick={() => (visuals.error = null)}>Fermer</button>
+      </div>
+    </div>
+  {/if}
+
   {#if visuals.loading && !visuals.state}
     <div class="empty-state">Chargement des visuels…</div>
-  {:else if visuals.error}
-    <div class="empty-state error">{visuals.error}</div>
+  {:else if visuals.error && !visuals.state}
+    <div class="empty-state error">
+      <span>{visuals.error}</span>
+      <button class="btn xs" onclick={() => void visuals.refresh()}>Réessayer</button>
+    </div>
   {:else if visuals.section === 'visuals'}
     {#if compact}
       <div class="compact-tabs">
@@ -140,7 +205,13 @@
       </div>
     {/if}
     <div class="visuals-columns" class:compact>
-      <section class="studio-island gallery" class:hidden-pane={compact && visuals.compactPanel !== 'gallery'}>
+      <section class="studio-island gallery" style="position:relative;" class:hidden-pane={compact && visuals.compactPanel !== 'gallery'}>
+        <ZoneLockShield
+          projectId={app.activeProject.projectId}
+          scope="visuals"
+          resourceId={app.activeProject.projectId || '*'}
+          zoneLabel="Galerie Visuels"
+        />
         <div class="panel-title">Galerie visuelle <span class="count-sub">{candidates.length} visuel(s)</span></div>
         <div class="gallery-filters">
           {#each [
@@ -312,8 +383,7 @@
     </section>
   {:else}
     <section class="studio-island sections-full">
-      <div class="panel-title">Skills · Recherche visuelle</div>
-      <div class="empty-state">Le catalogue VisualResearch est disponible via les API `studio.skills.*`.</div>
+      <TabSkills section="visual_research" />
     </section>
   {/if}
 
@@ -336,7 +406,27 @@
   </div>
 </div>
 
+<StudioSkillModals section="visual_research" />
+
 <style>
+  .visuals-error-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--error) 40%, transparent);
+    background: var(--error-soft);
+    color: var(--error);
+    font-size: 12px;
+  }
+  .visuals-error-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+  }
   .visuals-root { display:flex; flex-direction:column; gap:6px; min-height:0; height:100%; padding:8px; }
   .visuals-header { height:42px; flex:0 0 auto; display:flex; align-items:center; gap:10px; min-width:0; }
   .visuals-tabs { display:flex; gap:4px; }

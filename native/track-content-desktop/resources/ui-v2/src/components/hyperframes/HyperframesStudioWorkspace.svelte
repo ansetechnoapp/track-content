@@ -4,7 +4,9 @@
   import { hyperframes } from '../../lib/hyperframes.svelte';
   import { voiceStudio } from '../../lib/voiceStudio.svelte';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
+  import { workspaceLeases } from '../../lib/workspaceLeases.svelte';
   import { creatorsRadar } from '../../lib/creatorsRadar.svelte';
+  import { codeArtefacts } from '../../lib/codeArtefactsStore.svelte';
   import type { HyperframesViewportRect } from '../../lib/types';
 
   let { useSharedErrorFeedback = false }: { useSharedErrorFeedback?: boolean } = $props();
@@ -32,12 +34,14 @@
   function syncViewport(): void {
     const overlayOccluding =
       app.popover !== null ||
+      workspaceLeases.jobsTrayOpen ||
       app.createModalOpen ||
       app.commandPaletteOpen ||
       workspaceHub.modalOpen ||
       voiceStudio.labOpen ||
       workspaceHub.locked ||
       creatorsRadar.activePlayerVideo !== null ||
+      codeArtefacts.pendingDeletePaths.length > 0 ||
       app.sidebarHoverOpen;
     const rect = rectFromSlot();
     const visible =
@@ -78,6 +82,9 @@
     app.workPanelDock;
     hyperframes.snapshot?.connected;
     hyperframes.snapshot?.error;
+    workspaceLeases.jobsTrayOpen;
+    voiceStudio.labOpen;
+    codeArtefacts.pendingDeletePaths.length;
     requestAnimationFrame(syncViewport);
   });
 

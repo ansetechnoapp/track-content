@@ -330,6 +330,33 @@ impl SilenceJobManager {
             ));
         }
 
+        // Auto-bail `TimelineAll` : saute sous `cargo test`, déplacé dans le worker pour durer toute la mutation.
+        #[cfg(not(test))]
+        let apply_lease = Some(
+            crate::workspace_leases::scoped::ScopedZoneLease::acquire(
+                crate::workspace_leases::LeaseAcquireRequest {
+                    account_id: None,
+                    project_id: job.project_id.clone(),
+                    scope_kind: Some(crate::workspace_leases::LeaseScopeKind::TimelineAll),
+                    resource_id: Some(job.composition.composition_id.clone()),
+                    owner_kind: Some(crate::workspace_leases::LeaseOwnerKind::BackgroundJob),
+                    owner_id: format!("silence_{}", job.id),
+                    owner_label: "Nettoyage silences".to_owned(),
+                    owner_pid: None,
+                    mode: None,
+                    task_summary: "Suppression des silences".to_owned(),
+                    ttl_ms: None,
+                    progress_current: None,
+                    progress_total: None,
+                },
+                self.hub.clone(),
+                false,
+            )
+            .map_err(|error| ("resource_locked", error.message))?,
+        );
+        #[cfg(test)]
+        let apply_lease: Option<crate::workspace_leases::scoped::ScopedZoneLease> = None;
+
         {
             let mut state = job
                 .state
@@ -354,6 +381,7 @@ impl SilenceJobManager {
         if let Err(error) = thread::Builder::new()
             .name("ui-v2-silence-apply".to_owned())
             .spawn(move || {
+                let _worker_lease = apply_lease;
                 let result = apply_ranges(&worker_job, &ranges);
                 let mut state = worker_job
                     .state

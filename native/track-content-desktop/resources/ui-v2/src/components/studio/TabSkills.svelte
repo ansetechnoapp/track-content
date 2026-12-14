@@ -14,9 +14,9 @@
   let gridEl = $state<HTMLElement | null>(null);
   let colCount = $state(2);
 
-  /** `video_montage` (Vue 1), `text_motion` (Vue 4) ou `audio` (Vue 5) — même composant, même CRUD. */
+  /** `video_montage` (Vue 1), `text_motion` (Vue 4), `audio` (Vue 5) ou `visual_research` (Vue 3) — même composant, même CRUD. */
   let { section = 'video_montage' }: {
-    section?: 'video_montage' | 'text_motion' | 'audio';
+    section?: 'video_montage' | 'text_motion' | 'audio' | 'visual_research';
   } = $props();
 
   const payload = $derived(studio.skillsPayload(section));
@@ -87,13 +87,26 @@
     observer?.disconnect();
   });
 
+  function defaultCategoryForSection(sec: typeof section): string {
+    switch (sec) {
+      case 'text_motion':
+        return 'Texte & Motion';
+      case 'audio':
+        return 'Audio & Voix';
+      case 'visual_research':
+        return 'Visuels';
+      default:
+        return 'Montage';
+    }
+  }
+
   function openCreate(): void {
     studio.skillEditModal = {
       mode: 'create',
-      section,
+      section: section as 'video_montage' | 'text_motion' | 'audio',
       item: {
         name_fr: '',
-        category_fr: 'Montage',
+        category_fr: defaultCategoryForSection(section),
         summary_fr: '',
         intent_fr: '',
         use_when_fr: '',
@@ -128,7 +141,7 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
+<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
 <div
   class="skills-wrap"
   onclick={() => {
@@ -143,7 +156,9 @@
         ? 'SKILLS TEXTE & MOTION DESIGN'
         : section === 'audio'
           ? 'SKILLS AUDIO & VOIX'
-          : 'SKILLS MONTAGE VIDÉO'} · {visibleItems.length}
+          : section === 'visual_research'
+            ? 'SKILLS RECHERCHE VISUELLE'
+            : 'SKILLS MONTAGE VIDÉO'} · {visibleItems.length}
     </span>
     <button class="sk-link-btn" onclick={openCreate} title="Créer un skill personnalisé">
       ＋ Ajouter
@@ -165,7 +180,7 @@
             ↺ Restaurer ({trashedItems.length})
           </button>
           {#if showRestoreMenu}
-            <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+            <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
             <div class="sk-popover-menu" onclick={(e) => e.stopPropagation()}>
               <button
                 class="sk-menu-item accent"
@@ -204,7 +219,11 @@
   <div class="sk-subtitle">
     {section === 'text_motion'
       ? "Fiches pratiques de texte et motion design : clique 📋 pour copier la consigne prête pour l’agent ou ℹ pour le guide."
-      : "Fiches pratiques de montage vidéo : clique 📋 pour copier la consigne prête pour l’agent ou ℹ pour le guide."}
+      : section === 'audio'
+        ? "Fiches pratiques d’audio et voix : clique 📋 pour copier la consigne prête pour l’agent ou ℹ pour le guide."
+        : section === 'visual_research'
+          ? "Fiches pratiques de recherche visuelle : clique 📋 pour copier la consigne prête pour l’agent ou ℹ pour le guide."
+          : "Fiches pratiques de montage vidéo : clique 📋 pour copier la consigne prête pour l’agent ou ℹ pour le guide."}
   </div>
 
   <!-- Bandeau Cible active -->
@@ -246,7 +265,7 @@
   >
     {#if visibleItems.length === 0}
       <div class="empty-box" style="grid-column: 1 / -1;">
-        Aucun skill Montage Vidéo dans cette catégorie.
+        Aucun skill dans cette catégorie.
       </div>
     {:else}
       {#each visibleItems as item (item.id)}
@@ -285,7 +304,7 @@
               </button>
 
               {#if menuOpen}
-                <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+                <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
                 <div class="sk-popover-menu" onclick={(e) => e.stopPropagation()}>
                   <button
                     class="sk-menu-item"
@@ -316,7 +335,7 @@
                     class="sk-menu-item"
                     onclick={() => {
                       openMenuId = null;
-                      studio.skillEditModal = { mode: 'edit', item: { ...item }, section };
+                      studio.skillEditModal = { mode: 'edit', item: { ...item }, section: section as 'video_montage' | 'text_motion' | 'audio' };
                     }}
                   >
                     ✎ Modifier ce skill

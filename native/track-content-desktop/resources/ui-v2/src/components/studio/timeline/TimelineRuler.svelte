@@ -53,7 +53,7 @@
         <span>Pistes ({visibleTrackCount})</span>
       </div>
       <div class="tl-ruler-viewport" bind:this={rulerViewportEl}>
-        <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+        <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
         <div
           class="tl-ruler"
           style="width:{laneWidthPx}px;"

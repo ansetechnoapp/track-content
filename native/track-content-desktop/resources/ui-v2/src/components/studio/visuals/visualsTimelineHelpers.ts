@@ -7,6 +7,19 @@ import type {
 
 type CompositionTrack = ExtendedComposition['tracks'][number];
 
+export function isAudioOnlyTrack(
+  comp: ExtendedComposition | null,
+  track: CompositionTrack,
+): boolean {
+  if (!comp) return /audio|voix|voice|musique|sfx/i.test(track.name);
+  const hasVisual =
+    comp.video_clips.some((c) => c.track_id === track.track_id) ||
+    comp.image_clips.some((c) => c.track_id === track.track_id);
+  if (hasVisual) return false;
+  const hasAudio = comp.audio_clips.some((c) => c.track_id === track.track_id);
+  return hasAudio || /audio|voix|voice|musique|sfx/i.test(track.name);
+}
+
 const STORAGE_HEIGHT_KEY = 'tc_ui_v2_visuals_tl_height';
 const DEFAULT_HEIGHT_PX = 260;
 

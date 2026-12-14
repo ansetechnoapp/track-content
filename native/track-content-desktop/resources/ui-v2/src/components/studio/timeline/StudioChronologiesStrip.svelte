@@ -104,9 +104,9 @@
 {/if}
 
 {#if renameModal}
-  <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
   <div class="modal-scrim" onclick={() => (renameModal = null)}>
-    <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+    <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
     <div class="modal-card" style="max-width:360px;" onclick={(e) => e.stopPropagation()}>
       <h2 style="margin:0 0 10px; font-size:14px;">Renommer la chronologie</h2>
       <input

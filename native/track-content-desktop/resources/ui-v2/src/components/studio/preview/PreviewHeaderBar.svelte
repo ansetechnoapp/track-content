@@ -212,8 +212,7 @@
         {formatLabel} ▾
       </button>
       {#if formatOpen}
-        <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
-        <div class="popover-backdrop" onclick={() => (formatOpen = false)}></div>
+        <button type="button" class="popover-backdrop" aria-label="Fermer" onclick={() => (formatOpen = false)}></button>
         <div class="stage-dropdown" style="width:236px;">
           {#each FORMAT_CHOICES as choice (choice)}
             <button
@@ -276,8 +275,7 @@
         {framingLabel} ▾
       </button>
       {#if framingOpen}
-        <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
-        <div class="popover-backdrop" onclick={() => (framingOpen = false)}></div>
+        <button type="button" class="popover-backdrop" aria-label="Fermer" onclick={() => (framingOpen = false)}></button>
         <div class="stage-dropdown" style="width:214px;">
           {#each FRAMING_CHOICES as choice (choice.mode)}
             <button

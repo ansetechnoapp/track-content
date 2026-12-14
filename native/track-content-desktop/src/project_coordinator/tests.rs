@@ -82,7 +82,7 @@ Ce paragraphe narratif doit rester intact.\n"
 #[test]
 fn title_validation_rejects_empty_untrimmed_multiline_and_overlong() {
     let ws = TempWorkspace::new("validation");
-    for invalid in ["", "  ", " leading", "trailing ", "line1\nline2", "line1\rline2"] {
+    for invalid in ["", " ", " leading", "trailing ", "line1\nline2", "line1\rline2"] {
         let err = run_native_at(&ws.project_root, &ws.database, invalid, true)
             .expect_err("expected validation error");
         assert_eq!(err, "Un titre exact de 1 à 120 caractères est requis.");
@@ -267,4 +267,48 @@ fn native_create_initializes_revision_one_ready_for_media_save() {
     let (revision, content) = ws.database.load_project_revision(project_id).unwrap();
     assert_eq!(revision, 1);
     assert_eq!(content["media"], serde_json::json!([]));
+}
+
+#[test]
+fn native_create_rolls_back_folder_index_and_sqlite_when_revision_init_fails() {
+    let ws = TempWorkspace::new("rollback_on_rev_error");
+    let index_before = fs::read_to_string(ws.project_root.join("Index.md")).unwrap();
+
+    ws.database
+        .connection
+        .execute_batch(
+            "CREATE TRIGGER fail_project_revisions_insert
+             BEFORE INSERT ON project_revisions
+             BEGIN
+                 SELECT RAISE(ABORT, 'simulated_revision_failure');
+             END;",
+        )
+        .expect("create abort trigger");
+
+    let err = run_native_at(&ws.project_root, &ws.database, "Rollback Test", false)
+        .expect_err("revision failure must abort project creation");
+    assert!(
+        err.contains("simulated_revision_failure"),
+        "unexpected error: {err}"
+    );
+
+    assert!(
+        !ws.project_root.join("00000017").exists(),
+        "project directory must be removed on rollback"
+    );
+    assert_eq!(
+        fs::read_to_string(ws.project_root.join("Index.md")).unwrap(),
+        index_before,
+        "Index.md must remain untouched on SQLite failure"
+    );
+    assert!(
+        ws.database.list_project_registry(false).unwrap().is_empty(),
+        "project_registry row must be rolled back"
+    );
+    let projects_count: i64 = ws
+        .database
+        .connection
+        .query_row("SELECT COUNT(*) FROM projects", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(projects_count, 0, "projects row must be rolled back");
 }

@@ -77,7 +77,7 @@
 
 {#if ctxMenu}
   {#key `${ctxMenu.kind}:${ctxMenu.x}:${ctxMenu.y}`}
-    <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+    <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
     <div
       class="tl-ctx-menu"
       style="left:{ctxMenu.x}px; top:{ctxMenu.y}px;"
@@ -517,7 +517,7 @@
   {#if ctxMenu.kind === 'track' && comp && transferSubOpen && transferAnchor}
     {@const trk = comp.tracks.find((t) => ctxMenu?.kind === 'track' && t.track_id === ctxMenu.trackId)}
     {@const otherComps = studio.compositions.filter((c) => c.composition_id !== comp?.composition_id)}
-    <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+    <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
     <div
       class="tl-ctx-menu tl-ctx-submenu"
       tabindex="-1"

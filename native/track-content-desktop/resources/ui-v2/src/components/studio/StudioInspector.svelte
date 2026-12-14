@@ -8,6 +8,7 @@
   import { studio } from '../../lib/studio.svelte';
   import { app } from '../../lib/state.svelte';
   import { motionWorkspace } from '../../lib/motionWorkspace.svelte';
+  import { workspaceLeases } from '../../lib/workspaceLeases.svelte';
 
   const comp = $derived(studio.activeComp);
   const fps = $derived(comp && comp.fps_den > 0 ? comp.fps_num / comp.fps_den : 30);
@@ -67,15 +68,32 @@
 
   function updateClip(patch: Record<string, unknown>): void {
     if (!selectedId) return;
+    if (app.activeProject.projectId) {
+      workspaceLeases.touchHumanActivity(app.activeProject.projectId, 'timeline_all', studio.activeCompId || '*');
+    }
     void studio.mutate('studio.composition.update_clip', { clipId: selectedId, ...patch });
   }
 
   function updateExtended(patch: Record<string, unknown>): void {
     if (!selectedId) return;
+    if (app.activeProject.projectId) {
+      workspaceLeases.touchHumanActivity(app.activeProject.projectId, 'timeline_all', studio.activeCompId || '*');
+    }
     void studio.updateClipExtended(selectedId, patch);
   }
 
+  let confirmMultiDelete = $state(false);
+  $effect(() => {
+    void selectedIds.length;
+    confirmMultiDelete = false;
+  });
+
   function deleteSelected(): void {
+    if (isMultiSelect && !confirmMultiDelete) {
+      confirmMultiDelete = true;
+      return;
+    }
+    confirmMultiDelete = false;
     void studio.deleteSelectedClip(false);
   }
 </script>
@@ -84,7 +102,11 @@
   {#if isMultiSelect}
     <span class="insp-flush-tab">Sélection ({selectedIds.length})</span>
     <button class="btn xs danger" title="Supprimer les clips sélectionnés" onclick={deleteSelected}>
-      <Icon name="trash" size={11} />
+      {#if confirmMultiDelete}
+        Confirmer ({selectedIds.length})
+      {:else}
+        <Icon name="trash" size={11} />
+      {/if}
     </button>
   {:else if selectedRef}
     <div class="insp-domain-tabs">
@@ -123,7 +145,9 @@
       style="width:100%; margin-top:8px;"
       onclick={deleteSelected}
     >
-      Supprimer les {selectedIds.length} clips sélectionnés
+      {confirmMultiDelete
+        ? `Confirmer (${selectedIds.length})`
+        : `Supprimer les ${selectedIds.length} clips sélectionnés`}
     </button>
   {:else if !selectedRef || !selectedId}
     <InspectorProjectDetails />
@@ -405,7 +429,7 @@
     color: var(--warning);
     padding: 4px 6px;
     border-radius: 5px;
-    background: rgba(245, 158, 11, 0.12);
+    background: var(--warning-soft);
   }
   .insp-hint {
     font-size: 10.5px;

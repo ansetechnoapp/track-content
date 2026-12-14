@@ -7,11 +7,13 @@
   import Sidebar from './components/Sidebar.svelte';
   import WorkPanel from './components/WorkPanel.svelte';
   import PopoverHost from './components/PopoverHost.svelte';
+  import JobsTrayPopover from './components/modals/JobsTrayPopover.svelte';
   import AsyncView from './components/AsyncView.svelte';
   import { app } from './lib/state.svelte';
   import { studio } from './lib/studio.svelte';
   import { browser } from './lib/browser.svelte';
   import { workspaceHub } from './lib/workspaceHub.svelte';
+  import { workspaceLeases } from './lib/workspaceLeases.svelte';
   import { creatorsRadar } from './lib/creatorsRadar.svelte';
   import { production } from './lib/production.svelte';
   import { ACTIVITY_DRAWER_ORDER } from './lib/activityBar';
@@ -173,6 +175,8 @@
           browser.call('browser.dock_overlay.set', { open: false });
         } else if (browser.sessionMenuOpen || browser.openPageMenuId !== null) {
           browser.closeTransientMenus();
+        } else if (workspaceLeases.jobsTrayOpen) {
+          workspaceLeases.closeJobsTray();
         } else if (app.popover) {
           app.closePopover();
         } else if (studio.expandedPreviewOpen) {
@@ -268,6 +272,7 @@
 </div>
 
 <PopoverHost />
+<JobsTrayPopover />
 {#if app.createModalOpen}
   <AsyncView loader={loadProjectCreateModal} compact />
 {/if}

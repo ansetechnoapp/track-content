@@ -6,6 +6,7 @@
   import TabEffects from '../TabEffects.svelte';
   import TabTemplate from '../TabTemplate.svelte';
   import TabSkills from '../TabSkills.svelte';
+  import StudioSkillModals from '../StudioSkillModals.svelte';
   import TabSequences from '../TabSequences.svelte';
   import MotionToolRail from './MotionToolRail.svelte';
   import MotionCanvasRibbon from './MotionCanvasRibbon.svelte';
@@ -23,6 +24,17 @@
   import '../../../styles/studio-stage-director.css';
   import { studio } from '../../../lib/studio.svelte';
   import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
+  import { workspaceLeases } from '../../../lib/workspaceLeases.svelte';
+
+  $effect(() => {
+    if (!studio.timelineDragActive || !activeProjectId) return;
+    const compId = studio.activeCompId || '*';
+    workspaceLeases.touchHumanActivity(activeProjectId, 'timeline_all', compId);
+    const timer = window.setInterval(() => {
+      workspaceLeases.touchHumanActivity(activeProjectId, 'timeline_all', compId);
+    }, 2000);
+    return () => window.clearInterval(timer);
+  });
 
   let rootHeight = $state(800);
   const bottomHeightPx = $derived(
@@ -30,18 +42,29 @@
   );
 
   function startVerticalResize(e: PointerEvent): void {
+    if (e.button !== 0) return;
     e.preventDefault();
+    const handleEl = e.currentTarget as HTMLElement | null;
+    try {
+      handleEl?.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if capture is unavailable
+    }
     const startY = e.clientY;
     const startH = bottomHeightPx;
     const onMove = (ev: PointerEvent) => {
       studio.setTimelineHeightOverride(Math.max(160, Math.min(520, startH + (startY - ev.clientY))));
     };
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      window.removeEventListener('blur', cleanup);
     };
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
+    window.addEventListener('blur', cleanup);
   }
 
   $effect(() => {
@@ -289,3 +312,5 @@
     {/if}
   </div>
 </div>
+
+<StudioSkillModals section="video_montage" />

@@ -243,6 +243,10 @@
           r="5.5"
           fill="var(--accent, #22b8cf)"
           class="motion-curve-handle"
+          role="slider"
+          aria-label="Point de contrôle P1"
+          aria-valuenow={Math.round(activeBezier[0] * 100)}
+          tabindex="0"
           onpointerdown={(e) => startHandleDrag(e, 'p1')}
         />
         <circle
@@ -251,6 +255,10 @@
           r="5.5"
           fill="var(--accent, #22b8cf)"
           class="motion-curve-handle"
+          role="slider"
+          aria-label="Point de contrôle P2"
+          aria-valuenow={Math.round(activeBezier[2] * 100)}
+          tabindex="0"
           onpointerdown={(e) => startHandleDrag(e, 'p2')}
         />
       {:else}

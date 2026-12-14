@@ -12,6 +12,38 @@ use serde_json::json;
 use std::time::{Duration, Instant};
 
 const MAX_TEXT_AUDIO_OPERATIONS: usize = 1_000;
+
+/// Auto-bail `Script` pour une commande CLI d'écriture texte et voix.
+#[cfg(not(test))]
+fn begin_script_write(
+    project_id: &str,
+    summary: &str,
+) -> Result<crate::workspace_leases::scoped::ScopedZoneLease, String> {
+    let (owner_id, owner_label) = crate::workspace_leases::scoped::resolve_cli_owner(
+        "cli_text_audio",
+        "Agent Script",
+    );
+    crate::workspace_leases::scoped::ScopedZoneLease::acquire(
+        crate::workspace_leases::LeaseAcquireRequest {
+            account_id: None,
+            project_id: project_id.to_owned(),
+            scope_kind: Some(crate::workspace_leases::LeaseScopeKind::Script),
+            resource_id: Some(project_id.to_owned()),
+            owner_kind: Some(crate::workspace_leases::LeaseOwnerKind::Agent),
+            owner_id,
+            owner_label,
+            owner_pid: Some(std::process::id()),
+            mode: None,
+            task_summary: summary.to_owned(),
+            ttl_ms: None,
+            progress_current: None,
+            progress_total: None,
+        },
+        None,
+        true,
+    )
+    .map_err(|error| error.message)
+}
 const DEFAULT_SCRIPT_PAGE_CHARS: usize = 12_000;
 const MAX_SCRIPT_PAGE_CHARS: usize = 50_000;
 
@@ -325,6 +357,9 @@ pub fn edit(request_path: &str) -> Result<(), String> {
     let mut store = StudioStore::open()?;
     let mut composition = find_composition(&store, &request.project_id, &request.composition_id)?;
     check_revision(&composition, request.expected_revision)?;
+    #[cfg(not(test))]
+    let _script_lease =
+        begin_script_write(&request.project_id, "Édition du texte et de la voix")?;
     let operation_results = composition.apply_text_audio_edits(&request.operations)?;
     let saved = store.save_composition(&composition)?;
     print_json(&json!({

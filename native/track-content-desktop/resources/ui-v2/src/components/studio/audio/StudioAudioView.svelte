@@ -4,6 +4,7 @@
   import AudioLeftPanel from './AudioLeftPanel.svelte';
   import AudioInspector from './AudioInspector.svelte';
   import AudioTimeline from './AudioTimeline.svelte';
+  import StudioSkillModals from '../StudioSkillModals.svelte';
   import { studio } from '../../../lib/studio.svelte';
   import { app } from '../../../lib/state.svelte';
   import ZoneLockShield from '../ZoneLockShield.svelte';
@@ -64,12 +65,19 @@
     return () => observer.disconnect();
   });
 
-  function startResize(edge: 'left' | 'right', event: MouseEvent): void {
+  function startResize(edge: 'left' | 'right', event: PointerEvent): void {
+    if (event.button !== 0) return;
     event.preventDefault();
+    const handleEl = event.currentTarget as HTMLElement | null;
+    try {
+      handleEl?.setPointerCapture(event.pointerId);
+    } catch {
+      // ignore if capture is unavailable
+    }
     const startX = event.clientX;
     const startLeft = widths.left;
     const startInspector = widths.inspector;
-    const onMove = (ev: MouseEvent) => {
+    const onMove = (ev: PointerEvent) => {
       const delta = ev.clientX - startX;
       if (edge === 'left') {
         audio.setColumnWidths(startLeft + delta, audio.inspectorWidthOverride);
@@ -77,27 +85,42 @@
         audio.setColumnWidths(audio.leftWidthOverride, startInspector - delta);
       }
     };
-    const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      window.removeEventListener('blur', cleanup);
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
+    window.addEventListener('blur', cleanup);
   }
 
-  function startTimelineResize(event: MouseEvent): void {
+  function startTimelineResize(event: PointerEvent): void {
+    if (event.button !== 0) return;
     event.preventDefault();
+    const handleEl = event.currentTarget as HTMLElement | null;
+    try {
+      handleEl?.setPointerCapture(event.pointerId);
+    } catch {
+      // ignore if capture is unavailable
+    }
     const startY = event.clientY;
     const startHeight = timelineHeight;
-    const onMove = (ev: MouseEvent) => {
+    const onMove = (ev: PointerEvent) => {
       audio.setTimelineHeight(startHeight + (startY - ev.clientY));
     };
-    const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      window.removeEventListener('blur', cleanup);
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
+    window.addEventListener('blur', cleanup);
   }
 
   function onKeydown(event: KeyboardEvent): void {
@@ -143,7 +166,7 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions a11y_no_noninteractive_element_interactions -->
+<!-- svelte-ignore a11y_no_static_element_interactions, a11y_no_noninteractive_element_interactions -->
 <div class="studio-root aa-root" bind:this={rootEl} onkeydown={onKeydown} tabindex="-1">
   {#if compact}
     <div class="studio-compact-bar">
@@ -188,7 +211,7 @@
         <div
           class="col-resizer right"
           title="Glisser pour redimensionner · Double-clic pour réinitialiser"
-          onmousedown={(event) => startResize('left', event)}
+          onpointerdown={(event) => startResize('left', event)}
           ondblclick={() => audio.setColumnWidths(null, audio.inspectorWidthOverride)}
         ></div>
       {/if}
@@ -210,7 +233,7 @@
         <div
           class="col-resizer left"
           title="Glisser pour redimensionner · Double-clic pour réinitialiser"
-          onmousedown={(event) => startResize('right', event)}
+          onpointerdown={(event) => startResize('right', event)}
           ondblclick={() => audio.setColumnWidths(audio.leftWidthOverride, null)}
         ></div>
       {/if}
@@ -229,7 +252,7 @@
     <div
       class="row-resizer"
       title="Glisser pour redimensionner la timeline · Double-clic pour réinitialiser"
-      onmousedown={startTimelineResize}
+      onpointerdown={startTimelineResize}
       ondblclick={() => audio.setTimelineHeight(null)}
     ></div>
   {/if}
@@ -245,72 +268,7 @@
   </div>
 </div>
 
-{#if studio.skillGuideModal}
-  <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
-  <div class="modal-scrim" onclick={() => (studio.skillGuideModal = null)}>
-    <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
-    <div class="modal-card wide" onclick={(e) => e.stopPropagation()}>
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-        <div>
-          <div class="panel-eyebrow">{studio.skillGuideModal.category_fr}</div>
-          <h2 style="margin:2px 0 0;">{studio.skillGuideModal.name_fr}</h2>
-        </div>
-        <button class="icon-btn" onclick={() => (studio.skillGuideModal = null)}>✕</button>
-      </div>
-      <pre class="skill-md mono">{studio.skillGuideModal.markdown_guide ||
-          studio.skillGuideModal.summary_fr}</pre>
-      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:10px;">
-        <button
-          class="btn sm"
-          onclick={() => {
-            if (studio.skillGuideModal)
-              void studio.copySkillPrompt(studio.skillGuideModal.id, 'audio');
-          }}
-        >
-          Copier la consigne
-        </button>
-      </div>
-    </div>
-  </div>
-{/if}
-
-{#if studio.skillEditModal}
-  <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
-  <div class="modal-scrim" onclick={() => (studio.skillEditModal = null)}>
-    <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
-    <div class="modal-card" onclick={(e) => e.stopPropagation()}>
-      <h2 style="margin:0 0 12px;">
-        {studio.skillEditModal.mode === 'edit'
-          ? 'Modifier le skill'
-          : 'Nouveau skill Audio & Voix'}
-      </h2>
-      <div style="display:flex; flex-direction:column; gap:8px;">
-        <input class="text-input" placeholder="Nom français" bind:value={studio.skillEditModal.item.name_fr} />
-        <input class="text-input" placeholder="Catégorie" bind:value={studio.skillEditModal.item.category_fr} />
-        <input class="text-input" placeholder="Résumé court" bind:value={studio.skillEditModal.item.summary_fr} />
-        <textarea class="text-area" rows="3" placeholder="Modèle de consigne agent…" bind:value={studio.skillEditModal.item.prompt_template_fr}></textarea>
-        <textarea class="text-area mono" rows="5" placeholder="Guide Markdown…" bind:value={studio.skillEditModal.item.markdown_guide}></textarea>
-      </div>
-      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
-        <button class="btn sm" onclick={() => (studio.skillEditModal = null)}>Annuler</button>
-        <button
-          class="btn sm primary"
-          onclick={() => {
-            if (studio.skillEditModal) {
-              void studio.saveSkill(
-                studio.skillEditModal.item,
-                studio.skillEditModal.mode === 'edit',
-                'audio',
-              );
-            }
-          }}
-        >
-          Enregistrer
-        </button>
-      </div>
-    </div>
-  </div>
-{/if}
+<StudioSkillModals section="audio" />
 
 <style>
   .aa-root {
@@ -355,15 +313,5 @@
     overflow: visible;
     display: flex;
     flex-direction: column;
-  }
-  .skill-md {
-    max-height: 320px;
-    overflow: auto;
-    background: var(--bg-app);
-    border-radius: 8px;
-    padding: 10px;
-    margin: 0;
-    font-size: 11.5px;
-    white-space: pre-wrap;
   }
 </style>

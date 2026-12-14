@@ -27,7 +27,7 @@
 
 <!-- Modale Marqueurs In/Out (`work_area.rs::draw_note_dialog`) -->
 {#if markerModalOpen}
-  <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
   <div class="modal-scrim" onclick={() => (markerModalOpen = false)}>
     <div class="modal-card" style="max-width:380px;" onclick={(e) => e.stopPropagation()}>
       <div class="modal-head">
@@ -59,7 +59,7 @@
 
 <!-- Modale Renommer Chronologie / Piste -->
 {#if renameModal}
-  <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
   <div class="modal-scrim" onclick={() => (renameModal = null)}>
     <div class="modal-card" style="max-width:360px;" onclick={(e) => e.stopPropagation()}>
       <div class="modal-head">
