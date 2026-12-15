@@ -94,6 +94,7 @@ mod tests {
             "resources/ui-v2/src/styles/planner-channel-plan.css",
             "src/agent_cli/editing_studio/stage_director.rs",
             "src/storage/maintenance.rs",
+            "src/storage/schema_migrations.rs",
             "src/agent_cli/storage.rs",
             "src/agent_registry/catalog_cli_stage.rs",
             "src/workspace_hub/mod.rs",

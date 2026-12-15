@@ -1506,7 +1506,7 @@ function Complete-Bundle {
     $state.lastBundle = $Context.ZipName
     $state.lastStatus = $Status
     Save-LegacyBridgeState -State $state
-    Invoke-BundlePruning -State $state
+    Invoke-BundlePruning -State $state | Out-Null
     Update-RepoPulse | Out-Null
     $script:BuildContext = $null
     $script:CurrentStage = "idle"
@@ -1604,7 +1604,7 @@ function Process-IncomingBundle {
             $State.lastStatus = "CONFLIT DETECTE"
             Save-LegacyBridgeState -State $State
             Add-BuildHistory -Bundle $ZipFile.Name -Sha $sha -Status "CONFLIT DETECTE" -DurationSec 0 -Mode "full" -FilesApplied 0 -Summary $summary
-            Invoke-BundlePruning -State $State
+            Invoke-BundlePruning -State $State | Out-Null
             Update-RepoPulse | Out-Null
             Write-BridgeStatus -RunState "idle" -Stage "idle" -ActiveScope $activeScope -SnapshotSha $State.lastSnapshotSha256 -LastBundle $State.lastBundle -LastStatus $State.lastStatus -FilesIncluded $script:FilesIncluded -ElapsedSec 0 -TailLines @()
             return

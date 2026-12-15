@@ -30,7 +30,7 @@ export interface CaptureStateOptions {
   popover?: PopoverKind | null;
   createModalOpen?: boolean;
   commandPaletteOpen?: boolean;
-  workspaceHubTab?: 'account' | 'channels' | 'members' | null;
+  workspaceHubTab?: 'account' | 'channels' | 'projects' | null;
   jobsTrayOpen?: boolean;
   clickText?: string | string[];
   clickSelector?: string | string[];

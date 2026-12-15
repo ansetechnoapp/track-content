@@ -3,6 +3,8 @@
 Audit basé sur l'index complet du dépôt (`1 514` fichiers indexés le `2026-12-05`).
 Exécution par lots atomiques SemVer sans casser la parité UI v2 ni les tests existants.
 
+> **Clôture au 2026-12-15 :** L'éradication `egui` (E1–E2), Agent-First (A1/S1–S2/U1/C1–C4), Stage Director (D1–D4), Multi-Chaînes/Autopilote/Planificateur/Skills (N1–N4, F1–F4, R1–R4), Voice Studio (V1–V2), Co-Édition (W1–W2), Studio UX (UX1–UX3) et l'extraction `src/storage/schema_migrations.rs` sont terminés (**0 fichier Rust > 200 Ko, 0 fichier UI v2 > 45 Ko, 0 warning Clippy, 0 erreur et 0 warning `svelte-check`**).
+
 ---
 
 ## 1. Inventaire du nettoyage intelligent (pollution disque & index)
@@ -28,13 +30,9 @@ Exécuter d'abord en simulation (`-DryRun`, actif par défaut), puis avec `-Appl
 | Fichier | Taille | Axe de découpage recommandé |
 | :--- | ---: | :--- |
 | `src/editing_studio/workspace/composition_editor.rs` | 482 Ko | Extraire édition de clips, sélection/snap, historique undo/redo et raccourcis en sous-modules sous `workspace/composition_editor/`. |
-| `src/app/editing_studio_composition_ui.rs` | 480 Ko | Extraire timeline, inspecteur, transport lecteur et modales (ou geler si UI v2 remplace `egui`). |
 | `src/editing_studio/timeline_edit.rs` | 377 Ko | Fusionner/renommer les lots (`timeline_edit_lot1.rs`, `lot2.rs`) en modules métiers : `split.rs`, `tracks.rs`, `keyframes.rs`, `variations.rs`, `sequences.rs`. |
 | `src/sites.rs` | 299 Ko | Déplacer l'état workspace navigateur, le routage commandes et les tests hors de `sites.rs` vers `src/sites/`. |
-| `src/app/editing_studio_script_visuals_ui.rs` | 281 Ko | Poursuivre l'extraction vers `editing_studio_script_visuals_ui/` (panneaux déjà amorcés). |
 | `src/storage.rs` | 275 Ko | Scinder en `storage/{schema.rs, projects.rs, runs.rs, settings.rs, artifacts.rs}`. |
-| `src/app/editing_studio_text_audio_ui.rs` | 239 Ko | Isoler timeline texte/audio, inspecteur et propositions dans un sous-dossier dédié. |
-| `src/app/app_state.rs` | 238 Ko | Extraire des sous-états cohérents (`ShellState`, `StudioUiState`, `BrowserUiState`, `DriveUiState`). |
 | `src/editing_studio/text_audio.rs` | 230 Ko | Séparer modèle de données, alignement/découpage et persistance. |
 
 ### B. Rust — Priorité 2 (100 – 200 Ko)
@@ -42,7 +40,7 @@ Exécuter d'abord en simulation (`-DryRun`, actif par défaut), puis avec `-Appl
   * `src/editing_studio/workspace/composition_render.rs` (134 Ko → `composition_render/{scope.rs, limits.rs}`, **v1.14.0**)
   * `src/migration.rs` (122 Ko → `migration/{d1_import.rs, browser_import.rs}`, **v1.14.1**)
   * `src/app/agent_runtime_state.rs` (126 Ko → `agent_runtime_state/{canvas_lease.rs, deferred_preview.rs}`, **v1.14.2**)
-* **Restants :** `src/dossiers.rs` (182 Ko), `src/editing_studio/native_playback/engine.rs` (154 Ko), `src/editing_studio/composition.rs` (151 Ko), `src/app/editing_studio_ui.rs` (141 Ko), `src/app/shell_ui.rs` (130 Ko), `src/editing_studio/design.rs` (130 Ko), `src/sites/flow_browser.rs` (129 Ko), `src/app/motion_support.rs` (124 Ko), `browser-runtime/src/host.rs` (120 Ko), `src/app.rs` (112 Ko).
+* **Restants :** `src/dossiers.rs` (182 Ko), `src/editing_studio/native_playback/engine.rs` (154 Ko), `src/editing_studio/composition.rs` (151 Ko), `src/editing_studio/design.rs` (130 Ko), `src/sites/flow_browser.rs` (129 Ko), `browser-runtime/src/host.rs` (120 Ko).
 
 ### C. Pont `ui_bridge` & Frontend UI v2 (`resources/ui-v2/src/`) — **100 % complété**
 | Fichier | État | Action de structuration |

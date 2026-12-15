@@ -10,8 +10,8 @@ impl Database {
             .connection
             .query_row(
                 "SELECT p.current_revision,r.revision,r.content_json FROM projects p
-             LEFT JOIN project_revisions r ON r.project_id=p.project_id AND r.revision=p.current_revision
-             WHERE p.project_id=?1 AND p.archived_at_ms IS NULL",
+                 LEFT JOIN project_revisions r ON r.project_id=p.project_id AND r.revision=p.current_revision
+                 WHERE p.project_id=?1 AND p.archived_at_ms IS NULL",
                 [project_id],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
@@ -118,8 +118,8 @@ impl Database {
         let current: Option<(String, i64, String, String)> = transaction
             .query_row(
                 "SELECT p.title,p.current_revision,p.source,r.content_json FROM projects p
-             JOIN project_revisions r ON r.project_id=p.project_id AND r.revision=p.current_revision
-             WHERE p.project_id=?1 AND p.archived_at_ms IS NULL",
+                 JOIN project_revisions r ON r.project_id=p.project_id AND r.revision=p.current_revision
+                 WHERE p.project_id=?1 AND p.archived_at_ms IS NULL",
                 [project_id],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
@@ -144,15 +144,15 @@ impl Database {
             && (operation.project_id != project_id
                 || expected_tool_id.is_some_and(|tool_id| operation.tool_id != tool_id)
                 || operation.status != "completed")
-            {
-                return Err(match expected_tool_id {
-                    Some(tool_id) => format!(
-                        "L’opération liée doit appartenir au même projet, au module {tool_id} et être terminée."
-                    ),
-                    None => "L’opération liée doit appartenir au même projet et être terminée."
-                        .to_owned(),
-                });
-            }
+        {
+            return Err(match expected_tool_id {
+                Some(tool_id) => format!(
+                    "L’opération liée doit appartenir au même projet, au module {tool_id} et être terminée."
+                ),
+                None => "L’opération liée doit appartenir au même projet et être terminée."
+                    .to_owned(),
+            });
+        }
         let current_value: Value = serde_json::from_str(&current_json)
             .map_err(|error| format!("La révision active ne peut pas être comparée : {error}"))?;
         if current_value == *content {
@@ -248,12 +248,12 @@ impl Database {
             return Ok(false);
         }
 
-        let existing_project: Option<(i64, Option<i64>)> = self
+        let existing_project: Option<(String, i64, Option<i64>)> = self
             .connection
             .query_row(
-                "SELECT current_revision, archived_at_ms FROM projects WHERE project_id=?1",
+                "SELECT title, current_revision, archived_at_ms FROM projects WHERE project_id=?1",
                 [project_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()
             .map_err(|error| format!("Impossible de vérifier projects : {error}"))?;
@@ -263,10 +263,23 @@ impl Database {
             .unwrap_or_default()
             .as_millis() as i64;
 
-        match existing_project {
-            Some((current_revision, archived_at_ms)) => {
+        let final_title = match existing_project {
+            Some((existing_title, current_revision, archived_at_ms)) => {
                 if current_revision != 1 || archived_at_ms.is_some() {
                     return Ok(false);
+                }
+                if existing_title.trim().is_empty() || existing_title == project_id {
+                    self.connection
+                        .execute(
+                            "UPDATE projects SET title=?2, updated_at_ms=?3 WHERE project_id=?1",
+                            params![project_id, title, now_ms],
+                        )
+                        .map_err(|error| {
+                            format!("Impossible de mettre à jour le titre du projet natif : {error}")
+                        })?;
+                    title.to_owned()
+                } else {
+                    existing_title
                 }
             }
             None => {
@@ -276,15 +289,16 @@ impl Database {
                         params![project_id, title, now_ms],
                     )
                     .map_err(|error| format!("Impossible d'insérer le projet natif : {error}"))?;
+                title.to_owned()
             }
-        }
+        };
 
         let content_json = serde_json::json!({
             "schemaVersion": 5,
             "revision": 1,
             "updatedAt": crate::media::now_iso8601(),
             "projectId": project_id,
-            "title": title,
+            "title": final_title,
             "capcutDrafts": [],
             "media": []
         });
@@ -294,7 +308,7 @@ impl Database {
         self.connection
             .execute(
                 "INSERT INTO project_revisions(project_id,revision,title,content_json,source,source_fingerprint,created_at_ms) VALUES(?1,1,?2,?3,'native',NULL,?4)",
-                params![project_id, title, raw_json, now_ms],
+                params![project_id, final_title, raw_json, now_ms],
             )
             .map_err(|error| format!("Impossible d'insérer la révision 1 : {error}"))?;
         Ok(true)
@@ -332,7 +346,7 @@ impl Database {
             .map_err(|error| format!("Impossible de vérifier projects : {error}"))?;
         if let Some((current_revision, source, archived_at_ms)) = existing_project
             && (current_revision != 1
-                || source.as_deref() != Some("native")
+                || !matches!(source.as_deref(), Some("native" | "registry"))
                 || archived_at_ms.is_some())
         {
             return Ok(false);
@@ -544,6 +558,46 @@ mod tests {
         let (revision, content) = database.load_project_revision("proj-0017").unwrap();
         assert_eq!(revision, 1);
         assert_eq!(content["projectId"], "proj-0017");
+
+        drop(database);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn ensure_native_initial_revision_from_registry_heals_registry_sourced_project_and_allows_save() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-rev1-registry-heal-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let mut database = Database::open_at(&root).unwrap();
+
+        database
+            .connection
+            .execute(
+                "INSERT INTO project_registry(folder_id,project_id,title,draft_id,archived,link_status,source_fingerprint,updated_at_ms)
+                 VALUES('00000017','proj-0017-reg','EP01 — ASML',NULL,0,'missing','0000',1)",
+                [],
+            )
+            .unwrap();
+        // Exact path hit by active-planner / studio when propagating from project_registry:
+        // inserts projects with source='registry' and current_revision=1 without a project_revisions row.
+        database.ensure_project_record("proj-0017-reg").unwrap();
+
+        assert!(
+            database
+                .ensure_native_initial_revision_from_registry("proj-0017-reg")
+                .unwrap()
+        );
+        let (revision, mut content) = database.load_project_revision("proj-0017-reg").unwrap();
+        assert_eq!(revision, 1);
+        assert_eq!(content["projectId"], "proj-0017-reg");
+        assert_eq!(content["title"], "EP01 — ASML");
+
+        content["media"] = json!([{"id": "m1"}]);
+        let next_rev = database
+            .save_project_revision("proj-0017-reg", 1, &content)
+            .unwrap();
+        assert_eq!(next_rev, 2);
 
         drop(database);
         fs::remove_dir_all(root).unwrap();
