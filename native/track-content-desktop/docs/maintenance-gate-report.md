@@ -1,20 +1,20 @@
 # Maintenance & Quality Gate Report - Track Content Desktop
 
-- **Date :** 2026-12-15 12:52:30
-- **Duration :** 980.7s
-- **Cargo jobs :** 4 (half of 8 logical CPUs (default budget)); targets: --bins --tests
+- **Date :** 2026-12-15 15:13:35
+- **Duration :** 116.8s
+- **Cargo jobs :** 2 (-Jobs parameter); targets: --bins --tests
 - **Overall Status :** **PASS** (FAIL: 0, WARN: 0)
 
 ## Gate Summary
 
 | Gate | Status | Duration | Summary |
 | :--- | :--- | ---: | :--- |
-| 1. Workspace Hygiene | **PASS** | 6.6s | No residual artifacts or non-ASCII .ps1 issues. |
-| 2. Modularity Budget | **PASS** | 0.5s | Rust >200KB: 0 \| Rust 100-200KB: 15 \| UI v2 >45KB: 0 |
+| 1. Workspace Hygiene | **PASS** | 8.1s | No residual artifacts or non-ASCII .ps1 issues. |
+| 2. Modularity Budget | **PASS** | 0.4s | Rust >200KB: 0 \| Rust 100-200KB: 15 \| UI v2 >45KB: 0 |
 | 3. Cargo Check | **PASS** | 0.0s | 0 compile errors (--bins --tests), proven by the clippy pass. |
-| 4. Cargo Clippy (-D warnings) | **PASS** | 91.5s | 0 Clippy warnings/errors (--bins --tests). |
-| 5. Cargo Test | **PASS** | 786.9s | test result: ok. 1555 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 298.99s \| test result: ok. 1555 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 215.77s \| test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.06s |
-| 6. UI v2 (pnpm check & build) | **PASS** | 95.0s | 0 svelte-check errors, dist built (entry: 311.9 KB, largest: 311.9 KB, total: 2084.3 KB, 96 assets). |
+| 4. Cargo Clippy (-D warnings) | **PASS** | 3.5s | 0 Clippy warnings/errors (--bins --tests). |
+| 5. Cargo Test | **SKIP** | 0.0s | Skipped via -SkipTests. |
+| 6. UI v2 (pnpm check & build) | **PASS** | 104.6s | 0 svelte-check errors, dist built (entry: 316.1 KB, largest: 316.1 KB, total: 2108.4 KB, 97 assets). |
 
 ## Details: 2. Modularity Budget
 

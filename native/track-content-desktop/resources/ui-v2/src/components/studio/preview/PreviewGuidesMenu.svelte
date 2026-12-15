@@ -50,7 +50,8 @@
   <button
     type="button"
     class="stage-combo mono"
-    title="Zoom de l’aperçu (Ctrl + Molette)"
+    aria-label="Zoom de l’aperçu"
+    title="Zoom de l’aperçu (Ctrl + Molette · 0 pour Zoom auto)"
     onclick={() => {
       zoomOpen = !zoomOpen;
       guidesOpen = false;

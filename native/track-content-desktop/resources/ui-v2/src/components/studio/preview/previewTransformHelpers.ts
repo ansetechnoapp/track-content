@@ -331,5 +331,5 @@ export const ZOOM_PRESETS = ['fit', 0.25, 0.5, 1, 1.5, 2] as const;
 export type ViewportZoomValue = 'fit' | number;
 
 export function formatZoomLabel(zoom: ViewportZoomValue): string {
-  return zoom === 'fit' ? 'Ajuster' : `${Math.round(zoom * 100)} %`;
+  return zoom === 'fit' ? 'Zoom auto' : `${Math.round(zoom * 100)} %`;
 }

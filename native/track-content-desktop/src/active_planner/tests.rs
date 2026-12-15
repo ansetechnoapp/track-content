@@ -952,3 +952,56 @@ fn small_agent_loop_completes_custom_multi_step_plan_and_validates_all_four_v1_s
         );
     }
 }
+
+#[test]
+fn sync_stage_from_planner_updates_autopilot_run_on_advance_and_block() {
+    let (mut store, root) = isolated();
+    plan_with_steps(
+        &mut store,
+        "proj-sync",
+        vec![
+            step("step_ideation", "ideation", None, Vec::new()),
+            step("step_audit", "benchmark_audit", None, Vec::new()),
+        ],
+    );
+
+    let report = store
+        .complete_step(
+            "proj-sync",
+            "step_ideation",
+            Some(&receipt("Idéation terminée", vec![], json!({}), json!({}))),
+        )
+        .expect("complete ideation step");
+    assert!(report.passed);
+
+    let run_after_advance = store
+        .autopilot
+        .status(Some("proj-sync"))
+        .expect("status after advance")
+        .active_run
+        .expect("run exists after advance");
+    assert_eq!(run_after_advance.current_stage, "benchmark_audit");
+    assert_eq!(run_after_advance.status, "running");
+
+    store
+        .block_step(
+            "proj-sync",
+            "step_audit",
+            Some(&json!({
+                "reason": "Validation humaine requise sur l'audit",
+                "requestDecision": true
+            })),
+        )
+        .expect("block audit step");
+
+    let run_after_block = store
+        .autopilot
+        .status(Some("proj-sync"))
+        .expect("status after block")
+        .active_run
+        .expect("run exists after block");
+    assert_eq!(run_after_block.current_stage, "benchmark_audit");
+    assert_eq!(run_after_block.status, "waiting_human");
+
+    let _ = std::fs::remove_dir_all(root);
+}

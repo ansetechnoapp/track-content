@@ -414,6 +414,12 @@ impl ActivePlannerStore {
         .map_err(database_error)?;
 
         tx.commit().map_err(database_error)?;
+
+        let _ = self.autopilot.sync_stage_from_planner(
+            &plan.project_id,
+            &step.phase,
+            Some("running"),
+        );
         if plan.status == "completed" {
             self.sync_channel_plan_item_status(
                 &plan,

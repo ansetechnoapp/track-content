@@ -153,6 +153,20 @@ impl ActivePlannerStore {
 
             let next = self.activate_following_step(&mut plan, &mut step)?;
 
+            if let Some(ref next_step) = next {
+                let _ = self.autopilot.sync_stage_from_planner(
+                    &plan.project_id,
+                    &next_step.phase,
+                    Some("running"),
+                );
+            } else if plan.status == "completed" {
+                let _ = self.autopilot.sync_stage_from_planner(
+                    &plan.project_id,
+                    "delivery",
+                    Some("completed"),
+                );
+            }
+
             Ok(StepCompletionReport {
                 passed: true,
 
@@ -180,6 +194,11 @@ impl ActivePlannerStore {
             plan.current_step_id = Some(step.step_id.clone());
             plan.updated_at_ms = now;
             self.save_plan(&plan)?;
+            let _ = self.autopilot.sync_stage_from_planner(
+                &plan.project_id,
+                &step.phase,
+                Some("waiting_human"),
+            );
             self.record_receipt(&plan, &step, attempt, "escalated", &request, &check_results)?;
             check_results.push(super::PlanCheckResult {
                 kind: "human_decision_requested".to_owned(),
@@ -530,6 +549,14 @@ impl ActivePlannerStore {
         self.save_step(&step)?;
 
         self.save_plan(&plan)?;
+
+        if step.status == "waiting_human" {
+            let _ = self.autopilot.sync_stage_from_planner(
+                &plan.project_id,
+                &step.phase,
+                Some("waiting_human"),
+            );
+        }
 
         let results = step.last_check_results.clone();
 

@@ -132,8 +132,21 @@
     }
   }
 
+  const effectiveStageId = $derived.by(() => {
+    const projectId = app.activeProject.projectId;
+    if (projectId && activePlanner.plan?.projectId === projectId) {
+      if (activePlanner.activeStep?.phase) return activePlanner.activeStep.phase;
+      if (activePlanner.plan.status === 'completed') return 'delivery';
+    }
+    const pending =
+      autopilot.pendingDecisions.find((card) => card.blocking) ??
+      autopilot.pendingDecisions[0];
+    if (pending?.stage) return pending.stage;
+    return autopilot.activeRun?.currentStage ?? '';
+  });
+
   function stageIndex(): number {
-    return stages.findIndex((stage) => stage.id === autopilot.activeRun?.currentStage);
+    return stages.findIndex((stage) => stage.id === effectiveStageId);
   }
 </script>
 
@@ -159,8 +172,8 @@
   <div class="run-status" class:waiting={autopilot.activeRun?.status === 'waiting_human'}>
     <span class="status-dot"></span>
     <strong>{statusLabel()}</strong>
-    {#if autopilot.activeRun?.currentStage}
-      <span class="current-stage">{stageLabels[autopilot.activeRun.currentStage] ?? autopilot.activeRun.currentStage}</span>
+    {#if effectiveStageId}
+      <span class="current-stage">{stageLabels[effectiveStageId as keyof typeof stageLabels] ?? effectiveStageId}</span>
     {/if}
   </div>
   <ol class="stage-list">

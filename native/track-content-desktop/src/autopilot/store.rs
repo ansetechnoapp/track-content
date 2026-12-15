@@ -533,6 +533,49 @@ impl AutopilotStore {
         usize::try_from(count).map_err(database_error)
     }
 
+    pub fn sync_stage_from_planner(
+        &self,
+        project_id: &str,
+        stage: &str,
+        status: Option<&str>,
+    ) -> AutopilotResult<()> {
+        if !AUTOPILOT_STAGES.contains(&stage) {
+            return Err(AutopilotError::new(
+                "invalid_stage",
+                "L’étape ne fait pas partie du workflow autopilote.",
+            ));
+        }
+        if let Some(status_value) = status
+            && !matches!(
+                status_value,
+                "running" | "waiting_human" | "paused" | "completed" | "failed"
+            )
+        {
+            return Err(AutopilotError::new(
+                "invalid_status",
+                "Le statut autopilote fourni est invalide.",
+            ));
+        }
+        let context = self.active_context(None)?;
+        let now = now_ms();
+        self.database
+            .connection
+            .execute(
+                "UPDATE autopilot_runs
+                 SET current_stage=?1, status=COALESCE(?2, status), updated_at_ms=?3
+                 WHERE project_id=?4 AND account_id=?5 AND channel_id=?6",
+                params![
+                    stage,
+                    status,
+                    now,
+                    project_id,
+                    context.account_id,
+                    context.channel_id
+                ],
+            )
+            .map_err(database_error)?;
+        Ok(())
+    }
 }
 
 pub(crate) fn ensure_run_scope(

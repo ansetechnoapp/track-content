@@ -10,15 +10,36 @@
 
   const plan = $derived(activePlanner.plan);
   const activeStep = $derived(activePlanner.activeStep);
+  const isPlanCompleted = $derived(
+    Boolean(plan) &&
+      (plan!.status === 'completed' ||
+        (activePlanner.totalCount > 0 && activePlanner.completedCount >= activePlanner.totalCount)),
+  );
+  const isWaitingHuman = $derived(
+    Boolean(plan) &&
+      (activePlanner.waitingHumanCount > 0 ||
+        plan!.status === 'waiting_human' ||
+        (activePlanner.summary?.pendingHumanCount ?? 0) > 0),
+  );
   const statusTone = $derived(
     !plan
       ? 'idle'
-      : activePlanner.waitingHumanCount > 0
+      : isWaitingHuman
         ? 'waiting'
-        : plan.status === 'completed'
+        : isPlanCompleted
           ? 'completed'
           : 'active',
   );
+  const subLabel = $derived.by(() => {
+    if (activeStep) return activeStep.title;
+    if (!plan) return 'Géré automatiquement par l’agent.';
+    if (isPlanCompleted) return 'Toutes les étapes sont traitées.';
+    if (isWaitingHuman) return 'Revue humaine requise ◆';
+    if (plan.status === 'paused' || plan.status === 'blocked') {
+      return 'Plan en pause — action requise';
+    }
+    return 'Chargement de l’étape…';
+  });
   const groups = $derived(
     PHASE_ORDER.map((phase) => ({
       phase,
@@ -92,14 +113,14 @@
     </button>
   </div>
 
-  {#if activeStep}
-    <div class="sapt-sub" title={activeStep.title}>{activeStep.title}</div>
-  {:else}
-    <div class="sapt-sub">{plan ? 'Toutes les étapes sont traitées.' : 'Géré automatiquement par l’agent.'}</div>
-  {/if}
+  <div class="sapt-sub" title={subLabel}>{subLabel}</div>
 
   <div class="sapt-bar" aria-hidden="true">
-    <div class="sapt-bar-fill" style="width:{activePlanner.progressPct}%"></div>
+    <div
+      class="sapt-bar-fill"
+      class:waiting={statusTone === 'waiting'}
+      style="width:{Math.min(100, Math.max(0, activePlanner.progressPct))}%"
+    ></div>
   </div>
 
   {#if expanded}
@@ -199,6 +220,7 @@
     overflow: hidden;
   }
   .sapt-bar-fill { height: 100%; background: var(--accent); transition: width 320ms var(--ease-smooth); }
+  .sapt-bar-fill.waiting { background: var(--warning); }
   .sapt-list {
     margin-top: 6px;
     max-height: 220px;

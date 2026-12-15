@@ -152,21 +152,52 @@ export function computeCanvasLayout(
   }
   const presentPhases = PHASE_ORDER.filter((phase) => (byPhase.get(phase) ?? []).length > 0);
 
-  const coreCenterX =
-    PADDING_X + Math.max(0, presentPhases.length * (PHASE_WIDTH + PHASE_GAP) - PHASE_GAP) / 2;
+  const POLE_ORDER: Record<string, number> = {
+    local_leaders: 0,
+    us_vanguard: 1,
+    rising_challengers: 2,
+  };
+  const visibleCreators = creators
+    .slice()
+    .sort((left, right) => {
+      const leftRank = POLE_ORDER[left.referenceTier ?? ''] ?? 3;
+      const rightRank = POLE_ORDER[right.referenceTier ?? ''] ?? 3;
+      if (leftRank !== rightRank) return leftRank - rightRank;
+      return left.title.localeCompare(right.title);
+    })
+    .slice(0, 18);
+
+  const MAX_PER_ROW = 6;
+  const STEP_X = CREATOR_WIDTH + 18;
+  const ROW_STEP_Y = CREATOR_HEIGHT + 16;
+  const rowCount = visibleCreators.length > 0 ? Math.ceil(visibleCreators.length / MAX_PER_ROW) : 0;
+  const perRow = rowCount > 0 ? Math.ceil(visibleCreators.length / rowCount) : 0;
+  const maxRowWidth = perRow > 0 ? (perRow - 1) * STEP_X + CREATOR_WIDTH : 0;
+
+  const coreCenterX = Math.max(
+    PADDING_X + Math.max(0, presentPhases.length * (PHASE_WIDTH + PHASE_GAP) - PHASE_GAP) / 2,
+    PADDING_X + maxRowWidth / 2,
+  );
 
   const creatorNodes: PlannerCreatorNode[] = [];
-  const visibleCreators = creators.slice(0, 10);
-  const arcSpan = Math.min(720, Math.max(360, visibleCreators.length * 132));
-  visibleCreators.forEach((creator, index) => {
-    const ratio = visibleCreators.length === 1 ? 0.5 : index / (visibleCreators.length - 1);
-    const x = coreCenterX - arcSpan / 2 + ratio * arcSpan - CREATOR_WIDTH / 2;
-    const lift = Math.sin(ratio * Math.PI) * 34;
-    const y = TOP_PADDING - lift;
-    creatorNodes.push({ id: creator.creatorId, creator, x, y, w: CREATOR_WIDTH, h: CREATOR_HEIGHT });
-  });
+  for (let row = 0; row < rowCount; row++) {
+    const rowItems = visibleCreators.slice(row * perRow, (row + 1) * perRow);
+    const rowSpan = (rowItems.length - 1) * STEP_X;
+    const rowStartX = coreCenterX - rowSpan / 2 - CREATOR_WIDTH / 2;
+    rowItems.forEach((creator, col) => {
+      const ratio = rowItems.length === 1 ? 0.5 : col / (rowItems.length - 1);
+      const lift = rowItems.length === 1 ? 0 : Math.sin(ratio * Math.PI) * 14;
+      const x = rowStartX + col * STEP_X;
+      const y = TOP_PADDING + row * ROW_STEP_Y - lift;
+      creatorNodes.push({ id: creator.creatorId, creator, x, y, w: CREATOR_WIDTH, h: CREATOR_HEIGHT });
+    });
+  }
 
-  const coreY = TOP_PADDING + CREATOR_HEIGHT + 58;
+  const lastRowBottom =
+    creatorNodes.length > 0
+      ? Math.max(...creatorNodes.map((node) => node.y + node.h))
+      : TOP_PADDING;
+  const coreY = lastRowBottom + 56;
   const coreNode: PlannerCoreNode = {
     id: 'niche_core',
     x: coreCenterX - CORE_WIDTH / 2,
@@ -243,7 +274,15 @@ export function computeCanvasLayout(
     };
   }
 
-  const contentWidth = Math.max(coreNode.x + coreNode.w + PADDING_X, coreCenterX + 420);
+  const creatorsRight =
+    creatorNodes.length > 0
+      ? Math.max(...creatorNodes.map((node) => node.x + node.w + PADDING_X))
+      : 0;
+  const contentWidth = Math.max(
+    coreNode.x + coreNode.w + PADDING_X,
+    coreCenterX + 420,
+    creatorsRight,
+  );
   const width =
     presentPhases.length > 0
       ? Math.max(

@@ -151,7 +151,8 @@
 
 .stage-tc-group {
   gap: 5px;
-  min-width: 0;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .stage-tc-btn {
@@ -310,6 +311,35 @@
   .stage-vol-slider,
   .stage-vu-meter,
   .stage-tc-dur {
+    display: none;
+  }
+}
+
+@container (max-width: 470px) {
+  .stage-tc-mode-btn,
+  .stage-transport-sep {
+    display: none;
+  }
+
+  .stage-transport {
+    padding: 0 6px;
+    gap: 4px;
+  }
+
+  .transport-controls {
+    gap: 1px;
+  }
+
+  .stage-transport .icon-btn {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+  }
+}
+
+@container (max-width: 390px) {
+  .stage-btn-secondary,
+  .stage-loop-btn {
     display: none;
   }
 }

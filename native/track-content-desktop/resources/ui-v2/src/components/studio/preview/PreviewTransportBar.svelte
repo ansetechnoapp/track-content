@@ -152,10 +152,10 @@
   </div>
 
   <div class="transport-controls">
-    <button type="button" class="icon-btn" title="Début (Home)" onclick={() => studio.seek(0)}>
+    <button type="button" class="icon-btn stage-btn-secondary" title="Début (Home)" onclick={() => studio.seek(0)}>
       <Icon name="skipStart" size={13} />
     </button>
-    <button type="button" class="icon-btn" title="Image précédente (←)" onclick={() => studio.stepFrame(-1)}>
+    <button type="button" class="icon-btn stage-btn-secondary" title="Image précédente (←)" onclick={() => studio.stepFrame(-1)}>
       <Icon name="stepBack" size={13} />
     </button>
     <button
@@ -167,10 +167,10 @@
     >
       <Icon name={studio.playing ? 'pause' : 'play'} size={13} />
     </button>
-    <button type="button" class="icon-btn" title="Image suivante (→)" onclick={() => studio.stepFrame(1)}>
+    <button type="button" class="icon-btn stage-btn-secondary" title="Image suivante (→)" onclick={() => studio.stepFrame(1)}>
       <Icon name="stepForward" size={13} />
     </button>
-    <button type="button" class="icon-btn" title="Arrêter et revenir au début" onclick={() => studio.stop()}>
+    <button type="button" class="icon-btn stage-btn-secondary" title="Arrêter et revenir au début" onclick={() => studio.stop()}>
       <Icon name="stop" size={12} />
     </button>
 
@@ -178,7 +178,7 @@
 
     <button
       type="button"
-      class="icon-btn stage-loop-btn"
+      class="icon-btn stage-loop-btn stage-loop-wrap"
       class:active={studio.loopMode !== 'off'}
       title={loopTooltip}
       onclick={() => studio.cycleLoopMode()}

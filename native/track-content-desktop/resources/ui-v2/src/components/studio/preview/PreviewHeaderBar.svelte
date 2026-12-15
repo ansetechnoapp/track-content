@@ -76,10 +76,10 @@
 
   const FORMAT_CHOICES: Array<'16:9' | '9:16'> = ['16:9', '9:16'];
   const FRAMING_CHOICES = [
-    { mode: 'fit', label: 'Ajuster' },
-    { mode: 'fill', label: 'Remplir' },
-    { mode: 'blur', label: 'Flou d’arrière-plan' },
-    { mode: 'solid_color', label: 'Couleur unie' },
+    { mode: 'fit', label: 'Entier', menuLabel: 'Entier (tout afficher)' },
+    { mode: 'fill', label: 'Remplir', menuLabel: 'Remplir' },
+    { mode: 'blur', label: 'Flou', menuLabel: 'Flou d’arrière-plan' },
+    { mode: 'solid_color', label: 'Fond uni', menuLabel: 'Couleur unie' },
   ] as const;
 
   const formatLabel = $derived.by(() => {
@@ -265,6 +265,7 @@
       <button
         type="button"
         class="stage-combo"
+        aria-label="Cadrage du média dans le cadre"
         title={framingTooltip}
         disabled={framingTargetIds.length === 0 || anyTargetTrackLocked}
         onclick={() => {
@@ -292,7 +293,7 @@
                 }
               }}
             >
-              <span>{choice.label}</span>
+              <span>{choice.menuLabel}</span>
             </button>
           {/each}
         </div>
