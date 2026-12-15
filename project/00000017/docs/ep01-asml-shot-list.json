@@ -1,0 +1,1400 @@
+{
+  "projectId": "projet-495c77b5-9bb0-400f-a755-23a2c328536b",
+  "compositionId": "1d522a55-9f88-4975-a2a2-df9bc4761917",
+  "totalDurationSec": 507.213,
+  "shotCount": 87,
+  "shots": [
+    {
+      "shotId": "S001",
+      "act": 1,
+      "beatIds": [
+        "B001",
+        "B002"
+      ],
+      "startUs": 0,
+      "endUs": 6062000,
+      "durationSec": 6.062,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "Un bâtiment discret à Veldhoven, aux Pays-Bas, tient entre ses mains l'avenir de chaque centre de données IA",
+      "assetTargetPath": "visuals/archives/s001.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "ddec5de2a5214b90757a8007dc506dc168b89825eb8291028fb1097c50b99d6e"
+    },
+    {
+      "shotId": "S002",
+      "act": 1,
+      "beatIds": [
+        "B003",
+        "B004"
+      ],
+      "startUs": 6062000,
+      "endUs": 12123000,
+      "durationSec": 6.061,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "de la planète. Une seule de ses machines coûte près de 380 millions de dollars, pèse environ 150",
+      "assetTargetPath": "visuals/diagrams/s002.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "f2eef3ae951bd3097894353cbea3a12484fa8781b362519ce896911911da2d55"
+    },
+    {
+      "shotId": "S003",
+      "act": 1,
+      "beatIds": [
+        "B005",
+        "B006"
+      ],
+      "startUs": 12123000,
+      "endUs": 18185000,
+      "durationSec": 6.062,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "tonnes et mobilise plusieurs avions cargo. Sans elle, Nvidia s'arrête, Apple bloque, et TSMC ne grave plus aucune",
+      "assetTargetPath": "visuals/archives/s003.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "b13e20815e6c63b310981a51d44488475f9b30ed49d3fc075df844c444f18486"
+    },
+    {
+      "shotId": "S004",
+      "act": 1,
+      "beatIds": [
+        "B007",
+        "B008"
+      ],
+      "startUs": 18185000,
+      "endUs": 24246000,
+      "durationSec": 6.061,
+      "medium": "stage_25d",
+      "visualPromptOrQuery": "puce de pointe. Comment une entreprise presque inconnue a-t-elle bâti le monopole le plus inviolable du XXIe siècle",
+      "assetTargetPath": "visuals/cards/s004.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "8218a3cc5ef361e4b6870ba8df39d56bd9e67868dfe4104e910bc47f4e58426d"
+    },
+    {
+      "shotId": "S005",
+      "act": 1,
+      "beatIds": [
+        "B009",
+        "B010"
+      ],
+      "startUs": 24246000,
+      "endUs": 29281000,
+      "durationSec": 5.035,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "? Prenez un instant pour regarder la hiérarchie apparente de",
+      "assetTargetPath": "visuals/diagrams/s005.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "99332f8c2b380208ce8720c512efbbf30d5acee051a0dce932de587b9df52858"
+    },
+    {
+      "shotId": "S006",
+      "act": 1,
+      "beatIds": [
+        "B011",
+        "B012"
+      ],
+      "startUs": 29281000,
+      "endUs": 35343000,
+      "durationSec": 6.062,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "l'intelligence artificielle. En surface, tout le monde connaît Nvidia, valorisée à plusieurs milliers de milliards de dollars pour",
+      "assetTargetPath": "visuals/archives/s006.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "65c81deb3dbf8037fae4ca32a8bd1b49c59d06bf5d742ab73d92d44c757ed53d"
+    },
+    {
+      "shotId": "S007",
+      "act": 1,
+      "beatIds": [
+        "B013",
+        "B014"
+      ],
+      "startUs": 35343000,
+      "endUs": 41404000,
+      "durationSec": 6.061,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "ses accélérateurs graphiques. Tout le monde connaît OpenAI, Google, Microsoft ou Apple, qui se disputent les meilleurs modèles",
+      "assetTargetPath": "visuals/diagrams/s007.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "f2812f651a20485a80a7025c2f018561a8e82f237aa6b0eafc177402bbf4a126"
+    },
+    {
+      "shotId": "S008",
+      "act": 1,
+      "beatIds": [
+        "B015",
+        "B016"
+      ],
+      "startUs": 41404000,
+      "endUs": 47466000,
+      "durationSec": 6.062,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "et les meilleurs processeurs. Un peu plus bas dans la chaîne, les initiés citent TSMC, le fondeur taïwanais",
+      "assetTargetPath": "visuals/archives/s008.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "59e8012d2a2b6c68a154c2d53bd101c08d8b1902fbea8e46d307d937f0e8ec9d"
+    },
+    {
+      "shotId": "S009",
+      "act": 1,
+      "beatIds": [
+        "B017",
+        "B018"
+      ],
+      "startUs": 47466000,
+      "endUs": 52501000,
+      "durationSec": 5.035,
+      "medium": "stage_25d",
+      "visualPromptOrQuery": "qui fabrique physiquement la quasi-totalité des puces les plus avancées au monde.",
+      "assetTargetPath": "visuals/cards/s009.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "e73f434bf2656aa18808790c79718208d1884774567c526a735d276ca51d6c7b"
+    },
+    {
+      "shotId": "S010",
+      "act": 1,
+      "beatIds": [
+        "B019",
+        "B020"
+      ],
+      "startUs": 52501000,
+      "endUs": 58563000,
+      "durationSec": 6.062,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "Mais sous TSMC, il existe une couche encore plus profonde, et encore plus étroite. Pour graver des transistors",
+      "assetTargetPath": "visuals/diagrams/s010.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "d5f468debd98f8e4836ffc804d0f50f270ba820365e9c71922f465c812553ac4"
+    },
+    {
+      "shotId": "S011",
+      "act": 1,
+      "beatIds": [
+        "B021",
+        "B022"
+      ],
+      "startUs": 58563000,
+      "endUs": 64624000,
+      "durationSec": 6.061,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "de quelques nanomètres sur une tranche de silicium, TSMC, Intel et Samsung ont tous besoin d'un seul et",
+      "assetTargetPath": "visuals/archives/s011.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "ac0c0b0385a362b3abde0fb4bc7510fcd562c59dda6bc8c074ba23a5d8050628"
+    },
+    {
+      "shotId": "S012",
+      "act": 1,
+      "beatIds": [
+        "B023",
+        "B024"
+      ],
+      "startUs": 64624000,
+      "endUs": 70686000,
+      "durationSec": 6.062,
+      "medium": "stage_25d",
+      "visualPromptOrQuery": "même type d'équipement : une machine de lithographie extrême ultraviolet, ou EUV. Et sur la planète entière, une",
+      "assetTargetPath": "visuals/cards/s012.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "0861b9dbd1c92e3a394860d4049cc3a2e7ef32ad720edf90a72aab3997487ee2"
+    },
+    {
+      "shotId": "S013",
+      "act": 1,
+      "beatIds": [
+        "B025",
+        "B026"
+      ],
+      "startUs": 70686000,
+      "endUs": 75721000,
+      "durationSec": 5.035,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "seule entreprise sait la concevoir et l'assembler. Elle s'appelle ASML.",
+      "assetTargetPath": "visuals/archives/s013.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "e8113cf587804070441132ca60ba04f39a1bd5ac2683ef6bd32605925021e4ad"
+    },
+    {
+      "shotId": "S014",
+      "act": 1,
+      "beatIds": [
+        "B027",
+        "B028"
+      ],
+      "startUs": 75721000,
+      "endUs": 81783000,
+      "durationSec": 6.062,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "Ce monopole n'est pas un simple avantage commercial. C'est un goulot d'étranglement physique absolu. Si Veldhoven cesse d'expédier",
+      "assetTargetPath": "visuals/diagrams/s014.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "f4d8cd7f742a4f8b058102684807061a78e51a96ebdc5e4398439536212b8688"
+    },
+    {
+      "shotId": "S015",
+      "act": 1,
+      "beatIds": [
+        "B029",
+        "B030"
+      ],
+      "startUs": 81783000,
+      "endUs": 87844000,
+      "durationSec": 6.061,
+      "medium": "stage_25d",
+      "visualPromptOrQuery": "ses systèmes ou d'assurer leur maintenance, la loi de Moore s'arrête net. Les puces de génération suivante, celles",
+      "assetTargetPath": "visuals/cards/s015.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "2047ba28945dda73da709d30c1cbccce8be7ecce835ecbaa5453d4ab05d3c764"
+    },
+    {
+      "shotId": "S016",
+      "act": 1,
+      "beatIds": [
+        "B031",
+        "B032"
+      ],
+      "startUs": 87844000,
+      "endUs": 93906000,
+      "durationSec": 6.062,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "qui entraînent les grands modèles de langage et alimentent les serveurs mondiaux, deviennent impossibles à produire à l'échelle",
+      "assetTargetPath": "visuals/archives/s016.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "a29a3e0759c5bd50681cdd95ba86af9dc612069180e031a22df0f04f86fd58e9"
+    },
+    {
+      "shotId": "S017",
+      "act": 1,
+      "beatIds": [
+        "B033",
+        "B034"
+      ],
+      "startUs": 93906000,
+      "endUs": 98941000,
+      "durationSec": 5.035,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "industrielle. Mais alors, comment une telle situation est-elle possible ?",
+      "assetTargetPath": "visuals/diagrams/s017.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "c90c25520b0ae0a5b8bdcbd74ae70a9ffa653ce86f968ce8ed18962ca6bb5ed2"
+    },
+    {
+      "shotId": "S018",
+      "act": 1,
+      "beatIds": [
+        "B035",
+        "B036"
+      ],
+      "startUs": 98941000,
+      "endUs": 105003000,
+      "durationSec": 6.062,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "Pourquoi aucun géant américain, japonais ou chinois n'a-t-il réussi à copier cette machine, malgré des dizaines de milliards",
+      "assetTargetPath": "visuals/archives/s018.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "da00f62f79a7bb056d71c4956e8116fba7ec91eae091f15628c73fec8cbd11c3"
+    },
+    {
+      "shotId": "S019",
+      "act": 1,
+      "beatIds": [
+        "B037",
+        "B038"
+      ],
+      "startUs": 105003000,
+      "endUs": 111064000,
+      "durationSec": 6.061,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "de dollars investis et des enjeux de souveraineté nationale ? Pour le comprendre, il faut remonter quarante ans",
+      "assetTargetPath": "visuals/diagrams/s019.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "61bca9c68ae8923b396babebf274838edac2ae1570fd5df774eb8192034f99a7"
+    },
+    {
+      "shotId": "S020",
+      "act": 1,
+      "beatIds": [
+        "B039",
+        "B040"
+      ],
+      "startUs": 111064000,
+      "endUs": 116789000,
+      "durationSec": 5.725,
+      "medium": "stage_25d",
+      "visualPromptOrQuery": "en arrière, dans un hangar préfabriqué aux Pays-Bas. En 1984, le marché des équipements de lithographie est",
+      "assetTargetPath": "visuals/cards/s020.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "b9deb2eedaecf161fd5d7ce1d02bb890d23184c19ce08bb91c46303ee08c968f"
+    },
+    {
+      "shotId": "S021",
+      "act": 2,
+      "beatIds": [
+        "B041",
+        "B042"
+      ],
+      "startUs": 116789000,
+      "endUs": 122850000,
+      "durationSec": 6.061,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "dominé par les géants japonais Nikon et Canon, ainsi que par des acteurs américains bien établis. Aux Pays-Bas,",
+      "assetTargetPath": "visuals/archives/s021.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "c6332435807e44e3d0a35c247dfb6e12bd2d2bef284e80e36469ea85961f70d0"
+    },
+    {
+      "shotId": "S022",
+      "act": 2,
+      "beatIds": [
+        "B043",
+        "B044"
+      ],
+      "startUs": 122850000,
+      "endUs": 128912000,
+      "durationSec": 6.062,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "Philips décide de créer une coentreprise modeste avec ASM International. L'entité s'appelle ASM Lithography. Ses premiers bureaux sont",
+      "assetTargetPath": "visuals/diagrams/s022.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "78a23bf56cdbaa17a16ac80aa6332858d2a6ccbd2adbb9b7c4e363ee6728a575"
+    },
+    {
+      "shotId": "S023",
+      "act": 2,
+      "beatIds": [
+        "B045",
+        "B046"
+      ],
+      "startUs": 128912000,
+      "endUs": 133947000,
+      "durationSec": 5.035,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "installés dans un bâtiment préfabriqué sans prestige, à côté d'une usine Philips à Eindhoven.",
+      "assetTargetPath": "visuals/archives/s023.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "be2bd373fed95b257c69e0b97d529ad0ac18fb75e3b175d9ec644e361ddef0f6"
+    },
+    {
+      "shotId": "S024",
+      "act": 2,
+      "beatIds": [
+        "B047",
+        "B048"
+      ],
+      "startUs": 133947000,
+      "endUs": 140009000,
+      "durationSec": 6.062,
+      "medium": "stage_25d",
+      "visualPromptOrQuery": "À l'époque, personne ne parie sur ce nouvel entrant. Les budgets sont serrés, les clients sont rares, et",
+      "assetTargetPath": "visuals/cards/s024.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "a77ff185acc8d85e877fc9b629c2edebc17e099452be769e8c3836e7afb452b8"
+    },
+    {
+      "shotId": "S025",
+      "act": 2,
+      "beatIds": [
+        "B049",
+        "B050"
+      ],
+      "startUs": 140009000,
+      "endUs": 146070000,
+      "durationSec": 6.061,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "les concurrents japonais disposent d'une intégration verticale impressionnante. Mais cette faiblesse de départ va forcer ASML à inventer",
+      "assetTargetPath": "visuals/diagrams/s025.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "8dfe4c7766ce0d1724dc1176f87c75df5eb76d67596205ee323c7c6624d8681c"
+    },
+    {
+      "shotId": "S026",
+      "act": 2,
+      "beatIds": [
+        "B051",
+        "B052"
+      ],
+      "startUs": 146070000,
+      "endUs": 151795000,
+      "durationSec": 5.725,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "un modèle industriel radicalement différent : l'orchestration ouverte. Plutôt que de tout fabriquer en interne, ASML choisit",
+      "assetTargetPath": "visuals/archives/s026.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "11bdeffcc0c57905bfc4989bc41c83ae7b8ddaa0ef1916f4682271222ac60c78"
+    },
+    {
+      "shotId": "S027",
+      "act": 2,
+      "beatIds": [
+        "B053",
+        "B054"
+      ],
+      "startUs": 151795000,
+      "endUs": 157857000,
+      "durationSec": 6.062,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "de ne produire qu'une fraction des composants. Son véritable métier devient l'architecture système, l'intégration extrême et la coordination",
+      "assetTargetPath": "visuals/diagrams/s027.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "a38c030b83066d2de7a5142963bcaee7e73244539191e68ece5604c2b494a579"
+    },
+    {
+      "shotId": "S028",
+      "act": 2,
+      "beatIds": [
+        "B055",
+        "B056"
+      ],
+      "startUs": 157857000,
+      "endUs": 163918000,
+      "durationSec": 6.061,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "d'un réseau mondial de spécialistes irremplaçables. En Allemagne, ZEISS SMT conçoit les systèmes optiques et les miroirs. Toujours",
+      "assetTargetPath": "visuals/archives/s028.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "f66df8c66ebbfb14f9f544b9543768c474292cfe46ba7df1e7949d28c90ae780"
+    },
+    {
+      "shotId": "S029",
+      "act": 2,
+      "beatIds": [
+        "B057",
+        "B058"
+      ],
+      "startUs": 163918000,
+      "endUs": 169980000,
+      "durationSec": 6.062,
+      "medium": "stage_25d",
+      "visualPromptOrQuery": "en Allemagne, TRUMPF fournit les lasers industriels de très haute puissance. Aux États-Unis, Cymer — que ASML finira",
+      "assetTargetPath": "visuals/cards/s029.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "bc754b116ece7e9c0895afd59fbd4c4fd67a0a0f19d0b372a57370fc51061f6d"
+    },
+    {
+      "shotId": "S030",
+      "act": 2,
+      "beatIds": [
+        "B059",
+        "B060"
+      ],
+      "startUs": 169980000,
+      "endUs": 175704000,
+      "durationSec": 5.724,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "par racheter — développe la source de lumière. Ce réseau de co-développement crée une barrière à l'entrée",
+      "assetTargetPath": "visuals/diagrams/s030.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "f8f6a1e88743528fb329c5ef6341c3e079070b17e3ff8bb7030cdaf1096b19b9"
+    },
+    {
+      "shotId": "S031",
+      "act": 2,
+      "beatIds": [
+        "B061",
+        "B062"
+      ],
+      "startUs": 175704000,
+      "endUs": 181766000,
+      "durationSec": 6.062,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "invisible : copier ASML ne revient pas à copier une usine, mais à recréer simultanément des décennies de",
+      "assetTargetPath": "visuals/archives/s031.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "630386dfeb1a8c03e70ed38a6620b76856afb90e1a463d960ac6efd25259e1c6"
+    },
+    {
+      "shotId": "S032",
+      "act": 2,
+      "beatIds": [
+        "B063",
+        "B064"
+      ],
+      "startUs": 181766000,
+      "endUs": 186801000,
+      "durationSec": 5.035,
+      "medium": "stage_25d",
+      "visualPromptOrQuery": "savoir-faire optique, laser, mécatronique et logiciel répartis sur plusieurs continents.",
+      "assetTargetPath": "visuals/cards/s032.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "50cc4fc99c075dabf2bdbbab451bdac54d7c9049b9eebc6920f6c7e54079ca82"
+    },
+    {
+      "shotId": "S033",
+      "act": 2,
+      "beatIds": [
+        "B065",
+        "B066"
+      ],
+      "startUs": 186801000,
+      "endUs": 192863000,
+      "durationSec": 6.062,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "Et c'est précisément cette architecture qui rend possible la lithographie EUV, une prouesse physique qui semble tout droit",
+      "assetTargetPath": "visuals/archives/s033.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "1a8e781e8084131f7828a66267fc6c9f77de4d442bf7dd02b49c56943f251979"
+    },
+    {
+      "shotId": "S034",
+      "act": 2,
+      "beatIds": [
+        "B067",
+        "B068"
+      ],
+      "startUs": 192863000,
+      "endUs": 197898000,
+      "durationSec": 5.035,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "sortie de la science-fiction. Voici comment fonctionne cette machine en moins de quarante-cinq secondes.",
+      "assetTargetPath": "visuals/diagrams/s034.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "158442d0b1aea84dc44cb5b65ebedae222db45dde32dcd3283c2a4360ac325f9"
+    },
+    {
+      "shotId": "S035",
+      "act": 2,
+      "beatIds": [
+        "B069",
+        "B070"
+      ],
+      "startUs": 197898000,
+      "endUs": 203960000,
+      "durationSec": 6.062,
+      "medium": "stage_25d",
+      "visualPromptOrQuery": "Pour graver des motifs microscopiques, la lumière classique ne suffit plus : sa longueur d'onde est trop large.",
+      "assetTargetPath": "visuals/cards/s035.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "96c08aaaded7d5a6abd9c6ea12ed1d10bdf168018649b96e625e21cc4b250f7f"
+    },
+    {
+      "shotId": "S036",
+      "act": 2,
+      "beatIds": [
+        "B071",
+        "B072"
+      ],
+      "startUs": 203960000,
+      "endUs": 210021000,
+      "durationSec": 6.061,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "Il faut donc produire une lumière extrême ultraviolet de 13,5 nanomètres. À l'intérieur de la machine, un générateur",
+      "assetTargetPath": "visuals/archives/s036.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "da17f30c5b428c7ded4243f2a32a446b74a9648b52b98be48ee0ae4f162b4d16"
+    },
+    {
+      "shotId": "S037",
+      "act": 2,
+      "beatIds": [
+        "B073",
+        "B074"
+      ],
+      "startUs": 210021000,
+      "endUs": 216083000,
+      "durationSec": 6.062,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "projette cinquante mille gouttelettes d'étain fondu par seconde dans le vide. Chaque gouttelette est frappée deux fois par",
+      "assetTargetPath": "visuals/diagrams/s037.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "b9d1b2fc778fd39c430d7166a342c005b8dafac9ec028123d34ae3baa7234239"
+    },
+    {
+      "shotId": "S038",
+      "act": 2,
+      "beatIds": [
+        "B075",
+        "B076"
+      ],
+      "startUs": 216083000,
+      "endUs": 222144000,
+      "durationSec": 6.061,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "un laser CO2 ultra-puissant : une première impulsion l'aplatit, la seconde la vaporise en un plasma brûlant qui",
+      "assetTargetPath": "visuals/archives/s038.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "9bc6f4ed8907b04e91761be1e1820e68dbddda6eaa8fa1fcba05c1a0c10370e0"
+    },
+    {
+      "shotId": "S039",
+      "act": 2,
+      "beatIds": [
+        "B077",
+        "B078"
+      ],
+      "startUs": 222144000,
+      "endUs": 228206000,
+      "durationSec": 6.062,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "émet cette lumière EUV. Comme l'air absorberait immédiatement cette lumière, tout se déroule sous vide poussé. Et comme",
+      "assetTargetPath": "visuals/diagrams/s039.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "65de6b08ae2ed02ca6913f0784e6c32bac7abd5cfd6b2e6645ce5dd8d7fb7927"
+    },
+    {
+      "shotId": "S040",
+      "act": 2,
+      "beatIds": [
+        "B079",
+        "B080"
+      ],
+      "startUs": 228206000,
+      "endUs": 234267000,
+      "durationSec": 6.061,
+      "medium": "stage_25d",
+      "visualPromptOrQuery": "aucune lentille en verre ne peut la laisser passer, la lumière est guidée par une série de miroirs",
+      "assetTargetPath": "visuals/cards/s040.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "ce20ab0ddc3fb35f1097e7f27cb0f7431d12ad81ad31665d278b556d9eb8b857"
+    },
+    {
+      "shotId": "S041",
+      "act": 2,
+      "beatIds": [
+        "B081",
+        "B082"
+      ],
+      "startUs": 234267000,
+      "endUs": 240329000,
+      "durationSec": 6.062,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "ZEISS si lisses que, s'ils avaient la taille de l'Allemagne, la plus haute bosse ne dépasserait pas un",
+      "assetTargetPath": "visuals/archives/s041.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "00cc08f623dc6a095aa093d3aca5bbda076052ccac8e7a66b93e8c9a0b72ae48"
+    },
+    {
+      "shotId": "S042",
+      "act": 2,
+      "beatIds": [
+        "B083",
+        "B084"
+      ],
+      "startUs": 240329000,
+      "endUs": 245364000,
+      "durationSec": 5.035,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "millimètre. Résultat : un faisceau d'une précision nanométrique vient imprimer",
+      "assetTargetPath": "visuals/diagrams/s042.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "1d5cb234de26429c0d2765ff02a7a2427ca1903b2a66bb7d10c2a973f6e27525"
+    },
+    {
+      "shotId": "S043",
+      "act": 2,
+      "beatIds": [
+        "B085",
+        "B086"
+      ],
+      "startUs": 245364000,
+      "endUs": 251426000,
+      "durationSec": 6.062,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "des milliards de transistors sur une tranche de silicium qui se déplace à toute vitesse, avec une précision",
+      "assetTargetPath": "visuals/archives/s043.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "e32567d732a479c27e9c349a9e2a117f724e865de9dacb61d9e728db00fa4d3c"
+    },
+    {
+      "shotId": "S044",
+      "act": 2,
+      "beatIds": [
+        "B087",
+        "B088"
+      ],
+      "startUs": 251426000,
+      "endUs": 257487000,
+      "durationSec": 6.061,
+      "medium": "stage_25d",
+      "visualPromptOrQuery": "de l'ordre de la fraction de nanomètre. C'est cette chorégraphie, répétée des milliers de fois par heure, qui",
+      "assetTargetPath": "visuals/cards/s044.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "5adbe7c8acce8167a375da523c293744371ce5280545ca80d6481ed2c06458d6"
+    },
+    {
+      "shotId": "S045",
+      "act": 2,
+      "beatIds": [
+        "B089",
+        "B090"
+      ],
+      "startUs": 257487000,
+      "endUs": 263212000,
+      "durationSec": 5.725,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "transforme du sable purifié en processeur d'intelligence artificielle. Mais entre l'idée théorique et la machine fiable en",
+      "assetTargetPath": "visuals/diagrams/s045.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "625fb5ac37878c58e0db216244520f5905223851ee952473ad7578cc9c5654b9"
+    },
+    {
+      "shotId": "S046",
+      "act": 2,
+      "beatIds": [
+        "B091",
+        "B092"
+      ],
+      "startUs": 263212000,
+      "endUs": 269273000,
+      "durationSec": 6.061,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "usine, le chemin a failli tuer ASML. Comment l'entreprise a-t-elle financé une technologie que tout le monde jugeait",
+      "assetTargetPath": "visuals/archives/s046.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "5caa1de82a5d8530ff272861bef068f5ae068765d3c5a6151546d658acd41998"
+    },
+    {
+      "shotId": "S047",
+      "act": 2,
+      "beatIds": [
+        "B093",
+        "B094"
+      ],
+      "startUs": 269273000,
+      "endUs": 274662000,
+      "durationSec": 5.389,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "impossible pendant plus de quinze ans ? Au début des années 2000, la lithographie EUV ressemble",
+      "assetTargetPath": "visuals/diagrams/s047.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "7fe43910c9883a82fc8753305005d317660bee9ccceea2bff9f13d02908efa8c"
+    },
+    {
+      "shotId": "S048",
+      "act": 3,
+      "beatIds": [
+        "B095",
+        "B096"
+      ],
+      "startUs": 274662000,
+      "endUs": 280723000,
+      "durationSec": 6.061,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "à un gouffre financier sans fond. Les retards s'accumulent, la puissance des sources lumineuses reste insuffisante, et de",
+      "assetTargetPath": "visuals/archives/s048.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "7502f1d98fd15d10aae8bf27073743f3450d8da8a75fcd7f4c95fd993ddf82d7"
+    },
+    {
+      "shotId": "S049",
+      "act": 3,
+      "beatIds": [
+        "B097",
+        "B098"
+      ],
+      "startUs": 280723000,
+      "endUs": 286785000,
+      "durationSec": 6.062,
+      "medium": "stage_25d",
+      "visualPromptOrQuery": "nombreux ingénieurs du secteur pensent que la technologie n'atteindra jamais le rendement nécessaire pour une production de masse.",
+      "assetTargetPath": "visuals/cards/s049.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "a475eeb0405a0d4157ddfdbbd8fc4e2494acc87601fd782baf22e5db6dc681e8"
+    },
+    {
+      "shotId": "S050",
+      "act": 3,
+      "beatIds": [
+        "B099",
+        "B100"
+      ],
+      "startUs": 286785000,
+      "endUs": 291820000,
+      "durationSec": 5.035,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "Nikon et Canon finissent par ralentir ou abandonner la course à l'EUV.",
+      "assetTargetPath": "visuals/diagrams/s050.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "93b4f2b6e9786ef91326288f15772584ee1e1ee39f3027789b00979ee7cf56da"
+    },
+    {
+      "shotId": "S051",
+      "act": 3,
+      "beatIds": [
+        "B101",
+        "B102"
+      ],
+      "startUs": 291820000,
+      "endUs": 297881000,
+      "durationSec": 6.061,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "ASML, au contraire, s'entête. Mais en 2012, le coût de développement dépasse les capacités d'un seul équipementier européen.",
+      "assetTargetPath": "visuals/archives/s051.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "8dac6ccb08356a280e236948ec6b923820ad855c1b146596a825e15ffc44aef1"
+    },
+    {
+      "shotId": "S052",
+      "act": 3,
+      "beatIds": [
+        "B103",
+        "B104"
+      ],
+      "startUs": 297881000,
+      "endUs": 303943000,
+      "durationSec": 6.062,
+      "medium": "stage_25d",
+      "visualPromptOrQuery": "C'est là qu'intervient l'un des accords les plus révélateurs de l'histoire industrielle moderne. Intel, TSMC et Samsung —",
+      "assetTargetPath": "visuals/cards/s052.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "0112d1c3e818a3ecb7dfaf9d89861ff2a378f7100edefc5e87e80efac98711d0"
+    },
+    {
+      "shotId": "S053",
+      "act": 3,
+      "beatIds": [
+        "B105",
+        "B106"
+      ],
+      "startUs": 303943000,
+      "endUs": 310004000,
+      "durationSec": 6.061,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "pourtant rivaux féroces sur le marché des puces — décident d'investir ensemble plusieurs milliards d'euros directement dans le",
+      "assetTargetPath": "visuals/archives/s053.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "6c255b2d66f3956384ae83f076f6a684ea2603fb33fee6c7ea6c4e1009bfe530"
+    },
+    {
+      "shotId": "S054",
+      "act": 3,
+      "beatIds": [
+        "B107",
+        "B108"
+      ],
+      "startUs": 310004000,
+      "endUs": 315040000,
+      "durationSec": 5.036,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "capital et la R&D d'ASML. Leur calcul est simple : aucun des trois ne",
+      "assetTargetPath": "visuals/diagrams/s054.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "28eb6336dfbc27ca0047d9c5793b214fed7c009ec24aeb3bdab268cdc561f857"
+    },
+    {
+      "shotId": "S055",
+      "act": 3,
+      "beatIds": [
+        "B109",
+        "B110"
+      ],
+      "startUs": 315040000,
+      "endUs": 321101000,
+      "durationSec": 6.061,
+      "medium": "stage_25d",
+      "visualPromptOrQuery": "peut se permettre de voir la technologie EUV échouer. En cofinançant ASML, ils sécurisent leur propre avenir, mais",
+      "assetTargetPath": "visuals/cards/s055.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "252d47976791b137014045aeebf82d23328031856dbbbb2123e2fa048d58f248"
+    },
+    {
+      "shotId": "S056",
+      "act": 3,
+      "beatIds": [
+        "B111",
+        "B112"
+      ],
+      "startUs": 321101000,
+      "endUs": 327163000,
+      "durationSec": 6.062,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "ils verrouillent aussi, de fait, le monopole du fournisseur néerlandais. À partir du milieu des années 2010, les",
+      "assetTargetPath": "visuals/archives/s056.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "a6b5a247da52025723188cf5c46dcf27101ad4a0b174e7276e4dd9952ce8b3fb"
+    },
+    {
+      "shotId": "S057",
+      "act": 3,
+      "beatIds": [
+        "B113",
+        "B114"
+      ],
+      "startUs": 327163000,
+      "endUs": 333224000,
+      "durationSec": 6.061,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "premières machines EUV entrent en production commerciale. Chaque système se vend autour de 150 à 200 millions de",
+      "assetTargetPath": "visuals/diagrams/s057.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "ad5adb49eb20f67b2eac5529eded4d33d2a4bd79dadf21a7a814f63494af1b8c"
+    },
+    {
+      "shotId": "S058",
+      "act": 3,
+      "beatIds": [
+        "B115",
+        "B116"
+      ],
+      "startUs": 333224000,
+      "endUs": 338260000,
+      "durationSec": 5.036,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "dollars, et la demande explose. Et ASML ne s'arrête pas là. Aujourd'hui, l'entreprise déploie",
+      "assetTargetPath": "visuals/archives/s058.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "af7720542b7ebd8cbbf42e7cbb253fc383596873a51cc0a9f0b34f15fe622d15"
+    },
+    {
+      "shotId": "S059",
+      "act": 3,
+      "beatIds": [
+        "B117",
+        "B118"
+      ],
+      "startUs": 338260000,
+      "endUs": 344321000,
+      "durationSec": 6.061,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "la génération suivante : le **High-NA EUV**. Le prix unitaire grimpe aux alentours de 380 millions de dollars.",
+      "assetTargetPath": "visuals/diagrams/s059.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "c3ae1024577bc25f23db7f6020550582cbc9e3fc2102693e7d5b99c9ed76fd5e"
+    },
+    {
+      "shotId": "S060",
+      "act": 3,
+      "beatIds": [
+        "B119",
+        "B120"
+      ],
+      "startUs": 344321000,
+      "endUs": 350383000,
+      "durationSec": 6.062,
+      "medium": "stage_25d",
+      "visualPromptOrQuery": "La machine pèse environ 150 tonnes et nécessite plusieurs avions cargo et des dizaines de camions pour être",
+      "assetTargetPath": "visuals/cards/s060.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "891d93d63e536bc7b652af5015413d05d0dfbb60ebcc7c4a4aa7f0c967aa5784"
+    },
+    {
+      "shotId": "S061",
+      "act": 3,
+      "beatIds": [
+        "B121",
+        "B122"
+      ],
+      "startUs": 350383000,
+      "endUs": 356444000,
+      "durationSec": 6.061,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "acheminée chez Intel ou TSMC. Avec le High-NA EUV, ASML verrouille son avance technologique pour la prochaine décennie.",
+      "assetTargetPath": "visuals/archives/s061.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "fd6242da6fb1c0af6a9583374b6275f3e2f3e2709475e4b5d5bbcbc4b8e98b07"
+    },
+    {
+      "shotId": "S062",
+      "act": 3,
+      "beatIds": [
+        "B123",
+        "B124"
+      ],
+      "startUs": 356444000,
+      "endUs": 362506000,
+      "durationSec": 6.062,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "Mais cette position unique a transformé une entreprise d'ingénierie néerlandaise en arme géopolitique de premier plan. À partir",
+      "assetTargetPath": "visuals/diagrams/s062.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "6cb6273d70bbf8f4587e90381fa6961d62bd49180fc65c533fad674a71e89c32"
+    },
+    {
+      "shotId": "S063",
+      "act": 3,
+      "beatIds": [
+        "B125",
+        "B126"
+      ],
+      "startUs": 362506000,
+      "endUs": 368567000,
+      "durationSec": 6.061,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "de 2019, sous la pression des États-Unis, le gouvernement des Pays-Bas bloque l'exportation des machines EUV vers la",
+      "assetTargetPath": "visuals/archives/s063.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "506498a54c0ed605baad29ed0a0a8b0b16cafa71ad0739689e588d91cb119645"
+    },
+    {
+      "shotId": "S064",
+      "act": 3,
+      "beatIds": [
+        "B127",
+        "B128"
+      ],
+      "startUs": 368567000,
+      "endUs": 374629000,
+      "durationSec": 6.062,
+      "medium": "stage_25d",
+      "visualPromptOrQuery": "Chine. Puis, en 2023 et 2024, les restrictions s'étendent progressivement aux systèmes DUV les plus avancés et à",
+      "assetTargetPath": "visuals/cards/s064.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "ba47c10f4af621da7289beb26da0e99d4757c5d25010b18ef237e7fbc6e1c6f2"
+    },
+    {
+      "shotId": "S065",
+      "act": 3,
+      "beatIds": [
+        "B129",
+        "B130"
+      ],
+      "startUs": 374629000,
+      "endUs": 379664000,
+      "durationSec": 5.035,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "certains contrats de maintenance. Pour la première fois, l'accès à une seule entreprise",
+      "assetTargetPath": "visuals/diagrams/s065.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "046cc7460d6d0dab1767ab3b54aad638ee95f94e9d03561a849e558ae56ab536"
+    },
+    {
+      "shotId": "S066",
+      "act": 3,
+      "beatIds": [
+        "B131",
+        "B132"
+      ],
+      "startUs": 379664000,
+      "endUs": 385726000,
+      "durationSec": 6.062,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "privée européenne devient un sujet de sécurité nationale entre Washington, La Haye et Pékin. La Chine investit massivement",
+      "assetTargetPath": "visuals/archives/s066.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "e9716261678fe9a3487076d30ef57c3011fddac0497c57404a04b479f8d1de4e"
+    },
+    {
+      "shotId": "S067",
+      "act": 3,
+      "beatIds": [
+        "B133",
+        "B134"
+      ],
+      "startUs": 385726000,
+      "endUs": 391787000,
+      "durationSec": 6.061,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "pour tenter de développer ses propres alternatives, mais rattraper un écosystème bâti sur quarante ans avec ZEISS et",
+      "assetTargetPath": "visuals/diagrams/s067.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "74ab2df6d1ee701048ac6e8f083e89ebc7c85f991d188571003563be6d194683"
+    },
+    {
+      "shotId": "S068",
+      "act": 3,
+      "beatIds": [
+        "B135",
+        "B136"
+      ],
+      "startUs": 391787000,
+      "endUs": 396822000,
+      "durationSec": 5.035,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "TRUMPF reste un défi titanesque. Reste une question essentielle : comment ce monopole se",
+      "assetTargetPath": "visuals/archives/s068.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "2f202555f025db2f14f81288f12ff05a34b0ddf2fdd21cf6e9424930a2292821"
+    },
+    {
+      "shotId": "S069",
+      "act": 3,
+      "beatIds": [
+        "B137",
+        "B138"
+      ],
+      "startUs": 396822000,
+      "endUs": 401858000,
+      "durationSec": 5.036,
+      "medium": "stage_25d",
+      "visualPromptOrQuery": "traduit-il concrètement dans les comptes d'ASML, et quelles sont ses vraies faiblesses ?",
+      "assetTargetPath": "visuals/cards/s069.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "79bb8a66baaab18fc1a5128bec8ee2f0e9e3925508df5c0b2bb8a89552d73fa9"
+    },
+    {
+      "shotId": "S070",
+      "act": 4,
+      "beatIds": [
+        "B139",
+        "B140"
+      ],
+      "startUs": 401858000,
+      "endUs": 407919000,
+      "durationSec": 6.061,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "Sur le plan financier, ASML ne se contente pas de vendre des machines hors de prix. Son modèle",
+      "assetTargetPath": "visuals/diagrams/s070.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "c7bbe1b624f23261f53c68db7ab0e9b22b909b1320bc6ab14418fa45df175d2e"
+    },
+    {
+      "shotId": "S071",
+      "act": 4,
+      "beatIds": [
+        "B141",
+        "B142"
+      ],
+      "startUs": 407919000,
+      "endUs": 413981000,
+      "durationSec": 6.062,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "économique repose sur une double rente. D'abord, la vente des systèmes de lithographie, dont le carnet de commandes",
+      "assetTargetPath": "visuals/archives/s071.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "3776e59757a90ee018c4ccdd4b69a5d1399608912174cb3460953b5cf9ade807"
+    },
+    {
+      "shotId": "S072",
+      "act": 4,
+      "beatIds": [
+        "B143",
+        "B144"
+      ],
+      "startUs": 413981000,
+      "endUs": 420042000,
+      "durationSec": 6.061,
+      "medium": "stage_25d",
+      "visualPromptOrQuery": "se chiffre en dizaines de milliards d'euros. Ensuite, et surtout, les revenus récurrents : maintenance sur site, mises",
+      "assetTargetPath": "visuals/cards/s072.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "c1a0b19b910ac84ac4b02f96f9cf88f12d9b74feab025845849f00aba5903192"
+    },
+    {
+      "shotId": "S073",
+      "act": 4,
+      "beatIds": [
+        "B145",
+        "B146"
+      ],
+      "startUs": 420042000,
+      "endUs": 426104000,
+      "durationSec": 6.062,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "à jour logicielles, pièces d'usure et optimisation des rendements pendant toute la durée de vie des usines, qui",
+      "assetTargetPath": "visuals/archives/s073.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "a536bde1d5e751b3b35c285b5e454e67437f7eb880938f926db48e0e056a5a35"
+    },
+    {
+      "shotId": "S074",
+      "act": 4,
+      "beatIds": [
+        "B147",
+        "B148"
+      ],
+      "startUs": 426104000,
+      "endUs": 431492000,
+      "durationSec": 5.388,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "s'étend souvent sur vingt à trente ans. Plus les fondeurs installent de machines ASML, plus la",
+      "assetTargetPath": "visuals/diagrams/s074.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "6b35a5f62cdbd16391d363c387901c1b6a31560e616870f2b4518dd4cf5f714e"
+    },
+    {
+      "shotId": "S075",
+      "act": 4,
+      "beatIds": [
+        "B149",
+        "B150"
+      ],
+      "startUs": 431492000,
+      "endUs": 437553000,
+      "durationSec": 6.061,
+      "medium": "stage_25d",
+      "visualPromptOrQuery": "base installée génère des revenus prévisibles et à forte marge. C'est un effet de cliquet industriel : chaque",
+      "assetTargetPath": "visuals/cards/s075.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "243a32b449e0150d326520c6779b24c29bc8fc094d7665318e47bc0f955dfa29"
+    },
+    {
+      "shotId": "S076",
+      "act": 4,
+      "beatIds": [
+        "B151",
+        "B152"
+      ],
+      "startUs": 437553000,
+      "endUs": 442589000,
+      "durationSec": 5.036,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "nouvelle génération de puces rend l'écosystème encore plus difficile à remplacer.",
+      "assetTargetPath": "visuals/archives/s076.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "e3cef4596e05473646f33b3aa745fbe8cb639b9fe3fb41c063225c05573f22c5"
+    },
+    {
+      "shotId": "S077",
+      "act": 4,
+      "beatIds": [
+        "B153",
+        "B154"
+      ],
+      "startUs": 442589000,
+      "endUs": 448650000,
+      "durationSec": 6.061,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "Pour autant, ce monopole n'est pas sans risques. D'abord, la concentration client est extrême : TSMC, Samsung et",
+      "assetTargetPath": "visuals/diagrams/s077.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "cc2ac669b3fcca95fce6cd920b140ac7d6987924c7ad1aeced8adb32892e3837"
+    },
+    {
+      "shotId": "S078",
+      "act": 4,
+      "beatIds": [
+        "B155",
+        "B156"
+      ],
+      "startUs": 448650000,
+      "endUs": 454712000,
+      "durationSec": 6.062,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "Intel représentent à eux seuls une part massive du chiffre d'affaires. Si l'un d'eux ralentit ses investissements, l'onde",
+      "assetTargetPath": "visuals/archives/s078.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "634274f9f8f40fb6dc3fba36b62f5b6be2e99d2189185c45c625d954d47c547a"
+    },
+    {
+      "shotId": "S079",
+      "act": 4,
+      "beatIds": [
+        "B157",
+        "B158"
+      ],
+      "startUs": 454712000,
+      "endUs": 460773000,
+      "durationSec": 6.061,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "de choc est immédiate. Ensuite, ASML dépend entièrement de ses fournisseurs critiques, à commencer par ZEISS pour les",
+      "assetTargetPath": "visuals/diagrams/s079.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "069adbf652f74ed437af5e5a7ae94dcd997185821116749a3d4ae2b9f9c037e3"
+    },
+    {
+      "shotId": "S080",
+      "act": 4,
+      "beatIds": [
+        "B159",
+        "B160"
+      ],
+      "startUs": 460773000,
+      "endUs": 466835000,
+      "durationSec": 6.062,
+      "medium": "stage_25d",
+      "visualPromptOrQuery": "optiques. Enfin, la pression géopolitique et les restrictions d'exportation vers la Chine ferment l'accès à un marché immense,",
+      "assetTargetPath": "visuals/cards/s080.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "187030262c5a644d64e617b068ccb0573f28efec851610da2c6220dfeb330aaa"
+    },
+    {
+      "shotId": "S081",
+      "act": 4,
+      "beatIds": [
+        "B161",
+        "B162"
+      ],
+      "startUs": 466835000,
+      "endUs": 471870000,
+      "durationSec": 5.035,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "tout en accélérant les efforts chinois pour bâtir une filière parallèle.",
+      "assetTargetPath": "visuals/archives/s081.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "dff930dffd3bf174b63034856d64da43b30f614100e490c8714464e0f3e3f5e3"
+    },
+    {
+      "shotId": "S082",
+      "act": 4,
+      "beatIds": [
+        "B163",
+        "B164"
+      ],
+      "startUs": 471870000,
+      "endUs": 477932000,
+      "durationSec": 6.062,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "Malgré ces tensions, la leçon stratégique d'ASML reste limpide. Dans une ruée vers l'or — ici la ruée",
+      "assetTargetPath": "visuals/diagrams/s082.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "0c0d2b4d00049d475dab926e8bc1403c3371ecae14ed9c0637656a9761db9a49"
+    },
+    {
+      "shotId": "S083",
+      "act": 4,
+      "beatIds": [
+        "B165",
+        "B166"
+      ],
+      "startUs": 477932000,
+      "endUs": 483993000,
+      "durationSec": 6.061,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "vers l'intelligence artificielle — les plus grands empires ne sont pas toujours ceux qui vendent l'or, ni même",
+      "assetTargetPath": "visuals/archives/s083.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "3906b9148c58b15e93e83c150bd9fb3ead29d0c089370e83a2c592c054955fd9"
+    },
+    {
+      "shotId": "S084",
+      "act": 4,
+      "beatIds": [
+        "B167",
+        "B168"
+      ],
+      "startUs": 483993000,
+      "endUs": 490055000,
+      "durationSec": 6.062,
+      "medium": "stage_25d",
+      "visualPromptOrQuery": "ceux qui creusent le plus vite. Les empires les plus durables sont ceux qui contrôlent l'unique outil impossible",
+      "assetTargetPath": "visuals/cards/s084.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "39b3d63173b72f4c8380c60a895efbaf7eec4db10e590b7e2a471ebf176fc65e"
+    },
+    {
+      "shotId": "S085",
+      "act": 4,
+      "beatIds": [
+        "B169",
+        "B170"
+      ],
+      "startUs": 490055000,
+      "endUs": 495090000,
+      "durationSec": 5.035,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "à remplacer. Sans les miroirs de ZEISS, les lasers de TRUMPF",
+      "assetTargetPath": "visuals/diagrams/s085.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "aab9445dc967fc3be7e31251d32d31d1c903bcb78b16199da3f981c27d42a900"
+    },
+    {
+      "shotId": "S086",
+      "act": 4,
+      "beatIds": [
+        "B171",
+        "B172"
+      ],
+      "startUs": 495090000,
+      "endUs": 501151000,
+      "durationSec": 6.061,
+      "medium": "archive_broll",
+      "visualPromptOrQuery": "et l'orchestration de Veldhoven, aucun algorithme d'IA ne pourrait franchir le mur physique du silicium. ASML n'est pas",
+      "assetTargetPath": "visuals/archives/s086.png",
+      "cameraMove": "callout_highlight",
+      "sha256": "6492c0e9884c9b56739e565da19bb197a50fa01dff35e8bc6be31d5c9fe9fd3f"
+    },
+    {
+      "shotId": "S087",
+      "act": 4,
+      "beatIds": [
+        "B173",
+        "B174"
+      ],
+      "startUs": 501151000,
+      "endUs": 507213000,
+      "durationSec": 6.062,
+      "medium": "motion_vector",
+      "visualPromptOrQuery": "une simple entreprise européenne de matériel : c'est la clé de voûte silencieuse de toute l'économie numérique mondiale.",
+      "assetTargetPath": "visuals/diagrams/s087.png",
+      "cameraMove": "punch_in_zoom",
+      "sha256": "c9ed902bbafc4c55d1af283a240b80895b7a7674ffd44c2173287e2c92649775"
+    }
+  ]
+}
