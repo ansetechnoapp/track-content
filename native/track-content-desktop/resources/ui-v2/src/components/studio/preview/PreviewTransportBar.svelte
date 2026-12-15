@@ -109,221 +109,223 @@
 <svelte:window onpointerdown={handleWindowPointerDown} onkeydown={handleWindowKeydown} />
 
 <footer class="stage-transport" class:is-compact={compactMode}>
-  <div class="transport-controls stage-tc-group">
-    {#if editingTc}
-      <input
-        use:focusSelect
-        type="text"
-        class="stage-tc-input mono"
-        aria-label="Saisir un timecode"
-        bind:value={tcDraft}
-        onkeydown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            commitTc();
-          } else if (e.key === 'Escape') {
-            e.preventDefault();
-            cancelTc();
-          }
-        }}
-        onblur={cancelTc}
-      />
-    {:else}
-      <button
-        type="button"
-        class="stage-tc-btn mono"
-        title="Cliquer pour saisir un timecode"
-        onclick={startEditTc}
-      >
-        {formatTimecodeDisplay(studio.playheadUs, fps, studio.timecodeDisplayMode)}
-      </button>
-    {/if}
-    <button
-      type="button"
-      class="stage-tc-mode-btn mono"
-      title="Basculer Timecode / Images"
-      onclick={() => studio.toggleTimecodeDisplayMode()}
-    >
-      {studio.timecodeDisplayMode === 'timecode' ? 'TC' : 'Img'}
-    </button>
-    <span class="stage-tc-dur mono muted">
-      / {formatTimecodeDisplay(studio.durationUs, fps, studio.timecodeDisplayMode)}
-    </span>
-  </div>
-
-  <div class="transport-controls">
-    <button type="button" class="icon-btn stage-btn-secondary" title="Début (Home)" onclick={() => studio.seek(0)}>
-      <Icon name="skipStart" size={13} />
-    </button>
-    <button type="button" class="icon-btn stage-btn-secondary" title="Image précédente (←)" onclick={() => studio.stepFrame(-1)}>
-      <Icon name="stepBack" size={13} />
-    </button>
-    <button
-      type="button"
-      class="icon-btn"
-      class:active={studio.playing}
-      title={studio.playing ? 'Mettre en pause (Espace)' : 'Lire (Espace)'}
-      onclick={() => studio.togglePlay()}
-    >
-      <Icon name={studio.playing ? 'pause' : 'play'} size={13} />
-    </button>
-    <button type="button" class="icon-btn stage-btn-secondary" title="Image suivante (→)" onclick={() => studio.stepFrame(1)}>
-      <Icon name="stepForward" size={13} />
-    </button>
-    <button type="button" class="icon-btn stage-btn-secondary" title="Arrêter et revenir au début" onclick={() => studio.stop()}>
-      <Icon name="stop" size={12} />
-    </button>
-
-    <span class="stage-transport-sep" aria-hidden="true"></span>
-
-    <button
-      type="button"
-      class="icon-btn stage-loop-btn stage-loop-wrap"
-      class:active={studio.loopMode !== 'off'}
-      title={loopTooltip}
-      onclick={() => studio.cycleLoopMode()}
-    >
-      <Icon name="repeat" size={13} />
-      {#if studio.loopMode === 'work_area'}
-        <span class="stage-loop-badge">I/O</span>
-      {/if}
-    </button>
-
-    <button
-      type="button"
-      class="stage-speed-btn mono"
-      class:active={studio.playbackRate !== 1}
-      title="Vitesse de lecture (J / K / L)"
-      onclick={cycleSpeed}
-    >
-      {studio.playbackRate}×
-    </button>
-  </div>
-
-  <div class="transport-controls" style="gap:5px;">
-    <button
-      type="button"
-      class="icon-btn"
-      class:active={studio.montageSoloMuted}
-      title="Couper / activer le son de l’aperçu (Maj+M)"
-      onclick={() => studio.toggleMasterMuted()}
-    >
-      <Icon name={studio.montageSoloMuted ? 'volumeOff' : 'volume'} size={13} />
-    </button>
-
-    {#if !compactMode}
-      <input
-        type="range"
-        class="stage-vol-slider"
-        min="0"
-        max="1"
-        step="0.05"
-        aria-label="Volume d’aperçu"
-        value={studio.masterVolume}
-        oninput={(e) => studio.setMasterVolume(Number(e.currentTarget.value))}
-      />
-      <div class="stage-vu-meter" title="Niveau audio master">
-        <div
-          class="stage-vu-fill {vuColorClass}"
-          style="width: {Math.round(vuLevel * 100)}%"
-        ></div>
-      </div>
-      <button
-        type="button"
-        class="stage-mon-pill"
-        class:active={studio.monitorMono}
-        title="Écoute mono"
-        onclick={() => studio.toggleMonitorMono()}
-      >
-        M
-      </button>
-      <button
-        type="button"
-        class="stage-mon-pill"
-        class:active={studio.monitorDim}
-        title="Atténuation d’écoute (−12 dB)"
-        onclick={() => studio.toggleMonitorDim()}
-      >
-        Dim
-      </button>
-    {/if}
-
-    {#if !expandedMode && expandedTimeline}
-      <div class="stage-pop-anchor" bind:this={panelAnchorEl}>
+  <div class="stage-transport-inner">
+    <div class="transport-controls stage-tc-group">
+      {#if editingTc}
+        <input
+          use:focusSelect
+          type="text"
+          class="stage-tc-input mono"
+          aria-label="Saisir un timecode"
+          bind:value={tcDraft}
+          onkeydown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              commitTc();
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              cancelTc();
+            }
+          }}
+          onblur={cancelTc}
+        />
+      {:else}
         <button
           type="button"
-          class="icon-btn"
-          title="Choisir les panneaux du montage"
-          onclick={() => (panelMenuOpen = !panelMenuOpen)}
+          class="stage-tc-btn mono"
+          title="Cliquer pour saisir un timecode"
+          onclick={startEditTc}
         >
-          <Icon name="views" size={13} />
+          {formatTimecodeDisplay(studio.playheadUs, fps, studio.timecodeDisplayMode)}
         </button>
-        {#if panelMenuOpen}
-          <div class="stage-dropdown stage-dropdown-up" style="width:196px;">
-            <div class="menu-section-label">Panneaux</div>
-            <div class="menu-sep"></div>
-            {#each PANEL_MENU_ITEMS as item (item.tab)}
+      {/if}
+      <button
+        type="button"
+        class="stage-tc-mode-btn mono"
+        title="Basculer Timecode / Images"
+        onclick={() => studio.toggleTimecodeDisplayMode()}
+      >
+        {studio.timecodeDisplayMode === 'timecode' ? 'TC' : 'Img'}
+      </button>
+      <span class="stage-tc-dur mono muted">
+        / {formatTimecodeDisplay(studio.durationUs, fps, studio.timecodeDisplayMode)}
+      </span>
+    </div>
+
+    <div class="transport-controls">
+      <button type="button" class="icon-btn stage-btn-secondary" title="Début (Home)" onclick={() => studio.seek(0)}>
+        <Icon name="skipStart" size={13} />
+      </button>
+      <button type="button" class="icon-btn stage-btn-secondary" title="Image précédente (←)" onclick={() => studio.stepFrame(-1)}>
+        <Icon name="stepBack" size={13} />
+      </button>
+      <button
+        type="button"
+        class="icon-btn"
+        class:active={studio.playing}
+        title={studio.playing ? 'Mettre en pause (Espace)' : 'Lire (Espace)'}
+        onclick={() => studio.togglePlay()}
+      >
+        <Icon name={studio.playing ? 'pause' : 'play'} size={13} />
+      </button>
+      <button type="button" class="icon-btn stage-btn-secondary" title="Image suivante (→)" onclick={() => studio.stepFrame(1)}>
+        <Icon name="stepForward" size={13} />
+      </button>
+      <button type="button" class="icon-btn stage-btn-secondary" title="Arrêter et revenir au début" onclick={() => studio.stop()}>
+        <Icon name="stop" size={12} />
+      </button>
+
+      <span class="stage-transport-sep" aria-hidden="true"></span>
+
+      <button
+        type="button"
+        class="icon-btn stage-loop-btn stage-loop-wrap"
+        class:active={studio.loopMode !== 'off'}
+        title={loopTooltip}
+        onclick={() => studio.cycleLoopMode()}
+      >
+        <Icon name="repeat" size={13} />
+        {#if studio.loopMode === 'work_area'}
+          <span class="stage-loop-badge">I/O</span>
+        {/if}
+      </button>
+
+      <button
+        type="button"
+        class="stage-speed-btn mono"
+        class:active={studio.playbackRate !== 1}
+        title="Vitesse de lecture (J / K / L)"
+        onclick={cycleSpeed}
+      >
+        {studio.playbackRate}×
+      </button>
+    </div>
+
+    <div class="transport-controls stage-transport-right">
+      <button
+        type="button"
+        class="icon-btn"
+        class:active={studio.montageSoloMuted}
+        title="Couper / activer le son de l’aperçu (Maj+M)"
+        onclick={() => studio.toggleMasterMuted()}
+      >
+        <Icon name={studio.montageSoloMuted ? 'volumeOff' : 'volume'} size={13} />
+      </button>
+
+      {#if !compactMode}
+        <input
+          type="range"
+          class="stage-vol-slider"
+          min="0"
+          max="1"
+          step="0.05"
+          aria-label="Volume d’aperçu"
+          value={studio.masterVolume}
+          oninput={(e) => studio.setMasterVolume(Number(e.currentTarget.value))}
+        />
+        <div class="stage-vu-meter" title="Niveau audio master">
+          <div
+            class="stage-vu-fill {vuColorClass}"
+            style="width: {Math.round(vuLevel * 100)}%"
+          ></div>
+        </div>
+        <button
+          type="button"
+          class="stage-mon-pill"
+          class:active={studio.monitorMono}
+          title="Écoute mono"
+          onclick={() => studio.toggleMonitorMono()}
+        >
+          M
+        </button>
+        <button
+          type="button"
+          class="stage-mon-pill"
+          class:active={studio.monitorDim}
+          title="Atténuation d’écoute (−12 dB)"
+          onclick={() => studio.toggleMonitorDim()}
+        >
+          Dim
+        </button>
+      {/if}
+
+      {#if !expandedMode && expandedTimeline}
+        <div class="stage-pop-anchor" bind:this={panelAnchorEl}>
+          <button
+            type="button"
+            class="icon-btn"
+            title="Choisir les panneaux du montage"
+            onclick={() => (panelMenuOpen = !panelMenuOpen)}
+          >
+            <Icon name="views" size={13} />
+          </button>
+          {#if panelMenuOpen}
+            <div class="stage-dropdown stage-dropdown-up" style="width:196px;">
+              <div class="menu-section-label">Panneaux</div>
+              <div class="menu-sep"></div>
+              {#each PANEL_MENU_ITEMS as item (item.tab)}
+                <button
+                  type="button"
+                  class="menu-item"
+                  class:active={isTimelinePanelSelected(item.tab)}
+                  title={item.hint}
+                  onclick={() => {
+                    studio.toggleTimelineWorkspacePanel(item.tab);
+                    panelMenuOpen = false;
+                  }}
+                >
+                  <span>{item.label}</span>
+                </button>
+              {/each}
               <button
                 type="button"
                 class="menu-item"
-                class:active={isTimelinePanelSelected(item.tab)}
-                title={item.hint}
+                class:active={studio.timelineInspectorOpen}
+                title="Afficher ou masquer les propriétés de l’élément sélectionné"
                 onclick={() => {
-                  studio.toggleTimelineWorkspacePanel(item.tab);
+                  studio.toggleTimelineInspectorPanel();
                   panelMenuOpen = false;
                 }}
               >
-                <span>{item.label}</span>
+                <span>Inspecteur</span>
               </button>
-            {/each}
-            <button
-              type="button"
-              class="menu-item"
-              class:active={studio.timelineInspectorOpen}
-              title="Afficher ou masquer les propriétés de l’élément sélectionné"
-              onclick={() => {
-                studio.toggleTimelineInspectorPanel();
-                panelMenuOpen = false;
-              }}
-            >
-              <span>Inspecteur</span>
-            </button>
-            <button
-              type="button"
-              class="menu-item"
-              class:active={studio.libraryDrawerOpen}
-              title={studio.libraryDrawerOpen ? 'Fermer la bibliothèque du projet' : 'Ouvrir la bibliothèque du projet'}
-              onclick={() => {
-                studio.libraryDrawerOpen = !studio.libraryDrawerOpen;
-                panelMenuOpen = false;
-              }}
-            >
-              <span>Bibliothèque</span>
-            </button>
-          </div>
-        {/if}
-      </div>
-    {/if}
+              <button
+                type="button"
+                class="menu-item"
+                class:active={studio.libraryDrawerOpen}
+                title={studio.libraryDrawerOpen ? 'Fermer la bibliothèque du projet' : 'Ouvrir la bibliothèque du projet'}
+                onclick={() => {
+                  studio.libraryDrawerOpen = !studio.libraryDrawerOpen;
+                  panelMenuOpen = false;
+                }}
+              >
+                <span>Bibliothèque</span>
+              </button>
+            </div>
+          {/if}
+        </div>
+      {/if}
 
-    {#if !expandedMode}
-      <button
-        type="button"
-        class="icon-btn"
-        title={studio.nativeFullscreen ? 'Quitter le plein écran' : 'Passer en plein écran'}
-        aria-label={studio.nativeFullscreen ? 'Quitter le plein écran' : 'Passer en plein écran'}
-        onclick={() => void studio.setNativeFullscreen(!studio.nativeFullscreen)}
-      >
-        <Icon name={studio.nativeFullscreen ? 'exitFullscreen' : 'fullscreen'} size={13} />
-      </button>
-      <button
-        type="button"
-        class="icon-btn"
-        title="Agrandir l’aperçu du montage"
-        disabled={!studio.activeComp}
-        onclick={() => (studio.expandedPreviewOpen = true)}
-      >
-        <Icon name="expand" size={13} />
-      </button>
-    {/if}
+      {#if !expandedMode}
+        <button
+          type="button"
+          class="icon-btn"
+          title={studio.nativeFullscreen ? 'Quitter le plein écran' : 'Passer en plein écran'}
+          aria-label={studio.nativeFullscreen ? 'Quitter le plein écran' : 'Passer en plein écran'}
+          onclick={() => void studio.setNativeFullscreen(!studio.nativeFullscreen)}
+        >
+          <Icon name={studio.nativeFullscreen ? 'exitFullscreen' : 'fullscreen'} size={13} />
+        </button>
+        <button
+          type="button"
+          class="icon-btn"
+          title="Agrandir l’aperçu du montage"
+          disabled={!studio.activeComp}
+          onclick={() => (studio.expandedPreviewOpen = true)}
+        >
+          <Icon name="expand" size={13} />
+        </button>
+      {/if}
+    </div>
   </div>
 </footer>

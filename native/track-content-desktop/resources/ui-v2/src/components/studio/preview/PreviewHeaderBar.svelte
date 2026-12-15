@@ -139,7 +139,7 @@
       return 'Déverrouille les pistes vidéo ciblées pour modifier le cadrage.';
     }
     if (framingScopeClipId) {
-      return 'Ajuster conserve toute l’image. Remplir recadre uniformément. Flou remplit le cadre avec une copie floutée; Couleur unie utilise la couleur choisie.';
+      return 'Entier conserve toute l’image. Remplir recadre uniformément. Flou remplit le cadre avec une copie floutée ; Fond uni utilise la couleur choisie.';
     }
     return 'Applique le cadrage à toutes les vidéos, images et clips Quiz. Sélectionne un élément pour ne modifier que celui-ci.';
   });

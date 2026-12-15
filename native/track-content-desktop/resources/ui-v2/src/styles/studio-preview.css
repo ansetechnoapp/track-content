@@ -321,16 +321,16 @@
     display: none;
   }
 
-  .stage-transport {
+  .stage-transport-inner {
     padding: 0 6px;
     gap: 4px;
   }
 
-  .transport-controls {
+  .stage-transport-inner .transport-controls {
     gap: 1px;
   }
 
-  .stage-transport .icon-btn {
+  .stage-transport-inner .icon-btn {
     width: 22px;
     height: 22px;
     padding: 0;

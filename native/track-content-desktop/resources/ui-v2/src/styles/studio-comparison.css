@@ -409,6 +409,15 @@
   overflow: hidden;
 }
 
+.cmp-video-box:not(.has-source) {
+  flex: 0 0 auto;
+  width: calc(100% - 16px);
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: 16 / 9;
+  margin: auto;
+}
+
 .cmp-video-box.has-source {
   cursor: pointer;
 }

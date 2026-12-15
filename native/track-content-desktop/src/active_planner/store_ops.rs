@@ -339,6 +339,10 @@ impl ActivePlannerStore {
             ]);
         }
 
+        if let Some(view) = default_studio_view_for_step(&step.phase, &kind) {
+            body["targetStudioView"] = json!(view);
+        }
+
         self.autopilot
             .request_decision(&plan.project_id, &body)
             .map_err(from_autopilot)
@@ -502,12 +506,28 @@ impl ActivePlannerStore {
                 ]);
             }
 
+            let has_target_screen = payload
+                .target_screen
+                .as_deref()
+                .is_some_and(|screen| !screen.trim().is_empty());
+
             if let Some(screen) = payload.target_screen {
                 body["targetScreen"] = json!(clip(&screen, 128));
             }
 
-            if let Some(view) = payload.target_studio_view {
-                body["targetStudioView"] = json!(clip(&view, 128));
+            if let Some(view) = payload
+                .target_studio_view
+                .as_deref()
+                .filter(|view| !view.trim().is_empty())
+                .or_else(|| {
+                    if has_target_screen {
+                        None
+                    } else {
+                        default_studio_view_for_step(&step.phase, &kind)
+                    }
+                })
+            {
+                body["targetStudioView"] = json!(clip(view, 128));
             }
 
             if let Some(timecode) = payload.target_timecode_sec {
@@ -996,4 +1016,63 @@ fn validate_complete_request(request: &CompleteStepRequest) -> PlannerResult<()>
         ));
     }
     Ok(())
+}
+
+fn default_studio_view_for_step(phase: &str, kind: &str) -> Option<&'static str> {
+    match phase {
+        "ideation" | "script" => Some("text_audio_workshop"),
+        "audio" => Some("audio_workshop"),
+        "visuals" => Some("script_visuals"),
+        "assembly" | "benchmark_audit" => Some("montage_video"),
+        "delivery" => {
+            if kind == "choice" {
+                Some("frame_review")
+            } else {
+                Some("video_review")
+            }
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::default_studio_view_for_step;
+
+    #[test]
+    fn default_studio_view_for_step_maps_phases_and_kinds() {
+        assert_eq!(
+            default_studio_view_for_step("ideation", "choice"),
+            Some("text_audio_workshop")
+        );
+        assert_eq!(
+            default_studio_view_for_step("script", "review_segment"),
+            Some("text_audio_workshop")
+        );
+        assert_eq!(
+            default_studio_view_for_step("audio", "review_segment"),
+            Some("audio_workshop")
+        );
+        assert_eq!(
+            default_studio_view_for_step("visuals", "provide_asset"),
+            Some("script_visuals")
+        );
+        assert_eq!(
+            default_studio_view_for_step("assembly", "review_segment"),
+            Some("montage_video")
+        );
+        assert_eq!(
+            default_studio_view_for_step("benchmark_audit", "review_segment"),
+            Some("montage_video")
+        );
+        assert_eq!(
+            default_studio_view_for_step("delivery", "choice"),
+            Some("frame_review")
+        );
+        assert_eq!(
+            default_studio_view_for_step("delivery", "review_segment"),
+            Some("video_review")
+        );
+        assert_eq!(default_studio_view_for_step("unknown", "choice"), None);
+    }
 }

@@ -1,93 +1,41 @@
-# EP01 — ASML : Crédits & Provenance des Visuels (100 % Libres de Droits)
+# EP01 ASML — Crédits Visuels & Traçabilité Juridique
 
-Tous les visuels ci-dessous sont des planches documentaires, schémas vectoriels et cartons 2.5D générés localement en 1920×1080 (CC0 / Production Originale Track Content, zéro média sous copyright tiers).
+Toutes les photographies documentaires ci-dessous proviennent de Wikimedia Commons sous licence libre vérifiée (`CC0`, `Public Domain`, `CC-BY`, `CC-BY-SA`).
 
-| Shot | Fichier | Médium | Acte | SHA-256 (préfixe) |
-|---|---|---|---:|---|
-| S001 | `visuals/archives/s001.png` | `archive_broll` | 1 | `ddec5de2a521` |
-| S002 | `visuals/diagrams/s002.png` | `motion_vector` | 1 | `f2eef3ae951b` |
-| S003 | `visuals/archives/s003.png` | `archive_broll` | 1 | `b13e20815e6c` |
-| S004 | `visuals/cards/s004.png` | `stage_25d` | 1 | `8218a3cc5ef3` |
-| S005 | `visuals/diagrams/s005.png` | `motion_vector` | 1 | `99332f8c2b38` |
-| S006 | `visuals/archives/s006.png` | `archive_broll` | 1 | `65c81deb3dbf` |
-| S007 | `visuals/diagrams/s007.png` | `motion_vector` | 1 | `f2812f651a20` |
-| S008 | `visuals/archives/s008.png` | `archive_broll` | 1 | `59e8012d2a2b` |
-| S009 | `visuals/cards/s009.png` | `stage_25d` | 1 | `e73f434bf265` |
-| S010 | `visuals/diagrams/s010.png` | `motion_vector` | 1 | `d5f468debd98` |
-| S011 | `visuals/archives/s011.png` | `archive_broll` | 1 | `ac0c0b0385a3` |
-| S012 | `visuals/cards/s012.png` | `stage_25d` | 1 | `0861b9dbd1c9` |
-| S013 | `visuals/archives/s013.png` | `archive_broll` | 1 | `e8113cf58780` |
-| S014 | `visuals/diagrams/s014.png` | `motion_vector` | 1 | `f4d8cd7f742a` |
-| S015 | `visuals/cards/s015.png` | `stage_25d` | 1 | `2047ba28945d` |
-| S016 | `visuals/archives/s016.png` | `archive_broll` | 1 | `a29a3e0759c5` |
-| S017 | `visuals/diagrams/s017.png` | `motion_vector` | 1 | `c90c25520b0a` |
-| S018 | `visuals/archives/s018.png` | `archive_broll` | 1 | `da00f62f79a7` |
-| S019 | `visuals/diagrams/s019.png` | `motion_vector` | 1 | `61bca9c68ae8` |
-| S020 | `visuals/cards/s020.png` | `stage_25d` | 1 | `b9deb2eedaec` |
-| S021 | `visuals/archives/s021.png` | `archive_broll` | 2 | `c6332435807e` |
-| S022 | `visuals/diagrams/s022.png` | `motion_vector` | 2 | `78a23bf56cdb` |
-| S023 | `visuals/archives/s023.png` | `archive_broll` | 2 | `be2bd373fed9` |
-| S024 | `visuals/cards/s024.png` | `stage_25d` | 2 | `a77ff185acc8` |
-| S025 | `visuals/diagrams/s025.png` | `motion_vector` | 2 | `8dfe4c7766ce` |
-| S026 | `visuals/archives/s026.png` | `archive_broll` | 2 | `11bdeffcc0c5` |
-| S027 | `visuals/diagrams/s027.png` | `motion_vector` | 2 | `a38c030b8306` |
-| S028 | `visuals/archives/s028.png` | `archive_broll` | 2 | `f66df8c66ebb` |
-| S029 | `visuals/cards/s029.png` | `stage_25d` | 2 | `bc754b116ece` |
-| S030 | `visuals/diagrams/s030.png` | `motion_vector` | 2 | `f8f6a1e88743` |
-| S031 | `visuals/archives/s031.png` | `archive_broll` | 2 | `630386dfeb1a` |
-| S032 | `visuals/cards/s032.png` | `stage_25d` | 2 | `50cc4fc99c07` |
-| S033 | `visuals/archives/s033.png` | `archive_broll` | 2 | `1a8e781e8084` |
-| S034 | `visuals/diagrams/s034.png` | `motion_vector` | 2 | `158442d0b1ae` |
-| S035 | `visuals/cards/s035.png` | `stage_25d` | 2 | `96c08aaaded7` |
-| S036 | `visuals/archives/s036.png` | `archive_broll` | 2 | `da17f30c5b42` |
-| S037 | `visuals/diagrams/s037.png` | `motion_vector` | 2 | `b9d1b2fc778f` |
-| S038 | `visuals/archives/s038.png` | `archive_broll` | 2 | `9bc6f4ed8907` |
-| S039 | `visuals/diagrams/s039.png` | `motion_vector` | 2 | `65de6b08ae2e` |
-| S040 | `visuals/cards/s040.png` | `stage_25d` | 2 | `ce20ab0ddc3f` |
-| S041 | `visuals/archives/s041.png` | `archive_broll` | 2 | `00cc08f623dc` |
-| S042 | `visuals/diagrams/s042.png` | `motion_vector` | 2 | `1d5cb234de26` |
-| S043 | `visuals/archives/s043.png` | `archive_broll` | 2 | `e32567d732a4` |
-| S044 | `visuals/cards/s044.png` | `stage_25d` | 2 | `5adbe7c8acce` |
-| S045 | `visuals/diagrams/s045.png` | `motion_vector` | 2 | `625fb5ac3787` |
-| S046 | `visuals/archives/s046.png` | `archive_broll` | 2 | `5caa1de82a5d` |
-| S047 | `visuals/diagrams/s047.png` | `motion_vector` | 2 | `7fe43910c988` |
-| S048 | `visuals/archives/s048.png` | `archive_broll` | 3 | `7502f1d98fd1` |
-| S049 | `visuals/cards/s049.png` | `stage_25d` | 3 | `a475eeb0405a` |
-| S050 | `visuals/diagrams/s050.png` | `motion_vector` | 3 | `93b4f2b6e978` |
-| S051 | `visuals/archives/s051.png` | `archive_broll` | 3 | `8dac6ccb0835` |
-| S052 | `visuals/cards/s052.png` | `stage_25d` | 3 | `0112d1c3e818` |
-| S053 | `visuals/archives/s053.png` | `archive_broll` | 3 | `6c255b2d66f3` |
-| S054 | `visuals/diagrams/s054.png` | `motion_vector` | 3 | `28eb6336dfbc` |
-| S055 | `visuals/cards/s055.png` | `stage_25d` | 3 | `252d47976791` |
-| S056 | `visuals/archives/s056.png` | `archive_broll` | 3 | `a6b5a247da52` |
-| S057 | `visuals/diagrams/s057.png` | `motion_vector` | 3 | `ad5adb49eb20` |
-| S058 | `visuals/archives/s058.png` | `archive_broll` | 3 | `af7720542b7e` |
-| S059 | `visuals/diagrams/s059.png` | `motion_vector` | 3 | `c3ae1024577b` |
-| S060 | `visuals/cards/s060.png` | `stage_25d` | 3 | `891d93d63e53` |
-| S061 | `visuals/archives/s061.png` | `archive_broll` | 3 | `fd6242da6fb1` |
-| S062 | `visuals/diagrams/s062.png` | `motion_vector` | 3 | `6cb6273d70bb` |
-| S063 | `visuals/archives/s063.png` | `archive_broll` | 3 | `506498a54c0e` |
-| S064 | `visuals/cards/s064.png` | `stage_25d` | 3 | `ba47c10f4af6` |
-| S065 | `visuals/diagrams/s065.png` | `motion_vector` | 3 | `046cc7460d6d` |
-| S066 | `visuals/archives/s066.png` | `archive_broll` | 3 | `e9716261678f` |
-| S067 | `visuals/diagrams/s067.png` | `motion_vector` | 3 | `74ab2df6d1ee` |
-| S068 | `visuals/archives/s068.png` | `archive_broll` | 3 | `2f202555f025` |
-| S069 | `visuals/cards/s069.png` | `stage_25d` | 3 | `79bb8a66baaa` |
-| S070 | `visuals/diagrams/s070.png` | `motion_vector` | 4 | `c7bbe1b624f2` |
-| S071 | `visuals/archives/s071.png` | `archive_broll` | 4 | `3776e59757a9` |
-| S072 | `visuals/cards/s072.png` | `stage_25d` | 4 | `c1a0b19b910a` |
-| S073 | `visuals/archives/s073.png` | `archive_broll` | 4 | `a536bde1d5e7` |
-| S074 | `visuals/diagrams/s074.png` | `motion_vector` | 4 | `6b35a5f62cdb` |
-| S075 | `visuals/cards/s075.png` | `stage_25d` | 4 | `243a32b449e0` |
-| S076 | `visuals/archives/s076.png` | `archive_broll` | 4 | `e3cef4596e05` |
-| S077 | `visuals/diagrams/s077.png` | `motion_vector` | 4 | `cc2ac669b3fc` |
-| S078 | `visuals/archives/s078.png` | `archive_broll` | 4 | `634274f9f8f4` |
-| S079 | `visuals/diagrams/s079.png` | `motion_vector` | 4 | `069adbf652f7` |
-| S080 | `visuals/cards/s080.png` | `stage_25d` | 4 | `187030262c5a` |
-| S081 | `visuals/archives/s081.png` | `archive_broll` | 4 | `dff930dffd3b` |
-| S082 | `visuals/diagrams/s082.png` | `motion_vector` | 4 | `0c0d2b4d0004` |
-| S083 | `visuals/archives/s083.png` | `archive_broll` | 4 | `3906b9148c58` |
-| S084 | `visuals/cards/s084.png` | `stage_25d` | 4 | `39b3d63173b7` |
-| S085 | `visuals/diagrams/s085.png` | `motion_vector` | 4 | `aab9445dc967` |
-| S086 | `visuals/archives/s086.png` | `archive_broll` | 4 | `6492c0e9884c` |
-| S087 | `visuals/diagrams/s087.png` | `motion_vector` | 4 | `c9ed902bbafc` |
+| Fichier cible | Titre Wikimedia | Auteur | Licence | URL |
+|---|---|---|---|---|
+| `visuals/archives/s001.png` | File:Clean room.jpg | Uploaded by Duk 08:45, 16 Feb 2005 (UTC) | Public domain | https://commons.wikimedia.org/wiki/File:Clean_room.jpg |
+| `visuals/archives/s003.png` | File:Computer Memory Hard Drive Disk HDD Storage Technology.jpg | epSos.de | CC BY 2.0 | https://commons.wikimedia.org/wiki/File:Computer_Memory_Hard_Drive_Disk_HDD_Storage_Technology.jpg |
+| `visuals/archives/s006.png` | File:How ST designs and manufactures semiconductor devices - screenshot 1.png | STMicroelectronics (original work) Una tantum (screenshot) | CC BY 3.0 | https://commons.wikimedia.org/wiki/File:How_ST_designs_and_manufactures_semiconductor_devices_-_screenshot_1.png |
+| `visuals/archives/s008.png` | File:Ion bombardment units.JPG | Tourbillon | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Ion_bombardment_units.JPG |
+| `visuals/archives/s011.png` | File:Leak Detection Machine.jpg | Intel Free Press | CC BY 2.0 | https://commons.wikimedia.org/wiki/File:Leak_Detection_Machine.jpg |
+| `visuals/archives/s013.png` | File:Precision Wafer Processing in a Cleanroom.png | ResearchFrontier | CC BY 4.0 | https://commons.wikimedia.org/wiki/File:Precision_Wafer_Processing_in_a_Cleanroom.png |
+| `visuals/archives/s016.png` | File:Semiconductor clean room.jpg | Aileen Devlin/Jefferson Lab from Newport News, USA | Public domain | https://commons.wikimedia.org/wiki/File:Semiconductor_clean_room.jpg |
+| `visuals/archives/s018.png` | File:Amazon Dash Button Somat - board - Atmel SAM G55J19-2346.jpg | Raimond Spekking | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Amazon_Dash_Button_Somat_-_board_-_Atmel_SAM_G55J19-2346.jpg |
+| `visuals/archives/s021.png` | File:Checking Laser's optics (noirlab- u3s0196).jpg | International Gemini Observatory/NOIRLab/NSF/AURA/Manuel Paredes | CC BY 4.0 | https://commons.wikimedia.org/wiki/File:Checking_Laser%27s_optics_(noirlab-_u3s0196).jpg |
+| `visuals/archives/s023.png` | File:Compound Parabolic Concentrator for Laser Rod.jpg | MordechaiLando | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Compound_Parabolic_Concentrator_for_Laser_Rod.jpg |
+| `visuals/archives/s026.png` | File:Experiment Performed at the ERCs Space Optics Laboratory - GPN-2002-000216.jpg | NASA/ERC | Public domain | https://commons.wikimedia.org/wiki/File:Experiment_Performed_at_the_ERCs_Space_Optics_Laboratory_-_GPN-2002-000216.jpg |
+| `visuals/archives/s028.png` | File:Laser Optics - Idaho National Laboratory.jpg | Idaho National Laboratory | CC BY 2.0 | https://commons.wikimedia.org/wiki/File:Laser_Optics_-_Idaho_National_Laboratory.jpg |
+| `visuals/archives/s031.png` | File:Laser reflectors.JPG | Tourbillon | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Laser_reflectors.JPG |
+| `visuals/archives/s033.png` | File:Laser with amplifier.JPG | Tourbillon | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Laser_with_amplifier.JPG |
+| `visuals/archives/s036.png` | File:M1M3 Move to Mirror Lab (rubin-img-20181018-103428).jpg | Rubin Observatory/NSF/AURA | CC BY 4.0 | https://commons.wikimedia.org/wiki/File:M1M3_Move_to_Mirror_Lab_(rubin-img-20181018-103428).jpg |
+| `visuals/archives/s038.png` | File:M1M3 Move to Mirror Lab (rubin-img-20181018-103436).jpg | Rubin Observatory/NSF/AURA | CC BY 4.0 | https://commons.wikimedia.org/wiki/File:M1M3_Move_to_Mirror_Lab_(rubin-img-20181018-103436).jpg |
+| `visuals/archives/s041.png` | File:Optical flat test with green and white light.jpg | Zaereth | CC0 | https://commons.wikimedia.org/wiki/File:Optical_flat_test_with_green_and_white_light.jpg |
+| `visuals/archives/s043.png` | File:Primary-Tertiary Mirror (M1M3) moved from Mirror Lab to Storage (rubin-image004).jpg | Rubin Observatory/NSF/AURA | CC BY 4.0 | https://commons.wikimedia.org/wiki/File:Primary-Tertiary_Mirror_(M1M3)_moved_from_Mirror_Lab_to_Storage_(rubin-image004).jpg |
+| `visuals/archives/s046.png` | File:ChamberWindow.JPG | Eric Magnan | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:ChamberWindow.JPG |
+| `visuals/archives/s048.png` | File:Container Ship at the Hai Phong International Container Terminal 01.jpg | Nathan.cima | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Container_Ship_at_the_Hai_Phong_International_Container_Terminal_01.jpg |
+| `visuals/archives/s051.png` | File:Container Ship at the Hai Phong International Container Terminal 02.jpg | Nathan.cima | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Container_Ship_at_the_Hai_Phong_International_Container_Terminal_02.jpg |
+| `visuals/archives/s053.png` | File:Container Ship at the Hai Phong International Container Terminal 03.jpg | Nathan.cima | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Container_Ship_at_the_Hai_Phong_International_Container_Terminal_03.jpg |
+| `visuals/archives/s056.png` | File:Container ship NYK Themis at the Port of Los Angeles.jpg | Downtowngal | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Container_ship_NYK_Themis_at_the_Port_of_Los_Angeles.jpg |
+| `visuals/archives/s058.png` | File:Container ship Sirrah, IMO 9255402, Unifeeder at container terminal Tollerot, port of Hamburg-1029240.jpg | Raimond Spekking | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Container_ship_Sirrah,_IMO_9255402,_Unifeeder_at_container_terminal_Tollerot,_port_of_Hamburg-1029240.jpg |
+| `visuals/archives/s061.png` | File:Container ship being towed in the Scheldt towards the Port of Antwerp, seen from Doel, Belgium (DSCF3880).jpg | Trougnouf | CC BY 4.0 | https://commons.wikimedia.org/wiki/File:Container_ship_being_towed_in_the_Scheldt_towards_the_Port_of_Antwerp,_seen_from_Doel,_Belgium_(DSCF3880).jpg |
+| `visuals/archives/s063.png` | File:Container ship being towed in the Scheldt towards the Port of Antwerp, seen from Doel, Belgium (DSCF3886).jpg | Trougnouf | CC BY 4.0 | https://commons.wikimedia.org/wiki/File:Container_ship_being_towed_in_the_Scheldt_towards_the_Port_of_Antwerp,_seen_from_Doel,_Belgium_(DSCF3886).jpg |
+| `visuals/archives/s066.png` | File:MAERSK HANOI Container Ship (Port Koper SIKOP, 2023).jpg | Petar Milošević | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:MAERSK_HANOI_Container_Ship_(Port_Koper_SIKOP,_2023).jpg |
+| `visuals/archives/s068.png` | File:MSC HARMONY III (container ship, 2006) in Port Koper (SIKOP, 2024).jpg | Petar Milošević | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:MSC_HARMONY_III_(container_ship,_2006)_in_Port_Koper_(SIKOP,_2024).jpg |
+| `visuals/archives/s071.png` | File:CSIRO ScienceImage 11313 The CSIRO GPU cluster at the data centre.jpg | division, CSIRO | CC BY 3.0 | https://commons.wikimedia.org/wiki/File:CSIRO_ScienceImage_11313_The_CSIRO_GPU_cluster_at_the_data_centre.jpg |
+| `visuals/archives/s073.png` | File:Dutch national supercomputer "Huygens".png | Dennis van Zuijlekom | CC BY-SA 2.0 | https://commons.wikimedia.org/wiki/File:Dutch_national_supercomputer_%22Huygens%22.png |
+| `visuals/archives/s076.png` | File:Dutch national supercomputer "Huygens" - 8183833489.png | Dennis van Zuijlekom | CC BY-SA 2.0 | https://commons.wikimedia.org/wiki/File:Dutch_national_supercomputer_%22Huygens%22_-_8183833489.png |
+| `visuals/archives/s078.png` | File:OSC's HP Intel Xeon Oakley Cluster.jpg | Ohio Supercomputer Center | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:OSC%27s_HP_Intel_Xeon_Oakley_Cluster.jpg |
+| `visuals/archives/s081.png` | File:A quantum simulator based on 11 superconducting qubits.png | FMNLab | CC BY 4.0 | https://commons.wikimedia.org/wiki/File:A_quantum_simulator_based_on_11_superconducting_qubits.png |
+| `visuals/archives/s083.png` | File:Coronavirus. SARS-CoV-2.png | Alexey Solodovnikov (Idea, Producer, CG, Editor), Valeria Arkhipova (Scientific Сonsultant) | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Coronavirus._SARS-CoV-2.png |
+| `visuals/archives/s086.png` | File:Hot off the press — the latest D-Wave wafer of quantum processors and TIME cover story.jpg | Steve Jurvetson | CC BY 2.0 | https://commons.wikimedia.org/wiki/File:Hot_off_the_press_%E2%80%94_the_latest_D-Wave_wafer_of_quantum_processors_and_TIME_cover_story.jpg |

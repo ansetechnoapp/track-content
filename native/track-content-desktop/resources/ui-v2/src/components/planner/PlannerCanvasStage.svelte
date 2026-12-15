@@ -45,13 +45,16 @@
 
   function fitAll(): void {
     if (!viewWidth || !viewHeight) return;
+    const topHud = stageEl?.querySelector('.pc-top') as HTMLElement | null;
+    const topMargin = Math.max(112, topHud ? topHud.getBoundingClientRect().height + 24 : 112);
+    const availableHeight = Math.max(120, viewHeight - topMargin - 24);
     const nextZoom = clampZoom(
-      Math.min(viewWidth / (layout.width + 160), viewHeight / (layout.height + 120)),
+      Math.min(viewWidth / (layout.width + 160), availableHeight / layout.height),
     );
     smooth();
     zoom = nextZoom;
     panX = (viewWidth - layout.width * nextZoom) / 2;
-    panY = Math.max(24, (viewHeight - layout.height * nextZoom) / 2);
+    panY = Math.max(topMargin, topMargin + (availableHeight - layout.height * nextZoom) / 2);
   }
 
   function centerOn(x: number, y: number, nextZoom = zoom): void {

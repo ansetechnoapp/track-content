@@ -21,6 +21,25 @@ export type AutopilotRunStatus =
 export type DecisionKind = 'choice' | 'review_segment' | 'provide_asset' | 'unlock_gate';
 export type DecisionStatus = 'pending' | 'resolved' | 'dismissed';
 
+function defaultStudioViewForCard(card: HumanDecisionCard): string {
+  switch (card.stage) {
+    case 'ideation':
+    case 'script':
+      return 'text_audio_workshop';
+    case 'audio':
+      return 'audio_workshop';
+    case 'visuals':
+      return 'script_visuals';
+    case 'assembly':
+    case 'benchmark_audit':
+      return 'montage_video';
+    case 'delivery':
+      return card.kind === 'choice' ? 'frame_review' : 'video_review';
+    default:
+      return '';
+  }
+}
+
 export interface StageCheckpoint {
   stage: AutopilotStage;
   completedAtMs: number;
@@ -253,10 +272,23 @@ class AutopilotStore {
   }
 
   openDecisionContext(card: HumanDecisionCard): void {
-    if (card.targetStudioView) app.openStudioView(card.targetStudioView);
-    else if (card.targetScreen) app.openScreen(card.targetScreen);
-    if (card.targetTimecodeSec !== null && card.targetTimecodeSec !== undefined && studio.activeComp) {
-      studio.seek(Math.max(0, card.targetTimecodeSec) * 1_000_000);
+    const resolvedStudioView =
+      card.targetStudioView || (!card.targetScreen ? defaultStudioViewForCard(card) : '');
+    const hasTimecode =
+      card.targetTimecodeSec !== null && card.targetTimecodeSec !== undefined;
+    const alreadyOpen =
+      Boolean(resolvedStudioView) && app.isStudio && app.studioView === resolvedStudioView;
+
+    if (resolvedStudioView) {
+      app.openStudioView(resolvedStudioView);
+    } else if (card.targetScreen) {
+      app.openScreen(card.targetScreen);
+    }
+
+    if (hasTimecode && studio.activeComp) {
+      studio.seek(Math.max(0, card.targetTimecodeSec!) * 1_000_000);
+    } else if (alreadyOpen && !hasTimecode) {
+      app.notify('info', 'La vue cible est déjà ouverte.');
     }
   }
 
