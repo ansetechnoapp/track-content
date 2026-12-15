@@ -35,7 +35,18 @@ fn handle(
         "niche_forge.study_pack" => {
             let max = optional_usize(params, &["maxVideosPerCreator", "max_videos_per_creator"])?
                 .unwrap_or(8);
-            to_json(store.study_pack(channel, max).map_err(rpc_error)?)
+            let window_days = optional_usize(params, &["windowDays", "window_days"])?
+                .map(|v| u32::try_from(v).unwrap_or(u32::MAX));
+            let include_stale = params
+                .get("includeStale")
+                .or_else(|| params.get("include_stale"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            to_json(
+                store
+                    .study_pack(channel, max, window_days, include_stale)
+                    .map_err(rpc_error)?,
+            )
         }
         "niche_forge.channels.import_batch" => {
             let (scope, body) = request_body(params)?;

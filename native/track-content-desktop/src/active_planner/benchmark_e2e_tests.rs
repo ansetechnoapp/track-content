@@ -209,7 +209,7 @@ fn small_agent_e2e_niche_forge_to_verified_18_step_completion() {
         );
         insert_pattern(&database, &context.account_id, &context.channel_id, &video_id);
     }
-    let pack = store.forge.study_pack(None, 6).expect("study pack");
+    let pack = store.forge.study_pack(None, 6, None, false).expect("study pack");
     assert!(pack.ready_for_multi_creator_synthesis);
     assert_eq!(pack.creator_count, 3);
     assert_eq!(pack.studied_pattern_count, 3);
@@ -495,6 +495,7 @@ fn planner_canvas_and_niche_forge_ui_enforce_zero_form_tokens_css_and_size_budge
         "components/planner/PlannerCanvasStage.svelte",
         "components/planner/PlannerCanvasScreen.svelte",
         "components/planner/PlannerChannelPlanView.svelte",
+        "components/planner/PlannerReferenceTriTierBoard.svelte",
         "components/planner/PlannerNicheForgeView.svelte",
         "styles/planner-canvas.css",
         "styles/planner-channel-plan.css",

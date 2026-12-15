@@ -39,7 +39,11 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
             print(&store.summary(parsed.value("--channel-id")).map_err(display_error)?)
         }
         [action, rest @ ..] if action == "study-pack" => {
-            let parsed = parse(rest, &["--channel-id", "--max-videos-per-creator"], &[])?;
+            let parsed = parse(
+                rest,
+                &["--channel-id", "--max-videos-per-creator", "--window-days"],
+                &["--include-stale"],
+            )?;
             parsed.expect(0)?;
             let max = match parsed.value("--max-videos-per-creator") {
                 Some(raw) => raw
@@ -47,7 +51,19 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
                     .map_err(|_| "--max-videos-per-creator doit être un entier.".to_owned())?,
                 None => 8,
             };
-            print(&store.study_pack(parsed.value("--channel-id"), max).map_err(display_error)?)
+            let window_days = parsed
+                .value("--window-days")
+                .map(|raw| {
+                    raw.parse::<u32>()
+                        .map_err(|_| "--window-days doit être un entier positif ou nul.".to_owned())
+                })
+                .transpose()?;
+            let include_stale = parsed.flags.iter().any(|flag| flag == "--include-stale");
+            print(
+                &store
+                    .study_pack(parsed.value("--channel-id"), max, window_days, include_stale)
+                    .map_err(display_error)?,
+            )
         }
         [section, action, rest @ ..] if section == "channels" && action == "import-batch" => {
             let (channel, request) = read_request(rest)?;

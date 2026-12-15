@@ -1,9 +1,9 @@
 //! Store SQLite du Hub Créateurs, auto-initialisé et isolé par niche.
 
 use super::{
-    CreatorRecord, CreatorVideoRecord, PATTERN_CATEGORIES, RadarError, RadarResult,
-    RadarSummary, VIDEO_STATUSES, VideoPatternRecord, database_error, from_hub,
-    keyring_store, now_ms, serialization_error, youtube,
+    CreatorRecord, CreatorVideoRecord, PATTERN_CATEGORIES, RadarError, RadarHealthReport,
+    RadarResult, RadarSummary, VIDEO_STATUSES, VideoPatternRecord, database_error, from_hub,
+    keyring_store, now_ms, serialization_error, telemetry, youtube,
 };
 use crate::storage::Database;
 use crate::workspace_hub::store::WorkspaceHubStore;
@@ -16,15 +16,20 @@ use uuid::Uuid;
 #[path = "store_videos.rs"]
 mod store_videos;
 #[path = "store_discovery.rs"]
-mod store_discovery;
+pub mod store_discovery;
 
 const CREATOR_SCHEMA: &str =
     include_str!("../../schemas/creators-creator-request.v1.schema.json");
+const CREATOR_UPDATE_SCHEMA: &str =
+    include_str!("../../schemas/creators-creator-update-request.v1.schema.json");
 const PATTERN_SCHEMA: &str =
     include_str!("../../schemas/creators-pattern-request.v1.schema.json");
 
 const CREATOR_COLUMNS: &str = "creator_id,account_id,channel_id,youtube_channel_id,handle,title,\
-     avatar_url,subscriber_count,baseline_views,notes,last_synced_at_ms,created_at_ms,updated_at_ms";
+     avatar_url,subscriber_count,baseline_views,notes,last_synced_at_ms,\
+     reference_tier,market_lang,cadence_target_days,last_upload_at_ms,\
+     median_upload_interval_days,uploads_last_30d,uploads_last_90d,\
+     freshness_status,growth_velocity_score,created_at_ms,updated_at_ms";
 
 pub(crate) const VIDEO_COLUMNS: &str = "video_id,account_id,channel_id,creator_id,\
      youtube_video_id,creator_title,title,description,thumbnail_url,video_url,published_at_ms,\
@@ -53,6 +58,29 @@ struct CreatorRequest {
     subscriber_count: Option<i64>,
     #[serde(alias = "avatarUrl")]
     avatar_url: Option<String>,
+    #[serde(alias = "referenceTier")]
+    reference_tier: Option<String>,
+    #[serde(alias = "marketLang")]
+    market_lang: Option<String>,
+    #[serde(alias = "cadenceTargetDays")]
+    cadence_target_days: Option<u32>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct CreatorUpdateRequest {
+    #[serde(alias = "referenceTier")]
+    reference_tier: Option<String>,
+    #[serde(alias = "marketLang")]
+    market_lang: Option<String>,
+    #[serde(alias = "cadenceTargetDays")]
+    cadence_target_days: Option<u32>,
+    #[serde(alias = "clearCadenceTarget")]
+    clear_cadence_target: Option<bool>,
+    #[serde(alias = "subscriberCount")]
+    subscriber_count: Option<i64>,
+    title: Option<String>,
+    notes: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -117,6 +145,15 @@ impl CreatorsRadarStore {
                     baseline_views REAL NOT NULL DEFAULT 0.0,
                     notes TEXT NOT NULL DEFAULT '',
                     last_synced_at_ms INTEGER,
+                    reference_tier TEXT NOT NULL DEFAULT 'us_vanguard',
+                    market_lang TEXT NOT NULL DEFAULT 'en',
+                    cadence_target_days INTEGER,
+                    last_upload_at_ms INTEGER,
+                    median_upload_interval_days REAL,
+                    uploads_last_30d INTEGER NOT NULL DEFAULT 0,
+                    uploads_last_90d INTEGER NOT NULL DEFAULT 0,
+                    freshness_status TEXT NOT NULL DEFAULT 'unknown',
+                    growth_velocity_score REAL NOT NULL DEFAULT 0.0,
                     created_at_ms INTEGER NOT NULL,
                     updated_at_ms INTEGER NOT NULL,
                     UNIQUE(channel_id, youtube_channel_id)
@@ -173,7 +210,78 @@ impl CreatorsRadarStore {
                 CREATE INDEX IF NOT EXISTS idx_radar_patterns_video
                     ON radar_video_patterns(video_id, start_sec ASC);",
             )
-            .map_err(database_error)
+            .map_err(database_error)?;
+        self.ensure_creator_tier_columns()
+    }
+
+    fn ensure_creator_tier_columns(&self) -> RadarResult<()> {
+        let mut statement = self
+            .database
+            .connection
+            .prepare("PRAGMA table_info(radar_creators)")
+            .map_err(database_error)?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(database_error)?;
+        let mut existing = std::collections::HashSet::new();
+        for column in rows {
+            existing.insert(column.map_err(database_error)?);
+        }
+        let migrations = [
+            (
+                "reference_tier",
+                "ALTER TABLE radar_creators ADD COLUMN reference_tier TEXT NOT NULL DEFAULT 'us_vanguard'",
+            ),
+            (
+                "market_lang",
+                "ALTER TABLE radar_creators ADD COLUMN market_lang TEXT NOT NULL DEFAULT 'en'",
+            ),
+            (
+                "cadence_target_days",
+                "ALTER TABLE radar_creators ADD COLUMN cadence_target_days INTEGER",
+            ),
+            (
+                "last_upload_at_ms",
+                "ALTER TABLE radar_creators ADD COLUMN last_upload_at_ms INTEGER",
+            ),
+            (
+                "median_upload_interval_days",
+                "ALTER TABLE radar_creators ADD COLUMN median_upload_interval_days REAL",
+            ),
+            (
+                "uploads_last_30d",
+                "ALTER TABLE radar_creators ADD COLUMN uploads_last_30d INTEGER NOT NULL DEFAULT 0",
+            ),
+            (
+                "uploads_last_90d",
+                "ALTER TABLE radar_creators ADD COLUMN uploads_last_90d INTEGER NOT NULL DEFAULT 0",
+            ),
+            (
+                "freshness_status",
+                "ALTER TABLE radar_creators ADD COLUMN freshness_status TEXT NOT NULL DEFAULT 'unknown'",
+            ),
+            (
+                "growth_velocity_score",
+                "ALTER TABLE radar_creators ADD COLUMN growth_velocity_score REAL NOT NULL DEFAULT 0.0",
+            ),
+        ];
+        for (column, sql) in migrations {
+            if !existing.contains(column) {
+                self.database
+                    .connection
+                    .execute(sql, [])
+                    .map_err(database_error)?;
+            }
+        }
+        self.database
+            .connection
+            .execute(
+                "CREATE INDEX IF NOT EXISTS idx_radar_creators_channel_tier
+                 ON radar_creators(channel_id, reference_tier, updated_at_ms DESC)",
+                [],
+            )
+            .map_err(database_error)?;
+        Ok(())
     }
 
     /// Résout `(active_account_id, active_channel_id)` et valide l'appartenance d'une niche explicite.
@@ -275,6 +383,30 @@ impl CreatorsRadarStore {
             )?,
             api_key_configured,
             last_synced_at_ms,
+            local_leaders_count: count(
+                "SELECT COUNT(*) FROM radar_creators
+                 WHERE account_id=?1 AND channel_id=?2 AND reference_tier='local_leaders'",
+            )?,
+            us_vanguard_count: count(
+                "SELECT COUNT(*) FROM radar_creators
+                 WHERE account_id=?1 AND channel_id=?2 AND reference_tier='us_vanguard'",
+            )?,
+            rising_challengers_count: count(
+                "SELECT COUNT(*) FROM radar_creators
+                 WHERE account_id=?1 AND channel_id=?2 AND reference_tier='rising_challengers'",
+            )?,
+            fresh_creator_count: count(
+                "SELECT COUNT(*) FROM radar_creators
+                 WHERE account_id=?1 AND channel_id=?2 AND freshness_status='fresh'",
+            )?,
+            slow_creator_count: count(
+                "SELECT COUNT(*) FROM radar_creators
+                 WHERE account_id=?1 AND channel_id=?2 AND freshness_status='slow'",
+            )?,
+            stale_creator_count: count(
+                "SELECT COUNT(*) FROM radar_creators
+                 WHERE account_id=?1 AND channel_id=?2 AND freshness_status='stale'",
+            )?,
         })
     }
 
@@ -355,6 +487,31 @@ impl CreatorsRadarStore {
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty())
             .unwrap_or(resolved_title);
+        let explicit_tier = request
+            .reference_tier
+            .as_deref()
+            .map(telemetry::validate_reference_tier)
+            .transpose()?
+            .map(str::to_owned);
+        let explicit_lang = request
+            .market_lang
+            .as_deref()
+            .map(telemetry::normalize_market_lang)
+            .transpose()?;
+        let explicit_cadence = request
+            .cadence_target_days
+            .map(telemetry::validate_cadence_target_days)
+            .transpose()?;
+        let reference_tier = explicit_tier
+            .clone()
+            .unwrap_or_else(|| "us_vanguard".to_owned());
+        let market_lang = explicit_lang.clone().unwrap_or_else(|| {
+            if reference_tier == "local_leaders" {
+                "fr".to_owned()
+            } else {
+                "en".to_owned()
+            }
+        });
         let creator_id = format!("cr_{}", Uuid::new_v4().simple());
         let now = now_ms();
         self.database
@@ -362,8 +519,11 @@ impl CreatorsRadarStore {
             .execute(
                 "INSERT INTO radar_creators
                  (creator_id,account_id,channel_id,youtube_channel_id,handle,title,avatar_url,
-                  subscriber_count,baseline_views,notes,last_synced_at_ms,created_at_ms,updated_at_ms)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,0.0,?9,NULL,?10,?10)
+                  subscriber_count,baseline_views,notes,last_synced_at_ms,
+                  reference_tier,market_lang,cadence_target_days,
+                  last_upload_at_ms,median_upload_interval_days,uploads_last_30d,uploads_last_90d,
+                  freshness_status,growth_velocity_score,created_at_ms,updated_at_ms)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,0.0,?9,NULL,?10,?11,?12,NULL,NULL,0,0,'unknown',0.0,?13,?13)
                  ON CONFLICT(channel_id, youtube_channel_id) DO UPDATE SET
                    handle=excluded.handle,
                    title=excluded.title,
@@ -373,6 +533,12 @@ impl CreatorsRadarStore {
                                              radar_creators.subscriber_count),
                    notes=CASE WHEN excluded.notes<>'' THEN excluded.notes
                               ELSE radar_creators.notes END,
+                   reference_tier=CASE WHEN ?14=1 THEN excluded.reference_tier
+                                       ELSE radar_creators.reference_tier END,
+                   market_lang=CASE WHEN ?15=1 THEN excluded.market_lang
+                                    ELSE radar_creators.market_lang END,
+                   cadence_target_days=CASE WHEN ?16=1 THEN excluded.cadence_target_days
+                                            ELSE radar_creators.cadence_target_days END,
                    updated_at_ms=excluded.updated_at_ms",
                 params![
                     creator_id,
@@ -384,7 +550,13 @@ impl CreatorsRadarStore {
                     avatar_url,
                     subscriber_count,
                     notes,
-                    now
+                    reference_tier,
+                    market_lang,
+                    explicit_cadence.map(i64::from),
+                    now,
+                    i32::from(explicit_tier.is_some()),
+                    i32::from(explicit_lang.is_some()),
+                    i32::from(explicit_cadence.is_some()),
                 ],
             )
             .map_err(database_error)?;
@@ -397,6 +569,216 @@ impl CreatorsRadarStore {
             creator_from_row,
         ).map_err(database_error)?;
         Ok(creator)
+    }
+
+    pub fn update_creator(
+        &self,
+        channel_id: Option<&str>,
+        creator_id: &str,
+        payload: &Value,
+    ) -> RadarResult<CreatorRecord> {
+        self.ensure_unlocked()?;
+        let ctx = self.active_context(channel_id)?;
+        validate_payload(payload, CREATOR_UPDATE_SCHEMA)?;
+        let request: CreatorUpdateRequest =
+            serde_json::from_value(payload.clone()).map_err(|error| {
+                RadarError::new(
+                    "invalid_request",
+                    format!("Requête de mise à jour créateur invalide : {error}"),
+                )
+            })?;
+        let has_any = request.reference_tier.is_some()
+            || request.market_lang.is_some()
+            || request.cadence_target_days.is_some()
+            || request.clear_cadence_target.unwrap_or(false)
+            || request.subscriber_count.is_some()
+            || request.title.is_some()
+            || request.notes.is_some();
+        if !has_any {
+            return Err(RadarError::new(
+                "invalid_request",
+                "Au moins un champ modifiable doit être fourni.",
+            ));
+        }
+        let existing = self
+            .database
+            .connection
+            .query_row(
+                &format!(
+                    "SELECT {CREATOR_COLUMNS} FROM radar_creators
+                     WHERE account_id=?1 AND channel_id=?2 AND creator_id=?3"
+                ),
+                params![ctx.account_id, ctx.channel_id, creator_id],
+                creator_from_row,
+            )
+            .optional()
+            .map_err(database_error)?
+            .ok_or_else(|| {
+                RadarError::new("creator_not_found", format!("Créateur `{creator_id}` introuvable."))
+            })?;
+
+        let reference_tier = request
+            .reference_tier
+            .as_deref()
+            .map(telemetry::validate_reference_tier)
+            .transpose()?
+            .map(str::to_owned)
+            .unwrap_or(existing.reference_tier);
+        let market_lang = request
+            .market_lang
+            .as_deref()
+            .map(telemetry::normalize_market_lang)
+            .transpose()?
+            .unwrap_or(existing.market_lang);
+        let cadence_target_days = if request.clear_cadence_target.unwrap_or(false) {
+            None
+        } else if let Some(days) = request.cadence_target_days {
+            Some(telemetry::validate_cadence_target_days(days)?)
+        } else {
+            existing.cadence_target_days
+        };
+        let subscriber_count = request
+            .subscriber_count
+            .filter(|v| *v >= 0)
+            .or(existing.subscriber_count);
+        let title = request
+            .title
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+            .unwrap_or(existing.title);
+        let notes = request
+            .notes
+            .map(|v| v.trim().to_owned())
+            .unwrap_or(existing.notes);
+        if notes.chars().count() > 2000 {
+            return Err(RadarError::new(
+                "invalid_request",
+                "Les notes du créateur sont limitées à 2000 caractères.",
+            ));
+        }
+
+        self.database
+            .connection
+            .execute(
+                "UPDATE radar_creators
+                 SET reference_tier=?1, market_lang=?2, cadence_target_days=?3,
+                     subscriber_count=?4, title=?5, notes=?6, updated_at_ms=?7
+                 WHERE account_id=?8 AND channel_id=?9 AND creator_id=?10",
+                params![
+                    reference_tier,
+                    market_lang,
+                    cadence_target_days.map(i64::from),
+                    subscriber_count,
+                    title,
+                    notes,
+                    now_ms(),
+                    ctx.account_id,
+                    ctx.channel_id,
+                    creator_id,
+                ],
+            )
+            .map_err(database_error)?;
+        self.recompute_creator_telemetry(&ctx, creator_id)
+    }
+
+    pub fn health_report(&self, channel_id: Option<&str>) -> RadarResult<RadarHealthReport> {
+        let ctx = self.active_context(channel_id)?;
+        let creators = self.list_creators(Some(&ctx.channel_id))?;
+        Ok(telemetry::build_health_report(
+            &ctx.account_id,
+            &ctx.channel_id,
+            &ctx.channel_name,
+            &ctx.niche_topic,
+            &creators,
+            now_ms(),
+        ))
+    }
+
+    pub fn health_report_json(&self, channel_id: Option<&str>) -> RadarResult<Value> {
+        let report = self.health_report(channel_id)?;
+        serde_json::to_value(report).map_err(serialization_error)
+    }
+
+    pub(crate) fn recompute_creator_telemetry(
+        &self,
+        context: &RadarContext,
+        creator_id: &str,
+    ) -> RadarResult<CreatorRecord> {
+        let creator = self
+            .database
+            .connection
+            .query_row(
+                &format!(
+                    "SELECT {CREATOR_COLUMNS} FROM radar_creators
+                     WHERE account_id=?1 AND channel_id=?2 AND creator_id=?3"
+                ),
+                params![context.account_id, context.channel_id, creator_id],
+                creator_from_row,
+            )
+            .map_err(database_error)?;
+
+        let mut stmt = self
+            .database
+            .connection
+            .prepare(
+                "SELECT published_at_ms, view_count FROM radar_videos
+                 WHERE account_id=?1 AND channel_id=?2 AND creator_id=?3
+                   AND is_short=0 AND source_kind<>'discovery_api'",
+            )
+            .map_err(database_error)?;
+        let rows = stmt
+            .query_map(
+                params![context.account_id, context.channel_id, creator_id],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .map_err(database_error)?;
+        let mut videos = Vec::new();
+        for row in rows {
+            videos.push(row.map_err(database_error)?);
+        }
+
+        let computed = telemetry::compute_creator_telemetry(
+            &creator.reference_tier,
+            creator.cadence_target_days,
+            creator.subscriber_count,
+            &videos,
+            now_ms(),
+        );
+        self.database
+            .connection
+            .execute(
+                "UPDATE radar_creators
+                 SET last_upload_at_ms=?1, median_upload_interval_days=?2,
+                     uploads_last_30d=?3, uploads_last_90d=?4,
+                     freshness_status=?5, growth_velocity_score=?6,
+                     updated_at_ms=?7
+                 WHERE account_id=?8 AND channel_id=?9 AND creator_id=?10",
+                params![
+                    computed.last_upload_at_ms,
+                    computed.median_upload_interval_days,
+                    i64::from(computed.uploads_last_30d),
+                    i64::from(computed.uploads_last_90d),
+                    computed.freshness_status,
+                    computed.growth_velocity_score,
+                    now_ms(),
+                    context.account_id,
+                    context.channel_id,
+                    creator_id,
+                ],
+            )
+            .map_err(database_error)?;
+
+        self.database
+            .connection
+            .query_row(
+                &format!(
+                    "SELECT {CREATOR_COLUMNS} FROM radar_creators
+                     WHERE account_id=?1 AND channel_id=?2 AND creator_id=?3"
+                ),
+                params![context.account_id, context.channel_id, creator_id],
+                creator_from_row,
+            )
+            .map_err(database_error)
     }
 
     fn resolve_reference(
@@ -722,6 +1104,7 @@ fn validate_schema_value(value: &Value, schema: &Value, path: &str) -> RadarResu
             "object" => value.is_object(),
             "string" => value.is_string(),
             "integer" => value.as_i64().is_some() || value.as_u64().is_some(),
+            "boolean" => value.is_boolean(),
             _ => false,
         };
         if !valid_type {
@@ -847,8 +1230,17 @@ fn creator_from_row(row: &Row<'_>) -> rusqlite::Result<CreatorRecord> {
         baseline_views: row.get(8)?,
         notes: row.get(9)?,
         last_synced_at_ms: row.get(10)?,
-        created_at_ms: row.get(11)?,
-        updated_at_ms: row.get(12)?,
+        reference_tier: row.get(11)?,
+        market_lang: row.get(12)?,
+        cadence_target_days: row.get::<_, Option<i64>>(13)?.map(|v| v.max(0) as u32),
+        last_upload_at_ms: row.get(14)?,
+        median_upload_interval_days: row.get(15)?,
+        uploads_last_30d: row.get::<_, i64>(16)?.max(0) as u32,
+        uploads_last_90d: row.get::<_, i64>(17)?.max(0) as u32,
+        freshness_status: row.get(18)?,
+        growth_velocity_score: row.get(19)?,
+        created_at_ms: row.get(20)?,
+        updated_at_ms: row.get(21)?,
     })
 }
 

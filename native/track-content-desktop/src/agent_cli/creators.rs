@@ -33,6 +33,23 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
             notify_updated(&store)?;
             print(&creator)
         }
+        [action, creator_id, rest @ ..] if *action == "update" => {
+            let parsed = parse(rest, &[], &[])?;
+            require_positionals(&parsed, 1)?;
+            let request = read_request(&parsed.positional[0])?;
+            let creator = store
+                .update_creator(None, creator_id, &request)
+                .map_err(display_error)?;
+            notify_updated(&store)?;
+            print(&creator)
+        }
+        [action, rest @ ..] if *action == "health" => {
+            let parsed = parse(rest, &["--channel-id"], &[])?;
+            require_positionals(&parsed, 0)?;
+            let channel_id = parsed.values.get("--channel-id").map(String::as_str);
+            let report = store.health_report_json(channel_id).map_err(display_error)?;
+            print(&report)
+        }
         [action, creator_id, rest @ ..] if *action == "remove" => {
             let parsed = parse(rest, &[], &[])?;
             require_positionals(&parsed, 0)?;
@@ -58,7 +75,7 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
         ["videos", "list", rest @ ..] => {
             let parsed = parse(
                 rest,
-                &["--tab", "--creator-id", "--limit"],
+                &["--tab", "--creator-id", "--limit", "--tier", "--published-within-days"],
                 &["--include-shorts"],
             )?;
             require_positionals(&parsed, 0)?;
@@ -73,6 +90,15 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
                 })
                 .transpose()?
                 .unwrap_or(50);
+            let published_within_days = parsed
+                .values
+                .get("--published-within-days")
+                .map(|value| {
+                    value
+                        .parse::<u32>()
+                        .map_err(|_| "--published-within-days doit être un entier positif.".to_owned())
+                })
+                .transpose()?;
             let videos = store
                 .list_videos(
                     None,
@@ -80,6 +106,8 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
                     parsed.values.get("--creator-id").map(String::as_str),
                     parsed.flags.contains("--include-shorts"),
                     limit,
+                    parsed.values.get("--tier").map(String::as_str),
+                    published_within_days,
                 )
                 .map_err(display_error)?;
             print(&json!({ "videos": videos }))
@@ -132,7 +160,11 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
             print(&video)
         }
         ["discover", query, rest @ ..] => {
-            let parsed = parse(rest, &["--max-results"], &[])?;
+            let parsed = parse(
+                rest,
+                &["--max-results", "--tier", "--lang", "--max-subs", "--published-within-days"],
+                &[],
+            )?;
             require_positionals(&parsed, 0)?;
             let max_results = parsed
                 .values
@@ -144,8 +176,36 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
                 })
                 .transpose()?
                 .unwrap_or(20);
+            let max_subs = parsed
+                .values
+                .get("--max-subs")
+                .map(|value| {
+                    value
+                        .parse::<i64>()
+                        .map_err(|_| "--max-subs doit être un entier positif.".to_owned())
+                })
+                .transpose()?;
+            let published_within_days = parsed
+                .values
+                .get("--published-within-days")
+                .map(|value| {
+                    value
+                        .parse::<u32>()
+                        .map_err(|_| "--published-within-days doit être un entier positif.".to_owned())
+                })
+                .transpose()?;
             let videos = store
-                .discover(None, query, max_results)
+                .discover_with_options(
+                    None,
+                    query,
+                    crate::creators_radar::store::store_discovery::DiscoverOptions {
+                        max_results,
+                        tier: parsed.values.get("--tier").cloned(),
+                        lang: parsed.values.get("--lang").cloned(),
+                        max_subs,
+                        published_within_days,
+                    },
+                )
                 .map_err(display_error)?;
             notify_updated(&store)?;
             print(&json!({ "videos": videos }))

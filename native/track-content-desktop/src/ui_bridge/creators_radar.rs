@@ -48,6 +48,26 @@ pub fn dispatch(
                     })
             },
         ),
+        "creators.update" => optional_string(params, &["channelId", "channel_id"]).and_then(
+            |channel_id| {
+                required_string(params, &["creatorId", "creator_id"]).and_then(|creator_id| {
+                    store
+                        .update_creator(
+                            channel_id.as_deref(),
+                            &creator_id,
+                            &request_payload(method, params),
+                        )
+                        .map_err(rpc_error)
+                        .and_then(to_json)
+                        .and_then(|creator| {
+                            emit_updated(&store, events)?;
+                            Ok(creator)
+                        })
+                })
+            },
+        ),
+        "creators.health" => optional_string(params, &["channelId", "channel_id"])
+            .and_then(|channel_id| store.health_report_json(channel_id.as_deref()).map_err(rpc_error)),
         "creators.remove" => optional_string(params, &["channelId", "channel_id"]).and_then(
             |channel_id| {
                 required_string(params, &["creatorId", "creator_id"]).and_then(|creator_id| {
@@ -91,6 +111,15 @@ pub fn dispatch(
                             optional_bool(params, &["includeShorts", "include_shorts"]).and_then(
                                 |include_shorts| {
                                     optional_usize(params, &["limit"]).and_then(|limit| {
+                                        let reference_tier = optional_string(
+                                            params,
+                                            &["referenceTier", "reference_tier", "tier"],
+                                        )?;
+                                        let published_within_days = optional_usize(
+                                            params,
+                                            &["publishedWithinDays", "published_within_days"],
+                                        )?
+                                        .map(|v| u32::try_from(v).unwrap_or(u32::MAX));
                                         store
                                             .list_videos(
                                                 channel_id.as_deref(),
@@ -98,6 +127,8 @@ pub fn dispatch(
                                                 creator_id.as_deref(),
                                                 include_shorts.unwrap_or(false),
                                                 limit.unwrap_or(50),
+                                                reference_tier.as_deref(),
+                                                published_within_days,
                                             )
                                             .map_err(rpc_error)
                                             .and_then(to_json)
@@ -168,8 +199,27 @@ pub fn dispatch(
             |channel_id| {
                 required_string(params, &["query"]).and_then(|query| {
                     optional_usize(params, &["maxResults", "max_results"]).and_then(|max_results| {
+                        let tier = optional_string(params, &["tier", "referenceTier", "reference_tier"])?;
+                        let lang = optional_string(params, &["lang", "marketLang", "market_lang"])?;
+                        let max_subs = optional_usize(params, &["maxSubs", "max_subs"])?
+                            .map(|v| i64::try_from(v).unwrap_or(i64::MAX));
+                        let published_within_days = optional_usize(
+                            params,
+                            &["publishedWithinDays", "published_within_days"],
+                        )?
+                        .map(|v| u32::try_from(v).unwrap_or(u32::MAX));
                         store
-                            .discover(channel_id.as_deref(), &query, max_results.unwrap_or(20))
+                            .discover_with_options(
+                                channel_id.as_deref(),
+                                &query,
+                                crate::creators_radar::store::store_discovery::DiscoverOptions {
+                                    max_results: max_results.unwrap_or(20),
+                                    tier,
+                                    lang,
+                                    max_subs,
+                                    published_within_days,
+                                },
+                            )
                             .map_err(rpc_error)
                             .and_then(to_json)
                             .and_then(|videos| {
@@ -247,6 +297,14 @@ fn request_payload(method: &str, params: &Value) -> Value {
     if let Some(object) = payload.as_object_mut() {
         let fields = match method {
             "creators.add" => &["channelId", "channel_id", "accountId", "account_id"][..],
+            "creators.update" => &[
+                "channelId",
+                "channel_id",
+                "accountId",
+                "account_id",
+                "creatorId",
+                "creator_id",
+            ][..],
             "creators.patterns.add" => &["channelId", "channel_id", "videoId", "video_id"][..],
             _ => &[][..],
         };

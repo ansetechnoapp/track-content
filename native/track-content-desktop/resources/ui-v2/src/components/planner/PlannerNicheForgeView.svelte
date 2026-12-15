@@ -1,22 +1,20 @@
 <script lang="ts">
   import Icon from '../Icon.svelte';
+  import PlannerReferenceTriTierBoard from './PlannerReferenceTriTierBoard.svelte';
   import { activePlanner } from '../../lib/activePlanner.svelte';
+  import {
+    defaultCadenceForTier,
+    defaultLangForTier,
+    type ReferenceTier,
+  } from '../../lib/referenceTiers';
   import { app } from '../../lib/state.svelte';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
   import '../../styles/planner-niche-forge.css';
 
   let rawText = $state('');
   let syncAfter = $state(true);
-
-  interface CreatorCard {
-    id: string;
-    title: string;
-    handle: string;
-    avatarUrl: string;
-    videoCount: number;
-    patternCount: number;
-    samples: string[];
-  }
+  let selectedImportTier = $state<ReferenceTier>('us_vanguard');
+  let cadenceInput = $state('');
 
   const studyPack = $derived(activePlanner.studyPack);
   const style = $derived(activePlanner.forgeStyle);
@@ -25,45 +23,34 @@
   const report = $derived(activePlanner.batchImportReport);
   const locked = $derived(workspaceHub.locked);
   const creatorCount = $derived(activePlanner.forgeSummary?.creatorCount ?? 0);
-  const ready = $derived(creatorCount >= 2);
+  const ready = $derived(
+    activePlanner.creatorsHealth?.readyForTriTierSynthesis ??
+      studyPack?.readyForMultiCreatorSynthesis ??
+      creatorCount >= 2,
+  );
   const canImport = $derived(
     rawText.trim().length > 0 && !activePlanner.importingChannels && !locked,
-  );
-  const creatorCards = $derived<CreatorCard[]>(
-    studyPack && studyPack.creators.length > 0
-      ? studyPack.creators.map((bundle) => ({
-          id: bundle.creator.creatorId,
-          title: bundle.creator.title,
-          handle: bundle.creator.handle,
-          avatarUrl: bundle.creator.avatarUrl,
-          videoCount: bundle.topVideos.length,
-          patternCount: bundle.patterns.length,
-          samples: bundle.topVideos.slice(0, 2).map((video) => video.title),
-        }))
-      : activePlanner.creators.map((creator) => ({
-          id: creator.creatorId,
-          title: creator.title,
-          handle: creator.handle,
-          avatarUrl: creator.avatarUrl,
-          videoCount: 0,
-          patternCount: 0,
-          samples: [],
-        })),
   );
   const gateCount = $derived(
     template ? template.steps.filter((step) => step.requiresHumanGate).length : 0,
   );
 
-  function initial(title: string): string {
-    return title.trim().slice(0, 1).toUpperCase() || '?';
-  }
-
   function importGroup(): void {
     if (!canImport) return;
+    const parsed = Number.parseInt(cadenceInput.trim(), 10);
+    const cadenceTargetDays =
+      Number.isFinite(parsed) && parsed >= 1 && parsed <= 90 ? parsed : undefined;
     void activePlanner
-      .importChannelsBatch(rawText, syncAfter)
+      .importChannelsBatch(rawText, syncAfter, {
+        referenceTier: selectedImportTier,
+        marketLang: defaultLangForTier(selectedImportTier),
+        cadenceTargetDays,
+      })
       .then((result) => {
-        if (result) rawText = '';
+        if (result) {
+          rawText = '';
+          cadenceInput = '';
+        }
       })
       .catch(() => undefined);
   }
@@ -74,7 +61,10 @@
   }
 
   function copyStudyPack(): void {
-    app.copyText('track-content-desktop niche-forge study-pack', 'Commande study-pack copiée.');
+    app.copyText(
+      'track-content-desktop niche-forge study-pack --window-days 180',
+      'Commande study-pack copiée.',
+    );
   }
 
   function statusTone(status: string): string {
@@ -92,9 +82,57 @@
         <h2 class="pnf-title">Constituer le groupe de chaînes de la niche</h2>
       </div>
       <span class="pnf-badge {ready ? 'ok' : 'warn'}">
-        {ready ? 'Prêt pour synthèse multi-créateurs' : 'Ajoutez une chaîne de plus'}
+        {ready
+          ? 'Prêt pour synthèse multi-créateurs'
+          : creatorCount >= 2
+            ? 'Tri-Pôles à équilibrer'
+            : 'Ajoutez une chaîne de plus'}
       </span>
     </header>
+
+    <div class="pnf-tier-picker" role="radiogroup" aria-label="Pôle de destination de l'import">
+      <button
+        type="button"
+        role="radio"
+        aria-checked={selectedImportTier === 'local_leaders'}
+        class="pnf-tier-seg {selectedImportTier === 'local_leaders' ? 'is-active' : ''}"
+        disabled={locked}
+        onclick={() => (selectedImportTier = 'local_leaders')}
+      >
+        1. Marché FR
+      </button>
+      <button
+        type="button"
+        role="radio"
+        aria-checked={selectedImportTier === 'us_vanguard'}
+        class="pnf-tier-seg {selectedImportTier === 'us_vanguard' ? 'is-active' : ''}"
+        disabled={locked}
+        onclick={() => (selectedImportTier = 'us_vanguard')}
+      >
+        2. Avant-Garde US (≤ 7j)
+      </button>
+      <button
+        type="button"
+        role="radio"
+        aria-checked={selectedImportTier === 'rising_challengers'}
+        class="pnf-tier-seg {selectedImportTier === 'rising_challengers' ? 'is-active' : ''}"
+        disabled={locked}
+        onclick={() => (selectedImportTier = 'rising_challengers')}
+      >
+        3. En Croissance
+      </button>
+      <label class="pnf-cadence-field">
+        <span>Cadence cible (j)</span>
+        <input
+          type="number"
+          min="1"
+          max="90"
+          bind:value={cadenceInput}
+          placeholder={String(defaultCadenceForTier(selectedImportTier))}
+          disabled={locked}
+        />
+      </label>
+    </div>
 
     <textarea
       class="pnf-input"
@@ -138,45 +176,8 @@
     {/if}
   </section>
 
-  <section class="pnf-island">
-    <header class="pnf-head">
-      <div class="pnf-head-main">
-        <span class="pnf-eyebrow"><Icon name="node" size={11} /> Constellation</span>
-        <h2 class="pnf-title">Créateurs étudiés</h2>
-      </div>
-      <span class="pnf-pill">{creatorCards.length} chaîne(s)</span>
-    </header>
-
-    {#if creatorCards.length === 0}
-      <p class="pnf-empty">
-        Aucun créateur étudié pour l’instant. Collez des liens de chaînes dans la zone express
-        ci-dessus : la constellation se dessine dès le premier import.
-      </p>
-    {:else}
-      <div class="pnf-grid">
-        {#each creatorCards as card (card.id)}
-          <article class="pnf-creator">
-            {#if card.avatarUrl}
-              <img class="pnf-avatar" src={card.avatarUrl} alt="" loading="lazy" />
-            {:else}
-              <span class="pnf-avatar fallback">{initial(card.title)}</span>
-            {/if}
-            <div class="pnf-creator-body">
-              <span class="pnf-creator-name">{card.title}</span>
-              {#if card.handle}
-                <span class="pnf-handle">@{card.handle.replace(/^@/, '')}</span>
-              {/if}
-              <span class="pnf-counts">
-                {card.videoCount} vidéo(s) étalons · {card.patternCount} pattern(s)
-              </span>
-              {#each card.samples as sample (sample)}
-                <span class="pnf-sample">{sample}</span>
-              {/each}
-            </div>
-          </article>
-        {/each}
-      </div>
-    {/if}
+  <section class="pnf-island pnf-island-wide">
+    <PlannerReferenceTriTierBoard {locked} />
   </section>
 
   <section class="pnf-island">

@@ -512,7 +512,7 @@ impl super::store::ChannelPlanStore {
         for tab in ["followed", "discovery", "to_study"] {
             let list = self
                 .creators
-                .list_videos(Some(&context.channel_id), tab, None, true, 500)
+                .list_videos(Some(&context.channel_id), tab, None, true, 500, None, None)
                 .map_err(from_radar)?;
             if let Some(found) = list.into_iter().find(|video| video.video_id == reference) {
                 video = Some(found);

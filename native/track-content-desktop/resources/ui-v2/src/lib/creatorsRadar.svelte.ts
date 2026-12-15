@@ -1,4 +1,10 @@
 import { bridge } from './ipc';
+import type {
+  CreatorUpdatePatch,
+  FreshnessStatus,
+  RadarHealthReport,
+  ReferenceTier,
+} from './referenceTiers';
 import type { ChannelDna } from './types';
 import { workspaceHub } from './workspaceHub.svelte';
 
@@ -17,6 +23,12 @@ export interface CreatorsRadarSummary {
   benchmarkedCount: number;
   apiKeyConfigured: boolean;
   lastSyncedAtMs: number | null;
+  localLeadersCount?: number;
+  usVanguardCount?: number;
+  risingChallengersCount?: number;
+  freshCreatorCount?: number;
+  slowCreatorCount?: number;
+  staleCreatorCount?: number;
 }
 
 export interface RadarCreator {
@@ -30,6 +42,15 @@ export interface RadarCreator {
   baselineViews: number;
   notes: string;
   lastSyncedAtMs: number | null;
+  referenceTier: ReferenceTier;
+  marketLang: string;
+  cadenceTargetDays: number | null;
+  lastUploadAtMs: number | null;
+  medianUploadIntervalDays: number | null;
+  uploadsLast30d: number;
+  uploadsLast90d: number;
+  freshnessStatus: FreshnessStatus;
+  growthVelocityScore: number;
 }
 
 export interface RadarVideo {
@@ -94,6 +115,10 @@ class CreatorsRadarStore {
   activePlayerVideo = $state<RadarVideo | null>(null);
   activePatterns = $state<RadarPattern[]>([]);
   discoveryQuery = $state('');
+  health = $state<RadarHealthReport | null>(null);
+  selectedTierFilter = $state<ReferenceTier | ''>('');
+  recentOnly90d = $state(false);
+  updatingCreatorId = $state('');
 
   private loadSequence = 0;
   private videoLoadSequence = 0;
@@ -111,6 +136,9 @@ class CreatorsRadarStore {
     this.closePlayer();
     this.error = '';
     this.notice = '';
+    this.health = null;
+    this.selectedTierFilter = '';
+    this.recentOnly90d = false;
   }
 
   private get channelParams(): Record<string, unknown> {
@@ -129,10 +157,11 @@ class CreatorsRadarStore {
       this.error = '';
     }
     try {
-      const [summary, creators, keyStatus] = await Promise.all([
+      const [summary, creators, keyStatus, health] = await Promise.all([
         bridge.call<CreatorsRadarSummary>('creators.summary', params),
         bridge.call<{ creators: RadarCreator[] }>('creators.list', params),
         bridge.call<{ apiKeyConfigured: boolean }>('creators.api_key.status'),
+        bridge.call<RadarHealthReport>('creators.health', params).catch(() => null),
       ]);
       if (
         sequence !== this.loadSequence ||
@@ -141,6 +170,7 @@ class CreatorsRadarStore {
       this.summary = summary;
       this.creators = creators.creators ?? [];
       this.apiKeyConfigured = Boolean(keyStatus.apiKeyConfigured || summary.apiKeyConfigured);
+      this.health = health;
       if (!this.discoveryQuery.trim()) this.discoveryQuery = summary.nicheTopic;
       await this.loadVideos();
     } catch (error) {
@@ -160,6 +190,8 @@ class CreatorsRadarStore {
       ...channelParams,
       tab: this.activeTab,
       creatorId: this.selectedCreatorFilterId || undefined,
+      referenceTier: this.selectedTierFilter || undefined,
+      publishedWithinDays: this.recentOnly90d ? 90 : undefined,
       includeShorts: this.includeShorts,
       limit: 100,
     });
@@ -170,16 +202,61 @@ class CreatorsRadarStore {
     this.videos = result.videos ?? [];
   }
 
-  async addCreator(channelInput: string, notes = ''): Promise<void> {
+  async addCreator(
+    channelInput: string,
+    options?: {
+      notes?: string;
+      referenceTier?: ReferenceTier;
+      marketLang?: string;
+      cadenceTargetDays?: number;
+    },
+  ): Promise<void> {
     this.error = '';
     const input = channelInput.trim();
     if (!input) return;
+    const request: Record<string, unknown> = {
+      channel_input: input,
+      notes: options?.notes ?? '',
+    };
+    if (options?.referenceTier) request.reference_tier = options.referenceTier;
+    if (options?.marketLang) request.market_lang = options.marketLang;
+    if (options?.cadenceTargetDays != null) {
+      request.cadence_target_days = options.cadenceTargetDays;
+    }
     await bridge.call('creators.add', {
       ...this.channelParams,
-      request: { channel_input: input, notes },
+      request,
     });
     this.notice = 'Chaîne ajoutée aux créateurs suivis.';
     await this.loadAll();
+  }
+
+  async updateCreator(creatorId: string, patch: CreatorUpdatePatch): Promise<RadarCreator | null> {
+    this.updatingCreatorId = creatorId;
+    this.error = '';
+    try {
+      const request: Record<string, unknown> = {};
+      if (patch.referenceTier !== undefined) request.referenceTier = patch.referenceTier;
+      if (patch.marketLang !== undefined) request.marketLang = patch.marketLang;
+      if (patch.cadenceTargetDays !== undefined) request.cadenceTargetDays = patch.cadenceTargetDays;
+      if (patch.clearCadenceTarget !== undefined) request.clearCadenceTarget = patch.clearCadenceTarget;
+      if (patch.subscriberCount !== undefined) request.subscriberCount = patch.subscriberCount;
+      if (patch.title !== undefined) request.title = patch.title;
+      if (patch.notes !== undefined) request.notes = patch.notes;
+      const updated = await bridge.call<RadarCreator>('creators.update', {
+        ...this.channelParams,
+        creatorId,
+        request,
+      });
+      this.notice = 'Référence mise à jour.';
+      await this.loadAll({ quiet: true });
+      return updated;
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : String(error);
+      return null;
+    } finally {
+      this.updatingCreatorId = '';
+    }
   }
 
   async removeCreator(creatorId: string): Promise<void> {
@@ -229,7 +306,15 @@ class CreatorsRadarStore {
     if (this.activePlayerVideo?.videoId === videoId) this.activePlayerVideo = updated;
   }
 
-  async discover(query: string): Promise<void> {
+  async discover(
+    query: string,
+    options?: {
+      tier?: ReferenceTier | '';
+      lang?: string;
+      maxSubs?: number;
+      publishedWithinDays?: number;
+    },
+  ): Promise<void> {
     this.discovering = true;
     this.error = '';
     this.activeTab = 'discovery';
@@ -239,6 +324,10 @@ class CreatorsRadarStore {
         ...this.channelParams,
         query: query.trim(),
         maxResults: 20,
+        tier: options?.tier || undefined,
+        lang: options?.lang || undefined,
+        maxSubs: options?.maxSubs,
+        publishedWithinDays: options?.publishedWithinDays,
       });
       await this.loadVideos();
       this.notice = `${this.videos.length} résultat(s) de découverte.`;

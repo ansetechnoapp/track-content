@@ -77,6 +77,7 @@ pub(crate) const SCHEMAS: &[SchemaFile] = &[
     schema!("workspace-lease-control-request.v1.schema.json"),
     schema!("workspace-lease-rollback-request.v1.schema.json"),
     schema!("creators-creator-request.v1.schema.json"),
+    schema!("creators-creator-update-request.v1.schema.json"),
     schema!("creators-pattern-request.v1.schema.json"),
     schema!("capability-blueprint-request.v1.schema.json"),
     schema!("capability-benchmark-request.v1.schema.json"),

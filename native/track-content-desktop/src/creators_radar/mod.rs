@@ -7,7 +7,10 @@
 
 pub mod keyring_store;
 pub mod store;
+pub mod telemetry;
 pub mod youtube;
+
+pub use telemetry::{CreatorHealthAlert, RadarHealthReport, TierHealthSummary};
 
 #[cfg(test)]
 mod tests;
@@ -28,6 +31,15 @@ pub const PATTERN_CATEGORIES: [&str; 7] = [
 /// Statuts de triage d'une vidéo de référence.
 pub const VIDEO_STATUSES: [&str; 4] = ["inbox", "to_study", "benchmarked", "dismissed"];
 
+/// Pôles tri-tiers des chaînes de référence.
+pub const REFERENCE_TIERS: [&str; 3] = ["local_leaders", "us_vanguard", "rising_challengers"];
+
+/// Statuts de fraîcheur d'un créateur.
+pub const FRESHNESS_STATUSES: [&str; 4] = ["fresh", "slow", "stale", "unknown"];
+
+/// Fenêtre par défaut (en jours) pour l'étude multi-créateurs.
+pub const DEFAULT_STUDY_WINDOW_DAYS: u32 = 180;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatorRecord {
@@ -42,6 +54,15 @@ pub struct CreatorRecord {
     pub baseline_views: f64,
     pub notes: String,
     pub last_synced_at_ms: Option<i64>,
+    pub reference_tier: String,
+    pub market_lang: String,
+    pub cadence_target_days: Option<u32>,
+    pub last_upload_at_ms: Option<i64>,
+    pub median_upload_interval_days: Option<f64>,
+    pub uploads_last_30d: u32,
+    pub uploads_last_90d: u32,
+    pub freshness_status: String,
+    pub growth_velocity_score: f64,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
 }
@@ -109,6 +130,12 @@ pub struct RadarSummary {
     pub benchmarked_count: usize,
     pub api_key_configured: bool,
     pub last_synced_at_ms: Option<i64>,
+    pub local_leaders_count: usize,
+    pub us_vanguard_count: usize,
+    pub rising_challengers_count: usize,
+    pub fresh_creator_count: usize,
+    pub slow_creator_count: usize,
+    pub stale_creator_count: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

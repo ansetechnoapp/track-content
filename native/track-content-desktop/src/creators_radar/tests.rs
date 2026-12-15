@@ -146,7 +146,7 @@ fn outlier_ratio_uses_non_short_median_and_preserves_user_triage_on_resync() {
         .recompute_creator_outliers(&context, &creator.creator_id)
         .expect("outlier median calculated");
     let videos = store
-        .list_videos(None, "followed", None, true, 20)
+        .list_videos(None, "followed", None, true, 20, None, None)
         .expect("video list");
     let viral = videos
         .iter()
@@ -173,7 +173,7 @@ fn outlier_ratio_uses_non_short_median_and_preserves_user_triage_on_resync() {
         .ingest_feed_videos(&context, &creator, &feed, true)
         .expect("same feed synchronized again");
     let after_resync = store
-        .list_videos(None, "followed", None, true, 20)
+        .list_videos(None, "followed", None, true, 20, None, None)
         .expect("resynced video list")
         .into_iter()
         .find(|video| video.video_id == viral.video_id)
@@ -464,7 +464,7 @@ fn corrupted_sponsor_metadata_is_reported_instead_of_silently_discarded() {
         .expect("corrupt sponsor fixture written");
 
     let error = store
-        .list_videos(None, "followed", None, true, 20)
+        .list_videos(None, "followed", None, true, 20, None, None)
         .expect_err("corrupt sponsor JSON is not replaced with an empty list");
     assert_eq!(error.code, "database_error");
     drop(store);
@@ -546,7 +546,7 @@ fn summary_excludes_discovery_from_followed_and_orders_followed_chronologically(
     let summary = store.summary(None).expect("summary remains available offline");
     assert_eq!(summary.followed_video_count, 2);
     let followed = store
-        .list_videos(None, "followed", None, false, 20)
+        .list_videos(None, "followed", None, false, 20, None, None)
         .expect("followed list");
     assert_eq!(
         followed
@@ -556,7 +556,7 @@ fn summary_excludes_discovery_from_followed_and_orders_followed_chronologically(
         vec![recent.video_id.as_str(), viral.video_id.as_str()]
     );
     let outliers = store
-        .list_videos(None, "outliers", None, false, 20)
+        .list_videos(None, "outliers", None, false, 20, None, None)
         .expect("outlier list");
     assert_eq!(outliers[0].video_id, viral.video_id);
 
@@ -564,3 +564,311 @@ fn summary_excludes_discovery_from_followed_and_orders_followed_chronologically(
     let _ = std::fs::remove_dir_all(root);
 }
 
+
+#[test]
+fn legacy_radar_creators_table_migrates_idempotently_with_tier_defaults() {
+    let root = std::env::temp_dir().join(format!("creators-radar-legacy-{}", Uuid::new_v4()));
+    {
+        let db = Database::open_at(&root).expect("open db");
+        db.connection
+            .execute_batch(
+                "CREATE TABLE radar_creators (
+                    creator_id TEXT PRIMARY KEY,
+                    account_id TEXT NOT NULL,
+                    channel_id TEXT NOT NULL,
+                    youtube_channel_id TEXT NOT NULL,
+                    handle TEXT NOT NULL DEFAULT '',
+                    title TEXT NOT NULL,
+                    avatar_url TEXT NOT NULL DEFAULT '',
+                    subscriber_count INTEGER,
+                    baseline_views REAL NOT NULL DEFAULT 0.0,
+                    notes TEXT NOT NULL DEFAULT '',
+                    last_synced_at_ms INTEGER,
+                    created_at_ms INTEGER NOT NULL,
+                    updated_at_ms INTEGER NOT NULL,
+                    UNIQUE(channel_id, youtube_channel_id)
+                );
+                INSERT INTO radar_creators
+                (creator_id,account_id,channel_id,youtube_channel_id,handle,title,avatar_url,subscriber_count,baseline_views,notes,last_synced_at_ms,created_at_ms,updated_at_ms)
+                VALUES('cr_legacy','acc_default','ch_default','UC0000000000000000000001','@legacy','Legacy Creator','',1000,100.0,'',NULL,1000,1000);",
+            )
+            .expect("seed legacy table");
+    }
+    let database = Database::open_at(&root).expect("reopen db");
+    let hub_database = Database::open_at(&root).expect("open hub db");
+    let hub = WorkspaceHubStore::from_database(hub_database).expect("workspace");
+    let store = CreatorsRadarStore::from_isolated(database, hub).expect("migrate");
+    let creators = store.list_creators(None).expect("list creators");
+    assert_eq!(creators.len(), 1);
+    assert_eq!(creators[0].creator_id, "cr_legacy");
+    assert_eq!(creators[0].reference_tier, "us_vanguard");
+    assert_eq!(creators[0].market_lang, "en");
+    assert_eq!(creators[0].freshness_status, "unknown");
+    assert_eq!(creators[0].uploads_last_30d, 0);
+}
+
+#[test]
+fn telemetry_computes_median_cadence_freshness_and_velocity_per_tier() {
+    let day = 86_400_000_i64;
+    let now = 1_000 * day;
+
+    let empty = super::telemetry::compute_creator_telemetry("us_vanguard", None, Some(10_000), &[], now);
+    assert_eq!(empty.freshness_status, "unknown");
+    assert_eq!(empty.median_upload_interval_days, None);
+
+    let single = super::telemetry::compute_creator_telemetry(
+        "us_vanguard",
+        None,
+        Some(10_000),
+        &[(now - 3 * day, 20_000)],
+        now,
+    );
+    assert_eq!(single.freshness_status, "fresh");
+    assert_eq!(single.median_upload_interval_days, None);
+    assert_eq!(single.uploads_last_30d, 1);
+
+    let us_fresh = super::telemetry::compute_creator_telemetry(
+        "us_vanguard",
+        None,
+        Some(50_000),
+        &[(now - 2 * day, 200_000), (now - 8 * day, 200_000), (now - 14 * day, 200_000)],
+        now,
+    );
+    assert_eq!(us_fresh.freshness_status, "fresh");
+    assert_eq!(us_fresh.median_upload_interval_days, Some(6.0));
+    assert_eq!(us_fresh.uploads_last_30d, 3);
+    assert_eq!(us_fresh.uploads_last_90d, 3);
+    assert_eq!(us_fresh.growth_velocity_score, 4.0);
+
+    let us_slow = super::telemetry::compute_creator_telemetry(
+        "us_vanguard",
+        None,
+        Some(50_000),
+        &[(now - 12 * day, 100_000), (now - 24 * day, 100_000)],
+        now,
+    );
+    assert_eq!(us_slow.freshness_status, "slow");
+
+    let us_override = super::telemetry::compute_creator_telemetry(
+        "us_vanguard",
+        Some(14),
+        Some(50_000),
+        &[(now - 12 * day, 100_000), (now - 24 * day, 100_000)],
+        now,
+    );
+    assert_eq!(us_override.freshness_status, "fresh");
+
+    let us_stale = super::telemetry::compute_creator_telemetry(
+        "us_vanguard",
+        None,
+        Some(50_000),
+        &[(now - 40 * day, 100_000), (now - 80 * day, 100_000)],
+        now,
+    );
+    assert_eq!(us_stale.freshness_status, "stale");
+
+    let local_fresh = super::telemetry::compute_creator_telemetry(
+        "local_leaders",
+        None,
+        Some(50_000),
+        &[(now - 10 * day, 50_000), (now - 28 * day, 50_000)],
+        now,
+    );
+    assert_eq!(local_fresh.freshness_status, "fresh");
+
+    let rising = super::telemetry::compute_creator_telemetry(
+        "rising_challengers",
+        None,
+        Some(50_000),
+        &[(now - 5 * day, 200_000), (now - 15 * day, 200_000)],
+        now,
+    );
+    assert_eq!(rising.freshness_status, "fresh");
+    assert_eq!(rising.growth_velocity_score, 4.0);
+}
+
+#[test]
+fn update_creator_reclassifies_tier_and_recomputes_freshness_preserving_videos_and_patterns() {
+    let (store, _root) = isolated_store();
+    let creator = store
+        .add_creator(
+            None,
+            &json!({
+                "youtube_channel_id": "UC0000000000000000000002",
+                "title": "Reclass Test",
+                "reference_tier": "us_vanguard",
+                "market_lang": "en"
+            }),
+        )
+        .expect("add creator");
+    let now = super::now_ms();
+    let day = 86_400_000_i64;
+    let db = &store.database;
+    db.connection
+        .execute(
+            "INSERT INTO radar_videos
+             (video_id,account_id,channel_id,creator_id,youtube_video_id,creator_title,title,video_url,published_at_ms,duration_sec,is_short,view_count,source_kind,status,synced_at_ms,created_at_ms,updated_at_ms)
+             VALUES('vid_r1',?1,?2,?3,'yt_r1','Reclass Test','Video 1','https://youtube.com/watch?v=yt_r1',?4,600,0,1000,'rss','inbox',?5,?5,?5),
+                   ('vid_r2',?1,?2,?3,'yt_r2','Reclass Test','Video 2','https://youtube.com/watch?v=yt_r2',?6,600,0,1000,'rss','inbox',?5,?5,?5)",
+            rusqlite::params![creator.account_id, creator.channel_id, creator.creator_id, now - 10 * day, now, now - 25 * day],
+        )
+        .expect("insert videos");
+    let pattern = store
+        .add_pattern(
+            None,
+            "vid_r1",
+            &json!({
+                "start_sec": 0,
+                "end_sec": 10,
+                "category": "hook",
+                "title": "Hook"
+            }),
+        )
+        .expect("add pattern");
+
+    let updated = store
+        .update_creator(
+            None,
+            &creator.creator_id,
+            &json!({
+                "referenceTier": "local_leaders",
+                "marketLang": "fr"
+            }),
+        )
+        .expect("update creator");
+    assert_eq!(updated.reference_tier, "local_leaders");
+    assert_eq!(updated.market_lang, "fr");
+    assert_eq!(updated.freshness_status, "fresh");
+    let videos = store
+        .list_videos(None, "followed", Some(&creator.creator_id), false, 20, None, None)
+        .expect("list videos");
+    assert_eq!(videos.len(), 2);
+    let patterns = store.list_patterns(None, "vid_r1").expect("list patterns");
+    assert_eq!(patterns.len(), 1);
+    assert_eq!(patterns[0].pattern_id, pattern.pattern_id);
+
+    let with_cadence = store
+        .update_creator(
+            None,
+            &creator.creator_id,
+            &json!({ "cadenceTargetDays": 14 }),
+        )
+        .expect("set cadenceTargetDays");
+    assert_eq!(with_cadence.cadence_target_days, Some(14));
+
+    let cleared = store
+        .update_creator(
+            None,
+            &creator.creator_id,
+            &json!({ "clearCadenceTarget": true }),
+        )
+        .expect("clear cadenceTargetDays");
+    assert!(cleared.cadence_target_days.is_none());
+}
+
+#[test]
+fn health_report_detects_missing_tiers_stale_creators_and_ready_flag() {
+    let (store, _root) = isolated_store();
+    let now = super::now_ms();
+    let day = 86_400_000_i64;
+
+    let c_us1 = store
+        .add_creator(
+            None,
+            &json!({ "youtube_channel_id": "UC0000000000000000000011", "title": "US1", "reference_tier": "us_vanguard" }),
+        )
+        .expect("c_us1");
+    let c_us2 = store
+        .add_creator(
+            None,
+            &json!({ "youtube_channel_id": "UC0000000000000000000012", "title": "US2", "reference_tier": "us_vanguard" }),
+        )
+        .expect("c_us2");
+    let c_stale = store
+        .add_creator(
+            None,
+            &json!({ "youtube_channel_id": "UC0000000000000000000013", "title": "Stale", "reference_tier": "us_vanguard" }),
+        )
+        .expect("c_stale");
+
+    store.database.connection.execute(
+        "UPDATE radar_creators SET freshness_status='fresh', last_upload_at_ms=?1, median_upload_interval_days=5.0 WHERE creator_id=?2",
+        rusqlite::params![now - 2 * day, c_us1.creator_id],
+    ).expect("u1");
+    store.database.connection.execute(
+        "UPDATE radar_creators SET freshness_status='slow', last_upload_at_ms=?1, median_upload_interval_days=12.0 WHERE creator_id=?2",
+        rusqlite::params![now - 12 * day, c_us2.creator_id],
+    ).expect("u2");
+    store.database.connection.execute(
+        "UPDATE radar_creators SET freshness_status='stale', last_upload_at_ms=?1, median_upload_interval_days=60.0 WHERE creator_id=?2",
+        rusqlite::params![now - 60 * day, c_stale.creator_id],
+    ).expect("u3");
+
+    let report_incomplete = store.health_report(None).expect("health incomplete");
+    assert!(!report_incomplete.ready_for_tri_tier_synthesis);
+    assert_eq!(report_incomplete.stale_creators.len(), 1);
+    assert_eq!(report_incomplete.slow_us_vanguard_creators.len(), 1);
+    assert!(!report_incomplete.recommendations.is_empty());
+
+    let c_loc = store
+        .add_creator(
+            None,
+            &json!({ "youtube_channel_id": "UC0000000000000000000014", "title": "LOC", "reference_tier": "local_leaders" }),
+        )
+        .expect("c_loc");
+    let c_ris = store
+        .add_creator(
+            None,
+            &json!({ "youtube_channel_id": "UC0000000000000000000015", "title": "RIS", "reference_tier": "rising_challengers" }),
+        )
+        .expect("c_ris");
+    store.database.connection.execute(
+        "UPDATE radar_creators SET freshness_status='fresh', last_upload_at_ms=?1 WHERE creator_id IN (?2, ?3)",
+        rusqlite::params![now - 3 * day, c_loc.creator_id, c_ris.creator_id],
+    ).expect("u4");
+
+    let report_ready = store.health_report(None).expect("health ready");
+    assert!(report_ready.ready_for_tri_tier_synthesis);
+    assert_eq!(report_ready.tiers.len(), 3);
+}
+
+#[test]
+fn list_videos_filters_by_reference_tier_and_published_within_days() {
+    let (store, _root) = isolated_store();
+    let now = super::now_ms();
+    let day = 86_400_000_i64;
+
+    let c_loc = store
+        .add_creator(
+            None,
+            &json!({ "youtube_channel_id": "UC0000000000000000000021", "title": "LOC", "reference_tier": "local_leaders" }),
+        )
+        .expect("c_loc");
+    let c_us = store
+        .add_creator(
+            None,
+            &json!({ "youtube_channel_id": "UC0000000000000000000022", "title": "US", "reference_tier": "us_vanguard" }),
+        )
+        .expect("c_us");
+
+    store.database.connection.execute(
+        "INSERT INTO radar_videos
+         (video_id,account_id,channel_id,creator_id,youtube_video_id,creator_title,title,video_url,published_at_ms,duration_sec,is_short,view_count,source_kind,status,synced_at_ms,created_at_ms,updated_at_ms)
+         VALUES('v_loc_recent',?1,?2,?3,'yt_l1','LOC','Loc Recent','https://youtube.com/watch?v=yt_l1',?4,600,0,1000,'rss','inbox',?5,?5,?5),
+               ('v_loc_old',?1,?2,?3,'yt_l2','LOC','Loc Old','https://youtube.com/watch?v=yt_l2',?6,600,0,1000,'rss','inbox',?5,?5,?5),
+               ('v_us_recent',?1,?2,?7,'yt_u1','US','US Recent','https://youtube.com/watch?v=yt_u1',?4,600,0,1000,'rss','inbox',?5,?5,?5)",
+        rusqlite::params![c_loc.account_id, c_loc.channel_id, c_loc.creator_id, now - 5 * day, now, now - 200 * day, c_us.creator_id],
+    ).expect("insert videos");
+
+    let loc_recent = store
+        .list_videos(None, "followed", None, false, 20, Some("local_leaders"), Some(30))
+        .expect("loc recent");
+    assert_eq!(loc_recent.len(), 1);
+    assert_eq!(loc_recent[0].video_id, "v_loc_recent");
+
+    let us_only = store
+        .list_videos(None, "followed", None, false, 20, Some("us_vanguard"), None)
+        .expect("us only");
+    assert_eq!(us_only.len(), 1);
+    assert_eq!(us_only[0].video_id, "v_us_recent");
+}

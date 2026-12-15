@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "creators-creator-update-request.v1",
+  "title": "Creators creator update request v1",
+  "description": "Mise à jour partielle d'un créateur de référence (pôle, langue, cadence cible, métadonnées).",
+  "type": "object",
+  "additionalProperties": false,
+  "minProperties": 1,
+  "properties": {
+    "reference_tier": {
+      "type": "string",
+      "enum": ["local_leaders", "us_vanguard", "rising_challengers"]
+    },
+    "referenceTier": {
+      "type": "string",
+      "enum": ["local_leaders", "us_vanguard", "rising_challengers"]
+    },
+    "market_lang": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 12
+    },
+    "marketLang": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 12
+    },
+    "cadence_target_days": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 90
+    },
+    "cadenceTargetDays": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 90
+    },
+    "clear_cadence_target": {
+      "type": "boolean"
+    },
+    "clearCadenceTarget": {
+      "type": "boolean"
+    },
+    "subscriber_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "subscriberCount": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "notes": {
+      "type": "string",
+      "maxLength": 2000
+    }
+  }
+}

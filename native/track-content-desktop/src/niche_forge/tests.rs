@@ -96,7 +96,7 @@ fn batch_import_parses_raw_text_deduplicates_skips_existing_and_reports_invalid_
 #[test]
 fn study_pack_aggregates_multi_creator_videos_and_patterns_for_active_niche() {
     let (mut store, _root) = isolated();
-    let single = store.study_pack(None, 8).expect("empty pack");
+    let single = store.study_pack(None, 8, None, false).expect("empty pack");
     assert!(!single.ready_for_multi_creator_synthesis);
     let ids = import_two_creators(&mut store);
     insert_video(&store, &ids[0], "vid_low", false, 100, 1.0);
@@ -107,14 +107,14 @@ fn study_pack_aggregates_multi_creator_videos_and_patterns_for_active_niche() {
         .creators
         .add_pattern(None, "vid_top", &json!({ "start_sec": 0, "end_sec": 5, "category": "hook", "title": "Accroche" }))
         .expect("pattern added");
-    let pack = store.study_pack(None, 1).expect("pack");
+    let pack = store.study_pack(None, 1, Some(0), false).expect("pack");
     assert!(pack.ready_for_multi_creator_synthesis);
     assert_eq!((pack.creator_count, pack.creators_with_videos_count, pack.studied_pattern_count), (2, 2, 1));
     let first = pack.creators.iter().find(|bundle| bundle.creator.creator_id == ids[0]).expect("bundle");
     assert_eq!(first.top_videos.len(), 1);
     assert_eq!(first.top_videos[0].video_id, "vid_top");
     assert_eq!(first.patterns.len(), 1);
-    assert!(store.study_pack(None, 26).is_err());
+    assert!(store.study_pack(None, 26, None, false).is_err());
 }
 
 #[test]
@@ -307,4 +307,104 @@ fn niche_forge_request_payloads_validate_against_all_four_v1_schemas() {
         { "stepKey": "two", "phase": "audio", "title": "t" },
         { "stepKey": "three", "phase": "delivery", "title": "t" } ] })));
     assert!(!template.is_valid(&json!({ "mode": "turbo" })));
+}
+
+#[test]
+fn study_pack_excludes_stale_filters_old_videos_and_preserves_patterned_videos() {
+    let (store, _root) = isolated();
+    let now = crate::creators_radar::now_ms();
+    let day = 86_400_000_i64;
+
+    let c_active = store
+        .creators
+        .add_creator(
+            None,
+            &json!({ "youtube_channel_id": "UC0000000000000000000031", "title": "Active", "reference_tier": "local_leaders" }),
+        )
+        .expect("c_active");
+    let c_stale = store
+        .creators
+        .add_creator(
+            None,
+            &json!({ "youtube_channel_id": "UC0000000000000000000032", "title": "Stale", "reference_tier": "us_vanguard" }),
+        )
+        .expect("c_stale");
+
+    store.database.connection.execute(
+        "UPDATE radar_creators SET freshness_status='fresh' WHERE creator_id=?1",
+        rusqlite::params![c_active.creator_id],
+    ).expect("u1");
+    store.database.connection.execute(
+        "UPDATE radar_creators SET freshness_status='stale' WHERE creator_id=?1",
+        rusqlite::params![c_stale.creator_id],
+    ).expect("u2");
+
+    store.database.connection.execute(
+        "INSERT INTO radar_videos
+         (video_id,account_id,channel_id,creator_id,youtube_video_id,creator_title,title,video_url,published_at_ms,duration_sec,is_short,view_count,source_kind,status,synced_at_ms,created_at_ms,updated_at_ms)
+         VALUES('v_recent',?1,?2,?3,'yt_a1','Active','Recent','https://youtube.com/watch?v=yt_a1',?4,600,0,1000,'rss','inbox',?5,?5,?5),
+               ('v_old_plain',?1,?2,?3,'yt_a2','Active','Old Plain','https://youtube.com/watch?v=yt_a2',?6,600,0,1000,'rss','inbox',?5,?5,?5),
+               ('v_old_pat',?1,?2,?3,'yt_a3','Active','Old Patterned','https://youtube.com/watch?v=yt_a3',?6,600,0,1000,'rss','inbox',?5,?5,?5)",
+        rusqlite::params![c_active.account_id, c_active.channel_id, c_active.creator_id, now - 10 * day, now, now - 300 * day],
+    ).expect("insert videos");
+    store
+        .creators
+        .add_pattern(
+            None,
+            "v_old_pat",
+            &json!({ "start_sec": 0, "end_sec": 8, "category": "hook", "title": "Pinned" }),
+        )
+        .expect("add pattern");
+
+    let pack = store.study_pack(None, 8, Some(180), false).expect("study pack");
+    assert_eq!(pack.window_days_applied, 180);
+    assert_eq!(pack.stale_creators_excluded.len(), 1);
+    assert_eq!(pack.stale_creators_excluded[0].creator_id, c_stale.creator_id);
+    assert_eq!(pack.creators.len(), 1);
+    assert_eq!(pack.creators[0].top_videos.len(), 2);
+    assert_eq!(pack.tier_coverage.local_leaders_count, 1);
+    assert_eq!(pack.tier_groups.local_calibration_creator_ids, vec![c_active.creator_id]);
+}
+
+#[test]
+fn import_batch_applies_tier_on_new_and_existing_creators() {
+    let (mut store, _root) = isolated();
+    let first = store
+        .import_channels_batch(
+            None,
+            &json!({
+                "urls": ["https://www.youtube.com/channel/UC0000000000000000000041"],
+                "referenceTier": "us_vanguard",
+                "marketLang": "en"
+            }),
+        )
+        .expect("first import");
+    assert_eq!(first.added_count, 1);
+
+    let second = store
+        .import_channels_batch(
+            None,
+            &json!({
+                "urls": ["https://www.youtube.com/channel/UC0000000000000000000041"],
+                "referenceTier": "local_leaders",
+                "marketLang": "fr"
+            }),
+        )
+        .expect("second import");
+    assert_eq!(second.existing_count, 1);
+    let list = store.creators.list_creators(None).expect("list");
+    assert_eq!(list[0].reference_tier, "local_leaders");
+    assert_eq!(list[0].market_lang, "fr");
+
+    let invalid = store
+        .import_channels_batch(
+            None,
+            &json!({
+                "urls": ["https://www.youtube.com/channel/UC0000000000000000000041"],
+                "referenceTier": "invalid_tier"
+            }),
+        )
+        .expect("invalid tier import");
+    assert_eq!(invalid.failed_count, 1);
+    assert_eq!(invalid.existing_count, 0);
 }

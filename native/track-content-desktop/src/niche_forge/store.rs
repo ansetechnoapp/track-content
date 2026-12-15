@@ -2,7 +2,8 @@
 
 use super::{
     BatchImportItem, BatchImportReport, ForgeError, ForgeResult, MAX_BATCH_ENTRIES,
-    NicheForgeSummary, NicheStudyPack, StudyCreatorBundle, SyncDnaReport, database_error,
+    NicheForgeSummary, NicheStudyPack, StaleCreatorNotice, StudyCreatorBundle,
+    StudyTierCoverage, StudyTierGroups, SyncDnaReport, database_error,
     from_hub, from_radar, normalize_keys, text_between,
 };
 use crate::creators_radar::{CreatorRecord, store::CreatorsRadarStore, youtube};
@@ -83,6 +84,9 @@ struct BatchRequest {
     raw_text: Option<String>,
     notes: Option<String>,
     sync_after: Option<bool>,
+    reference_tier: Option<String>,
+    market_lang: Option<String>,
+    cadence_target_days: Option<u32>,
 }
 
 pub struct NicheForgeStore {
@@ -236,12 +240,22 @@ impl NicheForgeStore {
         &self,
         channel_id: Option<&str>,
         max_videos_per_creator: usize,
+        window_days: Option<u32>,
+        include_stale: bool,
     ) -> ForgeResult<NicheStudyPack> {
         if !(1..=25).contains(&max_videos_per_creator) {
             return Err(ForgeError::invalid(
                 "maxVideosPerCreator doit être compris entre 1 et 25.",
             ));
         }
+        let window_days_applied = window_days
+            .unwrap_or(crate::creators_radar::DEFAULT_STUDY_WINDOW_DAYS)
+            .min(3650);
+        let cutoff_ms = if window_days_applied > 0 {
+            Some(crate::creators_radar::now_ms() - i64::from(window_days_applied) * 86_400_000)
+        } else {
+            None
+        };
         let context = self.active_context(channel_id)?;
         let channel = self.channel_record(&context)?;
         let creators = self
@@ -249,8 +263,23 @@ impl NicheForgeStore {
             .list_creators(Some(&context.channel_id))
             .map_err(from_radar)?;
         let mut bundles = Vec::with_capacity(creators.len());
+        let mut stale_creators_excluded = Vec::new();
+        let mut local_ids = Vec::new();
+        let mut us_ids = Vec::new();
+        let mut rising_ids = Vec::new();
+
         for creator in creators {
-            let mut videos = self
+            if !include_stale && creator.freshness_status == "stale" {
+                stale_creators_excluded.push(StaleCreatorNotice {
+                    creator_id: creator.creator_id.clone(),
+                    title: creator.title.clone(),
+                    reference_tier: creator.reference_tier.clone(),
+                    last_upload_at_ms: creator.last_upload_at_ms,
+                    median_upload_interval_days: creator.median_upload_interval_days,
+                });
+                continue;
+            }
+            let all_videos = self
                 .creators
                 .list_videos(
                     Some(&context.channel_id),
@@ -258,15 +287,24 @@ impl NicheForgeStore {
                     Some(&creator.creator_id),
                     false,
                     200,
+                    None,
+                    None,
                 )
                 .map_err(from_radar)?;
             let mut patterns = Vec::new();
-            for video in &videos {
-                patterns.extend(
-                    self.creators
-                        .list_patterns(Some(&context.channel_id), &video.video_id)
-                        .map_err(from_radar)?,
-                );
+            let mut videos = Vec::new();
+            for video in all_videos {
+                let video_patterns = self
+                    .creators
+                    .list_patterns(Some(&context.channel_id), &video.video_id)
+                    .map_err(from_radar)?;
+                let has_patterns = !video_patterns.is_empty();
+                patterns.extend(video_patterns);
+                let in_window = video.published_at_ms <= 0
+                    || cutoff_ms.is_none_or(|cutoff| video.published_at_ms >= cutoff);
+                if in_window || has_patterns {
+                    videos.push(video);
+                }
             }
             videos.sort_by(|a, b| {
                 b.outlier_ratio
@@ -275,6 +313,11 @@ impl NicheForgeStore {
                     .then(b.view_count.cmp(&a.view_count))
             });
             videos.truncate(max_videos_per_creator);
+            match creator.reference_tier.as_str() {
+                "local_leaders" => local_ids.push(creator.creator_id.clone()),
+                "rising_challengers" => rising_ids.push(creator.creator_id.clone()),
+                _ => us_ids.push(creator.creator_id.clone()),
+            }
             bundles.push(StudyCreatorBundle {
                 creator,
                 top_videos: videos,
@@ -283,11 +326,22 @@ impl NicheForgeStore {
         }
         let creator_count = bundles.len();
         let ready = creator_count >= 2;
-        let guidance = if ready {
-            "Prêt pour la synthèse croisée multi-créateurs : combinez les meilleures mécaniques de chaque chaîne sans cloner un seul créateur."
+        let ready_tri_tier =
+            !local_ids.is_empty() && us_ids.len() >= 2 && !rising_ids.is_empty() && creator_count >= 4;
+        let mut guidance = if ready {
+            "Prêt pour la synthèse croisée multi-créateurs : combinez ton local (`local_leaders`), qualité/rythme (`us_vanguard`) et signaux émergents (`rising_challengers`) sans cloner un seul créateur.".to_owned()
         } else {
-            "Ajoutez au moins 2 chaînes YouTube dans cette niche pour synthétiser un style multi-créateurs original."
+            "Ajoutez au moins 2 chaînes YouTube actives dans cette niche pour synthétiser un style multi-créateurs original.".to_owned()
         };
+        if !ready_tri_tier {
+            guidance.push_str(" Couverture tri-pôles incomplète (cible : >=1 local_leaders, >=2 us_vanguard, >=1 rising_challengers).");
+        }
+        if !stale_creators_excluded.is_empty() {
+            guidance.push_str(&format!(
+                " {} chaîne(s) dormante(s) (`stale`) exclue(s) par défaut.",
+                stale_creators_excluded.len()
+            ));
+        }
         Ok(NicheStudyPack {
             channel,
             creator_count,
@@ -297,7 +351,21 @@ impl NicheForgeStore {
                 .count(),
             studied_pattern_count: bundles.iter().map(|bundle| bundle.patterns.len()).sum(),
             ready_for_multi_creator_synthesis: ready,
-            synthesis_guidance: guidance.to_owned(),
+            synthesis_guidance: guidance,
+            window_days_applied,
+            include_stale,
+            stale_creators_excluded,
+            tier_coverage: StudyTierCoverage {
+                local_leaders_count: local_ids.len(),
+                us_vanguard_count: us_ids.len(),
+                rising_challengers_count: rising_ids.len(),
+                ready_for_tri_tier_synthesis: ready_tri_tier,
+            },
+            tier_groups: StudyTierGroups {
+                local_calibration_creator_ids: local_ids,
+                us_vanguard_creator_ids: us_ids,
+                rising_signals_creator_ids: rising_ids,
+            },
             creators: bundles,
             current_style: self.style_for(&context)?,
             current_skills_count: self.skills_for(&context, None, false)?.len(),
@@ -325,16 +393,55 @@ impl NicheForgeStore {
             .map_err(from_radar)?;
         let mut items = Vec::with_capacity(entries.len());
         let (mut added, mut existing, mut failed) = (0, 0, 0);
+        let has_tier_update = request.reference_tier.is_some()
+            || request.market_lang.is_some()
+            || request.cadence_target_days.is_some();
         for input in &entries {
             let item = match find_existing(&known, input) {
                 Some(creator) => {
-                    existing += 1;
-                    batch_item(input, "existing", Some(creator), None)
+                    if has_tier_update {
+                        let mut patch = json!({});
+                        if let Some(tier) = &request.reference_tier {
+                            patch["referenceTier"] = json!(tier);
+                        }
+                        if let Some(lang) = &request.market_lang {
+                            patch["marketLang"] = json!(lang);
+                        }
+                        if let Some(cadence) = request.cadence_target_days {
+                            patch["cadenceTargetDays"] = json!(cadence);
+                        }
+                        match self.creators.update_creator(
+                            Some(&context.channel_id),
+                            &creator.creator_id,
+                            &patch,
+                        ) {
+                            Ok(updated) => {
+                                existing += 1;
+                                batch_item(input, "existing", Some(&updated), None)
+                            }
+                            Err(error) => {
+                                failed += 1;
+                                batch_item(input, "failed", None, Some(error.message))
+                            }
+                        }
+                    } else {
+                        existing += 1;
+                        batch_item(input, "existing", Some(creator), None)
+                    }
                 }
                 None => {
                     let mut body = json!({ "channel_input": input });
                     if let Some(notes) = &notes {
                         body["notes"] = json!(notes);
+                    }
+                    if let Some(tier) = &request.reference_tier {
+                        body["reference_tier"] = json!(tier);
+                    }
+                    if let Some(lang) = &request.market_lang {
+                        body["market_lang"] = json!(lang);
+                    }
+                    if let Some(cadence) = request.cadence_target_days {
+                        body["cadence_target_days"] = json!(cadence);
                     }
                     match self.creators.add_creator(Some(&context.channel_id), &body) {
                         Ok(creator) => {

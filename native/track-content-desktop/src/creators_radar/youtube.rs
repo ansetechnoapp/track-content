@@ -781,14 +781,34 @@ pub fn search_videos(
     query: &str,
     max_results: usize,
 ) -> RadarResult<Vec<SearchVideoRef>> {
-    let encoded = url::form_urlencoded::Serializer::new(String::new())
+    search_videos_with_options(api_key, query, max_results, None, None)
+}
+
+pub fn search_videos_with_options(
+    api_key: &str,
+    query: &str,
+    max_results: usize,
+    relevance_language: Option<&str>,
+    published_after_rfc3339: Option<&str>,
+) -> RadarResult<Vec<SearchVideoRef>> {
+    let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+    serializer
         .append_pair("part", "snippet")
         .append_pair("type", "video")
         .append_pair("videoDuration", "medium")
         .append_pair("order", "viewCount")
         .append_pair("maxResults", &max_results.clamp(1, 50).to_string())
-        .append_pair("q", query)
-        .finish();
+        .append_pair("q", query);
+    if let Some(lang) = relevance_language.map(str::trim).filter(|v| !v.is_empty()) {
+        serializer.append_pair("relevanceLanguage", lang);
+    }
+    if let Some(after) = published_after_rfc3339
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        serializer.append_pair("publishedAfter", after);
+    }
+    let encoded = serializer.finish();
     let value = api_get(api_key, &format!("search?{encoded}"))?;
     let mut videos = Vec::new();
     if let Some(items) = value.get("items").and_then(Value::as_array) {

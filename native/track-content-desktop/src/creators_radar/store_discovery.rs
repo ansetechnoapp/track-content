@@ -6,12 +6,37 @@ use rusqlite::params;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
+#[derive(Clone, Debug, Default)]
+pub struct DiscoverOptions {
+    pub max_results: usize,
+    pub tier: Option<String>,
+    pub lang: Option<String>,
+    pub max_subs: Option<i64>,
+    pub published_within_days: Option<u32>,
+}
+
 impl CreatorsRadarStore {
     pub fn discover(
         &self,
         channel_id: Option<&str>,
         query: &str,
         max_results: usize,
+    ) -> RadarResult<Vec<CreatorVideoRecord>> {
+        self.discover_with_options(
+            channel_id,
+            query,
+            DiscoverOptions {
+                max_results,
+                ..DiscoverOptions::default()
+            },
+        )
+    }
+
+    pub fn discover_with_options(
+        &self,
+        channel_id: Option<&str>,
+        query: &str,
+        options: DiscoverOptions,
     ) -> RadarResult<Vec<CreatorVideoRecord>> {
         self.ensure_unlocked()?;
         let context = self.active_context(channel_id)?;
@@ -22,13 +47,41 @@ impl CreatorsRadarStore {
                 "La recherche doit contenir entre 1 et 200 caractères.",
             ));
         }
+        let validated_tier = options
+            .tier
+            .as_deref()
+            .map(super::telemetry::validate_reference_tier)
+            .transpose()?;
+        let normalized_lang = options
+            .lang
+            .as_deref()
+            .map(super::telemetry::normalize_market_lang)
+            .transpose()?;
+        let effective_max_subs = options.max_subs.or_else(|| {
+            if validated_tier == Some("rising_challengers") {
+                Some(150_000)
+            } else {
+                None
+            }
+        });
+        let cutoff_ms = options
+            .published_within_days
+            .filter(|d| *d > 0)
+            .map(|days| now_ms() - i64::from(days) * 86_400_000);
+        let published_after = cutoff_ms.and_then(format_rfc3339_utc);
         let api_key = keyring_store::load_youtube_api_key(&context.account_id)?.ok_or_else(|| {
             RadarError::new(
                 "youtube_api_key_missing",
                 "Ajoutez une clé gratuite YouTube Data API v3 dans le Keyring du compte actif avant de rechercher des outsiders.",
             )
         })?;
-        let references = youtube::search_videos(&api_key, query, max_results)?;
+        let references = youtube::search_videos_with_options(
+            &api_key,
+            query,
+            options.max_results.max(1),
+            normalized_lang.as_deref(),
+            published_after.as_deref(),
+        )?;
         let followed = self
             .list_creators(Some(&context.channel_id))?
             .into_iter()
@@ -68,6 +121,17 @@ impl CreatorsRadarStore {
             }
             let channel = channel_map.get(youtube_channel_id);
             let subscriber_count = channel.map_or(0, |value| value.subscriber_count);
+            if let Some(max_subs) = effective_max_subs
+                && subscriber_count > max_subs
+            {
+                continue;
+            }
+            if let Some(cutoff) = cutoff_ms
+                && detail.published_at_ms > 0
+                && detail.published_at_ms < cutoff
+            {
+                continue;
+            }
             let discovery_ratio = if subscriber_count > 0 {
                 detail.view_count as f64 / subscriber_count as f64
             } else {
@@ -146,4 +210,28 @@ impl CreatorsRadarStore {
         });
         Ok(found)
     }
+}
+
+fn format_rfc3339_utc(ms: i64) -> Option<String> {
+    if ms < 0 {
+        return None;
+    }
+    let total_secs = ms / 1000;
+    let days = total_secs / 86_400;
+    let rem = total_secs % 86_400;
+    let hour = rem / 3600;
+    let min = (rem % 3600) / 60;
+    let sec = rem % 60;
+    // Civil from days (Howard Hinnant algorithm)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    Some(format!("{year:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}Z"))
 }

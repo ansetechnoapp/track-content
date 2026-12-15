@@ -140,6 +140,33 @@ pub struct StudyCreatorBundle {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct StaleCreatorNotice {
+    pub creator_id: String,
+    pub title: String,
+    pub reference_tier: String,
+    pub last_upload_at_ms: Option<i64>,
+    pub median_upload_interval_days: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudyTierCoverage {
+    pub local_leaders_count: usize,
+    pub us_vanguard_count: usize,
+    pub rising_challengers_count: usize,
+    pub ready_for_tri_tier_synthesis: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudyTierGroups {
+    pub local_calibration_creator_ids: Vec<String>,
+    pub us_vanguard_creator_ids: Vec<String>,
+    pub rising_signals_creator_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NicheStudyPack {
     pub channel: ChannelRecord,
     pub creator_count: usize,
@@ -147,6 +174,11 @@ pub struct NicheStudyPack {
     pub studied_pattern_count: usize,
     pub ready_for_multi_creator_synthesis: bool,
     pub synthesis_guidance: String,
+    pub window_days_applied: u32,
+    pub include_stale: bool,
+    pub stale_creators_excluded: Vec<StaleCreatorNotice>,
+    pub tier_coverage: StudyTierCoverage,
+    pub tier_groups: StudyTierGroups,
     pub creators: Vec<StudyCreatorBundle>,
     pub current_style: Option<NicheStyleProfile>,
     pub current_skills_count: usize,

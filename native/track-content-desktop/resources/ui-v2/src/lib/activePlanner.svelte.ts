@@ -4,6 +4,15 @@ import { studio } from './studio.svelte';
 import { workspaceHub } from './workspaceHub.svelte';
 import { channelPlan } from './channelPlan.svelte';
 import { autopilot, type DecisionResolvePayload } from './autopilot.svelte';
+import type {
+  CreatorUpdatePatch,
+  FreshnessStatus,
+  RadarHealthReport,
+  ReferenceTier,
+  StaleCreatorNotice,
+  StudyTierCoverage,
+  StudyTierGroups,
+} from './referenceTiers';
 
 export interface AutoCheckSpec {
   kind: string;
@@ -228,6 +237,15 @@ export interface PlannerCreator {
   title: string;
   handle: string;
   avatarUrl: string;
+  referenceTier?: ReferenceTier;
+  marketLang?: string;
+  cadenceTargetDays?: number | null;
+  lastUploadAtMs?: number | null;
+  medianUploadIntervalDays?: number | null;
+  uploadsLast30d?: number;
+  uploadsLast90d?: number;
+  freshnessStatus?: FreshnessStatus;
+  growthVelocityScore?: number;
 }
 
 export interface StudyCreatorRecord extends PlannerCreator {
@@ -263,6 +281,11 @@ export interface NicheStudyPack {
   currentStyle: NicheStyleProfile | null;
   currentSkillsCount: number;
   hasCompiledTemplate: boolean;
+  windowDaysApplied?: number;
+  includeStale?: boolean;
+  staleCreatorsExcluded?: StaleCreatorNotice[];
+  tierCoverage?: StudyTierCoverage;
+  tierGroups?: StudyTierGroups;
 }
 
 export interface NichePlanTemplateStep {
@@ -331,9 +354,12 @@ class ActivePlannerStore {
   viewMode = $state<'canvas' | 'list'>('canvas');
   workspaceMode = $state<'channel' | 'forge' | 'plan'>('plan');
   studyPack = $state<NicheStudyPack | null>(null);
+  creatorsHealth = $state<RadarHealthReport | null>(null);
   template = $state<NichePlanTemplate | null>(null);
   batchImportReport = $state<BatchImportReport | null>(null);
   importingChannels = $state(false);
+  syncingCreators = $state(false);
+  updatingCreatorId = $state('');
   compilingTemplate = $state(false);
   projectSkills = $state<ProjectSkillRecord[]>([]);
   selectedEffectiveSkill = $state<EffectiveStepSkill | null>(null);
@@ -415,6 +441,7 @@ class ActivePlannerStore {
       this.forgeSkills = [];
       this.creators = [];
       this.studyPack = null;
+      this.creatorsHealth = null;
       this.template = null;
       this.batchImportReport = null;
       this.projectSkills = [];
@@ -650,34 +677,54 @@ class ActivePlannerStore {
     if (!scope) return;
     const sequence = ++this.forgeSequence;
     try {
-      const [pack, template] = await Promise.all([
+      const [pack, template, health] = await Promise.all([
         bridge.call<NicheStudyPack>('niche_forge.study_pack', {
           channelId: scope,
-          maxVideosPerCreator: 6,
+          maxVideosPerCreator: 8,
+          windowDays: 180,
         }),
         bridge.call<{ template: NichePlanTemplate | null }>('niche_forge.template.get', {
           channelId: scope,
         }),
+        bridge.call<RadarHealthReport>('creators.health', { channelId: scope }).catch(() => null),
       ]);
       if (sequence !== this.forgeSequence) return;
       if (scope !== this.activeChannelIdNow()) return;
       this.studyPack = pack ?? null;
       this.template = template?.template ?? null;
+      this.creatorsHealth = health ?? null;
     } catch (error) {
       if (sequence === this.forgeSequence) this.notifyError(error);
     }
   }
 
-  async importChannelsBatch(rawText: string, syncAfter: boolean): Promise<BatchImportReport | null> {
+  async importChannelsBatch(
+    rawText: string,
+    syncAfter: boolean,
+    options?: {
+      referenceTier?: ReferenceTier;
+      marketLang?: string;
+      cadenceTargetDays?: number;
+    },
+  ): Promise<BatchImportReport | null> {
     const channelId = this.activeChannelIdNow();
     if (!channelId || !rawText.trim()) return null;
     this.importingChannels = true;
     try {
-      const report = await bridge.call<BatchImportReport>('niche_forge.channels.import_batch', {
+      const request: Record<string, unknown> = {
         channelId,
         rawText,
         syncAfter,
-      });
+      };
+      if (options?.referenceTier) request.referenceTier = options.referenceTier;
+      if (options?.marketLang) request.marketLang = options.marketLang;
+      if (options?.cadenceTargetDays != null) {
+        request.cadenceTargetDays = options.cadenceTargetDays;
+      }
+      const report = await bridge.call<BatchImportReport>(
+        'niche_forge.channels.import_batch',
+        request,
+      );
       this.batchImportReport = report ?? null;
       await this.reloadForge(channelId);
       const added = report?.addedCount ?? 0;
@@ -694,6 +741,58 @@ class ActivePlannerStore {
       return null;
     } finally {
       this.importingChannels = false;
+    }
+  }
+
+  async updateForgeCreator(creatorId: string, patch: CreatorUpdatePatch): Promise<boolean> {
+    const channelId = this.activeChannelIdNow();
+    if (!channelId || !creatorId) return false;
+    this.updatingCreatorId = creatorId;
+    try {
+      const request: Record<string, unknown> = {};
+      if (patch.referenceTier !== undefined) request.referenceTier = patch.referenceTier;
+      if (patch.marketLang !== undefined) request.marketLang = patch.marketLang;
+      if (patch.cadenceTargetDays !== undefined) request.cadenceTargetDays = patch.cadenceTargetDays;
+      if (patch.clearCadenceTarget !== undefined) request.clearCadenceTarget = patch.clearCadenceTarget;
+      if (patch.subscriberCount !== undefined) request.subscriberCount = patch.subscriberCount;
+      if (patch.title !== undefined) request.title = patch.title;
+      if (patch.notes !== undefined) request.notes = patch.notes;
+      await bridge.call('creators.update', { channelId, creatorId, request });
+      await this.reloadForge(channelId);
+      app.notify('success', 'Pôle de référence mis à jour.');
+      return true;
+    } catch (error) {
+      this.notifyError(error);
+      return false;
+    } finally {
+      this.updatingCreatorId = '';
+    }
+  }
+
+  async syncForgeCreators(): Promise<void> {
+    const channelId = this.activeChannelIdNow();
+    if (!channelId) return;
+    this.syncingCreators = true;
+    try {
+      await bridge.call('creators.sync', { channelId });
+      await this.reloadForge(channelId);
+      app.notify('success', 'Cadences et vidéos synchronisées.');
+    } catch (error) {
+      this.notifyError(error);
+    } finally {
+      this.syncingCreators = false;
+    }
+  }
+
+  async removeForgeCreator(creatorId: string): Promise<void> {
+    const channelId = this.activeChannelIdNow();
+    if (!channelId || !creatorId) return;
+    try {
+      await bridge.call('creators.remove', { channelId, creatorId });
+      await this.reloadForge(channelId);
+      app.notify('success', 'Chaîne retirée de la Forge.');
+    } catch (error) {
+      this.notifyError(error);
     }
   }
 

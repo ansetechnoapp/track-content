@@ -1,6 +1,24 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { creatorsRadar, type CreatorsRadarTab, type RadarVideo } from '../../lib/creatorsRadar.svelte';
+  import {
+    creatorsRadar,
+    type CreatorsRadarTab,
+    type RadarCreator,
+    type RadarVideo,
+  } from '../../lib/creatorsRadar.svelte';
+  import {
+    REFERENCE_TIERS,
+    defaultLangForTier,
+    formatCadenceDays,
+    formatRelativeDays,
+    formatVelocity,
+    freshnessTone,
+    normalizeFreshness,
+    normalizeTier,
+    tierBadgeCode,
+    tierShortLabel,
+    type ReferenceTier,
+  } from '../../lib/referenceTiers';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
   import { channelPlan } from '../../lib/channelPlan.svelte';
   import { activePlanner } from '../../lib/activePlanner.svelte';
@@ -21,12 +39,43 @@
   }
 
   let creatorInput = $state('');
+  let addCreatorTier = $state<ReferenceTier>('us_vanguard');
   let videoInput = $state('');
   let apiKeyInput = $state('');
   let apiKeyEditorOpen = $state(false);
   let queryInput = $state('');
+  let discoveryTier = $state<ReferenceTier | ''>('');
+  let discoveryLang = $state('');
+  let discoveryWindowDays = $state<number>(90);
   let busyAction = $state(false);
   let lastChannelId = '';
+
+  const creatorsById = $derived.by(() => {
+    const map = new Map<string, RadarCreator>();
+    for (const creator of creatorsRadar.creators) {
+      map.set(creator.creatorId, creator);
+    }
+    return map;
+  });
+
+  const visibleCreators = $derived(
+    creatorsRadar.selectedTierFilter
+      ? creatorsRadar.creators.filter(
+          (c) => normalizeTier(c.referenceTier) === creatorsRadar.selectedTierFilter,
+        )
+      : creatorsRadar.creators,
+  );
+
+  function selectTierFilter(tier: ReferenceTier | ''): void {
+    creatorsRadar.selectedTierFilter = tier;
+    if (tier && creatorsRadar.selectedCreatorFilterId) {
+      const selected = creatorsById.get(creatorsRadar.selectedCreatorFilterId);
+      if (selected && normalizeTier(selected.referenceTier) !== tier) {
+        creatorsRadar.selectedCreatorFilterId = '';
+      }
+    }
+    void runAction(() => creatorsRadar.loadVideos());
+  }
 
   const channelId = $derived(workspaceHub.activeChannel?.channelId ?? '');
   const countSummary = $derived<CreatorsRadarSummaryCounts>({
@@ -121,6 +170,12 @@
     </div>
     <div class="heading-actions">
       <span class="creator-count">{creatorsRadar.summary?.creatorCount ?? creatorsRadar.creators.length} créateur(s) suivi(s)</span>
+      <span class="tier-mini-bar">
+        FR {creatorsRadar.summary?.localLeadersCount ?? 0} · US {creatorsRadar.summary?.usVanguardCount ?? 0} · Croissance {creatorsRadar.summary?.risingChallengersCount ?? 0}
+        {#if (creatorsRadar.summary?.staleCreatorCount ?? 0) > 0}
+          · <span class="stale-mini">Dormants {creatorsRadar.summary?.staleCreatorCount}</span>
+        {/if}
+      </span>
       <button type="button" class="button primary" disabled={creatorsRadar.syncing || workspaceHub.locked} onclick={() => void runAction(() => creatorsRadar.sync())}>
         {creatorsRadar.syncing ? 'Synchronisation…' : 'Synchroniser'}
       </button>
@@ -161,13 +216,21 @@
     <form class="quick-form" onsubmit={(event) => {
       event.preventDefault();
       void runAction(async () => {
-        await creatorsRadar.addCreator(creatorInput);
+        await creatorsRadar.addCreator(creatorInput, {
+          referenceTier: addCreatorTier,
+          marketLang: defaultLangForTier(addCreatorTier),
+        });
         creatorInput = '';
       });
     }}>
       <label for="radar-creator">+ Suivre une chaîne (@handle ou URL)</label>
       <div class="inline-form">
         <input id="radar-creator" placeholder="@createur ou URL de chaîne" bind:value={creatorInput} />
+        <select aria-label="Pôle de référence" bind:value={addCreatorTier}>
+          <option value="local_leaders">1. Marché FR</option>
+          <option value="us_vanguard">2. Avant-Garde US</option>
+          <option value="rising_challengers">3. En Croissance</option>
+        </select>
         <button type="submit" class="button" disabled={busyAction || workspaceHub.locked || !creatorInput.trim()}>Ajouter</button>
       </div>
     </form>
@@ -205,13 +268,39 @@
   {#if creatorsRadar.activeTab === 'discovery'}
     <form class="discovery-form" onsubmit={(event) => {
       event.preventDefault();
-      void runAction(() => creatorsRadar.discover(queryInput));
+      void runAction(() =>
+        creatorsRadar.discover(queryInput, {
+          tier: discoveryTier,
+          lang: discoveryLang || undefined,
+          maxSubs: discoveryTier === 'rising_challengers' ? 150000 : undefined,
+          publishedWithinDays: discoveryWindowDays > 0 ? discoveryWindowDays : undefined,
+        }),
+      );
     }}>
       <div>
         <label for="radar-query">Recherche de vidéos par niche</label>
         <p class="muted">La recherche utilise la clé gratuite YouTube Data API v3 du compte actif.</p>
       </div>
-      <input id="radar-query" bind:value={queryInput} placeholder="Sujet ou mots-clés" />
+      <div class="discovery-controls">
+        <input id="radar-query" bind:value={queryInput} placeholder="Sujet ou mots-clés" />
+        <select aria-label="Pôle cible" bind:value={discoveryTier}>
+          <option value="">Tous pôles</option>
+          <option value="rising_challengers">En Croissance (≤ 150K abos)</option>
+          <option value="us_vanguard">Avant-Garde US</option>
+          <option value="local_leaders">Marché FR</option>
+        </select>
+        <select aria-label="Langue cible" bind:value={discoveryLang}>
+          <option value="">Auto</option>
+          <option value="fr">FR</option>
+          <option value="en">EN</option>
+        </select>
+        <select aria-label="Fenêtre de publication" bind:value={discoveryWindowDays}>
+          <option value={90}>90 derniers jours</option>
+          <option value={30}>30 derniers jours</option>
+          <option value={180}>180 derniers jours</option>
+          <option value={0}>Toutes dates</option>
+        </select>
+      </div>
       <button type="submit" class="button primary" disabled={busyAction || creatorsRadar.discovering || workspaceHub.locked || !creatorsRadar.apiKeyConfigured || !queryInput.trim()}>
         {creatorsRadar.discovering ? 'Recherche…' : 'Rechercher des outsiders'}
       </button>
@@ -222,12 +311,36 @@
   {/if}
 
   <div class="filter-row">
+    <div class="tier-filter-pills" role="group" aria-label="Filtrer par pôle">
+      <button
+        type="button"
+        class="tier-pill"
+        class:active={creatorsRadar.selectedTierFilter === ''}
+        onclick={() => selectTierFilter('')}
+      >
+        Tous
+      </button>
+      {#each REFERENCE_TIERS as tier (tier)}
+        <button
+          type="button"
+          class="tier-pill"
+          class:active={creatorsRadar.selectedTierFilter === tier}
+          onclick={() => selectTierFilter(tier)}
+        >
+          {tierShortLabel(tier)}
+        </button>
+      {/each}
+    </div>
     <div class="filters">
+      <label class="shorts-toggle">
+        <input type="checkbox" bind:checked={creatorsRadar.recentOnly90d} onchange={() => void runAction(() => creatorsRadar.loadVideos())} />
+        Récents &lt; 90 j
+      </label>
       <label class="creator-filter">
         <span class="sr-only">Filtrer par créateur</span>
         <select aria-label="Filtrer par créateur" bind:value={creatorsRadar.selectedCreatorFilterId} onchange={() => void runAction(() => creatorsRadar.loadVideos())}>
           <option value="">Tous les créateurs</option>
-          {#each creatorsRadar.creators as creator (creator.creatorId)}
+          {#each visibleCreators as creator (creator.creatorId)}
             <option value={creator.creatorId}>{creator.title}</option>
           {/each}
         </select>
@@ -239,14 +352,25 @@
     </div>
   </div>
 
-  {#if creatorsRadar.creators.length}
+  {#if visibleCreators.length}
     <div class="creator-strip" aria-label="Créateurs suivis">
-      {#each creatorsRadar.creators as creator (creator.creatorId)}
+      {#each visibleCreators as creator (creator.creatorId)}
+        {@const tier = normalizeTier(creator.referenceTier)}
+        {@const tone = freshnessTone(normalizeFreshness(creator.freshnessStatus))}
         <span class="creator-chip" class:filtered={creatorsRadar.selectedCreatorFilterId === creator.creatorId}>
-          <button type="button" class="creator-name" title={`Filtrer sur ${creator.title}`} onclick={() => {
-            creatorsRadar.selectedCreatorFilterId = creatorsRadar.selectedCreatorFilterId === creator.creatorId ? '' : creator.creatorId;
-            void runAction(() => creatorsRadar.loadVideos());
-          }}>{creator.title}{creator.handle ? ` · ${creator.handle}` : ''}</button>
+          <button
+            type="button"
+            class="creator-name"
+            title={`Médiane ${formatCadenceDays(creator.medianUploadIntervalDays)} · Dernière : ${formatRelativeDays(creator.lastUploadAtMs)}`}
+            onclick={() => {
+              creatorsRadar.selectedCreatorFilterId = creatorsRadar.selectedCreatorFilterId === creator.creatorId ? '' : creator.creatorId;
+              void runAction(() => creatorsRadar.loadVideos());
+            }}
+          >
+            <span class="chip-dot dot-{tone}"></span>
+            <span class="chip-tier">[{tier === 'rising_challengers' ? '↗' : tierBadgeCode(tier)}]</span>
+            {creator.title}{creator.handle ? ` · ${creator.handle}` : ''}
+          </button>
           <button type="button" class="remove-creator" aria-label={`Retirer ${creator.title}`} disabled={workspaceHub.locked} onclick={() => void runAction(() => creatorsRadar.removeCreator(creator.creatorId))}>×</button>
         </span>
       {/each}
@@ -269,8 +393,22 @@
           <div class="video-info">
             <h3 title={video.title}>{video.title}</h3>
             <div class="video-meta">
-              <span>{video.creatorTitle || 'Créateur inconnu'}</span>
-              <span>{formatCount(video.viewCount)} vues</span>
+              {#if video.creatorId && creatorsById.has(video.creatorId)}
+                {@const owner = creatorsById.get(video.creatorId)!}
+                <span class="meta-creator">
+                  <span class="meta-tier-badge">{tierBadgeCode(normalizeTier(owner.referenceTier))}</span>
+                  {video.creatorTitle || owner.title}
+                </span>
+                <span>
+                  {formatCount(video.viewCount)} vues · {formatRelativeDays(video.publishedAtMs)}
+                  {#if normalizeTier(owner.referenceTier) === 'rising_challengers' && owner.growthVelocityScore >= 1.5}
+                    · <strong class="meta-velocity">Élan {formatVelocity(owner.growthVelocityScore)}</strong>
+                  {/if}
+                </span>
+              {:else}
+                <span>{video.creatorTitle || 'Créateur inconnu'}</span>
+                <span>{formatCount(video.viewCount)} vues · {formatRelativeDays(video.publishedAtMs)}</span>
+              {/if}
             </div>
             {#if video.sponsors.length}
               <div class="sponsors" aria-label="Sponsors détectés">
@@ -390,4 +528,20 @@
   @container (max-width:839px) { .video-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
   @container (max-width:559px) { .video-grid { grid-template-columns:1fr; } }
   @media (max-width:900px) { .discovery-form { grid-template-columns:1fr; } .quick-actions { grid-template-columns:1fr; } }
+  .tier-mini-bar { font-size:11px; color:var(--text-secondary); padding:4px 8px; border-radius:var(--radius-pill); border:1px solid var(--separator); background:var(--bg-surface); }
+  .stale-mini { color:var(--warning); font-weight:650; }
+  .discovery-controls { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .discovery-controls input { flex:1 1 180px; }
+  .tier-filter-pills { display:flex; flex-wrap:wrap; gap:6px; margin-right:auto; }
+  .tier-pill { padding:4px 10px; border-radius:var(--radius-pill); border:1px solid var(--separator); background:var(--bg-surface); color:var(--text-secondary); font-size:11px; font-weight:600; cursor:pointer; }
+  .tier-pill.active { border-color:var(--accent); background:var(--accent-soft); color:var(--accent); }
+  .chip-dot { display:inline-block; width:7px; height:7px; border-radius:999px; margin-right:4px; vertical-align:middle; }
+  .chip-dot.dot-ok { background:var(--success); }
+  .chip-dot.dot-warn { background:var(--warning); }
+  .chip-dot.dot-err { background:var(--error); }
+  .chip-dot.dot-idle { background:var(--text-muted); }
+  .chip-tier { font-size:10px; color:var(--text-muted); margin-right:3px; }
+  .meta-creator { display:inline-flex; align-items:center; gap:4px; min-width:0; }
+  .meta-tier-badge { padding:1px 5px; border-radius:var(--radius-sm); border:1px solid var(--separator); background:var(--bg-surface); color:var(--text-secondary); font-size:10px; font-weight:600; }
+  .meta-velocity { color:var(--accent); font-weight:700; }
 </style>

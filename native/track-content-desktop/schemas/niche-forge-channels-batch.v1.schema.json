@@ -14,7 +14,13 @@
     },
     "rawText": { "type": "string", "maxLength": 16000 },
     "notes": { "type": "string", "maxLength": 500 },
-    "syncAfter": { "type": "boolean", "default": false }
+    "syncAfter": { "type": "boolean", "default": false },
+    "referenceTier": {
+      "type": "string",
+      "enum": ["local_leaders", "us_vanguard", "rising_challengers"]
+    },
+    "marketLang": { "type": "string", "minLength": 2, "maxLength": 12 },
+    "cadenceTargetDays": { "type": "integer", "minimum": 1, "maximum": 90 }
   },
   "anyOf": [
     { "required": ["urls"] },

@@ -15,8 +15,16 @@ impl CreatorsRadarStore {
         creator_id: Option<&str>,
         include_shorts: bool,
         limit: usize,
+        reference_tier: Option<&str>,
+        published_within_days: Option<u32>,
     ) -> RadarResult<Vec<CreatorVideoRecord>> {
         let context = self.active_context(channel_id)?;
+        let validated_tier = reference_tier
+            .map(super::telemetry::validate_reference_tier)
+            .transpose()?;
+        let cutoff_ms = published_within_days
+            .filter(|days| *days > 0)
+            .map(|days| now_ms() - i64::from(days) * 86_400_000);
         let (clause, order_by) = match tab {
             "followed" => (
                 "source_kind<>'discovery_api'",
@@ -45,8 +53,13 @@ impl CreatorsRadarStore {
             "SELECT {} FROM radar_videos
              WHERE account_id=?1 AND channel_id=?2 AND {clause}
                AND (?3 OR is_short=0) AND (?4 IS NULL OR creator_id=?4)
+               AND (?5 IS NULL OR creator_id IN (
+                   SELECT creator_id FROM radar_creators
+                   WHERE account_id=?1 AND channel_id=?2 AND reference_tier=?5
+               ))
+               AND (?6 IS NULL OR published_at_ms>=?6)
              ORDER BY {order_by}
-             LIMIT ?5",
+             LIMIT ?7",
             super::VIDEO_COLUMNS
         );
         let mut statement = self
@@ -61,6 +74,8 @@ impl CreatorsRadarStore {
                     context.channel_id,
                     include_shorts,
                     creator_id,
+                    validated_tier,
+                    cutoff_ms,
                     limit.clamp(1, 200) as i64
                 ],
                 video_from_row,
@@ -591,6 +606,7 @@ impl CreatorsRadarStore {
         }
         for creator in &synced_creators {
             self.recompute_creator_outliers(&context, &creator.creator_id)?;
+            self.recompute_creator_telemetry(&context, &creator.creator_id)?;
         }
         Ok(report)
     }
