@@ -1,5 +1,6 @@
 import { bridge } from './ipc';
 import { app } from './state.svelte';
+import { studioProxies } from './studio/studioProxies.svelte';
 import type {
   Composition,
   CompositionSaveStatus,
@@ -64,6 +65,50 @@ import {
   toggleShareRangeTrackAction,
   transferTrackAction,
 } from './studio/studioActions';
+import {
+  acceptSilenceSnapshotAction,
+  analyzeClipSilencesAction,
+  applyClipSilencesAction,
+  cancelSilenceAnalysisAction,
+  discardSilenceUndoAction,
+  refreshSilenceStatusAction,
+  setAllSilencesIncludedAction,
+  setSilenceRangeIncludedAction,
+  syncSilenceSelectionAction,
+  type StudioSilenceHost,
+} from './studio/studioSilence';
+import {
+  addMarkerAtPlayheadAction,
+  addMarkerAtTimeAction,
+  addTrackAtEndAction,
+  bootstrapStudioAction,
+  copyClipAttributesAction,
+  copySelectedClipsAction,
+  copyTrackAction,
+  createCompositionAction,
+  cutSelectedClipsAction,
+  deleteCompositionAction,
+  deleteMarkerAction,
+  deleteTrackAction,
+  duplicateTrackAction,
+  insertTrackRelativeAction,
+  moveOrTrimClipAction,
+  moveTrackAction,
+  pasteClipAttributesAction,
+  pasteClipsAtPlayheadAction,
+  redoAction,
+  renameTrackAction,
+  retrySaveAction,
+  selectCompositionAction,
+  setAspectRatioAction,
+  setFramingAction,
+  splitAtPlayheadAction,
+  splitClipAtTimeAction,
+  toggleLinkSelectionAction,
+  toggleWorkAreaTrackAction,
+  undoAction,
+  type StudioClipboardHistoryHost,
+} from './studio/studioClipboardHistory';
 import {
   readStoredPreviewVolume,
   StudioPlaybackController,
@@ -231,6 +276,7 @@ export class StudioState {
   }
 
   init(): void {
+    studioProxies.init();
     if (this.initialized) return;
     this.initialized = true;
     app.onProjectChanged((projectId) => {
@@ -301,204 +347,48 @@ export class StudioState {
     }
   }
 
+  private silenceHost(): StudioSilenceHost {
+    return this as unknown as StudioSilenceHost;
+  }
+
+  private clipboardHost(): StudioClipboardHistoryHost {
+    return this as unknown as StudioClipboardHistoryHost;
+  }
+
   async analyzeClipSilences(): Promise<void> {
-    const composition = this.activeComp;
-    const clipId = this.selectedClipId;
-    const selected = this.allClips.find((clip) => clip.clipId === clipId);
-    if (!composition || !app.activeProject.projectId || !selected || !['audio', 'video'].includes(selected.kind)) {
-      this.silenceError = 'Sélectionne un clip audio ou vidéo à analyser.';
-      return;
-    }
-    this.silenceStarting = true;
-    this.silenceBusy = true;
-    this.silenceError = null;
-    this.silenceReview = null;
-    this.silenceJobId = null;
-    try {
-      const result = await bridge.call<SilenceReviewState>('studio.silence.analyze', {
-        projectId: app.activeProject.projectId,
-        compositionId: composition.composition_id,
-        clipId,
-        thresholdDb: this.silenceThresholdDb,
-        minimumSilenceSeconds: this.silenceMinSec,
-        edgePaddingSeconds: this.silencePaddingSec,
-      });
-      this.acceptSilenceSnapshot(result);
-    } catch (error) {
-      this.silenceBusy = false;
-      this.silenceError = error instanceof Error ? error.message : 'Analyse des silences impossible.';
-    } finally {
-      this.silenceStarting = false;
-      if (this.silenceAnalysisNeedsRefresh()) {
-        void this.refreshSilenceStatus();
-      }
-    }
+    await analyzeClipSilencesAction(this.silenceHost());
   }
 
   async cancelSilenceAnalysis(): Promise<void> {
-    if (!this.silenceJobId) return;
-    try {
-      const result = await bridge.call<SilenceReviewState>('studio.silence.cancel', {
-        projectId: app.activeProject.projectId,
-        jobId: this.silenceJobId,
-      });
-      this.acceptSilenceSnapshot(result);
-    } catch (error) {
-      this.silenceError = error instanceof Error ? error.message : 'Annulation impossible.';
-    }
+    await cancelSilenceAnalysisAction(this.silenceHost());
   }
 
   setSilenceRangeIncluded(index: number, included: boolean): void {
-    const review = this.silenceReview;
-    if (!review || index < 0 || index >= review.ranges.length) return;
-    const ranges = review.ranges.map((range, rangeIndex) =>
-      rangeIndex === index ? { ...range, included } : range,
-    );
-    this.silenceReview = { ...review, ranges };
-    void this.syncSilenceSelection(ranges);
+    setSilenceRangeIncludedAction(this.silenceHost(), index, included);
   }
 
   setAllSilencesIncluded(included: boolean): void {
-    const review = this.silenceReview;
-    if (!review) return;
-    const ranges = review.ranges.map((range) => ({ ...range, included }));
-    this.silenceReview = { ...review, ranges };
-    void this.syncSilenceSelection(ranges);
+    setAllSilencesIncludedAction(this.silenceHost(), included);
   }
 
   async applyClipSilences(confirmFullClip: boolean): Promise<void> {
-    const review = this.silenceReview;
-    const composition = this.activeComp;
-    if (!review || !composition || !this.silenceJobId) return;
-    const includedIndices = review.ranges.flatMap((range, index) => (range.included ? [index] : []));
-    if (includedIndices.length === 0) {
-      this.silenceError = 'Coche au moins une plage de silence à retirer.';
-      return;
-    }
-    this.pushUndoSnapshot();
-    this.silenceUndoPending = {
-      jobId: review.jobId,
-      compositionId: composition.composition_id,
-      revision: composition.revision,
-    };
-    this.silenceError = null;
-    this.silenceBusy = true;
-    try {
-      const result = await bridge.call<SilenceReviewState>('studio.silence.apply', {
-        projectId: app.activeProject.projectId,
-        jobId: review.jobId,
-        includedIndices,
-        confirmFullClip,
-      });
-      this.acceptSilenceSnapshot(result);
-    } catch (error) {
-      this.discardSilenceUndo(review.jobId);
-      this.silenceBusy = false;
-      this.silenceError = error instanceof Error ? error.message : 'Les coupes n’ont pas été appliquées.';
-    }
+    await applyClipSilencesAction(this.silenceHost(), confirmFullClip);
   }
 
   private async syncSilenceSelection(ranges: SilenceReviewRange[]): Promise<void> {
-    const review = this.silenceReview;
-    if (!review || !this.silenceJobId || this.silenceBusy) return;
-    const revision = ++this.silenceSelectionRevision;
-    const includedIndices = ranges.flatMap((range, index) => (range.included ? [index] : []));
-    this.silenceBusy = true;
-    try {
-      const result = await bridge.call<SilenceReviewState>('studio.silence.status', {
-        projectId: app.activeProject.projectId,
-        jobId: review.jobId,
-        includedIndices,
-      });
-      if (revision === this.silenceSelectionRevision) this.acceptSilenceSnapshot(result);
-    } catch (error) {
-      if (revision === this.silenceSelectionRevision) {
-        this.silenceBusy = false;
-        this.silenceError =
-          error instanceof Error ? error.message : 'Impossible d’actualiser les plages sélectionnées.';
-      }
-    }
+    await syncSilenceSelectionAction(this.silenceHost(), ranges);
   }
 
   private async refreshSilenceStatus(): Promise<void> {
-    const jobId = this.silenceJobId;
-    if (!jobId) return;
-    try {
-      const result = await bridge.call<SilenceReviewState>('studio.silence.status', {
-        projectId: app.activeProject.projectId,
-        jobId,
-      });
-      if (this.silenceJobId === jobId && this.silenceReview?.status === 'analyzing') {
-        this.acceptSilenceSnapshot(result);
-      }
-    } catch (error) {
-      if (this.silenceJobId !== jobId) return;
-      this.silenceBusy = false;
-      this.silenceError =
-        error instanceof Error ? error.message : 'Impossible d’actualiser l’état de l’analyse.';
-    }
-  }
-
-  private silenceAnalysisNeedsRefresh(): boolean {
-    return this.silenceReview?.status === 'analyzing';
+    await refreshSilenceStatusAction(this.silenceHost());
   }
 
   private acceptSilenceSnapshot(payload: unknown, fromPush = false): void {
-    if (!payload || typeof payload !== 'object') return;
-    const snapshot = payload as Partial<SilenceReviewState>;
-    if (
-      typeof snapshot.jobId !== 'string' ||
-      typeof snapshot.projectId !== 'string' ||
-      typeof snapshot.compositionId !== 'string' ||
-      typeof snapshot.clipId !== 'string' ||
-      !snapshot.status ||
-      !Array.isArray(snapshot.ranges) ||
-      snapshot.projectId !== app.activeProject.projectId
-    ) {
-      return;
-    }
-    if (this.silenceJobId && this.silenceJobId !== snapshot.jobId) return;
-    const previous = this.silenceReview;
-    if (
-      fromPush &&
-      previous?.jobId === snapshot.jobId &&
-      previous.status === 'ready' &&
-      snapshot.status === 'ready' &&
-      typeof snapshot.error !== 'string'
-    ) {
-      return;
-    }
-    if (previous?.jobId === snapshot.jobId) {
-      const rank: Record<SilenceReviewState['status'], number> = {
-        analyzing: 0,
-        cancelling: 1,
-        ready: 2,
-        applying: 3,
-        applied: 4,
-        cancelled: 4,
-        failed: 4,
-      };
-      const reportsRecovery = typeof snapshot.error === 'string' && snapshot.error.length > 0;
-      if (rank[snapshot.status] < rank[previous.status] && !reportsRecovery) return;
-    }
-    this.silenceJobId = snapshot.jobId;
-    this.silenceReview = snapshot as SilenceReviewState;
-    this.silenceBusy = ['analyzing', 'cancelling', 'applying'].includes(snapshot.status);
-    this.silenceError = typeof snapshot.error === 'string' ? snapshot.error : null;
-    if (this.silenceUndoPending?.jobId === snapshot.jobId) {
-      if (snapshot.status === 'applied') this.silenceUndoPending = null;
-      else if (snapshot.error || snapshot.status === 'failed') this.discardSilenceUndo(snapshot.jobId);
-    }
+    acceptSilenceSnapshotAction(this.silenceHost(), payload, fromPush);
   }
 
   private discardSilenceUndo(jobId: string): void {
-    const pending = this.silenceUndoPending;
-    if (!pending || pending.jobId !== jobId) return;
-    this.undoStack = this.undoStack.filter(
-      (snapshot) =>
-        snapshot.composition_id !== pending.compositionId || snapshot.revision !== pending.revision,
-    );
-    this.silenceUndoPending = null;
+    discardSilenceUndoAction(this.silenceHost(), jobId);
   }
 
   get compositions(): Composition[] {
@@ -594,42 +484,11 @@ export class StudioState {
   }
 
   async bootstrap(projectId?: string): Promise<void> {
-    const pid = (projectId ?? app.activeProject.projectId).trim();
-    this.loading = true;
-    this.error = null;
-    try {
-      const res = await bridge.call<StudioBootstrapData>('studio.bootstrap', { projectId: pid });
-      this.data = res;
-      if (res.compositionWarning) {
-        this.error = res.compositionWarning;
-      }
-      if (!res.compositions.some((c) => c.composition_id === this.activeCompId)) {
-        this.activeCompId = res.compositions[0]?.composition_id ?? '';
-        this.selectedClipId = null;
-        this.selectedClipIds = [];
-        this.playheadUs = 0;
-        this.undoStack = [];
-        this.redoStack = [];
-        this.shareTargets = [];
-      }
-    } catch (err) {
-      this.error = err instanceof Error ? err.message : 'Chargement du Studio impossible.';
-    } finally {
-      this.loading = false;
-    }
+    await bootstrapStudioAction(this.clipboardHost(), projectId);
   }
 
   selectComposition(compositionId: string): void {
-    if (this.activeCompId === compositionId) return;
-    this.stop();
-    this.linkPendingClipId = null;
-    this.activeCompId = compositionId;
-    this.selectedClipId = null;
-    this.selectedClipIds = [];
-    this.playheadUs = 0;
-    this.undoStack = [];
-    this.redoStack = [];
-    this.shareTargets = [];
+    selectCompositionAction(this.clipboardHost(), compositionId);
   }
 
   get selectedClip(): UnifiedClipRef | null {
@@ -767,220 +626,59 @@ export class StudioState {
   }
 
   async retrySave(): Promise<void> {
-    return this.enqueueMutation(async () => {
-      const comp = this.activeComp;
-      if (!comp) return;
-      this.saving = true;
-      this.error = null;
-      try {
-        const res = await bridge.call<{ composition: Composition }>('studio.composition.restore', {
-          projectId: app.activeProject.projectId,
-          composition: $state.snapshot(comp),
-        });
-        if (res?.composition) this.replaceComposition(res.composition);
-        app.notify('success', 'Montage enregistré.');
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Échec de l’enregistrement.';
-        this.error = msg;
-        app.notify('error', msg);
-      } finally {
-        this.saving = false;
-      }
-    });
+    await retrySaveAction(this.clipboardHost());
   }
 
   async undo(): Promise<void> {
-    return this.enqueueMutation(async () => {
-      if (this.undoStack.length === 0) {
-        app.notify('info', 'Aucune action à annuler.');
-        return;
-      }
-      const current = this.activeComp;
-      const prev = this.undoStack[this.undoStack.length - 1];
-      this.undoStack = this.undoStack.slice(0, -1);
-      if (current) {
-        const redoCopy = structuredClone($state.snapshot(current)) as Composition;
-        this.redoStack = [...this.redoStack.slice(-(MAX_UNDO_HISTORY - 1)), redoCopy];
-      }
-      this.saving = true;
-      try {
-        const res = await bridge.call<{ composition: Composition }>('studio.composition.restore', {
-          projectId: app.activeProject.projectId,
-          composition: prev,
-        });
-        if (res?.composition) this.replaceComposition(res.composition);
-        app.notify('info', 'Dernière modification annulée.');
-      } catch (err) {
-        app.notify('error', err instanceof Error ? err.message : 'Annulation impossible.');
-      } finally {
-        this.saving = false;
-      }
-    });
+    await undoAction(this.clipboardHost());
   }
 
   async redo(): Promise<void> {
-    return this.enqueueMutation(async () => {
-      if (this.redoStack.length === 0) {
-        app.notify('info', 'Aucune action à rétablir.');
-        return;
-      }
-      const current = this.activeComp;
-      const next = this.redoStack[this.redoStack.length - 1];
-      this.redoStack = this.redoStack.slice(0, -1);
-      if (current) {
-        const undoCopy = structuredClone($state.snapshot(current)) as Composition;
-        this.undoStack = [...this.undoStack.slice(-(MAX_UNDO_HISTORY - 1)), undoCopy];
-      }
-      this.saving = true;
-      try {
-        const res = await bridge.call<{ composition: Composition }>('studio.composition.restore', {
-          projectId: app.activeProject.projectId,
-          composition: next,
-        });
-        if (res?.composition) this.replaceComposition(res.composition);
-        app.notify('info', 'Modification rétablie.');
-      } catch (err) {
-        app.notify('error', err instanceof Error ? err.message : 'Rétablissement impossible.');
-      } finally {
-        this.saving = false;
-      }
-    });
+    await redoAction(this.clipboardHost());
   }
 
   async createComposition(aspectRatio: '16:9' | '9:16' = '16:9', customName?: string): Promise<void> {
-    if (!app.activeProject.projectId) {
-      app.notify('error', 'Sélectionne d’abord un projet actif.');
-      return;
-    }
-    const name = customName?.trim() || `Montage ${this.compositions.length + 1}`;
-    this.saving = true;
-    try {
-      const res = await bridge.call<{ composition: Composition }>('studio.composition.create', {
-        projectId: app.activeProject.projectId,
-        name,
-        aspectRatio,
-      });
-      if (res?.composition) {
-        this.replaceComposition(res.composition);
-        app.notify('success', `Montage « ${res.composition.name} » créé.`);
-      }
-    } catch (err) {
-      app.notify('error', err instanceof Error ? err.message : 'Création impossible.');
-    } finally {
-      this.saving = false;
-    }
+    await createCompositionAction(this.clipboardHost(), aspectRatio, customName);
   }
 
   async deleteComposition(compositionId: string): Promise<void> {
-    try {
-      await bridge.call('studio.composition.delete', {
-        projectId: app.activeProject.projectId,
-        compositionId,
-      });
-      await this.bootstrap();
-      app.notify('info', 'Montage supprimé.');
-    } catch (err) {
-      app.notify('error', err instanceof Error ? err.message : 'Suppression impossible.');
-    }
+    await deleteCompositionAction(this.clipboardHost(), compositionId);
   }
 
   async setAspectRatio(ratio: '16:9' | '9:16' | 'custom', width?: number, height?: number): Promise<void> {
-    const params: Record<string, unknown> = { aspectRatio: ratio };
-    if (ratio === 'custom' && width && height) {
-      params.width = width;
-      params.height = height;
-    }
-    const res = await this.mutate('studio.composition.update_meta', params);
-    if (res) app.notify('success', `Format mis à jour (${ratio === 'custom' ? `${width}×${height}` : ratio}).`);
+    await setAspectRatioAction(this.clipboardHost(), ratio, width, height);
   }
 
   async setFraming(mode: 'fit' | 'fill' | 'blur' | 'solid_color', color?: string): Promise<void> {
-    const res = await this.mutate('studio.composition.set_framing', {
-      mode,
-      clipId: this.selectedClipId ?? undefined,
-      color,
-    });
-    if (res) app.notify('success', 'Cadrage appliqué.');
+    await setFramingAction(this.clipboardHost(), mode, color);
   }
 
   async splitAtPlayhead(allTracks = false): Promise<void> {
-    const res = await this.mutate('studio.composition.split_at_playhead', {
-      playheadUs: Math.round(this.playheadUs),
-      clipId: allTracks ? undefined : (this.selectedClipId ?? undefined),
-    });
-    if (res) {
-      const count = Number(res.splitCount ?? 1);
-      app.notify('success', `${count} clip${count > 1 ? 's' : ''} coupé${count > 1 ? 's' : ''} au curseur.`);
-    }
+    await splitAtPlayheadAction(this.clipboardHost(), allTracks);
   }
 
   async splitClipAtTime(clipId: string, timeUs: number): Promise<void> {
-    const res = await this.mutate('studio.composition.split_at_playhead', {
-      playheadUs: Math.max(0, Math.round(timeUs)),
-      clipId,
-    });
-    if (res) {
-      app.notify('success', 'Clip coupé à l’emplacement cliqué.');
-    }
+    await splitClipAtTimeAction(this.clipboardHost(), clipId, timeUs);
   }
 
   copySelectedClips(): void {
-    const ids =
-      this.selectedClipIds.length > 0
-        ? [...this.selectedClipIds]
-        : this.selectedClipId
-          ? [this.selectedClipId]
-          : [];
-    if (ids.length === 0) return;
-    this.clipboardClipIds = ids;
-    app.notify('info', `${ids.length} clip(s) copié(s) dans le presse-papiers.`);
+    copySelectedClipsAction(this.clipboardHost());
   }
 
   async cutSelectedClips(): Promise<void> {
-    this.copySelectedClips();
-    await this.deleteSelectedClip(false);
+    await cutSelectedClipsAction(this.clipboardHost());
   }
 
   async pasteClipsAtPlayhead(): Promise<void> {
-    if (this.clipboardClipIds.length === 0) {
-      app.notify('info', 'Presse-papiers vide.');
-      return;
-    }
-    const res = await this.mutate('studio.composition.paste_clips', {
-      clipIds: this.clipboardClipIds,
-      playheadUs: Math.round(this.playheadUs),
-    });
-    const pasted = Array.isArray(res?.pastedClipIds) ? (res.pastedClipIds as string[]) : [];
-    if (pasted.length > 0) {
-      this.selectedClipIds = pasted;
-      this.selectedClipId = pasted[0];
-      app.notify('success', `${pasted.length} clip(s) collé(s) au curseur.`);
-    }
+    await pasteClipsAtPlayheadAction(this.clipboardHost());
   }
 
   copyClipAttributes(): void {
-    if (!this.selectedClipId) return;
-    this.clipboardAttributesClipId = this.selectedClipId;
-    app.notify('info', 'Attributs du clip copiés (effets, variations, cadrage, vitesse).');
+    copyClipAttributesAction(this.clipboardHost());
   }
 
   async pasteClipAttributes(): Promise<void> {
-    if (!this.clipboardAttributesClipId) {
-      app.notify('info', 'Aucun attribut copié.');
-      return;
-    }
-    const targets =
-      this.selectedClipIds.length > 0
-        ? this.selectedClipIds
-        : this.selectedClipId
-          ? [this.selectedClipId]
-          : [];
-    if (targets.length === 0) return;
-    const res = await this.mutate('studio.composition.paste_attributes', {
-      sourceClipId: this.clipboardAttributesClipId,
-      targetClipIds: targets,
-    });
-    if (res) app.notify('success', 'Attributs appliqués à la sélection.');
+    await pasteClipAttributesAction(this.clipboardHost());
   }
 
   async copyClipContextJson(clipId: string): Promise<void> {
@@ -1081,16 +779,7 @@ export class StudioState {
   }
 
   toggleWorkAreaTrack(trackId: string): void {
-    const allIds = this.activeComp?.tracks.map((t) => t.track_id) ?? [];
-    const selected = this.workArea.trackIds ?? allIds;
-    const next = selected.includes(trackId)
-      ? selected.filter((id) => id !== trackId)
-      : [...selected, trackId];
-    if (next.length === 0 || next.length === allIds.length) {
-      this.workArea = { ...this.workArea, trackIds: null };
-      return;
-    }
-    this.workArea = { ...this.workArea, trackIds: allIds.filter((id) => next.includes(id)) };
+    toggleWorkAreaTrackAction(this.clipboardHost(), trackId);
   }
 
   async setTrackField(
@@ -1144,17 +833,14 @@ export class StudioState {
   }
 
   async toggleLinkSelection(targetClipId?: string): Promise<void> {
-    const clipIds = this.selectedClipIds;
-    const clipId = targetClipId ?? this.selectedClipId ?? undefined;
-    const res = await this.mutate('studio.composition.toggle_link', { clipIds, clipId });
-    if (res) app.notify('success', 'Liaison de clips mise à jour.');
+    await toggleLinkSelectionAction(this.clipboardHost(), targetClipId);
   }
 
   async moveOrTrimClip(
     clipId: string,
     opts: { startUs?: number; durationUs?: number; trackId?: string; sourceInUs?: number },
   ): Promise<void> {
-    await this.mutate('studio.composition.update_clip', { clipId, ...opts });
+    await moveOrTrimClipAction(this.clipboardHost(), clipId, opts);
   }
 
   async moveClips(opts: {
@@ -1169,11 +855,7 @@ export class StudioState {
   }
 
   async addTrackAtEnd(): Promise<string | null> {
-    const before = new Set(this.activeComp?.tracks.map((t) => t.track_id) ?? []);
-    await this.mutate('studio.composition.add_track', {});
-    const tracks = this.activeComp?.tracks ?? [];
-    const added = tracks.find((t) => !before.has(t.track_id));
-    return added?.track_id ?? tracks.at(-1)?.track_id ?? null;
+    return addTrackAtEndAction(this.clipboardHost());
   }
 
   setSelection(clipIds: string[]): void {
@@ -1182,17 +864,15 @@ export class StudioState {
   }
 
   async insertTrackRelative(referenceTrackId: string, above: boolean): Promise<void> {
-    await this.mutate('studio.composition.insert_track', { referenceTrackId, above });
+    await insertTrackRelativeAction(this.clipboardHost(), referenceTrackId, above);
   }
 
   async duplicateTrack(trackId: string): Promise<void> {
-    const res = await this.mutate('studio.composition.duplicate_track', { trackId });
-    if (res) app.notify('success', 'Piste dupliquée.');
+    await duplicateTrackAction(this.clipboardHost(), trackId);
   }
 
   copyTrack(trackId: string): void {
-    this.clipboardTrackId = trackId;
-    app.notify('info', 'Piste copiée dans le presse-papiers.');
+    copyTrackAction(this.clipboardHost(), trackId);
   }
 
   async pasteTrack(
@@ -1216,36 +896,27 @@ export class StudioState {
   }
 
   async renameTrack(trackId: string, name: string): Promise<void> {
-    const trimmed = name.trim();
-    if (!trimmed) return;
-    await this.mutate('studio.composition.rename_track', { trackId, name: trimmed });
+    await renameTrackAction(this.clipboardHost(), trackId, name);
   }
 
   async moveTrack(trackId: string, index: number): Promise<void> {
-    await this.mutate('studio.composition.move_track', { trackId, index });
+    await moveTrackAction(this.clipboardHost(), trackId, index);
   }
 
   async deleteTrack(trackId: string): Promise<void> {
-    await this.mutate('studio.composition.delete_track', { trackId });
+    await deleteTrackAction(this.clipboardHost(), trackId);
   }
 
   async addMarkerAtPlayhead(label = 'Repère'): Promise<void> {
-    const res = await this.mutate('studio.composition.add_marker', {
-      timeUs: Math.round(this.playheadUs),
-      label,
-    });
-    if (res) app.notify('success', 'Marqueur ajouté sur la règle.');
+    await addMarkerAtPlayheadAction(this.clipboardHost(), label);
   }
 
   async addMarkerAtTime(timeUs: number, label: string): Promise<void> {
-    await this.mutate('studio.composition.add_marker', {
-      timeUs: Math.max(0, Math.round(timeUs)),
-      label,
-    });
+    await addMarkerAtTimeAction(this.clipboardHost(), timeUs, label);
   }
 
   async deleteMarker(markerId: string): Promise<void> {
-    await this.mutate('studio.composition.delete_marker', { markerId });
+    await deleteMarkerAction(this.clipboardHost(), markerId);
   }
 
   async renameChronology(compositionId: string, name: string): Promise<void> {

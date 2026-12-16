@@ -1,11 +1,13 @@
 <script lang="ts">
   import Icon from '../Icon.svelte';
+  import MediaHoverScrubThumb from './MediaHoverScrubThumb.svelte';
   import { bridge } from '../../lib/ipc';
   import { app } from '../../lib/state.svelte';
   import { formatDurationShort, studio, type MediaSortOrder, type MediaTypeFilter } from '../../lib/studio.svelte';
 
   let importMenuOpen = $state(false);
   let osFileDropActive = $state(false);
+  let usageFilter = $state<'all' | 'unused' | 'used'>('all');
   let contextAsset = $state<{ x: number; y: number; assetId?: string; path?: string; kind: string; name: string } | null>(null);
 
   const comp = $derived(studio.activeComp);
@@ -25,10 +27,23 @@
     return { all: compAssets.length, video, image, audio: audioCount };
   });
 
+  const usageFilterCounts = $derived.by(() => {
+    let unused = 0;
+    let used = 0;
+    for (const a of compAssets) {
+      if ((usageCounts[a.asset_id] ?? 0) > 0) used += 1;
+      else unused += 1;
+    }
+    return { unused, used };
+  });
+
   const filteredCompAssets = $derived.by(() => {
     const q = studio.mediaSearch.trim().toLowerCase();
     let list = compAssets.filter((a) => {
       if (studio.mediaFilter !== 'all' && a.kind !== studio.mediaFilter) return false;
+      const count = usageCounts[a.asset_id] ?? 0;
+      if (usageFilter === 'unused' && count !== 0) return false;
+      if (usageFilter === 'used' && count === 0) return false;
       if (q && !(a.name ?? '').toLowerCase().includes(q)) return false;
       return true;
     });
@@ -240,6 +255,22 @@
       {/each}
     </div>
 
+    <div class="usage-pills">
+      {#each [
+        ['all', 'Tous'],
+        ['unused', `Non utilisés (${usageFilterCounts.unused})`],
+        ['used', `Sur timeline (${usageFilterCounts.used})`],
+      ] as [key, label]}
+        <button
+          class="btn xs"
+          class:active={usageFilter === key}
+          onclick={() => (usageFilter = key as 'all' | 'unused' | 'used')}
+        >
+          {label}
+        </button>
+      {/each}
+    </div>
+
     {#if studio.selectedImageAssetIds.length > 0}
       <div class="seq-selection-bar">
         <span>{studio.selectedImageAssetIds.length} image(s) sélectionnée(s)</span>
@@ -283,7 +314,12 @@
                 {#if asset.kind === 'image' && asset.path}
                   <img src={bridge.mediaUrl(asset.path, asset.sha256 ? asset.sha256.slice(0, 12) : comp?.revision)} alt={asset.name} loading="lazy" draggable="false" />
                 {:else if asset.kind === 'video' && asset.path}
-                  <video src="{bridge.mediaUrl(asset.path, asset.sha256 ? asset.sha256.slice(0, 12) : comp?.revision)}#t=0.1" preload="metadata" muted playsinline draggable="false"></video>
+                  <MediaHoverScrubThumb
+                    path={asset.path}
+                    cacheKey={asset.sha256 ? asset.sha256.slice(0, 12) : comp?.revision}
+                    durationUs={asset.duration_us}
+                    alt={asset.name}
+                  />
                 {:else if asset.kind === 'video'}
                   <Icon name="play" size={20} />
                 {:else}
@@ -302,7 +338,7 @@
                   </div>
                 {/if}
                 {#if count > 0}
-                  <span class="media-badge-tl">×{count}</span>
+                  <span class="media-badge-tl added">{count === 1 ? 'Ajouté' : `Ajouté ×${count}`}</span>
                 {/if}
                 {#if asset.duration_us > 0}
                   <span class="media-badge-br">{formatDurationShort(asset.duration_us)}</span>
@@ -367,7 +403,7 @@
                   Relocaliser
                 </button>
               {/if}
-              {#if count > 0}<span class="badge accent">×{count}</span>{/if}
+              {#if count > 0}<span class="badge accent">{count === 1 ? 'Ajouté' : `Ajouté ×${count}`}</span>{/if}
               {#if asset.duration_us > 0}
                 <span class="mono muted" style="font-size:10.5px;">{formatDurationShort(asset.duration_us)}</span>
               {/if}
@@ -403,7 +439,7 @@
               {#if item.kind === 'image'}
                 <img src={bridge.mediaUrl(item.path)} alt={item.name} loading="lazy" draggable="false" />
               {:else if item.kind === 'video'}
-                <video src="{bridge.mediaUrl(item.path)}#t=0.1" preload="metadata" muted playsinline draggable="false"></video>
+                <MediaHoverScrubThumb path={item.path} alt={item.name} />
               {:else}
                 <div class="audio-wave-glyph" aria-hidden="true">
                   <span style="height:32%"></span>
@@ -641,7 +677,13 @@
     padding: 6px;
   }
   .media-filters-row { display: flex; align-items: center; gap: 4px; }
-  .type-pills { display: flex; gap: 4px; flex-wrap: wrap; }
+  .type-pills,
+  .usage-pills { display: flex; gap: 4px; flex-wrap: wrap; }
+  .media-badge-tl.added {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid var(--accent-stroke);
+  }
   .seq-selection-bar {
     display: flex;
     align-items: center;

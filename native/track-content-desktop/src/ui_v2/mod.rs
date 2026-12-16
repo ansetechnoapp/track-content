@@ -3,6 +3,7 @@ pub(crate) mod agent_live_osr;
 pub(crate) mod agent_live_studio;
 mod cef_compositor;
 pub mod screenshot;
+pub mod cef_idle_reaper;
 mod host_cef_slot;
 pub(crate) mod native_audio_host;
 mod window_drag;
@@ -189,6 +190,7 @@ struct UiV2HostApp {
     last_browser_snapshot_at: Option<Instant>,
     last_hyperframes_snapshot_at: Option<Instant>,
     window_focused: bool,
+    cef_idle_reaper: cef_idle_reaper::CefIdleReaper,
     #[cfg(windows)]
     web_context: Option<wry::WebContext>,
     #[cfg(windows)]
@@ -231,6 +233,7 @@ impl UiV2HostApp {
             last_browser_snapshot_at: None,
             last_hyperframes_snapshot_at: None,
             window_focused: true,
+            cef_idle_reaper: cef_idle_reaper::CefIdleReaper::default(),
             #[cfg(windows)]
             web_context,
             #[cfg(windows)]
@@ -546,6 +549,50 @@ impl UiV2HostApp {
         );
         #[cfg(not(windows))]
         let _ = (&hyperframes_rect, hyperframes_visible);
+
+        let hf_running = self
+            .hyperframes_workspace
+            .has_active_resources(&self.webview_host);
+        let hf_busy = self.hyperframes_workspace.is_busy_for_idle_reaper();
+        if self.cef_idle_reaper.evaluate_surface(
+            "hyperframes_studio",
+            now,
+            hf_running,
+            hyperframes_visible,
+            hf_busy,
+        ) && self
+            .hyperframes_workspace
+            .sleep_idle_surface(&mut self.webview_host)
+        {
+            #[cfg(windows)]
+            self.hyperframes_slot.hide_sync();
+        }
+        let sites_running = self.sites_workspace.is_cef_running()
+            || self
+                .webview_host
+                .has_view(crate::webview_host::Surface::Sites);
+        let sites_busy = self.sites_workspace.is_busy_for_idle_reaper();
+        if self.cef_idle_reaper.evaluate_surface(
+            "sites",
+            now,
+            sites_running,
+            browser_surface_active,
+            sites_busy,
+        ) && self
+            .sites_workspace
+            .sleep_idle_browser(&mut self.webview_host)
+        {
+            #[cfg(windows)]
+            self.sites_slot.hide_sync();
+        }
+        if let Some(cef_lifecycle) = self.cef_idle_reaper.take_snapshot_if_due(now) {
+            *self
+                .bridge
+                .context()
+                .cef_lifecycle
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = cef_lifecycle;
+        }
 
         if (browser_surface_active
             || active_screen == "browser"

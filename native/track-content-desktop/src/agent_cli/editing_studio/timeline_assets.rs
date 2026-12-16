@@ -873,6 +873,70 @@ impl Drop for ImportedAssetRollback {
     }
 }
 
+pub fn media_proxies(args: &[String]) -> Result<(), String> {
+    let sub = args.first().map(String::as_str).unwrap_or("status");
+    let mut project_id: Option<String> = None;
+    let mut composition_id: Option<String> = None;
+    let mut enabled: Option<bool> = None;
+    let mut idx = 1;
+    while idx < args.len() {
+        match args[idx].as_str() {
+            "--project" => {
+                idx += 1;
+                project_id = args.get(idx).cloned();
+            }
+            "--composition" => {
+                idx += 1;
+                composition_id = args.get(idx).cloned();
+            }
+            "--enabled" => {
+                idx += 1;
+                let val = args.get(idx).map(String::as_str).unwrap_or("");
+                enabled = match val {
+                    "true" | "1" => Some(true),
+                    "false" | "0" => Some(false),
+                    _ => return Err("Valeur --enabled invalide (attendu: true|false).".to_owned()),
+                };
+            }
+            other => return Err(format!("Argument inconnu pour media proxies : {other}")),
+        }
+        idx += 1;
+    }
+
+    let resolved_project = match project_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(pid) => pid.to_owned(),
+        None => {
+            if let Ok(db) = crate::storage::Database::open()
+                && let Ok(Some(active)) = db.setting_value("active_project_id")
+                && let Some(active_str) = active.as_str().map(str::trim).filter(|s| !s.is_empty())
+            {
+                active_str.to_owned()
+            } else {
+                crate::project_registry_sync::read_canonical_projects(&[])
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|p| !p.archived)
+                    .map(|p| p.project_id)
+                    .ok_or_else(|| "Aucun projet actif trouvé; passe --project <id>.".to_owned())?
+            }
+        }
+    };
+
+    let manager = crate::editing_studio::proxies::ProxyJobManager::default();
+    let status = match sub {
+        "status" => manager.status(&resolved_project, composition_id.as_deref())?,
+        "toggle" => {
+            let en = enabled.ok_or_else(|| "Option --enabled <true|false> requise.".to_owned())?;
+            manager.set_enabled(&resolved_project, composition_id.as_deref(), en, None)?
+        }
+        "build" => manager.build_sync(&resolved_project, composition_id.as_deref(), None)?,
+        "clear" => manager.clear(&resolved_project, composition_id.as_deref(), None)?,
+        other => return Err(format!("Sous-commande media proxies inconnue : {other}")),
+    };
+    let value = serde_json::to_value(&status).map_err(|err| err.to_string())?;
+    print_json(&value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

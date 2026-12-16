@@ -8,6 +8,7 @@
   import StudioTimelineStrip from './StudioTimelineStrip.svelte';
   import StudioSkillModals from './StudioSkillModals.svelte';
   import ZoneLockShield from './ZoneLockShield.svelte';
+  import CopilotFloatingPill from './CopilotFloatingPill.svelte';
   import {
     COMPOSITION_COMPACT_PANES,
     COMPOSITION_LIBRARY_TAB,
@@ -431,11 +432,15 @@
       zoneLabel="Timeline"
     />
   </div>
+  <CopilotFloatingPill />
 </div>
 
 <StudioSkillModals section="video_montage" />
 
 <style>
+  .studio-root {
+    position: relative;
+  }
   .niche-guard-banner {
     display: flex;
     align-items: center;

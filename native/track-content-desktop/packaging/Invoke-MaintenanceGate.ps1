@@ -19,8 +19,8 @@
 .PARAMETER SkipUiBuild
     Skip `pnpm check` and `pnpm build`.
 .PARAMETER Jobs
-    Cargo parallelism. Default (0): TRACK_RESOURCE_CPU_THREADS when set, otherwise half
-    of the logical processors (repository CPU budget rule, memory/agents/02).
+    Cargo parallelism. Default (0): TRACK_RESOURCE_CPU_THREADS when set, otherwise all
+    logical processors (max-performance build rule, memory/agents/02).
 .PARAMETER ReportPath
     Output Markdown report path (default: native/track-content-desktop/docs/maintenance-gate-report.md).
 .PARAMETER BridgeReportsDir
@@ -49,7 +49,7 @@ if ([string]::IsNullOrWhiteSpace($ReportPath)) {
     $ReportPath = Join-Path $DesktopDir "docs\maintenance-gate-report.md"
 }
 
-# Cargo parallelism: explicit -Jobs, else TRACK_RESOURCE_CPU_THREADS, else half the logical CPUs.
+# Cargo parallelism: explicit -Jobs, else TRACK_RESOURCE_CPU_THREADS, else all logical CPUs.
 $LogicalCpus = [Environment]::ProcessorCount
 $JobsSource = "-Jobs parameter"
 if ($Jobs -le 0) {
@@ -58,8 +58,8 @@ if ($Jobs -le 0) {
         $Jobs = $envThreads
         $JobsSource = "TRACK_RESOURCE_CPU_THREADS"
     } else {
-        $Jobs = [Math]::Max(1, [int][Math]::Floor($LogicalCpus / 2))
-        $JobsSource = "half of $LogicalCpus logical CPUs (default budget)"
+        $Jobs = [Math]::Max(1, $LogicalCpus)
+        $JobsSource = "all $LogicalCpus logical CPUs (max-performance default)"
     }
 }
 

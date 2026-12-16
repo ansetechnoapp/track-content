@@ -17,6 +17,41 @@ impl Presentation {
 }
 
 impl FlowBrowser {
+    pub(in crate::sites) fn is_process_running(&self) -> bool {
+        self.session.is_some() || self.startup_task.is_some()
+    }
+
+    pub(in crate::sites) fn is_busy_for_idle_reaper(&self) -> bool {
+        self.closing_started.is_some()
+            || self.startup_task.is_some()
+            || self.resume_picker_after_mode_switch
+            || self.import_busy()
+            || self
+                .controller
+                .as_ref()
+                .is_some_and(|c| c.state.phase.picking())
+            || self
+                .session
+                .as_ref()
+                .is_some_and(|s| s.component.restore_pending())
+            || self.background_requested
+            || self.controlled
+    }
+
+    pub(in crate::sites) fn sleep_idle_session(&mut self) -> bool {
+        if !self.is_process_running() {
+            return false;
+        }
+        self.restore_on_next_open = true;
+        if let Some(task) = self.startup_task.take() {
+            task.cancel.store(true, std::sync::atomic::Ordering::Release);
+        }
+        self.session = None;
+        self.controller = None;
+        self.closing_started = None;
+        true
+    }
+
     pub(in crate::sites) fn pending_open_url(&self) -> Option<&str> {
         if self.pending_open && !self.requested_url.trim().is_empty() {
             Some(&self.requested_url)
@@ -218,5 +253,27 @@ mod tests {
         assert_eq!(browser.startup_pages[0].url, "https://example.org/kept");
         assert_eq!(browser.startup_pages[1].session_id, profile.id);
         assert_eq!(browser.startup_active_index, 1);
+    }
+}
+
+#[cfg(test)]
+mod idle_reaper_tests {
+    use super::*;
+
+    #[test]
+    fn flow_browser_idle_reaper_flags_reflect_running_controlled_and_background_state() {
+        let mut browser = FlowBrowser::default();
+        assert!(!browser.is_process_running());
+        assert!(!browser.is_busy_for_idle_reaper());
+
+        browser.controlled = true;
+        assert!(browser.is_busy_for_idle_reaper());
+        browser.controlled = false;
+
+        browser.background_requested = true;
+        assert!(browser.is_busy_for_idle_reaper());
+
+        assert!(!browser.sleep_idle_session());
+        assert!(browser.closing_started.is_none());
     }
 }

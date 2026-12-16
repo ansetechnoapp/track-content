@@ -250,6 +250,38 @@ impl Workspace {
     }
 
     #[cfg(windows)]
+    pub fn has_active_resources(&self, host: &crate::webview_host::EmbeddedWebViewHost) -> bool {
+        #[cfg(windows)]
+        {
+            host.has_view(crate::webview_host::Surface::HyperframesStudio)
+                || !self.owned_previews.is_empty()
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = host;
+            false
+        }
+    }
+
+    pub fn is_busy_for_idle_reaper(&self) -> bool {
+        self.starting || self.checking || self.start_requested.is_some() || self.refresh_requested
+    }
+
+    pub fn sleep_idle_surface(&mut self, host: &mut crate::webview_host::EmbeddedWebViewHost) -> bool {
+        let had_view = host.has_view(crate::webview_host::Surface::HyperframesStudio);
+        let had_previews = !self.owned_previews.is_empty();
+        if !had_view && !had_previews {
+            return false;
+        }
+        host.close_cef(crate::webview_host::Surface::HyperframesStudio);
+        self.stop_owned_previews();
+        self.connected = false;
+        self.endpoint = None;
+        self.current_url.clear();
+        self.auto_open_pending = !self.project_id.is_empty();
+        true
+    }
+
     pub fn sync_browser(
         &mut self,
         wakeup: &HostWakeup,
@@ -262,7 +294,7 @@ impl Workspace {
     ) {
         self.poll_cef_events(host);
         self.poll_browser_events();
-        if self.auto_open_pending {
+        if visible && self.auto_open_pending {
             self.auto_open_pending = false;
             if self.start_requested.is_none() && !self.starting {
                 self.start_requested = Some(self.project_id.clone());
@@ -297,7 +329,8 @@ impl Workspace {
             self.set_error(error.to_owned());
         }
 
-        if self.connected
+        if visible
+            && self.connected
             && self.error.is_none()
             && !self.checking
             && !host.has_view(crate::webview_host::Surface::HyperframesStudio)
@@ -745,6 +778,41 @@ mod tests {
     }
 
     #[test]
+    fn hyperframes_does_not_auto_open_while_not_visible() {
+        struct DummyWindowHandle;
+        impl wry::raw_window_handle::HasWindowHandle for DummyWindowHandle {
+            fn window_handle(
+                &self,
+            ) -> Result<wry::raw_window_handle::WindowHandle<'_>, wry::raw_window_handle::HandleError> {
+                Err(wry::raw_window_handle::HandleError::Unavailable)
+            }
+        }
+
+        let mut studio = Workspace::default();
+        let mut host = crate::webview_host::EmbeddedWebViewHost::default();
+        let mut terminal = crate::terminal::Workspace::default();
+        let wakeup = crate::host_window::HostWakeup::default();
+        studio.set_active_project("project-lazy", &mut host);
+        assert!(studio.auto_open_pending);
+
+        let dummy_window = DummyWindowHandle;
+        studio.sync_browser(
+            &wakeup,
+            &dummy_window,
+            1.0,
+            false,
+            None,
+            &mut terminal,
+            &mut host,
+        );
+
+        assert!(studio.auto_open_pending);
+        assert!(studio.start_requested.is_none());
+        assert!(!studio.starting);
+        assert!(!host.has_view(crate::webview_host::Surface::HyperframesStudio));
+    }
+
+    #[test]
     fn hyperframes_errors_are_forwarded_once_to_the_shared_browser_panel() {
         let mut studio = Workspace::default();
         let message = "Export refusé : source ou format de fichier non pris en charge.";
@@ -838,6 +906,38 @@ impl Workspace {
 
     pub fn current_browser_state_errors(&self) -> Vec<String> {
         Vec::new()
+    }
+
+    pub fn has_active_resources(&self, host: &crate::webview_host::EmbeddedWebViewHost) -> bool {
+        #[cfg(windows)]
+        {
+            host.has_view(crate::webview_host::Surface::HyperframesStudio)
+                || !self.owned_previews.is_empty()
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = host;
+            false
+        }
+    }
+
+    pub fn is_busy_for_idle_reaper(&self) -> bool {
+        self.starting || self.checking || self.start_requested.is_some() || self.refresh_requested
+    }
+
+    pub fn sleep_idle_surface(&mut self, host: &mut crate::webview_host::EmbeddedWebViewHost) -> bool {
+        let had_view = host.has_view(crate::webview_host::Surface::HyperframesStudio);
+        let had_previews = !self.owned_previews.is_empty();
+        if !had_view && !had_previews {
+            return false;
+        }
+        host.close_cef(crate::webview_host::Surface::HyperframesStudio);
+        self.stop_owned_previews();
+        self.connected = false;
+        self.endpoint = None;
+        self.current_url.clear();
+        self.auto_open_pending = !self.project_id.is_empty();
+        true
     }
 
     pub fn sync_browser(

@@ -233,6 +233,11 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             editing_studio::timeline_replace_asset(request_path)
         }
         [command, group, action, rest @ ..]
+            if command == "editing-studio" && group == "media" && action == "proxies" =>
+        {
+            editing_studio::media_proxies(rest)
+        }
+        [command, group, action, rest @ ..]
             if command == "editing-studio" && group == "preview" && action == "capture" =>
         {
             editing_studio::preview_capture(rest)

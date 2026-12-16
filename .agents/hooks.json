@@ -1,0 +1,16 @@
+{
+  "enforce-max-cpu": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/enforce-max-cpu.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

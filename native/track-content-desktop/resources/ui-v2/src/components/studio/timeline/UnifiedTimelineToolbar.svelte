@@ -3,6 +3,7 @@
   import { app } from '../../../lib/state.svelte';
   import { bridge } from '../../../lib/ipc';
   import { formatTimecode, studio, type ExtendedComposition } from '../../../lib/studio.svelte';
+  import { timelineViewport } from '../../../lib/studio/timelineViewport.svelte';
   import { tooltip } from '../../../lib/tooltip';
   import Icon from '../../Icon.svelte';
 
@@ -336,6 +337,21 @@
       }}
     >
       <Icon name="mic" size={13} />
+    </button>
+
+    <button
+      type="button"
+      class="tl-tool-btn icon-only"
+      class:active={timelineViewport.compactTrackHeaders}
+      use:tooltip={{
+        label: timelineViewport.compactTrackHeaders
+          ? 'En-têtes de pistes standard'
+          : 'En-têtes de pistes compacts',
+        detail: 'Réduit la colonne de gauche à 104 px pour agrandir la timeline',
+      }}
+      onclick={() => timelineViewport.toggleCompactTrackHeaders()}
+    >
+      <Icon name="sidebar" size={13} />
     </button>
 
     <div class="tl-tool-sep"></div>

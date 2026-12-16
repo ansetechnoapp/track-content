@@ -17,6 +17,7 @@ pub use composition_asset_sync::{
     sync_composition_assets_from_store,
 };
 mod composition_bake;
+pub mod proxies;
 mod composition_store;
 mod creative_system;
 mod design;

@@ -103,6 +103,13 @@ pub(super) fn dispatch(
         }
         "studio.composition.export_cancel" => context.render_controller.cancel_render(),
         "studio.composition.export_status" => Ok(context.render_controller.status_snapshot(pid)),
+        "studio.media.proxies.status"
+        | "studio.media.proxies.toggle"
+        | "studio.media.proxies.build"
+        | "studio.media.proxies.cancel"
+        | "studio.media.proxies.clear" => {
+            return super::super::studio_proxies::handle_studio_proxies(method, params, context);
+        }
         "studio.silence.analyze" => context.silence_jobs.analyze(pid, params),
         "studio.silence.status" => context.silence_jobs.status(pid, params),
         "studio.silence.cancel" => context.silence_jobs.cancel(pid, params),

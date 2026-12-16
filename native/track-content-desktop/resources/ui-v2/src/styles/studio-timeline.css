@@ -1124,3 +1124,37 @@
   height: 20px;
   padding: 0;
 }
+
+.tl-track-family-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.studio-timeline.compact-headers {
+  --tl-head-w: 104px;
+}
+
+.studio-timeline.compact-headers .tl-track-head {
+  padding: 0 3px 0 4px;
+  gap: 2px;
+}
+
+.studio-timeline.compact-headers .tl-track-grip {
+  display: none;
+}
+
+.studio-timeline.compact-headers .tl-track-head:hover .tl-track-grip {
+  display: inline-flex;
+}
+
+.studio-timeline.compact-headers .track-name {
+  max-width: 34px;
+  font-size: 10px;
+}
+
+.studio-timeline.compact-headers .tl-ruler-corner {
+  padding: 0 4px;
+  font-size: 10px;
+}

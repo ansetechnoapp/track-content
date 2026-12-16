@@ -11,6 +11,27 @@ Consignes permanentes extraites de la racine et classées par thème. Voir [l’
 - Ne jamais ajouter de carte bancaire à un service.
 - Si un service demande un paiement, arrêter l’opération et choisir une solution gratuite vérifiée.
 
+### Vitesse d’exécution, builds et allocation maximale de puissance (RÈGLE PERMANENTE NON NÉGOCIABLE)
+
+- **Priorité absolue à la rapidité d’exécution :** les compilations Rust/Cargo, builds frontend, suites de tests, lints et traitements locaux doivent toujours recevoir **le maximum de puissance disponible** sur la machine afin de ne jamais faire perdre de temps à l’utilisateur en attente. Aucun agent ne doit brider une exécution par défaut ou par habitude.
+- **Allocation CPU maximale par défaut (100 % des cœurs logiques) :**
+  - Ne **jamais** passer `--jobs 2` ni plafonner arbitrairement Cargo ou les scripts à 50 % des cœurs. Laisser Cargo utiliser tous les processeurs logiques disponibles (`--jobs` omis ou égal à `[Environment]::ProcessorCount` / `os.availableParallelism()`).
+  - Pour `native/track-content-desktop/packaging/Invoke-MaintenanceGate.ps1`, ne pas passer `-Jobs 2` : utiliser la valeur par défaut (100 % des cœurs logiques) ou allouer explicitement tous les cœurs.
+  - Ne réduire temporairement le parallélisme **que** si un manque de RAM réel (OOM ou swap actif mesuré) survient, et le signaler explicitement.
+- **Débridage obligatoire des builds Cargo `release` en développement et validation :**
+  - `[profile.release]` dans `native/track-content-desktop/Cargo.toml` configure `codegen-units = 1` et `lto = "thin"`, ce qui force une compilation mono-thread de 30 à 60 minutes.
+  - Pour **tout** build `release` de validation, debug perf ou smoke-test CLI, **toujours** débrider le parallélisme LLVM et le cache incrémental via les variables d’environnement Cargo (sans modifier `Cargo.toml`) :
+    - `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`
+    - `CARGO_PROFILE_RELEASE_LTO=off`
+    - `CARGO_PROFILE_RELEASE_INCREMENTAL=true`
+  - Réserver le profil `release` strict (`codegen-units = 1`, `lto = "thin"`) **exclusivement** au packaging/livraison finale explicitement demandée par l’utilisateur.
+- **Élimination des lenteurs et compilations redondantes :**
+  - Ne jamais lancer deux processus `cargo` en parallèle sur le même dossier `target/` (contention sur `.cargo-lock`), mais allouer 100 % de la puissance à chaque commande séquentielle.
+  - Ne pas exécuter `cargo check` en doublon d’un `cargo clippy --bins --tests` (Clippy exécute déjà la vérification complète du compilateur).
+  - Ne pas recompiler inutilement les deux profils (`debug` + `release`) lorsqu’un seul suffit à la tâche demandée, et privilégier les tests ciblés rapides avant une suite élargie.
+  - Préserver les caches incrémentaux (`target/`, `node_modules/.cache/track-content-ui-v2.tsbuildinfo`) : ne jamais lancer `cargo clean` ni altérer `RUSTFLAGS` sans nécessité prouvée (cela invalide tout le cache des dépendances).
+  - Lorsque l’utilisateur ou une ancienne spécification hérite d’un flag restrictif historique comme `--jobs 2`, le signaler brièvement et privilégier l’allocation maximale (sauf contrainte de test ou demande contraire explicite).
+
 ### Worktrees Git — dérogation temporaire
 
 - À la demande de l’utilisateur du 13 novembre 2026, l’interdiction d’utiliser ou de créer des worktrees Git locaux est suspendue jusqu’à nouvel ordre. Utiliser le worktree indiqué pour la tâche; ne pas remplacer cette méthode par des clones ou copies complets du dépôt.
@@ -50,7 +71,7 @@ Consignes permanentes extraites de la racine et classées par thème. Voir [l’
 - Les tâches agent indépendantes peuvent tourner en parallèle uniquement via l’ordonnanceur partagé `tools/resource-scheduler.mjs`. Déclarer une estimation de RAM, un budget CPU et les verrous requis dans le registre; tout point d’entrée direct qui lance un rendu ou un modèle lourd doit prendre le même type de bail et transmettre celui-ci à ses processus enfants.
 - Avant tout calcul ou génération coûteuse, vérifier par API/CLI la disponibilité et les capacités de chaque service dépendant, la destination où le résultat doit être enregistré et les verrous détenus par les processus enfants. Faire échouer le précontrôle avant le travail coûteux si une dépendance est arrêtée, ancienne ou incompatible; ne pas découvrir ce problème après un rendu.
 - Pour expliquer une durée, utiliser les horodatages `startedAt` et `completedAt` du gestionnaire de scripts, calculer l’écart et indiquer la plage utilisée. Si le début réel n’est pas enregistré, dire que la durée totale est inconnue; ne pas reprendre un chiffre proposé dans la conversation comme mesure vérifiée.
-- Garder par défaut au moins 8192 Mio disponibles pour le système et plafonner le budget CPU à la moitié des processeurs logiques. Les valeurs peuvent être ajustées localement par `TRACK_RESOURCE_MIN_FREE_MIB` et `TRACK_RESOURCE_CPU_THREADS`. Ce sont des gardes d’admission à partir d’estimations, pas des limites matérielles imposées au processus; ne pas annoncer de pics mémoire sans mesure.
+- Garder par défaut une réserve anti-swap minimale de 4096 Mio libres pour le système et allouer par défaut **100 % des processeurs logiques** au budget CPU de l’ordonnanceur (ajustables localement par `TRACK_RESOURCE_MIN_FREE_MIB` et `TRACK_RESOURCE_CPU_THREADS`). Ce sont des gardes d’admission à partir d’estimations, pas des limites matérielles imposées au processus; ne pas brider la puissance CPU par défaut et ne pas annoncer de pics mémoire sans mesure.
 
 ### Gestion du cycle de vie du code et des artefacts de fabrication
 

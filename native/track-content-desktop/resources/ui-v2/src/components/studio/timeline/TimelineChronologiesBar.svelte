@@ -65,6 +65,7 @@
       <button
         type="button"
         class="tl-chrono-add"
+        aria-label="Nouvelle chronologie"
         use:tooltip={{ label: 'Nouvelle chronologie', detail: 'Créer une chronologie vide 16:9' }}
         onclick={() => void studio.createComposition()}
       >

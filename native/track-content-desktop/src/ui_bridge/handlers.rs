@@ -71,6 +71,8 @@ pub struct BridgeContext {
     pub(crate) host_wakeup: Mutex<Option<crate::host_window::HostWakeup>>,
     pub screenshot_tx: Sender<ScreenshotRequest>,
     pub screenshot_rx: Mutex<std::sync::mpsc::Receiver<ScreenshotRequest>>,
+    pub cef_lifecycle: Mutex<Value>,
+    pub proxy_jobs: Arc<crate::editing_studio::proxies::ProxyJobManager>,
 }
 
 impl BridgeContext {
@@ -159,6 +161,8 @@ impl BridgeContext {
             script_bridge: Mutex::new(None),
             script_router: Mutex::new(None),
             picked_media_paths: Mutex::new(std::collections::VecDeque::new()),
+            cef_lifecycle: Mutex::new(serde_json::json!({})),
+            proxy_jobs: Arc::new(crate::editing_studio::proxies::ProxyJobManager::default()),
             hub,
         }
     }

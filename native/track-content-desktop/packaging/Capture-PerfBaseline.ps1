@@ -203,24 +203,29 @@ if ($IncludeCliInspect -and $appRunning -and $binary -and [DateTime]::UtcNow.Add
   $process.StartInfo.CreateNoWindow = $true
   $process.StartInfo.RedirectStandardOutput = $true
   $process.StartInfo.RedirectStandardError = $true
+  $inspectSw = [Diagnostics.Stopwatch]::StartNew()
   [void]$process.Start()
   $stdoutTask = $process.StandardOutput.ReadToEndAsync()
   $stderrTask = $process.StandardError.ReadToEndAsync()
   if ($process.WaitForExit(5000)) {
     $process.WaitForExit()
+    $inspectSw.Stop()
+    $binaryProfile = if ($binary -eq $releaseExe) { "release" } else { "debug" }
     if ($process.ExitCode -eq 0) {
       try {
         $jsonOutput = $stdoutTask.GetAwaiter().GetResult() | ConvertFrom-Json
         $data = if ($jsonOutput.result) { $jsonOutput.result } else { $jsonOutput }
         $inspection = [ordered]@{
+          binaryProfile = $binaryProfile
+          elapsedMs = [Math]::Round($inspectSw.Elapsed.TotalMilliseconds, 1)
           activeScreen = $data.activeScreen
           activeStudioView = $data.activeStudioView
           clipCount = $data.clipCount
           trackCount = $data.trackCount
           nativeAudioAvailable = $data.nativeAudioAvailable
         }
-      } catch { $inspection = [ordered]@{ error = "CLI inspect output was not valid JSON." } }
-    } else { $inspection = [ordered]@{ error = "CLI inspect exited with code $($process.ExitCode)." } }
+      } catch { $inspection = [ordered]@{ binaryProfile = $binaryProfile; elapsedMs = [Math]::Round($inspectSw.Elapsed.TotalMilliseconds, 1); error = "CLI inspect output was not valid JSON." } }
+    } else { $inspection = [ordered]@{ binaryProfile = $binaryProfile; elapsedMs = [Math]::Round($inspectSw.Elapsed.TotalMilliseconds, 1); error = "CLI inspect exited with code $($process.ExitCode)." } }
   } else {
     try { $process.Kill() } catch {}
     $inspection = [ordered]@{ error = "CLI inspect timed out after 5 seconds." }
@@ -263,6 +268,7 @@ $payload = [ordered]@{
     uiDistLargestChunkKb = if ($uiDistLargestJs) { [Math]::Round($uiDistLargestJs.Length / 1024.0, 2) } else { 0 }
     uiDistTotalKb = [Math]::Round($uiDistTotalBytes / 1024.0, 2)
     uiDistChunkCount = $uiDistAssetFiles.Count
+    uiDistAssetCount = $uiDistAssetFiles.Count
     uiSourceTop12 = Get-TopFiles -Root (Join-Path $uiRoot "src")
     rustSourceTop12 = Get-TopFiles -Root (Join-Path $desktopRoot "src") -Filter "*.rs" -Extension ".rs"
     debugExeKb = Get-SizeKb -Path $debugExe

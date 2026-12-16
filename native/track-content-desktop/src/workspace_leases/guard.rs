@@ -80,6 +80,7 @@ fn is_read_only(method: &str) -> bool {
     ];
     const READ_METHODS: &[&str] = &[
         "studio.bootstrap",
+        "studio.media.proxies.status",
         "studio.audio.voice.preview_sample",
         "studio.audio.voice.sessions.list",
         "studio.audio.voice.retention.get",

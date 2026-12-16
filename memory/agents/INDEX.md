@@ -7,7 +7,7 @@ Ce dossier rassemble les consignes transversales qui étaient développées dans
 | Sujet | Fichier de référence | À consulter pour |
 |---|---|---|
 | Conduite et communication | [01-conduite-communication.md](./01-conduite-communication.md) | Apprentissage, honnêteté, faits observés et communication |
-| Budget, espace de travail et automatisation | [02-budget-automatisation.md](./02-budget-automatisation.md) | Coûts, dépôt unique, portée des surfaces, scripts et dépendances |
+| Budget, espace de travail et automatisation | [02-budget-automatisation.md](./02-budget-automatisation.md) | Coûts, vitesse d’exécution et puissance maximale de compilation (Cargo/builds), dépôt unique, portée des surfaces, scripts et dépendances |
 | Modularité du code, tous langages | [09-modularite.md](./09-modularite.md) | Toute modification de code, découpage des responsabilités et suivi des grandes zones restantes |
 | CapCut, vidéo et médias | [03-video-capcut-medias.md](./03-video-capcut-medias.md) | Résolution des rendus de travail et du rendu final, animation composée seconde par seconde, montage, voix, ressources, prompts, finition et accès aux livrables |
 | Recherche de médias, B-roll et repérage timecodé | [10-recherche-medias-broll.md](./10-recherche-medias-broll.md) | Recherche via Sites, provenance et licences, références YouTube/Clip.Cafe, transcription locale et points de coupe |

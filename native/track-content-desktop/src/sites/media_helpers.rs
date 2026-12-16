@@ -1078,6 +1078,42 @@ impl Workspace {
         }
     }
 
+    pub fn is_cef_running(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.flow_browser.is_process_running()
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+
+    pub fn is_busy_for_idle_reaper(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.flow_browser.is_busy_for_idle_reaper() || self.restore_snapshot_requested
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+
+    pub fn sleep_idle_browser(&mut self, host: &mut crate::webview_host::EmbeddedWebViewHost) -> bool {
+        #[cfg(windows)]
+        let closed_flow = self.flow_browser.sleep_idle_session();
+        #[cfg(not(windows))]
+        let closed_flow = false;
+        let closed_host = host.close_cef(crate::webview_host::Surface::Sites);
+        if closed_flow || closed_host {
+            self.restore_snapshot_requested = true;
+            true
+        } else {
+            false
+        }
+    }
+
     pub(crate) fn toggle_browser_workspace_rail(&mut self) {
         self.browser_workspace_rail_collapsed = !self.browser_workspace_rail_collapsed;
     }

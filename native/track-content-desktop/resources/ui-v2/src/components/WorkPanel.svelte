@@ -65,22 +65,33 @@
     activeTerminalId = id;
   }
 
-  function startResize(event: MouseEvent): void {
+  function startResize(event: PointerEvent): void {
+    if (event.button !== 0) return;
     event.preventDefault();
+    const handleEl = event.currentTarget as HTMLElement | null;
+    try {
+      handleEl?.setPointerCapture(event.pointerId);
+    } catch {
+      // Ignore if pointer capture is unavailable.
+    }
     const isRight = app.effectiveDock === 'right';
     const startPos = isRight ? event.clientX : event.clientY;
     const startSize = isRight ? app.workPanelWidth : app.workPanelHeight;
 
-    function onMove(ev: MouseEvent): void {
+    function onMove(ev: PointerEvent): void {
       const delta = isRight ? startPos - ev.clientX : startPos - ev.clientY;
       app.resizeWorkPanel(startSize + delta);
     }
-    function onUp(): void {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+    function cleanup(): void {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      window.removeEventListener('blur', cleanup);
     }
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
+    window.addEventListener('blur', cleanup);
   }
 </script>
 
@@ -90,7 +101,7 @@
     <div
       class="wp-resizer"
       title="Redimensionner le panneau partagé"
-      onmousedown={startResize}
+      onpointerdown={startResize}
     ></div>
   {/if}
 

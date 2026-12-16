@@ -26,6 +26,7 @@ pub mod studio_audio;
 pub mod studio_comparison;
 pub mod studio_data;
 pub mod studio_frame_review;
+pub mod studio_proxies;
 pub mod studio_motion_ops;
 pub mod studio_rhythm;
 pub mod studio_silence;

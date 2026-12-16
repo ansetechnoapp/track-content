@@ -167,6 +167,15 @@
             </button>
           {/if}
         {/if}
+        <span class="tl-track-family-icon" aria-hidden="true">
+          {#if trackFamily === 'audio'}
+            <Icon name="mic" size={11} />
+          {:else if trackFamily === 'template'}
+            <Icon name="layers" size={11} />
+          {:else}
+            <Icon name="media" size={11} />
+          {/if}
+        </span>
         <span
           class="track-name"
           role="button"

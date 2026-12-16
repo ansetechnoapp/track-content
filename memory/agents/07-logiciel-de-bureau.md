@@ -9,6 +9,7 @@
 - **Règle Zéro code mort :** aucun module, helper, endpoint ou composant orphelin n'est conservé après suppression d'une surface UI.
 - **Synchronisation frontend (`pnpm` uniquement) :** utiliser exclusivement **`pnpm`** (jamais `npm`) pour `native/track-content-desktop/resources/ui-v2/`. Toute modification de `resources/ui-v2/src/` doit être suivie de `pnpm --dir native/track-content-desktop/resources/ui-v2 check && pnpm --dir native/track-content-desktop/resources/ui-v2 build` afin de garder `resources/ui-v2/dist/index.html` strictement synchronisé.
 - **Évolution architecturale :** le plan directeur est tenu dans [docs/agent-first-evolution/MASTER-PLAN.md](../../native/track-content-desktop/docs/agent-first-evolution/MASTER-PLAN.md) (clôture historique de la phase de migration dans [ui-v2-migration.md](../../native/track-content-desktop/docs/ui-v2-migration.md)).
+- **Puissance maximale de build & Cargo :** appliquer sans exception la règle permanente de [Budget, espace de travail et automatisation](./02-budget-automatisation.md) (100 % des cœurs logiques par défaut, jamais `--jobs 2`, débridage `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16` / `LTO=off` / `INCREMENTAL=true` pour les builds `release` hors packaging final).
 
 ### Sidebar compacte Option 1 — 24 novembre 2026
 

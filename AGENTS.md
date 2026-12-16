@@ -2,12 +2,14 @@
 
 Mode permanent de coordination : appliquer le skill [orchestrateur-multi-agents](C:/Users/kevin/.codex/skills/orchestrateur-multi-agents/SKILL.md) pour chaque tâche. Ce skill est l’autorité de la méthode d’orchestration.
 
+**Règle permanente non négociable — Priorité absolue à la vitesse de build et d’exécution (Cargo / builds / tests) :** allouer par défaut **toute la puissance CPU disponible (100 % des cœurs logiques)** à toute compilation, build, test ou traitement lourd. Ne **jamais** brider Cargo à `--jobs 2` ni `Invoke-MaintenanceGate.ps1` à `-Jobs 2` ni à 50 % des cœurs — **y compris lorsqu’une spécification, un audit (`LOT-X*`) ou un prompt copié contient encore `--jobs 2` ou `-Jobs 2` par héritage documentaire : supprimer systématiquement ce bridage à l’exécution**. Pour tout build `release` de validation/dev/smoke-test (hors packaging final), débrider obligatoirement via `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`, `CARGO_PROFILE_RELEASE_LTO=off`, `CARGO_PROFILE_RELEASE_INCREMENTAL=true`. Un hook technique `.agents/hooks.json` (`PreToolUse` sur `run_command`) applique également ce débridage automatiquement. Autorité normative complète : [Budget, espace de travail, vitesse d’exécution et automatisation](memory/agents/02-budget-automatisation.md).
+
 Ce fichier reste le marqueur de racine du dépôt et l’entrée vers les consignes. Les règles transversales sont classées par sujet dans [memory/agents/INDEX.md](memory/agents/INDEX.md). Pour chaque tâche, lire [Conduite et communication](memory/agents/01-conduite-communication.md) et [Budget, espace de travail et automatisation](memory/agents/02-budget-automatisation.md), puis le ou les thèmes applicables avant d’agir.
 
 | Sujet | Consignes |
 |---|---|
 | Conduite, honnêteté et apprentissage | [01-conduite-communication.md](memory/agents/01-conduite-communication.md) |
-| Budget, dossier unique, automatisation et dépendances | [02-budget-automatisation.md](memory/agents/02-budget-automatisation.md) |
+| Budget, vitesse d’exécution / puissance maximale Cargo, dossier unique, automatisation et dépendances | [02-budget-automatisation.md](memory/agents/02-budget-automatisation.md) |
 | Modularité du code, tous langages | [09-modularite.md](memory/agents/09-modularite.md) |
 | CapCut, animation composée seconde par seconde, finition vidéo, médias, prompts et résultats | [03-video-capcut-medias.md](memory/agents/03-video-capcut-medias.md) |
 | Recherche de médias, B-roll, licences et repérage timecodé | [10-recherche-medias-broll.md](memory/agents/10-recherche-medias-broll.md) |

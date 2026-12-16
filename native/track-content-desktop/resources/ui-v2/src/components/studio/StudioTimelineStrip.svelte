@@ -135,6 +135,7 @@
   let heightDrag = $state<{ startY: number; startHeight: number } | null>(null);
   let sectionEl = $state<HTMLElement | null>(null);
   let laneHeadersWidth = $state(172);
+  const headW = $derived(timelineViewport.compactTrackHeaders ? 104 : laneHeadersWidth);
   let lanesInnerEl = $state<HTMLElement | null>(null);
 
   let rulerHover = $state<{ us: number; x: number; top: number; height: number } | null>(null);
@@ -379,7 +380,7 @@
   }
 
   function fitZoom(): void {
-    const vw = Math.max(240, (tracksScrollEl?.clientWidth ?? 900) - laneHeadersWidth);
+    const vw = Math.max(240, (tracksScrollEl?.clientWidth ?? 900) - headW);
     const durSec = Math.max(8, studio.durationUs / 1_000_000 + 2);
     pxPerSec = Math.max(MIN_PX_PER_SEC, Math.min(MAX_PX_PER_SEC, (vw - 24) / durSec));
     if (tracksScrollEl) tracksScrollEl.scrollLeft = 0;
@@ -389,7 +390,7 @@
   function recenterOnPlayhead(): void {
     const wrap = tracksScrollEl;
     if (!wrap) return;
-    const lanesVw = Math.max(200, wrap.clientWidth - laneHeadersWidth);
+    const lanesVw = Math.max(200, wrap.clientWidth - headW);
     wrap.scrollLeft = Math.max(0, (studio.playheadUs / 1_000_000) * pxPerSec - lanesVw / 2);
     syncHorizontalScroll();
   }
@@ -419,10 +420,10 @@
       return;
     }
     const wrapRect = wrap.getBoundingClientRect();
-    const lanesViewportWidth = Math.max(1, wrap.clientWidth - laneHeadersWidth);
+    const lanesViewportWidth = Math.max(1, wrap.clientWidth - headW);
     const pointerX = Math.max(
       0,
-      Math.min(lanesViewportWidth, clientX - (wrapRect.left + laneHeadersWidth)),
+      Math.min(lanesViewportWidth, clientX - (wrapRect.left + headW)),
     );
     const anchorSec = (wrap.scrollLeft + pointerX) / previous;
     flushSync(() => {
@@ -557,7 +558,7 @@
         lastPointerPos.x,
         lastPointerPos.y,
         tracksScrollEl,
-        laneHeadersWidth,
+        headW,
       );
       let scrolled = false;
       if (dx !== 0 && tracksScrollEl) {
@@ -1019,8 +1020,9 @@
 <section
   class="studio-timeline"
   class:expanded-timeline={expandedTimeline}
+  class:compact-headers={timelineViewport.compactTrackHeaders}
   bind:this={sectionEl}
-  style="height:{resolvedTimelineHeightPx}px; --tl-head-w:{laneHeadersWidth}px;"
+  style="height:{resolvedTimelineHeightPx}px; --tl-head-w:{headW}px;"
 >
   {#if controlledTimelineHeight === undefined}
     <div

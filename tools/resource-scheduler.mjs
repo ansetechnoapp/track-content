@@ -120,8 +120,8 @@ function systemLimits() {
   const logicalThreads = typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length;
   return {
     totalMemoryMiB: Math.floor(os.totalmem() / MiB),
-    minimumFreeMemoryMiB: configuredInteger("TRACK_RESOURCE_MIN_FREE_MIB", 8192),
-    cpuThreads: configuredInteger("TRACK_RESOURCE_CPU_THREADS", Math.max(1, Math.floor(logicalThreads / 2))),
+    minimumFreeMemoryMiB: configuredInteger("TRACK_RESOURCE_MIN_FREE_MIB", 4096),
+    cpuThreads: configuredInteger("TRACK_RESOURCE_CPU_THREADS", Math.max(1, logicalThreads)),
   };
 }
 

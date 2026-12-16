@@ -1,6 +1,21 @@
 <script lang="ts">
   import { app } from '../../../lib/state.svelte';
   import { studio } from '../../../lib/studio.svelte';
+  import { studioProxies } from '../../../lib/studio/studioProxies.svelte';
+
+  $effect(() => {
+    studioProxies.init();
+    if (app.activeProject.projectId) {
+      void studioProxies.refresh(app.activeProject.projectId, comp?.composition_id);
+    }
+  });
+
+  const proxyStatus = $derived(studioProxies.status);
+  const proxyBadgeText = $derived.by(() => {
+    if (!proxyStatus || proxyStatus.totalVideoCount === 0) return 'Aucune vidéo';
+    if (proxyStatus.generating) return 'Génération…';
+    return `${proxyStatus.readyCount}/${proxyStatus.totalVideoCount} prêts`;
+  });
 
   const comp = $derived(studio.activeComp);
 
@@ -78,6 +93,41 @@
   <div class="flat-row"><span class="k">Rushs &amp; Médias</span><span class="v">{usedMediaCount} utilisés</span></div>
   <div class="flat-row"><span class="k">Durée totale</span><span class="v mono">{totalDuration}</span></div>
   <div class="flat-row"><span class="k">Moteur de rendu</span><span class="v">HyperFrames (WebGL 2)</span></div>
+  <div class="flat-row">
+    <span class="k">Proxy vidéo</span>
+    <span class="v proxy-badge">{proxyBadgeText}</span>
+  </div>
+  <div class="flat-row">
+    <span class="k">Lecture proxy</span>
+    <div class="seg-group">
+      <button
+        type="button"
+        class="seg-btn"
+        class:active={proxyStatus?.enabled === true}
+        disabled={studioProxies.busy}
+        onclick={() => void studioProxies.setEnabled(true)}
+      >Activé</button>
+      <button
+        type="button"
+        class="seg-btn"
+        class:active={proxyStatus?.enabled !== true}
+        disabled={studioProxies.busy}
+        onclick={() => void studioProxies.setEnabled(false)}
+      >Désactivé</button>
+    </div>
+  </div>
+  {#if proxyStatus && proxyStatus.totalVideoCount > 0}
+    <div class="proxy-actions">
+      {#if proxyStatus.generating}
+        <button type="button" class="proxy-btn" onclick={() => void studioProxies.cancel()}>Annuler</button>
+      {:else if proxyStatus.pendingCount > 0 || proxyStatus.failedCount > 0}
+        <button type="button" class="proxy-btn" disabled={studioProxies.busy} onclick={() => void studioProxies.buildAll()}>Générer</button>
+      {/if}
+      {#if proxyStatus.totalProxyBytes > 0}
+        <button type="button" class="proxy-btn" disabled={studioProxies.busy} onclick={() => void studioProxies.clear()}>Vider</button>
+      {/if}
+    </div>
+  {/if}
 {/if}
 
 <style>
@@ -85,5 +135,26 @@
     font-size: 10.5px;
     color: var(--text-muted);
     padding: 2px 0 4px;
+  }
+  .proxy-badge {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .proxy-actions {
+    display: flex;
+    gap: 6px;
+    margin-top: 6px;
+  }
+  .proxy-btn {
+    padding: 3px 8px;
+    font-size: 11px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+  .proxy-btn:hover:not(:disabled) {
+    background: var(--bg-hover);
   }
 </style>

@@ -1,5 +1,7 @@
 <script lang="ts">
   import { bridge } from '../../../lib/ipc';
+  import { studio } from '../../../lib/studio.svelte';
+  import { studioProxies } from '../../../lib/studio/studioProxies.svelte';
   import type { ExtendedComposition, TextTreatmentEntry } from '../../../lib/studio.svelte';
   import type { VectorRigSpec } from '../../../lib/types';
   import MotionStageAtmosphereOverlay from '../motion-workspace/MotionStageAtmosphereOverlay.svelte';
@@ -91,6 +93,7 @@
     {#if primaryVisual.kind === 'image'}
       <img class="stage-layer-blur-bg" src={bridge.mediaUrl(primaryVisual.path, assetCacheKey(primaryVisual.path))} crossorigin="anonymous" alt="" />
     {:else}
+      {@const resolvedBlurPath = studioProxies.resolvePlaybackPath(primaryVisual.path, studio.previewQuality)}
       <video
         bind:this={blurVideoEl}
         class="stage-layer-blur-bg"
@@ -98,7 +101,12 @@
         playsinline
         preload="auto"
         crossorigin="anonymous"
-        src={bridge.mediaUrl(primaryVisual.path, assetCacheKey(primaryVisual.path))}
+        src={bridge.mediaUrl(resolvedBlurPath, assetCacheKey(primaryVisual.path))}
+        onerror={() => {
+          if (resolvedBlurPath !== primaryVisual.path) {
+            studioProxies.markProxyFailed(resolvedBlurPath);
+          }
+        }}
         onloadedmetadata={(e) => {
           const el = e.currentTarget;
           const clipRate = comp?.video_playback_rates?.[primaryVisual.clipId] ?? 1.0;
@@ -134,12 +142,13 @@
           )}
       />
     {:else}
+      {@const resolvedLayerPath = studioProxies.resolvePlaybackPath(layer.path, studio.previewQuality)}
       <video
         use:bindVideo={layer.clipId}
         class="stage-layer-media"
         class:cover={fitModeForClip(comp, layer.clipId) === 'cover'}
         style={layerTransformStyle(layer)}
-        src={bridge.mediaUrl(layer.path, assetCacheKey(layer.path))}
+        src={bridge.mediaUrl(resolvedLayerPath, assetCacheKey(layer.path))}
         preload="auto"
         crossorigin="anonymous"
         muted={isVideoLayerMuted(layer)}
@@ -164,12 +173,17 @@
             void el.play().catch(() => undefined);
           }
         }}
-        onerror={() =>
+        onerror={() => {
+          if (resolvedLayerPath !== layer.path) {
+            studioProxies.markProxyFailed(resolvedLayerPath);
+            return;
+          }
           onClipLoadState(
             layer.clipId,
             false,
             `Média introuvable ou illisible : ${layer.path.split(/[\\/]/).pop() ?? layer.clipId}`,
-          )}
+          );
+        }}
       ></video>
     {/if}
   {/each}

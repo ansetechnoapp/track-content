@@ -21,6 +21,12 @@
     clipKeyframeDots,
     clipVisualBadges,
   } from './timelineMediaVisuals';
+  import { timelineViewport } from '../../../lib/studio/timelineViewport.svelte';
+  import {
+    buildPinnedClipIdSet,
+    computeVisibleTimeWindowUs,
+    filterVisibleTrackClips,
+  } from './timelineViewportVirtualizer';
 
   let {
     comp,
@@ -121,6 +127,43 @@
     Boolean(clipDrag?.moved && clipDrag.mode === 'move' && clipDrag.insertTrackAtIndex !== null),
   );
   let insertTargetIndex = $derived(clipDrag?.insertTrackAtIndex ?? -1);
+
+  const visibleTimeWindow = $derived(
+    computeVisibleTimeWindowUs(
+      timelineViewport.scrollLeft,
+      timelineViewport.viewportWidthPx,
+      pxPerSec,
+      420,
+    ),
+  );
+  const pinnedClipIds = $derived(
+    buildPinnedClipIdSet(
+      studio.selectedClipIds,
+      clipDrag?.movingClipIds ?? [],
+      externalDrop?.hoverClipId,
+    ),
+  );
+
+  $effect(() => {
+    const inner = lanesInnerEl;
+    if (!inner) return;
+    const scrollEl = inner.closest('.tl-tracks-scroll') as HTMLElement | null;
+    if (!scrollEl) return;
+
+    const syncMetrics = (): void => {
+      timelineViewport.setViewportWidth(scrollEl.clientWidth);
+      timelineViewport.setScrollLeft(scrollEl.scrollLeft);
+    };
+    syncMetrics();
+
+    const ro = new ResizeObserver(syncMetrics);
+    ro.observe(scrollEl);
+    scrollEl.addEventListener('scroll', syncMetrics, { passive: true });
+    return () => {
+      ro.disconnect();
+      scrollEl.removeEventListener('scroll', syncMetrics);
+    };
+  });
 </script>
 
 <div
@@ -153,6 +196,7 @@
 
     {#each comp.tracks as track, tIdx (track.track_id)}
       {@const clips = studio.allClips.filter((c) => effectiveTrackForClip(c) === track.track_id)}
+      {@const visibleClips = filterVisibleTrackClips(clips, visibleTimeWindow, effectiveBoundsForClip, pinnedClipIds)}
       {@const isDropTarget = externalDrop?.trackId === track.track_id && !externalDrop.belowLast}
       {#if showInsertIndicator && insertTargetIndex === tIdx}
         <div class="tl-insert-indicator">
@@ -217,7 +261,7 @@
             <span class="tl-lane-empty-hint">Glisser un média ou un texte ici pour commencer</span>
           {/if}
 
-          {#each clips as clip (clip.clipId)}
+          {#each visibleClips as clip (clip.clipId)}
             {@const bounds = effectiveBoundsForClip(clip)}
             {@const effStart = bounds.startUs}
             {@const effDur = bounds.durationUs}

@@ -544,12 +544,20 @@ pub fn handle_desktop_inspect(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .status_snapshot();
-    let browser = context
+    let mut browser = context
         .browser_state
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .snapshot
         .clone();
+    if let Some(browser_obj) = browser.as_object_mut() {
+        let cef_lifecycle = context
+            .cef_lifecycle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        browser_obj.insert("cefLifecycle".to_owned(), cef_lifecycle);
+    }
     let hyperframes = context
         .hyperframes_state
         .lock()
@@ -716,7 +724,9 @@ pub fn build_headless_inspect(options: &InspectOptions) -> Result<Value, String>
         "active_composition": active_composition,
         "agent_runtime": {},
         "native_audio": {},
-        "browser": {},
+        "browser": {
+            "cefLifecycle": crate::ui_v2::cef_idle_reaper::CefIdleReaper::default().snapshot_json(),
+        },
         "hyperframes": {},
         "human_gates": human_gates,
         "runtime_context": runtime_ctx,

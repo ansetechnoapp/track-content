@@ -68,6 +68,7 @@ pub use timeline::{
 pub use timeline_assets::preview_capture;
 pub use timeline_assets::{
     import_asset as timeline_import_asset,
+    media_proxies,
     remove_asset as timeline_remove_asset,
     replace_asset as timeline_replace_asset,
     replace_missing_asset as timeline_replace_missing_asset,
