@@ -41,6 +41,82 @@ fn composition_assets(project_id: &str, composition_id: Option<&str>) -> Result<
     Ok((assets, composition))
 }
 
+fn build_catalog_entries(
+    project_id: &str,
+    assets: &[crate::editing_studio::CompositionAsset],
+) -> Result<(Vec<Value>, Vec<String>), String> {
+    let local_candidates = scan_reference_catalog(project_id, assets)?;
+    let mut all_candidates: Vec<Value> = Vec::new();
+    let mut top3_reference_ids: Vec<String> = Vec::new();
+
+    if let Ok(radar) = crate::creators_radar::store::CreatorsRadarStore::open() {
+        let project_channel_id = crate::workspace_hub::store::WorkspaceHubStore::open()
+            .ok()
+            .and_then(|hub| hub.bootstrap_summary().ok())
+            .and_then(|summary| {
+                summary
+                    .project_channel_map
+                    .get(project_id)
+                    .map(|binding| binding.channel_id.clone())
+            });
+        let channel_id = project_channel_id
+            .or_else(|| radar.active_context(None).ok().map(|ctx| ctx.channel_id));
+        if let Some(channel_id) = channel_id
+            && let Ok(pack) = crate::creators_radar::select_niche_reference_pack(
+                &radar,
+                &channel_id,
+                6,
+                90,
+                240,
+            )
+        {
+        for (idx, video) in pack.videos.iter().enumerate() {
+            let id = format!("yt:{}", video.youtube_video_id);
+            let recommended_rank = if idx < 3 {
+                top3_reference_ids.push(id.clone());
+                Some((idx + 1) as u32)
+            } else {
+                None
+            };
+            all_candidates.push(json!({
+                "id": id,
+                "origin": "niche_youtube_references",
+                "sourceType": "youtube",
+                "label": format!("{} — {}", video.creator_title, video.title),
+                "path": video.video_url,
+                "youtubeVideoId": video.youtube_video_id,
+                "embedUrl": video.embed_url,
+                "thumbnailUrl": video.thumbnail_url,
+                "creatorTitle": video.creator_title,
+                "referenceTier": video.reference_tier,
+                "outlierRatio": video.outlier_ratio,
+                "publishedAtMs": video.published_at_ms,
+                "recommendedRank": recommended_rank,
+                "durationUs": if video.duration_sec > 0 {
+                    i64::from(video.duration_sec) * 1_000_000
+                } else {
+                    600_000_000
+                },
+                "width": 1920,
+                "height": 1080,
+                "fpsNum": 30,
+                "fpsDen": 1,
+            }));
+        }
+        }
+    }
+
+    for item in &local_candidates {
+        let mut obj = candidate_json(item);
+        if let Some(map) = obj.as_object_mut() {
+            map.entry("sourceType".to_owned()).or_insert_with(|| json!("local"));
+        }
+        all_candidates.push(obj);
+    }
+
+    Ok((all_candidates, top3_reference_ids))
+}
+
 pub fn handle_comparison_catalog(
     project_id: &str,
     params: &Value,
@@ -51,10 +127,12 @@ pub fn handle_comparison_catalog(
         .filter(|value| !value.trim().is_empty());
     let (assets, _) = composition_assets(project_id, composition_id)
         .map_err(|message| ("comparison.catalog", message))?;
-    let candidates = scan_reference_catalog(project_id, &assets)
+    let (all_candidates, top3_reference_ids) = build_catalog_entries(project_id, &assets)
         .map_err(|message| ("comparison.catalog", message))?;
+
     Ok(json!({
-        "candidates": candidates.iter().map(candidate_json).collect::<Vec<_>>(),
+        "candidates": all_candidates,
+        "top3ReferenceIds": top3_reference_ids,
     }))
 }
 
@@ -78,12 +156,13 @@ pub fn handle_comparison_pick_import(
     let composition_id = params.get("compositionId").and_then(Value::as_str);
     let (assets, _) = composition_assets(project_id, composition_id)
         .map_err(|message| ("comparison.pick_import", message))?;
-    let catalog = scan_reference_catalog(project_id, &assets)
+    let (all_candidates, top3_reference_ids) = build_catalog_entries(project_id, &assets)
         .map_err(|message| ("comparison.pick_import", message))?;
     Ok(json!({
         "slotNumber": slot_index + 1,
         "candidate": candidate_json(&candidate),
-        "candidates": catalog.iter().map(candidate_json).collect::<Vec<_>>(),
+        "candidates": all_candidates,
+        "top3ReferenceIds": top3_reference_ids,
     }))
 }
 
@@ -226,5 +305,27 @@ mod tests {
             origin: ReferenceMediaOrigin::ProjectReferencesFolder,
         };
         assert_eq!(candidate_json(&candidate)["origin"], "project_references");
+    }
+
+    #[test]
+    fn comparison_catalog_includes_niche_youtube_references_without_local_download() {
+        let project_id = crate::workspace_hub::store::WorkspaceHubStore::open()
+            .ok()
+            .and_then(|hub| hub.bootstrap_summary().ok())
+            .and_then(|summary| summary.project_channel_map.keys().next().cloned());
+        let Some(project_id) = project_id else {
+            return;
+        };
+        let (all_candidates, top3_reference_ids) =
+            build_catalog_entries(&project_id, &[])
+                .expect("catalog should build without local downloads");
+        assert!(top3_reference_ids.len() <= 3);
+        for candidate in &all_candidates {
+            if candidate.get("origin").and_then(Value::as_str) == Some("niche_youtube_references") {
+                assert_eq!(candidate.get("sourceType").and_then(Value::as_str), Some("youtube"));
+                assert!(candidate.get("embedUrl").and_then(Value::as_str).is_some());
+                assert!(candidate.get("youtubeVideoId").and_then(Value::as_str).is_some());
+            }
+        }
     }
 }

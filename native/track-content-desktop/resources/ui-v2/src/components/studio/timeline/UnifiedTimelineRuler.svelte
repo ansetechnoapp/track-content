@@ -5,6 +5,7 @@
     formatRulerLabel,
   } from './timelineHelpers';
   import { tooltip } from '../../../lib/tooltip';
+  import { studioLiveSync } from '../../../lib/studioLiveSync.svelte';
 
   export interface TimelineMarkerItem {
     marker_id: string;
@@ -58,6 +59,7 @@
     if ((e.target as HTMLElement).closest('.tl-marker')) return;
     const el = e.currentTarget as HTMLElement;
     scrubbing = true;
+    studioLiveSync.pauseByUser();
     try {
       el.setPointerCapture(e.pointerId);
     } catch {

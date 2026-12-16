@@ -31,3 +31,9 @@ Composition Studio : `1d522a55-9f88-4975-a2a2-df9bc4761917`
 - Revue humaine (`ep01-asml-review-segments.md`) mise à jour sans auto-résolution de l'étape 16 (`waiting_human`).
 - Dossier temporaire `$env:TEMP\tc-ep01-retouch\` supprimé intégralement (`Test-Path == False`).
 - **0 modification de code source, 0 recompilation Cargo** pour cette tâche.
+
+---
+
+## Mise à jour ciblée (`s083.png` & Miniatures)
+- **`visuals/archives/s083.png`** : remplacée par `File:CSIRO ScienceImage 11313 The CSIRO GPU cluster at the data centre.jpg` (`CC BY 3.0`, `1920×1080` RGB PNG, `3 782 110` octets, 0 texte) ; crédit mis à jour dans [ep01-asml-visual-credits.md](file:///c:/Users/kevin/Allproject/track_content/project/00000017/docs/ep01-asml-visual-credits.md).
+- **Miniatures `1280×720`** régénérées via Edge headless sur fonds photo `visuals/archives/` (`s001.png`, `s012.png`, `s083.png`) : `thumb-A-monopole.png` (`21 147` o), `thumb-B-380m.png` (`25 489` o), `thumb-C-ia-stop.png` (`17 036` o).

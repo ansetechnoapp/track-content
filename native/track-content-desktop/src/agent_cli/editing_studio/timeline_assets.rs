@@ -3,7 +3,8 @@ use super::{MAX_REQUEST_BYTES, SCHEMA_VERSION, print_json, read_json};
 use crate::editing_studio::{
     Composition, CompositionAsset, CompositionAssetKind, Destination, StudioStore, TimelineEdit,
     TrackPasteTiming, TrackPasteTimingInput, apply_track_payload, capture_track, hash_file,
-    import_composition_asset_with_id_from_store,
+    import_composition_asset_with_id_from_store, replace_composition_asset_from_store,
+    sync_composition_assets_from_store,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -107,6 +108,194 @@ impl TransferTrackRequest {
             (Some(_), Some(_), false) => unreachable!("validated above"),
         }
     }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReplaceAssetRequest {
+    project_id: String,
+    composition_id: String,
+    expected_revision: u64,
+    asset_id: String,
+    source_path: PathBuf,
+    expected_sha256: Option<String>,
+}
+
+pub fn replace_asset(request_path: &str) -> Result<(), String> {
+    let request: ReplaceAssetRequest = read_json(request_path, MAX_REQUEST_BYTES)?;
+    let mut store = StudioStore::open()?;
+    #[cfg(not(test))]
+    let write_guard = {
+        let comp = find_composition(&store, &request.project_id, &request.composition_id)?;
+        super::timeline::begin_timeline_write(&request.project_id, &comp, "Remplacement média")?
+    };
+    let report = replace_composition_asset_from_store(
+        &mut store,
+        &request.project_id,
+        &request.composition_id,
+        Some(request.expected_revision),
+        &request.asset_id,
+        &request.source_path,
+        request.expected_sha256.as_deref(),
+    )?;
+    #[cfg(not(test))]
+    if report.changed
+        && let Ok(saved) = find_composition(&store, &request.project_id, &request.composition_id)
+    {
+        write_guard.finish(&saved);
+    }
+    let summary = format!("Média remplacé : {}", report.name);
+    crate::ui_bridge::cli_notify::notify_composition_changed_with_focus(
+        &report.project_id,
+        &report.composition_id,
+        report.revision,
+        false,
+        report.first_clip_start_us,
+        Some(&summary),
+        Some("Agent Studio"),
+    );
+    print_json(&json!({
+        "schema_version": SCHEMA_VERSION,
+        "report": report,
+    }))
+}
+
+pub fn preview_capture(args: &[String]) -> Result<(), String> {
+    if args.len() < 2 {
+        return Err(
+            "Usage: editing-studio preview capture <project-id> <composition-id> [--timecode <sec> | --contact-sheet <N>] [--width <px>] [--out <path.png>]"
+                .into(),
+        );
+    }
+    let project_id = args[0].clone();
+    let composition_id = args[1].clone();
+    let mut timecode_sec: Option<f64> = None;
+    let mut contact_sheet_count: Option<usize> = None;
+    let mut width: Option<u32> = None;
+    let mut output_path: Option<PathBuf> = None;
+    let mut idx = 2;
+    while idx < args.len() {
+        match args[idx].as_str() {
+            "--timecode" => {
+                let raw = args.get(idx + 1).ok_or("Valeur manquante après --timecode")?;
+                timecode_sec = Some(raw.parse::<f64>().map_err(|_| format!("Timecode invalide : {raw}"))?);
+                idx += 2;
+            }
+            "--contact-sheet" => {
+                let raw = args.get(idx + 1).ok_or("Valeur manquante après --contact-sheet")?;
+                contact_sheet_count = Some(raw.parse::<usize>().map_err(|_| format!("Nombre invalide : {raw}"))?);
+                idx += 2;
+            }
+            "--width" => {
+                let raw = args.get(idx + 1).ok_or("Valeur manquante après --width")?;
+                width = Some(raw.parse::<u32>().map_err(|_| format!("Largeur invalide : {raw}"))?);
+                idx += 2;
+            }
+            "--out" => {
+                let raw = args.get(idx + 1).ok_or("Chemin manquant après --out")?;
+                output_path = Some(PathBuf::from(raw));
+                idx += 2;
+            }
+            other => return Err(format!("Option inconnue pour preview capture : {other}")),
+        }
+    }
+    let store = StudioStore::open()?;
+    let report = crate::editing_studio::capture_composition_preview_from_store(
+        &store,
+        &crate::editing_studio::PreviewCaptureOptions {
+            project_id,
+            composition_id,
+            timecode_sec,
+            contact_sheet_count,
+            width,
+            output_path,
+        },
+    )?;
+    print_json(&json!({
+        "schema_version": SCHEMA_VERSION,
+        "report": report,
+    }))
+}
+
+pub fn sync_assets(args: &[String]) -> Result<(), String> {
+    if args.len() < 2 {
+        return Err(
+            "Usage: editing-studio timeline sync-assets <project-id> <composition-id> [--expected-revision <n>] [--match-by-name] [--dry-run]"
+                .into(),
+        );
+    }
+    let project_id = &args[0];
+    let composition_id = &args[1];
+    let mut expected_revision: Option<u64> = None;
+    let mut match_by_name = false;
+    let mut dry_run = false;
+    let mut index = 2;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--match-by-name" => {
+                match_by_name = true;
+                index += 1;
+            }
+            "--dry-run" => {
+                dry_run = true;
+                index += 1;
+            }
+            "--expected-revision" => {
+                let raw = args
+                    .get(index + 1)
+                    .ok_or("Valeur manquante après --expected-revision")?;
+                expected_revision = Some(
+                    raw.parse::<u64>()
+                        .map_err(|_| format!("Révision invalide : {raw}"))?,
+                );
+                index += 2;
+            }
+            other => return Err(format!("Option inconnue pour sync-assets : {other}")),
+        }
+    }
+    let mut store = StudioStore::open()?;
+    #[cfg(not(test))]
+    let write_guard = if !dry_run {
+        let comp = find_composition(&store, project_id, composition_id)?;
+        Some(super::timeline::begin_timeline_write(
+            project_id,
+            &comp,
+            "Synchronisation des médias",
+        )?)
+    } else {
+        None
+    };
+    let report = sync_composition_assets_from_store(
+        &mut store,
+        project_id,
+        composition_id,
+        expected_revision,
+        match_by_name,
+        dry_run,
+    )?;
+    #[cfg(not(test))]
+    if let Some(guard) = write_guard
+        && report.updated_count > 0
+        && let Ok(saved) = find_composition(&store, project_id, composition_id)
+    {
+        guard.finish(&saved);
+    }
+    if !dry_run && report.updated_count > 0 {
+        let summary = format!("{} média(s) synchronisé(s)", report.updated_count);
+        crate::ui_bridge::cli_notify::notify_composition_changed_with_focus(
+            &report.project_id,
+            &report.composition_id,
+            report.revision,
+            false,
+            report.first_focus_timecode_us,
+            Some(&summary),
+            Some("Agent Studio"),
+        );
+    }
+    print_json(&json!({
+        "schema_version": SCHEMA_VERSION,
+        "report": report,
+    }))
 }
 
 pub fn import_asset(request_path: &str) -> Result<(), String> {
@@ -726,6 +915,7 @@ mod tests {
             fps_num: 0,
             fps_den: 1,
             waveform_path: None,
+            source_path: None,
         });
         source.image_clips.push(ImageClip {
             clip_id: "image-a".into(),

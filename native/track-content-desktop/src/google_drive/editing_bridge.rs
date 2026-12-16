@@ -1791,6 +1791,7 @@ mod tests {
                 fps_num: 0,
                 fps_den: 1,
                 waveform_path: None,
+                source_path: None,
             },
             CompositionAsset {
                 asset_id: "img-b".into(),
@@ -1804,6 +1805,7 @@ mod tests {
                 fps_num: 0,
                 fps_den: 1,
                 waveform_path: None,
+                source_path: None,
             },
             CompositionAsset {
                 asset_id: "aud-1".into(),
@@ -1817,6 +1819,7 @@ mod tests {
                 fps_num: 0,
                 fps_den: 1,
                 waveform_path: None,
+                source_path: None,
             },
         ];
         // 20-second static hold triggers long_static_holds; 10s uncovered audio triggers visual_gaps
@@ -1892,6 +1895,7 @@ mod tests {
             fps_num: 0,
             fps_den: 1,
             waveform_path: None,
+            source_path: None,
         });
         let saved_base = store.save_composition(&base).unwrap();
 

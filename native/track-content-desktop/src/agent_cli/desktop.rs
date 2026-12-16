@@ -10,6 +10,7 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
         [action] if action == "capabilities" => super::print_json(&contract::capabilities()),
         [action] if action == "status" => super::print_json(&Store::open()?.status()?),
         [action, rest @ ..] if action == "inspect" => super::print_json(&inspect(rest)?),
+        [action, rest @ ..] if action == "screenshot" => screenshot(rest),
         [action, path] if action == "command" => {
             let file =
                 File::open(path).map_err(|e| format!("Commande {path} inaccessible : {e}"))?;
@@ -149,4 +150,99 @@ fn try_inspect_live_bridge(
     } else {
         None
     }
+}
+
+pub fn screenshot(args: &[String]) -> Result<(), String> {
+    let mut zone = "full".to_owned();
+    let mut output_path: Option<String> = None;
+    let mut idx = 0;
+    while idx < args.len() {
+        match args[idx].as_str() {
+            "--zone" => {
+                let raw = args.get(idx + 1).ok_or("Valeur manquante après --zone")?;
+                zone = raw.clone();
+                idx += 2;
+            }
+            "--out" => {
+                let raw = args.get(idx + 1).ok_or("Chemin manquant après --out")?;
+                output_path = Some(raw.clone());
+                idx += 2;
+            }
+            other => return Err(format!("Option inconnue pour desktop screenshot : {other}")),
+        }
+    }
+    if !matches!(
+        zone.as_str(),
+        "full" | "preview" | "timeline" | "work_panel" | "sidebar" | "planner"
+    ) {
+        return Err(format!("Zone invalide : {zone}"));
+    }
+
+    let root = crate::desktop_data::root()?;
+    let session_path = root.join("ui-v2-session.json");
+    let raw = std::fs::read_to_string(&session_path).map_err(|_| {
+        "desktop_not_running: l'application Desktop n'est pas ouverte. Utilisez `editing-studio preview capture` pour inspecter une composition hors-ligne.".to_owned()
+    })?;
+    let session: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("desktop_not_running: session UI v2 illisible ({e})."))?;
+    let port = session
+        .get("port")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| "desktop_not_running: port absent.".to_owned())?;
+    let token = session
+        .get("token")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| "desktop_not_running: token absent.".to_owned())?;
+
+    let mut params = serde_json::json!({ "zone": zone });
+    if let Some(out) = output_path {
+        params["outputPath"] = serde_json::json!(out);
+    }
+    let body = serde_json::json!({
+        "id": format!("cli-screenshot-{}", std::process::id()),
+        "method": "desktop.screenshot",
+        "params": params,
+    })
+    .to_string();
+
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpStream};
+    use std::time::Duration;
+
+    let addr = SocketAddr::from(([127, 0, 0, 1], port as u16));
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(500)).map_err(|_| {
+        "desktop_not_running: impossible de joindre le pont UI v2. Utilisez `editing-studio preview capture` pour inspecter une composition hors-ligne.".to_owned()
+    })?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(6)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    let req = format!(
+        "POST /api/rpc HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Ui-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| format!("Échec envoi RPC desktop.screenshot : {e}"))?;
+    let _ = stream.flush();
+    let mut resp_bytes = Vec::new();
+    stream
+        .read_to_end(&mut resp_bytes)
+        .map_err(|e| format!("Échec lecture RPC desktop.screenshot : {e}"))?;
+    let resp_str = String::from_utf8_lossy(&resp_bytes);
+    let json_body = resp_str
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b)
+        .unwrap_or(&resp_str);
+    let parsed: serde_json::Value = serde_json::from_str(json_body)
+        .map_err(|e| format!("Réponse RPC invalide : {e}"))?;
+    if !parsed.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+        let msg = parsed
+            .pointer("/error/message")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Erreur desktop.screenshot");
+        return Err(msg.to_owned());
+    }
+    super::print_json(&serde_json::json!({
+        "schema_version": 1,
+        "result": parsed.get("result").cloned().unwrap_or(serde_json::Value::Null),
+    }))
 }

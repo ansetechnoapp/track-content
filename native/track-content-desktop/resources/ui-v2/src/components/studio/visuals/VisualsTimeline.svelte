@@ -740,7 +740,7 @@
               >
                 <span class="tl-clip-head" aria-hidden="true"></span>
                 {#if c.kind === 'image' && asset?.path}
-                  <div class="tl-clip-thumbs" style={`background-image:url("${bridge.mediaUrl(asset.path)}");`}></div>
+                  <div class="tl-clip-thumbs" style={`background-image:url("${bridge.mediaUrl(asset.path, asset.sha256 ? asset.sha256.slice(0, 12) : comp?.revision)}");`}></div>
                 {/if}
                 <span class="tl-clip-body"><span class="vt-lbl">{c.label}</span></span>
               </div>

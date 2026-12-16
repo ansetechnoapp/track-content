@@ -519,3 +519,33 @@
   text-align: center;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
+
+.stage-follow-btn {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--separator);
+  border-radius: 999px;
+  background: var(--bg-panel-raised, var(--bg-surface-hover));
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.stage-follow-btn:hover {
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
+}
+.stage-follow-btn.active {
+  border-color: var(--accent-stroke, var(--accent));
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.stage-follow-btn.paused {
+  border-color: var(--warning);
+  background: var(--warning-soft);
+  color: var(--warning);
+}

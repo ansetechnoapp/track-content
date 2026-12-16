@@ -71,6 +71,7 @@ fn save_clean_composition(store: &ChannelPlanStore, project_id: &str) {
         fps_num: 30,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     });
     let track_id = comp.tracks[0].track_id.clone();
     comp.image_clips.push(ImageClip {

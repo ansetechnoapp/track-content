@@ -114,6 +114,7 @@ fn audio_asset(asset_id: &str) -> CompositionAsset {
         fps_num: 30,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     }
 }
 

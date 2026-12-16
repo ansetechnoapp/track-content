@@ -13,6 +13,7 @@ fn test_image_asset(asset_id: &str) -> CompositionAsset {
         fps_num: 0,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     }
 }
 
@@ -160,6 +161,7 @@ fn broll_assembly_commits_once_and_undo_restores_the_original_composition() {
         fps_num: 30,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     };
     let source = crate::editing_studio::BrollSource {
         asset: asset.clone(),
@@ -358,6 +360,7 @@ fn design_frame_ripple_trim_persists_the_clip_duration_and_shifts_following_v1_f
         fps_num: 0,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     });
     composition.image_clips = (0..4)
         .map(|index| ImageClip {
@@ -650,6 +653,7 @@ fn video_ab_assembly_is_one_undoable_and_redoable_composition_edit() {
             fps_num: 30,
             fps_den: 1,
             waveform_path: None,
+            source_path: None,
         },
         CompositionAsset {
             asset_id: "asset-b".into(),
@@ -666,6 +670,7 @@ fn video_ab_assembly_is_one_undoable_and_redoable_composition_edit() {
             fps_num: 30,
             fps_den: 1,
             waveform_path: None,
+            source_path: None,
         },
     ];
     composition.video_clips = vec![
@@ -750,6 +755,7 @@ fn video_variation_batch_is_one_undoable_edit_and_rejects_locked_tracks() {
             fps_num: 30,
             fps_den: 1,
             waveform_path: None,
+            source_path: None,
         },
         CompositionAsset {
             asset_id: "asset-b".into(),
@@ -763,6 +769,7 @@ fn video_variation_batch_is_one_undoable_edit_and_rejects_locked_tracks() {
             fps_num: 30,
             fps_den: 1,
             waveform_path: None,
+            source_path: None,
         },
     ];
     composition.video_clips = vec![
@@ -927,6 +934,7 @@ fn dropping_video_on_another_track_preserves_cross_track_overlap() {
         fps_num: 30,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     };
     composition.assets.push(video_asset("existing"));
     composition.assets.push(video_asset("incoming"));
@@ -976,6 +984,7 @@ fn dropping_asset_on_new_track_preserves_other_empty_tracks_and_undo_restores_st
         fps_num: 30,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     });
     let mut editor = CompositionEditorState::default();
     editor.active = Some(composition);
@@ -1406,6 +1415,7 @@ fn generated_gemini_voiceover_rejects_replaced_wav_before_commit() {
         fps_num: 0,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     };
     let (sender, receiver) = mpsc::channel();
     editor.import_rx = Some(receiver);
@@ -2330,6 +2340,7 @@ fn media_and_text_insertions_can_reuse_gaps_beside_a_narrative_sequence() {
                 fps_num: 30,
                 fps_den: 1,
                 waveform_path: None,
+                source_path: None,
             }
         };
     let sequence_asset =
@@ -2571,6 +2582,7 @@ fn known_unavailable_asset_cannot_be_dropped_into_timeline() {
         fps_num: 30,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     };
     composition.assets.push(asset.clone());
     let mut editor = CompositionEditorState::default();
@@ -2644,6 +2656,7 @@ fn replacement_source_identity_includes_path_hash_and_kind() {
         fps_num: 30,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     };
     let identity = replacement_source_identity(&asset);
     assert!(asset_matches_identity(&asset, &identity));
@@ -2673,6 +2686,7 @@ fn replacement_commit_is_rejected_if_source_is_available_again() {
         fps_num: 30,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     };
     let mut composition = Composition::blank("project", "Replacement");
     composition.assets.push(original.clone());
@@ -2717,6 +2731,7 @@ fn tts_asset_insertion_is_undoable_and_redoable() {
         fps_num: 0,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     };
     let mut editor = CompositionEditorState::default();
     editor.active = Some(Composition::blank("project", "TTS undo"));
@@ -2793,6 +2808,7 @@ fn tts_asset_insertion_failure_leaves_the_audio_asset_and_existing_clips_untouch
                 fps_num: 0,
                 fps_den: 1,
                 waveform_path: None,
+                source_path: None,
             },
             DEFAULT_TRACK_ID,
             0,
@@ -2819,6 +2835,7 @@ fn tts_asset_insertion_failure_leaves_the_audio_asset_and_existing_clips_untouch
                 fps_num: 0,
                 fps_den: 1,
                 waveform_path: None,
+                source_path: None,
             },
             DEFAULT_TRACK_ID,
             6_000_000,
@@ -2851,6 +2868,7 @@ fn voiceover_candidate_validation_is_undoable_and_clears_its_solo() {
         fps_num: 0,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     });
     composition.audio_clips.push(AudioClip {
         clip_id: "candidate-clip".into(),
@@ -3022,6 +3040,7 @@ fn regeneration_shifts_an_anchored_candidate_when_the_new_take_would_overlap() {
             fps_num: 0,
             fps_den: 1,
             waveform_path: None,
+            source_path: None,
         });
     }
     let candidate_metadata = VoiceoverGenerationMetadata {
@@ -3097,6 +3116,7 @@ fn regeneration_shifts_an_anchored_candidate_when_the_new_take_would_overlap() {
         fps_num: 0,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     };
     let regenerated_metadata = VoiceoverGenerationMetadata {
         status: VoiceoverCandidateStatus::Candidate,
@@ -3147,6 +3167,7 @@ fn locked_selected_track_does_not_block_imported_asset_placement() {
         fps_num: 0,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     };
     let (after_image, image_clip_id, _, _) = build_imported_asset_composition(
         &composition,
@@ -3176,6 +3197,7 @@ fn locked_selected_track_does_not_block_imported_asset_placement() {
         fps_num: 0,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     };
     let (after_audio, audio_clip_id, _, _) = build_imported_asset_composition(
         &composition,

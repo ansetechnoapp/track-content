@@ -1,6 +1,8 @@
 <script lang="ts">
   import Icon from '../Icon.svelte';
+  import ReferenceYoutubeEmbed from './ReferenceYoutubeEmbed.svelte';
   import { bridge } from '../../lib/ipc';
+  import { app } from '../../lib/state.svelte';
   import { comparison } from '../../lib/comparison.svelte';
   import { clampToViewport, portalToBody, type FloatingClampOptions } from '../../lib/layoutGuards';
   import { formatTimecode } from '../../lib/studio.svelte';
@@ -9,6 +11,9 @@
   let { index }: { index: number } = $props();
   const slot = $derived(comparison.slots[index]);
   const loopValid = $derived(comparison.isLoopValid(index));
+  const nicheYoutubeCandidates = $derived(
+    comparison.catalog.filter((candidate) => candidate.origin === 'niche_youtube_references'),
+  );
   const projectCandidates = $derived(
     comparison.catalog.filter((candidate) => candidate.origin === 'project_references'),
   );
@@ -139,6 +144,28 @@
             <span>Importer une vidéo exemple…</span>
           </button>
 
+          <div class="cmp-menu-label">Références récentes de la niche (YouTube · sans téléchargement)</div>
+          {#if nicheYoutubeCandidates.length === 0}
+            <div class="cmp-menu-empty">Aucune référence YouTube récente</div>
+          {:else}
+            {#each nicheYoutubeCandidates as candidate (candidate.id)}
+              <button
+                type="button"
+                class:active={slot.source?.id === candidate.id}
+                title={candidate.path}
+                onclick={() => {
+                  comparison.setSlotSource(index, candidate);
+                  mediaMenuOpen = false;
+                }}
+              >
+                {#if candidate.recommendedRank}#{candidate.recommendedRank} · {/if}
+                {#if candidate.referenceTier === 'local_leaders'}FR{:else if candidate.referenceTier === 'us_vanguard'}US{:else}↗{/if}
+                {#if typeof candidate.outlierRatio === 'number' && candidate.outlierRatio > 0} · ×{candidate.outlierRatio.toFixed(1)}{/if}
+                — {candidate.label}
+              </button>
+            {/each}
+          {/if}
+
           <div class="cmp-menu-label">Références du projet</div>
           {#if projectCandidates.length === 0}
             <div class="cmp-menu-empty">Aucune vidéo dans references/</div>
@@ -195,6 +222,21 @@
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
   <div class="cmp-video-box" class:has-source={Boolean(slot.source)} onclick={togglePlay}>
     {#if slot.source}
+      {#if slot.source.sourceType === 'youtube'}
+        <ReferenceYoutubeEmbed
+          source={slot.source}
+          playing={slot.playing}
+          muted={slot.muted}
+          seekNonce={slot.youtubeSeekNonce}
+          seekSec={slot.playheadUs / 1_000_000}
+          onOpenInBrowser={() => {
+            if (slot.source?.path) {
+              void bridge.call('browser.open_url', { url: slot.source.path });
+              app.openScreen('browser');
+            }
+          }}
+        />
+      {:else}
       <video
         bind:this={videoEl}
         src={bridge.mediaUrl(slot.source.path)}
@@ -232,6 +274,7 @@
           comparison.syncAudioMuteState();
         }}
       ></video>
+      {/if}
       {#if slot.loading}
         <div class="cmp-loading-pill">Chargement…</div>
       {/if}
@@ -254,6 +297,19 @@
           <Icon name="plus" size={12} />
           <span>Importer une vidéo</span>
         </button>
+        {#if nicheYoutubeCandidates.length > 0}
+          <button
+            type="button"
+            class="cmp-placeholder-btn"
+            onclick={(e) => {
+              e.stopPropagation();
+              const pick = nicheYoutubeCandidates[index] ?? nicheYoutubeCandidates[0];
+              if (pick) comparison.setSlotSource(index, pick);
+            }}
+          >
+            <span>Charger une réf. YouTube</span>
+          </button>
+        {/if}
       </div>
     {/if}
   </div>
@@ -269,6 +325,9 @@
       oninput={(event) => {
         const value = Number(event.currentTarget.value);
         slot.playheadUs = value;
+        if (slot.source?.sourceType === 'youtube') {
+          slot.youtubeSeekNonce += 1;
+        }
         if (videoEl) {
           try {
             videoEl.currentTime = value / 1_000_000;

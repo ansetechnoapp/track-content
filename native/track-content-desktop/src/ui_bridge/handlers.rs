@@ -25,6 +25,12 @@ use crate::storage::Database;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, mpsc::Sender};
 
+pub struct ScreenshotRequest {
+    pub zone: String,
+    pub output_path: std::path::PathBuf,
+    pub reply: Sender<Result<Value, String>>,
+}
+
 #[derive(Default, Clone)]
 pub struct BridgeSessionState {
     pub active_screen: String,
@@ -63,6 +69,8 @@ pub struct BridgeContext {
     /// Acquittements des commandes live UI v2 (`agent.live.ack`).
     pub ui_live_acks: Mutex<std::collections::HashMap<String, Result<Value, String>>>,
     pub(crate) host_wakeup: Mutex<Option<crate::host_window::HostWakeup>>,
+    pub screenshot_tx: Sender<ScreenshotRequest>,
+    pub screenshot_rx: Mutex<std::sync::mpsc::Receiver<ScreenshotRequest>>,
 }
 
 impl BridgeContext {
@@ -129,6 +137,7 @@ impl BridgeContext {
                 initial.active_draft_id = project.draft_id.clone().unwrap_or_default();
             }
         }
+        let (screenshot_tx, screenshot_rx) = std::sync::mpsc::channel();
         Self {
             session: Mutex::new(initial),
             window_tx,
@@ -143,6 +152,8 @@ impl BridgeContext {
             agent_live_status: Arc::new(Mutex::new(serde_json::json!({ "status": "starting" }))),
             ui_live_acks: Mutex::new(std::collections::HashMap::new()),
             host_wakeup: Mutex::new(None),
+            screenshot_tx,
+            screenshot_rx: Mutex::new(screenshot_rx),
             motion_state: Arc::new(Mutex::new(motion::MotionUiState::default())),
             production_state: Arc::new(Mutex::new(production::ProductionUiState::default())),
             script_bridge: Mutex::new(None),
@@ -342,6 +353,7 @@ pub fn dispatch(request: &RpcRequest, context: &BridgeContext) -> (RpcResponse, 
             }
             "system.open_data_dir" => shell_handlers::handle_open_data_dir(),
             "desktop.inspect" => super::inspect::handle_desktop_inspect(&request.params, context),
+            "desktop.screenshot" => handle_desktop_screenshot(context, &request.params),
             "desktop.ui_state.sync" => {
                 super::inspect::handle_ui_state_sync(&request.params, context)
             }
@@ -574,4 +586,71 @@ fn handle_agent_live_ack(
         .insert(request_id.to_owned(), outcome);
     context.notify_host_wakeup();
     Ok(json!({ "accepted": true }))
+}
+
+impl BridgeContext {
+    pub fn drain_screenshot_requests(&self) -> Vec<ScreenshotRequest> {
+        let mut out = Vec::new();
+        if let Ok(rx) = self.screenshot_rx.lock() {
+            while let Ok(req) = rx.try_recv() {
+                out.push(req);
+            }
+        }
+        out
+    }
+}
+
+fn handle_desktop_screenshot(
+    context: &BridgeContext,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let zone = params
+        .get("zone")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("full")
+        .to_owned();
+    if !matches!(
+        zone.as_str(),
+        "full" | "preview" | "timeline" | "work_panel" | "sidebar" | "planner"
+    ) {
+        return Err((
+            "invalid_params",
+            format!("Zone de capture invalide : {zone}"),
+        ));
+    }
+    let output_path = if let Some(raw) = params
+        .get("outputPath")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+    {
+        std::path::PathBuf::from(raw)
+    } else {
+        let root = crate::desktop_data::root()
+            .map_err(|e| ("desktop_root_failed", e))?;
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        root.join("agent-snapshots")
+            .join(format!("desktop-{zone}-{ts}.png"))
+    };
+
+    let (reply_tx, reply_rx) = std::sync::mpsc::channel();
+    context
+        .screenshot_tx
+        .send(ScreenshotRequest {
+            zone,
+            output_path,
+            reply: reply_tx,
+        })
+        .map_err(|_| ("screenshot_channel_closed", "Boucle fenêtre fermée.".to_owned()))?;
+
+    context.notify_host_wakeup();
+
+    reply_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .map_err(|_| ("screenshot_timeout", "Délai dépassé (5 s) pour la capture fenêtre.".to_owned()))?
+        .map_err(|e| ("screenshot_failed", e))
 }

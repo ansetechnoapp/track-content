@@ -747,6 +747,7 @@ pub fn build_recap_composition(
             fps_num: 1,
             fps_den: 1,
             waveform_path: None,
+            source_path: None,
         });
         let clip_id = format!("recap-shot-{:03}", cell.shot_index);
         composition.image_clips.push(ImageClip {
@@ -808,6 +809,7 @@ pub fn build_recap_composition(
             fps_num: 1,
             fps_den: 1,
             waveform_path: None,
+            source_path: None,
         });
         let clip_id = format!("{asset_id}-clip");
         composition.image_clips.push(ImageClip {
@@ -858,6 +860,7 @@ pub fn build_recap_composition(
                 fps_num: 0,
                 fps_den: 1,
                 waveform_path: None,
+                source_path: None,
             });
             let mut cues = storyboard
                 .sfx

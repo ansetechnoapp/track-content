@@ -1123,6 +1123,7 @@ mod script_visuals_check_tests {
             fps_num: 0,
             fps_den: 1,
             waveform_path: None,
+            source_path: None,
         });
         comp.image_clips.push(ImageClip {
             clip_id: "img-static".into(),
@@ -1210,6 +1211,7 @@ mod script_visuals_check_tests {
                 fps_num: 0,
                 fps_den: 1,
                 waveform_path: None,
+                source_path: None,
             });
             comp.image_clips.push(ImageClip {
                 clip_id: clip_id.clone(),

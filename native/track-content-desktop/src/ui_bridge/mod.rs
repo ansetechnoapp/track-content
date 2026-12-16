@@ -448,6 +448,7 @@ fn handle_connection(
     let mut upgrade_ws = false;
     let mut header_token = String::new();
     let mut range_header = String::new();
+    let mut if_none_match = String::new();
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line).unwrap_or(0) == 0 {
@@ -468,6 +469,8 @@ fn handle_connection(
                 header_token = val.to_owned();
             } else if name_lower == "range" {
                 range_header = val.to_owned();
+            } else if name_lower == "if-none-match" {
+                if_none_match = val.to_owned();
             }
         }
     }
@@ -520,7 +523,7 @@ fn handle_connection(
             return;
         }
         let raw_media_path = query_param(query, "path").unwrap_or_default();
-        serve_local_media(&mut out, &raw_media_path, &range_header, &context);
+        serve_local_media(&mut out, &raw_media_path, &range_header, &if_none_match, &context);
         return;
     }
 
@@ -605,13 +608,25 @@ fn handle_connection(
                         .into_iter()
                         .find(|c| c.composition_id == composition_id)
                 {
+                    let mut broadcast_payload = serde_json::json!({
+                        "projectId": project_id,
+                        "composition": composition,
+                        "source": "cli",
+                    });
+                    if let Some(obj) = broadcast_payload.as_object_mut() {
+                        if let Some(tc) = payload.get("focusTimecodeUs").and_then(serde_json::Value::as_i64) {
+                            obj.insert("focusTimecodeUs".to_owned(), serde_json::json!(tc));
+                        }
+                        if let Some(s) = payload.get("summary").and_then(serde_json::Value::as_str) {
+                            obj.insert("summary".to_owned(), serde_json::json!(s));
+                        }
+                        if let Some(a) = payload.get("agentLabel").and_then(serde_json::Value::as_str) {
+                            obj.insert("agentLabel".to_owned(), serde_json::json!(a));
+                        }
+                    }
                     hub.broadcast(&protocol::PushEvent::new(
                         "studio.composition.updated",
-                        serde_json::json!({
-                            "projectId": project_id,
-                            "composition": composition,
-                            "source": "cli",
-                        }),
+                        broadcast_payload,
                     ));
                 }
             } else if !event_name.trim().is_empty() {
@@ -863,6 +878,7 @@ fn serve_local_media(
     stream: &mut TcpStream,
     raw_path: &str,
     range_header: &str,
+    if_none_match: &str,
     context: &BridgeContext,
 ) {
     let resolved = crate::project_media_paths::resolve_existing_media_path(raw_path);
@@ -890,6 +906,26 @@ fn serve_local_media(
         return;
     };
     let total = meta.len();
+    let mtime_ns = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let etag = format!("W/\"{total}-{mtime_ns}\"");
+    if range_header.trim().is_empty()
+        && !if_none_match.trim().is_empty()
+        && if_none_match
+            .split(',')
+            .any(|candidate| candidate.trim() == etag)
+    {
+        let header = format!(
+            "HTTP/1.1 304 Not Modified\r\nETag: {etag}\r\nCache-Control: no-cache\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
+        );
+        let _ = stream.write_all(header.as_bytes());
+        let _ = stream.flush();
+        return;
+    }
     let mime = embedded_ui::content_type_for_path(&resolved.to_string_lossy());
 
     if let Some((start, end)) = parse_byte_range(range_header, total) {
@@ -905,7 +941,7 @@ fn serve_local_media(
             return;
         }
         let header = format!(
-            "HTTP/1.1 206 Partial Content\r\nContent-Type: {mime}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{capped_end}/{total}\r\nContent-Length: {len}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: private, max-age=300\r\nConnection: close\r\n\r\n"
+            "HTTP/1.1 206 Partial Content\r\nContent-Type: {mime}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{capped_end}/{total}\r\nContent-Length: {len}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-cache\r\nETag: {etag}\r\nConnection: close\r\n\r\n"
         );
         let _ = stream.write_all(header.as_bytes());
         let _ = stream.write_all(&buf);
@@ -921,7 +957,7 @@ fn serve_local_media(
         }
         let end = len.saturating_sub(1);
         let header = format!(
-            "HTTP/1.1 206 Partial Content\r\nContent-Type: {mime}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes 0-{end}/{total}\r\nContent-Length: {len}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: private, max-age=300\r\nConnection: close\r\n\r\n"
+            "HTTP/1.1 206 Partial Content\r\nContent-Type: {mime}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes 0-{end}/{total}\r\nContent-Length: {len}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-cache\r\nETag: {etag}\r\nConnection: close\r\n\r\n"
         );
         let _ = stream.write_all(header.as_bytes());
         let _ = stream.write_all(&buf);
@@ -934,7 +970,7 @@ fn serve_local_media(
         return;
     }
     let header = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: private, max-age=300\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-cache\r\nETag: {etag}\r\nConnection: close\r\n\r\n",
         buf.len()
     );
     let _ = stream.write_all(header.as_bytes());
@@ -1325,5 +1361,70 @@ mod tests {
         assert_eq!(err.code, "forbidden_path");
         assert!(!server.context.is_picked_media_path(&tmp_path));
         let _ = std::fs::remove_file(&tmp_path);
+    }
+
+    #[test]
+    fn api_media_returns_no_cache_etag_and_304_on_if_none_match() {
+        let dir = std::env::temp_dir().join(format!("vs1_media_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let media_path = dir.join("sample.png");
+        std::fs::write(&media_path, b"png-v1").expect("write v1");
+
+        let server = UiBridgeServer::start_ephemeral().expect("start ephemeral bridge");
+        server
+            .context
+            .allow_picked_media_path(&media_path);
+        let port = server.port();
+        let token = server.token.clone();
+        let encoded_path: String = media_path
+            .to_string_lossy()
+            .bytes()
+            .flat_map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    vec![b as char]
+                }
+                _ => format!("%{b:02X}").chars().collect(),
+            })
+            .collect();
+
+        let send_req = |extra_header: &str| -> String {
+            let mut stream =
+                TcpStream::connect(("127.0.0.1", port)).expect("connect bridge");
+            let req = format!(
+                "GET /api/media?path={encoded_path}&token={token} HTTP/1.1\r\nHost: 127.0.0.1\r\n{extra_header}Connection: close\r\n\r\n"
+            );
+            stream.write_all(req.as_bytes()).expect("write req");
+            let mut buf = Vec::new();
+            stream.read_to_end(&mut buf).expect("read resp");
+            String::from_utf8_lossy(&buf).into_owned()
+        };
+
+        let resp1 = send_req("");
+        assert!(resp1.starts_with("HTTP/1.1 200 OK\r\n"), "resp1={resp1}");
+        assert!(resp1.contains("Cache-Control: no-cache\r\n"));
+        assert!(resp1.ends_with("png-v1"));
+        let etag = resp1
+            .lines()
+            .find_map(|line| line.strip_prefix("ETag: ").map(|v| v.trim().to_owned()))
+            .expect("ETag header");
+
+        let resp2 = send_req(&format!("If-None-Match: {etag}\r\n"));
+        assert!(
+            resp2.starts_with("HTTP/1.1 304 Not Modified\r\n"),
+            "resp2={resp2}"
+        );
+        assert!(resp2.contains("Cache-Control: no-cache\r\n"));
+
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&media_path, b"png-v2-updated").expect("write v2");
+
+        let resp3 = send_req(&format!("If-None-Match: {etag}\r\n"));
+        assert!(resp3.starts_with("HTTP/1.1 200 OK\r\n"), "resp3={resp3}");
+        assert!(resp3.ends_with("png-v2-updated"));
+        let etag3 = resp3
+            .lines()
+            .find_map(|line| line.strip_prefix("ETag: ").map(|v| v.trim().to_owned()))
+            .expect("ETag3 header");
+        assert_ne!(etag, etag3);
     }
 }

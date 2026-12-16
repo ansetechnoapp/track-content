@@ -24,13 +24,13 @@ const MAX_PREVIEW_RANGE_US: i64 = 180_000_000;
 
 /// Auto-bail `TimelineAll` + checkpoint de lot pour une commande CLI d'écriture.
 #[cfg(not(test))]
-struct TimelineWriteGuard {
+pub(super) struct TimelineWriteGuard {
     lease: crate::workspace_leases::scoped::ScopedZoneLease,
     checkpoint: String,
 }
 
 #[cfg(not(test))]
-fn begin_timeline_write(
+pub(super) fn begin_timeline_write(
     project_id: &str,
     composition: &Composition,
     summary: &str,
@@ -78,7 +78,7 @@ fn begin_timeline_write(
 
 #[cfg(not(test))]
 impl TimelineWriteGuard {
-    fn finish(&self, saved: &Composition) {
+    pub(super) fn finish(&self, saved: &Composition) {
         if self.checkpoint.is_empty() {
             return;
         }
@@ -605,6 +605,17 @@ pub fn edit(request_path: &str) -> Result<(), String> {
     let saved = store.save_composition(&composition)?;
     #[cfg(not(test))]
     write_guard.finish(&saved);
+    let op_count = request.operations.len() + request.sequence_operations.len();
+    let summary = format!("{op_count} opération(s) timeline");
+    crate::ui_bridge::cli_notify::notify_composition_changed_with_focus(
+        &request.project_id,
+        &request.composition_id,
+        saved.revision,
+        false,
+        None,
+        Some(&summary),
+        Some("Agent Studio"),
+    );
     print_json(&json!({
         "schema_version": SCHEMA_VERSION,
         "project_id": request.project_id,
@@ -1528,6 +1539,7 @@ mod request_contract_tests {
             fps_num: 0,
             fps_den: 1,
             waveform_path: None,
+            source_path: None,
         });
         source.image_clips.push(ImageClip {
             clip_id: "image-1".into(),

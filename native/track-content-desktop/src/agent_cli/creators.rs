@@ -13,6 +13,34 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
     let store = CreatorsRadarStore::open().map_err(display_error)?;
     let args = args.iter().map(String::as_str).collect::<Vec<_>>();
     match args.as_slice() {
+        ["references", "top3", rest @ ..] => {
+            let parsed = parse(rest, &["--channel-id", "--count", "--window-days"], &[])?;
+            require_positionals(&parsed, 0)?;
+            let channel_id = parsed
+                .values
+                .get("--channel-id")
+                .map(String::as_str)
+                .unwrap_or("");
+            let count = parsed
+                .values
+                .get("--count")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(3);
+            let window_days = parsed
+                .values
+                .get("--window-days")
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(90);
+            let pack = crate::creators_radar::select_niche_reference_pack(
+                &store,
+                channel_id,
+                count,
+                window_days,
+                240,
+            )
+            .map_err(display_error)?;
+            print(&pack)
+        }
         [action, rest @ ..] if *action == "summary" || *action == "list" => {
             let parsed = parse(rest, &["--channel-id"], &[])?;
             require_positionals(&parsed, 0)?;

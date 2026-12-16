@@ -6,9 +6,12 @@
 //! d'identification Windows (voir `keyring_store`).
 
 pub mod keyring_store;
+pub mod reference_pack;
 pub mod store;
 pub mod telemetry;
 pub mod youtube;
+
+pub use reference_pack::{NicheReferencePack, NicheReferenceVideo, select_niche_reference_pack};
 
 pub use telemetry::{CreatorHealthAlert, RadarHealthReport, TierHealthSummary};
 

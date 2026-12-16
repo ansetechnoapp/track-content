@@ -253,6 +253,8 @@ pub struct CompositionAsset {
     pub fps_den: u32,
     #[serde(default)]
     pub waveform_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_path: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2832,6 +2834,7 @@ pub(crate) fn import_composition_asset_with_id_from_store(
         fps_num,
         fps_den,
         waveform_path,
+        source_path: Some(source_path.to_string_lossy().into_owned()),
     })
 }
 
@@ -2857,7 +2860,7 @@ fn probe_asset(path: &Path) -> Result<AssetProbe, String> {
         .map_err(|error| format!("Les caractéristiques du média sont illisibles : {error}"))
 }
 
-fn generate_waveform(path: &Path, directory: &Path, asset_id: &str) -> Result<String, String> {
+pub(crate) fn generate_waveform(path: &Path, directory: &Path, asset_id: &str) -> Result<String, String> {
     let output_path: PathBuf = directory.join(format!("{asset_id}-waveform.png"));
     let filter = "showwavespic=s=1400x96:colors=#a98bee";
     let args = vec![
@@ -2939,7 +2942,7 @@ pub(crate) fn inspect_composition_asset_media(
     composition_asset_metadata_from_probe(&extension, kind, &probe)
 }
 
-fn inspect_svg_composition_asset_media(
+pub(crate) fn inspect_svg_composition_asset_media(
     path: &Path,
 ) -> Result<CompositionAssetMediaMetadata, String> {
     const MAX_SVG_BYTES: u64 = 128 * 1024 * 1024;
@@ -3501,6 +3504,7 @@ mod tests {
             fps_num: 30,
             fps_den: 1,
             waveform_path: None,
+            source_path: None,
         };
         composition.assets = vec![
             asset("video", CompositionAssetKind::Video, 3_000_000),
@@ -3830,6 +3834,7 @@ mod tests {
             fps_num: 30,
             fps_den: 1,
             waveform_path: None,
+            source_path: None,
         });
         composition.video_clips.push(VideoClip {
             clip_id: "video-1".into(),

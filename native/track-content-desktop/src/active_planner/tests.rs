@@ -94,11 +94,27 @@ fn image_composition(
         fps_num: 0,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     });
     for (index, (start, duration)) in spans.iter().enumerate() {
+        let asset_id = format!("asset_img_{}", index + 1);
+        composition.assets.push(CompositionAsset {
+            asset_id: asset_id.clone(),
+            kind: CompositionAssetKind::Image,
+            name: format!("Image {}", index + 1),
+            path: "captures/scene.png".to_owned(),
+            sha256: "a".repeat(64),
+            duration_us: 60_000_000,
+            width: 1920,
+            height: 1080,
+            fps_num: 0,
+            fps_den: 1,
+            waveform_path: None,
+            source_path: None,
+        });
         composition.image_clips.push(ImageClip {
             clip_id: format!("clip_{}", index + 1),
-            asset_id: "asset_img".to_owned(),
+            asset_id,
             track_id: "track-1".to_owned(),
             start_us: *start,
             duration_us: *duration,
@@ -1003,5 +1019,104 @@ fn sync_stage_from_planner_updates_autopilot_run_on_advance_and_block() {
     assert_eq!(run_after_block.current_stage, "benchmark_audit");
     assert_eq!(run_after_block.status, "waiting_human");
 
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn max_static_span_merges_identical_asset_split_and_ignores_hidden_tracks() {
+    use crate::editing_studio::Composition;
+
+    let mut comp = Composition::blank("proj_split", "Split Test");
+    comp.tracks = serde_json::from_value(json!([
+        { "track_id": "t_vis", "name": "Visuals", "kind": "video", "visible": true, "muted": false, "locked": false },
+        { "track_id": "t_script", "name": "Script", "kind": "text", "visible": false, "muted": false, "locked": false }
+    ])).expect("tracks");
+    comp.assets = serde_json::from_value(json!([
+        { "asset_id": "same_img", "kind": "image", "name": "Same", "path": "captures/same.png", "sha256": "a".repeat(64), "duration_us": 10_000_000, "width": 1920, "height": 1080, "fps_num": 0, "fps_den": 1, "has_audio": false, "volume": 1.0 }
+    ])).expect("assets");
+    comp.image_clips = serde_json::from_value(json!([
+        { "clip_id": "img_1", "track_id": "t_vis", "asset_id": "same_img", "start_us": 0, "duration_us": 3_000_000 },
+        { "clip_id": "img_2", "track_id": "t_vis", "asset_id": "same_img", "start_us": 3_000_000, "duration_us": 3_000_000 }
+    ])).expect("image_clips");
+    comp.text_clips = serde_json::from_value(json!([
+        { "clip_id": "txt_hidden", "track_id": "t_script", "text": "Hidden", "start_us": 2_000_000, "duration_us": 2_000_000, "font_size_px": 48.0, "color_hex": "#FFFFFF", "x_percent": 50.0, "y_percent": 50.0, "alignment": "center", "bold": false }
+    ])).expect("text_clips");
+
+    assert_eq!(super::verifier::composition::max_static_span_sec(&comp), Some(6.0));
+
+    comp.keyframes = serde_json::from_value(json!([
+        { "keyframe_id": "kf1", "clip_id": "img_2", "property": "scale_x", "frame": 0, "value": 1.0 },
+        { "keyframe_id": "kf2", "clip_id": "img_2", "property": "scale_x", "frame": 90, "value": 1.15 }
+    ])).expect("keyframes");
+    let span_after = super::verifier::composition::max_static_span_sec(&comp).unwrap();
+    assert!(span_after <= 3.0, "expected <= 3.0, got {span_after}");
+}
+
+#[test]
+fn new_quality_checks_verify_distinct_assets_motion_audio_and_contact_sheet() {
+    use crate::editing_studio::Composition;
+
+    let (mut store, root) = isolated();
+    let img_path = root.join("scene1.png");
+    std::fs::write(&img_path, b"png").expect("write dummy png");
+
+    let mut comp = Composition::blank("proj_qc", "QC Test");
+    register_project(&store, "proj_qc");
+    comp.tracks = serde_json::from_value(json!([
+        { "track_id": "t_vis", "name": "Visuals", "kind": "video", "visible": true, "muted": false, "locked": false },
+        { "track_id": "t_aud1", "name": "Voice", "kind": "audio", "visible": true, "muted": false, "locked": false },
+        { "track_id": "t_aud2", "name": "Music", "kind": "audio", "visible": true, "muted": false, "locked": false }
+    ])).expect("tracks");
+    comp.assets = serde_json::from_value(json!([
+        { "asset_id": "a1", "kind": "image", "name": "S1", "path": img_path.to_string_lossy(), "sha256": "a".repeat(64), "duration_us": 5_000_000, "width": 1920, "height": 1080, "fps_num": 0, "fps_den": 1, "has_audio": false, "volume": 1.0 },
+        { "asset_id": "a_aud", "kind": "audio", "name": "A1", "path": img_path.to_string_lossy(), "sha256": "b".repeat(64), "duration_us": 5_000_000, "width": 0, "height": 0, "fps_num": 0, "fps_den": 1, "has_audio": true, "volume": 1.0 }
+    ])).expect("assets");
+    comp.image_clips = serde_json::from_value(json!([
+        { "clip_id": "c1", "track_id": "t_vis", "asset_id": "a1", "start_us": 0, "duration_us": 5_000_000 }
+    ])).expect("image_clips");
+    comp.keyframes = serde_json::from_value(json!([
+        { "keyframe_id": "kf1", "clip_id": "c1", "property": "scale_x", "frame": 0, "value": 1.0 },
+        { "keyframe_id": "kf2", "clip_id": "c1", "property": "scale_x", "frame": 60, "value": 1.1 }
+    ])).expect("keyframes");
+    comp.audio_clips = serde_json::from_value(json!([
+        { "clip_id": "ac1", "track_id": "t_aud1", "asset_id": "a_aud", "kind": "voiceover", "start_us": 0, "duration_us": 5_000_000, "source_in_us": 0, "gain": 1.0, "fade_in_us": 0, "fade_out_us": 0 },
+        { "clip_id": "ac2", "track_id": "t_aud2", "asset_id": "a_aud", "kind": "music", "start_us": 0, "duration_us": 5_000_000, "source_in_us": 0, "gain": 1.0, "fade_in_us": 0, "fade_out_us": 0 }
+    ])).expect("audio_clips");
+    store.studio.save_composition(&comp).expect("save comp");
+
+    assert_eq!(super::verifier::composition::distinct_visual_assets_count(&comp), 1);
+    assert_eq!(super::verifier::composition::motion_animations_count(&comp), 1);
+    assert_eq!(super::verifier::composition::audio_layers_count(&comp), 2);
+    let (clean, _) = super::verifier::composition::audit_composition_visual_frames(&comp, 6);
+    assert!(clean);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn skip_step_rejects_mandatory_step_without_human_decision_and_complete_enforces_order() {
+    let (mut store, root) = isolated();
+    register_project(&store, "proj_order");
+    plan_with_steps(
+        &mut store,
+        "proj_order",
+        vec![
+            step("step_one", "ideation", None, vec![check("max_static_span_sec", "lte", json!(4.0))]),
+            step("step_two", "ideation", None, vec![]),
+        ],
+    );
+
+    let skip_err = store
+        .skip_step("proj_order", "step_one", Some("Raison suffisamment longue pour le test"))
+        .expect_err("mandatory step cannot be skipped");
+    assert_eq!(skip_err.code, "mandatory_step_cannot_be_skipped");
+
+    let order_err = store
+        .complete_step(
+            "proj_order",
+            "step_two",
+            Some(&receipt("Done", vec![], json!({}), json!({}))),
+        )
+        .expect_err("cannot complete future pending step");
+    assert_eq!(order_err.code, "step_out_of_order");
     let _ = std::fs::remove_dir_all(root);
 }

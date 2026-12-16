@@ -3,13 +3,16 @@
 //! Chaque contrôle mesure réellement la composition SQLite du Studio, le
 //! disque, l'autopilote ou le reçu d'étape. Aucun modèle, aucun réseau.
 
-mod composition;
+pub(super) mod composition;
 
 use super::store::ActivePlannerStore;
 use super::{ActivePlanRecord, ActivePlanStepRecord, PlanCheckResult, PlannerError, PlannerResult};
 use crate::editing_studio::Composition;
 use crate::niche_forge::{AUTO_CHECK_KINDS, AUTO_CHECK_OPERATORS, AutoCheckSpec};
-use composition::{clip_overlaps, load_composition, max_static_span_sec};
+use composition::{
+    audio_layers_count, audit_composition_visual_frames, clip_overlaps,
+    distinct_visual_assets_count, load_composition, max_static_span_sec, motion_animations_count,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -85,7 +88,15 @@ pub(crate) fn validate_checks(checks: &[AutoCheckSpec]) -> PlannerResult<()> {
                         && matches!(check.operator.as_str(), "eq" | "lte" | "gte")
                 })
             }
-            "composition_exists" => {
+            "min_distinct_visual_assets"
+            | "min_motion_animations"
+            | "min_audio_layers"
+            | "min_recent_niche_references" => check.value.as_f64().is_some_and(|value| {
+                value.is_finite()
+                    && value >= 1.0
+                    && matches!(check.operator.as_str(), "eq" | "lte" | "gte")
+            }),
+            "composition_exists" | "preview_contact_sheet_clean" => {
                 check.operator == "exists" || matches!(&check.value, Value::Bool(true))
             }
             "has_world_applied" => {
@@ -134,6 +145,10 @@ pub(crate) fn evaluate(
                 | "min_clip_count"
                 | "min_audio_clip_count"
                 | "composition_exists"
+                | "min_distinct_visual_assets"
+                | "min_motion_animations"
+                | "min_audio_layers"
+                | "preview_contact_sheet_clean"
         )
     }) {
         load_composition(store, plan, request)?
@@ -556,6 +571,143 @@ fn evaluate_check(
                 passed,
                 json!({ "key": key, "observed": observed, "expected": expected }),
                 format!("Drapeau de reçu « {key} » vérifié."),
+            )
+        }
+        "min_distinct_visual_assets" => {
+            let Some(comp) = composition else {
+                return result(
+                    check,
+                    false,
+                    Value::Null,
+                    "Aucune composition disponible pour compter les assets visuels distincts.",
+                );
+            };
+            let measured = distinct_visual_assets_count(comp) as f64;
+            let expected = check.value.as_f64().unwrap_or(1.0);
+            let passed = compare(measured, &check.operator, expected).unwrap_or(false);
+            result(
+                check,
+                passed,
+                json!({ "distinctVisualAssets": measured, "threshold": expected }),
+                format!("Assets visuels distincts mesurés : {measured} (seuil {} {expected}).", check.operator),
+            )
+        }
+        "min_motion_animations" => {
+            let Some(comp) = composition else {
+                return result(
+                    check,
+                    false,
+                    Value::Null,
+                    "Aucune composition disponible pour compter les animations.",
+                );
+            };
+            let measured = motion_animations_count(comp) as f64;
+            let expected = check.value.as_f64().unwrap_or(1.0);
+            let passed = compare(measured, &check.operator, expected).unwrap_or(false);
+            result(
+                check,
+                passed,
+                json!({ "distinctAnimatedClips": measured, "threshold": expected }),
+                format!("Clips animés distincts mesurés : {measured} (seuil {} {expected}).", check.operator),
+            )
+        }
+        "min_audio_layers" => {
+            let Some(comp) = composition else {
+                return result(
+                    check,
+                    false,
+                    Value::Null,
+                    "Aucune composition disponible pour compter les pistes audio.",
+                );
+            };
+            let measured = audio_layers_count(comp) as f64;
+            let expected = check.value.as_f64().unwrap_or(1.0);
+            let passed = compare(measured, &check.operator, expected).unwrap_or(false);
+            result(
+                check,
+                passed,
+                json!({ "audioLayers": measured, "threshold": expected }),
+                format!("Pistes audio actives non mutées : {measured} (seuil {} {expected}).", check.operator),
+            )
+        }
+        "preview_contact_sheet_clean" => {
+            let Some(comp) = composition else {
+                return result(
+                    check,
+                    false,
+                    Value::Null,
+                    "Aucune composition disponible pour l'audit de planche contact.",
+                );
+            };
+            let (passed, details) = audit_composition_visual_frames(comp, 6);
+            result(
+                check,
+                passed,
+                details,
+                if passed {
+                    "Planche contact visuelle propre (0 asset manquant, 0 texte Script visible, 6/6 frames couvertes)."
+                } else {
+                    "Audit de planche contact en échec (asset manquant, piste Script visible ou frame vide)."
+                },
+            )
+        }
+        "min_recent_niche_references" => {
+            let expected = check.value.as_f64().unwrap_or(3.0);
+            let radar_result = store
+                .database
+                .connection
+                .path()
+                .and_then(|db_path| rusqlite::Connection::open(db_path).ok())
+                .map(|connection| {
+                    crate::creators_radar::store::CreatorsRadarStore::from_database(
+                        crate::storage::Database { connection },
+                    )
+                })
+                .unwrap_or_else(crate::creators_radar::store::CreatorsRadarStore::open);
+            let radar = match radar_result {
+                Ok(r) => r,
+                Err(err) => {
+                    return result(
+                        check,
+                        false,
+                        Value::Null,
+                        format!("Impossible d'ouvrir CreatorsRadarStore : {}", err.message),
+                    );
+                }
+            };
+            let pack = match crate::creators_radar::select_niche_reference_pack(
+                &radar,
+                &plan.channel_id,
+                expected.max(1.0) as usize,
+                90,
+                240,
+            ) {
+                Ok(p) => p,
+                Err(err) => {
+                    return result(
+                        check,
+                        false,
+                        Value::Null,
+                        format!("Erreur de sélection des références : {}", err.message),
+                    );
+                }
+            };
+            let measured = pack.videos.len() as f64;
+            let passed = compare(measured, &check.operator, expected).unwrap_or(false);
+            result(
+                check,
+                passed,
+                json!({
+                    "selectedCount": pack.videos.len(),
+                    "threshold": expected,
+                    "ready": pack.ready,
+                    "appliedWindowDays": pack.applied_window_days,
+                }),
+                format!(
+                    "Références récentes de niche sélectionnées : {} (seuil {} {expected}).",
+                    pack.videos.len(),
+                    check.operator
+                ),
             )
         }
         other => result(

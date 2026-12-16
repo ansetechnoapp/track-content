@@ -24,6 +24,7 @@ fn sample_composition() -> Composition {
             fps_num: 30,
             fps_den: 1,
             waveform_path: None,
+            source_path: None,
         },
         CompositionAsset {
             asset_id: "audio-asset".into(),
@@ -37,6 +38,7 @@ fn sample_composition() -> Composition {
             fps_num: 0,
             fps_den: 1,
             waveform_path: None,
+            source_path: None,
         },
     ];
     composition.video_clips.push(VideoClip {
@@ -133,6 +135,7 @@ fn video_ab_composition(duration_a_us: i64, duration_b_us: i64) -> Composition {
         fps_num: 30,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     });
     let clip_b_start_us = composition.video_clips[0]
         .start_us
@@ -204,6 +207,7 @@ fn add_test_image_asset(composition: &mut Composition) {
         fps_num: 0,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     });
 }
 
@@ -2313,6 +2317,7 @@ fn direct_asset_insertion_rejects_a_locked_track_without_mutating_composition() 
         fps_num: 0,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     };
 
     let error = composition
@@ -2345,6 +2350,7 @@ fn tts_asset(asset_id: &str) -> CompositionAsset {
         fps_num: 0,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     }
 }
 
@@ -3770,6 +3776,7 @@ fn replace_clip_asset_rebinds_only_the_target_clip() {
         fps_num: 30,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     });
     composition.validate().unwrap();
 
@@ -3816,6 +3823,7 @@ fn replace_clip_asset_enforces_kind_and_media_bounds() {
         fps_num: 30,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     });
 
     let error = composition
@@ -3872,6 +3880,7 @@ fn replace_clip_asset_scales_the_slot_with_the_playback_rate() {
             fps_num: 30,
             fps_den: 1,
             waveform_path: None,
+            source_path: None,
         });
         composition
     }

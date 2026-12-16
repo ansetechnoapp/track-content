@@ -22,7 +22,7 @@ pub use store_skills::{
 
 pub const STYLE_STATUSES: [&str; 3] = ["draft", "ready", "needs_refresh"];
 pub const SFX_DENSITIES: [&str; 3] = ["low", "medium", "high"];
-pub const AUTO_CHECK_KINDS: [&str; 12] = [
+pub const AUTO_CHECK_KINDS: [&str; 17] = [
     "non_empty_artifact",
     "file_exists",
     "max_static_span_sec",
@@ -35,6 +35,11 @@ pub const AUTO_CHECK_KINDS: [&str; 12] = [
     "min_word_count",
     "human_decision_resolved",
     "custom_receipt_flag",
+    "min_distinct_visual_assets",
+    "min_motion_animations",
+    "min_audio_layers",
+    "preview_contact_sheet_clean",
+    "min_recent_niche_references",
 ];
 pub const AUTO_CHECK_OPERATORS: [&str; 5] = ["eq", "lte", "gte", "range", "exists"];
 pub const MAX_BATCH_ENTRIES: usize = 30;

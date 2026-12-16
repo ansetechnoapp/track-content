@@ -75,11 +75,27 @@ fn image_composition(
         fps_num: 0,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     });
     for (index, (start, duration)) in spans.iter().enumerate() {
+        let asset_id = format!("asset_img_{}", index + 1);
+        composition.assets.push(CompositionAsset {
+            asset_id: asset_id.clone(),
+            kind: CompositionAssetKind::Image,
+            name: format!("Image {}", index + 1),
+            path: "captures/scene.png".to_owned(),
+            sha256: "a".repeat(64),
+            duration_us: 60_000_000,
+            width: 1920,
+            height: 1080,
+            fps_num: 0,
+            fps_den: 1,
+            waveform_path: None,
+            source_path: None,
+        });
         composition.image_clips.push(ImageClip {
             clip_id: format!("clip_{}", index + 1),
-            asset_id: "asset_img".to_owned(),
+            asset_id,
             track_id: "track-1".to_owned(),
             start_us: *start,
             duration_us: *duration,
@@ -105,6 +121,63 @@ fn image_composition(
         .studio
         .save_composition(&composition)
         .expect("save composition")
+}
+
+fn qg1_ready_composition(store: &mut ActivePlannerStore, project_id: &str, root: &Path) {
+    let mut comp = crate::editing_studio::Composition::blank(project_id, "QG1 E2E");
+    comp.stage_world = Some(StageWorldConfig {
+        world_id: "noir_investigation".to_owned(),
+        background_hex: "#101010".to_owned(),
+        gradient_hex: None,
+        texture_kind: Default::default(),
+        texture_opacity: 0.0,
+        blend_with_original: 0.0,
+        warmth: 0.0,
+        contrast: 0.0,
+        saturation: 0.0,
+        vignette: 0.0,
+        grain: 0.0,
+    });
+    comp.tracks = serde_json::from_value(json!([
+        { "track_id": "t_vis", "name": "Visuals", "kind": "video", "visible": true, "muted": false, "locked": false },
+        { "track_id": "t_aud1", "name": "Voice", "kind": "audio", "visible": true, "muted": false, "locked": false },
+        { "track_id": "t_aud2", "name": "Music", "kind": "audio", "visible": true, "muted": false, "locked": false }
+    ])).expect("tracks");
+    let mut assets = Vec::new();
+    let mut image_clips = Vec::new();
+    let mut keyframes = Vec::new();
+    for i in 0..6 {
+        let img_path = root.join(format!("qg1_scene_{i}.png"));
+        std::fs::write(&img_path, b"png").expect("write dummy png");
+        let asset_id = format!("a_{i}");
+        let clip_id = format!("c_{i}");
+        assets.push(json!({
+            "asset_id": asset_id, "kind": "image", "name": format!("S{i}"),
+            "path": img_path.to_string_lossy(), "sha256": format!("{i:064}"),
+            "duration_us": 2_500_000, "width": 1920, "height": 1080,
+            "fps_num": 0, "fps_den": 1, "has_audio": false, "volume": 1.0
+        }));
+        image_clips.push(json!({
+            "clip_id": clip_id, "track_id": "t_vis", "asset_id": asset_id,
+            "start_us": (i as i64) * 2_500_000, "duration_us": 2_500_000
+        }));
+        keyframes.push(json!({ "keyframe_id": format!("kf_{i}_0"), "clip_id": clip_id, "property": "scale_x", "frame": 0, "value": 1.0 }));
+        keyframes.push(json!({ "keyframe_id": format!("kf_{i}_1"), "clip_id": clip_id, "property": "scale_x", "frame": 60, "value": 1.1 }));
+    }
+    assets.push(json!({
+        "asset_id": "a_aud", "kind": "audio", "name": "Aud",
+        "path": root.join("qg1_scene_0.png").to_string_lossy(), "sha256": format!("{:064}", 99),
+        "duration_us": 15_000_000, "width": 0, "height": 0,
+        "fps_num": 0, "fps_den": 1, "has_audio": true, "volume": 1.0
+    }));
+    comp.assets = serde_json::from_value(Value::Array(assets)).expect("assets");
+    comp.image_clips = serde_json::from_value(Value::Array(image_clips)).expect("image_clips");
+    comp.keyframes = serde_json::from_value(Value::Array(keyframes)).expect("keyframes");
+    comp.audio_clips = serde_json::from_value(json!([
+        { "clip_id": "ac1", "track_id": "t_aud1", "asset_id": "a_aud", "kind": "voiceover", "start_us": 0, "duration_us": 15_000_000, "source_in_us": 0, "gain": 1.0, "fade_in_us": 0, "fade_out_us": 0 },
+        { "clip_id": "ac2", "track_id": "t_aud2", "asset_id": "a_aud", "kind": "music", "start_us": 0, "duration_us": 15_000_000, "source_in_us": 0, "gain": 1.0, "fade_in_us": 0, "fade_out_us": 0 }
+    ])).expect("audio_clips");
+    store.studio.save_composition(&comp).expect("save composition");
 }
 
 fn receipt(step_key: &str, metrics: Value) -> Value {
@@ -320,13 +393,7 @@ fn small_agent_e2e_niche_forge_to_verified_18_step_completion() {
         let mut metrics = json!({});
         match step_view.step_key.as_str() {
             "visual_coverage_check" | "timeline_rough_cut" | "stage_25d_and_motion_pass" => {
-                image_composition(
-                    &mut store,
-                    project_id,
-                    &[(0, 2_500_000), (2_500_000, 2_500_000), (5_000_000, 2_500_000)],
-                    Some("noir_investigation"),
-                    None,
-                );
+                qg1_ready_composition(&mut store, project_id, &root);
             }
             "audio_lufs_mix" => {
                 metrics = json!({ "measuredLufs": -15.0 });

@@ -292,7 +292,32 @@ pub(super) fn dispatch(
         "studio.composition.duplicate" => {
             studio_timeline_ops::handle_composition_duplicate(pid, params)
         }
+        "studio.preview.capture" => studio_timeline_ops::handle_preview_capture(pid, params),
         "studio.composition.pin" => studio_timeline_ops::handle_composition_pin(pid, params),
+        "studio.composition.replace_asset" => {
+            let res = studio_timeline_ops::handle_composition_replace_asset(pid, params);
+            if let Ok(ref value) = res
+                && value.get("composition").is_some_and(|c| !c.is_null())
+            {
+                events.push(PushEvent::new(
+                    "studio.composition.updated",
+                    json!({ "projectId": pid, "composition": value["composition"] }),
+                ));
+            }
+            res
+        }
+        "studio.composition.sync_assets" => {
+            let res = studio_timeline_ops::handle_composition_sync_assets(pid, params);
+            if let Ok(ref value) = res
+                && value.get("composition").is_some_and(|c| !c.is_null())
+            {
+                events.push(PushEvent::new(
+                    "studio.composition.updated",
+                    json!({ "projectId": pid, "composition": value["composition"] }),
+                ));
+            }
+            res
+        }
         "studio.composition.share_selection" => {
             studio_timeline_ops::handle_composition_share_selection(pid, params)
         }

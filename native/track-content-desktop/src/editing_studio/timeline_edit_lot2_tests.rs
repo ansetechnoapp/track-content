@@ -24,6 +24,7 @@ fn video_asset() -> CompositionAsset {
         fps_num: 30,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     }
 }
 
@@ -284,6 +285,7 @@ fn set_audio_clip_updates_fields_and_keeps_fades_inside_the_clip() {
         fps_num: 0,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     });
     composition.audio_clips.push(AudioClip {
         clip_id: "audio-a".into(),
@@ -551,6 +553,7 @@ fn duplicate_text_clip_copies_the_treatment_and_duplicate_image_drops_the_frame_
         fps_num: 0,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     });
     composition.image_clips.push(ImageClip {
         clip_id: "image-a".into(),

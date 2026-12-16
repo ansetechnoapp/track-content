@@ -15,6 +15,28 @@ pub fn cli_creators_commands() -> Vec<CommandDescriptor> {
     vec![
         with_rpc(
             cli(
+                "cli.creators.references.top3",
+                Sites,
+                Inspect,
+                "Top 3 Références Récentes",
+                "Sélectionne le Top 3+ des vidéos récentes de référence par niche (diversité Tri-Pôles).",
+                "creators references top3 [--channel-id <id>] [--count <n>] [--window-days <n>]",
+                &["creators references top3"],
+                &["references", "top3", "recent", "benchmark", "comparaison", "niche"],
+                None,
+                R::Read,
+                H::None,
+                true,
+                false,
+                &[],
+                &[],
+                &["cli.creators.videos.list"],
+                "track-content-desktop creators references top3",
+            ),
+            "creators.references.top3",
+        ),
+        with_rpc(
+            cli(
                 "cli.creators.summary",
                 Sites,
                 Inspect,

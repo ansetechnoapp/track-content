@@ -2048,6 +2048,7 @@ mod tests {
             fps_num: 30,
             fps_den: 1,
             waveform_path: None,
+            source_path: None,
         });
         composition.assets.push(CompositionAsset {
             asset_id: "image-asset".into(),
@@ -2061,6 +2062,7 @@ mod tests {
             fps_num: 0,
             fps_den: 1,
             waveform_path: None,
+            source_path: None,
         });
         composition.assets.push(CompositionAsset {
             asset_id: "audio-asset".into(),
@@ -2074,6 +2076,7 @@ mod tests {
             fps_num: 0,
             fps_den: 0,
             waveform_path: None,
+            source_path: None,
         });
         let video = |clip_id: &str, start_us: i64, duration_us: i64| {
             video_clip(clip_id, start_us, duration_us)
@@ -2965,6 +2968,7 @@ mod tests {
                 fps_num: 30,
                 fps_den: 1,
                 waveform_path: None,
+                source_path: None,
             },
             "video-a",
         );

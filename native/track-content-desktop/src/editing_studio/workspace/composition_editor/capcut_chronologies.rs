@@ -16,6 +16,7 @@ fn test_asset(asset_id: &str, kind: CompositionAssetKind, duration_us: i64) -> C
         fps_num: 30,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     }
 }
 

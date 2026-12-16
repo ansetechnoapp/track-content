@@ -15,6 +15,7 @@ fn image_asset(asset_id: &str) -> CompositionAsset {
         fps_num: 0,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     }
 }
 
@@ -148,6 +149,7 @@ fn image_sequencer_add_rejects_non_images_and_locked_tracks_without_mutation() {
         fps_num: 30,
         fps_den: 1,
         waveform_path: None,
+        source_path: None,
     });
     let mut invalid_asset_edit = edit;
     if let TimelineEdit::AddImageSequencer { asset_ids, .. } = &mut invalid_asset_edit {

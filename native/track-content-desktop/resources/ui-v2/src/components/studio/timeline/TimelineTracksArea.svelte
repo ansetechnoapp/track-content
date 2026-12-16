@@ -228,9 +228,10 @@
             {@const kfDots = clipKeyframeDots(comp, clip, fps)}
             {@const assetPath = clipAssetPath(clip)}
             {@const wavePeaks = clip.kind === 'audio' && assetPath ? (audioWaveforms[assetPath] ?? null) : null}
+            {@const assetObj = clip.assetId ? comp.assets.find((a) => a.asset_id === clip.assetId) : undefined}
             {@const thumbBg =
               clip.kind === 'image' && assetPath
-                ? bridge.mediaUrl(assetPath)
+                ? bridge.mediaUrl(assetPath, assetObj?.sha256 ? assetObj.sha256.slice(0, 12) : comp.revision)
                 : clip.kind === 'video' && assetPath
                   ? (videoThumbs[assetPath] ?? null)
                   : null}

@@ -10,6 +10,11 @@
   import type { LiveTransformDraft, PreviewOverlayPrefs, SnapGuideLine } from './previewTransformHelpers';
   import { renderVectorRigToSvgMarkup } from './previewVectorRig';
 
+  function assetCacheKey(path: string): string | number | undefined {
+    const match = comp?.assets?.find((a) => a.path === path);
+    return match?.sha256 ? match.sha256.slice(0, 12) : comp?.revision;
+  }
+
   let {
     comp,
     playheadUs,
@@ -84,7 +89,7 @@
   <MotionStageAtmosphereOverlay layer="backdrop" {comp} {playheadUs} {stageFrameEl} />
   {#if primaryVisual && activeBgMode === 'blur'}
     {#if primaryVisual.kind === 'image'}
-      <img class="stage-layer-blur-bg" src={bridge.mediaUrl(primaryVisual.path)} crossorigin="anonymous" alt="" />
+      <img class="stage-layer-blur-bg" src={bridge.mediaUrl(primaryVisual.path, assetCacheKey(primaryVisual.path))} crossorigin="anonymous" alt="" />
     {:else}
       <video
         bind:this={blurVideoEl}
@@ -93,7 +98,7 @@
         playsinline
         preload="auto"
         crossorigin="anonymous"
-        src={bridge.mediaUrl(primaryVisual.path)}
+        src={bridge.mediaUrl(primaryVisual.path, assetCacheKey(primaryVisual.path))}
         onloadedmetadata={(e) => {
           const el = e.currentTarget;
           const clipRate = comp?.video_playback_rates?.[primaryVisual.clipId] ?? 1.0;
@@ -118,7 +123,7 @@
         crossorigin="anonymous"
         class:cover={fitModeForClip(comp, layer.clipId) === 'cover'}
         style={layerTransformStyle(layer)}
-        src={bridge.mediaUrl(layer.path)}
+        src={bridge.mediaUrl(layer.path, assetCacheKey(layer.path))}
         alt="Aperçu visuel"
         onload={() => onClipLoadState(layer.clipId, false, null)}
         onerror={() =>
@@ -134,7 +139,7 @@
         class="stage-layer-media"
         class:cover={fitModeForClip(comp, layer.clipId) === 'cover'}
         style={layerTransformStyle(layer)}
-        src={bridge.mediaUrl(layer.path)}
+        src={bridge.mediaUrl(layer.path, assetCacheKey(layer.path))}
         preload="auto"
         crossorigin="anonymous"
         muted={isVideoLayerMuted(layer)}

@@ -155,7 +155,8 @@ export function scheduleUiStateSync(): () => void {
       lastSentJson = pendingSerialized;
       const toSend = pendingPayload;
       pendingPayload = null;
-      bridge.call('desktop.ui_state.sync', toSend).catch(() => undefined);
+      const toSendWithZones = { ...toSend, zoneRects: measureZoneRects() };
+      bridge.call('desktop.ui_state.sync', toSendWithZones).catch(() => undefined);
     }, 150);
   }
   return () => undefined;
@@ -167,4 +168,32 @@ export function disposeUiStateSync(): void {
     pendingTimer = null;
   }
   pendingPayload = null;
+}
+
+function measureZoneRects(): Record<string, { x: number; y: number; width: number; height: number }> {
+  const selectors: Record<string, string[]> = {
+    preview: ['.stage-frame', '.studio-island:has(.stage-frame)'],
+    timeline: ['.studio-timeline-shield-wrap', '.tl-strip'],
+    work_panel: ['.work-panel'],
+    sidebar: ['.sidebar'],
+    planner: ['.pc-screen'],
+  };
+  const out: Record<string, { x: number; y: number; width: number; height: number }> = {};
+  for (const [zone, list] of Object.entries(selectors)) {
+    for (const sel of list) {
+      const el = document.querySelector(sel);
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 20 && r.height > 20) {
+        out[zone] = {
+          x: Math.round(r.left),
+          y: Math.round(r.top),
+          width: Math.round(r.width),
+          height: Math.round(r.height),
+        };
+        break;
+      }
+    }
+  }
+  return out;
 }

@@ -2,6 +2,7 @@ pub(crate) mod agent_live;
 pub(crate) mod agent_live_osr;
 pub(crate) mod agent_live_studio;
 mod cef_compositor;
+pub mod screenshot;
 mod host_cef_slot;
 pub(crate) mod native_audio_host;
 mod window_drag;
@@ -297,6 +298,56 @@ impl UiV2HostApp {
     }
 
     fn tick(&mut self, window: &Window, wakeup: &HostWakeup) -> (bool, u64) {
+        for req in self.bridge.context().drain_screenshot_requests() {
+            let scale = window.scale_factor();
+            let ctx = self.bridge.context();
+            let (live_state, session_screen, session_view) = {
+                let ui_state = ctx
+                    .ui_live_state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone();
+                let sess = ctx
+                    .session
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                (ui_state, sess.active_screen.clone(), sess.active_studio_view.clone())
+            };
+            let mut zone_fallback = false;
+            let crop_px = if req.zone == "full" {
+                None
+            } else if let Some(zr) = live_state
+                .get("zoneRects")
+                .and_then(|m| m.get(&req.zone))
+                .and_then(|v| serde_json::from_value::<screenshot::ZoneRect>(v.clone()).ok())
+            {
+                let size = window.inner_size();
+                let clamped = screenshot::clamp_zone_rect(zr, scale, size.width, size.height);
+                if clamped.is_none() {
+                    zone_fallback = true;
+                }
+                clamped
+            } else {
+                zone_fallback = true;
+                None
+            };
+            let res = screenshot::capture_window_to_png(window, crop_px, &req.output_path).map(
+                |meta| {
+                    serde_json::json!({
+                        "path": req.output_path.to_string_lossy(),
+                        "zone": req.zone,
+                        "zoneFallback": zone_fallback,
+                        "width": meta.width,
+                        "height": meta.height,
+                        "byteLen": meta.byte_len,
+                        "sha256": meta.sha256,
+                        "activeScreen": session_screen,
+                        "activeStudioView": session_view,
+                    })
+                },
+            );
+            let _ = req.reply.send(res);
+        }
         let mut should_close = false;
         for command in self.bridge.drain_window_commands() {
             match command {

@@ -275,6 +275,7 @@ mod tests {
             fps_num: 30,
             fps_den: 1,
             waveform_path: None,
+            source_path: None,
         }
     }
 
@@ -347,6 +348,7 @@ mod tests {
                 fps_num: 30,
                 fps_den: 1,
                 waveform_path: None,
+                source_path: None,
             });
             composition.image_clips.push(ImageClip {
                 clip_id: format!("rush-{}", index + 1),

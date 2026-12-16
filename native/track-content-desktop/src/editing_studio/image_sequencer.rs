@@ -912,6 +912,7 @@ mod tests {
                 fps_num: 0,
                 fps_den: 1,
                 waveform_path: None,
+                source_path: None,
             });
         let mut instance = sequencer(1_500_000, 3);
         instance.slots[0].asset_id = Some("image-1".into());
@@ -951,6 +952,7 @@ mod tests {
                 fps_num: 0,
                 fps_den: 1,
                 waveform_path: None,
+                source_path: None,
             });
         let mut instance = sequencer(1_500_000, 3);
         instance.slots[0].asset_id = Some("image-1".into());

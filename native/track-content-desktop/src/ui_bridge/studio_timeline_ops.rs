@@ -1528,6 +1528,122 @@ pub fn handle_composition_pin(
     Ok(json!({ "compositions": reordered }))
 }
 
+pub fn handle_composition_replace_asset(
+    project_id: &str,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let pid = params
+        .get("projectId")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(project_id);
+    let composition_id = required_str(params, "compositionId")?;
+    let asset_id = required_str(params, "assetId")?;
+    let source_path = required_str(params, "sourcePath")?;
+    let expected_revision = params.get("expectedRevision").and_then(|v| v.as_u64());
+    let expected_sha256 = params.get("expectedSha256").and_then(|v| v.as_str());
+
+    let mut store = StudioStore::open().map_err(|error| ("store_open_failed", error))?;
+    let report = crate::editing_studio::replace_composition_asset_from_store(
+        &mut store,
+        pid,
+        composition_id,
+        expected_revision,
+        asset_id,
+        std::path::Path::new(source_path),
+        expected_sha256,
+    )
+    .map_err(|error| ("replace_asset_failed", error))?;
+    let composition = store
+        .list_compositions(pid)
+        .map_err(|error| ("store_list_failed", error))?
+        .into_iter()
+        .find(|c| c.composition_id == composition_id);
+    Ok(json!({ "report": report, "composition": composition }))
+}
+
+pub fn handle_composition_sync_assets(
+    project_id: &str,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let pid = params
+        .get("projectId")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(project_id);
+    let composition_id = required_str(params, "compositionId")?;
+    let expected_revision = params.get("expectedRevision").and_then(|v| v.as_u64());
+    let match_by_name = params
+        .get("matchByName")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let dry_run = params
+        .get("dryRun")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let mut store = StudioStore::open().map_err(|error| ("store_open_failed", error))?;
+    let report = crate::editing_studio::sync_composition_assets_from_store(
+        &mut store,
+        pid,
+        composition_id,
+        expected_revision,
+        match_by_name,
+        dry_run,
+    )
+    .map_err(|error| ("sync_assets_failed", error))?;
+    let composition = if !dry_run && report.updated_count > 0 {
+        store
+            .list_compositions(pid)
+            .map_err(|error| ("store_list_failed", error))?
+            .into_iter()
+            .find(|c| c.composition_id == composition_id)
+    } else {
+        None
+    };
+    Ok(json!({ "report": report, "composition": composition }))
+}
+
+pub fn handle_preview_capture(
+    project_id: &str,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let pid = params
+        .get("projectId")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(project_id)
+        .to_owned();
+    let composition_id = required_str(params, "compositionId")?.to_owned();
+    let timecode_sec = params.get("timecodeSec").and_then(|v| v.as_f64());
+    let contact_sheet_count = params
+        .get("contactSheetCount")
+        .and_then(|v| v.as_u64())
+        .map(|n| n as usize);
+    let width = params
+        .get("width")
+        .and_then(|v| v.as_u64())
+        .map(|n| n as u32);
+    let output_path = params
+        .get("outputPath")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(std::path::PathBuf::from);
+    let store = StudioStore::open().map_err(|error| ("store_open_failed", error))?;
+    let report = crate::editing_studio::capture_composition_preview_from_store(
+        &store,
+        &crate::editing_studio::PreviewCaptureOptions {
+            project_id: pid,
+            composition_id,
+            timecode_sec,
+            contact_sheet_count,
+            width,
+            output_path,
+        },
+    )
+    .map_err(|error| ("preview_capture_failed", error))?;
+    Ok(json!({ "report": report }))
+}
 
 pub fn handle_composition_paste_track(
     project_id: &str,
@@ -1971,6 +2087,7 @@ mod tests {
             fps_num: 30,
             fps_den: 1,
             waveform_path: None,
+            source_path: None,
         });
         comp.audio_clips.push(crate::editing_studio::AudioClip {
             clip_id: "audio-1".into(),

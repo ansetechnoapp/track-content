@@ -281,9 +281,9 @@
             >
               <div class="media-thumb" class:audio-thumb={asset.kind === 'audio'}>
                 {#if asset.kind === 'image' && asset.path}
-                  <img src={bridge.mediaUrl(asset.path)} alt={asset.name} loading="lazy" draggable="false" />
+                  <img src={bridge.mediaUrl(asset.path, asset.sha256 ? asset.sha256.slice(0, 12) : comp?.revision)} alt={asset.name} loading="lazy" draggable="false" />
                 {:else if asset.kind === 'video' && asset.path}
-                  <video src="{bridge.mediaUrl(asset.path)}#t=0.1" preload="metadata" muted playsinline draggable="false"></video>
+                  <video src="{bridge.mediaUrl(asset.path, asset.sha256 ? asset.sha256.slice(0, 12) : comp?.revision)}#t=0.1" preload="metadata" muted playsinline draggable="false"></video>
                 {:else if asset.kind === 'video'}
                   <Icon name="play" size={20} />
                 {:else}

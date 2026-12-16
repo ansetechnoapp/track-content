@@ -1230,6 +1230,7 @@ mod tests {
                 fps_num: 0,
                 fps_den: 1,
                 waveform_path: None,
+                source_path: None,
             });
         composition
             .audio_clips

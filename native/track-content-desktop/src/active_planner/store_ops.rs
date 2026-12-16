@@ -107,7 +107,14 @@ impl ActivePlannerStore {
         let request: CompleteStepRequest = parse_payload(payload, "de clôture")?;
 
         validate_complete_request(&request)?;
-        if step.status != "active" {
+        if plan.current_step_id.as_deref() != Some(step.step_id.as_str()) {
+            return Err(PlannerError::new(
+                "step_out_of_order",
+                "Seule l'étape courante du plan peut être clôturée (ordre strict).",
+            ));
+        }
+        let gate_ready = step.status == "waiting_human" && self.gate_resolved(&plan, &step)?;
+        if step.status != "active" && !gate_ready {
             return Err(PlannerError::new(
                 "step_not_active",
                 "Seule l'étape active du plan peut être clôturée.",
@@ -818,10 +825,26 @@ impl ActivePlannerStore {
             ));
         }
 
+        let reason_trimmed = reason.unwrap_or_default().trim();
+        if reason_trimmed.chars().count() < 10 {
+            return Err(PlannerError::invalid(
+                "Une raison d'au moins 10 caractères est obligatoire pour sauter une étape.",
+            ));
+        }
         if step.requires_human_gate && !self.gate_resolved(&plan, &step)? {
             return Err(PlannerError::new(
                 "human_gate_required",
                 "Cette étape exige une décision humaine résolue avant d'être sautée.",
+            ));
+        }
+        let has_mandatory_checks = step
+            .auto_checks
+            .iter()
+            .any(|check| check.kind != "non_empty_artifact");
+        if has_mandatory_checks && !self.gate_resolved(&plan, &step)? {
+            return Err(PlannerError::new(
+                "mandatory_step_cannot_be_skipped",
+                "Cette étape obligatoire (contrôles automatiques) ne peut pas être sautée sans décision humaine résolue.",
             ));
         }
 
@@ -833,11 +856,29 @@ impl ActivePlannerStore {
 
         step.completed_at_ms = Some(now);
 
-        step.last_error = clip(reason.unwrap_or_default(), 1000);
+        step.last_error = clip(reason_trimmed, 1000);
 
         step.updated_at_ms = now;
 
         self.save_step(&step)?;
+
+        let receipt = super::StepReceiptRecord {
+            receipt_id: uuid::Uuid::new_v4().to_string(),
+            plan_id: plan.plan_id.clone(),
+            step_id: step.step_id.clone(),
+            account_id: plan.account_id.clone(),
+            channel_id: plan.channel_id.clone(),
+            project_id: plan.project_id.clone(),
+            attempt_number: step.attempt_count.saturating_add(1),
+            agent_id: String::new(),
+            outcome: "skipped".to_owned(),
+            summary: format!("Étape {} sautée : {}", step.step_key, clip(reason_trimmed, 240)),
+            metrics: json!({ "reason": reason_trimmed }),
+            check_results: Vec::new(),
+            artifacts: Vec::new(),
+            created_at_ms: now,
+        };
+        self.insert_receipt(&receipt)?;
 
         if was_current {
             let steps = self.steps_for(&plan.plan_id)?;

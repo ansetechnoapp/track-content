@@ -2462,6 +2462,7 @@ mod tests {
             fps_num: 30,
             fps_den: 1,
             waveform_path: None,
+            source_path: None,
         });
         let tid = comp.tracks[0].track_id.clone();
         comp.video_clips.push(VideoClip {
@@ -2938,6 +2939,7 @@ mod tests {
             fps_num: 30,
             fps_den: 1,
             waveform_path: None,
+            source_path: None,
         });
         comp.assets.push(CompositionAsset {
             asset_id: "asset-a".to_string(),
@@ -2951,6 +2953,7 @@ mod tests {
             fps_num: 30,
             fps_den: 1,
             waveform_path: None,
+            source_path: None,
         });
         comp.tracks.push(crate::editing_studio::CompositionTrack {
             track_id: "track-a".to_string(),

@@ -355,6 +355,7 @@ fn extract_video_audio(
                 fps_num: 0,
                 fps_den: 0,
                 waveform_path: None,
+                source_path: None,
             };
             composition.assets.push(asset.clone());
             asset

@@ -3,6 +3,7 @@
   import AsyncView from '../AsyncView.svelte';
   import TabMedia from './TabMedia.svelte';
   import StudioPreviewStage from './StudioPreviewStage.svelte';
+  import { studioLiveSync } from '../../lib/studioLiveSync.svelte';
   import StudioInspector from './StudioInspector.svelte';
   import StudioTimelineStrip from './StudioTimelineStrip.svelte';
   import StudioSkillModals from './StudioSkillModals.svelte';
@@ -344,6 +345,33 @@
         class="studio-island"
         class:studio-col-hidden={compact && !timelineView && compactPane !== 'preview'}
       >
+        {#if studioLiveSync.recentActivityForActiveComp}
+          {@const act = studioLiveSync.recentActivityForActiveComp}
+          <div
+            role="status"
+            aria-live="polite"
+            style="display:flex;align-items:center;gap:8px;padding:4px 10px;background:var(--accent-soft);border-bottom:1px solid var(--separator);color:var(--text-primary);font-size:12px;"
+          >
+            <span>⚡ {act.agentLabel} · {act.summary} (rév. {act.revision})</span>
+            {#if act.focusTimecodeUs !== null}
+              <button
+                type="button"
+                style="margin-left:auto;background:var(--bg-surface);border:1px solid var(--separator);color:var(--accent);border-radius:4px;padding:2px 8px;font-size:11px;cursor:pointer;"
+                onclick={() => studioLiveSync.jumpToLastActivity()}
+              >
+                Voir ce passage
+              </button>
+            {/if}
+            <button
+              type="button"
+              aria-label="Fermer la notification"
+              style="background:transparent;border:none;color:var(--text-primary);cursor:pointer;padding:0 4px;font-size:14px;line-height:1;{act.focusTimecodeUs === null ? 'margin-left:auto;' : ''}"
+              onclick={() => studioLiveSync.dismissActivity()}
+            >
+              ×
+            </button>
+          </div>
+        {/if}
         <StudioPreviewStage expandedTimeline={timelineView} {rhythmView} />
       </section>
     {/if}

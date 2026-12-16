@@ -235,18 +235,62 @@ fn style_checks(step_key: &str, limits: &Thresholds) -> Vec<AutoCheckSpec> {
             json!([limits.target_lufs - 1.5, limits.target_lufs + 1.5]),
             &format!("LUFS dans {} ± 1,5", limits.target_lufs),
         )],
-        "stage_25d_and_motion_pass" => limits
-            .world_id
-            .iter()
-            .map(|world| {
-                check(
+        "idea_angle_selection" => vec![check(
+            "min_recent_niche_references",
+            "gte",
+            json!(3),
+            "Au moins 3 références récentes de la niche",
+        )],
+        "stage_25d_and_motion_pass" => {
+            let mut out = vec![check(
+                "min_motion_animations",
+                "gte",
+                json!(6),
+                "Au moins 6 clips animés distincts",
+            )];
+            if let Some(world) = limits.world_id.as_ref() {
+                out.push(check(
                     "has_world_applied",
                     "eq",
                     json!(world),
                     &format!("Monde {world} appliqué"),
-                )
-            })
-            .collect(),
+                ));
+            } else {
+                out.push(check(
+                    "has_world_applied",
+                    "exists",
+                    json!(true),
+                    "Monde visuel appliqué",
+                ));
+            }
+            out
+        }
+        "sfx_and_music_polish" => vec![check(
+            "min_audio_layers",
+            "gte",
+            json!(2),
+            "Au moins 2 pistes audio actives (Voix + Musique/SFX)",
+        )],
+        "pacing_and_style_self_audit" => vec![
+            check(
+                "preview_contact_sheet_clean",
+                "exists",
+                json!(true),
+                "Planche contact visuelle propre",
+            ),
+            check(
+                "max_static_span_sec",
+                "lte",
+                json!(limits.max_static_span_sec),
+                &format!("Plan statique ≤ {} s", limits.max_static_span_sec),
+            ),
+            check(
+                "zero_clip_overlap",
+                "eq",
+                json!(true),
+                "Aucun chevauchement de clips",
+            ),
+        ],
         _ => Vec::new(),
     }
 }

@@ -15,6 +15,7 @@ export interface ReferenceSlotState {
   loading: boolean;
   error: string | null;
   video: HTMLVideoElement | null;
+  youtubeSeekNonce: number;
 }
 
 class ComparisonState {
@@ -24,6 +25,7 @@ class ComparisonState {
   timelineHeight = $state(238);
 
   catalog = $state<ReferenceMediaCandidate[]>([]);
+  top3ReferenceIds = $state<string[]>([]);
   catalogLoading = $state(false);
   catalogError = $state<string | null>(null);
   importingSlot = $state<number | null>(null);
@@ -56,6 +58,7 @@ class ComparisonState {
       loading: false,
       error: null,
       video: null,
+      youtubeSeekNonce: 0,
     };
   }
 
@@ -140,6 +143,8 @@ class ComparisonState {
       );
       if (app.activeProject.projectId === projectId) {
         this.catalog = result.candidates ?? [];
+        this.top3ReferenceIds =
+          (result as { top3ReferenceIds?: string[] }).top3ReferenceIds ?? [];
       }
     } catch (error) {
       if (app.activeProject.projectId === projectId) {
@@ -147,6 +152,23 @@ class ComparisonState {
       }
     } finally {
       this.catalogLoading = false;
+    }
+  }
+
+  loadTop3NicheReferences(): void {
+    const ids = this.top3ReferenceIds;
+    if (!ids.length) return;
+    let loaded = 0;
+    for (let i = 0; i < Math.min(3, ids.length); i++) {
+      const candidate = this.catalog.find((c) => c.id === ids[i]);
+      if (candidate) {
+        this.setSlotSource(i, candidate);
+        loaded += 1;
+      }
+    }
+    if (loaded > 0) {
+      this.visibleCount = Math.max(this.visibleCount, Math.min(3, loaded));
+      this.focusedSlot = null;
     }
   }
 
@@ -202,6 +224,7 @@ class ComparisonState {
       const result = await bridge.call<{
         candidate: ReferenceMediaCandidate;
         candidates: ReferenceMediaCandidate[];
+        top3ReferenceIds?: string[];
       }>('studio.comparison.pick_import', {
         projectId: app.activeProject.projectId,
         compositionId: studio.activeCompId || undefined,
@@ -209,6 +232,10 @@ class ComparisonState {
       });
       this.setSlotSource(index, result.candidate);
       this.catalog = result.candidates ?? [];
+      const top3 = (result as { top3ReferenceIds?: string[] }).top3ReferenceIds;
+      if (top3) {
+        this.top3ReferenceIds = top3;
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (!message.toLowerCase().includes('annulé')) {
@@ -261,7 +288,14 @@ class ComparisonState {
 
   async playSlot(index: number): Promise<void> {
     const slot = this.slots[index];
-    if (!slot || !slot.source || !slot.video) return;
+    if (!slot || !slot.source) return;
+    if (slot.source.sourceType === 'youtube') {
+      slot.error = null;
+      slot.playing = true;
+      this.syncAudioMuteState();
+      return;
+    }
+    if (!slot.video) return;
     slot.error = null;
     const loopValid = this.isLoopValid(index);
     if (
@@ -339,6 +373,9 @@ class ComparisonState {
     const frameUs = Math.round((1_000_000 * Math.max(1, slot.source.fpsDen)) / Math.max(1, slot.source.fpsNum));
     const next = Math.max(0, Math.min(slot.source.durationUs, slot.playheadUs + delta * frameUs));
     slot.playheadUs = next;
+    if (slot.source.sourceType === 'youtube') {
+      slot.youtubeSeekNonce += 1;
+    }
     if (slot.video) {
       try {
         slot.video.currentTime = next / 1_000_000;

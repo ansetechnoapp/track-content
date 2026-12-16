@@ -10,6 +10,12 @@ mod code_artifacts_purge;
 mod code_artifacts_scanner;
 mod code_motion;
 mod composition;
+pub mod composition_asset_sync;
+#[allow(unused_imports)]
+pub use composition_asset_sync::{
+    AssetReplaceReport, AssetSyncItem, AssetSyncReport, replace_composition_asset_from_store,
+    sync_composition_assets_from_store,
+};
 mod composition_bake;
 mod composition_store;
 mod creative_system;
@@ -20,6 +26,12 @@ mod motion_template_builder;
 mod native_playback;
 pub(crate) use native_playback::{AudioMeterReadout, NativePlaybackEngine};
 pub mod peak_profile;
+pub mod preview_capture;
+#[allow(unused_imports)]
+pub use preview_capture::{
+    PreviewCaptureFrameInfo, PreviewCaptureOptions, PreviewCaptureReport,
+    capture_composition_preview_from_store,
+};
 mod reference_players;
 mod scene_detection;
 mod script_visuals;

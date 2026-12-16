@@ -66,10 +66,14 @@ export class BridgeClient {
     return this.status;
   }
 
-  mediaUrl(localPath: string): string {
+  mediaUrl(localPath: string, cacheKey?: string | number | null): string {
     if (!localPath) return '';
     const baseOrigin = this.rpcUrl.replace(/\/api\/rpc(?:\?.*)?$/, '');
-    return `${baseOrigin}/api/media?path=${encodeURIComponent(localPath)}&token=${encodeURIComponent(this.token)}`;
+    const versionParam =
+      cacheKey !== undefined && cacheKey !== null && String(cacheKey).length > 0
+        ? `&v=${encodeURIComponent(String(cacheKey))}`
+        : '';
+    return `${baseOrigin}/api/media?path=${encodeURIComponent(localPath)}&token=${encodeURIComponent(this.token)}${versionParam}`;
   }
 
   async uploadDroppedMedia<T = unknown>(

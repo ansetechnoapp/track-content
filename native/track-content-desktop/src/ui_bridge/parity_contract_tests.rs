@@ -320,6 +320,11 @@ mod tests {
             "schemas/workspace-lease-control-request.v1.schema.json",
             "resources/ui-v2/src/lib/workspaceLeases.svelte.ts",
             "resources/ui-v2/src/components/studio/ZoneLockShield.svelte",
+            "src/editing_studio/composition_asset_sync.rs",
+            "schemas/timeline-replace-asset-request.v1.schema.json",
+            "resources/ui-v2/src/lib/studioLiveSync.svelte.ts",
+            "src/editing_studio/preview_capture.rs",
+            "src/ui_v2/screenshot.rs",
         ];
         for rel in expected_paths {
             assert!(

@@ -268,6 +268,7 @@ pub fn discover_broll_sources(
                 fps_num: inspected.fps_num,
                 fps_den: inspected.fps_den.max(1),
                 waveform_path: None,
+                source_path: None,
             }
         };
         if asset.duration_us <= BROLL_SOURCE_MARGIN_US * 2 + 250_000 {
@@ -787,6 +788,7 @@ mod tests {
                 fps_num: 30,
                 fps_den: 1,
                 waveform_path: None,
+                source_path: None,
             },
             scene_change_times_us: Vec::new(),
             warning: None,

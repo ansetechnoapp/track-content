@@ -228,6 +228,21 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             editing_studio::timeline_import_asset(request_path)
         }
         [command, group, action, request_path]
+            if command == "editing-studio" && group == "timeline" && action == "replace-asset" =>
+        {
+            editing_studio::timeline_replace_asset(request_path)
+        }
+        [command, group, action, rest @ ..]
+            if command == "editing-studio" && group == "preview" && action == "capture" =>
+        {
+            editing_studio::preview_capture(rest)
+        }
+        [command, group, action, rest @ ..]
+            if command == "editing-studio" && group == "timeline" && action == "sync-assets" =>
+        {
+            editing_studio::timeline_sync_assets(rest)
+        }
+        [command, group, action, request_path]
             if command == "editing-studio" && group == "timeline" && action == "replace-missing-asset" =>
         {
             editing_studio::timeline_replace_missing_asset(request_path)

@@ -65,10 +65,13 @@ pub use timeline::{
     reorder_compositions as timeline_reorder_compositions, sequence as timeline_sequence,
     show as timeline_show,
 };
+pub use timeline_assets::preview_capture;
 pub use timeline_assets::{
     import_asset as timeline_import_asset,
     remove_asset as timeline_remove_asset,
+    replace_asset as timeline_replace_asset,
     replace_missing_asset as timeline_replace_missing_asset,
+    sync_assets as timeline_sync_assets,
     transfer_track as timeline_transfer_track,
 };
 
@@ -154,6 +157,9 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio timeline sequence <request.json>",
     "editing-studio timeline insert-media <request.json>",
     "editing-studio timeline import-asset <request.json>",
+    "editing-studio timeline replace-asset <request.json>",
+    "editing-studio timeline sync-assets <project-id> <composition-id> [--expected-revision <n>] [--match-by-name] [--dry-run]",
+    "editing-studio preview capture <project-id> <composition-id> [--timecode <sec> | --contact-sheet <N>] [--width <px>] [--out <path.png>]",
     "editing-studio timeline replace-missing-asset <request.json>",
     "editing-studio timeline remove-asset <request.json>",
     "editing-studio timeline transfer-track <request.json>",

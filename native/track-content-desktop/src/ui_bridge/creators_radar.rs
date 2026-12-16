@@ -21,6 +21,29 @@ pub fn dispatch(
         Err(error) => return Some(Err(rpc_error(error))),
     };
     let result = match method {
+        "creators.references.top3" => optional_string(params, &["channelId", "channel_id"])
+            .and_then(|channel_id| {
+                let count = params
+                    .get("count")
+                    .and_then(Value::as_u64)
+                    .map(|v| v as usize)
+                    .unwrap_or(3);
+                let window_days = params
+                    .get("windowDays")
+                    .or_else(|| params.get("window_days"))
+                    .and_then(Value::as_u64)
+                    .map(|v| v as u32)
+                    .unwrap_or(90);
+                crate::creators_radar::select_niche_reference_pack(
+                    &store,
+                    channel_id.as_deref().unwrap_or(""),
+                    count,
+                    window_days,
+                    240,
+                )
+                .map_err(rpc_error)
+                .and_then(to_json)
+            }),
         "creators.summary" => optional_string(params, &["channelId", "channel_id"])
             .and_then(|channel_id| {
                 store

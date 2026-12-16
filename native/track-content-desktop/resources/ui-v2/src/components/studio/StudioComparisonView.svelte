@@ -228,6 +228,16 @@
       </button>
     </div>
 
+    <button
+      type="button"
+      class="cmp-action"
+      disabled={comparison.top3ReferenceIds.length === 0}
+      use:tooltip={'Charger les 3 vidéos de référence récentes de la niche (YouTube sans téléchargement)'}
+      onclick={() => comparison.loadTop3NicheReferences()}
+    >
+      Top 3 Niche (YouTube)
+    </button>
+
     <div class="cmp-bar-spacer"></div>
 
     <button

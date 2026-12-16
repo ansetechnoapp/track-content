@@ -214,19 +214,31 @@ export interface RenderStatus {
 
 export type StudioViewOverrides = Record<string, Record<string, boolean>>;
 
-export type ReferenceMediaOrigin = 'project_references' | 'composition_assets';
+export type ReferenceMediaOrigin =
+  | 'project_references'
+  | 'composition_assets'
+  | 'niche_youtube_references';
 
 export interface ReferenceMediaCandidate {
   id: string;
   label: string;
   path: string;
-  sha256: string;
+  sha256?: string;
   durationUs: number;
   width: number;
   height: number;
   fpsNum: number;
   fpsDen: number;
   origin: ReferenceMediaOrigin;
+  sourceType?: 'local' | 'youtube';
+  youtubeVideoId?: string;
+  embedUrl?: string;
+  thumbnailUrl?: string;
+  creatorTitle?: string;
+  referenceTier?: string;
+  outlierRatio?: number;
+  publishedAtMs?: number;
+  recommendedRank?: number | null;
 }
 
 export interface ComparisonShareReceipt {

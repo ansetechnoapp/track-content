@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from '../../Icon.svelte';
   import { studio } from '../../../lib/studio.svelte';
+  import { studioLiveSync } from '../../../lib/studioLiveSync.svelte';
   import {
     framingModeForClip,
     isClipTrackLocked,
@@ -339,6 +340,19 @@
     {/if}
 
     {#if !compactMode}
+      <button
+        type="button"
+        class="stage-follow-btn"
+        class:active={studioLiveSync.isActivelyFollowing}
+        class:paused={studioLiveSync.pausedByUser && Boolean(studioLiveSync.recentActivityForActiveComp)}
+        aria-pressed={studioLiveSync.isActivelyFollowing}
+        title={studioLiveSync.isActivelyFollowing
+          ? 'Suit automatiquement les modifications de l’agent (cliquer pour désactiver)'
+          : 'Activer le suivi automatique des modifications de l’agent'}
+        onclick={() => studioLiveSync.toggleFollow()}
+      >
+        ◎ Suivre l’agent
+      </button>
       <div
         class="stage-quality-wrap"
         title="Qualité d’aperçu (n’affecte pas l’export final)"

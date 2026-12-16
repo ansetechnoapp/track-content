@@ -7,6 +7,27 @@ pub(crate) fn notify_composition_changed(
     revision: u64,
     deleted: bool,
 ) {
+    notify_composition_changed_with_focus(
+        project_id,
+        composition_id,
+        revision,
+        deleted,
+        None,
+        None,
+        None,
+    );
+}
+
+#[cfg(not(test))]
+pub(crate) fn notify_composition_changed_with_focus(
+    project_id: &str,
+    composition_id: &str,
+    revision: u64,
+    deleted: bool,
+    focus_timecode_us: Option<i64>,
+    summary: Option<&str>,
+    agent_label: Option<&str>,
+) {
     use std::io::{Read, Write};
     use std::net::{SocketAddr, TcpStream};
     use std::time::Duration;
@@ -38,15 +59,26 @@ pub(crate) fn notify_composition_changed(
         return;
     }
 
-    let body = serde_json::json!({
+    let mut payload_json = serde_json::json!({
         "event": "studio.composition.updated",
         "projectId": project_id,
         "compositionId": composition_id,
         "revision": revision,
         "deleted": deleted,
         "source": "cli",
-    })
-    .to_string();
+    });
+    if let Some(obj) = payload_json.as_object_mut() {
+        if let Some(tc) = focus_timecode_us {
+            obj.insert("focusTimecodeUs".to_owned(), serde_json::json!(tc));
+        }
+        if let Some(s) = summary.filter(|v| !v.trim().is_empty()) {
+            obj.insert("summary".to_owned(), serde_json::json!(s));
+        }
+        if let Some(a) = agent_label.filter(|v| !v.trim().is_empty()) {
+            obj.insert("agentLabel".to_owned(), serde_json::json!(a));
+        }
+    }
+    let body = payload_json.to_string();
 
     let addr = SocketAddr::from(([127, 0, 0, 1], port as u16));
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(100)) else {
@@ -71,6 +103,18 @@ pub(crate) fn notify_composition_changed(
     _composition_id: &str,
     _revision: u64,
     _deleted: bool,
+) {
+}
+
+#[cfg(test)]
+pub(crate) fn notify_composition_changed_with_focus(
+    _project_id: &str,
+    _composition_id: &str,
+    _revision: u64,
+    _deleted: bool,
+    _focus_timecode_us: Option<i64>,
+    _summary: Option<&str>,
+    _agent_label: Option<&str>,
 ) {
 }
 

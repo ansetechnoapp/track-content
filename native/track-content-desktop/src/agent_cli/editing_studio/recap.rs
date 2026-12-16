@@ -434,6 +434,7 @@ mod tests {
                 fps_num: 30,
                 fps_den: 1,
                 waveform_path: None,
+                source_path: None,
             });
             composition
                 .video_clips
