@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::catalog_sources::{
     collect_audio_sfx, collect_effects, collect_filters_worlds, collect_subprojects,
-    collect_templates_and_bricks, collect_text_styles,
+    collect_templates_and_bricks, collect_text_styles, collect_transitions,
 };
 use super::composition::{Composition, CompositionClipEffect, CompositionClipEffectKind};
 use super::stage_worlds::find_stage_world_preset;
@@ -22,6 +22,7 @@ use crate::workspace_hub::ChannelDna;
 pub enum CatalogDomain {
     TextStyles,
     Effects,
+    Transitions,
     FiltersWorlds,
     Templates,
     TemplateBricks,
@@ -34,6 +35,7 @@ impl CatalogDomain {
         match self {
             Self::TextStyles => "text_styles",
             Self::Effects => "effects",
+            Self::Transitions => "transitions",
             Self::FiltersWorlds => "filters_worlds",
             Self::Templates => "templates",
             Self::TemplateBricks => "template_bricks",
@@ -264,6 +266,9 @@ pub fn search_studio_catalog_with_context(
     if domain_filter.is_none() || domain_filter == Some("effects") {
         all.extend(collect_effects(favorites));
     }
+    if domain_filter.is_none() || domain_filter == Some("transitions") {
+        all.extend(collect_transitions(favorites));
+    }
     if domain_filter.is_none() || domain_filter == Some("filters_worlds") {
         all.extend(collect_filters_worlds(favorites));
     }
@@ -417,6 +422,49 @@ pub fn apply_catalog_item_to_composition(
         if let Some(t) = treatment {
             comp.text_audio.treatments.push(t);
         }
+        return Ok(());
+    }
+
+    if let Some(slug) = item_id.strip_prefix("subject:") {
+        let kind = super::subject_fx::SubjectFxKind::from_slug(slug)?;
+        let project_dir = super::proxies::resolve_canonical_project_dir(&comp.project_id).ok();
+        super::subject_fx::apply_subject_fx_in_comp(
+            comp,
+            kind,
+            clip_id,
+            None,
+            project_dir.as_deref(),
+        )?;
+        return Ok(());
+    }
+
+    if let Some(slug) = item_id.strip_prefix("transition:") {
+        let kind = super::visual_fx_ir::TransitionKind::from_slug(slug)?;
+        super::visual_fx_ir::upsert_transition_in_comp(
+            comp,
+            clip_id,
+            None,
+            kind,
+            kind.default_duration_us(),
+            start_us,
+        )?;
+        return Ok(());
+    }
+
+    if let Some(slug) = item_id.strip_prefix("lut:") {
+        let preset = super::visual_fx_ir::ColorLutPreset::from_slug(slug)?;
+        let grade = super::visual_fx_ir::ColorGradeSpec::from_lut_preset(preset);
+        super::visual_fx_ir::apply_grade_in_comp(comp, clip_id, grade)?;
+        return Ok(());
+    }
+
+    if let Some(slug) = item_id.strip_prefix("text_art:") {
+        super::text_art_presets::apply_text_art_preset(comp, slug, start_us)?;
+        return Ok(());
+    }
+
+    if let Some(slug) = item_id.strip_prefix("text_tpl:") {
+        super::text_art_presets::apply_editorial_text_template(comp, slug, start_us)?;
         return Ok(());
     }
 
@@ -632,5 +680,25 @@ mod tests {
             .expect("apply adjust");
         assert_eq!(comp.clip_effects.get(&tid).map(|v| v.len()).unwrap_or(0), 1);
         assert!(apply_catalog_item_to_composition(&mut comp, "unknown:xyz", None, None).is_err());
+    }
+
+    #[test]
+    fn search_has_no_duplicate_ids_and_templates_excludes_text_art() {
+        let all = search_studio_catalog(&StudioCatalogQuery::default()).expect("global search");
+        let mut seen = HashSet::new();
+        for item in &all.items {
+            assert!(seen.insert(item.id.clone()), "Duplicate catalog id: {}", item.id);
+        }
+        let tpls = search_studio_catalog(&StudioCatalogQuery {
+            domain: Some("templates".to_string()),
+            ..StudioCatalogQuery::default()
+        })
+        .expect("templates search");
+        assert!(
+            !tpls
+                .items
+                .iter()
+                .any(|i| i.id.starts_with("text_art:") || i.id.starts_with("text_tpl:"))
+        );
     }
 }

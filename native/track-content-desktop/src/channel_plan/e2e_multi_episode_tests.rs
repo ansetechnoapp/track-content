@@ -58,11 +58,22 @@ fn register_project(store: &ChannelPlanStore, project_id: &str) {
 }
 
 fn save_clean_composition(store: &ChannelPlanStore, project_id: &str) {
+    let frame_path = std::env::temp_dir().join("e2e-frame-1.png");
+    if !frame_path.exists() {
+        let png_1x1: &[u8] = &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+        let _ = std::fs::write(&frame_path, png_1x1);
+    }
     let mut comp = Composition::blank(project_id, "Montage E2E");
     comp.assets.push(CompositionAsset {
         asset_id: "asset-1".to_owned(),
         kind: CompositionAssetKind::Image,
-        path: "media/frame-1.png".to_owned(),
+        path: frame_path.to_string_lossy().into_owned(),
         name: "Frame 1".to_owned(),
         duration_us: 2_500_000,
         width: 1920,
@@ -73,17 +84,103 @@ fn save_clean_composition(store: &ChannelPlanStore, project_id: &str) {
         waveform_path: None,
         source_path: None,
     });
-    let track_id = comp.tracks[0].track_id.clone();
-    comp.image_clips.push(ImageClip {
-        clip_id: "clip-1".to_owned(),
-        asset_id: "asset-1".to_owned(),
-        track_id,
-        start_us: 0,
+    comp.assets.push(CompositionAsset {
+        asset_id: "asset-aud-1".to_owned(),
+        kind: CompositionAssetKind::Audio,
+        path: "media/voice-1.wav".to_owned(),
+        name: "Voice 1".to_owned(),
         duration_us: 2_500_000,
-        design_frame_id: None,
-        scene_id: None,
-        auto_timing: false,
+        width: 0,
+        height: 0,
+        sha256: "b".repeat(64),
+        fps_num: 30,
+        fps_den: 1,
+        waveform_path: None,
+        source_path: None,
     });
+    let track_id = comp.tracks[0].track_id.clone();
+    comp.tracks.push(serde_json::from_value(serde_json::json!({
+        "track_id": "Audio2",
+        "kind": "audio",
+        "name": "Audio 2",
+        "order": 2,
+        "muted": false,
+        "locked": false
+    })).unwrap());
+    comp.audio_clips.push(
+        serde_json::from_value(serde_json::json!({
+            "clip_id": "aud-2",
+            "asset_id": "asset-aud-1",
+            "track_id": "Audio2",
+            "kind": "music",
+            "start_us": 0,
+            "duration_us": 2_500_000,
+            "source_in_us": 0,
+            "gain": 0.5,
+            "fade_in_us": 0,
+            "fade_out_us": 0,
+            "muted": false,
+            "speed": 1.0,
+            "pan": 0.0
+        }))
+        .unwrap(),
+    );
+    for i in 1..=6 {
+        let clip_id = format!("clip-{i}");
+        comp.image_clips.push(ImageClip {
+            clip_id: clip_id.clone(),
+            asset_id: "asset-1".to_owned(),
+            track_id: track_id.clone(),
+            start_us: (i as i64 - 1) * 500_000,
+            duration_us: 500_000,
+            design_frame_id: None,
+            scene_id: None,
+            auto_timing: false,
+        });
+        comp.keyframes.push(crate::editing_studio::CompositionKeyframe {
+            keyframe_id: format!("kf-{i}-a"),
+            clip_id: clip_id.clone(),
+            property: crate::editing_studio::AnimationProperty::ScaleX,
+            frame: 0,
+            value: 1.0,
+            interpolation: crate::editing_studio::KeyframeInterpolation::default(),
+        });
+        comp.keyframes.push(crate::editing_studio::CompositionKeyframe {
+            keyframe_id: format!("kf-{i}-b"),
+            clip_id,
+            property: crate::editing_studio::AnimationProperty::ScaleX,
+            frame: 10,
+            value: 1.15,
+            interpolation: crate::editing_studio::KeyframeInterpolation::default(),
+        });
+    }
+    comp.tracks.push(serde_json::from_value(serde_json::json!({
+        "track_id": "Audio",
+        "kind": "audio",
+        "name": "Audio 1",
+        "order": 1,
+        "muted": false,
+        "locked": false
+    })).unwrap());
+    comp.audio_clips.push(
+        serde_json::from_value(serde_json::json!({
+            "clip_id": "aud-1",
+            "asset_id": "asset-aud-1",
+            "track_id": "Audio",
+            "kind": "voiceover",
+            "start_us": 0,
+            "duration_us": 2_500_000,
+            "source_in_us": 0,
+            "gain": 1.0,
+            "fade_in_us": 0,
+            "fade_out_us": 0,
+            "muted": false,
+            "speed": 1.0,
+            "pan": 0.0
+        }))
+        .unwrap(),
+    );
+
     comp.stage_world = Some(StageWorldConfig {
         world_id: "noir_investigation".to_owned(),
         background_hex: "#101010".to_owned(),

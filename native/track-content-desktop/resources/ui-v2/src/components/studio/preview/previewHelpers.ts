@@ -165,6 +165,8 @@ export function computeClipEffectsStyle(
         filters.push(`contrast(${(1 + (k - 0.5) * 1.2).toFixed(2)})`);
       } else if (kind === 'saturation' || kind === 'saturate' || kind === 'colorboost') {
         filters.push(`saturate(${(k * 2).toFixed(2)})`);
+      } else if (kind === 'coloradjust') {
+        filters.push(`contrast(${(1 + k * 0.16).toFixed(2)}) saturate(${(1 + k * 0.18).toFixed(2)})`);
       } else if (kind === 'grayscale' || kind === 'monochrome' || kind === 'blackandwhite') {
         filters.push(`grayscale(${k.toFixed(2)})`);
       } else if (kind === 'sepia' || kind === 'warm' || kind === 'warmth' || kind === 'vintage') {

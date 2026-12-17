@@ -678,6 +678,9 @@
       canvasBackgroundColors,
       clipVisualVariations,
       clipEffects,
+      clipTransitions: first(source, "clipTransitions", "clip_transitions", []) || [],
+      clipColorGrades: first(source, "clipColorGrades", "clip_color_grades", {}) || {},
+      adjustmentLayers: first(source, "adjustmentLayers", "adjustment_layers", []) || [],
       clipBlendModes,
       clipMasks,
       stageActions,
@@ -1858,8 +1861,92 @@
     }
   }
 
-  function applyClipEffects(PIXI, sprite, clip, currentComposition) {
+  // visual_fx_ir.v1 — Self-contained IR evaluator for export parity
+  const VISUAL_FX_IR_TRANSITION_KINDS = [
+    "cross_dissolve",
+    "dip_to_black",
+    "dip_to_white",
+    "slide_left",
+    "slide_right",
+    "wipe_left",
+    "zoom_in",
+    "blur_dissolve",
+  ];
+  const VISUAL_FX_IR_LUT_PRESETS = {
+    doc_neutral: { contrast: 0.06, saturation: 0.04, highlights: 0.04 },
+    warm_cinema: { exposure: 0.04, contrast: 0.18, saturation: 0.12, temperature: 0.28, shadows: -0.08, vignette: 0.22 },
+    cold_tech: { contrast: 0.14, saturation: -0.1, temperature: -0.32, highlights: 0.1, vignette: 0.12 },
+    noir_contrast: { exposure: -0.06, contrast: 0.42, saturation: -0.78, shadows: -0.22, vignette: 0.38 },
+    teal_orange: { contrast: 0.22, saturation: 0.18, temperature: 0.16, highlights: 0.12, shadows: -0.14, vignette: 0.2 },
+    vintage_press: { exposure: 0.03, contrast: 0.1, saturation: -0.34, temperature: 0.22, vignette: 0.28, fade: 0.18 },
+    clean_bright: { exposure: 0.14, contrast: 0.08, saturation: 0.1, highlights: 0.16, shadows: 0.14 },
+    bw_archive: { contrast: 0.28, saturation: -1.0, vignette: 0.24, fade: 0.12 },
+  };
+
+  function evaluateVisualFxGradeAtTime(comp, clipId, timeUs) {
+    if (!comp) return null;
+    const grades = comp.clipColorGrades || comp.clip_color_grades || {};
+    const base = grades[clipId] || null;
+    const layers = (comp.adjustmentLayers || comp.adjustment_layers || []).filter(
+      (l) => l && l.enabled !== false && timeUs >= (l.start_us ?? l.startUs ?? 0) && timeUs < (l.start_us ?? l.startUs ?? 0) + (l.duration_us ?? l.durationUs ?? 0)
+    );
+    if (!base && layers.length === 0) return null;
+    const acc = {
+      exposure: 0,
+      contrast: 0,
+      saturation: 0,
+      temperature: 0,
+      highlights: 0,
+      shadows: 0,
+      vignette: 0,
+      fade: 0,
+    };
+    if (base) {
+      const k = Math.max(0, Math.min(1, Number(base.intensity ?? 1)));
+      for (const key of Object.keys(acc)) acc[key] += Number(base[key] || 0) * k;
+    }
+    for (const layer of layers) {
+      const g = layer.grade || {};
+      const k = Math.max(0, Math.min(1, Number(g.intensity ?? 1)));
+      for (const key of Object.keys(acc)) {
+        if (key === "vignette" || key === "fade") {
+          acc[key] = Math.max(acc[key], Number(g[key] || 0) * k);
+        } else {
+          acc[key] += Number(g[key] || 0) * k;
+        }
+      }
+    }
+    return acc;
+  }
+
+  function evaluateVisualFxTransitionAtTime(comp, clipId, timeUs) {
+    if (!comp) return null;
+    const transitions = comp.clipTransitions || comp.clip_transitions || [];
+    for (const tr of transitions) {
+      const fromId = tr.from_clip_id ?? tr.fromClipId;
+      const toId = tr.to_clip_id ?? tr.toClipId;
+      if (fromId !== clipId && toId !== clipId) continue;
+      const kind = String(tr.kind || "cross_dissolve");
+      if (!VISUAL_FX_IR_TRANSITION_KINDS.includes(kind)) continue;
+      const dur = Math.max(200000, Number(tr.duration_us ?? tr.durationUs ?? 500000));
+      const allClips = [...(comp.videoClips || comp.video_clips || []), ...(comp.imageClips || comp.image_clips || [])];
+      const fromClip = allClips.find((c) => (c.id || c.clip_id) === fromId);
+      const toClip = allClips.find((c) => (c.id || c.clip_id) === toId);
+      if (!fromClip || !toClip) continue;
+      const cutUs = (fromClip.startUs ?? fromClip.start_us ?? 0) + (fromClip.durationUs ?? fromClip.duration_us ?? 0);
+      const half = dur / 2;
+      if (timeUs < cutUs - half || timeUs > cutUs + half) continue;
+      const p = Math.max(0, Math.min(1, (timeUs - (cutUs - half)) / dur));
+      const isIncoming = toId === clipId;
+      return { kind, progress: p, isIncoming };
+    }
+    return null;
+  }
+
+  function applyClipEffects(PIXI, sprite, clip, currentComposition, timeUs = 0) {
     const effects = currentComposition.clipEffects[clip.id] || [];
+    const fxGrade = evaluateVisualFxGradeAtTime(currentComposition, clip.id, timeUs);
+    const fxTr = evaluateVisualFxTransitionAtTime(currentComposition, clip.id, timeUs);
     const lookEnabled = currentComposition.clipVisualVariations?.[clip.id]?.subtle_look === true
       || clip.visualVariations?.subtle_look === true;
     const blendMode = ({
@@ -1871,15 +1958,42 @@
       lighten: "max",
     })[String(currentComposition.clipBlendModes?.[clip.id] || "normal")] || "normal";
     if (sprite.blendMode !== blendMode) sprite.blendMode = blendMode;
+    if (fxTr) {
+      const p = fxTr.progress;
+      const inc = fxTr.isIncoming;
+      if (fxTr.kind === "cross_dissolve") sprite.alpha *= inc ? p : 1 - p;
+      else if (fxTr.kind === "dip_to_black" || fxTr.kind === "dip_to_white") {
+        sprite.alpha *= inc ? (p >= 0.5 ? 1 : 0) : (p < 0.5 ? 1 : 0);
+      } else if (fxTr.kind === "slide_left") {
+        sprite.x += ((inc ? 1 - p : -p) * (currentComposition.width || 1920));
+      } else if (fxTr.kind === "slide_right") {
+        sprite.x += ((inc ? -(1 - p) : p) * (currentComposition.width || 1920));
+      } else if (fxTr.kind === "zoom_in") {
+        const s = inc ? 0.85 + 0.15 * p : 1 + 0.2 * p;
+        sprite.scale.set(sprite.scale.x * s, sprite.scale.y * s);
+        sprite.alpha *= inc ? p : 1 - p;
+      } else if (fxTr.kind === "blur_dissolve") {
+        sprite.alpha *= inc ? p : 1 - p;
+      }
+    }
     const maskSpec = currentComposition.clipMasks?.[clip.id] || null;
     const signature = [
       lookEnabled ? "look" : "",
       maskSpec ? JSON.stringify(maskSpec) : "",
+      fxGrade ? JSON.stringify(fxGrade) : "",
+      fxTr ? `${fxTr.kind}:${fxTr.progress.toFixed(2)}` : "",
       ...effects.map((effect) => `${effect.id}:${effect.kind}:${effect.intensity}:${effect.enabled}`),
     ].join("|");
     if (sprite.__tcEffectSignature === signature) return;
     for (const oldFilter of sprite.filters || []) oldFilter.destroy?.();
     const filters = [];
+    if (fxGrade) {
+      const cm = new PIXI.ColorMatrixFilter();
+      if (Math.abs(fxGrade.exposure) > 0.01) cm.brightness(1 + fxGrade.exposure * 0.45, true);
+      if (Math.abs(fxGrade.contrast) > 0.01) cm.contrast(fxGrade.contrast * 0.5, true);
+      if (Math.abs(fxGrade.saturation) > 0.01) cm.saturate(fxGrade.saturation, true);
+      filters.push(cm);
+    }
     let dropShadowIntensity = 0;
     let glowIntensity = 0;
     let vignetteIntensity = 0;

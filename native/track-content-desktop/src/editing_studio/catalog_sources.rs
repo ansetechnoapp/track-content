@@ -67,11 +67,92 @@ pub(super) fn collect_text_styles(favorites: &HashSet<String>) -> Vec<StudioCata
             });
         }
     }
+
+    for preset in super::text_art_presets::text_art_catalog() {
+        let id = format!("text_art:{}", preset.slug);
+        out.push(StudioCatalogItem {
+            id: id.clone(),
+            domain: CatalogDomain::TextStyles.as_str().to_string(),
+            category: "Effets ART".to_string(),
+            title: preset.label.to_string(),
+            subtitle: preset.description.to_string(),
+            tags: vec!["texte".into(), "art".into(), preset.slug.to_string()],
+            aspect_ratio: None,
+            slot_count: Some(1),
+            duration_sec: Some(3.0),
+            license: "local_builtin".to_string(),
+            favorite: favorites.contains(&id),
+            niche_score: 0,
+            niche_matched: false,
+            preview_style: json!({
+                "colorHex": preset.color_hex,
+                "bgHex": preset.bg_hex.unwrap_or("#111827"),
+                "borderHex": preset.frame_hex.unwrap_or("#475569"),
+                "pill": "ART"
+            }),
+        });
+    }
+
+    for tpl in super::text_art_presets::text_editorial_templates() {
+        let id = format!("text_tpl:{}", tpl.slug);
+        out.push(StudioCatalogItem {
+            id: id.clone(),
+            domain: CatalogDomain::TextStyles.as_str().to_string(),
+            category: "Modèles éditoriaux".to_string(),
+            title: tpl.label.to_string(),
+            subtitle: tpl.description.to_string(),
+            tags: vec!["texte".into(), "modele".into(), "editorial".into(), tpl.slug.to_string()],
+            aspect_ratio: None,
+            slot_count: Some(2),
+            duration_sec: Some(4.0),
+            license: "local_builtin".to_string(),
+            favorite: favorites.contains(&id),
+            niche_score: 0,
+            niche_matched: false,
+            preview_style: json!({
+                "colorHex": tpl.primary_color,
+                "bgHex": tpl.bg_hex,
+                "borderHex": tpl.accent_hex,
+                "pill": "MODÈLE"
+            }),
+        });
+    }
+
     out
 }
 
+pub(super) fn collect_transitions(favorites: &HashSet<String>) -> Vec<StudioCatalogItem> {
+    super::visual_fx_ir::TransitionKind::all()
+        .iter()
+        .map(|kind| {
+            let id = format!("transition:{}", kind.slug());
+            StudioCatalogItem {
+                id: id.clone(),
+                domain: CatalogDomain::Transitions.as_str().to_string(),
+                category: kind.category().to_string(),
+                title: kind.label_fr().to_string(),
+                subtitle: format!("Transition {} ({:.2} s)", kind.category(), kind.default_duration_us() as f64 / 1_000_000.0),
+                tags: vec!["transition".into(), "cut".into(), kind.slug().to_string(), kind.category().to_lowercase()],
+                aspect_ratio: None,
+                slot_count: Some(2),
+                duration_sec: Some(kind.default_duration_us() as f64 / 1_000_000.0),
+                license: "local_builtin".to_string(),
+                favorite: favorites.contains(&id),
+                niche_score: 0,
+                niche_matched: false,
+                preview_style: json!({
+                    "colorHex": "#F8FAFC",
+                    "bgHex": "#1E293B",
+                    "borderHex": "#38BDF8",
+                    "pill": kind.category().to_uppercase()
+                }),
+            }
+        })
+        .collect()
+}
+
 pub(super) fn collect_effects(favorites: &HashSet<String>) -> Vec<StudioCatalogItem> {
-    CompositionClipEffectKind::ALL
+    let mut out: Vec<StudioCatalogItem> = CompositionClipEffectKind::ALL
         .iter()
         .map(|kind| {
             let (slug, cat, title, sub, bg, border, pill) = match kind {
@@ -101,11 +182,64 @@ pub(super) fn collect_effects(favorites: &HashSet<String>) -> Vec<StudioCatalogI
                 preview_style: json!({ "colorHex": "#F8FAFC", "bgHex": bg, "borderHex": border, "pill": pill }),
             }
         })
-        .collect()
+        .collect();
+    for (slug, title, subtitle) in [
+        ("hand_drawn_outline", "Dessin à la main", "Contour sujet ONNX + halo contrasté"),
+        ("edge_sparkle", "Scintillement du bord", "Lueur douce calibrée sur le sujet"),
+        ("polaroid_popout", "Polaroid pop-out", "Cadre arrondi sur sujet + ombre + zoom"),
+        ("behind_people", "Texte derrière le sujet", "Place le titre derrière le personnage"),
+    ] {
+        let id = format!("subject:{slug}");
+        out.push(StudioCatalogItem {
+            id: id.clone(),
+            domain: CatalogDomain::Effects.as_str().to_string(),
+            category: "Sujet & Corps".to_string(),
+            title: title.to_string(),
+            subtitle: subtitle.to_string(),
+            tags: vec!["sujet".into(), "onnx".into(), "masque".into(), "detourage".into(), slug.to_string()],
+            aspect_ratio: None,
+            slot_count: Some(1),
+            duration_sec: None,
+            license: "local_builtin".to_string(),
+            favorite: favorites.contains(&id),
+            niche_score: 0,
+            niche_matched: false,
+            preview_style: json!({ "colorHex": "#F8FAFC", "bgHex": "#0F172A", "borderHex": "#22D3EE", "pill": "SUJET" }),
+        });
+    }
+    out
 }
 
 pub(super) fn collect_filters_worlds(favorites: &HashSet<String>) -> Vec<StudioCatalogItem> {
-    let mut out: Vec<StudioCatalogItem> = stage_world_catalog()
+    let mut out: Vec<StudioCatalogItem> = super::visual_fx_ir::ColorLutPreset::all()
+        .iter()
+        .map(|preset| {
+            let id = format!("lut:{}", preset.slug());
+            StudioCatalogItem {
+                id: id.clone(),
+                domain: CatalogDomain::FiltersWorlds.as_str().to_string(),
+                category: "Filtres & LUTs".to_string(),
+                title: preset.label_fr().to_string(),
+                subtitle: format!("LUT couleur · {}", preset.category()),
+                tags: vec!["lut".into(), "filtre".into(), "grade".into(), preset.slug().to_string()],
+                aspect_ratio: None,
+                slot_count: Some(1),
+                duration_sec: None,
+                license: "local_builtin".to_string(),
+                favorite: favorites.contains(&id),
+                niche_score: 0,
+                niche_matched: false,
+                preview_style: json!({
+                    "colorHex": "#F8FAFC",
+                    "bgHex": "#0F172A",
+                    "borderHex": "#F59E0B",
+                    "pill": "LUT"
+                }),
+            }
+        })
+        .collect();
+
+    out.extend(stage_world_catalog()
         .into_iter()
         .map(|w| {
             let slug = w.world_id.to_lowercase();
@@ -127,7 +261,7 @@ pub(super) fn collect_filters_worlds(favorites: &HashSet<String>) -> Vec<StudioC
                 preview_style: json!({ "colorHex": "#F8FAFC", "bgHex": w.config.background_hex, "borderHex": "#38BDF8", "pill": "WORLD" }),
             }
         })
-        .collect();
+        .collect::<Vec<_>>());
 
     let looks = [
         ("adjust:contrast_doc", "Contraste Doc", "Contraste net pour reportage", "#18181B", "#E4E4E7"),
@@ -273,6 +407,7 @@ pub(super) fn collect_templates_and_bricks(
             });
         }
     }
+
     out
 }
 

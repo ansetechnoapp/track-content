@@ -394,3 +394,72 @@ pub fn rollback_checkpoint_with_store(
 ) -> LeaseResult<Value> {
     rollback_in(db_path, account_id, checkpoint_id, confirm, studio)
 }
+
+pub fn find_latest_active_checkpoint_for_composition(
+    db_path: Option<&Path>,
+    project_id: &str,
+    composition_id: &str,
+) -> LeaseResult<Option<String>> {
+    let conn = open_connection(db_path)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT checkpoint_id FROM lease_rollback_checkpoints
+             WHERE project_id = ?1 AND composition_id = ?2 AND rolled_back = 0
+             ORDER BY created_at_ms DESC LIMIT 1",
+        )
+        .map_err(|e| LeaseError::invalid_input(e.to_string()))?;
+    let mut rows = stmt
+        .query(rusqlite::params![project_id, composition_id])
+        .map_err(|e| LeaseError::invalid_input(e.to_string()))?;
+    if let Some(row) = rows.next().map_err(|e| LeaseError::invalid_input(e.to_string()))? {
+        let id: String = row.get(0).map_err(|e| LeaseError::invalid_input(e.to_string()))?;
+        return Ok(Some(id));
+    }
+    Ok(None)
+}
+
+pub fn load_checkpoint_before_composition(
+    db_path: Option<&Path>,
+    checkpoint_id: &str,
+) -> LeaseResult<(LeaseRollbackCheckpointSummary, crate::editing_studio::Composition)> {
+    let conn = open_connection(db_path)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT checkpoint_id, lease_id, owner_id, owner_label, project_id, composition_id, task_summary, before_revision, after_revision, before_payload_json, rolled_back, created_at_ms
+             FROM lease_rollback_checkpoints WHERE checkpoint_id = ?1",
+        )
+        .map_err(|e| LeaseError::invalid_input(e.to_string()))?;
+    let row = stmt
+        .query_row(rusqlite::params![checkpoint_id], |r| {
+            let before_json: String = r.get(9)?;
+            let summary = LeaseRollbackCheckpointSummary {
+                checkpoint_id: r.get(0)?,
+                lease_id: r.get(1)?,
+                owner_id: r.get(2)?,
+                owner_label: r.get(3)?,
+                project_id: r.get(4)?,
+                composition_id: r.get(5)?,
+                task_summary: r.get(6)?,
+                before_revision: r.get::<_, i64>(7)? as u64,
+                after_revision: r.get::<_, i64>(8)? as u64,
+                rolled_back: r.get::<_, i64>(10)? != 0,
+                created_at_ms: r.get(11)?,
+            };
+            Ok((summary, before_json))
+        })
+        .map_err(|_| LeaseError::not_found(checkpoint_id))?;
+    let comp: crate::editing_studio::Composition = serde_json::from_str(&row.1)
+        .map_err(|e| LeaseError::invalid_input(format!("JSON checkpoint invalide: {e}")))?;
+    Ok((row.0, comp))
+}
+
+pub fn mark_checkpoint_accepted(db_path: Option<&Path>, checkpoint_id: &str) -> LeaseResult<bool> {
+    let conn = open_connection(db_path)?;
+    let updated = conn
+        .execute(
+            "UPDATE lease_rollback_checkpoints SET rolled_back = 1 WHERE checkpoint_id = ?1",
+            rusqlite::params![checkpoint_id],
+        )
+        .map_err(|e| LeaseError::invalid_input(e.to_string()))?;
+    Ok(updated > 0)
+}

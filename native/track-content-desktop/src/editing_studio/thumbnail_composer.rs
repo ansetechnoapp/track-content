@@ -103,6 +103,10 @@ pub struct ThumbnailExportRequest {
     pub accent_color_hex: Option<String>,
     #[serde(default)]
     pub dry_run: bool,
+    #[serde(default)]
+    pub cutout_subject: bool,
+    #[serde(default)]
+    pub cutout_outline_hex: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -117,6 +121,8 @@ pub struct ThumbnailExportResult {
     pub sha256: String,
     pub preset: Option<String>,
     pub world_id: Option<String>,
+    #[serde(default)]
+    pub subject_cutout_backend: Option<String>,
 }
 
 fn check_f32(val: f32, min: f32, max: f32, label: &str) -> Result<(), String> {
@@ -469,9 +475,11 @@ pub fn export_thumbnail_to_dir(
             sha256: String::new(),
             preset: req.preset.clone(),
             world_id: req.world_id.clone(),
+            subject_cutout_backend: None,
         });
     }
 
+    let mut subject_cutout_backend: Option<String> = None;
     let mut rgba = if has_b64 {
         let bytes = decode_base64_bounded(
             req.image_data_base64.as_deref().unwrap_or_default(),
@@ -500,6 +508,15 @@ pub fn export_thumbnail_to_dir(
             buf = image::imageops::blur(&buf, req.background_blur_px * 0.6);
         }
         apply_headless_grading(&mut buf, req);
+        if req.cutout_subject {
+            let mask_res = crate::editing_studio::subject_mask::extract_subject_mask(p, 0, None)?;
+            let cutout_img = image::open(&mask_res.cutout_path)
+                .map_err(|e| format!("Lecture cutout ONNX impossible : {e}"))?
+                .resize_to_fill(req.width, req.height, FilterType::Lanczos3)
+                .to_rgba8();
+            image::imageops::overlay(&mut buf, &cutout_img, 0, 0);
+            subject_cutout_backend = Some(mask_res.backend);
+        }
         buf
     };
 
@@ -541,6 +558,7 @@ pub fn export_thumbnail_to_dir(
         sha256,
         preset: req.preset.clone(),
         world_id: req.world_id.clone(),
+        subject_cutout_backend,
     })
 }
 
@@ -615,6 +633,8 @@ mod tests {
             badge: Some("ENQUETE".to_owned()),
             accent_color_hex: Some("#facc15".to_owned()),
             dry_run: false,
+            cutout_subject: false,
+            cutout_outline_hex: None,
         }
     }
 
@@ -716,6 +736,24 @@ mod tests {
         assert_eq!(written.width(), 640);
         assert_eq!(written.height(), 360);
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn thumbnail_export_with_cutout_subject_sets_backend_and_writes_png() {
+        let root = std::env::temp_dir().join("tc_thumb_cutout_test");
+        let _ = fs::create_dir_all(&root);
+        let src_path = root.join("subject.png");
+        let src_img = RgbaImage::from_pixel(64, 64, image::Rgba([220, 80, 40, 255]));
+        src_img.save(&src_path).expect("save src");
+
+        let mut req = base_req();
+        req.source_image_path = Some(src_path.display().to_string());
+        req.cutout_subject = true;
+        req.format = "png".to_owned();
+        let res = export_thumbnail_to_dir(&req, &root, false).expect("export with cutout");
+        assert!(res.subject_cutout_backend.is_some());
+        assert!(Path::new(&res.output_path).is_file());
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -6,7 +6,8 @@ use crate::ui_bridge::{
     protocol::PushEvent,
     render_controller, studio_assets, studio_audio, studio_catalog, studio_comparison, studio_data,
     studio_frame_review, studio_motion_ops, studio_rhythm, studio_stage_ops, studio_text_audio,
-    studio_timeline_ops, studio_video_review, studio_visuals, studio_voice, studio_x4_ops, workspace_data,
+    studio_timeline_ops, studio_video_review, studio_visuals, studio_voice, studio_x4_ops,
+    studio_x5_ops, studio_x6_ops, studio_x7_ops, workspace_data,
 };
 use serde_json::{Value, json};
 
@@ -30,6 +31,37 @@ pub(super) fn dispatch(
             || m.starts_with("studio.transcript.") =>
         {
             if let Some(res) = studio_x4_ops::dispatch(m, pid, params, events) {
+                res
+            } else {
+                return None;
+            }
+        }
+        m if m.starts_with("studio.visual_fx_ir.")
+            || m.starts_with("studio.transitions.")
+            || m.starts_with("studio.grade.")
+            || m.starts_with("studio.adjustment_layer.") =>
+        {
+            if let Some(res) = studio_x5_ops::dispatch(m, pid, params, events) {
+                res
+            } else {
+                return None;
+            }
+        }
+        m if m.starts_with("studio.subject_mask.")
+            || m.starts_with("studio.subject_fx.")
+            || m.starts_with("studio.auto_reframe.") =>
+        {
+            if let Some(res) = studio_x6_ops::dispatch(m, pid, params, events) {
+                res
+            } else {
+                return None;
+            }
+        }
+        m if m.starts_with("studio.timeline_diff.")
+            || m.starts_with("studio.intellisearch.")
+            || m.starts_with("studio.retention.") =>
+        {
+            if let Some(res) = studio_x7_ops::dispatch(m, pid, params, events) {
                 res
             } else {
                 return None;

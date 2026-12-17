@@ -683,3 +683,130 @@ fn agent_registry_integrity_and_zero_egui_leak() {
         "shortcuts.rs ne doit contenir aucune occurrence de 'wants_keyboard_input'"
     );
 }
+
+#[test]
+fn search_discovers_x6_subject_mask_behind_people_and_auto_reframe() {
+    use crate::agent_registry::search::SearchQuery;
+    let ctx = RuntimeContext::default();
+    let detourage = execute_search(
+        &SearchQuery {
+            query: "detourage".to_string(),
+            limit: 10,
+            ..SearchQuery::default()
+        },
+        &ctx,
+    );
+    let det_ids: Vec<&str> = detourage["results"]
+        .as_array()
+        .map(|arr| arr.iter().filter_map(|r| r["descriptor"]["id"].as_str()).collect())
+        .unwrap_or_default();
+    assert!(
+        det_ids.contains(&"cli.editing_studio.subject_mask.extract")
+            || det_ids.contains(&"cli.editing_studio.subject_mask.probe"),
+        "detourage must discover subject_mask, got: {det_ids:?}"
+    );
+
+    let behind = execute_search(
+        &SearchQuery {
+            query: "behind people".to_string(),
+            limit: 10,
+            ..SearchQuery::default()
+        },
+        &ctx,
+    );
+    let behind_ids: Vec<&str> = behind["results"]
+        .as_array()
+        .map(|arr| arr.iter().filter_map(|r| r["descriptor"]["id"].as_str()).collect())
+        .unwrap_or_default();
+    assert!(
+        behind_ids.contains(&"cli.editing_studio.subject_fx.apply"),
+        "behind people must discover subject_fx.apply, got: {behind_ids:?}"
+    );
+
+    let shorts = execute_search(
+        &SearchQuery {
+            query: "shorts 9:16".to_string(),
+            limit: 10,
+            ..SearchQuery::default()
+        },
+        &ctx,
+    );
+    let shorts_ids: Vec<&str> = shorts["results"]
+        .as_array()
+        .map(|arr| arr.iter().filter_map(|r| r["descriptor"]["id"].as_str()).collect())
+        .unwrap_or_default();
+    assert!(
+        shorts_ids.contains(&"cli.editing_studio.auto_reframe.run"),
+        "shorts 9:16 must discover auto_reframe.run, got: {shorts_ids:?}"
+    );
+}
+
+#[test]
+fn zero_isolated_tools_contract() {
+    use crate::agent_registry::search::SearchQuery;
+    use std::path::PathBuf;
+
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let repo_root = manifest.parent().and_then(|p| p.parent()).expect("repo root");
+    let report = super::tool_governance::audit_governed_tools(repo_root)
+        .expect("audit_governed_tools should succeed");
+    assert!(report.total_tools_scanned > 0);
+    assert!(
+        report.unclassified_files.is_empty(),
+        "Unclassified tools: {:?}",
+        report.unclassified_files
+    );
+    assert!(
+        report.broken_parent_links.is_empty(),
+        "Broken parent links: {:?}",
+        report.broken_parent_links
+    );
+
+    let reg = super::registry();
+    for module in crate::tool_catalog::MODULES {
+        for script_id in crate::tool_catalog::available_script_ids(module.id) {
+            assert!(
+                reg.iter().any(|d| {
+                    d.id == *script_id
+                        || d.id.ends_with(script_id)
+                        || d.id.contains(&script_id.replace('-', "_"))
+                }),
+                "tool_catalog script '{script_id}' from module '{}' missing from agent_registry",
+                module.id
+            );
+        }
+    }
+
+    let ctx = RuntimeContext::default();
+    for (q, expected_sub) in [
+        ("detourage", "subject_mask"),
+        ("shorts 9:16", "auto_reframe"),
+        ("behind people", "subject_fx"),
+        ("sous-titres whisper", "captions"),
+        ("bruitage sfx", "sfx"),
+        ("transition cut", "transitions"),
+        ("lut couleur", "grade"),
+        ("droit auteur monetisation", "copyright"),
+        ("diff timeline agent", "timeline_diff"),
+        ("recherche multi-projets", "intellisearch"),
+        ("score retention", "retention"),
+        ("miniature youtube", "thumbnail"),
+    ] {
+        let res = execute_search(
+            &SearchQuery {
+                query: q.to_string(),
+                limit: 10,
+                ..SearchQuery::default()
+            },
+            &ctx,
+        );
+        let ids: Vec<&str> = res["results"]
+            .as_array()
+            .map(|arr| arr.iter().filter_map(|r| r["descriptor"]["id"].as_str()).collect())
+            .unwrap_or_default();
+        assert!(
+            ids.iter().any(|id| id.contains(expected_sub)),
+            "Query '{q}' must match '{expected_sub}', got: {ids:?}"
+        );
+    }
+}

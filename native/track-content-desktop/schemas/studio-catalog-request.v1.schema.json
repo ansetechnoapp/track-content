@@ -9,7 +9,7 @@
     "compositionId": { "type": "string" },
     "domain": {
       "type": "string",
-      "enum": ["text_styles", "effects", "filters_worlds", "templates", "template_bricks", "subprojects", "audio_sfx"]
+      "enum": ["text_styles", "effects", "transitions", "filters_worlds", "templates", "template_bricks", "subprojects", "audio_sfx"]
     },
     "query": { "type": "string" },
     "category": { "type": "string" },

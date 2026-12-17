@@ -1,5 +1,6 @@
 import type { UnifiedClipRef } from '../../../lib/studio.svelte';
 import { alignToFrame } from './timelineHelpers';
+import { studioX5 } from '../../../lib/studio/studioX5.svelte';
 
 export interface ClipDragOrigin {
   clipId: string;
@@ -397,6 +398,8 @@ export function detectExternalDragKind(dataTransfer: DataTransfer | null): Exter
   if (!dataTransfer) return null;
   const types = Array.from(dataTransfer.types ?? []);
   if (types.includes('application/x-tc-effect')) return 'effect';
+  if (types.includes('application/x-tc-transition')) return 'effect';
+  if (types.includes('application/x-tc-grade')) return 'effect';
   if (types.includes('application/x-tc-text-preset')) return 'text';
   if (types.includes('application/x-tc-template')) return 'template';
   if (types.includes('application/x-tc-brick')) return 'brick';
@@ -675,6 +678,16 @@ export async function handleNewTrackDropAction(
   if (!dt) return;
   if (dt.files && dt.files.length > 0) {
     await actions.importDroppedFiles(dt.files, { startUs: dropUs, createTrack: true, insertOnTimeline: true });
+    return;
+  }
+  const rawTransition = dt.getData('application/x-tc-transition');
+  if (rawTransition) {
+    await studioX5.setTransition(rawTransition);
+    return;
+  }
+  const rawGrade = dt.getData('application/x-tc-grade');
+  if (rawGrade) {
+    await studioX5.applyGrade({ lut_preset: rawGrade, intensity: 1 });
     return;
   }
   const rawTemplate = dt.getData('application/x-tc-template');

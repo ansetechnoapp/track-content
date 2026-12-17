@@ -200,6 +200,7 @@ export function renderThumbnailToCanvas(
   state: ThumbnailComposerState,
   world: StageWorldConfig | null,
   includeYoutubeSafeGuides: boolean,
+  cutoutImg?: HTMLImageElement | null,
 ): void {
   const W = 1280;
   const H = 720;
@@ -316,6 +317,9 @@ export function renderThumbnailToCanvas(
         drawRoundedRectPath(ctx, -bw / 2, ly - bh / 2, bw, bh, 14);
         ctx.fill();
         ctx.restore();
+      }
+      if (cutoutImg) {
+        ctx.drawImage(cutoutImg, 0, 0, W, H);
       }
       ctx.save();
       ctx.shadowColor = 'rgba(0,0,0,0.72)';

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trackcontent.local/schemas/studio-timeline-diff-request.v1.schema.json",
+  "title": "StudioTimelineDiffRequestV1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "projectId": { "type": "string" },
+    "compositionId": { "type": "string" },
+    "checkpointId": { "type": "string" },
+    "action": { "type": "string", "enum": ["keep", "revert"] },
+    "clipId": { "type": "string" }
+  }
+}

@@ -2,6 +2,7 @@
   import { app } from '../../../lib/state.svelte';
   import { studio } from '../../../lib/studio.svelte';
   import { studioProxies } from '../../../lib/studio/studioProxies.svelte';
+  import StudioRetentionDashboardCard from '../StudioRetentionDashboardCard.svelte';
 
   $effect(() => {
     studioProxies.init();
@@ -130,6 +131,7 @@
   {/if}
 {/if}
 
+<StudioRetentionDashboardCard />
 <style>
   .insp-hint {
     font-size: 10.5px;

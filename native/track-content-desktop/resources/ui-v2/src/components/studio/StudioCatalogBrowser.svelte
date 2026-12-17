@@ -12,7 +12,7 @@
     initialCategory = undefined,
     onPreviewItem = undefined,
   }: {
-    domain: 'text_styles' | 'effects' | 'filters_worlds' | 'templates' | 'template_bricks' | 'audio_sfx';
+    domain: 'text_styles' | 'effects' | 'transitions' | 'filters_worlds' | 'templates' | 'template_bricks' | 'audio_sfx';
     title: string;
     subtitle: string;
     workshopView?: string;
@@ -64,6 +64,10 @@
       e.dataTransfer.setData('application/x-tc-effect', item.id.slice('effect:'.length));
     } else if (item.id.startsWith('template:')) {
       e.dataTransfer.setData('application/x-tc-template', item.id.slice('template:'.length));
+    } else if (item.id.startsWith('transition:')) {
+      e.dataTransfer.setData('application/x-tc-transition', item.id.slice('transition:'.length));
+    } else if (item.id.startsWith('lut:')) {
+      e.dataTransfer.setData('application/x-tc-grade', item.id.slice('lut:'.length));
     }
     e.dataTransfer.effectAllowed = 'copy';
   }

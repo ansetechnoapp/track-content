@@ -830,6 +830,12 @@ pub struct Composition {
     pub stage_world: Option<super::stage_worlds::StageWorldConfig>,
     #[serde(default)]
     pub stage_lights: Vec<super::stage_worlds::StageLight>,
+    #[serde(default)]
+    pub clip_transitions: Vec<super::visual_fx_ir::ClipTransition>,
+    #[serde(default)]
+    pub clip_color_grades: BTreeMap<String, super::visual_fx_ir::ColorGradeSpec>,
+    #[serde(default)]
+    pub adjustment_layers: Vec<super::visual_fx_ir::AdjustmentLayerClip>,
 }
 
 impl Composition {
@@ -1469,6 +1475,9 @@ impl Composition {
             clip_stage_meta: BTreeMap::new(),
             stage_actions: Vec::new(),
             stage_camera: super::stage_director::StageCameraTrack::default(),
+            clip_transitions: Vec::new(),
+            clip_color_grades: BTreeMap::new(),
+            adjustment_layers: Vec::new(),
         }
     }
 

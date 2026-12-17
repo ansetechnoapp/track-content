@@ -1,7 +1,7 @@
 # Maintenance & Quality Gate Report - Track Content Desktop
 
-- **Date :** 2026-12-17 06:29:38
-- **Duration :** 93,8s
+- **Date :** 2026-12-17 14:38:23
+- **Duration :** 919,7s
 - **Cargo jobs :** 8 (all 8 logical CPUs (max-performance default)); targets: --bins --tests
 - **Overall Status :** **PASS** (FAIL: 0, WARN: 0)
 
@@ -9,12 +9,12 @@
 
 | Gate | Status | Duration | Summary |
 | :--- | :--- | ---: | :--- |
-| 1. Workspace Hygiene | **PASS** | 3,2s | No residual artifacts or non-ASCII .ps1 issues. |
+| 1. Workspace Hygiene | **PASS** | 3,5s | No residual artifacts or non-ASCII .ps1 issues. |
 | 2. Modularity Budget | **PASS** | 0,2s | Rust >200KB: 0 \| Rust 100-200KB: 15 \| UI v2 >45KB: 0 |
 | 3. Cargo Check | **PASS** | 0,0s | 0 compile errors (--bins --tests), proven by the clippy pass. |
-| 4. Cargo Clippy (-D warnings) | **PASS** | 3,1s | 0 Clippy warnings/errors (--bins --tests). |
-| 5. Cargo Test | **SKIP** | 0,0s | Skipped via -SkipTests. |
-| 6. UI v2 (pnpm check & build) | **PASS** | 87,3s | 0 svelte-check errors, dist built (entry: 322,3 KB, largest: 322,3 KB, total: 2171,4 KB, 93 assets). |
+| 4. Cargo Clippy (-D warnings) | **PASS** | 106,0s | 0 Clippy warnings/errors (--bins --tests). |
+| 5. Cargo Test | **PASS** | 720,0s | test result: ok. 1633 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 310.65s \| test result: ok. 1633 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 251.41s \| test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.19s |
+| 6. UI v2 (pnpm check & build) | **PASS** | 89,8s | 0 svelte-check errors, dist built (entry: 322,5 KB, largest: 322,5 KB, total: 2204,5 KB, 97 assets). |
 
 ## Details: 2. Modularity Budget
 
@@ -23,7 +23,7 @@ Rust > 200 KB: 0
 Rust 100-200 KB: 15
   - src/dossiers.rs (177,9 KB)
   - src/editing_studio/text_audio.rs (169,8 KB)
-  - src/editing_studio/composition.rs (148,7 KB)
+  - src/editing_studio/composition.rs (149,2 KB)
   - src/storage.rs (143,4 KB)
   - src/editing_studio/timeline_edit.rs (133,6 KB)
   - src/editing_studio/timeline_edit/tests.rs (123,8 KB)

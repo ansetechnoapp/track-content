@@ -1,4 +1,9 @@
 import type { ExtendedComposition } from '../../../lib/studio.svelte';
+import {
+  evaluateEffectiveGradeAtTime,
+  evaluateTransitionVisualAtTime,
+  gradeSpecToCssFilter,
+} from '../../../lib/studio/visualFxWebgl2';
 import type { CompositionClipMask } from '../../../lib/types';
 import { applyStageOverlayEvaluation, applyStageVisualEvaluation } from '../motion-workspace/motionStageHelpers';
 import { applyCamera25dTransform, type LiveCamera25dPreview } from '../motion-workspace/motionSuperpowersHelpers';
@@ -58,8 +63,8 @@ function evalLayerBase(p: BaseLayerParams) {
   const maskParts = computeClipMaskCssParts(mask);
   const mergedFilter = [fx.filter !== 'none' ? fx.filter : '', maskParts.extraFilter ?? ''].filter(Boolean).join(' ');
   const z = p.trackZIndex(p.trackId);
-  const tail = `${mergedFilter ? ` filter: ${mergedFilter};` : ''}${fx.mixBlendMode !== 'normal' ? ` mix-blend-mode: ${fx.mixBlendMode};` : ''}${maskParts.css}`;
-  return { localUs, sx, sy, px, py, rot, op: eff.opacity, z, tail };
+  const tail = `${fx.mixBlendMode !== 'normal' ? ` mix-blend-mode: ${fx.mixBlendMode};` : ''}${maskParts.css}`;
+  return { localUs, sx, sy, px, py, rot, op: eff.opacity, z, mergedFilter, tail };
 }
 
 export interface ComputeVisualLayerStyleParams extends Omit<BaseLayerParams, 'clipId' | 'startUs' | 'trackId'> {
@@ -76,20 +81,46 @@ export function computeVisualLayerStyle(p: ComputeVisualLayerStyleParams): strin
     Math.abs(b.px) > 0.01 || Math.abs(b.py) > 0.01 || Math.abs(b.rot) > 0.01 || Math.abs(fxSx - 1) > 0.001 || Math.abs(fxSy - 1) > 0.001;
   const txCss = hasTx ? ` transform: translate(${b.px}px, ${b.py}px) rotate(${b.rot}deg) scale(${fxSx}, ${fxSy});` : '';
   const opCss = b.op < 0.999 ? ` opacity: ${b.op};` : '';
-  return applyStageVisualEvaluation(p.comp, p.layer.clipId, b.z, p.playheadUs, p.stageScale, `z-index:${b.z};${txCss}${opCss}${b.tail}`);
+  const grade = evaluateEffectiveGradeAtTime(p.comp, p.layer.clipId, p.playheadUs);
+  const gradeCss = gradeSpecToCssFilter(grade);
+  const tr = evaluateTransitionVisualAtTime(p.comp, p.layer.clipId, p.playheadUs);
+  const trFilter = tr && tr.blurPx > 0.1 ? `blur(${tr.blurPx.toFixed(1)}px)` : '';
+  const dipFilter =
+    tr?.dipColor === '#000000' && tr.dipOpacity > 0.01
+      ? `brightness(${(1 - tr.dipOpacity).toFixed(3)})`
+      : tr?.dipColor === '#ffffff' && tr.dipOpacity > 0.01
+        ? `brightness(${(1 + tr.dipOpacity * 3).toFixed(3)})`
+        : '';
+  const filterVal = [b.mergedFilter, gradeCss.filter, trFilter, dipFilter].filter(Boolean).join(' ');
+  const fxFilterCss = filterVal ? ` filter: ${filterVal};` : '';
+  const trOpCss = tr && tr.opacityMul < 0.999 ? ` opacity: ${(b.op * tr.opacityMul).toFixed(3)};` : opCss;
+  const trClipCss = tr && tr.clipPath !== 'none' ? ` clip-path: ${tr.clipPath};` : '';
+  const trTxCss =
+    tr && (Math.abs(tr.translateXPct) > 0.01 || Math.abs(tr.scaleMul - 1) > 0.001)
+      ? ` transform: translate(calc(${b.px}px + ${tr.translateXPct.toFixed(2)}%), ${b.py}px) rotate(${b.rot}deg) scale(${(fxSx * tr.scaleMul).toFixed(3)}, ${(fxSy * tr.scaleMul).toFixed(3)});`
+      : txCss;
+  return applyStageVisualEvaluation(
+    p.comp,
+    p.layer.clipId,
+    b.z,
+    p.playheadUs,
+    p.stageScale,
+    `z-index:${b.z};${trTxCss}${trOpCss}${fxFilterCss}${trClipCss}${b.tail}`,
+  );
 }
 
 export type ComputeOverlayLayerStyleParams = BaseLayerParams;
 
 export function computeOverlayLayerStyle(p: ComputeOverlayLayerStyleParams): string {
   const b = evalLayerBase(p);
+  const overlayFilterCss = b.mergedFilter ? ` filter: ${b.mergedFilter};` : '';
   return applyStageOverlayEvaluation(
     p.comp,
     p.clipId,
     b.z,
     p.playheadUs,
     p.stageScale,
-    `z-index:${b.z}; opacity:${b.op}; transform: translate(calc(-50% + ${b.px}px), calc(-50% + ${b.py}px)) rotate(${b.rot}deg) scale(${b.sx}, ${b.sy});${b.tail}`,
+    `z-index:${b.z}; opacity:${b.op}; transform: translate(calc(-50% + ${b.px}px), calc(-50% + ${b.py}px)) rotate(${b.rot}deg) scale(${b.sx}, ${b.sy});${overlayFilterCss}${b.tail}`,
   );
 }
 

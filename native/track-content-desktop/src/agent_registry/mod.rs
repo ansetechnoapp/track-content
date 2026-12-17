@@ -8,6 +8,7 @@ pub mod catalog_cli_niche_forge;
 pub mod catalog_cli_stage;
 pub mod catalog_cli_studio;
 pub mod catalog_cli_studio_ext;
+pub mod tool_governance;
 pub mod catalog_cli_tools;
 pub mod catalog_cli_voice;
 pub mod catalog_cli_workspace;

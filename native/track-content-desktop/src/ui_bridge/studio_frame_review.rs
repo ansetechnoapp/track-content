@@ -302,6 +302,8 @@ pub fn handle_thumbnail_export(project_id: &str, params: &Value) -> RpcResult {
         badge: opt_str(params, "badge", "badge"),
         accent_color_hex: opt_str(params, "accentColorHex", "accent_color_hex"),
         dry_run,
+        cutout_subject: false,
+        cutout_outline_hex: None,
     };
     let result = export_project_thumbnail(&req, dry_run)
         .map_err(|error| ("thumbnail_export_failed", error))?;

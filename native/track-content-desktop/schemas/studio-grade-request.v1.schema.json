@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trackcontent.local/schemas/studio-grade-request.v1.schema.json",
+  "title": "StudioGradeRequestV1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "projectId": { "type": "string" },
+    "compositionId": { "type": "string" },
+    "clipId": { "type": "string" },
+    "layerId": { "type": "string" },
+    "name": { "type": "string" },
+    "startUs": { "type": "integer", "minimum": 0 },
+    "durationUs": { "type": "integer", "minimum": 100000 },
+    "lutPreset": {
+      "type": "string",
+      "enum": [
+        "doc_neutral",
+        "warm_cinema",
+        "cold_tech",
+        "noir_contrast",
+        "teal_orange",
+        "vintage_press",
+        "clean_bright",
+        "bw_archive"
+      ]
+    },
+    "exposure": { "type": "number", "minimum": -1.0, "maximum": 1.0 },
+    "contrast": { "type": "number", "minimum": -1.0, "maximum": 1.0 },
+    "saturation": { "type": "number", "minimum": -1.0, "maximum": 1.0 },
+    "temperature": { "type": "number", "minimum": -1.0, "maximum": 1.0 },
+    "highlights": { "type": "number", "minimum": -1.0, "maximum": 1.0 },
+    "shadows": { "type": "number", "minimum": -1.0, "maximum": 1.0 },
+    "vignette": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+    "fade": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+    "intensity": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+  }
+}

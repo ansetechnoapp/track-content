@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trackcontent.local/schemas/visual-fx-ir.v1.schema.json",
+  "title": "VisualFxIrV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "compositionId", "revision", "transitions", "clipGrades", "adjustmentLayers"],
+  "properties": {
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "compositionId": { "type": "string", "minLength": 1 },
+    "revision": { "type": "integer", "minimum": 0 },
+    "transitions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["transition_id", "from_clip_id", "to_clip_id", "track_id", "kind", "duration_us"],
+        "properties": {
+          "transition_id": { "type": "string" },
+          "from_clip_id": { "type": "string" },
+          "to_clip_id": { "type": "string" },
+          "track_id": { "type": "string" },
+          "kind": { "type": "string" },
+          "duration_us": { "type": "integer", "minimum": 200000, "maximum": 2000000 }
+        }
+      }
+    },
+    "clipGrades": {
+      "type": "object",
+      "additionalProperties": { "type": "object" }
+    },
+    "adjustmentLayers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["layer_id", "name", "start_us", "duration_us", "enabled", "grade"],
+        "properties": {
+          "layer_id": { "type": "string" },
+          "name": { "type": "string" },
+          "start_us": { "type": "integer", "minimum": 0 },
+          "duration_us": { "type": "integer", "minimum": 100000 },
+          "enabled": { "type": "boolean" },
+          "grade": { "type": "object" }
+        }
+      }
+    }
+  }
+}

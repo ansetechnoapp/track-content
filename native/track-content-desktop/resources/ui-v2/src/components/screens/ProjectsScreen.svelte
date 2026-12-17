@@ -2,6 +2,7 @@
   import { app } from '../../lib/state.svelte';
   import { bridge, rpc } from '../../lib/ipc';
   import ProjectsImportTab from './ProjectsImportTab.svelte';
+  import BulkActionBar from '../studio/BulkActionBar.svelte';
 
   interface MediaEntry {
     id: string;
@@ -16,6 +17,46 @@
 
   let projectSearch = $state('');
   let showArchived = $state(false);
+  let selectedProjectIds = $state<string[]>([]);
+  let undoProjectIds = $state<string[]>([]);
+  let undoArchiveTarget = $state(true);
+  let undoMessage = $state<string | null>(null);
+  let undoSecondsLeft = $state(0);
+
+  function startUndoTimer(msg: string, ids: string[], wasArchive: boolean) {
+    undoMessage = msg;
+    undoProjectIds = ids;
+    undoArchiveTarget = wasArchive;
+    undoSecondsLeft = 8;
+    const iv = setInterval(() => {
+      undoSecondsLeft = Math.max(0, undoSecondsLeft - 1);
+      if (undoSecondsLeft === 0) {
+        clearInterval(iv);
+        undoMessage = null;
+        undoProjectIds = [];
+      }
+    }, 1000);
+  }
+
+  async function runBulkArchive() {
+    const ids = [...selectedProjectIds];
+    if (ids.length === 0) return;
+    const archive = !showArchived;
+    for (const pid of ids) {
+      await rpc(archive ? 'projects.archive' : 'projects.unarchive', { projectId: pid });
+    }
+    selectedProjectIds = [];
+    startUndoTimer(`${ids.length} projet(s) ${archive ? 'archivé(s)' : 'désarchivé(s)'}`, ids, archive);
+  }
+
+  async function undoBulkArchive() {
+    for (const pid of undoProjectIds) {
+      await rpc(undoArchiveTarget ? 'projects.unarchive' : 'projects.archive', { projectId: pid });
+    }
+    undoSecondsLeft = 0;
+    undoMessage = null;
+    undoProjectIds = [];
+  }
 
   let mediaSearch = $state('');
   let kindFilter = $state<'all' | 'video' | 'image' | 'audio'>('all');
@@ -173,6 +214,18 @@
     <div style="display:flex; flex-direction:column; gap:8px;">
       {#each visibleProjects as proj (proj.project_id)}
         <div class="card proj-row">
+          <input
+            type="checkbox"
+            aria-label="Sélectionner"
+            checked={selectedProjectIds.includes(proj.project_id)}
+            onclick={(e) => e.stopPropagation()}
+            onchange={(e) => {
+              const checked = (e.currentTarget as HTMLInputElement).checked;
+              selectedProjectIds = checked
+                ? [...selectedProjectIds, proj.project_id]
+                : selectedProjectIds.filter((id) => id !== proj.project_id);
+            }}
+          />
           <div style="min-width:0; flex:1;">
             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
               <strong style="font-size:13.5px;">{proj.title}</strong>
@@ -300,6 +353,23 @@
   <ProjectsImportTab />
 {/if}
 
+<BulkActionBar
+  selectedCount={selectedProjectIds.length}
+  totalCount={(showArchived ? app.data?.projects?.archived : app.data?.projects?.active)?.length ?? 0}
+  actions={[
+    {
+      id: 'archive',
+      label: showArchived ? 'Désarchiver' : 'Archiver',
+      tone: 'accent',
+      onRun: runBulkArchive,
+    },
+  ]}
+  {undoMessage}
+  {undoSecondsLeft}
+  onUndo={undoBulkArchive}
+  onSelectAll={() => (selectedProjectIds = ((showArchived ? app.data?.projects?.archived : app.data?.projects?.active) ?? []).map((p) => p.project_id))}
+  onClearSelection={() => (selectedProjectIds = [])}
+/>
 <style>
   .proj-tabs {
     display: flex;

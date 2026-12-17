@@ -152,6 +152,36 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         [command, group, rest @ ..] if command == "editing-studio" && group == "catalog" => {
             editing_studio::catalog::handle_catalog_cli(rest)
         }
+        [command, group, sub, rest @ ..] if command == "editing-studio" && group == "visual-fx" && sub == "ir" => {
+            editing_studio::visual_fx::run_visual_fx_ir(rest)
+        }
+        [command, group, sub, rest @ ..] if command == "editing-studio" && group == "transitions" => {
+            editing_studio::visual_fx::run_transitions(sub, rest)
+        }
+        [command, group, sub, rest @ ..] if command == "editing-studio" && group == "grade" => {
+            editing_studio::visual_fx::run_grade(sub, rest)
+        }
+        [command, group, sub, rest @ ..] if command == "editing-studio" && group == "adjustment-layer" => {
+            editing_studio::visual_fx::run_adjustment_layer(sub, rest)
+        }
+        [command, group, sub, rest @ ..] if command == "editing-studio" && group == "subject-mask" => {
+            editing_studio::subject_reframe::run_subject_mask(sub, rest)
+        }
+        [command, group, sub, rest @ ..] if command == "editing-studio" && group == "subject-fx" => {
+            editing_studio::subject_reframe::run_subject_fx(sub, rest)
+        }
+        [command, group, sub, rest @ ..] if command == "editing-studio" && group == "auto-reframe" => {
+            editing_studio::subject_reframe::run_auto_reframe(sub, rest)
+        }
+        [command, group, sub, rest @ ..] if command == "editing-studio" && group == "timeline-diff" => {
+            editing_studio::supervision::run_timeline_diff(sub, rest)
+        }
+        [command, group, sub, rest @ ..] if command == "editing-studio" && group == "intellisearch" => {
+            editing_studio::supervision::run_intellisearch(sub, rest)
+        }
+        [command, group, sub, rest @ ..] if command == "editing-studio" && group == "retention" => {
+            editing_studio::supervision::run_retention(sub, rest)
+        }
         [command, group, rest @ ..] if command == "editing-studio" && group == "subprojects" => {
             editing_studio::catalog::handle_subprojects_cli(rest)
         }

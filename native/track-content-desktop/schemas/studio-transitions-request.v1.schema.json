@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trackcontent.local/schemas/studio-transitions-request.v1.schema.json",
+  "title": "StudioTransitionsRequestV1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "projectId": { "type": "string" },
+    "compositionId": { "type": "string" },
+    "transitionId": { "type": "string" },
+    "fromClipId": { "type": "string" },
+    "toClipId": { "type": "string" },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "cross_dissolve",
+        "dip_to_black",
+        "dip_to_white",
+        "slide_left",
+        "slide_right",
+        "wipe_left",
+        "zoom_in",
+        "blur_dissolve"
+      ]
+    },
+    "durationMs": { "type": "integer", "minimum": 200, "maximum": 2000 },
+    "playheadUs": { "type": "integer", "minimum": 0 }
+  }
+}

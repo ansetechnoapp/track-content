@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trackcontent.local/schemas/studio-subject-mask-request.v1.schema.json",
+  "title": "StudioSubjectMaskRequestV1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "projectId": { "type": "string" },
+    "sourcePath": { "type": "string", "minLength": 1 },
+    "timeUs": { "type": "integer", "minimum": 0 }
+  }
+}

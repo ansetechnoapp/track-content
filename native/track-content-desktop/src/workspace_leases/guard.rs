@@ -80,6 +80,14 @@ fn is_read_only(method: &str) -> bool {
     ];
     const READ_METHODS: &[&str] = &[
         "studio.bootstrap",
+        "studio.visual_fx_ir.compile",
+        "studio.transitions.list",
+        "studio.adjustment_layer.list",
+        "studio.subject_mask.probe",
+        "studio.subject_mask.extract",
+        "studio.timeline_diff.inspect",
+        "studio.intellisearch.query",
+        "studio.retention.audit",
         "studio.media.proxies.status",
         "studio.audio.voice.preview_sample",
         "studio.audio.voice.sessions.list",

@@ -1,5 +1,6 @@
 import type { UnifiedClipRef } from '../../../lib/studio.svelte';
 import type { Composition, CompositionTrack } from '../../../lib/types';
+import { studioX5 } from '../../../lib/studio/studioX5.svelte';
 
 /** Plafond aligné sur `MAX_COMPOSITION_TRACKS` dans `composition.rs`. */
 export const MAX_COMPOSITION_TRACKS = 512;
@@ -238,6 +239,16 @@ export function handleTimelineLaneDrop(
     insertMediaAsset: (opts: { assetId?: string; sourcePath?: string; kind?: string; startUs?: number; trackId?: string; createTrackOnDrop?: boolean }) => Promise<void>;
   },
 ): void {
+  const trSlug = event.dataTransfer?.getData('application/x-tc-transition');
+  if (trSlug) {
+    void studioX5.setTransition(trSlug);
+    return;
+  }
+  const lutSlug = event.dataTransfer?.getData('application/x-tc-grade');
+  if (lutSlug) {
+    void studioX5.applyGrade({ lut_preset: lutSlug, intensity: 1 });
+    return;
+  }
   const eff = event.dataTransfer?.getData('application/x-tc-effect');
   if (eff) {
     void actions.toggleEffectOnClip(eff);

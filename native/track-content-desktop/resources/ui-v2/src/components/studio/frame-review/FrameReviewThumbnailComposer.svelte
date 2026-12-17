@@ -2,6 +2,8 @@
   import { onMount } from 'svelte';
   import { app } from '../../../lib/state.svelte';
   import { studio } from '../../../lib/studio.svelte';
+  import { bridge } from '../../../lib/ipc';
+  import { studioX6 } from '../../../lib/studio/studioX6.svelte';
   import { frameReview } from '../../../lib/frameReviewStore.svelte';
   import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
   import {
@@ -38,6 +40,9 @@
           null)
       : null,
   );
+
+  let cutoutImage = $state<HTMLImageElement | null>(null);
+  let cutoutBackend = $state<string | null>(null);
 
   onMount(() => {
     void motionWorkspace.loadStageWorldCatalog();
@@ -91,7 +96,7 @@
     const ctx = previewCanvas.getContext('2d');
     if (!ctx) return;
     const snapshot: ThumbnailComposerState = { ...config };
-    renderThumbnailToCanvas(ctx, loadedImage, snapshot, activeWorld, showYoutubeGuide);
+    renderThumbnailToCanvas(ctx, loadedImage, snapshot, activeWorld, showYoutubeGuide, cutoutImage);
   });
 
   function selectPreset(id: Exclude<ThumbnailPresetId, 'custom'>): void {
@@ -125,7 +130,7 @@
     offscreen.height = 720;
     const ctx = offscreen.getContext('2d');
     if (!ctx) return;
-    renderThumbnailToCanvas(ctx, loadedImage, { ...config }, activeWorld, false);
+    renderThumbnailToCanvas(ctx, loadedImage, { ...config }, activeWorld, false, cutoutImage);
     const mime = config.format === 'jpg' ? 'image/jpeg' : 'image/png';
     const dataUrl = offscreen.toDataURL(mime, 0.92);
     await frameReview.exportThumbnail({
@@ -364,6 +369,44 @@
           <option value="jpg">JPG</option>
         </select>
       </div>
+      <button
+        type="button"
+        class="btn sm"
+        disabled={studioX6.busy || !frameReview.projectId}
+        onclick={async () => {
+          const srcPath =
+            (frameReview as unknown as { selectedFrame?: { path?: string } }).selectedFrame?.path ??
+            '';
+          if (!srcPath) {
+            studioX6.lastError = 'Aucune frame source locale sélectionnée pour le détourage.';
+            return;
+          }
+          const res = await studioX6.extractSubjectMask(srcPath, 0);
+          if (res?.ok && res.cutoutPath) {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.src = bridge.mediaUrl(res.cutoutPath);
+            img.onload = () => {
+              cutoutImage = img;
+              cutoutBackend = res.backend;
+            };
+          }
+        }}
+      >
+        {studioX6.busy ? 'Détourage ONNX…' : 'Détourer le sujet (ONNX)'}
+      </button>
+      {#if cutoutImage}
+        <button
+          type="button"
+          class="btn sm"
+          onclick={() => {
+            cutoutImage = null;
+            cutoutBackend = null;
+          }}
+        >
+          Retirer détourage ({cutoutBackend ?? 'ONNX'})
+        </button>
+      {/if}
       <button
         type="button"
         class="btn sm primary thumb-export-btn"

@@ -2,6 +2,7 @@
   import Icon from '../Icon.svelte';
   import MediaHoverScrubThumb from './MediaHoverScrubThumb.svelte';
   import TabMediaSubprojects from './TabMediaSubprojects.svelte';
+  import BulkActionBar from './BulkActionBar.svelte';
   import { bridge } from '../../lib/ipc';
   import { app } from '../../lib/state.svelte';
   import { formatDurationShort, studio, type MediaSortOrder, type MediaTypeFilter } from '../../lib/studio.svelte';
@@ -9,6 +10,29 @@
   let importMenuOpen = $state(false);
   let osFileDropActive = $state(false);
   let usageFilter = $state<'all' | 'unused' | 'used'>('all');
+  let selectedMediaIds = $state<string[]>([]);
+  let undoMediaMsg = $state<string | null>(null);
+  let undoMediaSec = $state(0);
+
+  async function runBulkInsert() {
+    const ids = [...selectedMediaIds];
+    if (ids.length === 0) return;
+    let cursorUs = studio.playheadUs;
+    for (const aid of ids) {
+      await studio.insertMediaAsset({ assetId: aid, startUs: cursorUs });
+      cursorUs += 3_000_000;
+    }
+    selectedMediaIds = [];
+    undoMediaMsg = `${ids.length} média(s) inséré(s)`;
+    undoMediaSec = 8;
+    const iv = setInterval(() => {
+      undoMediaSec = Math.max(0, undoMediaSec - 1);
+      if (undoMediaSec === 0) {
+        clearInterval(iv);
+        undoMediaMsg = null;
+      }
+    }, 1000);
+  }
   let contextAsset = $state<{ x: number; y: number; assetId?: string; path?: string; kind: string; name: string } | null>(null);
 
   const comp = $derived(studio.activeComp);
@@ -327,6 +351,18 @@
                 if (asset.kind === 'image') toggleImageSelect(asset.asset_id);
               }}
             >
+              <input
+                type="checkbox"
+                aria-label="Sélectionner"
+                checked={selectedMediaIds.includes(asset.asset_id)}
+                onclick={(e) => e.stopPropagation()}
+                onchange={(e) => {
+                  const checked = (e.currentTarget as HTMLInputElement).checked;
+                  selectedMediaIds = checked
+                    ? [...selectedMediaIds, asset.asset_id]
+                    : selectedMediaIds.filter((id) => id !== asset.asset_id);
+                }}
+              />
               <div class="media-thumb" class:audio-thumb={asset.kind === 'audio'}>
                 {#if asset.kind === 'image' && asset.path}
                   <img src={bridge.mediaUrl(asset.path, asset.sha256 ? asset.sha256.slice(0, 12) : comp?.revision)} alt={asset.name} loading="lazy" draggable="false" />
@@ -406,6 +442,18 @@
               oncontextmenu={(e) =>
                 openMediaMenu(e, { assetId: asset.asset_id, kind: asset.kind, name: asset.name })}
             >
+              <input
+                type="checkbox"
+                aria-label="Sélectionner"
+                checked={selectedMediaIds.includes(asset.asset_id)}
+                onclick={(e) => e.stopPropagation()}
+                onchange={(e) => {
+                  const checked = (e.currentTarget as HTMLInputElement).checked;
+                  selectedMediaIds = checked
+                    ? [...selectedMediaIds, asset.asset_id]
+                    : selectedMediaIds.filter((id) => id !== asset.asset_id);
+                }}
+              />
               <Icon name={asset.kind === 'audio' ? 'mic' : asset.kind === 'video' ? 'play' : 'media'} size={14} />
               <span class="media-name" style="flex:1;">{asset.name}</span>
               {#if asset.missing}
@@ -677,6 +725,27 @@
   </div>
 {/if}
 
+<BulkActionBar
+  selectedCount={selectedMediaIds.length}
+  totalCount={compAssets.length}
+  actions={[
+    {
+      id: 'insert_batch',
+      label: 'Insérer en lot sur timeline',
+      tone: 'accent',
+      onRun: runBulkInsert,
+    },
+  ]}
+  undoMessage={undoMediaMsg}
+  undoSecondsLeft={undoMediaSec}
+  onUndo={async () => {
+    await studio.undo();
+    undoMediaSec = 0;
+    undoMediaMsg = null;
+  }}
+  onSelectAll={() => (selectedMediaIds = compAssets.map((a) => a.asset_id))}
+  onClearSelection={() => (selectedMediaIds = [])}
+/>
 <style>
   .media-wrap { display: flex; flex-direction: column; gap: 8px; min-height: 100%; border-radius: 8px; transition: box-shadow 120ms ease, background 120ms ease; }
   .media-wrap.os-drop-active { box-shadow: inset 0 0 0 2px var(--accent); background: var(--accent-soft); }

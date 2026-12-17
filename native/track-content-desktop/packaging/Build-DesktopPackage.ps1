@@ -474,7 +474,7 @@ try {
         'tools/capcut-control-service.mjs',
         'tools/capcut-project-service.mjs',
         'tools/speech-removal-server.mjs', 'tools/speech-composition-runner.mjs', 'tools/speech-composition-analysis.mjs',
-        'tools/speech-detection.mjs', 'tools/visual-human-detection.mjs', 'tools/visual-human-detection.py', 'tools/models/yolov8n.onnx',
+        'tools/speech-detection.mjs', 'tools/visual-human-detection.mjs', 'tools/visual-human-detection.py', 'tools/subject-mask-onnx.py', 'tools/models/yolov8n.onnx',
         'tools/capcut_split.py', 'tools/capcut_adapters.py', 'tools/tts-voice-catalog.mjs',
         'native/track-content-desktop/packaging/test-capcut-append-runtime.mjs',
         'native/track-content-desktop/packaging/test-speech-separation-runtime.mjs',

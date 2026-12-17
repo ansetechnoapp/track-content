@@ -1,6 +1,8 @@
 <script lang="ts">
   import Icon from '../Icon.svelte';
   import { app } from '../../lib/state.svelte';
+  import { studio } from '../../lib/studio.svelte';
+  import { studioX7, type IntelliSearchHit } from '../../lib/studio/studioX7.svelte';
   import { rpc } from '../../lib/ipc';
   import { scriptsStore } from '../../lib/scripts.svelte';
   import { settingsStore } from '../../lib/settings.svelte';
@@ -61,6 +63,8 @@
   }
 
   let query = $state('');
+  let intelliHits = $state<IntelliSearchHit[]>([]);
+  let intelliSeq = 0;
   let selectedIndex = $state(0);
   let inputEl = $state<HTMLInputElement | null>(null);
   let listEl = $state<HTMLDivElement | null>(null);
@@ -344,6 +348,22 @@
     if (!app.commandPaletteOpen) return;
     const raw = query.trim();
     if (raw.length < 2) {
+      intelliHits = [];
+      return;
+    }
+    const seq = ++intelliSeq;
+    const timer = setTimeout(() => {
+      void studioX7.intelliSearch(raw, 8).then((hits) => {
+        if (seq === intelliSeq) intelliHits = hits;
+      });
+    }, 180);
+    return () => clearTimeout(timer);
+  });
+
+  $effect(() => {
+    if (!app.commandPaletteOpen) return;
+    const raw = query.trim();
+    if (raw.length < 2) {
       registryResults = [];
       return;
     }
@@ -457,6 +477,25 @@
       </div>
 
       <div class="palette-list" bind:this={listEl} role="listbox">
+      {#if intelliHits.length > 0}
+        <div class="palette-group-label">IntelliSearch · Projets &amp; Médias</div>
+        {#each intelliHits as hit}
+          <button
+            type="button"
+            class="palette-item"
+            onclick={async () => {
+              app.closeCommandPalette();
+              if (hit.projectId) await app.activateProject(hit.projectId);
+              app.openScreen(hit.screen as ScreenId);
+              if (hit.studioView) app.openStudioView(hit.studioView);
+              if (hit.timeUs != null) studio.seek(hit.timeUs);
+            }}
+          >
+            <span class="palette-item-title">{hit.title}</span>
+            <span class="palette-item-meta">{hit.sourceKind} · {hit.snippet}</span>
+          </button>
+        {/each}
+      {/if}
         {#if filteredItems.length === 0}
           <div class="palette-empty">
             Aucun résultat pour « {query} ».

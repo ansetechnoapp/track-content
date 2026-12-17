@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from '../../Icon.svelte';
   import { bridge } from '../../../lib/ipc';
+  import { studioX5 } from '../../../lib/studio/studioX5.svelte';
   import {
     studio,
     type ExtendedComposition,
@@ -334,11 +335,15 @@
               }}
               ondrop={(e) => {
                 const eff = e.dataTransfer?.getData('application/x-tc-effect');
-                if (eff) {
+                const trSlug = e.dataTransfer?.getData('application/x-tc-transition');
+                const lutSlug = e.dataTransfer?.getData('application/x-tc-grade');
+                if (eff || trSlug || lutSlug) {
                   e.preventDefault();
                   e.stopPropagation();
                   externalDrop = null;
-                  void studio.toggleEffectOnClip(eff, clip.clipId);
+                  if (eff) void studio.toggleEffectOnClip(eff, clip.clipId);
+                  else if (trSlug) void studioX5.setTransition(trSlug, undefined, clip.clipId);
+                  else if (lutSlug) void studioX5.applyGrade({ lut_preset: lutSlug, intensity: 1 }, clip.clipId);
                 }
               }}
               onkeydown={(e) => { if (e.key === 'Enter') studio.selectClip(clip.clipId); }}
