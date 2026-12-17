@@ -1,5 +1,11 @@
 //! Revue durable de rendus présentés par les agents ou ajoutés localement.
 
+pub mod auto_captions;
+pub mod catalog;
+mod catalog_sources;
+pub mod copyright_audit;
+pub mod sfx_pack;
+pub mod transcript_edit;
 mod animation;
 mod audio_results;
 mod audio_skills;
@@ -46,6 +52,7 @@ pub mod stage_director;
 pub mod stage_puppet;
 pub mod stage_worlds;
 mod store;
+pub mod subprojects;
 pub mod svg_path;
 #[allow(unused_imports)]
 pub use code_motion::{

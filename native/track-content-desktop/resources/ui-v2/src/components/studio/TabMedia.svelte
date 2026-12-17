@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from '../Icon.svelte';
   import MediaHoverScrubThumb from './MediaHoverScrubThumb.svelte';
+  import TabMediaSubprojects from './TabMediaSubprojects.svelte';
   import { bridge } from '../../lib/ipc';
   import { app } from '../../lib/state.svelte';
   import { formatDurationShort, studio, type MediaSortOrder, type MediaTypeFilter } from '../../lib/studio.svelte';
@@ -137,6 +138,20 @@
       </button>
       <button
         class="seg-btn"
+        class:active={(studio.mediaSubTab as string) === 'subprojects'}
+        onclick={() => (studio.mediaSubTab = 'subprojects' as typeof studio.mediaSubTab)}
+      >
+        Sous-projets
+      </button>
+      <button
+        class="seg-btn"
+        class:active={(studio.mediaSubTab as string) === 'generate'}
+        onclick={() => (studio.mediaSubTab = 'generate' as typeof studio.mediaSubTab)}
+      >
+        Générer IA
+      </button>
+      <button
+        class="seg-btn"
         class:active={studio.mediaSubTab === 'stock'}
         onclick={() => (studio.mediaSubTab = 'stock')}
       >
@@ -201,7 +216,9 @@
     </div>
   </div>
 
-  {#if studio.mediaSubTab === 'project'}
+  {#if (studio.mediaSubTab as string) === 'subprojects' || (studio.mediaSubTab as string) === 'generate'}
+    <TabMediaSubprojects mode={studio.mediaSubTab as 'subprojects' | 'generate'} />
+  {:else if studio.mediaSubTab === 'project'}
     <div class="media-filters-row">
       <input
         class="text-input"

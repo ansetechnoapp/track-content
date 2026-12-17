@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/studio-copyright-audit-request.v1.schema.json",
+  "title": "StudioCopyrightAuditRequestV1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "projectId": { "type": "string" },
+    "compositionId": { "type": "string" }
+  }
+}

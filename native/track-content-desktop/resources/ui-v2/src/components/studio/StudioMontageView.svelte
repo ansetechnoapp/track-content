@@ -27,10 +27,10 @@
   import { workspaceLeases } from '../../lib/workspaceLeases.svelte';
 
   const loadTabSequences = () => import('./TabSequences.svelte');
-  const loadTabText = () => import('./TabText.svelte');
   const loadTabSkills = () => import('./TabSkills.svelte');
-  const loadTabEffects = () => import('./TabEffects.svelte');
-  const loadTabTemplate = () => import('./TabTemplate.svelte');
+  import StudioCatalogBrowser from './StudioCatalogBrowser.svelte';
+  import StudioAudioCatalogPanel from './StudioAudioCatalogPanel.svelte';
+  import StudioCaptionsPanel from './StudioCaptionsPanel.svelte';
   const loadRhythmGeneratorPanel = () => import('./rhythm/RhythmGeneratorPanel.svelte');
 
   let { mode = 'montage' }: { mode?: 'montage' | 'timeline' | 'rhythm' } = $props();
@@ -317,14 +317,57 @@
             <AsyncView loader={loadTabSequences} compact />
           {:else if studio.leftTab === 'Médias'}
             <TabMedia />
+          {:else if studio.leftTab === 'Son'}
+            <StudioAudioCatalogPanel />
           {:else if studio.leftTab === 'Texte'}
-            <AsyncView loader={loadTabText} compact />
+            <StudioCatalogBrowser
+              domain="text_styles"
+              title="Texte & Styles"
+              subtitle="Titres et cartels prêts à poser"
+              workshopView="text_audio_workshop"
+              workshopLabel="Atelier Texte & Script"
+            />
+          {:else if studio.leftTab === 'Légendes'}
+            <StudioCaptionsPanel />
+          {:else if studio.leftTab === 'Transitions'}
+            <StudioCatalogBrowser
+              domain="template_bricks"
+              title="Transitions & Briques"
+              subtitle="Briques animées et transitions rapides"
+              workshopView="timeline"
+              workshopLabel="Atelier Motion & Vector"
+            />
+          {:else if studio.leftTab === 'Effets'}
+            <StudioCatalogBrowser
+              domain="effects"
+              title="Effets vidéo"
+              subtitle="Effets appliqués au clip sélectionné"
+            />
+          {:else if studio.leftTab === 'Filtres'}
+            <StudioCatalogBrowser
+              domain="filters_worlds"
+              title="Filtres & Worlds"
+              subtitle="Ambiances visuelles et looks"
+              workshopView="timeline"
+              workshopLabel="Mode Plateau 2.5D"
+            />
+          {:else if studio.leftTab === 'Ajustement'}
+            <StudioCatalogBrowser
+              domain="filters_worlds"
+              title="Ajustement rapide"
+              subtitle="Contraste, chaleur et looks couleur"
+              initialCategory="Ajustement rapide"
+            />
+          {:else if studio.leftTab === 'Modèles & Worlds'}
+            <StudioCatalogBrowser
+              domain="templates"
+              title="Modèles & Worlds"
+              subtitle="Recettes de montage filtrées par niche"
+              workshopView="motion"
+              workshopLabel="Bibliothèque Motion"
+            />
           {:else if studio.leftTab === 'Skills'}
             <AsyncView loader={loadTabSkills} compact />
-          {:else if studio.leftTab === 'Effects'}
-            <AsyncView loader={loadTabEffects} compact />
-          {:else if studio.leftTab === 'Template'}
-            <AsyncView loader={loadTabTemplate} compact />
           {/if}
         </div>
 

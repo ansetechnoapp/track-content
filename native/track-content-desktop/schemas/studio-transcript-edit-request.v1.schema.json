@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/studio-transcript-edit-request.v1.schema.json",
+  "title": "StudioTranscriptEditRequestV1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "projectId": { "type": "string" },
+    "compositionId": { "type": "string" },
+    "clipId": { "type": "string" },
+    "text": { "type": "string" },
+    "ripple": { "type": "boolean" }
+  }
+}

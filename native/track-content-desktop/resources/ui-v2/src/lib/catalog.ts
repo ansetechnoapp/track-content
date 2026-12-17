@@ -130,11 +130,16 @@ export const EDITING_EXPORT_VIEWS = new Set<string>([
  */
 export const COMPOSITION_PANELS = [
   'Médias',
+  'Son',
   'Texte',
-  'Effects',
-  'Template',
-  'Skills',
+  'Légendes',
+  'Transitions',
+  'Effets',
+  'Filtres',
+  'Ajustement',
+  'Modèles & Worlds',
   'Séquences',
+  'Skills',
 ] as const;
 
 export const COMPOSITION_LIBRARY_TAB = 'Bibliothèque';

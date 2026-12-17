@@ -85,6 +85,12 @@ fn is_read_only(method: &str) -> bool {
         "studio.audio.voice.sessions.list",
         "studio.audio.voice.retention.get",
         "studio.audio.project_results_refresh",
+        "studio.catalog.search",
+        "studio.subprojects.list",
+        "studio.sfx.preview",
+        "studio.captions.probe",
+        "studio.copyright.audit",
+        "studio.transcript.list",
     ];
     READ_METHODS.contains(&method)
         || method.starts_with("studio.player.")

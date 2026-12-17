@@ -149,6 +149,21 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         [command, group, rest @ ..] if command == "editing-studio" && group == "audio" => {
             editing_studio::audio_ops::handle_audio_cli(rest)
         }
+        [command, group, rest @ ..] if command == "editing-studio" && group == "catalog" => {
+            editing_studio::catalog::handle_catalog_cli(rest)
+        }
+        [command, group, rest @ ..] if command == "editing-studio" && group == "subprojects" => {
+            editing_studio::catalog::handle_subprojects_cli(rest)
+        }
+        [command, group, rest @ ..] if command == "editing-studio" && group == "captions" => {
+            editing_studio::audio_captions::handle_captions_cli(rest)
+        }
+        [command, group, rest @ ..] if command == "editing-studio" && group == "copyright" => {
+            editing_studio::audio_captions::handle_copyright_cli(rest)
+        }
+        [command, group, rest @ ..] if command == "editing-studio" && group == "transcript" => {
+            editing_studio::audio_captions::handle_transcript_cli(rest)
+        }
         [command, group, rest @ ..] if command == "editing-studio" && group == "stage" => {
             editing_studio::stage_director::handle_stage_cli(rest)
         }

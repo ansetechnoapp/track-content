@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/studio-catalog-request.v1.schema.json",
+  "title": "StudioCatalogRequestV1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "projectId": { "type": "string" },
+    "compositionId": { "type": "string" },
+    "domain": {
+      "type": "string",
+      "enum": ["text_styles", "effects", "filters_worlds", "templates", "template_bricks", "subprojects", "audio_sfx"]
+    },
+    "query": { "type": "string" },
+    "category": { "type": "string" },
+    "aspectRatio": { "type": "string" },
+    "minSlots": { "type": "integer", "minimum": 0 },
+    "maxSlots": { "type": "integer", "minimum": 0 },
+    "maxDurationSec": { "type": "number", "minimum": 0 },
+    "forNiche": { "type": "boolean" },
+    "favoritesOnly": { "type": "boolean" },
+    "itemId": { "type": "string" },
+    "favorite": { "type": "boolean" },
+    "playheadUs": { "type": "integer", "minimum": 0 },
+    "clipId": { "type": "string" }
+  }
+}

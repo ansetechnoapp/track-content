@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/studio-captions-request.v1.schema.json",
+  "title": "StudioCaptionsRequestV1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "projectId": { "type": "string" },
+    "compositionId": { "type": "string" },
+    "language": { "type": "string" },
+    "style": {
+      "type": "string",
+      "enum": ["doc_clean", "kinetic_yellow", "pill_accent", "minimal_bottom"]
+    },
+    "maxCharsPerLine": { "type": "integer", "minimum": 12, "maximum": 80 },
+    "clipId": { "type": "string" },
+    "trackId": { "type": "string" }
+  }
+}

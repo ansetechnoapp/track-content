@@ -1,7 +1,7 @@
 # Maintenance & Quality Gate Report - Track Content Desktop
 
-- **Date :** 2026-12-16 16:30:05
-- **Duration :** 100,4s
+- **Date :** 2026-12-17 06:29:38
+- **Duration :** 93,8s
 - **Cargo jobs :** 8 (all 8 logical CPUs (max-performance default)); targets: --bins --tests
 - **Overall Status :** **PASS** (FAIL: 0, WARN: 0)
 
@@ -9,12 +9,12 @@
 
 | Gate | Status | Duration | Summary |
 | :--- | :--- | ---: | :--- |
-| 1. Workspace Hygiene | **PASS** | 3,3s | No residual artifacts or non-ASCII .ps1 issues. |
+| 1. Workspace Hygiene | **PASS** | 3,2s | No residual artifacts or non-ASCII .ps1 issues. |
 | 2. Modularity Budget | **PASS** | 0,2s | Rust >200KB: 0 \| Rust 100-200KB: 15 \| UI v2 >45KB: 0 |
 | 3. Cargo Check | **PASS** | 0,0s | 0 compile errors (--bins --tests), proven by the clippy pass. |
-| 4. Cargo Clippy (-D warnings) | **PASS** | 3,0s | 0 Clippy warnings/errors (--bins --tests). |
+| 4. Cargo Clippy (-D warnings) | **PASS** | 3,1s | 0 Clippy warnings/errors (--bins --tests). |
 | 5. Cargo Test | **SKIP** | 0,0s | Skipped via -SkipTests. |
-| 6. UI v2 (pnpm check & build) | **PASS** | 93,8s | 0 svelte-check errors, dist built (entry: 322,4 KB, largest: 322,4 KB, total: 2135,2 KB, 97 assets). |
+| 6. UI v2 (pnpm check & build) | **PASS** | 87,3s | 0 svelte-check errors, dist built (entry: 322,3 KB, largest: 322,3 KB, total: 2171,4 KB, 93 assets). |
 
 ## Details: 2. Modularity Budget
 
