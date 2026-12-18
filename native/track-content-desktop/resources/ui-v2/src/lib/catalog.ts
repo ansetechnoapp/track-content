@@ -149,11 +149,16 @@ export const COMPOSITION_TABS = [...COMPOSITION_PANELS, COMPOSITION_LIBRARY_TAB]
 /** Infobulles de la barre d'onglets gauche du montage. */
 export const COMPOSITION_TAB_TOOLTIPS: Record<string, string> = {
   Médias: 'Médias et rushes de la composition',
+  Son: 'Musiques, bruitages et voix off du projet',
   Texte: 'Ajouter un texte libre ou stylé sur la timeline',
-  Effects: 'Effets vidéo de la composition',
-  Template: 'Templates motion, titres, quiz et briques réutilisables',
-  Skills: 'Catalogue des skills de montage vidéo à demander à l’agent',
+  Légendes: 'Sous-titres et légendes synchronisées',
+  Transitions: 'Transitions vidéo entre deux plans',
+  Effets: 'Effets vidéo de la composition',
+  Filtres: 'Filtres colorimétriques et looks',
+  Ajustement: 'Réglages colorimétriques (exposition, contraste, saturation)',
+  'Modèles & Worlds': 'Templates motion, titres, quiz et mondes réutilisables',
   Séquences: 'Ordre narratif des plans, séquences et calques du montage',
+  Skills: 'Catalogue des skills de montage vidéo à demander à l’agent',
 };
 
 /** Infobulle dynamique de l'onglet Bibliothèque (`library_drawer_open`). */
@@ -172,56 +177,31 @@ export interface CompositionCompactPane {
 }
 
 export const COMPOSITION_COMPACT_PANES: CompositionCompactPane[] = [
-  {
-    id: 'media',
-    label: 'Médias',
-    tooltip: 'Choisir une source à glisser sur la timeline',
-    panel: 'Médias',
-  },
-  {
-    id: 'text',
-    label: 'Texte',
-    tooltip: 'Ajouter un texte et choisir un style',
-    panel: 'Texte',
-  },
-  {
-    id: 'effects',
-    label: 'Effects',
-    tooltip: 'Ajouter et régler un effet vidéo sur le clip sélectionné',
-    panel: 'Effects',
-  },
-  {
-    id: 'template',
-    label: 'Templates',
-    tooltip: 'Templates motion, titres, quiz et briques réutilisables',
-    panel: 'Template',
-  },
-  {
-    id: 'skills',
-    label: 'Skills',
-    tooltip: 'Catalogue des skills motion design',
-    panel: 'Skills',
-  },
-  {
-    id: 'sequences',
-    label: 'Séquences',
-    tooltip: 'Ordre narratif des plans, séquences et calques du montage',
-    panel: 'Séquences',
-  },
+  { id: 'media', label: 'Médias', tooltip: 'Choisir une source à glisser sur la timeline', panel: 'Médias' },
+  { id: 'son', label: 'Son', tooltip: 'Musiques, bruitages et voix off', panel: 'Son' },
+  { id: 'text', label: 'Texte', tooltip: 'Ajouter un texte et choisir un style', panel: 'Texte' },
+  { id: 'captions', label: 'Légendes', tooltip: 'Sous-titres et légendes', panel: 'Légendes' },
+  { id: 'transitions', label: 'Transitions', tooltip: 'Transitions entre plans', panel: 'Transitions' },
+  { id: 'effects', label: 'Effets', tooltip: 'Ajouter et régler un effet vidéo', panel: 'Effets' },
+  { id: 'filters', label: 'Filtres', tooltip: 'Filtres colorimétriques', panel: 'Filtres' },
+  { id: 'adjustment', label: 'Ajustement', tooltip: 'Réglages colorimétriques', panel: 'Ajustement' },
+  { id: 'templates', label: 'Modèles & Worlds', tooltip: 'Templates motion, titres, quiz et briques', panel: 'Modèles & Worlds' },
+  { id: 'sequences', label: 'Séquences', tooltip: 'Ordre narratif des plans et séquences', panel: 'Séquences' },
+  { id: 'skills', label: 'Skills', tooltip: 'Catalogue des skills motion design', panel: 'Skills' },
   { id: 'preview', label: 'Aperçu', tooltip: 'Prévisualiser le montage' },
   { id: 'inspector', label: 'Inspecteur', tooltip: 'Modifier les propriétés de la sélection' },
 ];
 
 /** Largeurs de colonnes du montage — contrats de `panel_resize.rs`. */
 export const MONTAGE_PANEL_RESIZE = {
-  mediaMin: 280,
-  mediaMax: 720,
-  inspectorMin: 260,
-  inspectorMax: 720,
-  previewMin: 220,
+  mediaMin: 260,
+  mediaMax: 560,
+  inspectorMin: 240,
+  inspectorMax: 480,
+  previewMin: 360,
   splittersWidth: 8,
-  mediaRatio: 0.34,
-  inspectorRatio: 0.31,
+  mediaRatio: 0.29,
+  inspectorRatio: 0.25,
 } as const;
 
 /** Géométrie des tiroirs Timeline, miroir de `panel_resize.rs` et de la vue EGUI. */
@@ -380,6 +360,7 @@ export const SCREEN_META: Record<ScreenId, { label: string; icon: string }> = {
   editing_studio: { label: 'Studio de montage', icon: 'play' },
   home: { label: 'Accueil agents', icon: 'home' },
   planner_canvas: { label: 'Planificateur actif', icon: 'node' },
+  governance: { label: 'Gouvernance & Décisions', icon: 'bell' },
   agent_scripts: { label: 'Scripts agents', icon: 'scripts' },
   production: { label: 'Nouvelle production', icon: 'production' },
   settings: { label: 'Paramètres', icon: 'settings' },
@@ -394,6 +375,7 @@ export const SCREEN_ORDER: ScreenId[] = [
   'editing_studio',
   'home',
   'planner_canvas',
+  'governance',
   'agent_scripts',
   'production',
   'settings',
@@ -408,6 +390,7 @@ export const MAIN_WORKSPACE_SCREENS: ScreenId[] = [
   'editing_studio',
   'home',
   'planner_canvas',
+  'governance',
   'production',
   'motion',
   'agent_scripts',

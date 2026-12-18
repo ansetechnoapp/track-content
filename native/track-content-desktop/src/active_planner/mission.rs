@@ -135,6 +135,8 @@ impl ActivePlannerStore {
 
             pending_human_decisions: pending,
 
+            review_policy: plan.review_policy.clone(),
+
             complete_command_hint: match current {
                 Some(step) => format!(
                     "{COMPLETE_COMMAND_PREFIX} {} {} <receipt.json>",

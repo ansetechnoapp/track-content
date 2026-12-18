@@ -250,7 +250,8 @@ impl super::store::ChannelPlanStore {
                 .map_err(from_planner)?;
             contextualized_steps.push(step_key);
         }
-        let topic_seed_skill = if item.project_skill_seed.is_empty() {
+        let has_monetization = item.monetization_plan.mode != "adsense_only";
+        let topic_seed_skill = if item.project_skill_seed.is_empty() && !has_monetization {
             None
         } else {
             let seed = &item.project_skill_seed;
@@ -259,6 +260,26 @@ impl super::store::ChannelPlanStore {
             } else {
                 seed.title.as_str()
             };
+            let mut rules_add = seed.rules_add.clone();
+            let mut allowed_commands_add = seed.allowed_commands_add.clone();
+            if has_monetization {
+                let slot = item.monetization_plan.target_slot_sec.unwrap_or(60).max(45);
+                let offer = if item.monetization_plan.offer_name.is_empty() {
+                    item.monetization_plan.mode.as_str()
+                } else {
+                    item.monetization_plan.offer_name.as_str()
+                };
+                rules_add.push(format!(
+                    "Intégration organique '{offer}' (skill organic_affiliate_sponsor_slot) à t >= {slot} s (durée 15-25 s, jamais dans le Hook 0-30 s)."
+                ));
+                if !item.monetization_plan.disclosure_text.is_empty() {
+                    rules_add.push(format!(
+                        "Divulgation obligatoire : {}",
+                        item.monetization_plan.disclosure_text
+                    ));
+                }
+                allowed_commands_add.push("editing-studio skills show video_montage organic_affiliate_sponsor_slot".to_owned());
+            }
             let skill = self
                 .planner
                 .upsert_project_skill(
@@ -268,9 +289,9 @@ impl super::store::ChannelPlanStore {
                         "scopeKind": "project",
                         "title": title,
                         "objective": seed.objective,
-                        "rulesAdd": seed.rules_add,
+                        "rulesAdd": rules_add,
                         "parametersOverride": seed.parameters_override,
-                        "allowedCommandsAdd": seed.allowed_commands_add,
+                        "allowedCommandsAdd": allowed_commands_add,
                         "autoChecksOverride": seed.auto_checks_override,
                         "origin": "topic_seed",
                         "priority": 75,

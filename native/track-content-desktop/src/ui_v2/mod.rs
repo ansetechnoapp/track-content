@@ -780,6 +780,7 @@ mod tests {
             ("motion", false, true),
             ("import", false, true),
             ("planner_canvas", false, false),
+            ("governance", false, true),
         ] {
             assert_eq!(browser_screen_allows_mode(screen, "screen"), allows_screen);
             assert_eq!(browser_screen_allows_mode(screen, "dock"), allows_dock);

@@ -95,7 +95,7 @@
   const effectiveBarWidth = $derived(headerWidthPx || stageWidthPx);
 
   const showResolutionBadge = $derived(
-    Boolean(comp) && (expandedMode || effectiveBarWidth >= (compactMode ? 430 : 460)),
+    Boolean(comp) && (expandedMode || effectiveBarWidth >= 540),
   );
 
   const formatTooltip = $derived(
@@ -106,7 +106,7 @@
 
   const previewTitle = $derived.by(() => {
     if (!comp) return 'Aperçu du montage';
-    if (compactMode) return effectiveBarWidth < 310 ? comp.name : `Lecteur · ${comp.name}`;
+    if (compactMode) return 'Montage';
     const named =
       expandedMode || studio.compositions.length > 1 || comp.name.startsWith('Chronologie');
     return named ? `Lecteur · ${comp.name}` : 'Aperçu du montage';
@@ -193,7 +193,7 @@
 <header class="stage-head" class:is-motion-compact={motionWorkspaceMode && !expandedMode} bind:this={headerEl}>
   <div class="stage-head-group">
     {#if !motionWorkspaceMode || expandedMode}
-      <span class="stage-title">{previewTitle}</span>
+      <span class="stage-title" title={comp?.name}>{previewTitle}</span>
     {/if}
     {#if comp && showResolutionBadge}
       <span class="badge accent mono" style="font-size:10.5px;">{comp.width} × {comp.height}</span>

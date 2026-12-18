@@ -3,7 +3,9 @@
   import Icon from '../../Icon.svelte';
   import { app } from '../../../lib/state.svelte';
   import { studio } from '../../../lib/studio.svelte';
+  import { hasAnyTimelineContent } from '../../../lib/videoReviewLive';
   import { videoReview, formatTimestamp } from '../../../lib/videoReviewStore.svelte';
+  import VideoReviewCommentsPanel from './VideoReviewCommentsPanel.svelte';
   import VideoReviewCompareViewport from './VideoReviewCompareViewport.svelte';
   import VideoReviewScrubber from './VideoReviewScrubber.svelte';
   import { formatVersionMetaSummary, REVIEW_ANNOTATION_COLORS } from './videoReviewHelpers';
@@ -18,9 +20,20 @@
   let appliedSeek = $state(-1);
   let mediaError = $state<string | null>(null);
 
-  const hasVersion = $derived(videoReview.currentVersion !== null);
-  const ready = $derived(videoReview.frameCount > 0);
-  const versionMetaSummary = $derived(formatVersionMetaSummary(videoReview.currentVersion));
+  const liveHasContent = $derived(hasAnyTimelineContent(studio.activeComp));
+  const hasVersion = $derived(
+    videoReview.sourceMode === 'live' ? liveHasContent : videoReview.currentVersion !== null,
+  );
+  const ready = $derived(
+    videoReview.sourceMode === 'live' ? liveHasContent : videoReview.frameCount > 0,
+  );
+  const versionMetaSummary = $derived(
+    videoReview.sourceMode === 'live'
+      ? videoReview.liveIsAudioOnly
+        ? `Audio seul · ${formatTimestamp(videoReview.effectiveDurationSeconds)}`
+        : `Montage en direct · ${studio.activeComp?.width ?? 1920}×${studio.activeComp?.height ?? 1080} · ${Math.round(videoReview.effectiveFps)} i/s`
+      : formatVersionMetaSummary(videoReview.currentVersion),
+  );
 
   $effect(() => {
     const element = videoEl;
@@ -98,6 +111,29 @@
       {/if}
     </div>
     <div class="vr-quick-select">
+      <div class="vr-source-tabs" role="tablist" aria-label="Source de revue">
+        <button
+          type="button"
+          class="vr-source-tab"
+          class:active={videoReview.sourceMode === 'live'}
+          disabled={!liveHasContent}
+          onclick={() => videoReview.setSourceMode('live')}
+        >
+          ● Montage en direct
+          {#if videoReview.liveIsAudioOnly && liveHasContent}
+            <span class="vr-source-pill">Audio seul</span>
+          {/if}
+        </button>
+        <button
+          type="button"
+          class="vr-source-tab"
+          class:active={videoReview.sourceMode === 'render'}
+          onclick={() => videoReview.setSourceMode('render')}
+        >
+          Rendus ({videoReview.renders.length})
+        </button>
+      </div>
+      {#if videoReview.sourceMode === 'render'}
       <select
         aria-label="Rendu actif"
         value={videoReview.renderId}
@@ -124,6 +160,7 @@
           <option value={version.version_id}>Version {version.version_number}</option>
         {/each}
       </select>
+      {/if}
       <button
         type="button"
         class="vr-render-count"
@@ -133,7 +170,7 @@
           studio.libraryDrawerOpen = true;
         }}
       >
-        Rendus ({videoReview.renders.length})
+        Bibliothèque
       </button>
       {#if videoReview.canCompare}
         <div class="vr-seg-group">
@@ -204,30 +241,7 @@
 
   {#if hasVersion}
     <VideoReviewScrubber />
-  {:else if videoReview.renders.length === 0}
-    <div class="vr-empty-cta">
-      <p class="vr-empty-msg">
-        Aucun rendu vidéo disponible pour ce projet. Lancez un export depuis le Studio pour réviser et annoter vos versions ici.
-      </p>
-      <div class="vr-empty-actions">
-        <button type="button" class="btn sm primary" onclick={() => app.openStudioView('montage_video')}>
-          Ouvrir Montage vidéo
-        </button>
-        <button
-          type="button"
-          class="btn sm"
-          onclick={() => {
-            studio.libraryTab = 'renders';
-            studio.libraryDrawerOpen = true;
-          }}
-        >
-          Ouvrir Bibliothèque › Rendus
-        </button>
-      </div>
-    </div>
-  {/if}
-
-  <div class="vr-controls">
+    <div class="vr-controls">
     <div class="vr-controls-row">
       <button
         type="button"
@@ -250,12 +264,12 @@
       <button
         type="button"
         class="vr-icon-btn"
-        class:active={videoReview.isPlaying}
+        class:active={videoReview.effectivePlaying}
         disabled={!hasVersion}
         title="Lecture ou pause · Espace"
         onclick={() => videoReview.togglePlay()}
       >
-        <Icon name={videoReview.isPlaying ? 'pause' : 'play'} size={14} />
+        <Icon name={videoReview.effectivePlaying ? 'pause' : 'play'} size={14} />
       </button>
       <button
         type="button"
@@ -275,10 +289,10 @@
       >
         <Icon name="skipEnd" size={13} />
       </button>
-      <button type="button" class="vr-btn" disabled={!hasVersion} title="Reculer d’une seconde" onclick={() => videoReview.seekSeconds(videoReview.currentTimeSeconds - 1)}>
+      <button type="button" class="vr-btn" disabled={!hasVersion} title="Reculer d’une seconde" onclick={() => videoReview.seekSeconds(videoReview.effectiveTimeSeconds - 1)}>
         − 1 s
       </button>
-      <button type="button" class="vr-btn" disabled={!hasVersion} title="Avancer d’une seconde" onclick={() => videoReview.seekSeconds(videoReview.currentTimeSeconds + 1)}>
+      <button type="button" class="vr-btn" disabled={!hasVersion} title="Avancer d’une seconde" onclick={() => videoReview.seekSeconds(videoReview.effectiveTimeSeconds + 1)}>
         ＋ 1 s
       </button>
       <span class="vr-divider" aria-hidden="true"></span>
@@ -310,7 +324,7 @@
         {videoReview.playbackRate}×
       </button>
       <span class="vr-timecode mono" aria-live="off">
-        {videoReview.currentFrameLabel} / {formatTimestamp(videoReview.durationSeconds)}
+        {videoReview.currentFrameLabel} / {formatTimestamp(videoReview.effectiveDurationSeconds)}
       </span>
     </div>
 
@@ -361,8 +375,8 @@
         type="button"
         class="vr-pill-btn"
         class:active={videoReview.annotationTool === 'pin'}
-        disabled={!hasVersion || videoReview.compareMode !== 'single'}
-        title="Poser une épingle d’annotation"
+        disabled={!hasVersion || (videoReview.sourceMode === 'render' && videoReview.compareMode !== 'single')}
+        title="Épingle (1)"
         onclick={() => videoReview.setAnnotationTool(videoReview.annotationTool === 'pin' ? 'none' : 'pin')}
       >
         <Icon name="pin" size={12} />
@@ -371,15 +385,45 @@
       <button
         type="button"
         class="vr-pill-btn"
+        class:active={videoReview.annotationTool === 'arrow'}
+        disabled={!hasVersion || (videoReview.sourceMode === 'render' && videoReview.compareMode !== 'single')}
+        title="Flèche (2)"
+        onclick={() => videoReview.setAnnotationTool(videoReview.annotationTool === 'arrow' ? 'none' : 'arrow')}
+      >
+        <span>↗ Flèche</span>
+      </button>
+      <button
+        type="button"
+        class="vr-pill-btn"
         class:active={videoReview.annotationTool === 'box'}
-        disabled={!hasVersion || videoReview.compareMode !== 'single'}
-        title="Tracer un cadre d’annotation"
+        disabled={!hasVersion || (videoReview.sourceMode === 'render' && videoReview.compareMode !== 'single')}
+        title="Cadre (3)"
         onclick={() => videoReview.setAnnotationTool(videoReview.annotationTool === 'box' ? 'none' : 'box')}
       >
         <Icon name="annotationBox" size={12} />
         <span>Cadre</span>
       </button>
-      {#if videoReview.annotationTool !== 'none' || videoReview.draftAnnotation !== null}
+      <button
+        type="button"
+        class="vr-pill-btn"
+        class:active={videoReview.annotationTool === 'circle'}
+        disabled={!hasVersion || (videoReview.sourceMode === 'render' && videoReview.compareMode !== 'single')}
+        title="Cercle (4)"
+        onclick={() => videoReview.setAnnotationTool(videoReview.annotationTool === 'circle' ? 'none' : 'circle')}
+      >
+        <span>◯ Cercle</span>
+      </button>
+      <button
+        type="button"
+        class="vr-pill-btn"
+        class:active={videoReview.annotationTool === 'freehand'}
+        disabled={!hasVersion || (videoReview.sourceMode === 'render' && videoReview.compareMode !== 'single')}
+        title="Dessin libre (5)"
+        onclick={() => videoReview.setAnnotationTool(videoReview.annotationTool === 'freehand' ? 'none' : 'freehand')}
+      >
+        <span>✎ Dessin</span>
+      </button>
+      {#if videoReview.annotationTool !== 'none' || videoReview.draftShapes.length > 0}
         {#each REVIEW_ANNOTATION_COLORS as color (color)}
           <button
             type="button"
@@ -391,14 +435,72 @@
           ></button>
         {/each}
       {/if}
-      {#if videoReview.draftAnnotation !== null}
+      {#if videoReview.draftShapes.length > 0}
+        <button
+          type="button"
+          class="vr-pill-btn"
+          title="Annuler le dernier tracé"
+          onclick={() => videoReview.undoLastShape()}
+        >
+          <span>Annuler trait</span>
+        </button>
         <button
           type="button"
           class="vr-icon-btn"
-          title="Effacer l’annotation brouillon"
+          title="Effacer les annotations brouillon"
           onclick={() => videoReview.clearDraftAnnotation()}
         >
           <Icon name="trash" size={12} />
+        </button>
+      {/if}
+      <span class="vr-divider" aria-hidden="true"></span>
+      <button
+        type="button"
+        class="vr-pill-btn"
+        disabled={!hasVersion}
+        title="Début de plage [A (I)"
+        onclick={() => {
+          if (!videoReview.composing) videoReview.beginComment();
+        }}
+      >
+        <span>[A</span>
+      </button>
+      <button
+        type="button"
+        class="vr-pill-btn"
+        disabled={!hasVersion}
+        title="Fin de plage B] (O)"
+        onclick={() => {
+          const curUs =
+            videoReview.sourceMode === 'live'
+              ? studio.playheadUs
+              : Math.round(videoReview.currentTimeSeconds * 1_000_000);
+          videoReview.draftEndTimestampUs = curUs;
+          if (!videoReview.composing) videoReview.beginComment();
+        }}
+      >
+        <span>B]</span>
+      </button>
+      {#if videoReview.draftEndTimestampUs !== null}
+        <button
+          type="button"
+          class="vr-pill-btn active"
+          title="Effacer la plage [A → B]"
+          onclick={() => (videoReview.draftEndTimestampUs = null)}
+        >
+          <span>B: {formatTimestamp(videoReview.draftEndTimestampUs / 1_000_000)} ×</span>
+        </button>
+      {/if}
+      {#if videoReview.stageFullscreen}
+        <button
+          type="button"
+          class="vr-pill-btn active"
+          onclick={() => {
+            videoReview.fullscreenDrawerOpen = true;
+            videoReview.beginComment();
+          }}
+        >
+          <span>Commenter (C)</span>
         </button>
       {/if}
     </div>
@@ -447,6 +549,27 @@
       </p>
     {/if}
   </div>
+  {:else}
+    <div class="vr-empty-footer">
+      Les contrôles de lecture, de comparaison A/B et d’annotation s’activent dès qu’un rendu est chargé.
+    </div>
+  {/if}
+  {#if videoReview.stageFullscreen && videoReview.fullscreenDrawerOpen}
+    <aside class="vr-fullscreen-drawer" aria-label="Commentaires en plein écran">
+      <div class="vr-fullscreen-drawer-head">
+        <strong>Commentaires</strong>
+        <button
+          type="button"
+          class="vr-icon-btn"
+          title="Fermer le tiroir"
+          onclick={() => (videoReview.fullscreenDrawerOpen = false)}
+        >
+          ×
+        </button>
+      </div>
+      <VideoReviewCommentsPanel />
+    </aside>
+  {/if}
 </section>
 
 <style>
@@ -599,27 +722,10 @@
   .mono {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
-  .vr-empty-cta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 10px 12px;
-    border: 1px dashed var(--separator);
-    border-radius: 10px;
-    background: var(--bg-surface);
-  }
-  .vr-empty-msg {
-    margin: 0;
-    font-size: 12px;
-    color: var(--text-secondary);
-    flex: 1;
-    min-width: 220px;
-  }
-  .vr-empty-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
+  .vr-empty-footer {
+    padding: 8px 12px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    text-align: center;
   }
 </style>

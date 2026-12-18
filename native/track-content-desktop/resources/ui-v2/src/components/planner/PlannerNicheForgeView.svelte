@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from '../Icon.svelte';
   import PlannerReferenceTriTierBoard from './PlannerReferenceTriTierBoard.svelte';
+  import PlannerReviewPolicyBar from './PlannerReviewPolicyBar.svelte';
   import { activePlanner } from '../../lib/activePlanner.svelte';
   import {
     defaultCadenceForTier,
@@ -10,6 +11,8 @@
   import { app } from '../../lib/state.svelte';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
   import '../../styles/planner-niche-forge.css';
+
+  const activeChannelId = $derived(workspaceHub.activeChannel?.channelId ?? '');
 
   let rawText = $state('');
   let syncAfter = $state(true);
@@ -73,6 +76,10 @@
     return 'idle';
   }
 </script>
+
+{#if activeChannelId}
+  <PlannerReviewPolicyBar scope="channel" channelId={activeChannelId} compact />
+{/if}
 
 <div class="pnf">
   <section class="pnf-island">

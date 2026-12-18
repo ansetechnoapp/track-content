@@ -83,6 +83,7 @@ export interface ReviewComment {
   created_at_ms: number;
   updated_at_ms: number;
   correction?: CorrectionItem | null;
+  meta?: CommentReviewMeta | null;
 }
 
 /** `PreparedProof` — ancre figée par l’extraction FFmpeg exacte. */
@@ -175,6 +176,12 @@ export interface ShareInstantReceipt {
   targetLabel: string;
 }
 
+/** Mode source du lecteur de revue : montage en direct ou rendu exporté. */
+export type ReviewSourceMode = 'live' | 'render';
+
+/** Catégorie de remarque pour le routage Agent-First. */
+export type ReviewCategoryTag = 'visual' | 'audio' | 'pacing' | 'text' | 'motion' | 'fact_check';
+
 /** Mode d'affichage du lecteur de revue. */
 export type ReviewCompareMode = 'single' | 'wipe' | 'side_by_side';
 
@@ -182,21 +189,34 @@ export type ReviewCompareMode = 'single' | 'wipe' | 'side_by_side';
 export type ReviewLoopMode = 'off' | 'all' | 'comment';
 
 /** Outil d'annotation visuelle actif sur le lecteur. */
-export type ReviewAnnotationTool = 'none' | 'pin' | 'box';
+export type ReviewAnnotationTool = 'none' | 'pin' | 'arrow' | 'box' | 'circle' | 'freehand';
 
-/** Annotation visuelle ancrée en pourcentage (0..100) du cadre vidéo. */
-export type ReviewFrameAnnotation =
-  | {
-      kind: 'pin';
-      xPct: number;
-      yPct: number;
-      color: string;
-    }
-  | {
-      kind: 'box';
-      xPct: number;
-      yPct: number;
-      wPct: number;
-      hPct: number;
-      color: string;
-    };
+/** Forme vectorielle d'annotation ancrée en pourcentage (0..100) du cadre. */
+export type ReviewAnnotationShape =
+  | { kind: 'pin'; xPct: number; yPct: number; color: string }
+  | { kind: 'arrow'; x1Pct: number; y1Pct: number; x2Pct: number; y2Pct: number; color: string }
+  | { kind: 'box'; xPct: number; yPct: number; wPct: number; hPct: number; color: string }
+  | { kind: 'circle'; xPct: number; yPct: number; rxPct: number; ryPct: number; color: string }
+  | { kind: 'freehand'; points: Array<[number, number]>; color: string };
+
+export interface ReviewAnnotationPayload {
+  shapes: ReviewAnnotationShape[];
+}
+
+export interface CommentReviewMeta {
+  sourceKind: 'render' | 'composition_video' | 'composition_audio' | string;
+  compositionId?: string | null;
+  compositionRevision?: number | null;
+  endTimestampUs?: number | null;
+  isGlobal: boolean;
+  categoryTag?: ReviewCategoryTag | null;
+  targetClipId?: string | null;
+  targetTrackId?: string | null;
+  offsetInClipUs?: number | null;
+  transcriptExcerpt?: string | null;
+  annotation?: ReviewAnnotationPayload | null;
+  annotatedProofPath?: string | null;
+}
+
+/** Compatibilité descendante avec l'ancien type mono-forme. */
+export type ReviewFrameAnnotation = ReviewAnnotationShape;

@@ -1,7 +1,28 @@
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 
-use super::composition::Composition;
+use super::composition::{ClipVisualVariations, Composition};
 use super::copyright_audit::audit_composition_copyright;
+
+pub const DEFAULT_RETENTION_MAX_STATIC_SPAN_SEC: f64 = 4.5;
+pub const DEFAULT_RETENTION_HOOK_WINDOW_SEC: f64 = 30.0;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RetentionAuditConfig {
+    pub max_static_span_sec: f64,
+    pub hook_window_sec: f64,
+}
+
+impl Default for RetentionAuditConfig {
+    fn default() -> Self {
+        Self {
+            max_static_span_sec: DEFAULT_RETENTION_MAX_STATIC_SPAN_SEC,
+            hook_window_sec: DEFAULT_RETENTION_HOOK_WINDOW_SEC,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -27,26 +48,203 @@ pub struct RetentionDashboardReport {
     pub monetization_score: i32,
     pub avg_cut_interval_sec: f64,
     pub total_duration_sec: f64,
+    pub max_static_span_sec: f64,
+    pub hook_window_sec: f64,
     pub hotspots: Vec<RetentionHotspot>,
 }
 
+pub fn load_channel_retention_config_from_db(project_id: &str) -> RetentionAuditConfig {
+    let Ok(db) = crate::storage::Database::open() else {
+        return RetentionAuditConfig::default();
+    };
+    let conn = &db.connection;
+    let Ok((account_id, channel_id)) = conn.query_row(
+        "SELECT account_id, channel_id FROM active_plans WHERE project_id=?1 LIMIT 1",
+        rusqlite::params![project_id],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    ) else {
+        return RetentionAuditConfig::default();
+    };
+    let Ok(pacing_json) = conn.query_row(
+        "SELECT pacing_rules_json FROM niche_style_profiles WHERE account_id=?1 AND channel_id=?2 LIMIT 1",
+        rusqlite::params![account_id, channel_id],
+        |row| row.get::<_, String>(0),
+    ) else {
+        return RetentionAuditConfig::default();
+    };
+    let max_static = serde_json::from_str::<serde_json::Value>(&pacing_json)
+        .ok()
+        .and_then(|v| v.get("maxStaticSpanSec").and_then(|n| n.as_f64()))
+        .filter(|v| v.is_finite())
+        .map(|v| v.clamp(1.0, 30.0))
+        .unwrap_or(DEFAULT_RETENTION_MAX_STATIC_SPAN_SEC);
+    RetentionAuditConfig {
+        max_static_span_sec: max_static,
+        hook_window_sec: DEFAULT_RETENTION_HOOK_WINDOW_SEC,
+    }
+}
+
+fn has_clip_motion_or_fx(comp: &Composition, clip_id: &str) -> bool {
+    comp.keyframes.iter().any(|k| k.clip_id == clip_id)
+        || comp.stage_actions.iter().any(|a| a.target_clip_id == clip_id)
+        || comp.clip_effects.get(clip_id).is_some_and(|e| !e.is_empty())
+}
+
+fn collect_effective_static_image_spans(
+    comp: &Composition,
+    visible_tracks: &HashSet<&str>,
+) -> Vec<(String, i64, i64)> {
+    let mut imgs: Vec<_> = comp
+        .image_clips
+        .iter()
+        .filter(|im| {
+            visible_tracks.contains(im.track_id.as_str())
+                && !comp.disabled_clip_ids.contains(&im.clip_id)
+                && !has_clip_motion_or_fx(comp, &im.clip_id)
+        })
+        .collect();
+    imgs.sort_by(|a, b| a.track_id.cmp(&b.track_id).then(a.start_us.cmp(&b.start_us)));
+
+    let mut spans: Vec<(String, i64, i64)> = Vec::new();
+    let mut prev_meta: Option<(&str, &str, i64, Option<&ClipVisualVariations>)> = None;
+
+    for im in imgs {
+        let var = comp.clip_visual_variations.get(&im.clip_id);
+        let merged = if let Some((p_track, p_asset, p_end, p_var)) = prev_meta {
+            let gap = im.start_us - p_end;
+            if p_track == im.track_id && p_asset == im.asset_id && gap <= 50_000 && p_var == var {
+                if let Some(last) = spans.last_mut() {
+                    let new_end = (im.start_us + im.duration_us).max(p_end);
+                    last.2 = new_end - last.1;
+                    prev_meta = Some((&im.track_id, &im.asset_id, new_end, var));
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if !merged {
+            spans.push((im.clip_id.clone(), im.start_us, im.duration_us));
+            prev_meta = Some((&im.track_id, &im.asset_id, im.start_us + im.duration_us, var));
+        }
+    }
+    spans
+}
+
+#[cfg(test)]
 pub fn audit_composition_retention(comp: &Composition) -> RetentionDashboardReport {
+    audit_composition_retention_with_config(comp, &RetentionAuditConfig::default())
+}
+
+pub fn audit_composition_retention_with_config(
+    comp: &Composition,
+    config: &RetentionAuditConfig,
+) -> RetentionDashboardReport {
+    let max_static_span_sec = if config.max_static_span_sec.is_finite() {
+        config.max_static_span_sec.clamp(1.0, 30.0)
+    } else {
+        DEFAULT_RETENTION_MAX_STATIC_SPAN_SEC
+    };
+    let hook_window_sec = if config.hook_window_sec.is_finite() {
+        config.hook_window_sec.clamp(5.0, 90.0)
+    } else {
+        DEFAULT_RETENTION_HOOK_WINDOW_SEC
+    };
+    let max_static_us = (max_static_span_sec * 1_000_000.0) as i64;
+    let hook_window_us = (hook_window_sec * 1_000_000.0) as i64;
+
+    let visible_tracks: HashSet<&str> = comp
+        .tracks
+        .iter()
+        .filter(|t| t.visible)
+        .map(|t| t.track_id.as_str())
+        .collect();
+
     let mut hotspots = Vec::new();
     let total_us = comp
         .video_clips
         .iter()
+        .filter(|c| visible_tracks.contains(c.track_id.as_str()) && !comp.disabled_clip_ids.contains(&c.clip_id))
         .map(|c| c.start_us + c.duration_us)
-        .chain(comp.image_clips.iter().map(|c| c.start_us + c.duration_us))
+        .chain(
+            comp.image_clips
+                .iter()
+                .filter(|c| visible_tracks.contains(c.track_id.as_str()) && !comp.disabled_clip_ids.contains(&c.clip_id))
+                .map(|c| c.start_us + c.duration_us),
+        )
         .max()
         .unwrap_or(0);
     let total_duration_sec = (total_us as f64) / 1_000_000.0;
 
-    let has_visual_hook = comp.video_clips.iter().any(|c| c.start_us < 15_000_000)
-        || comp.image_clips.iter().any(|c| c.start_us < 15_000_000);
-    let has_audio_hook = comp.audio_clips.iter().any(|c| c.start_us < 15_000_000);
-    let hook_events = comp.text_clips.iter().filter(|c| c.start_us < 15_000_000).count()
-        + comp.clip_transitions.len()
-        + comp.keyframes.len();
+    let mut hook_visual_ids: HashSet<&str> = HashSet::new();
+    let mut has_visual_hook = false;
+    for c in &comp.video_clips {
+        if visible_tracks.contains(c.track_id.as_str())
+            && !comp.disabled_clip_ids.contains(&c.clip_id)
+            && c.start_us < hook_window_us
+        {
+            has_visual_hook = true;
+            hook_visual_ids.insert(c.clip_id.as_str());
+        }
+    }
+    for c in &comp.image_clips {
+        if visible_tracks.contains(c.track_id.as_str())
+            && !comp.disabled_clip_ids.contains(&c.clip_id)
+            && c.start_us < hook_window_us
+        {
+            has_visual_hook = true;
+            hook_visual_ids.insert(c.clip_id.as_str());
+        }
+    }
+    let mut hook_text_count = 0usize;
+    for c in &comp.text_clips {
+        if visible_tracks.contains(c.track_id.as_str())
+            && !comp.disabled_clip_ids.contains(&c.clip_id)
+            && c.start_us < hook_window_us
+        {
+            hook_text_count += 1;
+            hook_visual_ids.insert(c.clip_id.as_str());
+        }
+    }
+    for c in &comp.graphic_clips {
+        if visible_tracks.contains(c.track_id.as_str())
+            && !comp.disabled_clip_ids.contains(&c.clip_id)
+            && c.start_us < hook_window_us
+        {
+            hook_visual_ids.insert(c.clip_id.as_str());
+        }
+    }
+
+    let has_audio_hook = comp.audio_clips.iter().any(|c| {
+        visible_tracks.contains(c.track_id.as_str())
+            && !comp.disabled_clip_ids.contains(&c.clip_id)
+            && c.start_us < hook_window_us
+    });
+
+    let hook_kf_count = comp
+        .keyframes
+        .iter()
+        .filter(|k| hook_visual_ids.contains(k.clip_id.as_str()))
+        .count();
+    let hook_action_count = comp
+        .stage_actions
+        .iter()
+        .filter(|a| hook_visual_ids.contains(a.target_clip_id.as_str()))
+        .count();
+    let hook_trans_count = comp
+        .clip_transitions
+        .iter()
+        .filter(|t| {
+            hook_visual_ids.contains(t.from_clip_id.as_str())
+                || hook_visual_ids.contains(t.to_clip_id.as_str())
+        })
+        .count();
+    let hook_events = hook_text_count + hook_kf_count + hook_action_count + hook_trans_count;
+
     let mut hook_score: u8 = 40;
     if has_visual_hook {
         hook_score += 25;
@@ -61,39 +259,44 @@ pub fn audit_composition_retention(comp: &Composition) -> RetentionDashboardRepo
             code: "WEAK_HOOK".to_string(),
             severity: "warning".to_string(),
             start_us: 0,
-            duration_us: 15_000_000,
-            message: "Hook 0-15 s pauvre en événements visuels/sonores.".to_string(),
+            duration_us: hook_window_us,
+            message: format!("Hook 0-{hook_window_sec:.0} s pauvre en événements visuels/sonores."),
             suggested_command: "editing-studio transitions set --kind cross_dissolve".to_string(),
         });
     }
 
     let mut static_count = 0usize;
     for v in &comp.video_clips {
-        let has_kf = comp.keyframes.iter().any(|k| k.clip_id == v.clip_id);
-        let has_fx = comp.clip_effects.get(&v.clip_id).is_some_and(|e| !e.is_empty());
-        if v.duration_us > 8_000_000 && !has_kf && !has_fx {
+        if !visible_tracks.contains(v.track_id.as_str()) || comp.disabled_clip_ids.contains(&v.clip_id) {
+            continue;
+        }
+        if v.duration_us > max_static_us && !has_clip_motion_or_fx(comp, &v.clip_id) {
             static_count += 1;
             hotspots.push(RetentionHotspot {
                 code: "STATIC_HOLD_TOO_LONG".to_string(),
                 severity: "warning".to_string(),
                 start_us: v.start_us,
                 duration_us: v.duration_us,
-                message: format!("Plan vidéo '{}' > 8 s sans keyframe ni effet.", v.clip_id),
+                message: format!(
+                    "Plan vidéo '{}' > {max_static_span_sec:.1} s sans keyframe ni effet.",
+                    v.clip_id
+                ),
                 suggested_command: "editing-studio subject-fx apply --kind polaroid_popout".to_string(),
             });
         }
     }
-    for im in &comp.image_clips {
-        let has_kf = comp.keyframes.iter().any(|k| k.clip_id == im.clip_id);
-        let has_fx = comp.clip_effects.get(&im.clip_id).is_some_and(|e| !e.is_empty());
-        if im.duration_us > 8_000_000 && !has_kf && !has_fx {
+    for (first_clip_id, start_us, span_us) in collect_effective_static_image_spans(comp, &visible_tracks) {
+        if span_us > max_static_us {
             static_count += 1;
             hotspots.push(RetentionHotspot {
                 code: "STATIC_HOLD_TOO_LONG".to_string(),
                 severity: "warning".to_string(),
-                start_us: im.start_us,
-                duration_us: im.duration_us,
-                message: format!("Image '{}' > 8 s sans keyframe ni effet.", im.clip_id),
+                start_us,
+                duration_us: span_us,
+                message: format!(
+                    "Image '{}' > {max_static_span_sec:.1} s sans keyframe ni effet.",
+                    first_clip_id
+                ),
                 suggested_command: "editing-studio subject-fx apply --kind polaroid_popout".to_string(),
             });
         }
@@ -156,6 +359,8 @@ pub fn audit_composition_retention(comp: &Composition) -> RetentionDashboardRepo
         monetization_score,
         avg_cut_interval_sec,
         total_duration_sec,
+        max_static_span_sec,
+        hook_window_sec,
         hotspots,
     }
 }
@@ -211,5 +416,56 @@ mod tests {
 
         let score_after = audit_composition_retention(&comp).retention_score;
         assert!(score_after > score_before);
+    }
+
+    #[test]
+    fn retention_audit_uses_niche_threshold_and_merges_static_image_splits() {
+        let mut comp = Composition::blank("proj_split", "Split");
+        let track_id = comp.tracks[0].track_id.clone();
+        comp.image_clips.push(serde_json::from_value(serde_json::json!({
+            "clip_id": "im1", "track_id": track_id, "asset_id": "a_img",
+            "start_us": 0, "duration_us": 2_500_000
+        })).unwrap());
+        comp.image_clips.push(serde_json::from_value(serde_json::json!({
+            "clip_id": "im2", "track_id": track_id, "asset_id": "a_img",
+            "start_us": 2_500_000, "duration_us": 2_500_000
+        })).unwrap());
+
+        let rep_pass = audit_composition_retention_with_config(&comp, &RetentionAuditConfig {
+            max_static_span_sec: 6.0,
+            hook_window_sec: 30.0,
+        });
+        assert!(!rep_pass.hotspots.iter().any(|h| h.code == "STATIC_HOLD_TOO_LONG"));
+
+        let rep_fail = audit_composition_retention_with_config(&comp, &RetentionAuditConfig {
+            max_static_span_sec: 4.0,
+            hook_window_sec: 30.0,
+        });
+        assert!(rep_fail.hotspots.iter().any(|h| h.code == "STATIC_HOLD_TOO_LONG"));
+    }
+
+    #[test]
+    fn retention_audit_hook_window_ignores_late_keyframes_after_30s() {
+        let mut comp = Composition::blank("proj_late_kf", "LateKF");
+        comp.video_clips.push(serde_json::from_value(serde_json::json!({
+            "clip_id": "v_hook", "track_id": "Video", "asset_id": "a1",
+            "start_us": 0, "duration_us": 3_000_000, "source_in_us": 0
+        })).unwrap());
+        comp.video_clips.push(serde_json::from_value(serde_json::json!({
+            "clip_id": "v_late", "track_id": "Video", "asset_id": "a2",
+            "start_us": 45_000_000, "duration_us": 3_000_000, "source_in_us": 0
+        })).unwrap());
+        comp.keyframes.push(serde_json::from_value(serde_json::json!({
+            "keyframe_id": "kf1", "clip_id": "v_late", "property": "scale_x",
+            "frame": 30, "value": 1.1, "interpolation": { "kind": "linear" }
+        })).unwrap());
+        comp.keyframes.push(serde_json::from_value(serde_json::json!({
+            "keyframe_id": "kf2", "clip_id": "v_late", "property": "scale_x",
+            "frame": 60, "value": 1.2, "interpolation": { "kind": "linear" }
+        })).unwrap());
+
+        let rep = audit_composition_retention(&comp);
+        assert!(rep.hotspots.iter().any(|h| h.code == "WEAK_HOOK"));
+        assert!(rep.hook_score < 80);
     }
 }

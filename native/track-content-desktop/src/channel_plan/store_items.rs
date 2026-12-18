@@ -27,6 +27,8 @@ struct ItemUpsertRequest {
     source_video_ids: Option<Vec<String>>,
     source_gap_ids: Option<Vec<String>>,
     project_skill_seed: Option<TopicSkillSeed>,
+    #[serde(default)]
+    monetization_plan: Option<super::MonetizationPlan>,
     priority: Option<u32>,
     status: Option<String>,
     planned_publish_date: Option<String>,
@@ -321,6 +323,13 @@ impl super::store::ChannelPlanStore {
             }
         };
         let now = now_ms();
+        let monetization_plan = match request.monetization_plan {
+            Some(mp) => mp.normalize()?,
+            None => existing
+                .as_ref()
+                .map(|i| i.monetization_plan.clone())
+                .unwrap_or_default(),
+        };
         let record = ChannelPlanItemRecord {
             item_id: existing
                 .as_ref()
@@ -338,6 +347,7 @@ impl super::store::ChannelPlanStore {
             source_video_ids,
             source_gap_ids,
             project_skill_seed,
+            monetization_plan,
             priority,
             status,
             planned_publish_date,
@@ -585,8 +595,8 @@ impl super::store::ChannelPlanStore {
                   target_audience_promise,thumbnail_concept,target_duration_sec,
                   source_video_ids_json,source_gap_ids_json,project_skill_seed_json,priority,
                   status,planned_publish_date,linked_project_id,linked_decision_id,created_by,
-                  notes,created_at_ms,updated_at_ms)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)
+                  notes,created_at_ms,updated_at_ms,monetization_plan_json)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)
                  ON CONFLICT(item_id) DO UPDATE SET
                    pillar_id=excluded.pillar_id,title=excluded.title,angle=excluded.angle,
                    hook_seed=excluded.hook_seed,
@@ -601,7 +611,8 @@ impl super::store::ChannelPlanStore {
                    linked_project_id=excluded.linked_project_id,
                    linked_decision_id=excluded.linked_decision_id,
                    created_by=excluded.created_by,notes=excluded.notes,
-                   updated_at_ms=excluded.updated_at_ms",
+                   updated_at_ms=excluded.updated_at_ms,
+                   monetization_plan_json=excluded.monetization_plan_json",
                 params![
                     record.item_id,
                     record.account_id,
@@ -624,7 +635,8 @@ impl super::store::ChannelPlanStore {
                     record.created_by,
                     record.notes,
                     record.created_at_ms,
-                    record.updated_at_ms
+                    record.updated_at_ms,
+                    serde_json::to_string(&record.monetization_plan).unwrap_or_else(|_| "{}".to_owned())
                 ],
             )
             .map_err(database_error)?;

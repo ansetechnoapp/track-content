@@ -3,7 +3,9 @@ use serde_json::json;
 use crate::agent_cli::print_json;
 use crate::editing_studio::StudioStore;
 use crate::editing_studio::intelli_search::run_intellisearch as exec_intellisearch;
-use crate::editing_studio::retention_audit::audit_composition_retention;
+use crate::editing_studio::retention_audit::{
+    audit_composition_retention_with_config, load_channel_retention_config_from_db,
+};
 use crate::editing_studio::timeline_diff::{
     inspect_agent_checkpoint_diff, resolve_agent_checkpoint_diff,
 };
@@ -102,7 +104,18 @@ pub fn run_retention(subcommand: &str, args: &[String]) -> Result<(), String> {
     match subcommand {
         "audit" => {
             let (_store, comp) = load_comp(args)?;
-            let report = audit_composition_retention(&comp);
+            let mut cfg = load_channel_retention_config_from_db(&comp.project_id);
+            if let Some(raw) = take_flag(args, "--max-static-span-sec") {
+                cfg.max_static_span_sec = raw
+                    .parse::<f64>()
+                    .map_err(|_| format!("Valeur --max-static-span-sec invalide : {raw}"))?;
+            }
+            if let Some(raw) = take_flag(args, "--hook-window-sec") {
+                cfg.hook_window_sec = raw
+                    .parse::<f64>()
+                    .map_err(|_| format!("Valeur --hook-window-sec invalide : {raw}"))?;
+            }
+            let report = audit_composition_retention_with_config(&comp, &cfg);
             let val = serde_json::to_value(report).map_err(|e| e.to_string())?;
             print_json(&val)
         }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { studio } from '../../../lib/studio.svelte';
   import { formatTimestamp, videoReview } from '../../../lib/videoReviewStore.svelte';
   import type { ReviewComment } from '../../../lib/videoReviewTypes';
   import { commentMarkerColor } from './videoReviewHelpers';
@@ -8,9 +9,10 @@
   let hoverRatio = $state<number | null>(null);
   let hoveredComment = $state<ReviewComment | null>(null);
 
-  const durationSec = $derived(Math.max(0.001, videoReview.durationSeconds));
+  const durationSec = $derived(Math.max(0.001, videoReview.effectiveDurationSeconds));
+  const currentSec = $derived(videoReview.effectiveTimeSeconds);
   const progressPct = $derived(
-    Math.max(0, Math.min(100, (videoReview.currentTimeSeconds / durationSec) * 100)),
+    Math.max(0, Math.min(100, (currentSec / durationSec) * 100)),
   );
   const loopWindow = $derived(videoReview.activeLoopWindow);
   const loopLeftPct = $derived(loopWindow ? (loopWindow.startSec / durationSec) * 100 : 0);
@@ -35,7 +37,12 @@
     } catch {
       // ignore
     }
-    videoReview.seekSeconds(ratioFromClientX(e.clientX) * durationSec);
+    const targetSec = ratioFromClientX(e.clientX) * durationSec;
+    if (videoReview.sourceMode === 'live') {
+      studio.seek(Math.round(targetSec * 1_000_000));
+    } else {
+      videoReview.seekSeconds(targetSec);
+    }
   }
 
   function onPointerMove(e: PointerEvent) {
@@ -96,7 +103,28 @@
 
     <div class="vr-scrubber-fill" style="width:{progressPct}%"></div>
 
+    {#if videoReview.draftAnchor && videoReview.draftEndTimestampUs && videoReview.draftEndTimestampUs > videoReview.draftAnchor.timestampUs}
+      {@const dStart = Math.max(0, Math.min(100, ((videoReview.draftAnchor.timestampUs / 1_000_000) / durationSec) * 100))}
+      {@const dEnd = Math.max(dStart, Math.min(100, ((videoReview.draftEndTimestampUs / 1_000_000) / durationSec) * 100))}
+      <div class="vr-scrubber-range is-draft" style="left:{dStart}%;width:{Math.max(0.6, dEnd - dStart)}%"></div>
+    {/if}
+
     {#each videoReview.visibleComments as comment (comment.comment_id)}
+      {#if comment.meta?.endTimestampUs && comment.meta.endTimestampUs > comment.timestamp_us}
+        {@const rStart = Math.max(0, Math.min(100, ((comment.timestamp_us / 1_000_000) / durationSec) * 100))}
+        {@const rEnd = Math.max(rStart, Math.min(100, ((comment.meta.endTimestampUs / 1_000_000) / durationSec) * 100))}
+        <button
+          type="button"
+          class="vr-scrubber-range"
+          style="left:{rStart}%;width:{Math.max(0.6, rEnd - rStart)}%;background:{commentMarkerColor(comment.status)}"
+          aria-label="Plage commentaire"
+          onpointerdown={(e) => e.stopPropagation()}
+          onclick={(e) => {
+            e.stopPropagation();
+            videoReview.selectCommentAtPlayhead(comment);
+          }}
+        ></button>
+      {/if}
       {@const markerPct = Math.max(
         0,
         Math.min(100, ((comment.timestamp_us / 1_000_000) / durationSec) * 100),

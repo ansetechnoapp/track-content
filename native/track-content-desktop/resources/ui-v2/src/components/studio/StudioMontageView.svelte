@@ -8,12 +8,12 @@
   import StudioTimelineStrip from './StudioTimelineStrip.svelte';
   import StudioSkillModals from './StudioSkillModals.svelte';
   import ZoneLockShield from './ZoneLockShield.svelte';
-  import CopilotFloatingPill from './CopilotFloatingPill.svelte';
   import {
     COMPOSITION_COMPACT_PANES,
     COMPOSITION_LIBRARY_TAB,
     COMPOSITION_PANELS,
     COMPOSITION_TAB_TOOLTIPS,
+    MONTAGE_PANEL_RESIZE,
     libraryTabTooltip,
     resolveMontageWidths,
     resolveTimelineHeight,
@@ -53,6 +53,37 @@
   let rootHeight = $state(900);
   let timelineResize = $state<{ startY: number; startHeight: number } | null>(null);
   let compactPane = $state('preview');
+  let tabbarEl = $state<HTMLDivElement | null>(null);
+  let canScrollLeft = $state(false);
+  let canScrollRight = $state(false);
+
+  function updateTabScroll(): void {
+    if (!tabbarEl) {
+      canScrollLeft = false;
+      canScrollRight = false;
+      return;
+    }
+    canScrollLeft = tabbarEl.scrollLeft > 2;
+    canScrollRight = tabbarEl.scrollLeft + tabbarEl.clientWidth < tabbarEl.scrollWidth - 2;
+  }
+
+  function handleTabbarWheel(e: WheelEvent): void {
+    if (!tabbarEl) return;
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      e.preventDefault();
+      tabbarEl.scrollLeft += e.deltaY;
+      updateTabScroll();
+    }
+  }
+
+  $effect(() => {
+    const el = tabbarEl;
+    if (!el) return;
+    updateTabScroll();
+    const ro = new ResizeObserver(() => updateTabScroll());
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
   const timelineView = $derived(mode === 'timeline');
   const rhythmView = $derived(mode === 'rhythm');
 
@@ -90,7 +121,7 @@
   );
   const gridColumns = $derived.by(() => {
     if (compact) return 'minmax(0, 1fr)';
-    if (!timelineView) return `${widths.media}px minmax(220px, 1fr) ${widths.inspector}px`;
+    if (!timelineView) return `${widths.media}px minmax(${MONTAGE_PANEL_RESIZE.previewMin}px, 1fr) ${widths.inspector}px`;
     const columns: string[] = [];
     if (studio.timelineWorkspaceOpen) columns.push(`${widths.media}px`);
     columns.push(`minmax(${TIMELINE_VIEW_LAYOUT.previewMin}px, 1fr)`);
@@ -282,34 +313,57 @@
     {#if showWorkspacePanel}
       <section
         class="studio-island"
-        class:studio-col-hidden={compact && !timelineView && compactPane !== 'media' && compactPane !== 'text' && compactPane !== 'skills' && compactPane !== 'effects' && compactPane !== 'template' && compactPane !== 'generators' && compactPane !== 'sequences'}
+        class:studio-col-hidden={compact && !timelineView && (compactPane === 'preview' || compactPane === 'inspector')}
       >
         {#if !compact && !timelineView && !rhythmView}
-          <div class="studio-tabbar">
-            {#each visibleTabs as tab (tab)}
-              {#if tab === 'Séquences'}
-                <span class="studio-tab-sep" aria-hidden="true"></span>
+          <div class="studio-tabbar-wrap">
+            {#if canScrollLeft}
+              <button
+                type="button"
+                class="studio-tab-scroll left"
+                aria-label="Défiler les onglets à gauche"
+                onclick={() => tabbarEl?.scrollBy({ left: -140, behavior: 'smooth' })}
+              >‹</button>
+            {/if}
+            <div
+              class="studio-tabbar"
+              bind:this={tabbarEl}
+              onscroll={updateTabScroll}
+              onwheel={handleTabbarWheel}
+            >
+              {#each visibleTabs as tab (tab)}
+                {#if tab === 'Séquences'}
+                  <span class="studio-tab-sep" aria-hidden="true"></span>
+                {/if}
+                <button
+                  type="button"
+                  class="studio-tab"
+                  class:active={!studio.libraryDrawerOpen && studio.leftTab === tab}
+                  use:tooltip={tabTooltip(tab)}
+                  onclick={() => studio.setLeftTab(tab)}
+                >
+                  {tab}
+                </button>
+              {/each}
+              {#if !app.sidebarOpen && projectAvailable}
+                <button
+                  type="button"
+                  class="icon-btn studio-tabbar-lib-btn"
+                  class:active={studio.libraryDrawerOpen}
+                  use:tooltip={libraryTabTooltip(studio.libraryDrawerOpen)}
+                  onclick={() => studio.setLeftTab(COMPOSITION_LIBRARY_TAB)}
+                >
+                  <Icon name="bookmark" size={13} />
+                </button>
               {/if}
+            </div>
+            {#if canScrollRight}
               <button
                 type="button"
-                class="studio-tab"
-                class:active={!studio.libraryDrawerOpen && studio.leftTab === tab}
-                use:tooltip={tabTooltip(tab)}
-                onclick={() => studio.setLeftTab(tab)}
-              >
-                {tab}
-              </button>
-            {/each}
-            {#if !app.sidebarOpen && projectAvailable}
-              <button
-                type="button"
-                class="icon-btn studio-tabbar-lib-btn"
-                class:active={studio.libraryDrawerOpen}
-                use:tooltip={libraryTabTooltip(studio.libraryDrawerOpen)}
-                onclick={() => studio.setLeftTab(COMPOSITION_LIBRARY_TAB)}
-              >
-                <Icon name="bookmark" size={13} />
-              </button>
+                class="studio-tab-scroll right"
+                aria-label="Défiler les onglets à droite"
+                onclick={() => tabbarEl?.scrollBy({ left: 140, behavior: 'smooth' })}
+              >›</button>
             {/if}
           </div>
         {/if}
@@ -475,7 +529,6 @@
       zoneLabel="Timeline"
     />
   </div>
-  <CopilotFloatingPill />
 </div>
 
 <StudioSkillModals section="video_montage" />

@@ -84,6 +84,21 @@ fn save_clean_composition(store: &ChannelPlanStore, project_id: &str) {
         waveform_path: None,
         source_path: None,
     });
+    comp.assets.push(
+        serde_json::from_value(serde_json::json!({
+            "asset_id": "asset-mus-cc0",
+            "kind": "audio",
+            "name": "Ambient Bed CC0",
+            "path": "media/music_cc0.wav",
+            "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "duration_us": 3_000_000,
+            "width": 0,
+            "height": 0,
+            "fps_num": 1,
+            "fps_den": 1
+        }))
+        .unwrap(),
+    );
     comp.assets.push(CompositionAsset {
         asset_id: "asset-aud-1".to_owned(),
         kind: CompositionAssetKind::Audio,
@@ -110,7 +125,7 @@ fn save_clean_composition(store: &ChannelPlanStore, project_id: &str) {
     comp.audio_clips.push(
         serde_json::from_value(serde_json::json!({
             "clip_id": "aud-2",
-            "asset_id": "asset-aud-1",
+            "asset_id": "asset-mus-cc0",
             "track_id": "Audio2",
             "kind": "music",
             "start_us": 0,
@@ -365,7 +380,7 @@ fn multi_episode_unified_loop_forge_to_episode2_inherits_promotions() {
         .forge
         .compile_template(None, None)
         .expect("compile template");
-    assert_eq!(template_v1.steps.len(), 18);
+    assert_eq!(template_v1.steps.len(), 19);
 
     // 2. Plan Éditorial de Chaîne (2 sujets prêts)
     let pillar = fx
@@ -426,7 +441,7 @@ fn multi_episode_unified_loop_forge_to_episode2_inherits_promotions() {
         .expect("launch ep1");
     assert_eq!(report1.item.status, "in_production");
     assert_eq!(report1.item.linked_project_id.as_deref(), Some("proj_ep1"));
-    assert_eq!(report1.step_count, 18);
+    assert_eq!(report1.step_count, 19);
     assert!(report1.contextualized_steps.iter().any(|s| s == "project_brief_lock"));
     assert!(report1.contextualized_steps.iter().any(|s| s == "hook_draft"));
     assert_eq!(
@@ -475,7 +490,7 @@ fn multi_episode_unified_loop_forge_to_episode2_inherits_promotions() {
             })),
         )
         .expect("insert_step");
-    assert_eq!(inserted.steps.len(), 19);
+    assert_eq!(inserted.steps.len(), 20);
 
     // Décision humaine ◆ -> Skill Projet
     let blocked = fx
@@ -709,7 +724,7 @@ fn multi_episode_unified_loop_forge_to_episode2_inherits_promotions() {
         )
         .expect("promote step");
     assert!(promoted_step.created_new_template_step);
-    assert_eq!(promoted_step.template.steps.len(), 19);
+    assert_eq!(promoted_step.template.steps.len(), 20);
 
     // 6. Launch Atomique Épisode #2 (proj_ep2) & Vérification de l'Héritage + Isolation
     register_project(&fx.store, "proj_ep2");
@@ -719,7 +734,7 @@ fn multi_episode_unified_loop_forge_to_episode2_inherits_promotions() {
             Ok(json!({ "projectId": "proj_ep2", "folderId": "folder-ep2" }))
         })
         .expect("launch ep2");
-    assert_eq!(report2.step_count, 19);
+    assert_eq!(report2.step_count, 20);
 
     let detail2 = fx.store.planner.show_plan("proj_ep2").expect("show_plan ep2");
     assert!(
@@ -794,7 +809,7 @@ fn unified_r1_r4_ssot_registry_parity_contract() {
 
     assert_eq!(niche_forge, 12);
     assert_eq!(channel_plan, 13);
-    assert_eq!(active_planner, 18);
+    assert_eq!(active_planner, 21);
     assert_eq!(autopilot, 10);
-    assert_eq!(niche_forge + channel_plan + active_planner + autopilot, 53);
+    assert_eq!(niche_forge + channel_plan + active_planner + autopilot, 56);
 }

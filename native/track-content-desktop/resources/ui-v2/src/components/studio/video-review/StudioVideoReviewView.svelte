@@ -92,12 +92,12 @@
         break;
       case 'ArrowLeft':
         event.preventDefault();
-        if (event.shiftKey) videoReview.seekSeconds(videoReview.currentTimeSeconds - 1);
+        if (event.shiftKey) videoReview.seekSeconds(videoReview.effectiveTimeSeconds - 1);
         else videoReview.step(-1);
         break;
       case 'ArrowRight':
         event.preventDefault();
-        if (event.shiftKey) videoReview.seekSeconds(videoReview.currentTimeSeconds + 1);
+        if (event.shiftKey) videoReview.seekSeconds(videoReview.effectiveTimeSeconds + 1);
         else videoReview.step(1);
         break;
       case 'c':
@@ -138,6 +138,36 @@
       case 'L':
         event.preventDefault();
         videoReview.shuttleForward();
+        break;
+      case '1':
+        event.preventDefault();
+        videoReview.setAnnotationTool('pin');
+        break;
+      case '2':
+        event.preventDefault();
+        videoReview.setAnnotationTool('arrow');
+        break;
+      case '3':
+        event.preventDefault();
+        videoReview.setAnnotationTool('box');
+        break;
+      case '4':
+        event.preventDefault();
+        videoReview.setAnnotationTool('circle');
+        break;
+      case '5':
+        event.preventDefault();
+        videoReview.setAnnotationTool('freehand');
+        break;
+      case 'i':
+      case 'I':
+        event.preventDefault();
+        videoReview.beginComment();
+        break;
+      case 'o':
+      case 'O':
+        event.preventDefault();
+        videoReview.draftEndTimestampUs = Math.round(videoReview.effectiveTimeSeconds * 1_000_000);
         break;
       default:
         break;

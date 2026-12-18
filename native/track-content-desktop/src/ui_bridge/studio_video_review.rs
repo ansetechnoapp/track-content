@@ -74,11 +74,16 @@ fn version_in_project(
     version_id: &str,
 ) -> Result<Version, String> {
     let version = store.version(version_id)?;
-    let renders = store.list_renders(project_id, 0, 100)?;
-    if !renders
-        .iter()
-        .any(|render| render.render_id == version.render_id)
-    {
+    let owner: Option<String> = store
+        .database
+        .connection
+        .query_row(
+            "SELECT project_id FROM studio_renders WHERE render_id=?1",
+            [&version.render_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| format!("Impossible de vérifier le rendu : {e}"))?;
+    if owner.as_deref() != Some(project_id) {
         return Err("Cette version n’appartient pas au projet déclaré.".into());
     }
     Ok(version)
@@ -436,14 +441,134 @@ pub fn handle_save_comment(project_id: &str, params: &Value) -> RpcResult {
             "Le commentaire doit contenir du texte.".to_owned(),
         ));
     }
+    let mut meta_opt: Option<crate::editing_studio::review_live::CommentReviewMeta> = params
+        .get("meta")
+        .filter(|v| !v.is_null())
+        .map(|v| serde_json::from_value(v.clone()))
+        .transpose()
+        .map_err(|e| ("invalid_comment", format!("Métadonnées de revue invalides : {e}")))?;
+
     let mut store = open_store().map_err(store_error("video_review.comment"))?;
-    let comment = store
+    let mut comment = store
         .create_comment(&draft)
         .map_err(store_error("video_review.comment"))?;
+
+    if let Some(meta) = meta_opt.as_mut() {
+        let has_shapes = meta
+            .annotation
+            .as_ref()
+            .is_some_and(|a| !a.shapes.is_empty());
+        if has_shapes
+            && std::path::Path::new(&draft.proof_path).exists()
+            && let Some(ann) = meta.annotation.as_ref()
+        {
+            let annotated_path = crate::editing_studio::review_live::render_annotated_proof_png(
+                std::path::Path::new(&draft.proof_path),
+                ann,
+            )
+            .map_err(store_error("video_review.comment"))?;
+            meta.annotated_proof_path = Some(annotated_path.to_string_lossy().into_owned());
+        }
+        crate::editing_studio::review_live::upsert_comment_meta(
+            &store.database.connection,
+            &comment.comment_id,
+            meta,
+        )
+        .map_err(store_error("video_review.comment"))?;
+        comment = store
+            .comments_for_comment(project_id, &comment.comment_id)
+            .map_err(store_error("video_review.comment"))?;
+    }
+
     let comments = store
         .comments(project_id, &draft.version_id, 0, 250)
         .map_err(store_error("video_review.comment"))?;
     Ok(json!({ "comment": comment, "comments": comments }))
+}
+
+pub fn handle_live_state(project_id: &str, params: &Value) -> RpcResult {
+    let store = open_store().map_err(store_error("video_review.live_state"))?;
+    let comps = store
+        .list_compositions(project_id)
+        .map_err(store_error("video_review.live_state"))?;
+    let requested_id = params.get("compositionId").and_then(Value::as_str);
+    let comp = if let Some(cid) = requested_id {
+        comps
+            .into_iter()
+            .find(|c| c.composition_id == cid)
+            .ok_or(("video_review.live_state", format!("Composition introuvable : {cid}")))?
+    } else {
+        comps
+            .into_iter()
+            .next()
+            .ok_or(("video_review.live_state", "Aucune composition dans ce projet.".to_owned()))?
+    };
+
+    let version = crate::editing_studio::review_live::ensure_live_composition_version(
+        &store,
+        project_id,
+        &comp.composition_id,
+    )
+    .map_err(store_error("video_review.live_state"))?;
+    let comments = store
+        .comments(project_id, &version.version_id, 0, 250)
+        .map_err(store_error("video_review.live_state"))?;
+    let draft = store
+        .draft(project_id, &version.version_id)
+        .map_err(store_error("video_review.live_state"))?;
+    let is_audio_only = crate::editing_studio::review_live::is_composition_audio_only(&comp);
+
+    Ok(json!({
+        "ok": true,
+        "version": version,
+        "comments": comments,
+        "draft": draft,
+        "isAudioOnly": is_audio_only,
+        "compositionId": comp.composition_id,
+        "compositionName": comp.name,
+        "compositionRevision": comp.revision,
+        "durationUs": comp.duration_us(),
+        "fpsNum": comp.fps_num,
+        "fpsDen": comp.fps_den,
+    }))
+}
+
+pub fn handle_request_live_proof(project_id: &str, params: &Value) -> RpcResult {
+    let composition_id = required_str(params, "compositionId")?;
+    let timestamp_us = params
+        .get("timestampUs")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let end_timestamp_us = params.get("endTimestampUs").and_then(Value::as_i64);
+    let transcript_excerpt = params.get("transcriptExcerpt").and_then(Value::as_str);
+
+    let store = open_store().map_err(store_error("video_review.live_proof"))?;
+    let proofs_dir = store.desktop_root.join("review-proofs").join(project_id);
+    let proof = crate::editing_studio::review_live::prepare_live_composition_proof(
+        &store,
+        project_id,
+        &composition_id,
+        timestamp_us,
+        end_timestamp_us,
+        transcript_excerpt,
+        &proofs_dir,
+    )
+    .map_err(store_error("video_review.live_proof"))?;
+
+    Ok(json!({
+        "versionId": proof.version_id,
+        "sourceKind": proof.source_kind,
+        "proof": {
+            "versionId": proof.version_id,
+            "frameIndex": proof.frame_index,
+            "pts": proof.pts,
+            "timeBaseNum": proof.time_base_num,
+            "timeBaseDen": proof.time_base_den,
+            "timestampUs": proof.timestamp_us,
+            "proofPath": proof.proof_path,
+            "proofSha256": proof.proof_sha256,
+        }
+    }))
 }
 
 fn version_comments(project_id: &str, version_id: &str) -> RpcResult {
@@ -853,6 +978,8 @@ pub fn dispatch(
 ) -> Option<RpcResult> {
     let result = match method {
         "studio.video_review.state" => handle_state(project_id, params),
+        "studio.video_review.live_state" => handle_live_state(project_id, params),
+        "studio.video_review.request_live_proof" => handle_request_live_proof(project_id, params),
         "studio.video_review.frame_index" => handle_frame_index(project_id, params, context),
         "studio.video_review.render_thumbnail" => handle_render_thumbnail(project_id, params),
         "studio.video_review.request_proof" => handle_request_proof(project_id, params),

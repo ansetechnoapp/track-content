@@ -253,6 +253,8 @@ struct StyleRequest {
     #[serde(default)]
     avoid_rules: Vec<String>,
     #[serde(default)]
+    review_policy: Option<ReviewPolicy>,
+    #[serde(default)]
     synthesized_by_agent: String,
     #[serde(default)]
     allow_single_creator: Option<bool>,
@@ -290,9 +292,15 @@ fn json_column<T: DeserializeOwned>(row: &Row<'_>, index: usize) -> rusqlite::Re
 pub(super) const STYLE_COLUMNS: &str = "profile_id,account_id,channel_id,version,status,title,\
     editorial_identity,source_creators_json,hook_formula_json,pacing_rules_json,\
     visual_grammar_json,audio_signature_json,narrative_arc_json,thumbnail_formula_json,\
-    avoid_rules_json,synthesized_by_agent,created_at_ms,updated_at_ms";
+    avoid_rules_json,synthesized_by_agent,created_at_ms,updated_at_ms,review_policy_json";
 
 pub(super) fn style_from_row(row: &Row<'_>) -> rusqlite::Result<NicheStyleProfile> {
+    let review_policy_raw: String = row.get(18).unwrap_or_else(|_| "{}".to_owned());
+    let review_policy = if review_policy_raw.trim().is_empty() || review_policy_raw.trim() == "{}" {
+        ReviewPolicy::default()
+    } else {
+        serde_json::from_str(&review_policy_raw).unwrap_or_default()
+    };
     Ok(NicheStyleProfile {
         profile_id: row.get(0)?,
         account_id: row.get(1)?,
@@ -309,6 +317,7 @@ pub(super) fn style_from_row(row: &Row<'_>) -> rusqlite::Result<NicheStyleProfil
         narrative_arc: json_column(row, 12)?,
         thumbnail_formula: json_column(row, 13)?,
         avoid_rules: json_column(row, 14)?,
+        review_policy,
         synthesized_by_agent: row.get(15)?,
         created_at_ms: row.get(16)?,
         updated_at_ms: row.get(17)?,
@@ -477,6 +486,7 @@ impl NicheForgeStore {
             to_json(&request.thumbnail_formula.normalize()?)?,
             to_json(&avoid)?,
         ];
+        let review_policy_json = to_json(&request.review_policy.unwrap_or_default().normalize()?)?;
         let now = now_ms();
         let updated = self
             .database
@@ -486,11 +496,11 @@ impl NicheForgeStore {
                      editorial_identity=?3,source_creators_json=?4,hook_formula_json=?5,
                      pacing_rules_json=?6,visual_grammar_json=?7,audio_signature_json=?8,
                      narrative_arc_json=?9,thumbnail_formula_json=?10,avoid_rules_json=?11,
-                     synthesized_by_agent=?12,updated_at_ms=?13
-                 WHERE account_id=?14 AND channel_id=?15",
+                     synthesized_by_agent=?12,updated_at_ms=?13,review_policy_json=?14
+                 WHERE account_id=?15 AND channel_id=?16",
                 params![
                     status, title, identity, columns[0], columns[1], columns[2], columns[3],
-                    columns[4], columns[5], columns[6], columns[7], agent, now,
+                    columns[4], columns[5], columns[6], columns[7], agent, now, review_policy_json,
                     context.account_id, context.channel_id
                 ],
             )
@@ -501,13 +511,13 @@ impl NicheForgeStore {
                 .execute(
                     &format!(
                         "INSERT INTO niche_style_profiles ({STYLE_COLUMNS})
-                         VALUES(?1,?2,?3,1,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?16)"
+                         VALUES(?1,?2,?3,1,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?16,?17)"
                     ),
                     params![
                         format!("sty_{}", Uuid::new_v4().simple()),
                         context.account_id, context.channel_id, status, title, identity,
                         columns[0], columns[1], columns[2], columns[3], columns[4], columns[5],
-                        columns[6], columns[7], agent, now
+                        columns[6], columns[7], agent, now, review_policy_json
                     ],
                 )
                 .map_err(database_error)?;
@@ -692,5 +702,59 @@ impl NicheForgeStore {
             template: self.template_for(&context)?,
             exported_at_ms: now_ms(),
         })
+    }
+}
+
+pub const REVIEW_MODES: [&str; 3] = ["every_5min", "custom_interval", "full_auto_end_review"];
+pub const DEFAULT_REVIEW_INTERVAL_SEC: u32 = 300;
+pub const GLOBAL_REVIEW_POLICY_SETTING_KEY: &str = "active_planner_review_policy_default_v1";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReviewPolicy {
+    pub mode: String,
+    pub interval_sec: u32,
+    pub full_auto_keep_initial_angle_gate: bool,
+    pub silent_self_audit_hook_30s: bool,
+    pub keep_final_export_gate: bool,
+}
+
+impl Default for ReviewPolicy {
+    fn default() -> Self {
+        Self {
+            mode: "every_5min".to_owned(),
+            interval_sec: DEFAULT_REVIEW_INTERVAL_SEC,
+            full_auto_keep_initial_angle_gate: true,
+            silent_self_audit_hook_30s: true,
+            keep_final_export_gate: true,
+        }
+    }
+}
+
+impl ReviewPolicy {
+    pub fn normalize(mut self) -> ForgeResult<Self> {
+        let mode = self.mode.trim().to_owned();
+        if !REVIEW_MODES.contains(&mode.as_str()) {
+            return Err(ForgeError::invalid(format!(
+                "Mode de revue inconnu : {mode}."
+            )));
+        }
+        self.mode = mode;
+        match self.mode.as_str() {
+            "every_5min" => self.interval_sec = DEFAULT_REVIEW_INTERVAL_SEC,
+            "custom_interval" => {
+                if !(60..=1800).contains(&self.interval_sec) {
+                    return Err(ForgeError::invalid(
+                        "intervalSec doit être compris entre 60 et 1800 secondes.",
+                    ));
+                }
+            }
+            "full_auto_end_review" => {
+                self.interval_sec = DEFAULT_REVIEW_INTERVAL_SEC;
+            }
+            _ => {}
+        }
+        self.silent_self_audit_hook_30s = true;
+        Ok(self)
     }
 }

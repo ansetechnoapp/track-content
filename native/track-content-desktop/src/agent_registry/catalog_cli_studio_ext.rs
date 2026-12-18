@@ -390,8 +390,8 @@ pub fn cli_studio_ext_commands() -> Vec<CommandDescriptor> {
             "editing-studio intellisearch query --query <texte> [--limit <n>]", &["intellisearch query"], &["recherche", "multi-projets", "intellisearch", "search", "find"],
             Some("studio-intellisearch-request.v1.schema.json"), R::Read, H::None, true, false, &[], &[], &[], "track-content-desktop --compact editing-studio intellisearch query --query ASML --limit 5"),
         cli("cli.editing_studio.retention.audit", VideoReview, Inspect, "Auditer Score de Rétention",
-            "Évalue hook 0-15 s, rythme, audio/SFX, légendes et droits d'auteur sur 100.",
-            "editing-studio retention audit [--project <id>] [--composition <id>]", &["retention audit"], &["score", "retention", "hook", "pacing", "audit"],
+            "Évalue hook 0-30 s, rythme, audio/SFX, légendes et droits d'auteur sur 100.",
+            "editing-studio retention audit [--project <id>] [--composition <id>] [--max-static-span-sec <n>] [--hook-window-sec <n>]", &["retention audit"], &["score", "retention", "hook", "pacing", "audit"],
             Some("studio-retention-audit-request.v1.schema.json"), R::Read, H::None, true, false, &[ActiveProject, CompositionLoaded], &[], &["cli.editing_studio.transitions.set"], "track-content-desktop --compact editing-studio retention audit"),
     ];
     cmds.extend(super::catalog_cli_stage::cli_stage_commands());

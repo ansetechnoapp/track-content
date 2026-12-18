@@ -304,6 +304,18 @@ pub fn dispatch(
             .delete_api_key()
             .map_err(rpc_error)
             .and_then(|status| emit_updated(&store, events).map(|()| status)),
+        "creators.sponsors.summary" => optional_string(params, &["channelId", "channel_id"])
+            .and_then(|channel_id| {
+                let limit = params
+                    .get("limit")
+                    .and_then(Value::as_u64)
+                    .and_then(|v| usize::try_from(v).ok())
+                    .unwrap_or(20);
+                store
+                    .sponsors_summary(channel_id.as_deref(), limit)
+                    .map_err(rpc_error)
+                    .and_then(to_json)
+            }),
         _ => Err((
             "unknown_method",
             format!("Méthode creators inconnue : {method}"),

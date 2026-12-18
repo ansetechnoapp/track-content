@@ -10,6 +10,8 @@ pub mod mission;
 pub mod plan_evolution;
 pub mod plan_init;
 pub mod project_skills;
+pub mod review_batch;
+pub mod review_policy;
 pub mod skill_resolver;
 pub mod store;
 pub mod store_ops;
@@ -72,6 +74,8 @@ pub struct ActivePlanRecord {
     pub completed_steps: u32,
     pub last_agent_id: String,
     pub last_note: String,
+    #[serde(default)]
+    pub review_policy: crate::niche_forge::ReviewPolicy,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
 }
@@ -332,6 +336,8 @@ pub struct MissionPacket {
     pub auto_checks: Vec<AutoCheckSpec>,
     pub previous_step_summary: Option<PreviousStepContext>,
     pub pending_human_decisions: Vec<PendingDecisionSummary>,
+    #[serde(default)]
+    pub review_policy: crate::niche_forge::ReviewPolicy,
     pub complete_command_hint: String,
     pub budget_bytes: usize,
 }

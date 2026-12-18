@@ -12,6 +12,19 @@ const SKILL_BROLL_INSERT_JSON: &str =
 const SKILL_BROLL_INSERT_MD: &str =
     include_str!("../../resources/editing-studio/video-skills/broll_insert.md");
 
+const SKILL_YPP_RETENTION_JSON: &str =
+    include_str!("../../resources/editing-studio/video-skills/ypp_retention_anti_slop_audit.json");
+const SKILL_YPP_RETENTION_MD: &str =
+    include_str!("../../resources/editing-studio/video-skills/ypp_retention_anti_slop_audit.md");
+const SKILL_POSTMORTEM_JSON: &str =
+    include_str!("../../resources/editing-studio/video-skills/skill_postmortem_evolution.json");
+const SKILL_POSTMORTEM_MD: &str =
+    include_str!("../../resources/editing-studio/video-skills/skill_postmortem_evolution.md");
+const SKILL_ORGANIC_SPONSOR_JSON: &str =
+    include_str!("../../resources/editing-studio/video-skills/organic_affiliate_sponsor_slot.json");
+const SKILL_ORGANIC_SPONSOR_MD: &str =
+    include_str!("../../resources/editing-studio/video-skills/organic_affiliate_sponsor_slot.md");
+
 const SKILL_PUNCH_IN_ZOOM_JSON: &str =
     include_str!("../../resources/editing-studio/video-skills/punch_in_zoom.json");
 const SKILL_PUNCH_IN_ZOOM_MD: &str =
@@ -56,6 +69,24 @@ pub(crate) fn video_montage_skills_catalog() -> Vec<MotionSkillItem> {
             SKILL_BROLL_INSERT_MD,
             "broll_insert.json",
             "broll_insert.md",
+        ),
+        (
+            SKILL_YPP_RETENTION_JSON,
+            SKILL_YPP_RETENTION_MD,
+            "ypp_retention_anti_slop_audit.json",
+            "ypp_retention_anti_slop_audit.md",
+        ),
+        (
+            SKILL_POSTMORTEM_JSON,
+            SKILL_POSTMORTEM_MD,
+            "skill_postmortem_evolution.json",
+            "skill_postmortem_evolution.md",
+        ),
+        (
+            SKILL_ORGANIC_SPONSOR_JSON,
+            SKILL_ORGANIC_SPONSOR_MD,
+            "organic_affiliate_sponsor_slot.json",
+            "organic_affiliate_sponsor_slot.md",
         ),
         (
             SKILL_PUNCH_IN_ZOOM_JSON,
@@ -141,7 +172,7 @@ mod video_montage_skills_tests {
     #[test]
     fn video_montage_skills_catalog_loads_all_skills() {
         let skills = video_montage_skills_catalog();
-        assert_eq!(skills.len(), 6);
+        assert_eq!(skills.len(), 9);
 
         let jump_cut = skills
             .iter()
@@ -163,6 +194,18 @@ mod video_montage_skills_tests {
             .find(|s| s.id == "punch_in_zoom")
             .expect("punch_in_zoom missing");
         assert_eq!(punch_in.name_fr, "Zoom punch-in cinématique");
+
+        for expected_id in [
+            "ypp_retention_anti_slop_audit",
+            "skill_postmortem_evolution",
+            "organic_affiliate_sponsor_slot",
+        ] {
+            let found = skills
+                .iter()
+                .find(|s| s.id == expected_id)
+                .unwrap_or_else(|| panic!("{expected_id} missing"));
+            assert!(!found.markdown_guide.is_empty());
+        }
         assert_eq!(punch_in.category_fr, "Cadrage & Dynamique");
 
         let split = skills

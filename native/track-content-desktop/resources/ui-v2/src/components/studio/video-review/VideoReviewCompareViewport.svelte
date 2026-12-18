@@ -4,6 +4,8 @@
   import { app } from '../../../lib/state.svelte';
   import { studio } from '../../../lib/studio.svelte';
   import { videoReview } from '../../../lib/videoReviewStore.svelte';
+  import VideoReviewAudioStage from '../VideoReviewAudioStage.svelte';
+  import VideoReviewLiveStage from '../VideoReviewLiveStage.svelte';
   import VideoReviewAnnotationLayer from './VideoReviewAnnotationLayer.svelte';
 
   let {
@@ -182,7 +184,13 @@
   onclick={handleViewportClick}
   ondblclick={handleViewportDblClick}
 >
-  {#if !mediaUrl}
+  {#if videoReview.sourceMode === 'live'}
+    {#if videoReview.liveIsAudioOnly}
+      <VideoReviewAudioStage />
+    {:else}
+      <VideoReviewLiveStage />
+    {/if}
+  {:else if !mediaUrl}
     <div class="vr-empty-stage">
       <div class="vr-empty-card">
         <div class="vr-empty-icon" aria-hidden="true">

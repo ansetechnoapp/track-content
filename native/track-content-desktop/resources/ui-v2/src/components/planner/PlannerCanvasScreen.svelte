@@ -5,6 +5,7 @@
   import PlannerChannelPlanView from './PlannerChannelPlanView.svelte';
   import PlannerNicheForgeView from './PlannerNicheForgeView.svelte';
   import PlannerNodeInspector from './PlannerNodeInspector.svelte';
+  import PlannerReviewPolicyBar from './PlannerReviewPolicyBar.svelte';
   import { PHASE_ORDER, phaseMeta } from './plannerCanvasLayout';
   import { activePlanner, NICHE_CORE_ID } from '../../lib/activePlanner.svelte';
   import { channelPlan } from '../../lib/channelPlan.svelte';
@@ -87,6 +88,10 @@
     });
   });
 </script>
+
+{#if app.data?.activeProject?.projectId}
+  <PlannerReviewPolicyBar scope="project" projectId={app.data.activeProject.projectId} compact />
+{/if}
 
 <section class="pc-screen">
   <header class="pc-hud-top">

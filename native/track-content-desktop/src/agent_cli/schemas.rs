@@ -105,6 +105,8 @@ pub(crate) const SCHEMAS: &[SchemaFile] = &[
     schema!("niche-forge-skill-request.v1.schema.json"),
     schema!("niche-forge-template-request.v1.schema.json"),
     schema!("active-planner-init-request.v1.schema.json"),
+    schema!("active-planner-review-policy-request.v1.schema.json"),
+    schema!("active-planner-review-batch-request.v1.schema.json"),
     schema!("active-planner-complete-request.v1.schema.json"),
     schema!("active-planner-block-request.v1.schema.json"),
     schema!("active-planner-insert-step-request.v1.schema.json"),

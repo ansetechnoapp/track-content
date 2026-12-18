@@ -135,7 +135,30 @@ impl NicheForgeStore {
             .connection
             .execute_batch(SCHEMA_SQL)
             .map_err(database_error)?;
-        self.ensure_niche_skills_columns()
+        self.ensure_niche_skills_columns()?;
+        self.ensure_style_profile_columns()
+    }
+
+    fn ensure_style_profile_columns(&self) -> ForgeResult<()> {
+        let mut statement = self
+            .database
+            .connection
+            .prepare("PRAGMA table_info(niche_style_profiles)")
+            .map_err(database_error)?;
+        let columns = statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(database_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(database_error)?;
+        if !columns.iter().any(|column| column == "review_policy_json") {
+            self.database
+                .connection
+                .execute_batch(
+                    "ALTER TABLE niche_style_profiles ADD COLUMN review_policy_json TEXT NOT NULL DEFAULT '{}';",
+                )
+                .map_err(database_error)?;
+        }
+        Ok(())
     }
 
     fn ensure_niche_skills_columns(&self) -> ForgeResult<()> {

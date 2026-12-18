@@ -341,14 +341,19 @@
   transform: rotate(180deg);
 }
 
-/* Bouton icône d'export accentué : compact (30×26px), hiérarchisé sans dominer la barre. */
+/* Bouton capsule d'export accentué : compact et lisible. */
 .tb-export-icon-btn {
-  width: 30px;
+  width: auto;
   height: 26px;
+  padding: 0 10px;
+  gap: 5px;
   border-radius: 7px;
   border: none;
   background: var(--accent);
   color: var(--accent-fg);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -361,6 +366,46 @@
     box-shadow 130ms var(--ease-smooth),
     transform 90ms var(--ease-smooth),
     opacity 130ms ease;
+}
+.tb-copilot-btn {
+  width: auto;
+  padding: 0 8px;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.tb-governance-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--warning-soft);
+  color: var(--warning);
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tb-governance-pill:hover {
+  background: color-mix(in srgb, var(--warning) 20%, transparent);
+}
+.icon-btn.is-saved {
+  opacity: 0.48;
+}
+.icon-btn.is-saved:hover {
+  opacity: 0.9;
+}
+@media (max-width: 1140px) {
+  .tb-copilot-label { display: none; }
+  .tb-copilot-btn { padding: 0 6px; }
+}
+@media (max-width: 1020px) {
+  .tb-export-label { display: none; }
+  .tb-export-icon-btn { width: 30px; padding: 0; }
 }
 .tb-export-icon-btn:hover:not(:disabled) {
   background: var(--accent-hover);

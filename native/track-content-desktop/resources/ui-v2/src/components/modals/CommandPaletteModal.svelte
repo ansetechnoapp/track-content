@@ -86,6 +86,7 @@
     'editing_studio',
     'home',
     'planner_canvas',
+    'governance',
     'projects',
     'agent_scripts',
     'production',
@@ -122,7 +123,10 @@
         label: meta.label,
         detail: `Écran ${meta.label}`,
         icon: meta.icon || 'layout',
-        keywords: `ecran screen ${screenId} ${meta.label}`,
+        keywords:
+          screenId === 'governance'
+            ? `ecran screen ${screenId} ${meta.label} gouvernance decisions arbitrer autopilote directives cadence`
+            : `ecran screen ${screenId} ${meta.label}`,
         run: () => {
           app.openScreen(screenId);
         },

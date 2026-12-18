@@ -4,6 +4,7 @@
   import ActivityBar from './ActivityBar.svelte';
   import SidebarActivePlanTracker from './SidebarActivePlanTracker.svelte';
   import { app } from '../lib/state.svelte';
+  import { autopilot } from '../lib/autopilot.svelte';
   import { studio } from '../lib/studio.svelte';
   import { workspaceHub } from '../lib/workspaceHub.svelte';
   import { workspaceLeases, type ResourceLease } from '../lib/workspaceLeases.svelte';
@@ -106,6 +107,7 @@
   const AGENT_SCREENS = [
     { id: 'home', label: 'Accueil agents', icon: 'home' },
     { id: 'planner_canvas', label: 'Toile Planificateur', icon: 'node' },
+    { id: 'governance', label: 'Gouvernance & Décisions', icon: 'bell' },
     { id: 'agent_scripts', label: 'Scripts agents', icon: 'scripts' },
     { id: 'production', label: 'Nouvelle production', icon: 'production' },
   ] as const;
@@ -431,6 +433,9 @@
           >
             <span class="sb-row-icon"><Icon name={entry.icon} size={14} /></span>
             <span class="sb-row-label">{entry.label}</span>
+            {#if entry.id === 'governance' && autopilot.pendingCount > 0}
+              <span class="sb-badge-inline warn">{autopilot.pendingCount}</span>
+            {/if}
           </button>
         {/each}
       </div>

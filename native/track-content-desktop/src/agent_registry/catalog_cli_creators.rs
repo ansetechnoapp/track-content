@@ -409,5 +409,27 @@ pub fn cli_creators_commands() -> Vec<CommandDescriptor> {
             ),
             "creators.api_key.delete",
         ),
+        with_rpc(
+            cli(
+                "cli.creators.sponsors.summary",
+                Sites,
+                Inspect,
+                "Résumer sponsors de niche",
+                "Agrège les mentions sponsors détectées dans les vidéos de la niche.",
+                "creators sponsors summary [--channel-id <id>] [--limit <n>]",
+                &["creators sponsors summary"],
+                &["creators", "sponsors", "affiliation", "niche"],
+                None,
+                R::Read,
+                H::None,
+                true,
+                false,
+                &[],
+                &[],
+                &["cli.creators.videos.list"],
+                "track-content-desktop --compact creators sponsors summary",
+            ),
+            "creators.sponsors.summary",
+        ),
     ]
 }

@@ -185,7 +185,7 @@
             >
               <div
                 class="cb-thumb"
-                style:background={item.previewStyle?.bgHex || 'var(--bg-surface)'}
+                style:background={item.previewStyle?.gradientHex || item.previewStyle?.bgHex || 'var(--bg-surface)'}
                 style:color={item.previewStyle?.colorHex || 'var(--text-primary)'}
                 style:border-color={item.previewStyle?.borderHex || 'var(--separator)'}
               >
@@ -235,6 +235,7 @@
 
 <style>
   .catalog-browser {
+    container-type: inline-size;
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -271,6 +272,9 @@
     background: var(--accent-soft);
     color: var(--accent);
     white-space: nowrap;
+    max-width: 132px;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .cb-search-row {
     display: flex;
@@ -395,6 +399,22 @@
     flex-direction: column;
     gap: 4px;
   }
+  @container (max-width: 319px) {
+    .cb-body { flex-direction: column; }
+    .cb-sidebar {
+      width: 100%;
+      border-right: none;
+      border-bottom: 1px solid var(--separator);
+      flex-direction: row;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      padding: 6px 8px;
+      gap: 4px;
+    }
+    .cb-nav-btn { width: auto; flex-shrink: 0; white-space: nowrap; }
+    .cb-divider { width: 1px; height: 18px; margin: 2px; }
+    .cb-workshop-link { margin-top: 0; flex-shrink: 0; white-space: nowrap; }
+  }
   .cb-thumb {
     position: relative;
     height: 62px;
@@ -407,10 +427,14 @@
     overflow: hidden;
   }
   .cb-thumb-pill {
-    font-size: 11px;
-    font-weight: 700;
+    font-size: 10.5px;
+    font-weight: 600;
     letter-spacing: 0.02em;
     text-align: center;
+    padding: 2px 7px;
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--bg-canvas) 62%, transparent);
+    backdrop-filter: blur(4px);
   }
   .cb-fav-btn,
   .cb-apply-btn {
@@ -428,12 +452,21 @@
     align-items: center;
     justify-content: center;
     cursor: pointer;
+    opacity: 0;
+    transition: opacity 120ms ease;
+  }
+  .cb-card:hover .cb-fav-btn,
+  .cb-card:focus-within .cb-fav-btn,
+  .cb-card:hover .cb-apply-btn,
+  .cb-card:focus-within .cb-apply-btn {
+    opacity: 1;
   }
   .cb-fav-btn {
     left: 4px;
   }
   .cb-fav-btn.is-fav {
     color: var(--warning);
+    opacity: 1;
   }
   .cb-apply-btn {
     right: 4px;

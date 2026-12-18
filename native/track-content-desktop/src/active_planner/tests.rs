@@ -157,8 +157,8 @@ fn auto_plan(store: &mut ActivePlannerStore, project_id: &str) {
 fn init_plan_auto_compiles_missing_niche_template_creates_18_steps_and_is_idempotent() {
     let (mut store, _root) = isolated();
     let detail = store.init_plan("proj_init", None).expect("init");
-    assert_eq!(detail.steps.len(), 18);
-    assert_eq!(detail.plan.total_steps, 18);
+    assert_eq!(detail.steps.len(), 19);
+    assert_eq!(detail.plan.total_steps, 19);
     assert_eq!(detail.steps[0].status, "active");
     assert_eq!(
         detail.plan.current_step_id.as_deref(),
@@ -181,7 +181,7 @@ fn init_plan_auto_compiles_missing_niche_template_creates_18_steps_and_is_idempo
         .expect("reset");
     assert_ne!(reset.plan.plan_id, detail.plan.plan_id);
     assert_eq!(reset.plan.title, "Nouveau plan");
-    assert_eq!(reset.steps.len(), 18);
+    assert_eq!(reset.steps.len(), 19);
 
     store
         .database
@@ -201,7 +201,7 @@ fn init_plan_auto_compiles_missing_niche_template_creates_18_steps_and_is_idempo
             Some(&json!({ "reset": true, "forceReset": true })),
         )
         .expect("reset");
-    assert_eq!(forced.steps.len(), 18);
+    assert_eq!(forced.steps.len(), 19);
 }
 
 #[test]
@@ -264,7 +264,7 @@ fn next_mission_returns_bounded_packet_under_6000_bytes_with_single_niche_skill_
         serialized.len()
     );
     assert_eq!(packet.budget_bytes, serialized.len());
-    assert_eq!(packet.progress.total_steps, 18);
+    assert_eq!(packet.progress.total_steps, 19);
 }
 
 #[test]
@@ -625,11 +625,11 @@ fn insert_step_reorders_subsequent_steps_and_enforces_40_step_cap() {
             })),
         )
         .expect("insert");
-    assert_eq!(detail.steps.len(), 19);
+    assert_eq!(detail.steps.len(), 20);
     let orders: Vec<u32> = detail.steps.iter().map(|step| step.order_index).collect();
-    assert_eq!(orders, (1..=19).collect::<Vec<u32>>());
+    assert_eq!(orders, (1..=20).collect::<Vec<u32>>());
     assert_eq!(detail.steps[1].step_key, "fix_angle");
-    assert_eq!(detail.plan.total_steps, 19);
+    assert_eq!(detail.plan.total_steps, 20);
 
     let duplicate = store
         .insert_step(

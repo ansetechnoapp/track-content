@@ -4,10 +4,14 @@
   import { app } from '../../lib/state.svelte';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
   import { activePlanner } from '../../lib/activePlanner.svelte';
+  import { rpc } from '../../lib/ipc';
   import {
     channelPlan,
     type ChannelPlanBucket,
     type ChannelPlanItemRecord,
+    type MonetizationMode,
+    type NicheSponsorsSummary,
+    type SponsorHintSummaryItem,
     type ChannelPlanItemStatus,
   } from '../../lib/channelPlan.svelte';
 
@@ -74,6 +78,42 @@
       await activePlanner.openProjectPlan(report.projectId);
     }
   }
+  let sponsorsOpen = $state(false);
+  let sponsorsLoading = $state(false);
+  let sponsorHints = $state<SponsorHintSummaryItem[]>([]);
+  let selectedMonetizationItemId = $state('');
+  let monetizationMode = $state<MonetizationMode>('adsense_only');
+  let monetizationOffer = $state('');
+  let monetizationSlotSec = $state(60);
+
+  async function loadSponsors() {
+    sponsorsLoading = true;
+    try {
+      const res = (await rpc('creators.sponsors.summary', { limit: 20 })) as NicheSponsorsSummary;
+      sponsorHints = res.sponsors ?? [];
+    } catch {
+      sponsorHints = [];
+    } finally {
+      sponsorsLoading = false;
+    }
+  }
+
+  async function saveMonetizationForItem() {
+    const item = channelPlan.items.find((i) => i.itemId === selectedMonetizationItemId);
+    if (!item) return;
+    await rpc('channel_plan.items.upsert', {
+      itemId: item.itemId,
+      title: item.title,
+      monetizationPlan: {
+        mode: monetizationMode,
+        offerName: monetizationOffer,
+        affiliateUrlOrNote: '',
+        targetSlotSec: monetizationMode === 'adsense_only' ? null : Math.max(45, monetizationSlotSec),
+        disclosureText: '',
+      },
+    });
+    await channelPlan.loadBoard({ quiet: true });
+  }
 </script>
 
 <div class="pcp-root">
@@ -134,6 +174,8 @@
     {/if}
   </section>
 
+
+
   <section class="pcp-island">
     <header class="pcp-island-head">
       <div>
@@ -171,6 +213,12 @@
             <div class="pcp-card-top">
               <span class="pcp-badge {statusTone(item.status)}">{statusLabel(item.status)}</span>
               <span class="pcp-tag">{pillarTitle(item.pillarId)}</span>
+              {#if item.monetizationPlan && item.monetizationPlan.mode !== 'adsense_only'}
+                <span class="pcp-tag">
+                  {item.monetizationPlan.mode === 'adsense_plus_affiliate' ? 'Affilié' : 'Sponsor'}
+                  {#if item.monetizationPlan.offerName}· {item.monetizationPlan.offerName}{/if}
+                </span>
+              {/if}
               {#if item.targetDurationSec > 0}
                 <span class="pcp-meta">{Math.max(1, Math.round(item.targetDurationSec / 60))} min</span>
               {/if}
@@ -312,6 +360,8 @@
     {/if}
   </section>
 
+
+
   <section class="pcp-island">
     <header class="pcp-island-head">
       <div>
@@ -335,4 +385,49 @@
       </div>
     {/if}
   </section>
+
+<details
+  class="pcp-monetization"
+  ontoggle={(e) => {
+    sponsorsOpen = (e.currentTarget as HTMLDetailsElement).open;
+    if (sponsorsOpen && sponsorHints.length === 0) void loadSponsors();
+  }}
+>
+  <summary>Monétisation optionnelle (Indices sponsors niche)</summary>
+  <div class="pcp-monetization-body">
+    {#if sponsorsLoading}
+      <p class="pcp-empty">Chargement des indices sponsors...</p>
+    {:else if sponsorHints.length > 0}
+      <div class="pcp-sponsor-list">
+        {#each sponsorHints as hint (hint.sponsor)}
+          <span class="pcp-tag">{hint.sponsor} ({hint.mentionCount}× · {hint.creatorCount} cr.)</span>
+        {/each}
+      </div>
+    {:else}
+      <p class="pcp-empty">Aucun sponsor détecté dans les vidéos de la niche.</p>
+    {/if}
+    {#if channelPlan.items.length > 0}
+      <div class="pcp-monetization-controls">
+        <select bind:value={selectedMonetizationItemId}>
+          <option value="">Choisir un sujet...</option>
+          {#each channelPlan.items as it (it.itemId)}
+            <option value={it.itemId}>{it.title}</option>
+          {/each}
+        </select>
+        <select bind:value={monetizationMode}>
+          <option value="adsense_only">AdSense seul (défaut)</option>
+          <option value="adsense_plus_affiliate">AdSense + Affiliation</option>
+          <option value="adsense_plus_sponsor">AdSense + Sponsor</option>
+        </select>
+        {#if monetizationMode !== 'adsense_only'}
+          <input type="text" placeholder="Offre / sponsor" bind:value={monetizationOffer} />
+          <input type="number" min="45" max="3600" bind:value={monetizationSlotSec} />
+        {/if}
+        <button type="button" class="pcp-btn" disabled={!selectedMonetizationItemId} onclick={() => void saveMonetizationForItem()}>
+          Appliquer
+        </button>
+      </div>
+    {/if}
+  </div>
+</details>
 </div>

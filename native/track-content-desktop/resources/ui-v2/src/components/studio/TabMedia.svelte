@@ -163,23 +163,26 @@
       <button
         class="seg-btn"
         class:active={(studio.mediaSubTab as string) === 'subprojects'}
+        title="Sous-projets"
         onclick={() => (studio.mediaSubTab = 'subprojects' as typeof studio.mediaSubTab)}
       >
-        Sous-projets
+        Sous-proj.
       </button>
       <button
         class="seg-btn"
         class:active={(studio.mediaSubTab as string) === 'generate'}
+        title="Générer IA"
         onclick={() => (studio.mediaSubTab = 'generate' as typeof studio.mediaSubTab)}
       >
-        Générer IA
+        IA
       </button>
       <button
         class="seg-btn"
         class:active={studio.mediaSubTab === 'stock'}
+        title="Banques libres"
         onclick={() => (studio.mediaSubTab = 'stock')}
       >
-        Banques libres
+        Banques
       </button>
     </div>
 
@@ -279,37 +282,33 @@
       </button>
     </div>
 
-    <div class="type-pills">
-      {#each [
-        ['all', `Tous (${typeCounts.all})`],
-        ['video', `Vidéo (${typeCounts.video})`],
-        ['image', `Images (${typeCounts.image})`],
-        ['audio', `Audio (${typeCounts.audio})`],
-      ] as [key, label]}
-        <button
-          class="btn xs"
-          class:active={studio.mediaFilter === key}
-          onclick={() => (studio.mediaFilter = key as MediaTypeFilter)}
-        >
-          {label}
-        </button>
-      {/each}
-    </div>
-
-    <div class="usage-pills">
-      {#each [
-        ['all', 'Tous'],
-        ['unused', `Non utilisés (${usageFilterCounts.unused})`],
-        ['used', `Sur timeline (${usageFilterCounts.used})`],
-      ] as [key, label]}
-        <button
-          class="btn xs"
-          class:active={usageFilter === key}
-          onclick={() => (usageFilter = key as 'all' | 'unused' | 'used')}
-        >
-          {label}
-        </button>
-      {/each}
+    <div class="media-filter-bar">
+      <div class="type-pills">
+        {#each [
+          ['all', `Tous (${typeCounts.all})`],
+          ['video', `Vidéo (${typeCounts.video})`],
+          ['image', `Images (${typeCounts.image})`],
+          ['audio', `Audio (${typeCounts.audio})`],
+        ] as [key, label]}
+          <button
+            class="btn xs"
+            class:active={studio.mediaFilter === key}
+            onclick={() => (studio.mediaFilter = key as MediaTypeFilter)}
+          >
+            {label}
+          </button>
+        {/each}
+      </div>
+      <span class="filter-sep" aria-hidden="true"></span>
+      <button
+        type="button"
+        class="btn xs"
+        class:active={usageFilter === 'unused'}
+        title="Filtrer uniquement les médias non encore posés sur la timeline"
+        onclick={() => (usageFilter = usageFilter === 'unused' ? 'all' : 'unused')}
+      >
+        Non utilisés ({usageFilterCounts.unused})
+      </button>
     </div>
 
     {#if studio.selectedImageAssetIds.length > 0}
@@ -335,7 +334,7 @@
     {#if filteredCompAssets.length > 0}
       <div class="flat-section-title first">Sources du montage ({filteredCompAssets.length})</div>
       {#if studio.effectiveMediaView === 'grid'}
-        <div class="media-grid">
+        <div class="media-grid" class:has-selection={selectedMediaIds.length > 0}>
           {#each filteredCompAssets as asset (asset.asset_id)}
             {@const count = usageCounts[asset.asset_id] ?? 0}
             <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
@@ -351,19 +350,20 @@
                 if (asset.kind === 'image') toggleImageSelect(asset.asset_id);
               }}
             >
-              <input
-                type="checkbox"
-                aria-label="Sélectionner"
-                checked={selectedMediaIds.includes(asset.asset_id)}
-                onclick={(e) => e.stopPropagation()}
-                onchange={(e) => {
-                  const checked = (e.currentTarget as HTMLInputElement).checked;
-                  selectedMediaIds = checked
-                    ? [...selectedMediaIds, asset.asset_id]
-                    : selectedMediaIds.filter((id) => id !== asset.asset_id);
-                }}
-              />
               <div class="media-thumb" class:audio-thumb={asset.kind === 'audio'}>
+                <input
+                  type="checkbox"
+                  class="media-select-cb"
+                  aria-label="Sélectionner"
+                  checked={selectedMediaIds.includes(asset.asset_id)}
+                  onclick={(e) => e.stopPropagation()}
+                  onchange={(e) => {
+                    const checked = (e.currentTarget as HTMLInputElement).checked;
+                    selectedMediaIds = checked
+                      ? [...selectedMediaIds, asset.asset_id]
+                      : selectedMediaIds.filter((id) => id !== asset.asset_id);
+                  }}
+                />
                 {#if asset.kind === 'image' && asset.path}
                   <img src={bridge.mediaUrl(asset.path, asset.sha256 ? asset.sha256.slice(0, 12) : comp?.revision)} alt={asset.name} loading="lazy" draggable="false" />
                 {:else if asset.kind === 'video' && asset.path}
@@ -391,9 +391,12 @@
                   </div>
                 {/if}
                 {#if count > 0}
-                  <span class="media-badge-tl added">{count === 1 ? 'Ajouté' : `Ajouté ×${count}`}</span>
+                  <span
+                    class="media-badge-tl added"
+                    title={count === 1 ? 'Utilisé 1 fois sur la timeline' : `Utilisé ${count} fois sur la timeline`}
+                  >{count === 1 ? '✓' : `×${count}`}</span>
                 {/if}
-                {#if asset.duration_us > 0}
+                {#if asset.kind !== 'image' && asset.duration_us > 0}
                   <span class="media-badge-br">{formatDurationShort(asset.duration_us)}</span>
                 {/if}
                 <button
@@ -469,7 +472,7 @@
                 </button>
               {/if}
               {#if count > 0}<span class="badge accent">{count === 1 ? 'Ajouté' : `Ajouté ×${count}`}</span>{/if}
-              {#if asset.duration_us > 0}
+              {#if asset.kind !== 'image' && asset.duration_us > 0}
                 <span class="mono muted" style="font-size:10.5px;">{formatDurationShort(asset.duration_us)}</span>
               {/if}
               <button
@@ -749,8 +752,11 @@
 <style>
   .media-wrap { display: flex; flex-direction: column; gap: 8px; min-height: 100%; border-radius: 8px; transition: box-shadow 120ms ease, background 120ms ease; }
   .media-wrap.os-drop-active { box-shadow: inset 0 0 0 2px var(--accent); background: var(--accent-soft); }
-  .media-top-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
-  .import-menu-wrap { position: relative; }
+  .media-top-bar { display: flex; align-items: center; justify-content: space-between; gap: 4px; flex-wrap: nowrap; }
+  .media-top-bar .seg-group { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .media-top-bar .seg-btn { white-space: nowrap; padding: 0 7px; font-size: 11px; }
+  .import-menu-wrap { position: relative; flex-shrink: 0; }
+  .import-menu-wrap > .btn { padding: 0 8px; height: 24px; white-space: nowrap; }
   .import-dropdown {
     position: absolute;
     right: 0;
@@ -763,8 +769,9 @@
     padding: 6px;
   }
   .media-filters-row { display: flex; align-items: center; gap: 4px; }
-  .type-pills,
-  .usage-pills { display: flex; gap: 4px; flex-wrap: wrap; }
+  .media-filter-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+  .type-pills { display: flex; gap: 4px; flex-wrap: wrap; }
+  .filter-sep { width: 1px; height: 14px; background: var(--separator); margin: 0 2px; }
   .media-badge-tl.added {
     background: var(--accent-soft);
     color: var(--accent);

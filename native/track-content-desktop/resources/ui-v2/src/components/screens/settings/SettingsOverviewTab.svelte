@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app } from '../../../lib/state.svelte';
   import { settingsStore } from '../../../lib/settings.svelte';
+  import PlannerReviewPolicyBar from '../../planner/PlannerReviewPolicyBar.svelte';
 
   const intervalMin = $derived(
     Math.max(1, Math.round(settingsStore.savedDriveConfig.auto_sync_interval_secs / 60)),
@@ -9,6 +10,15 @@
 </script>
 
 <div class="overview-grid">
+  <div class="panel-card">
+    <div class="card-head">
+      <div>
+        <div class="panel-eyebrow">Autopilote</div>
+        <h3 class="panel-title">Cadence de revue agent</h3>
+      </div>
+    </div>
+    <PlannerReviewPolicyBar scope="global" />
+  </div>
   <div class="panel-card">
     <div class="card-head">
       <div>

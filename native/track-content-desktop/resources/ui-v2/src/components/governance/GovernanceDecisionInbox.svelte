@@ -1,0 +1,507 @@
+<script lang="ts">
+  import Icon from '../Icon.svelte';
+  import {
+    autopilot,
+    type AutopilotStage,
+    type DecisionKind,
+    type HumanDecisionCard,
+  } from '../../lib/autopilot.svelte';
+  import { bridge } from '../../lib/ipc';
+  import { activePlanner } from '../../lib/activePlanner.svelte';
+  import { app } from '../../lib/state.svelte';
+  import { workspaceHub } from '../../lib/workspaceHub.svelte';
+  import { workspaceLeases } from '../../lib/workspaceLeases.svelte';
+
+  let { onOpenRules }: { onOpenRules: () => void } = $props();
+
+  type FilterKind = 'all' | 'blocking' | DecisionKind;
+
+  const KIND_LABELS: Record<DecisionKind, string> = {
+    choice: 'Choix',
+    review_segment: 'Revue',
+    provide_asset: 'Apport',
+    unlock_gate: 'Déblocage',
+  };
+
+  const STAGE_LABELS: Record<AutopilotStage, string> = {
+    ideation: 'Idéation',
+    script: 'Script',
+    audio: 'Audio',
+    visuals: 'Visuels',
+    assembly: 'Montage',
+    benchmark_audit: 'Audit',
+    delivery: 'Livraison',
+  };
+
+  let filterKind = $state<FilterKind>('all');
+  let selectedDecisionId = $state('');
+  let selectedOptionId = $state('');
+  let responseText = $state('');
+  let providedPath = $state('');
+  let rememberDirective = $state(false);
+  let saveAsProjectSkill = $state(false);
+
+  const sortedDecisions = $derived.by(() => {
+    return [...autopilot.scopedPendingDecisions].sort((a, b) => {
+      if (a.blocking !== b.blocking) return a.blocking ? -1 : 1;
+      return a.createdAtMs - b.createdAtMs;
+    });
+  });
+
+  const filteredDecisions = $derived.by(() => {
+    if (filterKind === 'all') return sortedDecisions;
+    if (filterKind === 'blocking') return sortedDecisions.filter((d) => d.blocking);
+    return sortedDecisions.filter((d) => d.kind === filterKind);
+  });
+
+  const selectedCard = $derived(
+    filteredDecisions.find((d) => d.decisionId === selectedDecisionId) ??
+      filteredDecisions[0] ??
+      null,
+  );
+
+  $effect(() => {
+    const first = filteredDecisions[0];
+    if (!first) {
+      selectedDecisionId = '';
+      return;
+    }
+    if (!filteredDecisions.some((d) => d.decisionId === selectedDecisionId)) {
+      selectedDecisionId = first.decisionId;
+    }
+  });
+
+  $effect(() => {
+    const card = selectedCard;
+    if (!card) return;
+    selectedOptionId = card.options[0]?.id ?? '';
+    responseText = '';
+    providedPath = '';
+    rememberDirective = false;
+    saveAsProjectSkill = false;
+  });
+
+  const nextHumanGate = $derived(
+    activePlanner.steps.find(
+      (s) =>
+        s.requiresHumanGate &&
+        (s.status === 'pending' || s.status === 'active' || s.status === 'waiting_human'),
+    ) ?? null,
+  );
+
+  const activeAgentLeases = $derived(
+    workspaceLeases.leases.filter((l) => l.ownerKind !== 'human_ui'),
+  );
+
+  function projectTitleFor(projectId: string): string {
+    if (!projectId) return '';
+    return app.activeProjects.find((p) => p.project_id === projectId)?.title ?? projectId;
+  }
+
+  function formatDate(ms: number): string {
+    return new Intl.DateTimeFormat('fr-FR', {
+      dateStyle: 'short',
+      timeStyle: 'short',
+    }).format(ms);
+  }
+
+  function formatTimecode(sec: number): string {
+    const total = Math.max(0, Math.floor(sec));
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  function hasContextJump(card: HumanDecisionCard): boolean {
+    return (
+      Boolean(card.targetStudioView) ||
+      Boolean(card.targetScreen) ||
+      card.targetTimecodeSec !== null ||
+      card.kind === 'review_segment'
+    );
+  }
+
+  function canSubmit(card: HumanDecisionCard): boolean {
+    if (autopilot.busy || workspaceHub.locked) return false;
+    if (card.kind === 'choice') return Boolean(selectedOptionId || responseText.trim());
+    if (card.kind === 'provide_asset') return Boolean(providedPath.trim() || responseText.trim());
+    return true;
+  }
+
+  async function submitDecision(card: HumanDecisionCard, overrideText?: string): Promise<void> {
+    if (autopilot.busy || workspaceHub.locked) return;
+    const note = (overrideText ?? responseText).trim();
+    await autopilot.resolveDecision(card.decisionId, {
+      ...(card.kind === 'choice' && selectedOptionId ? { selectedOptionId } : {}),
+      ...(note ? { responseText: note } : {}),
+      ...(card.kind === 'provide_asset' && providedPath.trim()
+        ? { providedPath: providedPath.trim() }
+        : {}),
+      ...(card.kind === 'choice' || card.kind === 'review_segment'
+        ? {
+            rememberDirective,
+            ...(saveAsProjectSkill
+              ? { saveAsProjectSkill: true, projectSkillScope: 'phase' as const }
+              : {}),
+          }
+        : {}),
+    });
+  }
+
+  async function pickAssetFile(): Promise<void> {
+    if (autopilot.busy || workspaceHub.locked) return;
+    try {
+      const res = await bridge.call<string | { path?: string } | null>(
+        'work_panel.pick_media_file',
+        {},
+      );
+      const picked = typeof res === 'string' ? res : res?.path ?? '';
+      if (picked) providedPath = picked;
+    } catch {
+      // Ignorer l'annulation du sélecteur de fichier
+    }
+  }
+
+  function handleKeydown(event: KeyboardEvent): void {
+    const card = selectedCard;
+    if (!card) return;
+    const target = event.target as HTMLElement | null;
+    const tag = target?.tagName?.toLowerCase() ?? '';
+    const inField = tag === 'input' || tag === 'textarea' || tag === 'select';
+
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      if (canSubmit(card)) {
+        event.preventDefault();
+        void submitDecision(card);
+      }
+      return;
+    }
+
+    if (inField) return;
+
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (filteredDecisions.length === 0) return;
+      event.preventDefault();
+      const idx = filteredDecisions.findIndex((d) => d.decisionId === card.decisionId);
+      const delta = event.key === 'ArrowDown' ? 1 : -1;
+      const nextIdx = (idx + delta + filteredDecisions.length) % filteredDecisions.length;
+      selectedDecisionId = filteredDecisions[nextIdx].decisionId;
+      return;
+    }
+
+    if (card.kind === 'choice' && /^[1-9]$/.test(event.key)) {
+      const opt = card.options[Number(event.key) - 1];
+      if (opt) {
+        event.preventDefault();
+        selectedOptionId = opt.id;
+      }
+    }
+  }
+</script>
+
+<svelte:window onkeydown={handleKeydown} />
+
+{#if autopilot.scopedPendingDecisions.length === 0}
+  <div class="gov-inbox-zero">
+    <div class="gov-zero-card">
+      <div class="gov-zero-icon">
+        <Icon name="check" size={22} />
+      </div>
+      <h2 class="gov-detail-title">Aucune décision humaine en attente</h2>
+      <p class="gov-muted">
+        Les agents disposent de toutes les validations nécessaires pour avancer en autonomie.
+      </p>
+    </div>
+
+    <div class="gov-zero-grid">
+      <div class="gov-card">
+        <h3 class="gov-card-title">Prochaine porte humaine prévue</h3>
+        {#if nextHumanGate}
+          <div class="gov-list-row">
+            <div>
+              <strong>{nextHumanGate.title}</strong>
+              <div class="gov-muted">Étape : {nextHumanGate.stepKey}</div>
+            </div>
+            <button
+              type="button"
+              class="btn sm"
+              onclick={() => {
+                activePlanner.setWorkspaceMode('plan');
+                app.openScreen('planner_canvas');
+              }}
+            >
+              Voir dans le Plan Projet
+            </button>
+          </div>
+        {:else}
+          <div class="gov-muted">Aucune porte humaine planifiée sur les étapes restantes.</div>
+        {/if}
+      </div>
+
+      <div class="gov-card">
+        <h3 class="gov-card-title">Activité & baux agents en cours</h3>
+        {#if activeAgentLeases.length > 0}
+          <div class="gov-list-rows">
+            {#each activeAgentLeases.slice(0, 3) as lease (lease.leaseId)}
+              <div class="gov-list-row">
+                <div>
+                  <strong>{lease.ownerId}</strong>
+                  <div class="gov-muted">{lease.taskSummary || lease.scopeKind}</div>
+                </div>
+                <span class="gov-badge accent">{lease.scopeKind}</span>
+              </div>
+            {/each}
+          </div>
+        {:else}
+          <div class="gov-muted">Aucun agent n'occupe de zone actuellement.</div>
+        {/if}
+        <div>
+          <button type="button" class="btn ghost sm" onclick={onOpenRules}>
+            Ouvrir Règles & Cadence
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+{:else}
+  <div class="gov-split">
+    <div class="gov-list-col">
+      <div class="gov-filter-bar" role="group" aria-label="Filtrer les décisions">
+        {#each [
+          { id: 'all', label: 'Toutes' },
+          { id: 'blocking', label: 'Bloquantes ◆' },
+          { id: 'choice', label: 'Choix' },
+          { id: 'review_segment', label: 'Revue' },
+          { id: 'provide_asset', label: 'Apports' },
+          { id: 'unlock_gate', label: 'Déblocages' },
+        ] as f (f.id)}
+          <button
+            type="button"
+            class="gov-filter-chip"
+            class:active={filterKind === f.id}
+            onclick={() => (filterKind = f.id as FilterKind)}
+          >
+            {f.label}
+          </button>
+        {/each}
+      </div>
+
+      <div class="gov-queue-list">
+        {#each filteredDecisions as item (item.decisionId)}
+          <button
+            type="button"
+            class="gov-queue-item"
+            class:selected={selectedCard?.decisionId === item.decisionId}
+            onclick={() => (selectedDecisionId = item.decisionId)}
+          >
+            <div class="gov-queue-item-top">
+              <span class="gov-badge">{KIND_LABELS[item.kind]}</span>
+              {#if item.blocking}
+                <span class="gov-badge warn">Bloquant</span>
+              {/if}
+              <span class="gov-muted">{STAGE_LABELS[item.stage]}</span>
+            </div>
+            <div class="gov-queue-item-title">{item.title}</div>
+            <div class="gov-queue-item-meta">
+              {#if autopilot.scopeMode === 'channel' && item.projectId}
+                {projectTitleFor(item.projectId)} ·
+              {/if}
+              {item.requestedByAgent}
+            </div>
+          </button>
+        {/each}
+      </div>
+    </div>
+
+    {#if selectedCard}
+      <div class="gov-detail-col">
+        <div class="gov-detail-head">
+          <div class="gov-detail-badges">
+            <span class="gov-badge accent">{KIND_LABELS[selectedCard.kind]}</span>
+            {#if selectedCard.blocking}
+              <span class="gov-badge warn">Bloquant</span>
+            {/if}
+            <span class="gov-badge">{STAGE_LABELS[selectedCard.stage]}</span>
+            {#if selectedCard.projectId}
+              <span class="gov-badge">{projectTitleFor(selectedCard.projectId)}</span>
+            {/if}
+          </div>
+          <h2 class="gov-detail-title">{selectedCard.title}</h2>
+          <div class="gov-detail-author">
+            Demandé par <strong>{selectedCard.requestedByAgent}</strong> ·
+            {formatDate(selectedCard.createdAtMs)}
+          </div>
+        </div>
+
+        <div class="gov-prompt-box">{selectedCard.prompt}</div>
+
+        {#if hasContextJump(selectedCard)}
+          <div>
+            <button
+              type="button"
+              class="btn sm"
+              onclick={() => autopilot.openDecisionContext(selectedCard)}
+            >
+              {selectedCard.targetTimecodeSec !== null
+                ? `Ouvrir dans le Studio @ ${formatTimecode(selectedCard.targetTimecodeSec)}`
+                : 'Ouvrir la vue cible'}
+            </button>
+          </div>
+        {/if}
+
+        {#if selectedCard.kind === 'choice'}
+          <div class="gov-options-grid">
+            {#each selectedCard.options as opt, idx (opt.id)}
+              <button
+                type="button"
+                class="gov-option-card"
+                class:selected={selectedOptionId === opt.id}
+                onclick={() => (selectedOptionId = opt.id)}
+              >
+                <div class="gov-option-head">
+                  <span class="gov-kbd">{idx + 1}</span>
+                  <strong>{opt.label}</strong>
+                </div>
+                {#if opt.summary}
+                  <div class="gov-option-summary">{opt.summary}</div>
+                {/if}
+              </button>
+            {/each}
+          </div>
+          <div class="gov-field">
+            <label class="gov-label" for="gov-choice-note">Note facultative</label>
+            <textarea
+              id="gov-choice-note"
+              class="gov-textarea"
+              rows="2"
+              bind:value={responseText}
+              placeholder="Précision ou consigne complémentaire…"
+            ></textarea>
+          </div>
+        {:else if selectedCard.kind === 'review_segment'}
+          <div class="gov-field">
+            <label class="gov-label" for="gov-review-note">
+              Votre retour / consignes de retouche
+            </label>
+            <textarea
+              id="gov-review-note"
+              class="gov-textarea"
+              rows="4"
+              bind:value={responseText}
+              placeholder="Décrivez les ajustements souhaités ou validez directement…"
+            ></textarea>
+          </div>
+        {:else if selectedCard.kind === 'provide_asset'}
+          <div class="gov-field">
+            <div class="gov-label">
+              Média attendu : <strong>{selectedCard.expectedAssetKind || 'Fichier'}</strong>
+            </div>
+            <div class="gov-row-inline">
+              <button
+                type="button"
+                class="btn sm"
+                disabled={autopilot.busy || workspaceHub.locked}
+                onclick={() => void pickAssetFile()}
+              >
+                Choisir un fichier…
+              </button>
+              <input
+                type="text"
+                class="gov-input"
+                bind:value={providedPath}
+                placeholder="Chemin du fichier ou référence…"
+              />
+            </div>
+            <textarea
+              class="gov-textarea"
+              rows="2"
+              bind:value={responseText}
+              placeholder="Note facultative sur le média fourni…"
+            ></textarea>
+          </div>
+        {:else if selectedCard.kind === 'unlock_gate'}
+          <div class="gov-banner notice">
+            Cette porte bloque la suite de la phase <strong>{STAGE_LABELS[selectedCard.stage]}</strong>.
+          </div>
+        {/if}
+
+        {#if selectedCard.kind === 'choice' || selectedCard.kind === 'review_segment'}
+          <div class="gov-learning-box">
+            <label class="gov-check-row">
+              <input type="checkbox" bind:checked={rememberDirective} />
+              <span>
+                <strong>Mémoriser comme directive pour cette chaîne</strong>
+                <span class="gov-check-hint">
+                  Les agents appliqueront ce choix automatiquement sur les prochains projets.
+                </span>
+              </span>
+            </label>
+            <label class="gov-check-row">
+              <input type="checkbox" bind:checked={saveAsProjectSkill} />
+              <span>
+                <strong>Enregistrer en Skill Projet sur cette phase</strong>
+                <span class="gov-check-hint">
+                  Réutilisable comme règle locale pour cette phase du projet.
+                </span>
+              </span>
+            </label>
+          </div>
+        {/if}
+
+        <div class="gov-detail-footer">
+          <div class="gov-row-inline">
+            {#if selectedCard.kind === 'review_segment'}
+              <button
+                type="button"
+                class="btn primary sm"
+                disabled={!canSubmit(selectedCard)}
+                onclick={() => void submitDecision(selectedCard, responseText || 'Validé')}
+              >
+                Valider ce passage (Ctrl+Entrée)
+              </button>
+              <button
+                type="button"
+                class="btn sm"
+                disabled={!canSubmit(selectedCard)}
+                onclick={() =>
+                  void submitDecision(
+                    selectedCard,
+                    responseText.trim() || 'Retouche demandée',
+                  )}
+              >
+                Demander une retouche
+              </button>
+            {:else if selectedCard.kind === 'unlock_gate'}
+              <button
+                type="button"
+                class="btn primary sm"
+                disabled={!canSubmit(selectedCard)}
+                onclick={() => void submitDecision(selectedCard, 'Approuvé')}
+              >
+                Approuver & Débloquer (Ctrl+Entrée)
+              </button>
+            {:else}
+              <button
+                type="button"
+                class="btn primary sm"
+                disabled={!canSubmit(selectedCard)}
+                onclick={() => void submitDecision(selectedCard)}
+              >
+                Valider la décision (Ctrl+Entrée)
+              </button>
+            {/if}
+          </div>
+
+          <button
+            type="button"
+            class="btn ghost sm"
+            disabled={autopilot.busy || workspaceHub.locked}
+            onclick={() => void autopilot.dismissDecision(selectedCard.decisionId)}
+          >
+            Ignorer cette demande
+          </button>
+        </div>
+      </div>
+    {/if}
+  </div>
+{/if}

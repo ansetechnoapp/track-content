@@ -26,11 +26,16 @@
 
   const PANEL_MENU_ITEMS = [
     { tab: 'Médias', label: 'Médias', hint: 'Afficher ou masquer les médias de la composition' },
+    { tab: 'Son', label: 'Son', hint: 'Afficher ou masquer les musiques, bruitages et voix off' },
     { tab: 'Texte', label: 'Texte', hint: 'Afficher ou masquer les textes de la composition' },
-    { tab: 'Effects', label: 'Effets', hint: 'Afficher ou masquer les effets vidéo de la composition' },
-    { tab: 'Template', label: 'Templates', hint: 'Afficher ou masquer les gabarits motion, titres, quiz et leurs briques' },
+    { tab: 'Légendes', label: 'Légendes', hint: 'Afficher ou masquer les sous-titres et légendes' },
+    { tab: 'Transitions', label: 'Transitions', hint: 'Afficher ou masquer les transitions vidéo' },
+    { tab: 'Effets', label: 'Effets', hint: 'Afficher ou masquer les effets vidéo de la composition' },
+    { tab: 'Filtres', label: 'Filtres', hint: 'Afficher ou masquer les filtres colorimétriques' },
+    { tab: 'Ajustement', label: 'Ajustement', hint: 'Afficher ou masquer les réglages colorimétriques' },
+    { tab: 'Modèles & Worlds', label: 'Modèles & Worlds', hint: 'Afficher ou masquer les gabarits motion, titres, quiz et mondes' },
     { tab: 'Skills', label: 'Skills', hint: 'Afficher ou masquer le catalogue des skills motion design' },
-    { tab: 'Séquences', label: 'Séquences & Calques', hint: 'Afficher ou masquer les séquences narratives et les calques du montage' },
+    { tab: 'Séquences', label: 'Séquences', hint: 'Afficher ou masquer les séquences narratives et les calques du montage' },
   ] as const;
 
   function isTimelinePanelSelected(tab: string): boolean {
@@ -272,7 +277,9 @@
                   class:active={isTimelinePanelSelected(item.tab)}
                   title={item.hint}
                   onclick={() => {
-                    studio.toggleTimelineWorkspacePanel(item.tab);
+                    studio.toggleTimelineWorkspacePanel(
+                      item.tab as Parameters<typeof studio.toggleTimelineWorkspacePanel>[0],
+                    );
                     panelMenuOpen = false;
                   }}
                 >

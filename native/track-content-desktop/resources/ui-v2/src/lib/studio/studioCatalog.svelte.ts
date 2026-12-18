@@ -63,6 +63,8 @@ class StudioCatalogStore {
   channelName = $state<string | null>(null);
   subprojects = $state<SubprojectSummary[]>([]);
   subprojectsLoading = $state(false);
+  private requestSeq = 0;
+  private cache = new Map<string, CatalogSearchResponse>();
 
   async search(
     nextDomain?: string,
@@ -79,10 +81,22 @@ class StudioCatalogStore {
     if (overrides?.selectedCategory !== undefined) this.selectedCategory = overrides.selectedCategory;
     if (overrides?.aspectFilter !== undefined) this.aspectFilter = overrides.aspectFilter;
 
-    this.loading = true;
+    const seq = ++this.requestSeq;
+    const pid = app.activeProject?.projectId || undefined;
+    const cacheKey = `${pid ?? ''}|${this.domain}|${this.query}|${this.selectedFilter}|${this.selectedCategory}|${this.aspectFilter}`;
+    const cached = this.cache.get(cacheKey);
+    if (cached) {
+      this.items = cached.items ?? [];
+      this.categories = cached.categories ?? [];
+      this.nicheMatchCount = cached.nicheMatchCount ?? 0;
+      this.favoriteCount = cached.favoriteCount ?? 0;
+      this.channelName = cached.channelName ?? null;
+      this.loading = false;
+    } else {
+      this.loading = true;
+    }
     this.error = null;
     try {
-      const pid = app.activeProject?.projectId || undefined;
       const res = await bridge.call<CatalogSearchResponse>('studio.catalog.search', {
         projectId: pid,
         domain: this.domain,
@@ -95,15 +109,20 @@ class StudioCatalogStore {
         forNiche: this.selectedFilter === 'for_niche',
         favoritesOnly: this.selectedFilter === 'favorites',
       });
+      if (seq !== this.requestSeq) return;
+      this.cache.set(cacheKey, res);
       this.items = res.items ?? [];
       this.categories = res.categories ?? [];
       this.nicheMatchCount = res.nicheMatchCount ?? 0;
       this.favoriteCount = res.favoriteCount ?? 0;
       this.channelName = res.channelName ?? null;
     } catch (err) {
+      if (seq !== this.requestSeq) return;
       this.error = err instanceof Error ? err.message : String(err);
     } finally {
-      this.loading = false;
+      if (seq === this.requestSeq) {
+        this.loading = false;
+      }
     }
   }
 
@@ -117,6 +136,7 @@ class StudioCatalogStore {
         domain: item.domain,
         favorite: nextFav,
       });
+      this.cache.clear();
     } catch (err) {
       item.favorite = !nextFav;
       this.error = err instanceof Error ? err.message : String(err);

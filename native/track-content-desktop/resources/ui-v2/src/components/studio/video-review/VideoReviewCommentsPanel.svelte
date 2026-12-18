@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { bridge } from '../../../lib/ipc';
+  import Icon from '../../Icon.svelte';
+  import { bridge, rpc } from '../../../lib/ipc';
   import { videoReview, formatTimestamp } from '../../../lib/videoReviewStore.svelte';
   import { VIDEO_REVIEW_FILTERS, VIDEO_REVIEW_STATUS_LABELS } from '../../../lib/catalog';
   import type { ReviewComment, ReviewFilter } from '../../../lib/videoReviewTypes';
@@ -14,6 +15,53 @@
 
   function canReopen(comment: ReviewComment): boolean {
     return ['resolved', 'blocked', 'to_verify'].includes(comment.status);
+  }
+
+  type ReviewRoute = 'timeline_fix' | 'project_skill' | 'niche_skill' | 'software_gap';
+  const ROUTE_CHIPS: { id: ReviewRoute; label: string }[] = [
+    { id: 'timeline_fix', label: 'Retouche' },
+    { id: 'project_skill', label: '+ Skill Projet' },
+    { id: 'niche_skill', label: '+ Skill Chaîne' },
+    { id: 'software_gap', label: 'Gap Logiciel' },
+  ];
+  let routeByCommentId = $state<Record<string, ReviewRoute>>({});
+  let planBatchBusy = $state(false);
+  let planBatchSummary = $state('');
+
+  function routeFor(commentId: string): ReviewRoute {
+    return routeByCommentId[commentId] ?? 'timeline_fix';
+  }
+
+  function setRoute(commentId: string, route: ReviewRoute) {
+    routeByCommentId = { ...routeByCommentId, [commentId]: route };
+  }
+
+  async function sendToPlanAndSkills() {
+    if (selectedCount === 0 || planBatchBusy) return;
+    planBatchBusy = true;
+    planBatchSummary = '';
+    try {
+      const items = videoReview.selectedForBatch.map((c) => ({
+        commentId: c.comment_id,
+        route: routeFor(c.comment_id),
+      }));
+      const res = (await rpc('active_planner.apply_review_batch', {
+        projectId: videoReview.projectId,
+        versionId: videoReview.activeVersionId || undefined,
+        items,
+      })) as {
+        reopenedSteps?: number;
+        insertedSteps?: number;
+        createdProjectSkills?: number;
+        promotedNicheSkills?: number;
+        loggedSoftwareGaps?: number;
+      };
+      planBatchSummary = `Plan: ${res.reopenedSteps ?? 0} rouverte(s), ${res.insertedSteps ?? 0} insérée(s) · Skills: ${res.createdProjectSkills ?? 0} projet, ${res.promotedNicheSkills ?? 0} chaîne · Gaps: ${res.loggedSoftwareGaps ?? 0}`;
+    } catch (err) {
+      planBatchSummary = `Erreur : ${err instanceof Error ? err.message : String(err)}`;
+    } finally {
+      planBatchBusy = false;
+    }
   }
 
   const selectedCount = $derived(videoReview.selectedForBatch.length);
@@ -96,16 +144,16 @@
     {:else}
       {#if videoReview.comments.length === 0}
         <p class="vr-empty">
-          {videoReview.currentVersion
-            ? 'Aucun commentaire pour cette version.'
-            : 'Ouvrez un rendu pour consulter ou rédiger des remarques.'}
+          {videoReview.hasActiveSource
+            ? 'Aucun commentaire pour cette source.'
+            : 'Ajoutez du contenu dans la timeline ou ouvrez un rendu pour rédiger des remarques.'}
         </p>
       {:else if videoReview.visibleComments.length === 0}
         <p class="vr-empty">Aucune remarque ne correspond à ce filtre.</p>
       {/if}
 
       {#each videoReview.visibleComments as comment (comment.comment_id)}
-        {@const anno = videoReview.annotationForComment(comment.comment_id)}
+        {@const shapesCount = videoReview.annotationShapesForComment(comment).length}
         <article
           class="vr-comment-card"
           class:selected={videoReview.selectedCommentId === comment.comment_id}
@@ -120,12 +168,22 @@
               onchange={() => void videoReview.toggleBatchSelection(comment)}
             />
             <button class="vr-time-link mono" onclick={() => videoReview.selectCommentAtPlayhead(comment)}>
-              {formatTimestamp(comment.timestamp_us / 1_000_000)} · image {comment.frame_index + 1}
+              {#if comment.meta?.isGlobal}
+                Global
+              {:else if comment.meta?.endTimestampUs && comment.meta.endTimestampUs > comment.timestamp_us}
+                {formatTimestamp(comment.timestamp_us / 1_000_000)} → {formatTimestamp(comment.meta.endTimestampUs / 1_000_000)}
+              {:else}
+                {formatTimestamp(comment.timestamp_us / 1_000_000)} · image {comment.frame_index + 1}
+              {/if}
             </button>
-            {#if anno}
-              <span class="vr-badge">
-                {anno.kind === 'pin' ? 'Épingle' : 'Zone'}
-              </span>
+            {#if comment.meta?.categoryTag}
+              <span class="vr-badge">{comment.meta.categoryTag}</span>
+            {/if}
+            {#if comment.meta?.targetClipId}
+              <span class="vr-badge">{comment.meta.targetClipId}</span>
+            {/if}
+            {#if shapesCount > 0}
+              <span class="vr-badge">{shapesCount} tracé(s)</span>
             {/if}
             <span class="vr-status" class:verify={comment.status === 'to_verify'}>
               {statusLabel(comment.status)}
@@ -133,13 +191,16 @@
           </div>
 
           <div class="vr-card-main">
-            {#if comment.proof_path}
+            {#if comment.meta?.annotatedProofPath ?? comment.proof_path}
               <button
                 class="vr-proof"
                 title="Revenir à cette image"
                 onclick={() => videoReview.selectCommentAtPlayhead(comment)}
               >
-                <img src={proofUrl(comment.proof_path)} alt={`Preuve de l’image ${comment.frame_index + 1}`} />
+                <img
+                  src={proofUrl(comment.meta?.annotatedProofPath ?? comment.proof_path)}
+                  alt={`Preuve de l’image ${comment.frame_index + 1}`}
+                />
               </button>
             {/if}
             <div class="vr-card-text">
@@ -151,7 +212,8 @@
                   aria-label="Modifier le commentaire"
                   oninput={(event) => videoReview.setEditingBody(event.currentTarget.value)}
                 ></textarea>
-                <div class="vr-card-actions">
+
+              <div class="vr-card-actions">
                   <button
                     class="vr-btn"
                     disabled={videoReview.mutationPending}
@@ -182,6 +244,21 @@
                 {:else}
                   <p class="vr-caption">{statusLabel(comment.status)}</p>
                 {/if}
+              {/if}
+
+              {#if comment.status === 'needs_correction'}
+                <div class="vr-route-chips">
+                  {#each ROUTE_CHIPS as chip (chip.id)}
+                    <button
+                      type="button"
+                      class="vr-btn xs"
+                      class:active={routeFor(comment.comment_id) === chip.id}
+                      onclick={() => setRoute(comment.comment_id, chip.id)}
+                    >
+                      {chip.label}
+                    </button>
+                  {/each}
+                </div>
               {/if}
 
               <div class="vr-card-actions">
@@ -244,6 +321,42 @@
         {:else if videoReview.proofError}
           <p class="vr-inline-error" role="alert">{videoReview.proofError}</p>
         {/if}
+        <div class="vr-cat-chips">
+          {#each [
+            { id: 'visual', label: 'Visuel' },
+            { id: 'audio', label: 'Audio/Voix' },
+            { id: 'pacing', label: 'Rythme/Cut' },
+            { id: 'text', label: 'Texte' },
+            { id: 'motion', label: 'Motion' },
+            { id: 'fact_check', label: 'Fact-check' },
+          ] as cat (cat.id)}
+            <button
+              type="button"
+              class="vr-btn xs"
+              class:primary={videoReview.draftCategoryTag === cat.id}
+              onclick={() =>
+                (videoReview.draftCategoryTag =
+                  videoReview.draftCategoryTag === cat.id ? null : (cat.id as typeof videoReview.draftCategoryTag))}
+            >
+              {cat.label}
+            </button>
+          {/each}
+        </div>
+        <label class="vr-global-toggle">
+          <input type="checkbox" bind:checked={videoReview.draftIsGlobal} />
+          <span>Note globale (sans timecode)</span>
+        </label>
+        {#if videoReview.draftTargetClip}
+          <div class="vr-composer-proof">
+            <span>Clip ciblé : {videoReview.draftTargetClip.label}</span>
+            <button type="button" class="vr-btn xs ghost" onclick={() => (videoReview.draftTargetClip = null)}>
+              ×
+            </button>
+          </div>
+        {/if}
+        {#if videoReview.draftTranscriptExcerpt}
+          <p class="vr-caption">Extrait : « {videoReview.draftTranscriptExcerpt} »</p>
+        {/if}
         <textarea
           rows="3"
           placeholder="Écrivez votre remarque sur cette image…"
@@ -258,17 +371,53 @@
             }
           }}
         ></textarea>
-        {#if videoReview.draftAnnotation}
+        {#if videoReview.draftShapes.length > 0}
           <div class="vr-composer-proof">
-            <span>
-              Annotation visuelle prête ({videoReview.draftAnnotation.kind === 'pin' ? 'Épingle' : 'Cadre'})
-            </span>
+            <span>{videoReview.draftShapes.length} annotation(s) prête(s)</span>
+            <button type="button" class="vr-btn xs ghost" onclick={() => videoReview.undoLastShape()}>
+              Annuler trait
+            </button>
             <button type="button" class="vr-btn xs ghost" onclick={() => videoReview.clearDraftAnnotation()}>
-              Retirer
+              Effacer
             </button>
           </div>
         {/if}
         <div class="vr-composer-actions">
+          <button
+            type="button"
+            class="vr-btn xs"
+            title="Dictée vocale (V)"
+            onclick={() => {
+              const SR = (window as unknown as Record<string, unknown>).SpeechRecognition ??
+                (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
+              if (typeof SR !== 'function') {
+                videoReview.notice = 'Dictée vocale non supportée par ce navigateur.';
+                return;
+              }
+              const rec = new (SR as new () => {
+                lang: string;
+                interimResults: boolean;
+                onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+                start: () => void;
+              })();
+              rec.lang = 'fr-FR';
+              rec.interimResults = true;
+              rec.onresult = (e) => {
+                const txt = Array.from(e.results)
+                  .map((r) => r[0]?.transcript ?? '')
+                  .join(' ')
+                  .trim();
+                if (txt) {
+                  videoReview.draftText = txt;
+                  videoReview.markDraftChanged();
+                }
+              };
+              rec.start();
+            }}
+          >
+            <Icon name="mic" size={12} />
+            <span>Dictée (V)</span>
+          </button>
           <button
             class="vr-btn"
             disabled={!videoReview.canSaveComment}
@@ -290,7 +439,7 @@
           {/if}
         </div>
       </div>
-    {:else if videoReview.currentVersion}
+    {:else if videoReview.hasActiveSource}
       <button class="vr-btn composer-trigger" onclick={() => videoReview.beginComment()}>
         ＋ Ajouter un commentaire · C
       </button>
@@ -308,7 +457,18 @@
       Demander les corrections →
     </button>
     {#if selectedCount > 0}
+      <button
+        type="button"
+        class="vr-btn"
+        disabled={planBatchBusy}
+        onclick={() => void sendToPlanAndSkills()}
+      >
+        Envoyer au Plan &amp; Skills ({selectedCount})
+      </button>
       <p class="vr-caption">Chaque lot fige le texte et les preuves de cette version.</p>
+    {/if}
+    {#if planBatchSummary}
+      <p class="vr-caption">{planBatchSummary}</p>
     {/if}
   </footer>
 </section>
@@ -576,6 +736,16 @@
   .vr-batch h3 {
     margin: 0;
     font-size: 12.5px;
+  }
+  .vr-route-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 4px;
+  }
+  .vr-route-chips .vr-btn.active {
+    border-color: var(--accent);
+    color: var(--accent);
   }
   .vr-correction-card {
     display: flex;

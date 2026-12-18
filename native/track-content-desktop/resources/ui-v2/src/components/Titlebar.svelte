@@ -364,15 +364,29 @@
     </button>
     {#if app.isStudio}
       <div class="tb-studio-group" role="group" aria-label="Actions du Studio">
+        {#if autopilot.pendingCount > 0}
+          <button
+            type="button"
+            class="tb-governance-pill"
+            use:tooltip={{
+              label: 'Gouvernance & Décisions',
+              detail: `${autopilot.pendingCount} décision(s) en attente · ouvrir la page dédiée`,
+            }}
+            onclick={() => app.openScreen('governance')}
+          >
+            ◆ {autopilot.pendingCount > 9 ? '9+' : autopilot.pendingCount}
+          </button>
+        {/if}
         <button
           type="button"
-          class="icon-btn"
+          class="icon-btn tb-copilot-btn"
           class:active={app.workPanelVisible && app.workPanelActiveTab === 'home'}
           class:tone-warn={copiloteIssues > 0}
           use:tooltip={copiloteTooltip}
           onclick={() => app.openWorkPanelTab('home')}
         >
-          <Icon name="sparkles" size={14} />
+          <Icon name="sparkles" size={13.5} />
+          <span class="tb-copilot-label">Copilote</span>
           {#if copiloteIssues > 0}
             <span class="icon-badge-count">{copiloteBadgeText}</span>
           {/if}
@@ -381,6 +395,7 @@
         <button
           type="button"
           class="icon-btn {montageStatusMeta.tone}"
+          class:is-saved={studio.saveStatus === 'saved'}
           data-drag-passthrough={montageStatusMeta.clickable ? undefined : 'true'}
           aria-disabled={!montageStatusMeta.clickable}
           use:tooltip={montageStatusMeta.tip}
@@ -422,6 +437,7 @@
             onclick={() => void studio.cancelExport()}
           >
             <Icon name="close" size={13} />
+            <span class="tb-export-label">Annuler {renderPct}%</span>
             <span class="tb-export-pulse"></span>
           </button>
         {:else}
@@ -435,7 +451,8 @@
             }}
             onclick={() => void studio.exportActiveComposition()}
           >
-            <Icon name="export" size={13.5} />
+            <Icon name="export" size={13} />
+            <span class="tb-export-label">Exporter</span>
           </button>
         {/if}
 
@@ -524,16 +541,17 @@
             <Icon name="rightPanel" size={13.5} />
           </button>
 
-          <button
-            type="button"
-            class="icon-btn"
-            class:active={bottomActive}
-            disabled={bottomDisabled}
-            use:tooltip={{ label: 'Panneau inférieur', detail: bottomTooltip }}
-            onclick={() => app.toggleWorkPanelDock('bottom')}
-          >
-            <Icon name="bottomPanel" size={13.5} />
-          </button>
+          {#if !bottomDisabled}
+            <button
+              type="button"
+              class="icon-btn"
+              class:active={bottomActive}
+              use:tooltip={{ label: 'Panneau inférieur', detail: bottomTooltip }}
+              onclick={() => app.toggleWorkPanelDock('bottom')}
+            >
+              <Icon name="bottomPanel" size={13.5} />
+            </button>
+          {/if}
         </div>
       {/if}
     </div>

@@ -158,17 +158,19 @@
         <Icon name="link" size={12} />
         <span>Montage</span>
       </button>
-      <label
-        class="cmp-check"
+      <button
+        type="button"
+        class="cmp-action icon-only"
+        class:active={comparison.muteMontageOnExampleAudio}
+        aria-label="Couper le son du Montage en solo"
         use:tooltip={'Coupe automatiquement le son du Montage dès qu’un exemple est écouté'}
+        onclick={() => {
+          comparison.muteMontageOnExampleAudio = !comparison.muteMontageOnExampleAudio;
+          comparison.syncAudioMuteState();
+        }}
       >
-        <input
-          type="checkbox"
-          bind:checked={comparison.muteMontageOnExampleAudio}
-          onchange={() => comparison.syncAudioMuteState()}
-        />
-        <span>Couper Montage en solo</span>
-      </label>
+        <Icon name={comparison.muteMontageOnExampleAudio ? 'volumeOff' : 'volume'} size={12} />
+      </button>
     </div>
 
     <span class="cmp-sep" aria-hidden="true"></span>
@@ -185,7 +187,7 @@
         onclick={() => void comparison.playPauseArmed()}
       >
         <Icon name={comparison.anyArmedPlaying ? 'pause' : 'play'} size={12} />
-        <span>{comparison.anyArmedPlaying ? 'Pause sélection' : 'Lire sélection'}</span>
+        <span>{comparison.anyArmedPlaying ? 'Pause sél.' : 'Lire sél.'}</span>
       </button>
       <button
         type="button"
@@ -235,7 +237,7 @@
       use:tooltip={'Charger les 3 vidéos de référence récentes de la niche (YouTube sans téléchargement)'}
       onclick={() => comparison.loadTop3NicheReferences()}
     >
-      Top 3 Niche (YouTube)
+      Top 3 Niche
     </button>
 
     <div class="cmp-bar-spacer"></div>
@@ -247,7 +249,7 @@
       aria-expanded={capabilityLab.drawerOpen}
       onclick={() => (capabilityLab.drawerOpen = !capabilityLab.drawerOpen)}
     >
-      Verdict &amp; Manque
+      Verdict
     </button>
 
     <button
@@ -260,7 +262,7 @@
       onclick={() => void comparison.shareComparison()}
     >
       <Icon name="camera" size={13} />
-      <span>{comparison.sharingBusy ? 'Capture…' : 'Copier comparaison'}</span>
+      <span>{comparison.sharingBusy ? 'Capture…' : 'Capturer A/B'}</span>
     </button>
   </div>
 

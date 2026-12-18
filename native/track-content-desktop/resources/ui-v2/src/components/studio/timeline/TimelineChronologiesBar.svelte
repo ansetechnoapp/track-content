@@ -32,11 +32,10 @@
             ctxMenu = { kind: 'chrono', x: pos.left, y: pos.top, compositionId: c.composition_id, index: idx };
           }}
         >
-          {#if isActive}
-            <span class="tl-chrono-dot" aria-hidden="true"></span>
-          {/if}
           {#if idx === 0}
-            <Icon name="pin" size={11} />
+            <span class="tl-chrono-pin" class:active={isActive} aria-hidden="true"><Icon name="pin" size={11} /></span>
+          {:else if isActive}
+            <span class="tl-chrono-dot" aria-hidden="true"></span>
           {/if}
           <span class="tl-chrono-name">{c.name}</span>
           {#if isActive}

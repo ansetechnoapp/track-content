@@ -249,7 +249,7 @@ fn channel_plan_launch_creates_native_project_offline_without_pnpm_dev() {
         launch.item.linked_project_id.as_deref(),
         Some(launch.project_id.as_str())
     );
-    assert_eq!(launch.step_count, 18);
+    assert_eq!(launch.step_count, 19);
     assert!(ws.project_root.join("00000017").join("Info.md").is_file());
 }
 

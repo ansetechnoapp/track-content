@@ -1,0 +1,13 @@
+{
+  "id": "ypp_retention_anti_slop_audit",
+  "name_fr": "Auto-audit rétention & anti-slop YPP",
+  "category_fr": "Qualité & Monétisation",
+  "summary_fr": "Exécute un auto-audit silencieux obligatoire (Hook 0-30 s, rythme maxStaticSpanSec, droits d'auteur et déclaration IA) avant assemblage complet.",
+  "intent_fr": "Garantir la rétention du Hook 0-30 s et la conformité monétisation YouTube Partner Program sans faux positif ni contournement.",
+  "use_when_fr": "Avant de poursuivre après l'assemblage du Hook 0-30 s ou lors de l'auto-audit de rythme et de style.",
+  "files": {
+    "json": "ypp_retention_anti_slop_audit.json",
+    "md": "ypp_retention_anti_slop_audit.md"
+  },
+  "prompt_template_fr": "Applique le skill 'Auto-audit rétention & anti-slop YPP' : capture la planche contact du Hook 0-30 s via preview capture --contact-sheet, exécute editing-studio retention audit au seuil maxStaticSpanSec de la niche et editing-studio copyright audit (blocker_count == 0, licences CC0/vérifiées, syntheticDisclosureChecked si voix/vidéo IA). Zéro contournement FFmpeg/Python externe."
+}

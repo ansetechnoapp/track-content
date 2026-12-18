@@ -189,7 +189,7 @@ fn template_auto_compile_generates_18_ordered_steps_bound_to_niche_skills_and_st
     store.upsert_skill(None, &skill_payload("hook_draft", "script", 70)).expect("slug skill");
     store.upsert_skill(None, &skill_payload("assembly-cuts", "assembly", 60)).expect("phase skill");
     let template = store.compile_template(None, None).expect("compiled");
-    assert_eq!((template.steps.len(), template.version, template.compiled_from_profile_version), (18, 1, 1));
+    assert_eq!((template.steps.len(), template.version, template.compiled_from_profile_version), (19, 1, 1));
     for (index, step) in template.steps.iter().enumerate() {
         assert_eq!(step.order_index as usize, index + 1);
     }
@@ -208,7 +208,7 @@ fn template_auto_compile_generates_18_ordered_steps_bound_to_niche_skills_and_st
     assert_eq!(lufs.value, json!([-16.5, -13.5]));
     let world = step("stage_25d_and_motion_pass").auto_checks.iter().find(|c| c.kind == "has_world_applied").expect("world");
     assert_eq!(world.value, json!("noir-archive"));
-    assert_eq!(store.template_get(None).expect("get").expect("stored").steps.len(), 18);
+    assert_eq!(store.template_get(None).expect("get").expect("stored").steps.len(), 19);
 }
 
 #[test]
@@ -407,4 +407,24 @@ fn import_batch_applies_tier_on_new_and_existing_creators() {
         .expect("invalid tier import");
     assert_eq!(invalid.failed_count, 1);
     assert_eq!(invalid.existing_count, 0);
+}
+
+#[test]
+fn compiled_postmortem_step_has_four_postmortem_commands() {
+    let (mut store, _root) = isolated();
+    let template = store.compile_template(None, None).expect("compile");
+    let postmortem = template
+        .steps
+        .iter()
+        .find(|s| s.step_key == "episode_postmortem_skill_upgrade")
+        .expect("postmortem step");
+    assert_eq!(
+        postmortem.allowed_commands,
+        vec![
+            "active-planner receipts <project-id>".to_owned(),
+            "active-planner project-skills upsert <project-id> <request.json>".to_owned(),
+            "active-planner project-skills promote <project-id> <skill-id> <request.json>".to_owned(),
+            "benchmark gaps upsert <request.json>".to_owned(),
+        ]
+    );
 }

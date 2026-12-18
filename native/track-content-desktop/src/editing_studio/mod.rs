@@ -50,6 +50,7 @@ pub(crate) mod skill_catalog;
 mod skills_edit;
 pub mod intelli_search;
 pub mod retention_audit;
+pub mod review_live;
 pub mod stage_director;
 pub mod timeline_diff;
 pub mod stage_puppet;

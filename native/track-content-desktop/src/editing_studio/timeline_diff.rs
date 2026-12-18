@@ -54,7 +54,33 @@ struct ClipSnap {
     text_sig: String,
 }
 
+fn resolve_asset_label(
+    asset_names: &std::collections::HashMap<&str, &str>,
+    asset_id: &str,
+) -> String {
+    asset_names
+        .get(asset_id)
+        .copied()
+        .unwrap_or(asset_id)
+        .to_string()
+}
+
 fn collect_clip_snaps(comp: &Composition) -> BTreeMap<String, ClipSnap> {
+    let mut asset_names = std::collections::HashMap::with_capacity(comp.assets.len());
+    for asset in &comp.assets {
+        let trimmed = asset.name.trim();
+        let label = if !trimmed.is_empty() {
+            trimmed
+        } else {
+            std::path::Path::new(&asset.path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(asset.asset_id.as_str())
+        };
+        asset_names.insert(asset.asset_id.as_str(), label);
+    }
+
     let mut map = BTreeMap::new();
     for c in &comp.video_clips {
         map.insert(
@@ -64,7 +90,7 @@ fn collect_clip_snaps(comp: &Composition) -> BTreeMap<String, ClipSnap> {
                 track_id: c.track_id.clone(),
                 start_us: c.start_us,
                 duration_us: c.duration_us,
-                label: c.asset_id.clone(),
+                label: resolve_asset_label(&asset_names, &c.asset_id),
                 text_sig: String::new(),
             },
         );
@@ -77,7 +103,7 @@ fn collect_clip_snaps(comp: &Composition) -> BTreeMap<String, ClipSnap> {
                 track_id: c.track_id.clone(),
                 start_us: c.start_us,
                 duration_us: c.duration_us,
-                label: c.asset_id.clone(),
+                label: resolve_asset_label(&asset_names, &c.asset_id),
                 text_sig: String::new(),
             },
         );
@@ -90,7 +116,7 @@ fn collect_clip_snaps(comp: &Composition) -> BTreeMap<String, ClipSnap> {
                 track_id: c.track_id.clone(),
                 start_us: c.start_us,
                 duration_us: c.duration_us,
-                label: c.text.chars().take(28).collect(),
+                label: c.text.trim().chars().take(36).collect(),
                 text_sig: c.text.clone(),
             },
         );
@@ -103,7 +129,7 @@ fn collect_clip_snaps(comp: &Composition) -> BTreeMap<String, ClipSnap> {
                 track_id: c.track_id.clone(),
                 start_us: c.start_us,
                 duration_us: c.duration_us,
-                label: c.asset_id.clone(),
+                label: resolve_asset_label(&asset_names, &c.asset_id),
                 text_sig: String::new(),
             },
         );
@@ -401,5 +427,39 @@ mod tests {
         assert!(!after_keep.has_active_checkpoint);
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn diff_resolves_human_asset_name_instead_of_uuid() {
+        use crate::editing_studio::composition::{CompositionAsset, CompositionAssetKind};
+
+        let before = Composition::blank("p_names", "Names");
+        let mut after = before.clone();
+        after.assets.push(CompositionAsset {
+            asset_id: "22ef8624-1b19-4134-a478-9d25c42e88a2".to_string(),
+            kind: CompositionAssetKind::Video,
+            name: "1002-asml-wafer.png".to_string(),
+            path: "/tmp/1002-asml-wafer.png".to_string(),
+            sha256: String::new(),
+            duration_us: 0,
+            width: 1920,
+            height: 1080,
+            fps_num: 30,
+            fps_den: 1,
+            waveform_path: None,
+            source_path: None,
+        });
+        after.video_clips.push(VideoClip {
+            clip_id: "vid_1".to_string(),
+            asset_id: "22ef8624-1b19-4134-a478-9d25c42e88a2".to_string(),
+            track_id: "Video".to_string(),
+            start_us: 0,
+            duration_us: 3_000_000,
+            source_in_us: 0,
+        });
+
+        let diff = compute_composition_diff(&before, &after);
+        assert_eq!(diff.entries.len(), 1);
+        assert_eq!(diff.entries[0].label, "1002-asml-wafer.png");
     }
 }

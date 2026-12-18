@@ -216,6 +216,39 @@ fn handle(
             }
             to_json(report)
         }
+        "active_planner.review_policy.get" => {
+            let scope = optional_string(params, &["scope"])?.unwrap_or_else(|| "global".to_owned());
+            let pid = optional_string(params, &["projectId", "project_id"])?;
+            let cid = optional_string(params, &["channelId", "channel_id"])?;
+            let res = store
+                .get_review_policy(&scope, pid.as_deref(), cid.as_deref())
+                .map_err(rpc_error)?;
+            Ok(res)
+        }
+        "active_planner.review_policy.set" => {
+            let scope = optional_string(params, &["scope"])?.unwrap_or_else(|| "global".to_owned());
+            let pid = optional_string(params, &["projectId", "project_id"])?;
+            let cid = optional_string(params, &["channelId", "channel_id"])?;
+            let res = store
+                .set_review_policy(&scope, pid.as_deref(), cid.as_deref(), &payload)
+                .map_err(rpc_error)?;
+            if scope != "global" {
+                emit_active_planner(store, events)?;
+            }
+            Ok(res)
+        }
+        "active_planner.apply_review_batch" => {
+            let project = required_string(params, &["projectId", "project_id"])?;
+            let report = store
+                .apply_review_batch(&project, &payload)
+                .map_err(rpc_error)?;
+            let gaps = report.logged_software_gaps;
+            emit_active_planner(store, events)?;
+            if gaps > 0 {
+                events.push(PushEvent::new("capability_lab.updated", serde_json::json!({ "projectId": project })));
+            }
+            to_json(report)
+        }
         _ => Err((
             "unknown_method",
             format!("Méthode du planificateur actif inconnue : {method}"),

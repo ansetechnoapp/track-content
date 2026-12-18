@@ -414,7 +414,7 @@ mod tests {
 
     #[test]
     fn fallback_geometric_produces_valid_pngs() {
-        let tmp = std::env::temp_dir().join("tc_sm_test_png");
+        let tmp = std::env::temp_dir().join(format!("tc_sm_test_png_{}", uuid::Uuid::new_v4()));
         let _ = fs::create_dir_all(&tmp);
         let src = tmp.join("input.png");
         let img = ImageBuffer::<Rgba<u8>, Vec<u8>>::from_pixel(64, 64, Rgba([200, 100, 50, 255]));
@@ -429,7 +429,7 @@ mod tests {
 
     #[test]
     fn second_call_hits_content_addressed_cache() {
-        let tmp = std::env::temp_dir().join("tc_sm_test_cache");
+        let tmp = std::env::temp_dir().join(format!("tc_sm_test_cache_{}", uuid::Uuid::new_v4()));
         let _ = fs::create_dir_all(&tmp);
         let src = tmp.join("input_cache.png");
         let img = ImageBuffer::<Rgba<u8>, Vec<u8>>::from_pixel(48, 48, Rgba([80, 160, 220, 255]));

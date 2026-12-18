@@ -76,7 +76,18 @@
             class:active={studioX4.captionStyle === st.id}
             onclick={() => (studioX4.captionStyle = st.id)}
           >
-            {st.label}
+            <span class="cp-style-preview preview-{st.id}" aria-hidden="true">
+              {#if st.id === 'kinetic_yellow'}
+                <span>MOT <mark>CLÉ</mark></span>
+              {:else if st.id === 'pill_accent'}
+                <span class="cp-pill-sample">Légende</span>
+              {:else if st.id === 'minimal_bottom'}
+                <span>Sous-titre</span>
+              {:else}
+                <span class="cp-doc-sample">Texte net</span>
+              {/if}
+            </span>
+            <span class="cp-style-name">{st.label}</span>
           </button>
         {/each}
       </div>
@@ -257,13 +268,63 @@
     gap: 6px;
   }
   .cp-style-card {
-    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 6px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--separator);
     background: var(--bg-surface);
     color: var(--text-primary);
     font-size: 11px;
     cursor: pointer;
+    text-align: center;
+  }
+  .cp-style-preview {
+    height: 38px;
+    width: 100%;
+    border-radius: var(--radius-sm);
+    background: var(--bg-app);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px 6px;
+    font-size: 11px;
+    color: var(--text-primary);
+    overflow: hidden;
+  }
+  .cp-doc-sample {
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    padding: 1px 6px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--bg-panel) 72%, transparent);
+  }
+  .preview-kinetic_yellow {
+    text-transform: uppercase;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+  }
+  .preview-kinetic_yellow mark {
+    background: transparent;
+    color: var(--warning);
+  }
+  .cp-pill-sample {
+    background: var(--accent);
+    color: var(--accent-fg);
+    border-radius: var(--radius-pill);
+    padding: 2px 8px;
+    font-weight: 700;
+    font-size: 10.5px;
+  }
+  .preview-minimal_bottom {
+    align-items: flex-end;
+    font-size: 10px;
+    opacity: 0.9;
+  }
+  .cp-style-name {
+    font-size: 11px;
+    line-height: 1.2;
   }
   .cp-style-card.active {
     border-color: var(--accent-stroke);

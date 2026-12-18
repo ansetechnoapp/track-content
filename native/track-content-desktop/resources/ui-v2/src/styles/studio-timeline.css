@@ -117,7 +117,7 @@
 .tl-tool-btn {
   border: none;
   background: transparent;
-  color: var(--text-secondary);
+  color: color-mix(in srgb, var(--text-primary) 78%, transparent);
   height: 24px;
   min-width: 24px;
   padding: 0 5px;
@@ -136,7 +136,7 @@
   color: var(--text-primary);
 }
 .tl-tool-btn:disabled {
-  opacity: 0.35;
+  opacity: 0.42;
   cursor: default;
 }
 .tl-tool-btn.active {
@@ -1130,6 +1130,35 @@
   align-items: center;
   color: var(--text-muted);
   flex-shrink: 0;
+}
+
+.tl-track-head.family-visual { box-shadow: inset 3px 0 0 var(--track-visual); }
+.tl-track-head.family-visual .tl-track-family-icon { color: var(--track-visual); }
+
+.tl-track-head.family-text { box-shadow: inset 3px 0 0 var(--track-text); }
+.tl-track-head.family-text .tl-track-family-icon { color: var(--track-text); }
+
+.tl-track-head.family-audio { box-shadow: inset 3px 0 0 var(--track-audio); }
+.tl-track-head.family-audio .tl-track-family-icon { color: var(--track-audio); }
+
+.tl-track-head.family-template { box-shadow: inset 3px 0 0 var(--track-template); }
+.tl-track-head.family-template .tl-track-family-icon { color: var(--track-template); }
+
+.tl-track-head.family-empty { opacity: 0.72; }
+.tl-track-head.family-empty:hover,
+.tl-track-head.family-empty.selected { opacity: 1; }
+
+.tl-chrono-pin { display: inline-flex; align-items: center; color: var(--text-muted); flex-shrink: 0; }
+.tl-chrono-pin.active { color: var(--accent); }
+
+.tl-track-actions .icon-btn:not(.active) {
+  opacity: 0.28;
+  transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
+}
+.tl-track-head:hover .tl-track-actions .icon-btn,
+.tl-track-head.selected .tl-track-actions .icon-btn,
+.tl-track-head:focus-within .tl-track-actions .icon-btn {
+  opacity: 1;
 }
 
 .studio-timeline.compact-headers {

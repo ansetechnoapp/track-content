@@ -3,7 +3,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-const USAGE: &str = "Commande active-planner invalide. Routes : status, list, init, show, next, complete, block, insert-step, update-step, reopen-step, promote-step, skip, receipts, project-skills, effective-skill.";
+const USAGE: &str = "Commande active-planner invalide. Routes : status, list, init, show, next, complete, block, insert-step, update-step, reopen-step, promote-step, skip, receipts, project-skills, effective-skill, review-policy, apply-review-batch.";
 
 struct Arguments {
     positional: Vec<String>,
@@ -30,6 +30,36 @@ impl Arguments {
 pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
     let mut store = ActivePlannerStore::open().map_err(display_error)?;
     match args {
+        [action, sub, rest @ ..] if action == "review-policy" && sub == "get" => {
+            let parsed = parse(rest, &["--scope", "--project-id", "--channel-id"])?;
+            parsed.expect(0)?;
+            let scope = parsed.value("--scope").unwrap_or("global");
+            let res = store
+                .get_review_policy(scope, parsed.value("--project-id"), parsed.value("--channel-id"))
+                .map_err(display_error)?;
+            print(&res)
+        }
+        [action, sub, path, rest @ ..] if action == "review-policy" && sub == "set" => {
+            let parsed = parse(rest, &["--scope", "--project-id", "--channel-id"])?;
+            parsed.expect(0)?;
+            let scope = parsed.value("--scope").unwrap_or("global");
+            let payload = read_request(path)?;
+            let res = store
+                .set_review_policy(scope, parsed.value("--project-id"), parsed.value("--channel-id"), &payload)
+                .map_err(display_error)?;
+            if scope != "global" {
+                notify_active_planner(&store)?;
+            }
+            print(&res)
+        }
+        [action, project_id, path] if action == "apply-review-batch" => {
+            let payload = read_request(path)?;
+            let report = store
+                .apply_review_batch(project_id, &payload)
+                .map_err(display_error)?;
+            notify_active_planner(&store)?;
+            print(&report)
+        }
         [action, rest @ ..] if action == "status" => {
             let parsed = parse(rest, &["--project-id"])?;
             parsed.expect(0)?;

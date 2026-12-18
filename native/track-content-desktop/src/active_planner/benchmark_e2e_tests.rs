@@ -338,7 +338,7 @@ fn small_agent_e2e_niche_forge_to_verified_18_step_completion() {
     }
     store.forge.sync_dna(None).expect("sync dna");
     let template = store.forge.compile_template(None, None).expect("template");
-    assert_eq!(template.steps.len(), 18);
+    assert_eq!(template.steps.len(), 19);
 
     // ---------- Phase Petit Agent : uniquement next_mission_with_sync ----------
     store.init_plan(project_id, None).expect("init plan");
@@ -416,8 +416,8 @@ fn small_agent_e2e_niche_forge_to_verified_18_step_completion() {
 
     let detail = store.show_plan(project_id).expect("show");
     assert_eq!(detail.plan.status, "completed");
-    assert_eq!(detail.plan.completed_steps, 18);
-    assert_eq!(detail.steps.len(), 18);
+    assert_eq!(detail.plan.completed_steps, 19);
+    assert_eq!(detail.steps.len(), 19);
     assert!(detail.steps.iter().all(|step| step.status == "done"));
     assert_eq!(human_resolutions, 4);
     let receipts = store.list_receipts(project_id, None, 64).expect("receipts");
@@ -426,7 +426,7 @@ fn small_agent_e2e_niche_forge_to_verified_18_step_completion() {
             .iter()
             .filter(|receipt| receipt.outcome == "passed")
             .count(),
-        18
+        19
     );
     drop(store);
     std::fs::remove_dir_all(root).expect("cleanup");

@@ -134,6 +134,12 @@ class AutopilotStore {
   activeRun = $state<AutopilotRunRecord | null>(null);
   pendingDecisions = $state<HumanDecisionCard[]>([]);
   resolvedDecisions = $state<HumanDecisionCard[]>([]);
+  dismissedDecisions = $state<HumanDecisionCard[]>([]);
+  channelPendingDecisions = $state<HumanDecisionCard[]>([]);
+  channelResolvedDecisions = $state<HumanDecisionCard[]>([]);
+  channelDismissedDecisions = $state<HumanDecisionCard[]>([]);
+  runs = $state<AutopilotRunRecord[]>([]);
+  scopeMode = $state<'project' | 'channel'>('project');
   loading = $state(false);
   busy = $state(false);
   error = $state('');
@@ -154,6 +160,22 @@ class AutopilotStore {
         : this.summary?.pendingDecisionCount ?? this.pendingDecisions.length;
   }
 
+  get scopedPendingDecisions(): HumanDecisionCard[] {
+    return this.scopeMode === 'channel' ? this.channelPendingDecisions : this.pendingDecisions;
+  }
+
+  get scopedHistoryDecisions(): HumanDecisionCard[] {
+    const resolved = this.scopeMode === 'channel' ? this.channelResolvedDecisions : this.resolvedDecisions;
+    const dismissed = this.scopeMode === 'channel' ? this.channelDismissedDecisions : this.dismissedDecisions;
+    return [...resolved, ...dismissed].sort(
+      (a, b) => (b.resolvedAtMs ?? b.updatedAtMs) - (a.resolvedAtMs ?? a.updatedAtMs),
+    );
+  }
+
+  get channelPendingCount(): number {
+    return this.channelPendingDecisions.length;
+  }
+
   async loadForProject(projectId?: string, options?: { quiet?: boolean }): Promise<void> {
     const channelId = workspaceHub.activeChannel?.channelId ?? '';
     const selectedProjectId = projectId ?? app.activeProject.projectId;
@@ -166,6 +188,11 @@ class AutopilotStore {
       this.activeRun = null;
       this.pendingDecisions = [];
       this.resolvedDecisions = [];
+      this.dismissedDecisions = [];
+      this.channelPendingDecisions = [];
+      this.channelResolvedDecisions = [];
+      this.channelDismissedDecisions = [];
+      this.runs = [];
       this.decisionsLoadedForContext = false;
       this.loading = false;
       this.error = '';
@@ -182,7 +209,7 @@ class AutopilotStore {
     }
     const params = { channelId, ...(selectedProjectId ? { projectId: selectedProjectId } : {}) };
     try {
-      const [summary, runs, pending, resolved] = await Promise.all([
+      const [summary, runs, pending, resolved, dismissed] = await Promise.all([
         bridge.call<AutopilotSummary>('autopilot.status', params),
         bridge.call<ListResponse<AutopilotRunRecord> | AutopilotRunRecord[]>(
           'autopilot.runs.list',
@@ -190,26 +217,48 @@ class AutopilotStore {
         ),
         bridge.call<ListResponse<HumanDecisionCard> | HumanDecisionCard[]>(
           'autopilot.decisions.list',
-          { ...params, status: 'pending' },
+          { channelId, status: 'pending' },
         ),
         bridge.call<ListResponse<HumanDecisionCard> | HumanDecisionCard[]>(
           'autopilot.decisions.list',
-          { ...params, status: 'resolved' },
+          { channelId, status: 'resolved' },
+        ),
+        bridge.call<ListResponse<HumanDecisionCard> | HumanDecisionCard[]>(
+          'autopilot.decisions.list',
+          { channelId, status: 'dismissed' },
         ),
       ]);
       if (sequence !== this.loadSequence || channelId !== workspaceHub.activeChannel?.channelId) return;
       this.summary = summary;
-      const matchingRun = listFrom(runs, 'runs')
-        .filter((run) => !selectedProjectId || run.projectId === selectedProjectId)
-        .sort((a, b) => b.updatedAtMs - a.updatedAtMs)[0];
+      this.runs = listFrom(runs, 'runs').sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      const matchingRun = this.runs.find((run) => !selectedProjectId || run.projectId === selectedProjectId);
       this.activeRun = matchingRun ?? summary.activeRun ?? null;
-      this.pendingDecisions = listFrom(pending, 'decisions')
-        .filter((card) => card.status === 'pending' && (!selectedProjectId || card.projectId === selectedProjectId))
+
+      const allPending = listFrom(pending, 'decisions')
+        .filter((card) => card.status === 'pending')
         .sort((a, b) => a.createdAtMs - b.createdAtMs);
-      this.resolvedDecisions = listFrom(resolved, 'decisions')
-        .filter((card) => card.status === 'resolved' && (!selectedProjectId || card.projectId === selectedProjectId))
-        .sort((a, b) => (b.resolvedAtMs ?? 0) - (a.resolvedAtMs ?? 0))
-        .slice(0, 5);
+      const allResolved = listFrom(resolved, 'decisions')
+        .filter((card) => card.status === 'resolved')
+        .sort((a, b) => (b.resolvedAtMs ?? b.updatedAtMs) - (a.resolvedAtMs ?? a.updatedAtMs))
+        .slice(0, 100);
+      const allDismissed = listFrom(dismissed, 'decisions')
+        .filter((card) => card.status === 'dismissed')
+        .sort((a, b) => (b.resolvedAtMs ?? b.updatedAtMs) - (a.resolvedAtMs ?? a.updatedAtMs))
+        .slice(0, 100);
+
+      this.channelPendingDecisions = allPending;
+      this.channelResolvedDecisions = allResolved;
+      this.channelDismissedDecisions = allDismissed;
+
+      this.pendingDecisions = selectedProjectId
+        ? allPending.filter((card) => card.projectId === selectedProjectId)
+        : allPending;
+      this.resolvedDecisions = selectedProjectId
+        ? allResolved.filter((card) => card.projectId === selectedProjectId)
+        : allResolved;
+      this.dismissedDecisions = selectedProjectId
+        ? allDismissed.filter((card) => card.projectId === selectedProjectId)
+        : allDismissed;
       this.decisionsLoadedForContext = true;
     } catch (error) {
       if (sequence === this.loadSequence && !quiet) {
@@ -241,7 +290,9 @@ class AutopilotStore {
   }
 
   async resolveDecision(decisionId: string, payload: DecisionResolvePayload): Promise<void> {
-    const card = this.pendingDecisions.find((item) => item.decisionId === decisionId);
+    const card =
+      this.pendingDecisions.find((item) => item.decisionId === decisionId) ??
+      this.channelPendingDecisions.find((item) => item.decisionId === decisionId);
     await this.mutate('autopilot.decisions.resolve', {
       decisionId,
       request: payload,
@@ -249,7 +300,9 @@ class AutopilotStore {
   }
 
   async dismissDecision(decisionId: string, reason?: string): Promise<void> {
-    const card = this.pendingDecisions.find((item) => item.decisionId === decisionId);
+    const card =
+      this.pendingDecisions.find((item) => item.decisionId === decisionId) ??
+      this.channelPendingDecisions.find((item) => item.decisionId === decisionId);
     await this.mutate('autopilot.decisions.dismiss', {
       decisionId,
       ...(reason?.trim() ? { reason: reason.trim() } : {}),
@@ -272,6 +325,9 @@ class AutopilotStore {
   }
 
   openDecisionContext(card: HumanDecisionCard): void {
+    if (card.projectId && card.projectId !== app.activeProject.projectId) {
+      void app.activateProject(card.projectId);
+    }
     const resolvedStudioView =
       card.targetStudioView || (!card.targetScreen ? defaultStudioViewForCard(card) : '');
     const hasTimecode =
@@ -299,11 +355,8 @@ class AutopilotStore {
     this.notice = '';
     try {
       await bridge.call(method, { channelId, ...params });
-      if (
-        channelId === workspaceHub.activeChannel?.channelId &&
-        (!projectId || projectId === app.activeProject.projectId)
-      ) {
-        await this.loadForProject(projectId, { quiet: true });
+      if (channelId === workspaceHub.activeChannel?.channelId) {
+        await this.loadForProject(app.activeProject.projectId || undefined, { quiet: true });
       }
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);

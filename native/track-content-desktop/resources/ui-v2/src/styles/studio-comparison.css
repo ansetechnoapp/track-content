@@ -16,11 +16,20 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
   padding: 5px 8px;
   border-radius: var(--radius-panel, 10px);
   background: var(--bg-panel);
   box-shadow: var(--shadow-island);
+}
+.cmp-bar {
+  height: 38px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.cmp-bar::-webkit-scrollbar { display: none; }
+.cmp-share-feedback {
+  flex-wrap: wrap;
 }
 
 .cmp-share-feedback {
@@ -336,7 +345,9 @@
 .cmp-media-popover {
   position: fixed;
   z-index: 120;
-  width: 240px;
+  width: min(300px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
   max-height: 300px;
   overflow-y: auto;
   display: flex;
@@ -349,6 +360,9 @@
 }
 
 .cmp-media-popover button {
+  width: 100%;
+  min-width: 0;
+  display: block;
   border: none;
   background: transparent;
   color: var(--text-primary);
@@ -373,7 +387,8 @@
 }
 
 .cmp-media-import-btn {
-  display: inline-flex;
+  display: inline-flex !important;
+  width: 100%;
   align-items: center;
   gap: 6px;
   color: var(--accent) !important;

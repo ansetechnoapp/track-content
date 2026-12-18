@@ -4,6 +4,7 @@ export type ScreenId =
   | 'editing_studio'
   | 'home'
   | 'planner_canvas'
+  | 'governance'
   | 'agent_scripts'
   | 'production'
   | 'settings'

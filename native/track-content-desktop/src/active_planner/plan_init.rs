@@ -21,6 +21,7 @@ struct InitRequest {
     reset: bool,
     force_reset: bool,
     max_attempts_per_step: Option<u32>,
+    review_policy: Option<crate::niche_forge::ReviewPolicy>,
 }
 
 impl ActivePlannerStore {
@@ -127,7 +128,13 @@ impl ActivePlannerStore {
         )?;
         let now = now_ms();
         let plan_id = format!("plan_{}", Uuid::new_v4().simple());
-        let steps = build_steps(
+        let effective_policy = super::review_policy::resolve_effective_policy(
+            self,
+            &context.account_id,
+            &context.channel_id,
+            request.review_policy,
+        );
+        let mut steps = build_steps(
             &context,
             project_id,
             &plan_id,
@@ -135,6 +142,7 @@ impl ActivePlannerStore {
             max_attempts,
             now,
         );
+        super::review_policy::apply_review_policy_to_steps(&mut steps, &effective_policy);
         let plan = ActivePlanRecord {
             plan_id: plan_id.clone(),
             account_id: context.account_id.clone(),
@@ -154,6 +162,7 @@ impl ActivePlannerStore {
                 .map(|agent| agent.trim().to_owned())
                 .unwrap_or_default(),
             last_note: String::new(),
+            review_policy: effective_policy,
             created_at_ms: now,
             updated_at_ms: now,
         };
@@ -212,13 +221,15 @@ impl ActivePlannerStore {
                     .map_err(database_error)?;
             }
         }
+        let review_policy_json = serde_json::to_string(&plan.review_policy)
+            .unwrap_or_else(|_| "{}".to_owned());
         transaction
             .execute(
                 "INSERT INTO active_plans
                  (plan_id,account_id,channel_id,project_id,run_id,template_id,template_version,
                   style_profile_version,title,status,current_step_id,total_steps,completed_steps,
-                  last_agent_id,last_note,created_at_ms,updated_at_ms)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+                  last_agent_id,last_note,created_at_ms,updated_at_ms,review_policy_json)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
                 params![
                     plan.plan_id,
                     plan.account_id,
@@ -236,7 +247,8 @@ impl ActivePlannerStore {
                     plan.last_agent_id,
                     plan.last_note,
                     plan.created_at_ms,
-                    plan.updated_at_ms
+                    plan.updated_at_ms,
+                    review_policy_json
                 ],
             )
             .map_err(database_error)?;

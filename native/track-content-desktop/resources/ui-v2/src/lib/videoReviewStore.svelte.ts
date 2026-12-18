@@ -6,9 +6,20 @@ import {
 } from '../components/studio/video-review/videoReviewHelpers';
 import { bridge } from './ipc';
 import { app } from './state.svelte';
+import { studio } from './studio.svelte';
+import {
+  commentMatchesFilter,
+  findActiveTranscriptSegment,
+  formatTimestamp,
+  hasAnyTimelineContent,
+  normalizeAnnotationPayload,
+  parseTimestamp,
+} from './videoReviewLive';
+export { formatTimestamp, parseTimestamp, commentMatchesFilter } from './videoReviewLive';
 import type {
   CommentDraftRecord,
   CommentHistoryRow,
+  CommentReviewMeta,
   CommentStatus,
   CorrectionReview,
   FitMode,
@@ -18,66 +29,19 @@ import type {
   PreparedProof,
   RenderSummary,
   RenderVersion,
+  ReviewAnnotationShape,
   ReviewAnnotationTool,
+  ReviewCategoryTag,
   ReviewComment,
   ReviewCompareMode,
   ReviewFilter,
   ReviewFrameAnnotation,
   ReviewLoopMode,
+  ReviewSourceMode,
   VideoReviewState,
 } from './videoReviewTypes';
 
 const DRAFT_SAVE_DELAY_MS = 600;
-
-/** `format_timestamp` de `editing_studio_render_ui.rs` : `MM:SS.mmm` ou `HH:MM:SS.mmm`. */
-export function formatTimestamp(seconds: number): string {
-  const micros = Math.round(Math.max(0, seconds) * 1_000_000);
-  const whole = Math.floor(micros / 1_000_000);
-  const millis = Math.floor((micros % 1_000_000) / 1000);
-  const pad = (value: number, size = 2): string => String(value).padStart(size, '0');
-  if (whole >= 3600) {
-    return `${pad(Math.floor(whole / 3600))}:${pad(Math.floor(whole / 60) % 60)}:${pad(whole % 60)}.${pad(millis, 3)}`;
-  }
-  return `${pad(Math.floor(whole / 60))}:${pad(whole % 60)}.${pad(millis, 3)}`;
-}
-
-/** `parse_timestamp` : secondes, `MM:SS.mmm` ou `HH:MM:SS.mmm`. */
-export function parseTimestamp(value: string): number | null {
-  const pieces = value.trim().split(':');
-  if (pieces.length === 0 || pieces.length > 3) return null;
-  const numbers: number[] = [];
-  for (const piece of pieces) {
-    const trimmed = piece.trim();
-    if (!/^\d+(?:\.\d+)?$/.test(trimmed)) return null;
-    numbers.push(Number(trimmed));
-  }
-  const [first, second, third] = numbers;
-  const seconds =
-    numbers.length === 1
-      ? first
-      : numbers.length === 2
-        ? first * 60 + second
-        : first * 3600 + second * 60 + third;
-  return Number.isFinite(seconds) ? Math.max(0, seconds) : null;
-}
-
-/** `comment_matches_filter` — mêmes correspondances de statut que l’UI egui. */
-export function commentMatchesFilter(comment: ReviewComment, filter: ReviewFilter): boolean {
-  switch (filter) {
-    case 'all':
-      return true;
-    case 'needs_correction':
-      return comment.status === 'needs_correction';
-    case 'in_progress':
-      return comment.status === 'sent' || comment.status === 'in_progress';
-    case 'to_verify':
-      return comment.status === 'to_verify';
-    case 'resolved':
-      return comment.status === 'resolved';
-    default:
-      return true;
-  }
-}
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
@@ -148,7 +112,24 @@ export class VideoReviewStore {
   annotationTool = $state<ReviewAnnotationTool>('none');
   annotationColor = $state<string>('#22b8cf');
   draftAnnotation = $state<ReviewFrameAnnotation | null>(null);
+  draftShapes = $state<ReviewAnnotationShape[]>([]);
   annotationsByComment = $state<Record<string, ReviewFrameAnnotation>>(readStoredAnnotations());
+
+  sourceMode = $state<ReviewSourceMode>('live');
+  private sourceModeExplicit = false;
+  liveCompositionId = $state('');
+  liveVersionId = $state('');
+  liveIsAudioOnly = $state(false);
+  draftEndTimestampUs = $state<number | null>(null);
+  draftIsGlobal = $state(false);
+  draftCategoryTag = $state<ReviewCategoryTag | null>(null);
+  draftTargetClip = $state<{
+    clipId: string;
+    trackId: string;
+    label: string;
+    offsetInClipUs: number;
+  } | null>(null);
+  draftTranscriptExcerpt = $state<string | null>(null);
 
   private reverseRaf: number | null = null;
   private reverseRate = 1;
@@ -197,8 +178,50 @@ export class VideoReviewStore {
     );
   }
 
+  fullscreenDrawerOpen = $state(false);
+  voiceDictationNonce = $state(0);
+
+  get hasActiveSource(): boolean {
+    return this.sourceMode === 'live'
+      ? Boolean(studio.activeComp && hasAnyTimelineContent(studio.activeComp))
+      : this.currentVersion !== null;
+  }
+
+  get activeVersionId(): string {
+    return this.sourceMode === 'live' ? this.liveVersionId : this.versionId;
+  }
+
+  get effectivePlaying(): boolean {
+    return this.sourceMode === 'live' ? studio.playing : this.isPlaying;
+  }
+
+  get effectiveTimeSeconds(): number {
+    return this.sourceMode === 'live' ? studio.playheadUs / 1_000_000 : this.currentTimeSeconds;
+  }
+
+  get effectiveDurationSeconds(): number {
+    return this.sourceMode === 'live'
+      ? Math.max(0, (studio.durationUs || 0) / 1_000_000)
+      : this.durationSeconds;
+  }
+
+  get effectiveFps(): number {
+    if (this.sourceMode === 'live' && studio.activeComp?.fps_num && studio.activeComp?.fps_den) {
+      return Math.max(1, studio.activeComp.fps_num / studio.activeComp.fps_den);
+    }
+    if (this.currentVersion?.fps_num && this.currentVersion?.fps_den) {
+      return Math.max(1, this.currentVersion.fps_num / this.currentVersion.fps_den);
+    }
+    return 30;
+  }
+
   get currentFrameLabel(): string {
-    return `${formatTimestamp(this.currentTimeSeconds)} · image ${this.currentFrameIndex + 1}`;
+    const sec = this.effectiveTimeSeconds;
+    const frameIdx =
+      this.sourceMode === 'live'
+        ? Math.floor(sec * this.effectiveFps)
+        : this.currentFrameIndex;
+    return `${formatTimestamp(sec)} · image ${frameIdx + 1}`;
   }
 
   async refresh(): Promise<void> {
@@ -218,6 +241,12 @@ export class VideoReviewStore {
         versionId: this.versionId,
       });
       this.applyState(state);
+      if (studio.activeComp && hasAnyTimelineContent(studio.activeComp) && !this.sourceModeExplicit) {
+        this.sourceMode = 'live';
+        await this.loadLiveReview(studio.activeComp.composition_id);
+      } else if (!studio.activeComp || !hasAnyTimelineContent(studio.activeComp)) {
+        this.sourceMode = 'render';
+      }
     } catch (error) {
       this.error = errorMessage(error, 'Chargement de la revue impossible.');
     } finally {
@@ -416,6 +445,10 @@ export class VideoReviewStore {
   }
 
   seekSeconds(seconds: number): void {
+    if (this.sourceMode === 'live') {
+      studio.seek(Math.round(Math.max(0, seconds) * 1_000_000));
+      return;
+    }
     this.stopReverse();
     const duration = (this.currentVersion?.duration_us ?? 0) / 1_000_000;
     const target = Math.max(0, duration > 0 ? Math.min(duration, seconds) : seconds);
@@ -425,6 +458,10 @@ export class VideoReviewStore {
   }
 
   seekTimestamp(timestampUs: number): void {
+    if (this.sourceMode === 'live') {
+      studio.seek(Math.max(0, timestampUs));
+      return;
+    }
     this.stopReverse();
     const target = Math.max(0, timestampUs) / 1_000_000;
     this.currentFrameIndex = this.frameForTime(target);
@@ -433,14 +470,27 @@ export class VideoReviewStore {
   }
 
   step(delta: number): void {
+    if (this.sourceMode === 'live') {
+      const stepUs = Math.round((1_000_000 / this.effectiveFps) * delta);
+      studio.seek(Math.max(0, studio.playheadUs + stepUs));
+      return;
+    }
     this.seekFrame(this.currentFrameIndex + delta);
   }
 
   goFirst(): void {
+    if (this.sourceMode === 'live') {
+      studio.seek(0);
+      return;
+    }
     this.seekFrame(0);
   }
 
   goLast(): void {
+    if (this.sourceMode === 'live') {
+      studio.seek(Math.max(0, studio.durationUs));
+      return;
+    }
     this.seekFrame(Math.max(0, this.frameCount - 1));
   }
 
@@ -472,12 +522,28 @@ export class VideoReviewStore {
     const selected = this.selectedCommentId
       ? this.comments.find((c) => c.comment_id === this.selectedCommentId)
       : null;
+    if (selected?.meta?.endTimestampUs && selected.meta.endTimestampUs > selected.timestamp_us) {
+      return {
+        startSec: selected.timestamp_us / 1_000_000,
+        endSec: selected.meta.endTimestampUs / 1_000_000,
+      };
+    }
+    if (
+      this.draftAnchor &&
+      this.draftEndTimestampUs &&
+      this.draftEndTimestampUs > this.draftAnchor.timestampUs
+    ) {
+      return {
+        startSec: this.draftAnchor.timestampUs / 1_000_000,
+        endSec: this.draftEndTimestampUs / 1_000_000,
+      };
+    }
     const anchorSec = selected
       ? selected.timestamp_us / 1_000_000
       : this.draftAnchor
         ? this.draftAnchor.timestampUs / 1_000_000
-        : this.currentTimeSeconds;
-    return computeCommentLoopWindow(anchorSec, this.durationSeconds, 1.5);
+        : this.effectiveTimeSeconds;
+    return computeCommentLoopWindow(anchorSec, this.effectiveDurationSeconds, 1.5);
   }
 
   annotationForComment(commentId: string): ReviewFrameAnnotation | null {
@@ -529,6 +595,9 @@ export class VideoReviewStore {
     else if (r === 2) this.playbackRate = 0.25;
     else if (r === 0.25) this.playbackRate = 0.5;
     else this.playbackRate = 1;
+    if (this.sourceMode === 'live') {
+      studio.setPlaybackRate(this.playbackRate);
+    }
   }
 
   cycleLoopMode(): void {
@@ -639,6 +708,12 @@ export class VideoReviewStore {
 
   clearDraftAnnotation(): void {
     this.draftAnnotation = null;
+    this.draftShapes = [];
+    this.draftEndTimestampUs = null;
+    this.draftIsGlobal = false;
+    this.draftCategoryTag = null;
+    this.draftTargetClip = null;
+    this.draftTranscriptExcerpt = null;
     this.annotationTool = 'none';
   }
 
@@ -648,6 +723,10 @@ export class VideoReviewStore {
   }
 
   togglePlay(): void {
+    if (this.sourceMode === 'live') {
+      studio.togglePlay();
+      return;
+    }
     if (this.frameCount === 0 && !this.currentVersion) return;
     if (this.reverseRaf !== null) {
       this.stopReverse();
@@ -700,7 +779,103 @@ export class VideoReviewStore {
     }
   }
 
+  setSourceMode(mode: ReviewSourceMode): void {
+    this.sourceModeExplicit = true;
+    this.sourceMode = mode;
+    if (mode === 'live' && studio.activeComp) {
+      void this.loadLiveReview(studio.activeComp.composition_id);
+    }
+  }
+
+  async loadLiveReview(compositionId?: string): Promise<void> {
+    if (!this.projectId) return;
+    try {
+      const res = await bridge.call<{
+        ok: boolean;
+        version: RenderVersion;
+        comments: ReviewComment[];
+        draft: CommentDraftRecord | null;
+        isAudioOnly: boolean;
+        compositionId: string;
+      }>('studio.video_review.live_state', {
+        projectId: this.projectId,
+        compositionId: compositionId || studio.activeComp?.composition_id || undefined,
+      });
+      this.liveCompositionId = res.compositionId;
+      this.liveVersionId = res.version.version_id;
+      this.liveIsAudioOnly = res.isAudioOnly;
+      if (this.sourceMode === 'live') {
+        this.versionId = res.version.version_id;
+        this.comments = res.comments;
+        this.restoreDraft(res.draft);
+      }
+    } catch (error) {
+      this.error = errorMessage(error, 'Impossible de charger la projection live.');
+    }
+  }
+
+  async requestLiveProof(timestampUs?: number): Promise<void> {
+    if (!this.projectId || !this.liveCompositionId) return;
+    const ts = Math.max(0, Math.round(timestampUs ?? studio.playheadUs));
+    this.proofLoading = true;
+    this.proofError = null;
+    try {
+      const res = await bridge.call<{
+        versionId: string;
+        sourceKind: string;
+        proof: PreparedProof;
+      }>('studio.video_review.request_live_proof', {
+        projectId: this.projectId,
+        compositionId: this.liveCompositionId,
+        timestampUs: ts,
+        endTimestampUs: this.draftEndTimestampUs,
+        transcriptExcerpt: this.draftTranscriptExcerpt,
+      });
+      this.liveVersionId = res.versionId;
+      this.versionId = res.versionId;
+      this.draftAnchor = res.proof;
+    } catch (error) {
+      this.proofError = errorMessage(error, 'Impossible de capturer la preuve live.');
+    } finally {
+      this.proofLoading = false;
+    }
+  }
+
+  undoLastShape(): void {
+    if (this.draftShapes.length > 0) {
+      this.draftShapes = this.draftShapes.slice(0, -1);
+    }
+    if (this.draftShapes.length === 0) {
+      this.draftAnnotation = null;
+    }
+  }
+
+  annotationShapesForComment(comment: ReviewComment): ReviewAnnotationShape[] {
+    const metaShapes = comment.meta?.annotation?.shapes;
+    if (metaShapes && metaShapes.length > 0) return metaShapes;
+    const legacy = this.annotationsByComment[comment.comment_id];
+    const normalized = normalizeAnnotationPayload(legacy);
+    return normalized?.shapes ?? [];
+  }
+
   beginComment(): void {
+    if (this.sourceMode === 'live') {
+      if (!studio.activeComp || !hasAnyTimelineContent(studio.activeComp)) {
+        this.notice = 'Ajoutez du contenu dans la timeline pour commenter en direct.';
+        return;
+      }
+      studio.playing = false;
+      this.isPlaying = false;
+      this.composing = true;
+      this.selectedCommentId = null;
+      this.correctionReview = null;
+      const seg = findActiveTranscriptSegment(studio.activeComp, studio.playheadUs);
+      if (seg && !this.draftTranscriptExcerpt) {
+        this.draftTranscriptExcerpt = seg.text;
+      }
+      void this.requestLiveProof(studio.playheadUs);
+      return;
+    }
     if (!this.currentVersion) {
       this.notice = 'Ouvrez un rendu pour rédiger une remarque.';
       return;
@@ -718,6 +893,10 @@ export class VideoReviewStore {
   }
 
   async useCurrentFrameImage(): Promise<void> {
+    if (this.sourceMode === 'live') {
+      await this.requestLiveProof(studio.playheadUs);
+      return;
+    }
     await this.requestProof(this.currentFrameIndex);
   }
 
@@ -729,6 +908,12 @@ export class VideoReviewStore {
     this.draftSaveError = null;
     this.proofError = null;
     this.draftAnnotation = null;
+    this.draftShapes = [];
+    this.draftEndTimestampUs = null;
+    this.draftIsGlobal = false;
+    this.draftCategoryTag = null;
+    this.draftTargetClip = null;
+    this.draftTranscriptExcerpt = null;
     this.annotationTool = 'none';
     this.clearDraftTimer();
     if (this.projectId && this.versionId) {
@@ -801,6 +986,31 @@ export class VideoReviewStore {
     this.error = null;
     const beforeIds = new Set(this.comments.map((c) => c.comment_id));
     try {
+      const shapesPayload =
+        this.draftShapes.length > 0
+          ? { shapes: this.draftShapes }
+          : this.draftAnnotation
+            ? { shapes: [this.draftAnnotation] }
+            : null;
+      const meta: CommentReviewMeta = {
+        sourceKind:
+          this.sourceMode === 'live'
+            ? this.liveIsAudioOnly
+              ? 'composition_audio'
+              : 'composition_video'
+            : 'render',
+        compositionId: this.sourceMode === 'live' ? this.liveCompositionId || null : null,
+        compositionRevision:
+          this.sourceMode === 'live' ? (studio.activeComp?.revision ?? null) : null,
+        endTimestampUs: this.draftEndTimestampUs,
+        isGlobal: this.draftIsGlobal,
+        categoryTag: this.draftCategoryTag,
+        targetClipId: this.draftTargetClip?.clipId ?? null,
+        targetTrackId: this.draftTargetClip?.trackId ?? null,
+        offsetInClipUs: this.draftTargetClip?.offsetInClipUs ?? null,
+        transcriptExcerpt: this.draftTranscriptExcerpt,
+        annotation: shapesPayload,
+      };
       const result = await bridge.call<{ comment?: ReviewComment; comments: ReviewComment[] }>(
         'studio.video_review.save_comment',
         {
@@ -808,6 +1018,7 @@ export class VideoReviewStore {
           versionId: this.versionId,
           proof,
           body: this.draftText,
+          meta,
         },
       );
       const createdId =
@@ -826,6 +1037,12 @@ export class VideoReviewStore {
       this.draftText = '';
       this.draftDirty = false;
       this.draftAnnotation = null;
+      this.draftShapes = [];
+      this.draftEndTimestampUs = null;
+      this.draftIsGlobal = false;
+      this.draftCategoryTag = null;
+      this.draftTargetClip = null;
+      this.draftTranscriptExcerpt = null;
       this.annotationTool = 'none';
       this.clearDraftTimer();
     } catch (error) {

@@ -57,6 +57,7 @@ fn sample_plan(project_id: &str) -> ActivePlanRecord {
         completed_steps: 0,
         last_agent_id: "agent-1".to_owned(),
         last_note: String::new(),
+        review_policy: Default::default(),
         created_at_ms: 1_000,
         updated_at_ms: 1_000,
     }

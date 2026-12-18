@@ -71,6 +71,19 @@ pub fn audit_composition_copyright(comp: &Composition) -> CopyrightAuditReport {
                 clip_id: Some(clip.clip_id.clone()),
                 message: "Voix générée par IA — cocher la déclaration contenu modifié/synthétique dans YouTube Studio.".to_string(),
             });
+        } else if clip.kind == AudioClipKind::Voiceover
+            && ["elevenlabs", "gemini_tts", "edge_tts", "kokoro", "tts_"]
+                .iter()
+                .any(|m| asset_meta.contains(m))
+        {
+            synthetic_disclosure_recommended = true;
+            findings.push(CopyrightFinding {
+                code: "SYNTHETIC_VOICEOVER".to_string(),
+                severity: "info".to_string(),
+                start_us: clip.start_us,
+                clip_id: Some(clip.clip_id.clone()),
+                message: "Voix synthétique détectée par métadonnées — cocher la déclaration contenu modifié/synthétique dans YouTube Studio.".to_string(),
+            });
         }
 
         if clip.kind == AudioClipKind::Music {
@@ -257,5 +270,23 @@ mod tests {
         assert_eq!(rep.blocker_count, 0);
         assert!(rep.synthetic_disclosure_recommended);
         assert!(rep.findings.iter().any(|f| f.code == "STATIC_SLIDESHOW_RISK"));
+    }
+
+    #[test]
+    fn gemini_tts_voiceover_metadata_flags_synthetic_without_generation_field() {
+        let mut comp = Composition::blank("proj_1", "VoiceAI");
+        comp.assets.push(serde_json::from_value(json!({
+            "asset_id": "a_vo", "kind": "audio", "name": "gemini_tts_intro.wav",
+            "path": "C:/audio/gemini_tts_intro.wav", "sha256": "1", "duration_us": 4000000, "width": 0, "height": 0
+        })).unwrap());
+        comp.audio_clips.push(serde_json::from_value(json!({
+            "clip_id": "ac_vo", "track_id": "t_a", "asset_id": "a_vo",
+            "kind": "voiceover", "start_us": 0, "duration_us": 4000000, "source_in_us": 0, "gain": 1.0, "fade_in_us": 0, "fade_out_us": 0
+        })).unwrap());
+        let rep = audit_composition_copyright(&comp);
+        assert_eq!(rep.monetization_score, 100);
+        assert_eq!(rep.blocker_count, 0);
+        assert!(rep.synthetic_disclosure_recommended);
+        assert!(rep.findings.iter().any(|f| f.code == "SYNTHETIC_VOICEOVER"));
     }
 }

@@ -741,3 +741,105 @@ impl CreatorsRadarStore {
             .map_err(database_error)
     }
 }
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SponsorHintSummaryItem {
+    pub sponsor: String,
+    pub mention_count: usize,
+    pub creator_count: usize,
+    pub sample_video_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct NicheSponsorsSummary {
+    pub channel_id: String,
+    pub total_videos_with_sponsors: usize,
+    pub sponsors: Vec<SponsorHintSummaryItem>,
+}
+
+impl CreatorsRadarStore {
+    pub fn sponsors_summary(
+        &self,
+        channel_id: Option<&str>,
+        limit: usize,
+    ) -> RadarResult<NicheSponsorsSummary> {
+        let context = self.active_context(channel_id)?;
+        let mut stmt = self
+            .database
+            .connection
+            .prepare(
+                "SELECT video_id, creator_id, sponsors_json FROM radar_videos
+                 WHERE account_id=?1 AND channel_id=?2 AND sponsors_json <> '[]'",
+            )
+            .map_err(database_error)?;
+        let rows = stmt
+            .query_map(params![context.account_id, context.channel_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(database_error)?;
+
+        let mut total_videos_with_sponsors = 0usize;
+        let mut by_key: std::collections::HashMap<
+            String,
+            (String, usize, std::collections::HashSet<String>, Vec<String>),
+        > = std::collections::HashMap::new();
+
+        for row in rows {
+            let (video_id, creator_id, sponsors_json) = row.map_err(database_error)?;
+            let sponsors: Vec<String> = serde_json::from_str(&sponsors_json).unwrap_or_default();
+            if sponsors.is_empty() {
+                continue;
+            }
+            total_videos_with_sponsors += 1;
+            for raw in sponsors {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let key = trimmed.to_lowercase();
+                let entry = by_key.entry(key).or_insert_with(|| {
+                    (
+                        trimmed.to_owned(),
+                        0,
+                        std::collections::HashSet::new(),
+                        Vec::new(),
+                    )
+                });
+                entry.1 += 1;
+                entry.2.insert(creator_id.clone());
+                if entry.3.len() < 5 && !entry.3.contains(&video_id) {
+                    entry.3.push(video_id.clone());
+                }
+            }
+        }
+
+        let mut items: Vec<SponsorHintSummaryItem> = by_key
+            .into_values()
+            .map(|(sponsor, mention_count, creators, sample_video_ids)| SponsorHintSummaryItem {
+                sponsor,
+                mention_count,
+                creator_count: creators.len(),
+                sample_video_ids,
+            })
+            .collect();
+        items.sort_by(|a, b| {
+            b.mention_count
+                .cmp(&a.mention_count)
+                .then(b.creator_count.cmp(&a.creator_count))
+                .then(a.sponsor.cmp(&b.sponsor))
+        });
+        items.truncate(limit.clamp(1, 100));
+
+        Ok(NicheSponsorsSummary {
+            channel_id: context.channel_id,
+            total_videos_with_sponsors,
+            sponsors: items,
+        })
+    }
+}

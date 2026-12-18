@@ -13,6 +13,20 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
     let store = CreatorsRadarStore::open().map_err(display_error)?;
     let args = args.iter().map(String::as_str).collect::<Vec<_>>();
     match args.as_slice() {
+        ["sponsors", "summary", rest @ ..] => {
+            let parsed = parse(rest, &["--channel-id", "--limit"], &[])?;
+            require_positionals(&parsed, 0)?;
+            let channel_id = parsed.values.get("--channel-id").map(String::as_str);
+            let limit = parsed
+                .values
+                .get("--limit")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(20);
+            let summary = store
+                .sponsors_summary(channel_id, limit)
+                .map_err(display_error)?;
+            print(&summary)
+        }
         ["references", "top3", rest @ ..] => {
             let parsed = parse(rest, &["--channel-id", "--count", "--window-days"], &[])?;
             require_positionals(&parsed, 0)?;

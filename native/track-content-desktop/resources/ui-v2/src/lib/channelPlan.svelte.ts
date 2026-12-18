@@ -40,6 +40,29 @@ export interface ChannelPillarRecord {
   updatedAtMs: number;
 }
 
+export type MonetizationMode = 'adsense_only' | 'adsense_plus_affiliate' | 'adsense_plus_sponsor';
+
+export interface MonetizationPlan {
+  mode: MonetizationMode;
+  offerName: string;
+  affiliateUrlOrNote: string;
+  targetSlotSec: number | null;
+  disclosureText: string;
+}
+
+export interface SponsorHintSummaryItem {
+  sponsor: string;
+  mentionCount: number;
+  creatorCount: number;
+  sampleVideoIds: string[];
+}
+
+export interface NicheSponsorsSummary {
+  channelId: string;
+  totalVideosWithSponsors: number;
+  sponsors: SponsorHintSummaryItem[];
+}
+
 export interface ChannelPlanItemRecord {
   itemId: string;
   pillarId: string | null;
@@ -51,6 +74,7 @@ export interface ChannelPlanItemRecord {
   targetDurationSec: number;
   sourceVideoIds: string[];
   sourceGapIds: string[];
+  monetizationPlan?: MonetizationPlan;
   projectSkillSeed: TopicSkillSeed;
   priority: number;
   status: ChannelPlanItemStatus;

@@ -47,3 +47,13 @@ Chaque cas limite rencontré, chaque échec d'`autoCheck` Rust et chaque comment
 | **6. Plan statique > 4,0 s ou chevauchement de clips** | `max_static_span_sec` ou `zero_clip_overlap` échoue | Insérer coupe / B-roll / mouvement caméra 2.5D / animation motion, jamais de diaporama fixe (conformité monétisation YouTube). |
 | **7. Outil ou capacité manquante dans le Studio** | Impossible de reproduire un effet de référence proprement | Ne pas bricoler la base SQLite ; enregistrer un manque dans le Capability Lab (`benchmark gaps upsert`) pour prioriser l'évolution logicielle. |
 | **8. Compte verrouillé par PIN** | Erreur `account_locked` | Arrêter proprement et demander le déverrouillage humain sans contourner la sécurité. |
+
+---
+
+## 3. Lois QRM — Anti-Slop YPP, Revue Configurable & Post-Mortem Continu
+
+1. **Auto-audit silencieux Hook `0–30 s` obligatoire** avant assemblage complet (non bloquant humain) : `preview capture --contact-sheet`, `editing-studio retention audit`, `editing-studio copyright audit`.
+2. **Respect strict de `reviewPolicy`** (`every_5min` / `custom_interval` / `full_auto_end_review` + `fullAutoKeepInitialAngleGate`) sans jamais contourner les `autoChecks` QG1/QRM1.
+3. **Conversion systématique des remarques horodatées en lot** via `active-planner apply-review-batch` (`timeline_fix` / `project_skill` / `niche_skill` / `software_gap`).
+4. **Intégration affiliation / sponsoring** uniquement si activée dans `monetizationPlan` (`t >= 45 s`, jamais dans le Hook `0–30 s`, divulgation obligatoire).
+5. **Post-mortem obligatoire** `episode_postmortem_skill_upgrade` avant export final (`skill_postmortem_evolution`).

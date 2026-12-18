@@ -116,7 +116,7 @@ CREATE INDEX IF NOT EXISTS idx_project_skills_scope
 
 pub(crate) const PLAN_COLUMNS: &str = "plan_id,account_id,channel_id,project_id,run_id,\
 template_id,template_version,style_profile_version,title,status,current_step_id,total_steps,\
-completed_steps,last_agent_id,last_note,created_at_ms,updated_at_ms";
+completed_steps,last_agent_id,last_note,created_at_ms,updated_at_ms,review_policy_json";
 
 pub(crate) const STEP_COLUMNS: &str = "step_id,plan_id,account_id,channel_id,project_id,\
 step_key,order_index,phase,title,objective,status,requires_human_gate,decision_kind,\
@@ -195,7 +195,30 @@ impl ActivePlannerStore {
         self.database
             .connection
             .execute_batch(SCHEMA_SQL)
-            .map_err(database_error)
+            .map_err(database_error)?;
+        self.ensure_plan_columns()
+    }
+
+    fn ensure_plan_columns(&self) -> PlannerResult<()> {
+        let mut statement = self
+            .database
+            .connection
+            .prepare("PRAGMA table_info(active_plans)")
+            .map_err(database_error)?;
+        let columns = statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(database_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(database_error)?;
+        if !columns.iter().any(|column| column == "review_policy_json") {
+            self.database
+                .connection
+                .execute_batch(
+                    "ALTER TABLE active_plans ADD COLUMN review_policy_json TEXT NOT NULL DEFAULT '{}';",
+                )
+                .map_err(database_error)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn active_context(&self) -> PlannerResult<PlannerContext> {
@@ -689,6 +712,12 @@ impl ActivePlannerStore {
 }
 
 pub(crate) fn plan_from_row(row: &Row<'_>) -> rusqlite::Result<ActivePlanRecord> {
+    let review_policy_raw: String = row.get(17).unwrap_or_else(|_| "{}".to_owned());
+    let review_policy = if review_policy_raw.trim().is_empty() || review_policy_raw.trim() == "{}" {
+        crate::niche_forge::ReviewPolicy::default()
+    } else {
+        serde_json::from_str(&review_policy_raw).unwrap_or_default()
+    };
     Ok(ActivePlanRecord {
         plan_id: row.get(0)?,
         account_id: row.get(1)?,
@@ -705,6 +734,7 @@ pub(crate) fn plan_from_row(row: &Row<'_>) -> rusqlite::Result<ActivePlanRecord>
         completed_steps: u32_value(row, 12)?,
         last_agent_id: row.get(13)?,
         last_note: row.get(14)?,
+        review_policy,
         created_at_ms: row.get(15)?,
         updated_at_ms: row.get(16)?,
     })

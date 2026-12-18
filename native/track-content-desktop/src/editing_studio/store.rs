@@ -59,6 +59,8 @@ pub struct Comment {
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     pub correction: Option<CorrectionItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<super::review_live::CommentReviewMeta>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -186,7 +188,7 @@ impl StudioStore {
             .connection
             .prepare(
                 "SELECT render_id,project_id,name,created_at_ms FROM studio_renders
-             WHERE project_id=?1 ORDER BY created_at_ms DESC,render_id LIMIT ?2 OFFSET ?3",
+             WHERE project_id=?1 AND render_id NOT LIKE 'live_render_%' ORDER BY created_at_ms DESC,render_id LIMIT ?2 OFFSET ?3",
             )
             .map_err(|error| format!("Impossible de lire les rendus du Studio : {error}"))?;
         let rows = statement
@@ -311,6 +313,10 @@ impl StudioStore {
             .map_err(|error| format!("Un commentaire du Studio est illisible : {error}"))?;
         for comment in &mut comments {
             comment.correction = self.latest_correction(&comment.comment_id)?;
+            comment.meta = super::review_live::load_comment_meta(
+                &self.database.connection,
+                &comment.comment_id,
+            )?;
         }
         Ok(comments)
     }
@@ -341,6 +347,10 @@ impl StudioStore {
             })?
             .ok_or_else(|| "Le commentaire n’existe pas dans ce projet.".to_owned())?;
         comment.correction = self.latest_correction(comment_id)?;
+        comment.meta = super::review_live::load_comment_meta(
+            &self.database.connection,
+            &comment.comment_id,
+        )?;
         Ok(comment)
     }
 
@@ -1966,6 +1976,7 @@ fn comment_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Comment> {
         created_at_ms: row.get(13)?,
         updated_at_ms: row.get(14)?,
         correction: None,
+        meta: None,
     })
 }
 fn now_ms() -> i64 {

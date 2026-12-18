@@ -81,6 +81,63 @@ pub struct ChannelPillarRecord {
     pub updated_at_ms: i64,
 }
 
+pub const MONETIZATION_MODES: [&str; 3] = [
+    "adsense_only",
+    "adsense_plus_affiliate",
+    "adsense_plus_sponsor",
+];
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct MonetizationPlan {
+    pub mode: String,
+    pub offer_name: String,
+    pub affiliate_url_or_note: String,
+    pub target_slot_sec: Option<u32>,
+    pub disclosure_text: String,
+}
+
+impl Default for MonetizationPlan {
+    fn default() -> Self {
+        Self {
+            mode: "adsense_only".to_owned(),
+            offer_name: String::new(),
+            affiliate_url_or_note: String::new(),
+            target_slot_sec: None,
+            disclosure_text: String::new(),
+        }
+    }
+}
+
+impl MonetizationPlan {
+    pub fn normalize(mut self) -> PlanResult<Self> {
+        let mode = self.mode.trim().to_owned();
+        if !MONETIZATION_MODES.contains(&mode.as_str()) {
+            return Err(PlanError::invalid(format!(
+                "Mode de monétisation inconnu : {mode}."
+            )));
+        }
+        self.mode = mode;
+        self.offer_name = self.offer_name.trim().to_owned();
+        self.affiliate_url_or_note = self.affiliate_url_or_note.trim().to_owned();
+        self.disclosure_text = self.disclosure_text.trim().to_owned();
+        if self.mode != "adsense_only" {
+            if let Some(slot) = self.target_slot_sec
+                && slot < 45
+            {
+                return Err(PlanError::invalid(
+                    "targetSlotSec doit être >= 45 s (zéro interruption du Hook 0-30 s).",
+                ));
+            }
+            if self.disclosure_text.is_empty() {
+                self.disclosure_text =
+                    "Lien affilié / partenariat en description — sans surcoût pour vous.".to_owned();
+            }
+        }
+        Ok(self)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelPlanItemRecord {
@@ -97,6 +154,8 @@ pub struct ChannelPlanItemRecord {
     pub source_video_ids: Vec<String>,
     pub source_gap_ids: Vec<String>,
     pub project_skill_seed: TopicSkillSeed,
+    #[serde(default)]
+    pub monetization_plan: MonetizationPlan,
     pub priority: u32,
     pub status: String,
     pub planned_publish_date: Option<String>,

@@ -58,6 +58,7 @@ mod tests {
             "'hyperframes_studio'",
             "'editing_studio'",
             "'planner_canvas'",
+            "'governance'",
         ];
         for screen in required_screens {
             assert!(
@@ -391,6 +392,11 @@ mod tests {
             "resources/ui-v2/src/lib/studioLiveSync.svelte.ts",
             "src/editing_studio/preview_capture.rs",
             "src/ui_v2/screenshot.rs",
+            "resources/ui-v2/src/components/governance/GovernanceScreen.svelte",
+            "resources/ui-v2/src/components/governance/GovernanceDecisionInbox.svelte",
+            "resources/ui-v2/src/components/governance/GovernanceRulesPanel.svelte",
+            "resources/ui-v2/src/components/governance/GovernanceHistoryPanel.svelte",
+            "resources/ui-v2/src/styles/governance.css",
         ];
         for rel in expected_paths {
             assert!(

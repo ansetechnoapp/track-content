@@ -4,6 +4,7 @@
 //! disque, l'autopilote ou le reçu d'étape. Aucun modèle, aucun réseau.
 
 pub(super) mod composition;
+mod quality;
 
 use super::store::ActivePlannerStore;
 use super::{ActivePlanRecord, ActivePlanStepRecord, PlanCheckResult, PlannerError, PlannerResult};
@@ -96,7 +97,17 @@ pub(crate) fn validate_checks(checks: &[AutoCheckSpec]) -> PlannerResult<()> {
                     && value >= 1.0
                     && matches!(check.operator.as_str(), "eq" | "lte" | "gte")
             }),
-            "composition_exists" | "preview_contact_sheet_clean" => {
+            "min_retention_score" | "min_monetization_score" => {
+                check.value.as_f64().is_some_and(|value| {
+                    value.is_finite()
+                        && (0.0..=100.0).contains(&value)
+                        && matches!(check.operator.as_str(), "eq" | "lte" | "gte")
+                })
+            }
+            "composition_exists"
+            | "preview_contact_sheet_clean"
+            | "zero_copyright_blockers"
+            | "synthetic_disclosure_checked" => {
                 check.operator == "exists" || matches!(&check.value, Value::Bool(true))
             }
             "has_world_applied" => {
@@ -149,6 +160,10 @@ pub(crate) fn evaluate(
                 | "min_motion_animations"
                 | "min_audio_layers"
                 | "preview_contact_sheet_clean"
+                | "min_retention_score"
+                | "min_monetization_score"
+                | "zero_copyright_blockers"
+                | "synthetic_disclosure_checked"
         )
     }) {
         load_composition(store, plan, request)?
@@ -710,12 +725,19 @@ fn evaluate_check(
                 ),
             )
         }
-        other => result(
-            check,
-            false,
-            Value::Null,
-            format!("Contrôle inconnu : {other}."),
-        ),
+        other => {
+            if let Some(res) =
+                quality::evaluate_quality_check(store, plan, request, composition, check)
+            {
+                return res;
+            }
+            result(
+                check,
+                false,
+                Value::Null,
+                format!("Contrôle inconnu : {other}."),
+            )
+        }
     }
 }
 

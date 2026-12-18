@@ -72,7 +72,7 @@ target_share_pct,default_format,priority,archived,created_at_ms,updated_at_ms";
 pub(crate) const ITEM_COLUMNS: &str = "item_id,account_id,channel_id,pillar_id,title,angle,\
 hook_seed,target_audience_promise,thumbnail_concept,target_duration_sec,source_video_ids_json,\
 source_gap_ids_json,project_skill_seed_json,priority,status,planned_publish_date,\
-linked_project_id,linked_decision_id,created_by,notes,created_at_ms,updated_at_ms";
+linked_project_id,linked_decision_id,created_by,notes,created_at_ms,updated_at_ms,monetization_plan_json";
 
 #[derive(Clone)]
 pub(crate) struct PlanContext {
@@ -135,7 +135,30 @@ impl ChannelPlanStore {
             .connection
             .execute_batch(SCHEMA_SQL)
             .map_err(database_error)?;
+        store.ensure_item_columns()?;
         Ok(store)
+    }
+
+    fn ensure_item_columns(&self) -> PlanResult<()> {
+        let mut statement = self
+            .database
+            .connection
+            .prepare("PRAGMA table_info(channel_plan_items)")
+            .map_err(database_error)?;
+        let columns = statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(database_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(database_error)?;
+        if !columns.iter().any(|c| c == "monetization_plan_json") {
+            self.database
+                .connection
+                .execute_batch(
+                    "ALTER TABLE channel_plan_items ADD COLUMN monetization_plan_json TEXT NOT NULL DEFAULT '{}';",
+                )
+                .map_err(database_error)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn active_context(&self, channel_id: Option<&str>) -> PlanResult<PlanContext> {
@@ -561,6 +584,12 @@ fn pillar_from_row(row: &Row<'_>) -> rusqlite::Result<ChannelPillarRecord> {
 }
 
 pub(crate) fn item_from_row(row: &Row<'_>) -> rusqlite::Result<ChannelPlanItemRecord> {
+    let mp_raw: String = row.get(22).unwrap_or_else(|_| "{}".to_owned());
+    let monetization_plan = if mp_raw.trim().is_empty() || mp_raw.trim() == "{}" {
+        super::MonetizationPlan::default()
+    } else {
+        serde_json::from_str(&mp_raw).unwrap_or_default()
+    };
     Ok(ChannelPlanItemRecord {
         item_id: row.get(0)?,
         account_id: row.get(1)?,
@@ -575,6 +604,7 @@ pub(crate) fn item_from_row(row: &Row<'_>) -> rusqlite::Result<ChannelPlanItemRe
         source_video_ids: json_column(row, 10)?,
         source_gap_ids: json_column(row, 11)?,
         project_skill_seed: json_column(row, 12)?,
+        monetization_plan,
         priority: row.get::<_, i64>(13)?.try_into().unwrap_or(50),
         status: row.get(14)?,
         planned_publish_date: row.get(15)?,

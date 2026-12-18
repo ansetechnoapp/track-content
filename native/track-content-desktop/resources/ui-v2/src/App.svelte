@@ -29,6 +29,7 @@
   const loadStudioVideoReview = () => import('./components/studio/video-review/StudioVideoReviewView.svelte');
   const loadStudioCodeArtefacts = () => import('./components/studio/code-artefacts/StudioCodeArtefactsView.svelte');
   const loadPlannerCanvasScreen = () => import('./components/planner/PlannerCanvasScreen.svelte');
+  const loadGovernanceScreen = () => import('./components/governance/GovernanceScreen.svelte');
   const loadMotionScreen = () => import('./components/motion/MotionScreen.svelte');
   const loadProductionScreen = () => import('./components/production/ProductionScreen.svelte');
   const loadWorkspaceScreens = () => import('./components/screens/WorkspaceScreens.svelte');
@@ -252,6 +253,8 @@
         <AsyncView loader={loadStudioCodeArtefacts} />
       {:else if app.screen === 'planner_canvas'}
         <AsyncView loader={loadPlannerCanvasScreen} />
+      {:else if app.screen === 'governance'}
+        <AsyncView loader={loadGovernanceScreen} />
       {:else if app.screen === 'motion'}
         <AsyncView loader={loadMotionScreen} />
       {:else if app.screen === 'production'}

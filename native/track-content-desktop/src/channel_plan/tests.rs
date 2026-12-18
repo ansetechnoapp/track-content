@@ -103,6 +103,9 @@ fn finish_plan(store: &mut ChannelPlanStore, project_id: &str) {
             .planner
             .next_mission(Some(project_id))
             .expect("mission");
+        if packet.plan_status == "completed" {
+            break;
+        }
         let Some(step) = packet.step else {
             break;
         };
@@ -417,8 +420,8 @@ fn launch_item_atomically_creates_plan_contextualizes_steps_and_seeds_topic_skil
     let report = launch(store, &item.item_id, "projet-18");
     assert!(report.created_new_project);
     assert_eq!(report.folder_id.as_deref(), Some("folder-projet-18"));
-    assert_eq!(report.step_count, 18);
-    assert_eq!(report.plan.total_steps, 18);
+    assert_eq!(report.step_count, 19);
+    assert_eq!(report.plan.total_steps, 19);
     assert!(report.contextualized_steps.contains(&"project_brief_lock".to_owned()));
     assert!(report.contextualized_steps.contains(&"hook_draft".to_owned()));
     assert!(report.topic_seed_skill.is_some());
@@ -586,4 +589,62 @@ fn r2_v1_schemas_validate_real_and_reject_invalid_payloads() {
     assert!(launch.is_valid(&json!({})));
     assert!(!launch.is_valid(&json!({ "maxAttemptsPerStep": 0 })));
     assert!(!launch.is_valid(&json!({ "projectId": 3 })));
+}
+
+#[test]
+fn monetization_plan_guards_hook_slot_and_seeds_launch_only_when_enabled() {
+    let _root = std::env::temp_dir().join(format!("qrm_cp_mon_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&_root);
+    std::fs::create_dir_all(&_root).unwrap();
+    let mut store = ChannelPlanStore::from_path(&_root).unwrap();
+    let bad = store.upsert_item(
+        None,
+        &json!({
+            "title": "Bad Slot",
+            "monetizationPlan": {
+                "mode": "adsense_plus_affiliate",
+                "offerName": "ProtonVPN",
+                "targetSlotSec": 30
+            }
+        }),
+    );
+    assert!(bad.is_err());
+
+    let adsense = store
+        .upsert_item(
+            None,
+            &json!({
+                "title": "AdSense Only",
+                "status": "approved"
+            }),
+        )
+        .unwrap();
+    let rep_adsense = launch(&mut store, &adsense.item_id, "proj-adsense-only");
+    assert!(rep_adsense.topic_seed_skill.is_none());
+
+    let aff = store
+        .upsert_item(
+            None,
+            &json!({
+                "title": "Affiliate Video",
+                "status": "approved",
+                "monetizationPlan": {
+                    "mode": "adsense_plus_affiliate",
+                    "offerName": "ProtonVPN",
+                    "targetSlotSec": 90
+                }
+            }),
+        )
+        .unwrap();
+    let rep_aff = launch(&mut store, &aff.item_id, "proj-aff-90");
+    let seed = rep_aff.topic_seed_skill.expect("topic_seed_skill");
+    assert!(seed
+        .rules_add
+        .iter()
+        .any(|r| r.contains("organic_affiliate_sponsor_slot")));
+    assert!(seed
+        .allowed_commands_add
+        .iter()
+        .any(|c| c == "editing-studio skills show video_montage organic_affiliate_sponsor_slot"));
+    let _ = std::fs::remove_dir_all(&_root);
 }

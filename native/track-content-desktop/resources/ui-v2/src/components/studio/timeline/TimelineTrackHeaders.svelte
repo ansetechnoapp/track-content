@@ -44,15 +44,15 @@
     return instances.find((inst) => trackClipIds.has(inst.master_clip_id)) ?? null;
   }
 
-  function getTrackFamily(track: { track_id: string; name: string }): 'template' | 'audio' | 'visual' | 'empty' {
+  function getTrackFamily(track: { track_id: string; name: string }): 'template' | 'audio' | 'text' | 'visual' | 'empty' {
     if (getMasterInstanceForTrack(track.track_id) || track.name.startsWith('template/')) return 'template';
     const hasVisual =
       comp.video_clips.some((c) => c.track_id === track.track_id) ||
       comp.image_clips.some((c) => c.track_id === track.track_id) ||
-      comp.text_clips.some((c) => c.track_id === track.track_id) ||
       comp.graphic_clips.some((c) => c.track_id === track.track_id) ||
       comp.quiz_clips.some((c) => c.track_id === track.track_id);
     if (hasVisual) return 'visual';
+    if (comp.text_clips.some((c) => c.track_id === track.track_id)) return 'text';
     if (comp.audio_clips.some((c) => c.track_id === track.track_id)) return 'audio';
     return 'empty';
   }
@@ -109,8 +109,10 @@
       <div
         class="tl-track-head"
         class:family-visual={trackFamily === 'visual'}
+        class:family-text={trackFamily === 'text'}
         class:family-audio={trackFamily === 'audio'}
         class:family-template={trackFamily === 'template'}
+        class:family-empty={trackFamily === 'empty'}
         role="button"
         tabindex="0"
         draggable="true"
@@ -170,6 +172,8 @@
         <span class="tl-track-family-icon" aria-hidden="true">
           {#if trackFamily === 'audio'}
             <Icon name="mic" size={11} />
+          {:else if trackFamily === 'text'}
+            <Icon name="text" size={11} />
           {:else if trackFamily === 'template'}
             <Icon name="layers" size={11} />
           {:else}
@@ -202,7 +206,7 @@
             <Icon name="alertTriangle" size={11} />
           </span>
         {/if}
-        <div style="display:flex; gap:1px;">
+        <div class="tl-track-actions">
           {#if showSoloControls}
             <button
               type="button"

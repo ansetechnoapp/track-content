@@ -1,4 +1,4 @@
-//! Compilateur déterministe du Gabarit de Plan à 18 micro-étapes.
+//! Compilateur déterministe du Gabarit de Plan à 19 micro-étapes.
 
 use super::store::{ForgeContext, NicheForgeStore};
 use super::store_skills::{validate_checks, validate_phase, validate_slug};
@@ -23,7 +23,7 @@ type StepSeed = (
     Option<&'static str>,
 );
 
-const STEP_SEEDS: [StepSeed; 18] = [
+const STEP_SEEDS: [StepSeed; 19] = [
     (
         "idea_angle_selection",
         "ideation",
@@ -137,6 +137,13 @@ const STEP_SEEDS: [StepSeed; 18] = [
         Some("review_segment"),
     ),
     (
+        "episode_postmortem_skill_upgrade",
+        "benchmark_audit",
+        "Post-mortem & évolution des Skills",
+        "Capitaliser les échecs d'autoChecks et retours humains vers Skills Projet/Chaîne/Global ou Capability Lab.",
+        None,
+    ),
+    (
         "thumbnail_variants_creation",
         "delivery",
         "Créer les miniatures",
@@ -152,7 +159,18 @@ const STEP_SEEDS: [StepSeed; 18] = [
     ),
 ];
 
-fn default_commands(phase: &str) -> Vec<String> {
+fn default_commands(step_key: &str, phase: &str) -> Vec<String> {
+    if step_key == "episode_postmortem_skill_upgrade" {
+        return [
+            "active-planner receipts <project-id>",
+            "active-planner project-skills upsert <project-id> <request.json>",
+            "active-planner project-skills promote <project-id> <skill-id> <request.json>",
+            "benchmark gaps upsert <request.json>",
+        ]
+        .iter()
+        .map(|command| (*command).to_owned())
+        .collect();
+    }
     let commands: &[&str] = match phase {
         "ideation" => &[
             "autopilot next-action",
@@ -290,7 +308,45 @@ fn style_checks(step_key: &str, limits: &Thresholds) -> Vec<AutoCheckSpec> {
                 json!(true),
                 "Aucun chevauchement de clips",
             ),
+            check(
+                "min_retention_score",
+                "gte",
+                json!(75),
+                "Score de rétention ≥ 75/100",
+            ),
+            check(
+                "zero_copyright_blockers",
+                "eq",
+                json!(true),
+                "Zéro bloqueur droit d'auteur",
+            ),
         ],
+        "final_export_and_archive" => vec![
+            check(
+                "min_monetization_score",
+                "gte",
+                json!(80),
+                "Score monétisation YPP ≥ 80/100",
+            ),
+            check(
+                "zero_copyright_blockers",
+                "eq",
+                json!(true),
+                "Zéro bloqueur droit d'auteur",
+            ),
+            check(
+                "synthetic_disclosure_checked",
+                "eq",
+                json!(true),
+                "Déclaration contenu synthétique IA vérifiée",
+            ),
+        ],
+        "episode_postmortem_skill_upgrade" => vec![check(
+            "non_empty_artifact",
+            "exists",
+            json!(true),
+            "Résumé des leçons ou confirmation explicite « 0 dérive récurrente »",
+        )],
         _ => Vec::new(),
     }
 }
@@ -338,7 +394,7 @@ fn compile_auto(
                     Some(skill) if !skill.allowed_commands.is_empty() => {
                         skill.allowed_commands.clone()
                     }
-                    _ => default_commands(phase),
+                    _ => default_commands(key, phase),
                 },
                 auto_checks: checks,
             }

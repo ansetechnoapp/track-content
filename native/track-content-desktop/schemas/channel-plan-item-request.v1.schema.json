@@ -30,6 +30,17 @@
       "items": { "type": "string", "minLength": 1, "maxLength": 128 }
     },
     "projectSkillSeed": { "$ref": "#/$defs/topicSkillSeed" },
+    "monetizationPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "type": "string", "enum": ["adsense_only", "adsense_plus_affiliate", "adsense_plus_sponsor"] },
+        "offerName": { "type": "string", "maxLength": 160 },
+        "affiliateUrlOrNote": { "type": "string", "maxLength": 400 },
+        "targetSlotSec": { "type": ["integer", "null"], "minimum": 45, "maximum": 3600 },
+        "disclosureText": { "type": "string", "maxLength": 300 }
+      }
+    },
     "priority": { "type": "integer", "minimum": 1, "maximum": 100 },
     "status": {
       "type": "string",
@@ -83,20 +94,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "enum": [
-            "non_empty_artifact",
-            "file_exists",
-            "max_static_span_sec",
-            "target_lufs_range",
-            "has_world_applied",
-            "zero_clip_overlap",
-            "min_clip_count",
-            "min_audio_clip_count",
-            "composition_exists",
-            "min_word_count",
-            "human_decision_resolved",
-            "custom_receipt_flag"
-          ]
+          "enum": ["non_empty_artifact", "file_exists", "max_static_span_sec", "target_lufs_range", "has_world_applied", "zero_clip_overlap", "min_clip_count", "min_audio_clip_count", "composition_exists", "min_word_count", "human_decision_resolved", "custom_receipt_flag", "min_distinct_visual_assets", "min_motion_animations", "min_audio_layers", "preview_contact_sheet_clean", "min_recent_niche_references", "min_retention_score", "min_monetization_score", "zero_copyright_blockers", "synthetic_disclosure_checked"]
         },
         "operator": {
           "type": "string",

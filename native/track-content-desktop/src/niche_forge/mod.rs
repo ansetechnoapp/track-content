@@ -16,13 +16,14 @@ use crate::workspace_hub::{ChannelDna, ChannelRecord};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 pub use store_skills::{
-    AudioSignature, HookFormula, NarrativeArc, PacingRules, StyleSourceCreator, ThumbnailFormula,
+    AudioSignature, DEFAULT_REVIEW_INTERVAL_SEC, GLOBAL_REVIEW_POLICY_SETTING_KEY, HookFormula,
+    NarrativeArc, PacingRules, REVIEW_MODES, ReviewPolicy, StyleSourceCreator, ThumbnailFormula,
     VisualGrammar,
 };
 
 pub const STYLE_STATUSES: [&str; 3] = ["draft", "ready", "needs_refresh"];
 pub const SFX_DENSITIES: [&str; 3] = ["low", "medium", "high"];
-pub const AUTO_CHECK_KINDS: [&str; 17] = [
+pub const AUTO_CHECK_KINDS: [&str; 21] = [
     "non_empty_artifact",
     "file_exists",
     "max_static_span_sec",
@@ -40,6 +41,10 @@ pub const AUTO_CHECK_KINDS: [&str; 17] = [
     "min_audio_layers",
     "preview_contact_sheet_clean",
     "min_recent_niche_references",
+    "min_retention_score",
+    "min_monetization_score",
+    "zero_copyright_blockers",
+    "synthetic_disclosure_checked",
 ];
 pub const AUTO_CHECK_OPERATORS: [&str; 5] = ["eq", "lte", "gte", "range", "exists"];
 pub const MAX_BATCH_ENTRIES: usize = 30;
@@ -71,6 +76,8 @@ pub struct NicheStyleProfile {
     pub narrative_arc: NarrativeArc,
     pub thumbnail_formula: ThumbnailFormula,
     pub avoid_rules: Vec<String>,
+    #[serde(default)]
+    pub review_policy: ReviewPolicy,
     pub synthesized_by_agent: String,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
