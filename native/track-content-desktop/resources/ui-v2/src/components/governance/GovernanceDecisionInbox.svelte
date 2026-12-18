@@ -12,7 +12,7 @@
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
   import { workspaceLeases } from '../../lib/workspaceLeases.svelte';
 
-  let { onOpenRules }: { onOpenRules: () => void } = $props();
+  let { onOpenRules, compact = false }: { onOpenRules?: () => void; compact?: boolean } = $props();
 
   type FilterKind = 'all' | 'blocking' | DecisionKind;
 
@@ -162,7 +162,8 @@
     }
   }
 
-  function handleKeydown(event: KeyboardEvent): void {
+  function handleKeydown(event: KeyboardEvent, allowCompact = false): void {
+    if (compact && !allowCompact) return;
     const card = selectedCard;
     if (!card) return;
     const target = event.target as HTMLElement | null;
@@ -202,7 +203,7 @@
 <svelte:window onkeydown={handleKeydown} />
 
 {#if autopilot.scopedPendingDecisions.length === 0}
-  <div class="gov-inbox-zero">
+  <div class="gov-inbox-zero" class:gov-compact={compact}>
     <div class="gov-zero-card">
       <div class="gov-zero-icon">
         <Icon name="check" size={22} />
@@ -264,8 +265,57 @@
     </div>
   </div>
 {:else}
-  <div class="gov-split">
-    <div class="gov-list-col">
+  <div
+    class={compact ? 'gov-compact-inbox' : 'gov-split'}
+    onkeydown={compact
+      ? (e) => {
+          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') handleKeydown(e, true);
+        }
+      : undefined}
+  >
+    {#if compact}
+      {@const currentIdx = Math.max(0, sortedDecisions.findIndex((d) => d.decisionId === selectedCard?.decisionId))}
+      <div class="gov-compact-nav">
+        <button
+          type="button"
+          class="btn xs"
+          aria-label="Décision précédente"
+          disabled={sortedDecisions.length <= 1}
+          onclick={() => {
+            const prevIdx = (currentIdx - 1 + sortedDecisions.length) % sortedDecisions.length;
+            selectedDecisionId = sortedDecisions[prevIdx].decisionId;
+          }}
+        >
+          ‹
+        </button>
+        <span class="gov-compact-counter">{currentIdx + 1}/{sortedDecisions.length}</span>
+        <button
+          type="button"
+          class="btn xs"
+          aria-label="Décision suivante"
+          disabled={sortedDecisions.length <= 1}
+          onclick={() => {
+            const nextIdx = (currentIdx + 1) % sortedDecisions.length;
+            selectedDecisionId = sortedDecisions[nextIdx].decisionId;
+          }}
+        >
+          ›
+        </button>
+        <select
+          class="gov-compact-select"
+          aria-label="Sélectionner une décision"
+          value={selectedCard?.decisionId ?? ''}
+          onchange={(e) => (selectedDecisionId = e.currentTarget.value)}
+        >
+          {#each sortedDecisions as item (item.decisionId)}
+            <option value={item.decisionId}>
+              {item.blocking ? '◆ ' : ''}{item.title}
+            </option>
+          {/each}
+        </select>
+      </div>
+    {:else}
+      <div class="gov-list-col">
       <div class="gov-filter-bar" role="group" aria-label="Filtrer les décisions">
         {#each [
           { id: 'all', label: 'Toutes' },
@@ -312,6 +362,7 @@
         {/each}
       </div>
     </div>
+    {/if}
 
     {#if selectedCard}
       <div class="gov-detail-col">

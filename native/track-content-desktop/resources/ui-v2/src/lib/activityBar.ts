@@ -57,7 +57,7 @@ export const ACTIVITY_BAR_DRAWERS: ActivityDrawerMeta[] = [
     shortLabel: 'Agents',
     icon: 'sparkles',
     shortcut: 'Ctrl+Maj+3',
-    detail: 'Accueil agents, Scripts, Nouvelle production et outils Copilote',
+    detail: 'Accueil agents, Scripts, Veille & Radar et outils Copilote',
   },
   {
     id: 'workspaces',

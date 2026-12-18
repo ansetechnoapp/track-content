@@ -11,7 +11,7 @@
 
   let containerEl = $state<HTMLDivElement | null>(null);
   let wideLayout = $state(true);
-  let activeSection = $state<'radar' | 'workshop'>('workshop');
+  let activeSection = $state<'radar' | 'workshop'>('radar');
 
   const loadCreatorsRadar = () => import('./CreatorsRadarView.svelte');
 
@@ -49,20 +49,14 @@
 </script>
 
 <div class="prod-screen" bind:this={containerEl}>
-  <nav class="prod-segments" aria-label="Production">
-    <button type="button" class:active={activeSection === 'radar'} aria-pressed={activeSection === 'radar'} onclick={() => (activeSection = 'radar')}>
-      Hub Créateurs &amp; Veille
-    </button>
-    <button type="button" class:active={activeSection === 'workshop'} aria-pressed={activeSection === 'workshop'} onclick={() => (activeSection = 'workshop')}>
-      Atelier de production
-    </button>
-  </nav>
-
   {#if activeSection === 'radar'}
-    <AsyncView loader={loadCreatorsRadar} />
+    <AsyncView loader={loadCreatorsRadar} props={{ onOpenWorkshop: () => (activeSection = 'workshop') }} />
   {:else}
     <div class="page-header prod-header">
       <div>
+        <button type="button" class="btn sm" style="margin-bottom:8px;" onclick={() => (activeSection = 'radar')}>
+          ← Retour à Veille & Radar
+        </button>
         <div class="panel-eyebrow">PRESETS DE DÉMARRAGE · RECETTES DE SECOURS</div>
         <h1 class="page-title">Choisir une recette et préparer son plan</h1>
         <p class="page-sub">
@@ -151,30 +145,6 @@
     height: 100%;
     overflow-y: auto;
     box-sizing: border-box;
-  }
-  .prod-segments {
-    display: flex;
-    align-self: flex-start;
-    gap: 3px;
-    padding: 4px;
-    border: 1px solid var(--separator);
-    border-radius: var(--radius-panel);
-    background: var(--bg-surface);
-  }
-  .prod-segments button {
-    padding: 8px 12px;
-    border: 0;
-    border-radius: var(--radius-capsule);
-    background: transparent;
-    color: var(--text-secondary);
-    font: inherit;
-    font-size: 12px;
-    cursor: pointer;
-  }
-  .prod-segments button.active {
-    background: var(--accent-soft);
-    color: var(--accent);
-    font-weight: 650;
   }
   .prod-header {
     display: flex;

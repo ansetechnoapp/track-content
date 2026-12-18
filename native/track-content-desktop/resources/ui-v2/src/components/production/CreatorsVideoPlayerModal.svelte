@@ -5,6 +5,8 @@
   import { creatorsRadar, type PatternPayload } from '../../lib/creatorsRadar.svelte';
   import { capabilityLab } from '../../lib/capabilityLab.svelte';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
+  import { activePlanner } from '../../lib/activePlanner.svelte';
+  import { channelPlan } from '../../lib/channelPlan.svelte';
 
   const video = $derived(creatorsRadar.activePlayerVideo);
   const embedUrl = $derived(
@@ -34,6 +36,7 @@
   let busy = $state(false);
   let error = $state('');
   let saved = $state(false);
+  let showPatternForm = $state(false);
   let lastVideoId = '';
 
   $effect(() => {
@@ -247,11 +250,32 @@
               <button type="button" class="button primary" disabled={busy} onclick={() => window.dispatchEvent(new CustomEvent('creators-radar-produce'))}>
                 Lancer une production
               </button>
+              <button
+                type="button"
+                class="button"
+                disabled={busy || workspaceHub.locked || channelPlan.busyItemId === video.videoId}
+                onclick={async () => {
+                  if (!video) return;
+                  const created = await channelPlan.createItemFromVideo(video.videoId);
+                  if (created) {
+                    activePlanner.setWorkspaceMode('channel');
+                    close();
+                    app.openScreen('planner_canvas');
+                  }
+                }}
+              >
+                + Plan Chaîne
+              </button>
             </div>
           </section>
 
           <section class="panel-block patterns-block">
-            <h3>Patterns Techniques</h3>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+              <h3 style="margin:0;">Patterns Techniques</h3>
+              <button type="button" class="button" onclick={() => (showPatternForm = !showPatternForm)}>
+                {showPatternForm ? 'Masquer' : '+ Ajouter un pattern'}
+              </button>
+            </div>
             {#if creatorsRadar.activePatterns.length}
               <div class="pattern-list">
                 {#each creatorsRadar.activePatterns as pattern (pattern.patternId)}
@@ -279,6 +303,7 @@
             {:else}
               <p class="empty-patterns">Aucun pattern enregistré pour cette vidéo.</p>
             {/if}
+            {#if showPatternForm}
             <form class="pattern-form" onsubmit={addPattern}>
               <div class="form-pair">
                 <label>Début s<input type="number" min="0" max="86400" step="1" bind:value={startSec} required /></label>
@@ -296,6 +321,7 @@
               <label>Capacité cible<input maxlength="120" bind:value={targetCapability} /></label>
               <button type="submit" class="button add-pattern" disabled={busy || workspaceHub.locked}>Ajouter le pattern</button>
             </form>
+            {/if}
           </section>
 
           <section class="panel-block personal-notes">

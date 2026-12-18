@@ -109,11 +109,12 @@
     { id: 'planner_canvas', label: 'Toile Planificateur', icon: 'node' },
     { id: 'governance', label: 'Gouvernance & Décisions', icon: 'bell' },
     { id: 'agent_scripts', label: 'Scripts agents', icon: 'scripts' },
-    { id: 'production', label: 'Nouvelle production', icon: 'production' },
+    { id: 'production', label: 'Veille & Radar', icon: 'production' },
   ] as const;
 
   const COPILOT_TOOLS = [
     { id: 'home', label: 'Copilote', icon: 'sparkles' },
+    { id: 'governance', label: 'Gouvernance', icon: 'bell' },
     { id: 'dossier', label: 'Dossier & Prompts', icon: 'book' },
     { id: 'terminal', label: 'Terminal', icon: 'terminal' },
     { id: 'journal', label: 'Journal', icon: 'list' },
@@ -459,6 +460,8 @@
             <span class="sb-row-label">{tool.label}</span>
             {#if tool.id === 'home' && app.unresolvedIssueCount > 0}
               <span class="sb-badge-inline warn">{app.unresolvedIssueCount}</span>
+            {:else if tool.id === 'governance' && autopilot.pendingCount > 0}
+              <span class="sb-badge-inline warn">{autopilot.pendingCount}</span>
             {/if}
           </button>
         {/each}

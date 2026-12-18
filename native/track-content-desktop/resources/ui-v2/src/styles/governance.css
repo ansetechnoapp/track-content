@@ -572,3 +572,102 @@
   color: var(--text-muted);
   font-size: 12px;
 }
+
+/* ── Mode compact WorkPanel (Lot GOV2) ── */
+.gov-compact-root {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+}
+
+.gov-compact-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.gov-compact-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.gov-compact-phase {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.gov-compact-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.gov-compact-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.gov-compact-tabs .gov-tab {
+  padding: 5px 8px;
+  font-size: 11.5px;
+}
+
+.gov-compact-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.gov-compact-inbox {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gov-compact-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.gov-compact-counter {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  min-width: 28px;
+  text-align: center;
+}
+
+.gov-compact-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 11.5px;
+}
+
+.gov-rules-grid.gov-compact,
+.gov-compact-root .gov-zero-grid,
+.gov-compact-root .gov-options-grid,
+.gov-rules-grid.gov-compact .gov-seg-row {
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.gov-card.gov-compact {
+  padding: 10px;
+}

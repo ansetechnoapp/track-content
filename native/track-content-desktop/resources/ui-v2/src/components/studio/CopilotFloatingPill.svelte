@@ -24,7 +24,7 @@
   });
 
   function handleClick(): void {
-    app.openWorkPanelTab('home');
+    app.openWorkPanelTab(pendingDecisions > 0 ? 'governance' : 'home');
   }
 </script>
 

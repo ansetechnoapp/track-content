@@ -3,6 +3,7 @@
   import { bridge } from '../lib/ipc';
   import { clampToViewport } from '../lib/layoutGuards';
   import { app } from '../lib/state.svelte';
+  import { autopilot } from '../lib/autopilot.svelte';
   import { homeStore } from '../lib/home.svelte';
   import { studio } from '../lib/studio.svelte';
   import { workspaceHub } from '../lib/workspaceHub.svelte';
@@ -75,7 +76,7 @@
           <summary class="menu-item"><span>Fichier</span><span class="menu-arrow">▸</span></summary>
           <div class="menu-submenu-body">
             <button type="button" class="menu-item" onclick={() => app.openScreen('production')}>
-              <span>Nouvelle production</span>
+              <span>Veille & Radar</span>
             </button>
             <button type="button" class="menu-item" onclick={() => app.openProjectsSidebar()}>
               <span>Projets</span>
@@ -169,7 +170,7 @@
               <span>Projets</span>
             </button>
             <button type="button" class="menu-item" class:active={app.screen === 'production'} onclick={() => app.openScreen('production')}>
-              <span>Nouvelle production</span>
+              <span>Veille & Radar</span>
             </button>
             <button type="button" class="menu-item" onclick={() => { homeStore.focusZone = 'operations'; app.openScreen('home'); }}>
               <span>Opérations et résultats</span>
@@ -522,7 +523,11 @@
             onclick={() => app.openWorkPanelTab(tab.id)}
           >
             <span>{tab.label}</span>
-            <span class="muted" style="font-size:10.5px;">{app.workPanelOpenTabs.includes(tab.id) ? 'Ouvert' : ''}</span>
+            {#if tab.id === 'governance' && autopilot.pendingCount > 0}
+              <span class="sb-badge-inline warn">{autopilot.pendingCount}</span>
+            {:else}
+              <span class="muted" style="font-size:10.5px;">{app.workPanelOpenTabs.includes(tab.id) ? 'Ouvert' : ''}</span>
+            {/if}
           </button>
         {/each}
 

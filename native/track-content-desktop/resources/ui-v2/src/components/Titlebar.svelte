@@ -370,9 +370,9 @@
             class="tb-governance-pill"
             use:tooltip={{
               label: 'Gouvernance & Décisions',
-              detail: `${autopilot.pendingCount} décision(s) en attente · ouvrir la page dédiée`,
+              detail: `${autopilot.pendingCount} décision(s) en attente · ouvrir dans le panneau`,
             }}
-            onclick={() => app.openScreen('governance')}
+            onclick={() => app.openWorkPanelTab('governance')}
           >
             ◆ {autopilot.pendingCount > 9 ? '9+' : autopilot.pendingCount}
           </button>

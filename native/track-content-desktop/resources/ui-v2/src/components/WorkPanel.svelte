@@ -7,6 +7,7 @@
 
   const loadNavigatorWorkspace = () => import('./browser/NavigatorWorkspace.svelte');
   const loadWorkPanelDossier = () => import('./WorkPanelDossier.svelte');
+  const loadWorkPanelGovernance = () => import('./governance/WorkPanelGovernanceView.svelte');
   const loadWorkPanelMediaViewer = () => import('./WorkPanelMediaViewer.svelte');
   const loadWorkPanelDecisionQueue = () => import('./WorkPanelDecisionQueue.svelte');
 
@@ -23,6 +24,7 @@
   let activeTerminalId = $state('term-1');
 
   const PANEL_TOOL_CARDS: Array<{ id: string; label: string; icon: string }> = [
+    { id: 'governance', label: 'Gouvernance', icon: 'bell' },
     { id: 'browser', label: 'Navigateur', icon: 'browser' },
     { id: 'journal', label: 'Journal', icon: 'file' },
     { id: 'ports', label: 'Ports', icon: 'views' },
@@ -340,6 +342,9 @@
 
       {:else if app.workPanelActiveTab === 'dossier'}
         <AsyncView loader={loadWorkPanelDossier} compact />
+
+      {:else if app.workPanelActiveTab === 'governance'}
+        <AsyncView loader={loadWorkPanelGovernance} compact />
       {/if}
     </div>
   </section>

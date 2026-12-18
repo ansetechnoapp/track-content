@@ -7,6 +7,8 @@
   } from '../../lib/autopilot.svelte';
   import { app } from '../../lib/state.svelte';
 
+  let { compact = false }: { compact?: boolean } = $props();
+
   const KIND_LABELS: Record<DecisionKind, string> = {
     choice: 'Choix',
     review_segment: 'Revue',
@@ -76,7 +78,7 @@
   }
 </script>
 
-<div class="gov-card">
+<div class="gov-card" class:gov-compact={compact}>
   <div class="gov-filter-bar">
     <input
       type="search"

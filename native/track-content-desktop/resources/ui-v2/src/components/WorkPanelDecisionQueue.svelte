@@ -99,9 +99,18 @@
     <button
       type="button"
       class="btn primary sm"
+      onclick={() => app.openWorkPanelTab('governance')}
+    >
+      Ouvrir ici
+    </button>
+    <button
+      type="button"
+      class="btn sm"
+      title="Ouvrir en plein écran"
+      aria-label="Ouvrir Gouvernance en plein écran"
       onclick={() => app.openScreen('governance')}
     >
-      Ouvrir Gouvernance →
+      ↗
     </button>
     <button
       type="button"

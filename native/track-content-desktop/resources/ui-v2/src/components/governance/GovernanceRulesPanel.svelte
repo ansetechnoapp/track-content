@@ -5,6 +5,8 @@
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
   import { workspaceLeases } from '../../lib/workspaceLeases.svelte';
 
+  let { compact = false }: { compact?: boolean } = $props();
+
   const AUTONOMY_MODES: { id: WorkspaceAutonomyMode; label: string; desc: string }[] = [
     {
       id: 'autopilot',
@@ -69,7 +71,7 @@
   }
 </script>
 
-<div class="gov-rules-grid">
+<div class="gov-rules-grid" class:gov-compact={compact}>
   <section class="gov-card">
     <h2 class="gov-card-title">Cadence de revue humaine</h2>
     {#if workspaceHub.activeChannel?.channelId}

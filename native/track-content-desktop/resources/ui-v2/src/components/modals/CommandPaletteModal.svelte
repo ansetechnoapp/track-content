@@ -126,7 +126,9 @@
         keywords:
           screenId === 'governance'
             ? `ecran screen ${screenId} ${meta.label} gouvernance decisions arbitrer autopilote directives cadence`
-            : `ecran screen ${screenId} ${meta.label}`,
+            : screenId === 'production'
+              ? `ecran screen ${screenId} ${meta.label} veille radar createurs outlier concurrents nouvelle production`
+              : `ecran screen ${screenId} ${meta.label}`,
         run: () => {
           app.openScreen(screenId);
         },

@@ -348,6 +348,7 @@ export interface WorkPanelTab {
 
 export const WORK_PANEL_TABS: WorkPanelTab[] = [
   { id: 'home', label: 'Accueil', desc: 'Retrouver les vues et l’activité récente' },
+  { id: 'governance', label: 'Gouvernance', desc: 'Trancher les décisions en attente et piloter les règles' },
   { id: 'browser', label: 'Navigateur', desc: 'Ouvrir le navigateur intégré' },
   { id: 'terminal', label: 'Terminal', desc: 'Accéder au shell système et aux services intégrés' },
   { id: 'journal', label: 'Journal', desc: 'Suivre le journal des services' },
@@ -362,7 +363,7 @@ export const SCREEN_META: Record<ScreenId, { label: string; icon: string }> = {
   planner_canvas: { label: 'Planificateur actif', icon: 'node' },
   governance: { label: 'Gouvernance & Décisions', icon: 'bell' },
   agent_scripts: { label: 'Scripts agents', icon: 'scripts' },
-  production: { label: 'Nouvelle production', icon: 'production' },
+  production: { label: 'Veille & Radar', icon: 'production' },
   settings: { label: 'Paramètres', icon: 'settings' },
   browser: { label: 'Navigateur', icon: 'browser' },
   motion: { label: 'Bibliothèque Motion', icon: 'timeline' },
