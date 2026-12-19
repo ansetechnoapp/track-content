@@ -80,8 +80,10 @@ impl ActivePlannerStore {
                         id: hint.id,
                         section: hint.section,
                         title: clip(&hint.name_fr, 80),
-                        summary: clip(&hint.summary_fr, 160),
-                        use_when: clip(&hint.use_when_fr, 140),
+                        summary: clip(&hint.summary_fr, 140),
+                        use_when: clip(&hint.use_when_fr, 120),
+                        not_when: clip(&hint.not_when_fr, 120),
+                        entry_command: clip(&hint.entry_command, 120),
                     });
                 }
             }

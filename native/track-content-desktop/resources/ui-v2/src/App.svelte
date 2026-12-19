@@ -11,6 +11,7 @@
   import AsyncView from './components/AsyncView.svelte';
   import { app } from './lib/state.svelte';
   import { studio } from './lib/studio.svelte';
+  import { skillsHub } from './lib/skillsHub.svelte';
   import { browser } from './lib/browser.svelte';
   import { workspaceHub } from './lib/workspaceHub.svelte';
   import { workspaceLeases } from './lib/workspaceLeases.svelte';
@@ -30,6 +31,7 @@
   const loadStudioCodeArtefacts = () => import('./components/studio/code-artefacts/StudioCodeArtefactsView.svelte');
   const loadPlannerCanvasScreen = () => import('./components/planner/PlannerCanvasScreen.svelte');
   const loadGovernanceScreen = () => import('./components/governance/GovernanceScreen.svelte');
+  const loadSkillsHubScreen = () => import('./components/skills/SkillsHubScreen.svelte');
   const loadMotionScreen = () => import('./components/motion/MotionScreen.svelte');
   const loadProductionScreen = () => import('./components/production/ProductionScreen.svelte');
   const loadWorkspaceScreens = () => import('./components/screens/WorkspaceScreens.svelte');
@@ -186,6 +188,7 @@
           studio.skillGuideModal = null;
         } else if (studio.skillEditModal) {
           studio.skillEditModal = null;
+          skillsHub.pendingEditSection = null;
         } else if (studio.libraryDrawerOpen) {
           studio.libraryDrawerOpen = false;
         } else if (app.createModalOpen) {
@@ -255,6 +258,8 @@
         <AsyncView loader={loadPlannerCanvasScreen} />
       {:else if app.screen === 'governance'}
         <AsyncView loader={loadGovernanceScreen} />
+      {:else if app.screen === 'skills_hub'}
+        <AsyncView loader={loadSkillsHubScreen} />
       {:else if app.screen === 'motion'}
         <AsyncView loader={loadMotionScreen} />
       {:else if app.screen === 'production'}

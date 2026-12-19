@@ -9,5 +9,7 @@
     "json": "audio_ducking_auto.json",
     "md": "audio_ducking_auto.md"
   },
-  "prompt_template_fr": "Applique le skill 'Ducking automatique & Mixage Voix/Musique' : identifie les pistes de voix et de musique, mesure les passages parlés et règle le ducking avec les contrôles réellement disponibles dans le Studio. Ajuste selon l'écoute et l'intelligibilité; ne force pas de valeurs fixes et préserve le traitement existant."
+  "prompt_template_fr": "Applique le skill 'Ducking automatique & Mixage Voix/Musique' : identifie les pistes de voix et de musique, mesure les passages parlés et règle le ducking avec les contrôles réellement disponibles dans le Studio. Ajuste selon l'écoute et l'intelligibilité; ne force pas de valeurs fixes et préserve le traitement existant.",
+  "not_when_fr": "Ne pas utiliser pour normaliser le volume global en LUFS (utiliser audio_normalization_lufs).",
+  "entry_command": "editing-studio timeline"
 }

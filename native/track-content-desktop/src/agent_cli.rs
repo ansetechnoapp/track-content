@@ -373,6 +373,44 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         {
             editing_studio::skills_delete(section, skill_id, false)
         }
+        [command, group, action, rest @ ..]
+            if command == "editing-studio"
+                && group == "skills"
+                && action == "sync-agent-standard" =>
+        {
+            let mut dry_run = false;
+            let mut section: Option<&str> = None;
+            let mut out_dir: Option<&str> = None;
+            let mut i = 0;
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--dry-run" => {
+                        dry_run = true;
+                        i += 1;
+                    }
+                    "--section" => {
+                        let val = rest
+                            .get(i + 1)
+                            .ok_or_else(|| "Flag --section requiert une valeur.".to_owned())?;
+                        section = Some(val.as_str());
+                        i += 2;
+                    }
+                    "--out-dir" => {
+                        let val = rest
+                            .get(i + 1)
+                            .ok_or_else(|| "Flag --out-dir requiert une valeur.".to_owned())?;
+                        out_dir = Some(val.as_str());
+                        i += 2;
+                    }
+                    other => {
+                        return Err(format!(
+                            "Flag inconnu pour editing-studio skills sync-agent-standard : {other}"
+                        ));
+                    }
+                }
+            }
+            editing_studio::skills_sync_agent_standard(dry_run, section, out_dir)
+        }
         [command, group, action, request_path]
             if command == "editing-studio" && group == "recap" && action == "plan" =>
         {
@@ -1372,11 +1410,12 @@ fn print_help() {
   editing-studio script-visuals undo-transfer <request.json>\n\
   editing-studio script-visuals resume-transfer|cancel-transfer <project-id> <operation-id>\n\
   editing-studio script-visuals transfer-all <project-id> --track-id <id> [--composition-id <id>] [--confirm]\n\
-  editing-studio skills list [text_motion|video_montage|audio]\n\
+  editing-studio skills list [text_motion|video_montage|audio|visual_research|workflow_delivery]\n\
   editing-studio skills show <section> <skill-id>\n\
   editing-studio skills render-prompt <request.json>\n\
   editing-studio skills edit <request.json>\n\
   editing-studio skills delete <section> <skill-id> [--confirm]\n\
+  editing-studio skills sync-agent-standard [--dry-run] [--section <section>] [--out-dir <dir>]\n\
   editing-studio design comments <project-id> <revision-id> <offset> <limit>\n\
   editing-studio design events <project-id> <after-event-id> [wait-ms]\n\
   editing-studio design corrections next <project-id> --claim <agent-id>\n\

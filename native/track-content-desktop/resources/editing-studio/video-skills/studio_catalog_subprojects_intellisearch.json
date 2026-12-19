@@ -1,0 +1,15 @@
+{
+  "id": "studio_catalog_subprojects_intellisearch",
+  "name_fr": "Catalogue Unifié, Sous-Projets & Intelli-Search",
+  "category_fr": "Catalogue & Réutilisation",
+  "summary_fr": "Explore le catalogue multi-domaines, réutilise des sous-projets composés et retrouve des plans similaires cross-projets.",
+  "intent_fr": "Accélérer le montage en réutilisant des briques éprouvées (intros, transitions, SFX, presets) et des séquences d'anciens projets.",
+  "use_when_fr": "Au démarrage d'un montage ou lorsqu'un élément récurrent (intro, habillage, séquence type, rush archivé) peut être réutilisé.",
+  "not_when_fr": "Ne pas utiliser pour rechercher de nouveaux médias libres sur Internet (utiliser web_media_research_router).",
+  "entry_command": "editing-studio catalog search",
+  "files": [
+    "studio_catalog_subprojects_intellisearch.json",
+    "studio_catalog_subprojects_intellisearch.md"
+  ],
+  "prompt_template_fr": "Interroger le catalogue unifié et Intelli-Search pour réutiliser les sous-projets, presets et plans existants avant de recréer de zéro."
+}

@@ -1,0 +1,15 @@
+{
+  "id": "auto_captions_transcript_edit",
+  "name_fr": "Sous-titres Whisper & Édition par Texte",
+  "category_fr": "Sous-titres & Transcription",
+  "summary_fr": "Génère des sous-titres Whisper natifs stylisés et permet d'éditer le montage vidéo directement depuis la transcription.",
+  "intent_fr": "Automatiser le sous-titrage haute lisibilité et le dérushage textuel natif sans script Python ni outil externe.",
+  "use_when_fr": "Dès qu'une piste voix off ou facecam doit être sous-titrée automatiquement ou nettoyée par suppression de phrases dans le transcript.",
+  "not_when_fr": "Ne pas utiliser pour la préparation des balises expressives avant synthèse vocale (utiliser audio_expressive_tags) ni pour le nettoyage de silences purs (utiliser audio_silence_cleaner).",
+  "entry_command": "editing-studio captions generate",
+  "files": [
+    "auto_captions_transcript_edit.json",
+    "auto_captions_transcript_edit.md"
+  ],
+  "prompt_template_fr": "Générer les sous-titres natifs via Whisper, appliquer un style lisible hors zone de sécurité et nettoyer les hésitations via transcript-edit."
+}

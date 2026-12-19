@@ -1,0 +1,15 @@
+{
+  "id": "subject_mask_behind_reframe",
+  "name_fr": "Détourage Sujet IA, Behind People & Auto-Reframe",
+  "category_fr": "Sujet IA & Auto-Reframe",
+  "summary_fr": "Détoure le sujet principal en ONNX local, applique des effets corporels Behind People et recadre intelligemment en 9:16.",
+  "intent_fr": "Isoler un orateur ou sujet sans fond vert pour placer titres/effets derrière lui et décliner le montage en Shorts/Reels.",
+  "use_when_fr": "Quand un titre ou halo doit passer derrière un personnage (Behind People), ou pour convertir une séquence 16:9 en 9:16 centré sur le sujet.",
+  "not_when_fr": "Ne pas utiliser pour une miniature YouTube 1280x720 (utiliser thumbnail_studio_subject_cutout) ni pour un simple zoom punch-in (utiliser punch_in_zoom).",
+  "entry_command": "editing-studio subject-mask probe",
+  "files": [
+    "subject_mask_behind_reframe.json",
+    "subject_mask_behind_reframe.md"
+  ],
+  "prompt_template_fr": "Sonder et extraire le masque sujet ONNX local, appliquer les effets Behind People si demandé et exécuter l'auto-reframe 9:16."
+}

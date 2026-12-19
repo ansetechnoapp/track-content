@@ -5,6 +5,7 @@ export type ScreenId =
   | 'home'
   | 'planner_canvas'
   | 'governance'
+  | 'skills_hub'
   | 'agent_scripts'
   | 'production'
   | 'settings'
@@ -1111,6 +1112,13 @@ export interface TextPreset {
   outlineHex: string | null;
 }
 
+export type SkillSectionId =
+  | 'video_montage'
+  | 'text_motion'
+  | 'audio'
+  | 'visual_research'
+  | 'workflow_delivery';
+
 export interface SkillItem {
   id: string;
   name_fr: string;
@@ -1118,9 +1126,12 @@ export interface SkillItem {
   summary_fr: string;
   intent_fr: string;
   use_when_fr: string;
+  not_when_fr?: string;
+  entry_command?: string;
   prompt_template_fr: string;
   markdown_guide: string;
   built_in?: boolean;
+  is_user_managed?: boolean;
 }
 
 export interface VideoMontageSkillsPayload {

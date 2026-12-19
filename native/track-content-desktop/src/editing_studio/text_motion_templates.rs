@@ -40,6 +40,16 @@ const SKILL_AUDIO_EXPRESSIVE_TAGS_JSON: &str =
 const SKILL_AUDIO_EXPRESSIVE_TAGS_MD: &str =
     include_str!("../../resources/editing-studio/skills/audio_expressive_tags.md");
 
+const SKILL_STAGE_DIRECTOR_25D_JSON: &str =
+    include_str!("../../resources/editing-studio/skills/stage_director_25d_worlds.json");
+const SKILL_STAGE_DIRECTOR_25D_MD: &str =
+    include_str!("../../resources/editing-studio/skills/stage_director_25d_worlds.md");
+
+const SKILL_AUTO_CAPTIONS_JSON: &str =
+    include_str!("../../resources/editing-studio/skills/auto_captions_transcript_edit.json");
+const SKILL_AUTO_CAPTIONS_MD: &str =
+    include_str!("../../resources/editing-studio/skills/auto_captions_transcript_edit.md");
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct MotionSkillItem {
     pub id: String,
@@ -48,6 +58,10 @@ pub(crate) struct MotionSkillItem {
     pub summary_fr: String,
     pub intent_fr: String,
     pub use_when_fr: String,
+    #[serde(default)]
+    pub not_when_fr: String,
+    #[serde(default)]
+    pub entry_command: String,
     pub prompt_template_fr: String,
     pub markdown_guide: String,
     pub json_filename: String,
@@ -64,6 +78,10 @@ struct RawSkillJson {
     summary_fr: String,
     intent_fr: String,
     use_when_fr: String,
+    #[serde(default)]
+    not_when_fr: String,
+    #[serde(default)]
+    entry_command: String,
     prompt_template_fr: String,
 }
 
@@ -99,6 +117,18 @@ pub(crate) fn motion_skills_catalog() -> Vec<MotionSkillItem> {
             "audio_expressive_tags.json",
             "audio_expressive_tags.md",
         ),
+        (
+            SKILL_STAGE_DIRECTOR_25D_JSON,
+            SKILL_STAGE_DIRECTOR_25D_MD,
+            "stage_director_25d_worlds.json",
+            "stage_director_25d_worlds.md",
+        ),
+        (
+            SKILL_AUTO_CAPTIONS_JSON,
+            SKILL_AUTO_CAPTIONS_MD,
+            "auto_captions_transcript_edit.json",
+            "auto_captions_transcript_edit.md",
+        ),
     ];
     let mut skills = Vec::new();
     for (json_str, md_str, json_name, md_name) in embedded {
@@ -110,6 +140,8 @@ pub(crate) fn motion_skills_catalog() -> Vec<MotionSkillItem> {
                 summary_fr: raw.summary_fr,
                 intent_fr: raw.intent_fr,
                 use_when_fr: raw.use_when_fr,
+                not_when_fr: raw.not_when_fr,
+                entry_command: raw.entry_command,
                 prompt_template_fr: raw.prompt_template_fr,
                 markdown_guide: md_str.to_string(),
                 json_filename: json_name.to_string(),
@@ -139,6 +171,8 @@ pub(crate) fn motion_skills_catalog() -> Vec<MotionSkillItem> {
                             summary_fr: raw.summary_fr,
                             intent_fr: raw.intent_fr,
                             use_when_fr: raw.use_when_fr,
+                            not_when_fr: raw.not_when_fr,
+                            entry_command: raw.entry_command,
                             prompt_template_fr: raw.prompt_template_fr,
                             markdown_guide: md_content,
                             json_filename: format!("{stem}.json"),
@@ -1019,7 +1053,7 @@ mod motion_skills_catalog_tests {
     #[test]
     fn motion_skills_catalog_loads_all_skills_with_md_and_json() {
         let skills = motion_skills_catalog();
-        assert_eq!(skills.len(), 5);
+        assert_eq!(skills.len(), 7);
 
         let kinetic = skills
             .iter()

@@ -1,8 +1,11 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import Icon from '../Icon.svelte';
+  import MarkdownView from '../common/MarkdownView.svelte';
+  import { app } from '../../lib/state.svelte';
+  import { skillsHub } from '../../lib/skillsHub.svelte';
   import { studio } from '../../lib/studio.svelte';
-  import type { SkillItem } from '../../lib/types';
+  import type { SkillItem, SkillSectionId } from '../../lib/types';
 
   let selectedCategory = $state<string>('__all__');
   let openGuideId = $state<string | null>(null);
@@ -14,9 +17,9 @@
   let gridEl = $state<HTMLElement | null>(null);
   let colCount = $state(2);
 
-  /** `video_montage` (Vue 1), `text_motion` (Vue 4), `audio` (Vue 5) ou `visual_research` (Vue 3) — même composant, même CRUD. */
+  /** `video_montage` (Vue 1), `text_motion` (Vue 4), `audio` (Vue 5), `visual_research` (Vue 3) ou `workflow_delivery` — même composant, même CRUD. */
   let { section = 'video_montage' }: {
-    section?: 'video_montage' | 'text_motion' | 'audio' | 'visual_research';
+    section?: SkillSectionId;
   } = $props();
 
   const payload = $derived(studio.skillsPayload(section));
@@ -87,33 +90,9 @@
     observer?.disconnect();
   });
 
-  function defaultCategoryForSection(sec: typeof section): string {
-    switch (sec) {
-      case 'text_motion':
-        return 'Texte & Motion';
-      case 'audio':
-        return 'Audio & Voix';
-      case 'visual_research':
-        return 'Visuels';
-      default:
-        return 'Montage';
-    }
-  }
 
   function openCreate(): void {
-    studio.skillEditModal = {
-      mode: 'create',
-      section: section as 'video_montage' | 'text_motion' | 'audio',
-      item: {
-        name_fr: '',
-        category_fr: defaultCategoryForSection(section),
-        summary_fr: '',
-        intent_fr: '',
-        use_when_fr: '',
-        prompt_template_fr: '',
-        markdown_guide: '',
-      },
-    };
+    skillsHub.openCreateModal(section);
   }
 
   async function handleCopy(item: SkillItem): Promise<void> {
@@ -137,7 +116,7 @@
   }
 
   function formatCategoryDisplay(cat: string): string {
-    return cat.toLowerCase().includes('sites') ? `🌐 ${cat}` : cat;
+    return cat;
   }
 </script>
 
@@ -158,10 +137,20 @@
           ? 'SKILLS AUDIO & VOIX'
           : section === 'visual_research'
             ? 'SKILLS RECHERCHE VISUELLE'
-            : 'SKILLS MONTAGE VIDÉO'} · {visibleItems.length}
+            : section === 'workflow_delivery'
+              ? 'SKILLS GOUVERNANCE & LIVRAISON'
+              : 'SKILLS MONTAGE VIDÉO'} · {visibleItems.length}
     </span>
     <button class="sk-link-btn" onclick={openCreate} title="Créer un skill personnalisé">
       ＋ Ajouter
+    </button>
+    <button
+      type="button"
+      class="sk-link-btn"
+      onclick={() => app.openScreen('skills_hub')}
+      title="Ouvrir le Hub Skills unifié"
+    >
+      Hub Skills →
     </button>
     <div class="sk-header-right">
       <span class="sk-cols-label">{colCount} colonne{colCount > 1 ? 's' : ''}</span>
@@ -218,12 +207,14 @@
 
   <div class="sk-subtitle">
     {section === 'text_motion'
-      ? "Fiches pratiques de texte et motion design : clique 📋 pour copier la consigne prête pour l’agent ou ℹ pour le guide."
+      ? "Fiches pratiques de texte et motion design : copie la consigne prête pour l’agent ou ouvre le guide."
       : section === 'audio'
-        ? "Fiches pratiques d’audio et voix : clique 📋 pour copier la consigne prête pour l’agent ou ℹ pour le guide."
+        ? "Fiches pratiques d’audio et voix : copie la consigne prête pour l’agent ou ouvre le guide."
         : section === 'visual_research'
-          ? "Fiches pratiques de recherche visuelle : clique 📋 pour copier la consigne prête pour l’agent ou ℹ pour le guide."
-          : "Fiches pratiques de montage vidéo : clique 📋 pour copier la consigne prête pour l’agent ou ℹ pour le guide."}
+          ? "Fiches pratiques de recherche visuelle : copie la consigne prête pour l’agent ou ouvre le guide."
+          : section === 'workflow_delivery'
+            ? "Fiches de gouvernance & livraison : copie la consigne prête pour l’agent ou ouvre le guide."
+            : "Fiches pratiques de montage vidéo : copie la consigne prête pour l’agent ou ouvre le guide."}
   </div>
 
   <!-- Bandeau Cible active -->
@@ -283,7 +274,7 @@
               title="Copier la consigne complète pour l'agent"
               onclick={() => void handleCopy(item)}
             >
-              📋
+              <Icon name="copy" size={12} />
             </button>
 
             <div style="position:relative;">
@@ -313,14 +304,14 @@
                       openMenuId = null;
                     }}
                   >
-                    📖 {guideOpen ? 'Masquer la fiche technique (.md)' : 'Consulter la fiche technique (.md)'}
+                    <Icon name="book" size={12} /> {guideOpen ? 'Masquer la fiche technique (.md)' : 'Consulter la fiche technique (.md)'}
                   </button>
 
                   <button
                     class="sk-menu-item"
                     onclick={() => (openInfoInMenu = !openInfoInMenu)}
                   >
-                    ℹ Informations {openInfoInMenu ? '▾' : '▸'}
+                    <Icon name="context" size={12} /> Informations {openInfoInMenu ? '▾' : '▸'}
                   </button>
                   {#if openInfoInMenu}
                     <div class="sk-menu-info">
@@ -335,17 +326,17 @@
                     class="sk-menu-item"
                     onclick={() => {
                       openMenuId = null;
-                      studio.skillEditModal = { mode: 'edit', item: { ...item }, section: section as 'video_montage' | 'text_motion' | 'audio' };
+                      skillsHub.openEditModal(section, item);
                     }}
                   >
-                    ✎ Modifier ce skill
+                    <Icon name="edit" size={12} /> Modifier ce skill
                   </button>
                   <div class="sk-menu-sep"></div>
                   <button
                     class="sk-menu-item danger"
                     onclick={() => void handleSoftDelete(item)}
                   >
-                    🗑 Gérer la suppression de ce skill
+                    <Icon name="trash" size={12} /> Gérer la suppression de ce skill
                   </button>
                 </div>
               {/if}
@@ -379,7 +370,32 @@
       {#if openGuideSkill.use_when_fr}
         <div class="sk-guide-when"><strong>Quand l'utiliser :</strong> {openGuideSkill.use_when_fr}</div>
       {/if}
-      <pre class="sk-guide-pre">{openGuideSkill.markdown_guide || openGuideSkill.summary_fr}</pre>
+      {#if openGuideSkill.not_when_fr}
+        <div class="sk-notice warn" style="margin-bottom: 6px;">
+          <strong>Quand ne pas l’utiliser :</strong> {openGuideSkill.not_when_fr}
+        </div>
+      {/if}
+      {#if openGuideSkill.entry_command}
+        <div class="sk-notice" style="margin-bottom: 6px; font-family: var(--font-mono); display: flex; justify-content: space-between; align-items: center; gap: 6px;">
+          <span>track-content-desktop --compact {openGuideSkill.entry_command}</span>
+          <button
+            type="button"
+            class="sk-link-btn"
+            title="Copier la commande CLI"
+            onclick={() => {
+              const cmd = `track-content-desktop --compact ${openGuideSkill.entry_command}`;
+              void navigator.clipboard.writeText(cmd).then(() => {
+                noticeText = `Commande copiée : ${cmd}`;
+              });
+            }}
+          >
+            <Icon name="copy" size={11} />
+          </button>
+        </div>
+      {/if}
+      <div class="sk-guide-md">
+        <MarkdownView content={openGuideSkill.markdown_guide || openGuideSkill.summary_fr} compact />
+      </div>
     </div>
   {/if}
 </div>
@@ -484,7 +500,7 @@
     font-size: 11px;
   }
   .sk-notice.warn {
-    background: rgba(245, 158, 11, 0.14);
+    background: color-mix(in srgb, var(--warning) 14%, transparent);
   }
   .sk-notice-close {
     border: none;
@@ -521,7 +537,7 @@
     max-width: 100%;
     padding: 1px 6px;
     border-radius: 4px;
-    background: rgba(148, 163, 184, 0.14);
+    background: var(--bg-elevated);
     color: var(--text-secondary);
     font-size: 9.5px;
     font-weight: 600;
@@ -660,9 +676,8 @@
     font-size: 11px;
     color: var(--text-secondary);
   }
-  .sk-guide-pre {
+  .sk-guide-md {
     margin: 0;
-    white-space: pre-wrap;
     word-break: break-word;
     font-family: var(--font-ui);
     font-size: 11px;

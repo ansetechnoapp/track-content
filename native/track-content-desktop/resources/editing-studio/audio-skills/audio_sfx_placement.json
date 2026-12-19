@@ -9,5 +9,7 @@
     "json": "audio_sfx_placement.json",
     "md": "audio_sfx_placement.md"
   },
-  "prompt_template_fr": "Applique le skill 'Synchronisation d'effets sonores (SFX)' : choisis un effet autorisé déjà disponible ou demandé, cale-le sur l'événement visuel observé et ajuste son niveau à l'écoute pour qu'il soutienne la voix. N'invente pas de média, de licence ou de valeur de gain; préserve le mix et les clips existants."
+  "prompt_template_fr": "Applique le skill 'Synchronisation d'effets sonores (SFX)' : choisis un effet autorisé déjà disponible ou demandé, cale-le sur l'événement visuel observé et ajuste son niveau à l'écoute pour qu'il soutienne la voix. N'invente pas de média, de licence ou de valeur de gain; préserve le mix et les clips existants.",
+  "not_when_fr": "Ne pas utiliser pour la synthèse vocale (utiliser gemini_tts_voice) ni pour le nettoyage de silences (utiliser audio_silence_cleaner).",
+  "entry_command": "editing-studio catalog search"
 }

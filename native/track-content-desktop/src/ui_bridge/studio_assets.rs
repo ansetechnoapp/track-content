@@ -877,6 +877,8 @@ fn parse_skill_input(params: &Value) -> SkillInput {
         summary_fr: str_field("summary_fr"),
         intent_fr: str_field("intent_fr"),
         use_when_fr: str_field("use_when_fr"),
+        not_when_fr: str_field("not_when_fr"),
+        entry_command: str_field("entry_command"),
         prompt_template_fr: str_field("prompt_template_fr"),
         markdown_guide: str_field("markdown_guide"),
     }
@@ -885,6 +887,27 @@ fn parse_skill_input(params: &Value) -> SkillInput {
 pub fn handle_skills_list(params: &Value) -> Result<Value, (&'static str, String)> {
     let section = section_from_params(params)?;
     build_skills_section_payload(section)
+}
+
+pub fn handle_skills_sync_agent_standard(params: &Value) -> Result<Value, (&'static str, String)> {
+    let dry_run = params
+        .get("dryRun")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let section_filter = params
+        .get("section")
+        .and_then(Value::as_str)
+        .map(parse_section)
+        .transpose()
+        .map_err(|error| ("invalid_section", error))?;
+    let out_dir = params
+        .get("outDir")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(std::path::Path::new);
+    let report = crate::editing_studio::sync_agent_standard_skills(dry_run, section_filter, out_dir)
+        .map_err(|error| ("skills_sync_failed", error))?;
+    Ok(json!(report))
 }
 
 pub fn handle_skills_create(params: &Value) -> Result<Value, (&'static str, String)> {

@@ -218,10 +218,14 @@ fn suggest_triggers_anti_loop_guard_after_two_consecutive_failures() {
 
 #[test]
 fn action_history_persists_and_prunes_cleanly() {
-    let dir = std::env::temp_dir().join(format!("tc_c1_hist_{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let dir = std::env::temp_dir().join(format!("tc_c1_hist_{}_{}", std::process::id(), nanos));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp hist dir");
     let db_path = dir.join("test_history.db");
-    let _ = std::fs::remove_file(&db_path);
 
     let store = Store::open_at_path(&db_path).expect("open temp store");
     let id = store
@@ -280,14 +284,14 @@ fn generated_outputs_validate_against_new_v1_schemas() {
 }
 
 #[test]
-fn registry_aggregates_real_studio_skills_across_four_sections() {
+fn registry_aggregates_real_studio_skills_across_five_sections() {
     let skills: Vec<_> = registry()
         .iter()
         .filter(|c| c.surface == Surface::Skill)
         .collect();
     assert!(
-        skills.len() >= 25,
-        "expected >= 25 real Studio skills, got {}",
+        skills.len() >= 34,
+        "expected >= 34 real Studio skills, got {}",
         skills.len()
     );
     for prefix in [
@@ -295,6 +299,7 @@ fn registry_aggregates_real_studio_skills_across_four_sections() {
         "skill.video_montage.",
         "skill.audio.",
         "skill.visual_research.",
+        "skill.workflow_delivery.",
     ] {
         let count = skills.iter().filter(|s| s.id.starts_with(prefix)).count();
         assert!(
@@ -310,6 +315,53 @@ fn registry_aggregates_real_studio_skills_across_four_sections() {
             "unexpected skill command_template: {}",
             skill.command_template
         );
+    }
+}
+
+#[test]
+fn all_builtin_studio_skills_have_complete_metadata_and_valid_entry_commands() {
+    let reg = registry();
+    let all_catalogs = [
+        crate::editing_studio::motion_skills_catalog(),
+        crate::editing_studio::video_montage_skills_catalog(),
+        crate::editing_studio::audio_skills_catalog(),
+        crate::editing_studio::visual_research_skills_catalog(),
+        crate::editing_studio::workflow_delivery_skills_catalog(),
+    ];
+    let total: usize = all_catalogs.iter().map(|c| c.len()).sum();
+    assert_eq!(total, 34, "expected 34 built-in Studio skills, got {total}");
+
+    for catalog in all_catalogs {
+        for skill in catalog {
+            assert!(
+                !skill.not_when_fr.trim().is_empty(),
+                "skill `{}` is missing not_when_fr",
+                skill.id
+            );
+            assert!(
+                !skill.entry_command.trim().is_empty(),
+                "skill `{}` is missing entry_command",
+                skill.id
+            );
+            assert!(
+                skill.markdown_guide.len() >= 800,
+                "skill `{}` markdown_guide too short: {} bytes",
+                skill.id,
+                skill.markdown_guide.len()
+            );
+            assert!(
+                !skill.markdown_guide.contains("Lire `.agents/skills/"),
+                "skill `{}` still contains external stub reference",
+                skill.id
+            );
+            let entry_cmd = skill.entry_command.trim();
+            let has_match = reg.iter().any(|d| d.command_template.starts_with(entry_cmd));
+            assert!(
+                has_match,
+                "skill `{}` entry_command `{entry_cmd}` not found in agent_registry",
+                skill.id
+            );
+        }
     }
 }
 

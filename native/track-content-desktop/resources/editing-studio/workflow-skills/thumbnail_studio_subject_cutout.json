@@ -1,0 +1,15 @@
+{
+  "id": "thumbnail_studio_subject_cutout",
+  "name_fr": "Studio Miniatures YouTube 1280×720",
+  "category_fr": "Packaging & Miniatures",
+  "summary_fr": "Compose des miniatures YouTube 1280×720 natives haute lisibilité avec détourage sujet ONNX optionnel et variantes A/B/C.",
+  "intent_fr": "Produire des miniatures à fort CTR respectant la règle des 3–4 mots max et un contraste immédiat sur mobile.",
+  "use_when_fr": "En phase de packaging ou livraison pour générer et comparer les miniatures officielles de l'épisode.",
+  "not_when_fr": "Ne pas utiliser pour insérer des titres animés dans la timeline vidéo (utiliser kinetic_word_2d ou split_screen_title).",
+  "entry_command": "editing-studio frame-review thumbnail-export",
+  "files": [
+    "thumbnail_studio_subject_cutout.json",
+    "thumbnail_studio_subject_cutout.md"
+  ],
+  "prompt_template_fr": "Composer 2 à 3 variantes de miniatures 1280×720 avec sujet contrasté, maximum 3–4 mots lisibles et contrôle visuel."
+}

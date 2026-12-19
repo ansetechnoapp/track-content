@@ -937,3 +937,60 @@ fn r1_v1_schemas_validate_real_and_reject_invalid_payloads() {
         assert!(!validator.is_valid(&invalid), "expected invalid: {invalid}");
     }
 }
+
+#[test]
+fn skill_resolver_and_next_mission_propagate_entry_command_and_not_when_within_budget() {
+    let (mut store, root) = isolated();
+    register_project(&store, "proj-sk1-hints");
+    store
+        .forge
+        .upsert_skill(
+            None,
+            &json!({
+                "slug": "base-delivery",
+                "phase": "delivery",
+                "title": "Livraison YPP",
+                "objective": "Valider rétention et copyright",
+                "rules": ["Vérifier Hook 0-30s"],
+                "parameters": {},
+                "allowedCommands": ["editing-studio retention audit"],
+                "extendsGlobalSkills": ["ypp_retention_anti_slop_audit"]
+            }),
+        )
+        .expect("niche skill");
+    setup_channel_style_and_template(
+        &mut store,
+        vec![step_json("ypp_gate", "delivery", Some("base-delivery"), vec![])],
+    );
+    store.init_plan("proj-sk1-hints", None).expect("init_plan");
+
+    let effective = store
+        .resolve_effective_skill("proj-sk1-hints", "ypp_gate")
+        .expect("resolve");
+    assert_eq!(effective.global_hints.len(), 1);
+    assert_eq!(effective.global_hints[0].id, "ypp_retention_anti_slop_audit");
+    assert_eq!(effective.global_hints[0].section, "workflow_delivery");
+    assert!(!effective.global_hints[0].not_when.is_empty());
+    assert_eq!(
+        effective.global_hints[0].entry_command,
+        "editing-studio retention audit"
+    );
+
+    let packet = store
+        .next_mission(Some("proj-sk1-hints"))
+        .expect("next_mission");
+    assert!(
+        packet.budget_bytes <= super::MISSION_BUDGET_BYTES,
+        "packet budget {} exceeded {}",
+        packet.budget_bytes,
+        super::MISSION_BUDGET_BYTES
+    );
+    assert_eq!(packet.global_skill_hints.len(), 1);
+    assert_eq!(
+        packet.global_skill_hints[0].entry_command,
+        "editing-studio retention audit"
+    );
+    assert!(!packet.global_skill_hints[0].not_when.is_empty());
+
+    let _ = std::fs::remove_dir_all(root);
+}

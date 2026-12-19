@@ -51,6 +51,7 @@ pub use script_visuals::undo_transfer as script_visuals_undo_transfer;
 pub use skills::{
     delete as skills_delete, edit as skills_edit, list as skills_list,
     render_prompt as skills_render_prompt, show as skills_show,
+    sync_agent_standard as skills_sync_agent_standard,
 };
 pub use template::{
     apply as template_apply, index as template_index, list as template_list,
@@ -212,11 +213,12 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio script-visuals import <request.json>",
     "editing-studio script-visuals check <project-id> [--composition-id <id>] [--act <act-id>] [--strict]",
     "editing-studio script-visuals transfer-all <project-id> --track-id <id> [--composition-id <id>] [--act <act-id>] [--confirm]",
-    "editing-studio skills list [text_motion|video_montage|audio]",
+    "editing-studio skills list [text_motion|video_montage|audio|visual_research|workflow_delivery]",
     "editing-studio skills show <section> <skill-id>",
     "editing-studio skills render-prompt <request.json>",
     "editing-studio skills edit <request.json>",
     "editing-studio skills delete <section> <skill-id> [--confirm]",
+    "editing-studio skills sync-agent-standard [--dry-run] [--section <section>] [--out-dir <dir>]",
     "editing-studio code-artefacts scan <project-id>",
     "editing-studio code-artefacts classify <request.json>",
     "editing-studio code-artefacts purge <request.json> --confirm",

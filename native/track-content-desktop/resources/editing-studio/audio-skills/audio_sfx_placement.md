@@ -18,3 +18,12 @@ Ce skill traite du placement intentionnel d'effets sonores courts (bruitages d'i
 - Régler le niveau à l'écoute selon la voix, la musique et le bruitage; ne pas appliquer un niveau fixe à tous les effets.
 - Ne jamais laisser un SFX masquer la consonne d'attaque d'une voix off simultanée.
 - Ne modifier l'égalisation que si l'outil est disponible et si l'écoute révèle un besoin.
+
+## Pack SFX CC0 local natif (prioritaire)
+
+Avant tout téléchargement externe, utiliser le **Pack SFX CC0 local natif** intégré au Studio :
+
+```text
+track-content-desktop --compact editing-studio catalog search --query <whoosh|hit|riser|ui>
+track-content-desktop --compact editing-studio sfx preview --id <sfx_id>
+```

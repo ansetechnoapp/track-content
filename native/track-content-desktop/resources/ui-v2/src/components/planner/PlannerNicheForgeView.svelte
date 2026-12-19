@@ -3,6 +3,7 @@
   import PlannerReferenceTriTierBoard from './PlannerReferenceTriTierBoard.svelte';
   import PlannerReviewPolicyBar from './PlannerReviewPolicyBar.svelte';
   import { activePlanner } from '../../lib/activePlanner.svelte';
+  import { skillsHub } from '../../lib/skillsHub.svelte';
   import {
     defaultCadenceForTier,
     defaultLangForTier,
@@ -263,6 +264,13 @@
       <div class="pnf-head-main">
         <span class="pnf-eyebrow"><Icon name="layers" size={11} /> Skills &amp; gabarit</span>
         <h2 class="pnf-title">Niche Skill Pack et Gabarit de Plan</h2>
+        <button
+          type="button"
+          class="pnf-btn"
+          onclick={() => app.openScreen('skills_hub')}
+        >
+          <Icon name="book" size={12} /> Hub Skills
+        </button>
       </div>
       <span class="pnf-pill">{skills.length} skill(s)</span>
     </header>
@@ -283,7 +291,14 @@
               </span>
               {#if skill.extendsGlobalSkills && skill.extendsGlobalSkills.length > 0}
                 {#each skill.extendsGlobalSkills as globalSlug (globalSlug)}
-                  <span class="pnf-pill">Global · {globalSlug}</span>
+                  <button
+                    type="button"
+                    class="pnf-pill pnf-pill-link"
+                    title="Ouvrir la fiche du Skill Global dans le Hub Skills"
+                    onclick={() => void skillsHub.openGlobalSkill(globalSlug)}
+                  >
+                    Global · {globalSlug}
+                  </button>
                 {/each}
               {/if}
             </div>

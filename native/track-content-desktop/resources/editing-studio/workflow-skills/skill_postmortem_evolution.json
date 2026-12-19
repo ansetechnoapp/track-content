@@ -1,0 +1,15 @@
+{
+  "id": "skill_postmortem_evolution",
+  "name_fr": "Post-Mortem & Évolution des Skills",
+  "category_fr": "Gouvernance & Amélioration",
+  "summary_fr": "Transforme les retours post-épisode en correctifs ciblés (timeline, skills projet, skills globaux ou gaps benchmark).",
+  "intent_fr": "Capitaliser sur chaque épisode produit pour améliorer durablement les skills sans dépasser le budget de mission.",
+  "use_when_fr": "En fin de production ou après une revue qualité pour router les reçus d'erreurs et promouvoir les bonnes pratiques.",
+  "not_when_fr": "Ne pas utiliser en cours de montage actif pour corriger un clip isolé (utiliser directement les commandes timeline).",
+  "entry_command": "active-planner receipts",
+  "files": [
+    "skill_postmortem_evolution.json",
+    "skill_postmortem_evolution.md"
+  ],
+  "prompt_template_fr": "Lire les reçus active-planner, appliquer le batch de revue et router chaque enseignement vers la bonne cible en respectant le budget 6 000 octets."
+}

@@ -8,7 +8,10 @@
   "prompt_template_fr": "Utiliser `editing-studio audio voice` (plan, generate-batch, batch-resume, cancel, sessions, pin, delete, insert-batch, preview, retention-get/set/cleanup) avec les schémas v1 dédiés.",
   "title": "Voix Google Gemini 3.8 TTS (Free Tier 0 €)",
   "engine": "Studio → Audio → Voix / editing-studio audio voice",
-  "models": ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"],
+  "models": [
+    "gemini-3.8-flash-tts",
+    "gemini-3.8-flash-lite-tts"
+  ],
   "features": [
     "solo",
     "duo",
@@ -59,8 +62,14 @@
     "voice-studio-batch-insert-request.v1",
     "voice-studio-retention-policy.v1"
   ],
-  "pacing_ms": { "gemini_free_tier": 4000, "edge_tts": 350 },
-  "concurrency": { "gemini": 1, "edge_tts": 2 },
+  "pacing_ms": {
+    "gemini_free_tier": 4000,
+    "edge_tts": 350
+  },
+  "concurrency": {
+    "gemini": 1,
+    "edge_tts": 2
+  },
   "max_voices_per_batch": 10,
   "retention_default": {
     "mode": "manual",
@@ -69,5 +78,7 @@
     "protect_pinned": true,
     "protect_inserted": true
   },
-  "policy": "0 EUR Free Tier AI Studio uniquement"
+  "policy": "0 EUR Free Tier AI Studio uniquement",
+  "not_when_fr": "Ne pas utiliser pour baliser le texte avant génération sans appeler le moteur vocal (utiliser audio_expressive_tags).",
+  "entry_command": "editing-studio text-audio"
 }

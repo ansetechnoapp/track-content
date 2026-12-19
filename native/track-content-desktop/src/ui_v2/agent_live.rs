@@ -307,6 +307,7 @@ pub(super) fn map_destination_to_screen(destination: &str) -> Option<&'static st
         "import" => Some("import"),
         "planner-canvas" | "planner_canvas" => Some("planner_canvas"),
         "governance" | "decisions" => Some("governance"),
+        "skills_hub" | "skills" => Some("skills_hub"),
         _ => None,
     }
 }
@@ -325,6 +326,7 @@ pub(crate) fn map_screen_to_destination(screen: &str) -> &'static str {
         "import" => "import",
         "planner_canvas" => "planner-canvas",
         "governance" => "governance",
+        "skills_hub" => "skills_hub",
         _ => "home",
     }
 }

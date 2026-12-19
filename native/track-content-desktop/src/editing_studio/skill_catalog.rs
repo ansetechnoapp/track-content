@@ -6,6 +6,7 @@ use super::audio_skills::audio_skills_catalog;
 use super::text_motion_templates::{motion_skills_catalog, MotionSkillItem};
 use super::video_montage_skills::video_montage_skills_catalog;
 use super::visual_research_skills::visual_research_skills_catalog;
+use super::workflow_delivery_skills::workflow_delivery_skills_catalog;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -15,6 +16,10 @@ pub struct GlobalSkillHint {
     pub name_fr: String,
     pub summary_fr: String,
     pub use_when_fr: String,
+    #[serde(default)]
+    pub not_when_fr: String,
+    #[serde(default)]
+    pub entry_command: String,
 }
 
 pub(crate) const SKILL_CATALOGS_SETTING_KEY: &str = "editing_studio_skill_catalogs_v1";
@@ -24,6 +29,8 @@ pub(crate) const VIDEO_MONTAGE_SKILLS_DELETED_KEY: &str =
 pub(crate) const AUDIO_SKILLS_DELETED_KEY: &str = "editing_studio_audio_skills_deleted";
 pub(crate) const VISUAL_RESEARCH_SKILLS_DELETED_KEY: &str =
     "editing_studio_visual_research_skills_deleted";
+pub(crate) const WORKFLOW_DELIVERY_SKILLS_DELETED_KEY: &str =
+    "editing_studio_workflow_delivery_skills_deleted";
 const RETIRED_SKILL_IDS: &[&str] = &["voicebooking_voiceover"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -33,6 +40,17 @@ pub(crate) enum SkillSection {
     VideoMontage,
     Audio,
     VisualResearch,
+    WorkflowDelivery,
+}
+
+pub(crate) fn all_skill_sections() -> [(SkillSection, &'static str); 5] {
+    [
+        (SkillSection::TextMotion, "text_motion"),
+        (SkillSection::VideoMontage, "video_montage"),
+        (SkillSection::Audio, "audio"),
+        (SkillSection::VisualResearch, "visual_research"),
+        (SkillSection::WorkflowDelivery, "workflow_delivery"),
+    ]
 }
 
 impl SkillSection {
@@ -42,6 +60,7 @@ impl SkillSection {
             Self::VideoMontage => VIDEO_MONTAGE_SKILLS_DELETED_KEY,
             Self::Audio => AUDIO_SKILLS_DELETED_KEY,
             Self::VisualResearch => VISUAL_RESEARCH_SKILLS_DELETED_KEY,
+            Self::WorkflowDelivery => WORKFLOW_DELIVERY_SKILLS_DELETED_KEY,
         }
     }
 
@@ -51,6 +70,7 @@ impl SkillSection {
             Self::VideoMontage => "Montage vidéo",
             Self::Audio => "Audio & voix",
             Self::VisualResearch => "Visuels & recherche média",
+            Self::WorkflowDelivery => "Gouvernance & livraison",
         }
     }
 
@@ -62,6 +82,10 @@ impl SkillSection {
             // These built-ins belong to one Studio window, including when older
             // profile settings still contain a copy in another section.
             "audio_expressive_tags" => self == Self::TextMotion,
+            "ypp_retention_anti_slop_audit"
+            | "skill_postmortem_evolution"
+            | "organic_affiliate_sponsor_slot"
+            | "thumbnail_studio_subject_cutout" => self == Self::WorkflowDelivery,
             _ => true,
         }
     }
@@ -87,17 +111,14 @@ pub(crate) struct SkillCatalogsState {
     audio: SkillCatalogData,
     #[serde(default)]
     visual_research: SkillCatalogData,
+    #[serde(default)]
+    workflow_delivery: SkillCatalogData,
 }
 
 impl SkillCatalogsState {
     fn remove_retired_skills(&mut self) -> bool {
         let mut removed = false;
-        for section in [
-            SkillSection::TextMotion,
-            SkillSection::VideoMontage,
-            SkillSection::Audio,
-            SkillSection::VisualResearch,
-        ] {
+        for (section, _) in all_skill_sections() {
             let catalog = self.section_mut(section);
             for retired_id in RETIRED_SKILL_IDS {
                 removed |= catalog.custom.remove(*retired_id).is_some();
@@ -124,6 +145,7 @@ impl SkillCatalogsState {
             SkillSection::VideoMontage => &self.video_montage,
             SkillSection::Audio => &self.audio,
             SkillSection::VisualResearch => &self.visual_research,
+            SkillSection::WorkflowDelivery => &self.workflow_delivery,
         }
     }
 
@@ -133,6 +155,7 @@ impl SkillCatalogsState {
             SkillSection::VideoMontage => &mut self.video_montage,
             SkillSection::Audio => &mut self.audio,
             SkillSection::VisualResearch => &mut self.visual_research,
+            SkillSection::WorkflowDelivery => &mut self.workflow_delivery,
         }
     }
 
@@ -268,6 +291,11 @@ pub(crate) fn find_global_skill_hint(skill_id: &str) -> Option<GlobalSkillHint> 
             "visual_research",
             visual_research_skills_catalog(),
         ),
+        (
+            SkillSection::WorkflowDelivery,
+            "workflow_delivery",
+            workflow_delivery_skills_catalog(),
+        ),
     ];
     for (section, section_key, base) in sections {
         for item in state.merge(section, base) {
@@ -278,6 +306,8 @@ pub(crate) fn find_global_skill_hint(skill_id: &str) -> Option<GlobalSkillHint> 
                     name_fr: item.name_fr,
                     summary_fr: item.summary_fr,
                     use_when_fr: item.use_when_fr,
+                    not_when_fr: item.not_when_fr,
+                    entry_command: item.entry_command,
                 });
             }
         }
@@ -297,6 +327,8 @@ mod tests {
             summary_fr: "Résumé".to_owned(),
             intent_fr: "Intention".to_owned(),
             use_when_fr: "Quand".to_owned(),
+            not_when_fr: String::new(),
+            entry_command: String::new(),
             prompt_template_fr: "Prompt".to_owned(),
             markdown_guide: "Guide".to_owned(),
             json_filename: format!("{id}.json"),
@@ -347,6 +379,10 @@ mod tests {
             (
                 SkillSection::VisualResearch,
                 crate::editing_studio::visual_research_skills_catalog(),
+            ),
+            (
+                SkillSection::WorkflowDelivery,
+                crate::editing_studio::workflow_delivery_skills_catalog(),
             ),
         ];
         let mut owners = BTreeMap::new();
@@ -482,6 +518,29 @@ mod tests {
         assert_eq!(lufs.section, "audio");
         assert!(!lufs.name_fr.is_empty());
 
+        let ypp = find_global_skill_hint("ypp_retention_anti_slop_audit")
+            .expect("ypp_retention_anti_slop_audit should exist");
+        assert_eq!(ypp.section, "workflow_delivery");
+        assert!(!ypp.entry_command.is_empty());
+
         assert!(find_global_skill_hint("inexistant").is_none());
+    }
+
+    #[test]
+    fn legacy_video_montage_override_for_workflow_skill_is_filtered() {
+        let mut state = SkillCatalogsState::default();
+        state.section_mut(SkillSection::VideoMontage).overrides.insert(
+            "ypp_retention_anti_slop_audit".to_owned(),
+            sample_skill("ypp_retention_anti_slop_audit", "Ancien override"),
+        );
+        let merged = state.merge(
+            SkillSection::VideoMontage,
+            crate::editing_studio::video_montage_skills_catalog(),
+        );
+        assert!(
+            !merged
+                .iter()
+                .any(|s| s.id == "ypp_retention_anti_slop_audit")
+        );
     }
 }

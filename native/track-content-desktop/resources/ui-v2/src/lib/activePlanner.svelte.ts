@@ -201,6 +201,8 @@ export interface GlobalSkillHintDigest {
   title: string;
   summary: string;
   useWhen: string;
+  notWhen?: string;
+  entryCommand?: string;
 }
 
 export interface EffectiveStepSkill {

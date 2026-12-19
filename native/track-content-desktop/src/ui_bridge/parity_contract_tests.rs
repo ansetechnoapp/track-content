@@ -59,6 +59,7 @@ mod tests {
             "'editing_studio'",
             "'planner_canvas'",
             "'governance'",
+            "'skills_hub'",
         ];
         for screen in required_screens {
             assert!(
@@ -72,6 +73,8 @@ mod tests {
     fn modularized_ui_bridge_and_ui_v2_submodules_remain_present() {
         let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let expected_paths = [
+            "src/editing_studio/workflow_delivery_skills.rs",
+            "src/editing_studio/skills_export.rs",
             "src/editing_studio/timeline_diff.rs",
             "src/editing_studio/intelli_search.rs",
             "src/editing_studio/retention_audit.rs",
@@ -401,6 +404,12 @@ mod tests {
             "resources/ui-v2/src/components/governance/GovernanceRulesPanel.svelte",
             "resources/ui-v2/src/components/governance/GovernanceHistoryPanel.svelte",
             "resources/ui-v2/src/styles/governance.css",
+            "resources/ui-v2/src/lib/skillsHub.svelte.ts",
+            "resources/ui-v2/src/components/common/MarkdownView.svelte",
+            "resources/ui-v2/src/components/skills/SkillsHubScreen.svelte",
+            "resources/ui-v2/src/components/skills/SkillsHubDetailPanel.svelte",
+            "resources/ui-v2/src/components/skills/SkillsCascadeSimulator.svelte",
+            "resources/ui-v2/src/styles/skills-hub.css",
         ];
         for rel in expected_paths {
             assert!(

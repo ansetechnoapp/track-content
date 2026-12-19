@@ -9,5 +9,7 @@
     "json": "audio_silence_cleaner.json",
     "md": "audio_silence_cleaner.md"
   },
-  "prompt_template_fr": "Applique le skill 'Nettoyage des silences & Pauses de diction' : utilise l'analyse de silence du Studio pour repérer les plages, examine la voix et propose les coupes avec marge de sécurité. Garde les pauses expressives et n'applique que les plages validées; respecte les réglages courants du Studio au lieu d'inventer des seuils ou fondus."
+  "prompt_template_fr": "Applique le skill 'Nettoyage des silences & Pauses de diction' : utilise l'analyse de silence du Studio pour repérer les plages, examine la voix et propose les coupes avec marge de sécurité. Garde les pauses expressives et n'applique que les plages validées; respecte les réglages courants du Studio au lieu d'inventer des seuils ou fondus.",
+  "not_when_fr": "Ne pas utiliser pour des coupes visuelles rythmiques sur facecam (utiliser jump_cut_silence).",
+  "entry_command": "editing-studio timeline"
 }

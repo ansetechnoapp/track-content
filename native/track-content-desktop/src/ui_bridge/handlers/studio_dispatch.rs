@@ -451,6 +451,9 @@ pub(super) fn dispatch(
         "studio.skills.restore_all" => studio_assets::handle_skills_restore_all(params),
         "studio.skills.hard_delete" => studio_assets::handle_skills_hard_delete(params),
         "studio.skills.copy_prompt" => studio_assets::handle_skills_copy_prompt(pid, params),
+        "studio.skills.sync_agent_standard" => {
+            studio_assets::handle_skills_sync_agent_standard(params)
+        }
         "studio.sourcing.status" => studio_assets::handle_sourcing_status(),
         "studio.sourcing.search" => studio_assets::handle_sourcing_search(pid, params),
         "studio.sourcing.download" => studio_assets::handle_sourcing_download(pid, params),

@@ -10,7 +10,7 @@
     "action": {
       "enum": ["create", "update", "soft_delete", "restore", "restore_all", "hard_delete"]
     },
-    "section": { "enum": ["text_motion", "video_montage", "audio", "visual_research"] },
+    "section": { "enum": ["text_motion", "video_montage", "audio", "visual_research", "workflow_delivery"] },
     "skill_id": { "$ref": "#/$defs/id" },
     "skill": { "$ref": "#/$defs/skillInput" },
     "confirm": {
@@ -64,6 +64,8 @@
         "summary_fr": { "type": "string", "minLength": 1, "maxLength": 20000, "pattern": "\\S" },
         "intent_fr": { "type": "string", "minLength": 1, "maxLength": 20000, "pattern": "\\S" },
         "use_when_fr": { "type": "string", "minLength": 1, "maxLength": 20000, "pattern": "\\S" },
+        "not_when_fr": { "type": "string", "maxLength": 20000, "default": "" },
+        "entry_command": { "type": "string", "maxLength": 500, "default": "" },
         "prompt_template_fr": { "type": "string", "minLength": 1, "maxLength": 20000, "pattern": "\\S" },
         "markdown_guide": { "type": "string", "maxLength": 60000, "default": "" }
       }

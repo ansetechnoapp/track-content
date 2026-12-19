@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import Icon from '../Icon.svelte';
   import { activePlanner, NICHE_CORE_ID } from '../../lib/activePlanner.svelte';
+  import { skillsHub } from '../../lib/skillsHub.svelte';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
   import { app } from '../../lib/state.svelte';
 
@@ -163,7 +164,14 @@
               {#if skill.extendsGlobalSkills && skill.extendsGlobalSkills.length > 0}
                 <div class="pc-prov-row">
                   {#each skill.extendsGlobalSkills as gSlug (gSlug)}
-                    <span class="pc-prov-badge g">G · {gSlug}</span>
+                    <button
+                      type="button"
+                      class="pc-prov-badge g pc-prov-link"
+                      title="Ouvrir dans le Hub Skills"
+                      onclick={() => void skillsHub.openGlobalSkill(gSlug)}
+                    >
+                      G · {gSlug}
+                    </button>
                   {/each}
                 </div>
               {/if}
@@ -230,7 +238,14 @@
         {#if effective.globalHints.length > 0}
           <div class="pc-prov-row">
             {#each effective.globalHints as hint (hint.id)}
-              <span class="pc-prov-badge g" title={hint.useWhen ? `${hint.summary} — ${hint.useWhen}` : hint.summary}>G · {hint.title}</span>
+              <button
+                type="button"
+                class="pc-prov-badge g pc-prov-link"
+                title={[hint.summary, hint.useWhen, hint.entryCommand ? `CLI : ${hint.entryCommand}` : '', hint.notWhen ? `Éviter si : ${hint.notWhen}` : ''].filter(Boolean).join(' — ')}
+                onclick={() => void skillsHub.openGlobalSkill(hint.id)}
+              >
+                G · {hint.title}
+              </button>
             {/each}
           </div>
         {/if}
@@ -457,4 +472,11 @@
 .pc-receipt-list li { display: flex; align-items: center; gap: 6px; font-size: 10px; color: var(--text-secondary); }
 .pc-receipt-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+  .pc-prov-link {
+    cursor: pointer;
+    font: inherit;
+  }
+  .pc-prov-link:hover {
+    border-color: var(--accent-stroke);
+  }
 </style>

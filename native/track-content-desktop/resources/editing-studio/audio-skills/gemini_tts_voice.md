@@ -69,3 +69,7 @@ Cache permanent dans `voice-previews/`. Un fichier de plus de 1 024 octets est r
 - `userAuthorization` (`demande-explicite` / `permission-explicite`) requis pour Gemini.
 - Aucune commande externe non protégée : tout passe par `system_command::background_command`.
 - 22 routes RPC `studio.audio.voice.*` ont chacune une commande CLI 1:1 dans le registre SSOT.
+
+## Préparation expressive du script (lien `audio_expressive_tags`)
+
+Avant de lancer la génération vocale Gemini TTS, préparer le texte de narration avec le skill **`audio_expressive_tags`** (section `text_motion`) afin d'adapter la ponctuation, les pauses et les balises expressives au moteur choisi.

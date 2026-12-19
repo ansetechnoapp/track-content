@@ -278,7 +278,7 @@ impl super::store::ChannelPlanStore {
                         item.monetization_plan.disclosure_text
                     ));
                 }
-                allowed_commands_add.push("editing-studio skills show video_montage organic_affiliate_sponsor_slot".to_owned());
+                allowed_commands_add.push("editing-studio skills show workflow_delivery organic_affiliate_sponsor_slot".to_owned());
             }
             let skill = self
                 .planner

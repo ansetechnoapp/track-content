@@ -9,5 +9,7 @@
     "json": "broll_insert.json",
     "md": "broll_insert.md"
   },
-  "prompt_template_fr": "Applique le skill de montage 'Incrustation B-roll contextuel' sur ce segment. Cherche des médias pertinents dans les sources autorisées et disponibles, ajuste le cadrage et préserve les pistes existantes. Propose un choix principal; une alternative est facultative si elle apporte une comparaison utile."
+  "prompt_template_fr": "Applique le skill de montage 'Incrustation B-roll contextuel' sur ce segment. Cherche des médias pertinents dans les sources autorisées et disponibles, ajuste le cadrage et préserve les pistes existantes. Propose un choix principal; une alternative est facultative si elle apporte une comparaison utile.",
+  "not_when_fr": "Ne pas utiliser pour rechercher de nouveaux médias sur Internet (utiliser web_media_research_router ou search_stock_video_public).",
+  "entry_command": "editing-studio timeline"
 }

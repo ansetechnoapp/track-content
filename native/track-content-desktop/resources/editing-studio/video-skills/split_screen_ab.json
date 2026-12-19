@@ -9,5 +9,7 @@
     "json": "split_screen_ab.json",
     "md": "split_screen_ab.md"
   },
-  "prompt_template_fr": "Applique le skill de montage 'Split Screen comparatif' sur les clips sélectionnés. Vérifie qu'ils expriment une comparaison utile, puis choisis un agencement adapté aux sujets et aux informations à garder lisibles. Préserve la piste audio voulue; n'ajoute pas de seconde composition sans besoin."
+  "prompt_template_fr": "Applique le skill de montage 'Split Screen comparatif' sur les clips sélectionnés. Vérifie qu'ils expriment une comparaison utile, puis choisis un agencement adapté aux sujets et aux informations à garder lisibles. Préserve la piste audio voulue; n'ajoute pas de seconde composition sans besoin.",
+  "not_when_fr": "Ne pas utiliser pour un titre typographique sur écran scindé (utiliser split_screen_title).",
+  "entry_command": "editing-studio timeline"
 }

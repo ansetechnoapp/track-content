@@ -9,5 +9,7 @@
     "json": "framed_card.json",
     "md": "framed_card.md"
   },
-  "prompt_template_fr": "Applique le skill motion design 'Carte encadrée' sur ce passage et crée une proposition éditable. Préserve les textes approuvés; ne remplace un clip que si demandé ou si un doublon est confirmé. Ajoute une variante seulement si elle est demandée ou utile à une comparaison."
+  "prompt_template_fr": "Applique le skill motion design 'Carte encadrée' sur ce passage et crée une proposition éditable. Préserve les textes approuvés; ne remplace un clip que si demandé ou si un doublon est confirmé. Ajoute une variante seulement si elle est demandée ou utile à une comparaison.",
+  "not_when_fr": "Ne pas utiliser pour un mot cinétique isolé plein écran (utiliser kinetic_word_2d) ni une liste séquencée (utiliser sequenced_list).",
+  "entry_command": "editing-studio motion"
 }

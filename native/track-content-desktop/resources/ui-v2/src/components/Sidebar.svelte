@@ -108,6 +108,7 @@
     { id: 'home', label: 'Accueil agents', icon: 'home' },
     { id: 'planner_canvas', label: 'Toile Planificateur', icon: 'node' },
     { id: 'governance', label: 'Gouvernance & Décisions', icon: 'bell' },
+    { id: 'skills_hub', label: 'Hub Skills', icon: 'book' },
     { id: 'agent_scripts', label: 'Scripts agents', icon: 'scripts' },
     { id: 'production', label: 'Veille & Radar', icon: 'production' },
   ] as const;

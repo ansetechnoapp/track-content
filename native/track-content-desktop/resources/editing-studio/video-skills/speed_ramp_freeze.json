@@ -9,5 +9,7 @@
     "json": "speed_ramp_freeze.json",
     "md": "speed_ramp_freeze.md"
   },
-  "prompt_template_fr": "Applique le skill de montage 'Speed Ramp & Arrêt sur image' sur ce passage. Choisis une courbe et une durée à partir du geste observé et du rythme de la scène, puis vérifie que le mouvement reste lisible et que l'audio reste cohérent. Une variante n'est utile que si elle est demandée."
+  "prompt_template_fr": "Applique le skill de montage 'Speed Ramp & Arrêt sur image' sur ce passage. Choisis une courbe et une durée à partir du geste observé et du rythme de la scène, puis vérifie que le mouvement reste lisible et que l'audio reste cohérent. Une variante n'est utile que si elle est demandée.",
+  "not_when_fr": "Ne pas utiliser pour une simple coupe de silence (utiliser jump_cut_silence).",
+  "entry_command": "editing-studio timeline"
 }

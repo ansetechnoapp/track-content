@@ -1,6 +1,11 @@
 use super::catalog_cli::cli;
 use super::{Category, CommandDescriptor, Domain, HumanGate, Precondition, RiskLevel};
 
+fn with_rpc(mut cmd: CommandDescriptor, rpcs: &[&str]) -> CommandDescriptor {
+    cmd.ui_rpc_equivalents = rpcs.iter().map(|s| (*s).to_owned()).collect();
+    cmd
+}
+
 pub fn cli_studio_commands() -> Vec<CommandDescriptor> {
     use Category::*;
     use Domain::*;
@@ -96,26 +101,36 @@ pub fn cli_studio_commands() -> Vec<CommandDescriptor> {
             "editing-studio recap generate <request.json>", &["recap generate"], &["recap", "generate", "montage"],
             None, R::Write, H::None, false, false, &[ActiveProject], &["cli.editing_studio.recap.plan"],
             &[], "track-content-desktop --compact editing-studio recap generate req.json"),
-        cli("cli.editing_studio.skills.list", Montage, Discover, "Lister les Skills Studio",
+        with_rpc(cli("cli.editing_studio.skills.list", Montage, Discover, "Lister les Skills Studio",
             "Liste les skills intégrés du Studio par section.",
             "editing-studio skills list", &["skills list"], &["skills", "studio", "liste"],
             None, R::Read, H::None, true, false, &[], &[],
             &["cli.editing_studio.skills.show"], "track-content-desktop --compact editing-studio skills list"),
+            &["studio.skills.list"]),
         cli("cli.editing_studio.skills.show", Montage, Inspect, "Afficher un Skill Studio",
             "Affiche le détail complet d'un skill Studio.",
             "editing-studio skills show <section> <skill-id>", &["skills show"], &["skills", "studio", "afficher"],
             None, R::Read, H::None, true, false, &[], &["cli.editing_studio.skills.list"],
-            &["cli.editing_studio.skills.render_prompt"], "track-content-desktop --compact editing-studio skills show audio gemini_tts"),
-        cli("cli.editing_studio.skills.render_prompt", Montage, Generate, "Rendre Prompt Skill Studio",
+            &["cli.editing_studio.skills.render_prompt"], "track-content-desktop --compact editing-studio skills show audio gemini_tts_voice"),
+        with_rpc(cli("cli.editing_studio.skills.render_prompt", Montage, Generate, "Rendre Prompt Skill Studio",
             "Génère le prompt final d'un skill Studio.",
             "editing-studio skills render-prompt <request.json>", &["skills render-prompt"], &["skills", "prompt", "render"],
             Some("skills-render-prompt.v1"), R::Read, H::None, true, false, &[], &["cli.editing_studio.skills.list"],
             &[], "track-content-desktop --compact editing-studio skills render-prompt req.json"),
-        cli("cli.editing_studio.skills.edit", Montage, Edit, "Éditer un Skill Studio",
+            &["studio.skills.copy_prompt"]),
+        with_rpc(cli("cli.editing_studio.skills.edit", Montage, Edit, "Éditer un Skill Studio",
             "Modifie un skill Studio personnalisé.",
             "editing-studio skills edit <request.json>", &["skills edit"], &["skills", "edit"],
             Some("skills-edit-request.v1"), R::Write, H::None, false, false, &[], &["cli.editing_studio.skills.list"],
             &[], "track-content-desktop --compact editing-studio skills edit req.json"),
+            &["studio.skills.create", "studio.skills.update"]),
+        with_rpc(cli("cli.editing_studio.skills.sync_agent_standard", Montage, Generate, "Synchroniser Skills Standard Ouvert",
+            "Exporte les skills Studio au format agentskills.io (SKILL.md) pour Codex, Claude Code et Antigravity.",
+            "editing-studio skills sync-agent-standard [--dry-run] [--section <section>] [--out-dir <dir>]",
+            &["skills sync-agent-standard"], &["skills", "agentskills", "SKILL.md", "codex", "claude", "antigravity", "export"],
+            None, R::Write, H::None, true, true, &[], &["cli.editing_studio.skills.list"],
+            &[], "track-content-desktop --compact editing-studio skills sync-agent-standard --dry-run"),
+            &["studio.skills.sync_agent_standard"]),
         cli("cli.editing_studio.template.search", Montage, Discover, "Rechercher des Templates Studio",
             "Recherche des templates natifs (quiz, titres) dans le catalogue.",
             "editing-studio template search [query]", &["template search"], &["template", "quiz", "titre"],

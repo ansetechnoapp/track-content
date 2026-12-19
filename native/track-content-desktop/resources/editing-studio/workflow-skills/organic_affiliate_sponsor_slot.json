@@ -1,0 +1,15 @@
+{
+  "id": "organic_affiliate_sponsor_slot",
+  "name_fr": "Intégration Organique Sponsor & Affiliation",
+  "category_fr": "Monétisation & Conformité",
+  "summary_fr": "Insère un slot sponsor/affiliation de 15–25 s hors Hook 0–45 s avec transition narrative et triple divulgation légale.",
+  "intent_fr": "Monétiser proprement sans casser la rétention initiale ni enfreindre les obligations légales de transparence.",
+  "use_when_fr": "Uniquement lorsque monetizationPlan.mode est différent de adsense_only et qu'un sponsor ou lien affilié est prévu.",
+  "not_when_fr": "Ne pas utiliser si la vidéo est en mode adsense_only ou pendant le Hook initial (0–45 s).",
+  "entry_command": "creators sponsors summary",
+  "files": [
+    "organic_affiliate_sponsor_slot.json",
+    "organic_affiliate_sponsor_slot.md"
+  ],
+  "prompt_template_fr": "Vérifier le plan de monétisation, placer le slot de 15-25 s après t >= 45 s avec transition narrative et triple divulgation."
+}

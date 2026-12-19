@@ -87,6 +87,7 @@
     'home',
     'planner_canvas',
     'governance',
+    'skills_hub',
     'projects',
     'agent_scripts',
     'production',
@@ -126,7 +127,9 @@
         keywords:
           screenId === 'governance'
             ? `ecran screen ${screenId} ${meta.label} gouvernance decisions arbitrer autopilote directives cadence`
-            : screenId === 'production'
+            : screenId === 'skills_hub'
+              ? `ecran screen ${screenId} ${meta.label} skills hub agentskills skill.md cascade budget regles`
+              : screenId === 'production'
               ? `ecran screen ${screenId} ${meta.label} veille radar createurs outlier concurrents nouvelle production`
               : `ecran screen ${screenId} ${meta.label}`,
         run: () => {

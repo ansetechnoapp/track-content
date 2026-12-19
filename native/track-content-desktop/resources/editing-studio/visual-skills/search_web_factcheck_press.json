@@ -9,5 +9,7 @@
     "json": "search_web_factcheck_press.json",
     "md": "search_web_factcheck_press.md"
   },
-  "prompt_template_fr": "Applique le skill 'Recherche Web & Presse' : lis .agents/skills/search-web-factcheck-press/SKILL.md. Utilise .venv-web-research\\Scripts\\python.exe tools/web_research_py.py web-search / web-extract et node tools/media-archive-search.mjs --provider wikipedia. En cas de 403/Cloudflare, bascule vers le navigateur CEF intégré (chrome_sites), jamais vers un navigateur externe."
+  "prompt_template_fr": "Applique le skill 'Recherche Web & Presse' : lis .agents/skills/search-web-factcheck-press/SKILL.md. Utilise .venv-web-research\\Scripts\\python.exe tools/web_research_py.py web-search / web-extract et node tools/media-archive-search.mjs --provider wikipedia. En cas de 403/Cloudflare, bascule vers le navigateur CEF intégré (chrome_sites), jamais vers un navigateur externe.",
+  "not_when_fr": "Ne pas utiliser pour télécharger des B-rolls vidéo (utiliser search_stock_video_public).",
+  "entry_command": "editing-studio script-visuals check"
 }

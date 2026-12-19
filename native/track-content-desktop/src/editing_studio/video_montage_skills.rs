@@ -12,18 +12,18 @@ const SKILL_BROLL_INSERT_JSON: &str =
 const SKILL_BROLL_INSERT_MD: &str =
     include_str!("../../resources/editing-studio/video-skills/broll_insert.md");
 
-const SKILL_YPP_RETENTION_JSON: &str =
-    include_str!("../../resources/editing-studio/video-skills/ypp_retention_anti_slop_audit.json");
-const SKILL_YPP_RETENTION_MD: &str =
-    include_str!("../../resources/editing-studio/video-skills/ypp_retention_anti_slop_audit.md");
-const SKILL_POSTMORTEM_JSON: &str =
-    include_str!("../../resources/editing-studio/video-skills/skill_postmortem_evolution.json");
-const SKILL_POSTMORTEM_MD: &str =
-    include_str!("../../resources/editing-studio/video-skills/skill_postmortem_evolution.md");
-const SKILL_ORGANIC_SPONSOR_JSON: &str =
-    include_str!("../../resources/editing-studio/video-skills/organic_affiliate_sponsor_slot.json");
-const SKILL_ORGANIC_SPONSOR_MD: &str =
-    include_str!("../../resources/editing-studio/video-skills/organic_affiliate_sponsor_slot.md");
+const SKILL_WEBGL2_TRANSITIONS_JSON: &str =
+    include_str!("../../resources/editing-studio/video-skills/webgl2_transitions_luts_grade.json");
+const SKILL_WEBGL2_TRANSITIONS_MD: &str =
+    include_str!("../../resources/editing-studio/video-skills/webgl2_transitions_luts_grade.md");
+const SKILL_SUBJECT_MASK_JSON: &str =
+    include_str!("../../resources/editing-studio/video-skills/subject_mask_behind_reframe.json");
+const SKILL_SUBJECT_MASK_MD: &str =
+    include_str!("../../resources/editing-studio/video-skills/subject_mask_behind_reframe.md");
+const SKILL_STUDIO_CATALOG_JSON: &str =
+    include_str!("../../resources/editing-studio/video-skills/studio_catalog_subprojects_intellisearch.json");
+const SKILL_STUDIO_CATALOG_MD: &str =
+    include_str!("../../resources/editing-studio/video-skills/studio_catalog_subprojects_intellisearch.md");
 
 const SKILL_PUNCH_IN_ZOOM_JSON: &str =
     include_str!("../../resources/editing-studio/video-skills/punch_in_zoom.json");
@@ -53,6 +53,10 @@ struct RawSkillJson {
     summary_fr: String,
     intent_fr: String,
     use_when_fr: String,
+    #[serde(default)]
+    not_when_fr: String,
+    #[serde(default)]
+    entry_command: String,
     prompt_template_fr: String,
 }
 
@@ -71,22 +75,22 @@ pub(crate) fn video_montage_skills_catalog() -> Vec<MotionSkillItem> {
             "broll_insert.md",
         ),
         (
-            SKILL_YPP_RETENTION_JSON,
-            SKILL_YPP_RETENTION_MD,
-            "ypp_retention_anti_slop_audit.json",
-            "ypp_retention_anti_slop_audit.md",
+            SKILL_WEBGL2_TRANSITIONS_JSON,
+            SKILL_WEBGL2_TRANSITIONS_MD,
+            "webgl2_transitions_luts_grade.json",
+            "webgl2_transitions_luts_grade.md",
         ),
         (
-            SKILL_POSTMORTEM_JSON,
-            SKILL_POSTMORTEM_MD,
-            "skill_postmortem_evolution.json",
-            "skill_postmortem_evolution.md",
+            SKILL_SUBJECT_MASK_JSON,
+            SKILL_SUBJECT_MASK_MD,
+            "subject_mask_behind_reframe.json",
+            "subject_mask_behind_reframe.md",
         ),
         (
-            SKILL_ORGANIC_SPONSOR_JSON,
-            SKILL_ORGANIC_SPONSOR_MD,
-            "organic_affiliate_sponsor_slot.json",
-            "organic_affiliate_sponsor_slot.md",
+            SKILL_STUDIO_CATALOG_JSON,
+            SKILL_STUDIO_CATALOG_MD,
+            "studio_catalog_subprojects_intellisearch.json",
+            "studio_catalog_subprojects_intellisearch.md",
         ),
         (
             SKILL_PUNCH_IN_ZOOM_JSON,
@@ -123,6 +127,8 @@ pub(crate) fn video_montage_skills_catalog() -> Vec<MotionSkillItem> {
                 summary_fr: raw.summary_fr,
                 intent_fr: raw.intent_fr,
                 use_when_fr: raw.use_when_fr,
+                not_when_fr: raw.not_when_fr,
+                entry_command: raw.entry_command,
                 prompt_template_fr: raw.prompt_template_fr,
                 markdown_guide: md_str.to_string(),
                 json_filename: json_name.to_string(),
@@ -152,6 +158,8 @@ pub(crate) fn video_montage_skills_catalog() -> Vec<MotionSkillItem> {
                             summary_fr: raw.summary_fr,
                             intent_fr: raw.intent_fr,
                             use_when_fr: raw.use_when_fr,
+                            not_when_fr: raw.not_when_fr,
+                            entry_command: raw.entry_command,
                             prompt_template_fr: raw.prompt_template_fr,
                             markdown_guide: md_content,
                             json_filename: format!("{stem}.json"),
@@ -196,9 +204,9 @@ mod video_montage_skills_tests {
         assert_eq!(punch_in.name_fr, "Zoom punch-in cinématique");
 
         for expected_id in [
-            "ypp_retention_anti_slop_audit",
-            "skill_postmortem_evolution",
-            "organic_affiliate_sponsor_slot",
+            "webgl2_transitions_luts_grade",
+            "subject_mask_behind_reframe",
+            "studio_catalog_subprojects_intellisearch",
         ] {
             let found = skills
                 .iter()

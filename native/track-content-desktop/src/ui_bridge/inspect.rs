@@ -9,6 +9,7 @@ use crate::agent_registry::{
 use crate::editing_studio::{
     DesignStore, SkillSection, StudioStore, audio_skills_catalog, load_skill_catalogs,
     motion_skills_catalog, video_montage_skills_catalog, visual_research_skills_catalog,
+    workflow_delivery_skills_catalog,
 };
 use crate::storage::Database;
 use crate::ui_bridge::handlers::BridgeContext;
@@ -371,6 +372,7 @@ fn build_timeline_and_studio_blocks(
                 "video_montage": cat.merge(SkillSection::VideoMontage, video_montage_skills_catalog()).len(),
                 "audio": cat.merge(SkillSection::Audio, audio_skills_catalog()).len(),
                 "visual_research": cat.merge(SkillSection::VisualResearch, visual_research_skills_catalog()).len(),
+                "workflow_delivery": cat.merge(SkillSection::WorkflowDelivery, workflow_delivery_skills_catalog()).len(),
             })
         })
         .unwrap_or_else(|| json!({}));

@@ -9,6 +9,7 @@ use crate::editing_studio::{
     build_preset_clip_and_treatment, find_backdrop_track_entry, import_composition_asset,
     load_skill_catalogs, load_template_catalog, motion_skills_catalog, template_catalog_db,
     video_montage_skills_catalog, visual_research_skills_catalog,
+    workflow_delivery_skills_catalog,
 };
 use crate::project_media_paths::ProjectMediaPaths;
 use serde_json::{Map, Value, json};
@@ -1290,6 +1291,7 @@ fn load_merged_skills() -> Value {
         (SkillSection::VideoMontage, video_montage_skills_catalog()),
         (SkillSection::Audio, audio_skills_catalog()),
         (SkillSection::VisualResearch, visual_research_skills_catalog()),
+        (SkillSection::WorkflowDelivery, workflow_delivery_skills_catalog()),
     ];
     let result: Vec<Value> = sections
         .into_iter()

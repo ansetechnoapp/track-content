@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use super::{
     Composition, MotionSkillItem, SkillCatalogsState, SkillSection,
     audio_skills_catalog, load_skill_catalogs, motion_skills_catalog, save_skill_catalogs,
-    video_montage_skills_catalog, visual_research_skills_catalog,
+    video_montage_skills_catalog, visual_research_skills_catalog, workflow_delivery_skills_catalog,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -14,6 +14,8 @@ pub(crate) struct SkillInput {
     pub summary_fr: String,
     pub intent_fr: String,
     pub use_when_fr: String,
+    pub not_when_fr: String,
+    pub entry_command: String,
     pub prompt_template_fr: String,
     pub markdown_guide: String,
 }
@@ -31,6 +33,7 @@ pub(crate) fn base_skills_for_section(section: SkillSection) -> Vec<MotionSkillI
         SkillSection::VideoMontage => video_montage_skills_catalog(),
         SkillSection::Audio => audio_skills_catalog(),
         SkillSection::VisualResearch => visual_research_skills_catalog(),
+        SkillSection::WorkflowDelivery => workflow_delivery_skills_catalog(),
     }
 }
 
@@ -40,8 +43,9 @@ pub(crate) fn parse_section(value: &str) -> Result<SkillSection, String> {
         "video_montage" => Ok(SkillSection::VideoMontage),
         "audio" => Ok(SkillSection::Audio),
         "visual_research" => Ok(SkillSection::VisualResearch),
+        "workflow_delivery" => Ok(SkillSection::WorkflowDelivery),
         _ => Err(
-            "Section inconnue : text_motion, video_montage, audio ou visual_research.".into(),
+            "Section inconnue : text_motion, video_montage, audio, visual_research ou workflow_delivery.".into(),
         ),
     }
 }
@@ -92,6 +96,12 @@ pub(crate) fn validate_skill_input(input: &SkillInput) -> Result<(), String> {
             ));
         }
     }
+    if input.not_when_fr.chars().count() > 20_000 {
+        return Err("Le champ not_when_fr du skill est limité à 20 000 caractères.".into());
+    }
+    if input.entry_command.chars().count() > 500 {
+        return Err("Le champ entry_command du skill est limité à 500 caractères.".into());
+    }
     if input.markdown_guide.chars().count() > 60_000 {
         return Err("Le guide Markdown du skill est limité à 60 000 caractères.".into());
     }
@@ -105,6 +115,8 @@ pub(crate) fn motion_skill_from_input(id: String, input: &SkillInput) -> MotionS
         summary_fr: input.summary_fr.trim().to_owned(),
         intent_fr: input.intent_fr.trim().to_owned(),
         use_when_fr: input.use_when_fr.trim().to_owned(),
+        not_when_fr: input.not_when_fr.trim().to_owned(),
+        entry_command: input.entry_command.trim().to_owned(),
         prompt_template_fr: input.prompt_template_fr.trim().to_owned(),
         markdown_guide: input.markdown_guide.trim().to_owned(),
         json_filename: format!("{id}.json"),
@@ -149,6 +161,7 @@ pub(crate) fn new_skill_id(
                 SkillSection::VideoMontage,
                 SkillSection::Audio,
                 SkillSection::VisualResearch,
+                SkillSection::WorkflowDelivery,
             ]
             .iter()
             .any(|section| {
@@ -399,6 +412,9 @@ pub(crate) fn build_skill_copy_prompt(
         SkillSection::VisualResearch => {
             visual_research_skill_copy_prompt(skill, target, project_id, playhead_us, composition)
         }
+        SkillSection::WorkflowDelivery => {
+            workflow_delivery_skill_copy_prompt(skill, target, project_id, playhead_us, composition)
+        }
     }
 }
 
@@ -438,6 +454,47 @@ pub(crate) fn text_motion_skill_copy_prompt(
             total_s,
             skill.md_filename,
             playhead_s,
+        )
+    };
+    append_user_managed_skill_definition(&mut prompt, skill);
+    prompt
+}
+
+pub(crate) fn workflow_delivery_skill_copy_prompt(
+    skill: &MotionSkillItem,
+    _target: &SkillTargetContext,
+    project_id: &str,
+    playhead_us: i64,
+    composition: &Composition,
+) -> String {
+    let mut prompt = {
+        let playhead_s = playhead_us.max(0) as f64 / 1_000_000.0;
+        let total_s = composition.duration_us() as f64 / 1_000_000.0;
+        format!(
+            "### Demande de Skill Gouvernance & Livraison\n\
+             - **Projet** : `{}`\n\
+             - **Composition** : `{}` (révision `{}`)\n\
+             - **Skill demandé** : {} (`{}`)\n\
+             - **Catégorie** : {}\n\
+             - **Fiche Studio** : `native/track-content-desktop/resources/editing-studio/workflow-skills/{}`\n\
+             - **Fichier paramètres** : `native/track-content-desktop/resources/editing-studio/workflow-skills/{}`\n\
+             - **Position curseur** : {:.2} s (durée totale : {:.2} s)\n\n\
+             **Directives pour l'agent** :\n\
+             1. Consulter la fiche Studio `native/track-content-desktop/resources/editing-studio/workflow-skills/{}`.\n\
+             2. {}\n\
+             3. Respecter les garde-fous qualité, droits d'auteur et budget de session.",
+            project_id,
+            composition.composition_id,
+            composition.revision,
+            skill.name_fr,
+            skill.id,
+            skill.category_fr,
+            skill.md_filename,
+            skill.json_filename,
+            playhead_s,
+            total_s,
+            skill.md_filename,
+            skill.prompt_template_fr,
         )
     };
     append_user_managed_skill_definition(&mut prompt, skill);
@@ -573,6 +630,7 @@ pub(crate) fn video_montage_skill_copy_prompt(
     prompt
 }
 
+
 pub(crate) fn audio_skill_copy_prompt(
     skill: &MotionSkillItem,
     target: &SkillTargetContext,
@@ -701,6 +759,7 @@ pub(crate) fn audio_skill_copy_prompt(
     prompt
 }
 
+
 pub(crate) fn visual_research_skill_copy_prompt(
     skill: &MotionSkillItem,
     _target: &SkillTargetContext,
@@ -743,12 +802,19 @@ pub(crate) fn visual_research_skill_copy_prompt(
     prompt
 }
 
+
 pub(crate) fn append_user_managed_skill_definition(prompt: &mut String, skill: &MotionSkillItem) {
     if !skill.is_user_managed {
         return;
     }
 
-    for directory in ["skills", "video-skills", "audio-skills", "visual-skills"] {
+    for directory in [
+        "skills",
+        "video-skills",
+        "audio-skills",
+        "visual-skills",
+        "workflow-skills",
+    ] {
         let guide_path = format!(
             "`native/track-content-desktop/resources/editing-studio/{directory}/{}`",
             skill.md_filename
@@ -775,6 +841,15 @@ pub(crate) fn append_user_managed_skill_definition(prompt: &mut String, skill: &
     prompt.push_str(&skill.summary_fr);
     prompt.push_str("\n\n**Quand l'utiliser**\n");
     prompt.push_str(&skill.use_when_fr);
+    if !skill.not_when_fr.trim().is_empty() {
+        prompt.push_str("\n\n**Quand ne pas l'utiliser**\n");
+        prompt.push_str(skill.not_when_fr.trim());
+    }
+    if !skill.entry_command.trim().is_empty() {
+        prompt.push_str("\n\n**Commande CLI d'entrée**\n`");
+        prompt.push_str(skill.entry_command.trim());
+        prompt.push('`');
+    }
     prompt.push_str("\n\n");
     prompt.push_str("**Intention**\n");
     prompt.push_str(&skill.intent_fr);
@@ -795,6 +870,8 @@ mod tests {
             summary_fr: "Résumé".into(),
             intent_fr: "Intention".into(),
             use_when_fr: "Quand".into(),
+            not_when_fr: String::new(),
+            entry_command: String::new(),
             prompt_template_fr: "Prompt".into(),
             markdown_guide: "Guide".into(),
         }
@@ -824,6 +901,7 @@ mod tests {
             SkillSection::VideoMontage,
             SkillSection::Audio,
             SkillSection::VisualResearch,
+            SkillSection::WorkflowDelivery,
         ] {
             assert!(!base_skills_for_section(section).is_empty());
             if section != SkillSection::Audio {
@@ -845,6 +923,10 @@ mod tests {
             parse_section("visual_research").unwrap(),
             SkillSection::VisualResearch
         );
+        assert_eq!(
+            parse_section("workflow_delivery").unwrap(),
+            SkillSection::WorkflowDelivery
+        );
     }
 
     #[test]
@@ -854,6 +936,7 @@ mod tests {
             SkillSection::VideoMontage,
             SkillSection::Audio,
             SkillSection::VisualResearch,
+            SkillSection::WorkflowDelivery,
         ] {
             let mut catalogs = SkillCatalogsState::default();
             let created = create_skill_in(&mut catalogs, section, &sample_input("Mon skill"))
@@ -909,6 +992,7 @@ mod tests {
             SkillSection::VideoMontage,
             SkillSection::Audio,
             SkillSection::VisualResearch,
+            SkillSection::WorkflowDelivery,
         ] {
             let mut catalogs = SkillCatalogsState::default();
             let mut deleted = BTreeSet::new();

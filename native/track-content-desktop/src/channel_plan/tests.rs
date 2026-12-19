@@ -645,6 +645,6 @@ fn monetization_plan_guards_hook_slot_and_seeds_launch_only_when_enabled() {
     assert!(seed
         .allowed_commands_add
         .iter()
-        .any(|c| c == "editing-studio skills show video_montage organic_affiliate_sponsor_slot"));
+        .any(|c| c == "editing-studio skills show workflow_delivery organic_affiliate_sponsor_slot"));
     let _ = std::fs::remove_dir_all(&_root);
 }

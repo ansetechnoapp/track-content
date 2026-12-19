@@ -1,0 +1,15 @@
+{
+  "id": "webgl2_transitions_luts_grade",
+  "name_fr": "Transitions WebGL 2, LUTs & Étalonnage",
+  "category_fr": "Transitions & Étalonnage",
+  "summary_fr": "Applique des transitions WebGL 2, des LUTs colorimétriques, des calques d'ajustement et valide l'IR Visual FX.",
+  "intent_fr": "Uniformiser la colorimétrie et dynamiser les raccords entre plans via le pipeline WebGL 2 natif déterministe.",
+  "use_when_fr": "Lorsqu'il faut unifier l'étalonnage de plusieurs plans, poser une LUT, créer un calque d'ajustement global ou ajouter une transition WebGL 2.",
+  "not_when_fr": "Ne pas utiliser pour un raccord narratif par mouvement ou forme sans effet shader (utiliser match_cut_transition) ni pour un recadrage vertical (utiliser subject_mask_behind_reframe).",
+  "entry_command": "editing-studio transitions set",
+  "files": [
+    "webgl2_transitions_luts_grade.json",
+    "webgl2_transitions_luts_grade.md"
+  ],
+  "prompt_template_fr": "Appliquer les transitions WebGL 2 et l'étalonnage LUT/calque d'ajustement, puis valider le graphe Visual FX IR avant rendu."
+}

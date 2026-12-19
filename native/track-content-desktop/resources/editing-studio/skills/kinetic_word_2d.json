@@ -9,5 +9,7 @@
     "json": "kinetic_word_2d.json",
     "md": "kinetic_word_2d.md"
   },
-  "prompt_template_fr": "Applique le skill motion design 'Mot cinétique 2D' sur le passage sélectionné et crée une proposition éditable. Préserve les textes approuvés; ne remplace un clip que si demandé ou si un doublon est confirmé. Ajoute une variante seulement si elle est demandée ou utile à une comparaison."
+  "prompt_template_fr": "Applique le skill motion design 'Mot cinétique 2D' sur le passage sélectionné et crée une proposition éditable. Préserve les textes approuvés; ne remplace un clip que si demandé ou si un doublon est confirmé. Ajoute une variante seulement si elle est demandée ou utile à une comparaison.",
+  "not_when_fr": "Ne pas utiliser pour une fiche explicative multi-lignes (utiliser framed_card) ni une scène 2.5D complète (utiliser stage_director_25d_worlds).",
+  "entry_command": "editing-studio motion"
 }

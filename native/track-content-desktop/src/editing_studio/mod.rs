@@ -48,6 +48,8 @@ mod script_visuals_store;
 mod script_visuals_transfer;
 pub(crate) mod skill_catalog;
 mod skills_edit;
+pub(crate) mod skills_export;
+pub(crate) use skills_export::sync_agent_standard_skills;
 pub mod intelli_search;
 pub mod retention_audit;
 pub mod review_live;
@@ -94,6 +96,8 @@ pub mod video_capture;
 pub mod visual_fx_ir;
 mod video_montage_skills;
 mod visual_research_skills;
+mod workflow_delivery_skills;
+pub(crate) use workflow_delivery_skills::workflow_delivery_skills_catalog;
 mod workspace;
 
 pub(crate) fn unpack_quiz_clip_in_composition(

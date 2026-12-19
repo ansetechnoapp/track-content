@@ -6,17 +6,19 @@ use super::{MAX_REQUEST_BYTES, SCHEMA_VERSION, print_json, read_json};
 use crate::editing_studio::{
     Composition, SkillInput, SkillSection, SkillTargetContext, StudioStore, build_skill_copy_prompt,
     create_skill, hard_delete_skill, list_skills_section, parse_section, restore_all_skills,
-    soft_delete_skill, update_skill,
+    soft_delete_skill, sync_agent_standard_skills, update_skill,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::path::Path;
 
 pub const COMMANDS: &[&str] = &[
-    "editing-studio skills list [text_motion|video_montage|audio|visual_research]",
+    "editing-studio skills list [text_motion|video_montage|audio|visual_research|workflow_delivery]",
     "editing-studio skills show <section> <skill-id>",
     "editing-studio skills render-prompt <request.json>",
     "editing-studio skills edit <request.json>",
     "editing-studio skills delete <section> <skill-id> [--confirm]",
+    "editing-studio skills sync-agent-standard [--dry-run] [--section <section>] [--out-dir <dir>]",
 ];
 
 #[derive(Debug, Deserialize)]
@@ -53,6 +55,10 @@ struct SkillRequestInput {
     summary_fr: String,
     intent_fr: String,
     use_when_fr: String,
+    #[serde(default)]
+    not_when_fr: String,
+    #[serde(default)]
+    entry_command: String,
     prompt_template_fr: String,
     #[serde(default)]
     markdown_guide: String,
@@ -66,6 +72,8 @@ impl From<SkillRequestInput> for SkillInput {
             summary_fr: input.summary_fr,
             intent_fr: input.intent_fr,
             use_when_fr: input.use_when_fr,
+            not_when_fr: input.not_when_fr,
+            entry_command: input.entry_command,
             prompt_template_fr: input.prompt_template_fr,
             markdown_guide: input.markdown_guide,
         }
@@ -95,6 +103,7 @@ pub fn list(section: Option<&str>) -> Result<(), String> {
             SkillSection::VideoMontage,
             SkillSection::Audio,
             SkillSection::VisualResearch,
+            SkillSection::WorkflowDelivery,
         ],
     };
     let mut entries = Vec::new();
@@ -263,6 +272,20 @@ pub fn delete(section: &str, skill_id: &str, confirmed: bool) -> Result<(), Stri
     }))
 }
 
+pub fn sync_agent_standard(
+    dry_run: bool,
+    section: Option<&str>,
+    out_dir: Option<&str>,
+) -> Result<(), String> {
+    let section_filter = section.map(parse_section).transpose()?;
+    let report = sync_agent_standard_skills(dry_run, section_filter, out_dir.map(Path::new))?;
+    print_json(&json!({
+        "schema_version": SCHEMA_VERSION,
+        "read_only": dry_run,
+        "report": report,
+    }))
+}
+
 fn find_composition(project_id: &str, composition_id: &str) -> Result<Composition, String> {
     if project_id.trim().is_empty() || composition_id.trim().is_empty() {
         return Err("project_id et composition_id sont obligatoires.".into());
@@ -280,6 +303,7 @@ fn section_key(section: SkillSection) -> &'static str {
         SkillSection::VideoMontage => "video_montage",
         SkillSection::Audio => "audio",
         SkillSection::VisualResearch => "visual_research",
+        SkillSection::WorkflowDelivery => "workflow_delivery",
     }
 }
 
@@ -290,6 +314,8 @@ fn skill_input_from(input: &SkillRequestInput) -> SkillInput {
         summary_fr: input.summary_fr.clone(),
         intent_fr: input.intent_fr.clone(),
         use_when_fr: input.use_when_fr.clone(),
+        not_when_fr: input.not_when_fr.clone(),
+        entry_command: input.entry_command.clone(),
         prompt_template_fr: input.prompt_template_fr.clone(),
         markdown_guide: input.markdown_guide.clone(),
     }
@@ -323,6 +349,7 @@ mod tests {
             SkillSection::VideoMontage,
             SkillSection::Audio,
             SkillSection::VisualResearch,
+            SkillSection::WorkflowDelivery,
         ] {
             assert_eq!(parse_section(section_key(section)).unwrap(), section);
         }

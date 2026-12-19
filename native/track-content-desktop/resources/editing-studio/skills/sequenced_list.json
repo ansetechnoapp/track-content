@@ -9,5 +9,7 @@
     "json": "sequenced_list.json",
     "md": "sequenced_list.md"
   },
-  "prompt_template_fr": "Applique le skill motion design 'Liste séquencée' sur le passage avec les points énoncés. Répartis l'apparition sur la durée du passage dans la timeline."
+  "prompt_template_fr": "Applique le skill motion design 'Liste séquencée' sur le passage avec les points énoncés. Répartis l'apparition sur la durée du passage dans la timeline.",
+  "not_when_fr": "Ne pas utiliser pour un titre unique d'ouverture (utiliser split_screen_title ou kinetic_word_2d).",
+  "entry_command": "editing-studio motion"
 }

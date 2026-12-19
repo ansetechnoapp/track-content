@@ -1,0 +1,15 @@
+{
+  "id": "stage_director_25d_worlds",
+  "name_fr": "Mise en scène 2.5D & Worlds",
+  "category_fr": "Scène 2.5D & Worlds",
+  "summary_fr": "Orchestre une scène 2.5D native avec monde 3D/parallaxe, caméra animée, personnage riggé, lumières et plans composés.",
+  "intent_fr": "Construire des plans 2.5D immersifs et réutilisables sans moteur 3D externe en pilotant le Stage Director natif.",
+  "use_when_fr": "Lorsque la scène nécessite de la profondeur 2.5D, un décor World, un mouvement de caméra, un personnage riggé ou un éclairage dynamique.",
+  "not_when_fr": "Ne pas utiliser pour un simple titre typographique 2D (utiliser kinetic_word_2d ou framed_card) ni pour un montage cut/B-roll classique (utiliser broll_insert).",
+  "entry_command": "editing-studio stage compose-shot",
+  "files": [
+    "stage_director_25d_worlds.json",
+    "stage_director_25d_worlds.md"
+  ],
+  "prompt_template_fr": "Appliquer la mise en scène 2.5D native : sélectionner un World, cadrer la caméra, ajuster le rig personnage et composer le plan avec éclairage cohérent."
+}

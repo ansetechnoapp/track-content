@@ -9,5 +9,7 @@
     "json": "audio_normalization_lufs.json",
     "md": "audio_normalization_lufs.md"
   },
-  "prompt_template_fr": "Applique le skill 'Normalisation sonore LUFS (EBU R128)' : mesure le mix complet et relève la cible de livraison si elle est fournie. Ajuste uniquement avec les contrôles disponibles, puis vérifie loudness intégré et true peak. Si aucune cible n'est connue, rapporte les mesures sans imposer de niveau ni ajouter de compresseur ou limiteur absent du Studio."
+  "prompt_template_fr": "Applique le skill 'Normalisation sonore LUFS (EBU R128)' : mesure le mix complet et relève la cible de livraison si elle est fournie. Ajuste uniquement avec les contrôles disponibles, puis vérifie loudness intégré et true peak. Si aucune cible n'est connue, rapporte les mesures sans imposer de niveau ni ajouter de compresseur ou limiteur absent du Studio.",
+  "not_when_fr": "Ne pas utiliser pour baisser dynamiquement la musique sous la voix (utiliser audio_ducking_auto).",
+  "entry_command": "editing-studio timeline"
 }

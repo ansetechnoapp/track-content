@@ -1,0 +1,15 @@
+{
+  "id": "ypp_retention_anti_slop_audit",
+  "name_fr": "Audit Rétention & Anti-Slop YPP",
+  "category_fr": "Gouvernance & Qualité",
+  "summary_fr": "Audite le Hook 0–30 s, le rythme anti-image fixe, les droits d'auteur et la conformité YPP avant livraison.",
+  "intent_fr": "Garantir zéro rejet YPP/copyright et une rétention soutenue dès les 30 premières secondes sans contournement externe.",
+  "use_when_fr": "Avant tout export final ou publication YouTube pour valider la rétention, les licences médias et la divulgation synthétique.",
+  "not_when_fr": "Ne pas utiliser pour éditer des coupes ou transitions (utiliser jump_cut_silence ou webgl2_transitions_luts_grade).",
+  "entry_command": "editing-studio retention audit",
+  "files": [
+    "ypp_retention_anti_slop_audit.json",
+    "ypp_retention_anti_slop_audit.md"
+  ],
+  "prompt_template_fr": "Exécuter l'audit rétention (Hook 0-30 s, contact-sheet, max_static_span_sec) et l'audit copyright (blocker_count == 0) avant livraison."
+}

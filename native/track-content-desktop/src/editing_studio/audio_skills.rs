@@ -35,6 +35,10 @@ struct RawSkillJson {
     summary_fr: String,
     intent_fr: String,
     use_when_fr: String,
+    #[serde(default)]
+    not_when_fr: String,
+    #[serde(default)]
+    entry_command: String,
     prompt_template_fr: String,
 }
 
@@ -81,6 +85,8 @@ pub(crate) fn audio_skills_catalog() -> Vec<MotionSkillItem> {
                 summary_fr: raw.summary_fr,
                 intent_fr: raw.intent_fr,
                 use_when_fr: raw.use_when_fr,
+                not_when_fr: raw.not_when_fr,
+                entry_command: raw.entry_command,
                 prompt_template_fr: raw.prompt_template_fr,
                 markdown_guide: md_str.to_string(),
                 json_filename: json_name.to_string(),
@@ -110,6 +116,8 @@ pub(crate) fn audio_skills_catalog() -> Vec<MotionSkillItem> {
                             summary_fr: raw.summary_fr,
                             intent_fr: raw.intent_fr,
                             use_when_fr: raw.use_when_fr,
+                            not_when_fr: raw.not_when_fr,
+                            entry_command: raw.entry_command,
                             prompt_template_fr: raw.prompt_template_fr,
                             markdown_guide: md_content,
                             json_filename: format!("{stem}.json"),

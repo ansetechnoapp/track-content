@@ -280,6 +280,10 @@ pub struct GlobalSkillHintDigest {
     pub title: String,
     pub summary: String,
     pub use_when: String,
+    #[serde(default)]
+    pub not_when: String,
+    #[serde(default)]
+    pub entry_command: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -2,6 +2,7 @@ use super::{Category, CommandDescriptor, Domain, HumanGate, RiskLevel, Surface};
 use crate::editing_studio::{
     SkillSection, audio_skills_catalog, load_skill_catalogs, motion_skills_catalog,
     video_montage_skills_catalog, visual_research_skills_catalog,
+    workflow_delivery_skills_catalog,
 };
 use crate::tool_catalog::{MODULES, available_script_ids};
 
@@ -147,11 +148,14 @@ pub fn script_and_skill_commands() -> Vec<CommandDescriptor> {
         let audio = catalogs.merge(SkillSection::Audio, audio_skills_catalog());
         let visual_research =
             catalogs.merge(SkillSection::VisualResearch, visual_research_skills_catalog());
+        let workflow_delivery =
+            catalogs.merge(SkillSection::WorkflowDelivery, workflow_delivery_skills_catalog());
         let sections = [
             ("text_motion", Domain::TextAudio, &text_motion),
             ("video_montage", Domain::Montage, &video_montage),
             ("audio", Domain::AudioTts, &audio),
             ("visual_research", Domain::Visuals, &visual_research),
+            ("workflow_delivery", Domain::Montage, &workflow_delivery),
         ];
         for (section_slug, domain, skills) in sections {
             for skill in skills {
