@@ -40,6 +40,10 @@ interface FrameReviewCacheEntry {
 
 export class FrameReviewStore {
   rightTab = $state<FrameReviewRightTab>('timeline_images');
+  designMode = $state(false);
+  openDesignMode() {
+    this.designMode = true;
+  }
   board = $state<DesignBoard | null>(null);
   comments = $state<DesignComment[]>([]);
   staleCache = $state(false);

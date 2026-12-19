@@ -1,6 +1,9 @@
 <script lang="ts">
   import Icon from '../../Icon.svelte';
   import { studio } from '../../../lib/studio.svelte';
+  import { app } from '../../../lib/state.svelte';
+  import { frameReview } from '../../../lib/frameReviewStore.svelte';
+  import { frameDesign } from '../../../lib/frameDesignStore.svelte';
   import { studioLiveSync } from '../../../lib/studioLiveSync.svelte';
   import {
     framingModeForClip,
@@ -261,6 +264,24 @@
         </div>
       {/if}
     </div>
+
+    <button
+      type="button"
+      class="stage-combo"
+      title="Figer l'instant t courant et ouvrir Frame & Design"
+      onclick={() => {
+        if (studio.playing) studio.togglePlay();
+        const pid = app.activeProject.projectId;
+        const cid = studio.activeCompId || 'main';
+        if (pid) {
+          void frameDesign.openAtTimecode(pid, cid, studio.playheadUs / 1_000_000);
+        }
+        frameReview.designMode = true;
+        app.openStudioView('frame_review');
+      }}
+    >
+      Instant t → Design
+    </button>
 
     <div class="stage-pop-anchor">
       <button

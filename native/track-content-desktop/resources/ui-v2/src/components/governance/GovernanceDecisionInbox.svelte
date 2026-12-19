@@ -267,6 +267,8 @@
 {:else}
   <div
     class={compact ? 'gov-compact-inbox' : 'gov-split'}
+    role="region"
+    aria-label="Boîte de décisions"
     onkeydown={compact
       ? (e) => {
           if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') handleKeydown(e, true);

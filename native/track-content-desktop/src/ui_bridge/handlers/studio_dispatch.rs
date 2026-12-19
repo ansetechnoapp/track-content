@@ -5,7 +5,7 @@ use crate::ui_bridge::{
     motion,
     protocol::PushEvent,
     render_controller, studio_assets, studio_audio, studio_catalog, studio_comparison, studio_data,
-    studio_frame_review, studio_motion_ops, studio_rhythm, studio_stage_ops, studio_text_audio,
+    studio_frame_review, studio_frame_studio, studio_motion_ops, studio_rhythm, studio_stage_ops, studio_text_audio,
     studio_timeline_ops, studio_video_review, studio_visuals, studio_voice, studio_x4_ops,
     studio_x5_ops, studio_x6_ops, studio_x7_ops, workspace_data,
 };
@@ -69,6 +69,13 @@ pub(super) fn dispatch(
         }
         m if m.starts_with("studio.catalog.") || m.starts_with("studio.subprojects.") => {
             if let Some(res) = studio_catalog::dispatch(m, pid, params, events) {
+                res
+            } else {
+                return None;
+            }
+        }
+        m if m.starts_with("studio.frame_studio.") => {
+            if let Some(res) = studio_frame_studio::dispatch(m, pid, params, events) {
                 res
             } else {
                 return None;

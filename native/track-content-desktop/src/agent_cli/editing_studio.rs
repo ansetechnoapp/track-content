@@ -21,6 +21,7 @@ mod recap;
 mod script_visuals;
 mod skills;
 pub mod stage_director;
+pub mod frame_studio;
 mod template;
 mod text_audio;
 mod timeline;

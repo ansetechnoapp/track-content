@@ -99,6 +99,11 @@ fn is_read_only(method: &str) -> bool {
         "studio.captions.probe",
         "studio.copyright.audit",
         "studio.transcript.list",
+        "studio.frame_studio.probe",
+        "studio.frame_studio.get",
+        "studio.frame_studio.list",
+        "studio.frame_studio.inspect",
+        "studio.frame_studio.components",
     ];
     READ_METHODS.contains(&method)
         || method.starts_with("studio.player.")

@@ -27,6 +27,7 @@ pub mod proxies;
 mod composition_store;
 mod creative_system;
 mod design;
+pub mod frame_studio;
 pub mod image_sequencer;
 mod media;
 mod motion_template_builder;

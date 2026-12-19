@@ -84,6 +84,9 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         return desktop::dispatch(&args[1..]);
     }
     match args {
+        [command, group, sub, rest @ ..] if command == "editing-studio" && group == "frame-studio" => {
+            editing_studio::frame_studio::run(sub, rest)
+        }
         [command, rest @ ..] if command == "creators" => creators::dispatch(rest),
         [command, rest @ ..] if command == "autopilot" => autopilot::dispatch(rest),
         [command, rest @ ..] if command == "niche-forge" => niche_forge::dispatch(rest),

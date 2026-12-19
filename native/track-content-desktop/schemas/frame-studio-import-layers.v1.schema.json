@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/frame-studio-import-layers.v1.schema.json",
+  "title": "FrameStudioImportLayersRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["docId"],
+  "properties": {
+    "docId": { "type": "string", "minLength": 1 },
+    "cleanPlatePath": { "type": "string" },
+    "autoChromaKey": { "type": "boolean", "default": false },
+    "chromaHex": { "type": "string" },
+    "tolerance": { "type": "number", "minimum": 0, "maximum": 255 },
+    "layers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path"],
+        "properties": {
+          "name": { "type": "string" },
+          "path": { "type": "string", "minLength": 1 },
+          "role": { "type": "string", "enum": ["background", "prop", "character", "title"] },
+          "kind": { "type": "string" },
+          "zDepth": { "type": "number", "minimum": -1, "maximum": 1 },
+          "behindCharacters": { "type": "boolean" }
+        }
+      }
+    },
+    "dryRun": { "type": "boolean", "default": false }
+  }
+}

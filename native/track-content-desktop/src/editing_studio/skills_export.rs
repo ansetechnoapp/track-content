@@ -279,8 +279,8 @@ mod tests {
         .unwrap();
 
         assert!(report.dry_run);
-        assert_eq!(report.total_exported, 34);
-        assert_eq!(report.written, 34);
+        assert_eq!(report.total_exported, 35);
+        assert_eq!(report.written, 35);
         assert_eq!(report.unchanged, 0);
         assert!(!out_dir.exists());
     }
@@ -299,8 +299,8 @@ mod tests {
             &out_dir,
         )
         .unwrap();
-        assert_eq!(first.total_exported, 34);
-        assert_eq!(first.written, 34);
+        assert_eq!(first.total_exported, 35);
+        assert_eq!(first.written, 35);
         assert_eq!(first.unchanged, 0);
 
         let sample_md = std::fs::read_to_string(
@@ -322,9 +322,9 @@ mod tests {
             &out_dir,
         )
         .unwrap();
-        assert_eq!(second.total_exported, 34);
+        assert_eq!(second.total_exported, 35);
         assert_eq!(second.written, 0);
-        assert_eq!(second.unchanged, 34);
+        assert_eq!(second.unchanged, 35);
 
         let _ = std::fs::remove_dir_all(&out_dir);
     }

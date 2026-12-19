@@ -17,7 +17,7 @@ export const STUDIO_VIEWS: StudioView[] = [
   { id: 'script_visuals', label: 'Visuels', icon: 'media', detail: 'Recherche · correspondance · synchronisation' },
   { id: 'rhythm', label: 'Rythme', icon: 'timeline', detail: 'Habillage B-roll · teaser · séquenceur d’images' },
   { id: 'code_artefacts', label: 'Code & Artefacts', icon: 'terminal', detail: 'Code de fabrication & hygiène disque' },
-  { id: 'frame_review', label: 'Frame sélectionnée', icon: 'frame', detail: 'Direction · commentaires' },
+  { id: 'frame_review', label: 'Frame & Design', icon: 'frame', detail: 'Atelier t · retouche · miniatures' },
   { id: 'video_review', label: 'Lecteur vidéo', icon: 'play', detail: 'Lecture · revue' },
 ];
 

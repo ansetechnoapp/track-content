@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/frame-studio-materialize.v1.schema.json",
+  "title": "FrameStudioMaterializeRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["docId"],
+  "properties": {
+    "docId": { "type": "string", "minLength": 1 },
+    "durationSec": { "type": "number", "minimum": 0.5, "maximum": 60.0, "default": 4.5 },
+    "startTimecodeSec": { "type": "number", "minimum": 0.0 },
+    "cameraPreset": {
+      "type": "string",
+      "enum": ["parallax_push_in", "parallax_drift_lr", "rack_focus_subject", "dramatic_reveal", "static_clean"],
+      "default": "parallax_push_in"
+    },
+    "asSubproject": { "type": "boolean", "default": true },
+    "subprojectName": { "type": "string" },
+    "dryRun": { "type": "boolean", "default": false }
+  }
+}

@@ -2,7 +2,9 @@
   import { untrack } from 'svelte';
   import StudioTimelineStrip from '../StudioTimelineStrip.svelte';
   import FrameReviewThumbnailComposer from './FrameReviewThumbnailComposer.svelte';
+  import FrameDesignStudioWorkspace from '../frame-design/FrameDesignStudioWorkspace.svelte';
   import { frameReview } from '../../../lib/frameReviewStore.svelte';
+  import { frameDesign } from '../../../lib/frameDesignStore.svelte';
   import { app } from '../../../lib/state.svelte';
   import { studio } from '../../../lib/studio.svelte';
   import { bridge } from '../../../lib/ipc';
@@ -22,16 +24,18 @@
     frameReview.timelineTracks.reduce((count, track) => count + track.image_count, 0),
   );
 
-  const activeThumbnailSource = $derived.by((): { url: string | null; label: string } => {
+  const activeThumbnailSource = $derived.by((): { url: string | null; localPath: string | null; label: string } => {
     if (frameReview.rightTab === 'timeline_images' && frameReview.selectedTimelineItem) {
       return {
         url: previewUrl(frameReview.selectedTimelineItem.asset_path),
+        localPath: frameReview.selectedTimelineItem.asset_path,
         label: frameReview.selectedTimelineItem.asset_name,
       };
     }
     if (frameReview.rightTab === 'design_board' && frameReview.selectedRevision?.image_available) {
       return {
         url: previewUrl(frameReview.selectedRevision.relative_path),
+        localPath: frameReview.selectedRevision.relative_path,
         label: `Conception v${frameReview.selectedRevision.revision_number}`,
       };
     }
@@ -40,11 +44,12 @@
       if (cap) {
         return {
           url: previewUrl(cap.file_path),
+          localPath: cap.file_path,
           label: `Capture ${cap.timecode_str}`,
         };
       }
     }
-    return { url: null, label: '' };
+    return { url: null, localPath: null, label: '' };
   });
 
   $effect(() => {
@@ -155,9 +160,12 @@
     <div class="error-banner">{frameReview.error}</div>
   {/if}
 
-  {#if frameReview.thumbnailMode}
+  {#if frameReview.designMode}
+    <FrameDesignStudioWorkspace onClose={() => (frameReview.designMode = false)} />
+  {:else if frameReview.thumbnailMode}
     <FrameReviewThumbnailComposer
       sourceImageUrl={activeThumbnailSource.url}
+      sourceLocalPath={activeThumbnailSource.localPath}
       sourceLabel={activeThumbnailSource.label}
       onClose={() => (frameReview.thumbnailMode = false)}
     />
@@ -186,6 +194,47 @@
                 <span class="meta-inline">{frameReview.captureFrames[frameReview.selectedCaptureIndex]?.timecode_str ?? ''}</span>
               {/if}
             {/if}
+            <button
+              type="button"
+              class="btn sm"
+              title="Retoucher l'image sélectionnée dans l'Atelier Instant t"
+              onclick={() => {
+                frameReview.thumbnailMode = false;
+                frameReview.designMode = true;
+                const pid = app.activeProject.projectId;
+                const cid = studio.activeCompId || 'main';
+                if (pid) {
+                  void frameDesign.openAtTimecode(
+                    pid,
+                    cid,
+                    studio.playheadUs / 1_000_000,
+                    activeThumbnailSource.localPath ?? undefined,
+                  );
+                }
+              }}
+            >
+              Retoucher dans l'Atelier
+            </button>
+            <button
+              type="button"
+              class="btn sm"
+              class:primary={frameReview.designMode}
+              title="Ouvrir l'Atelier Instant t (Frame & Design 2.5D)"
+              onclick={() => {
+                frameReview.thumbnailMode = false;
+                frameReview.designMode = true;
+                if (app.activeProject.projectId && !frameDesign.activeDoc) {
+                  void frameDesign.openAtTimecode(
+                    app.activeProject.projectId,
+                    studio.activeCompId || 'main',
+                    studio.playheadUs / 1_000_000,
+                    activeThumbnailSource.localPath ?? undefined,
+                  );
+                }
+              }}
+            >
+              Atelier Instant t
+            </button>
             <button
               type="button"
               class="btn sm"

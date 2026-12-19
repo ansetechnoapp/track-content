@@ -45,6 +45,11 @@ const SKILL_MATCH_CUT_TRANSITION_JSON: &str =
 const SKILL_MATCH_CUT_TRANSITION_MD: &str =
     include_str!("../../resources/editing-studio/video-skills/match_cut_transition.md");
 
+const SKILL_FRAME_DESIGN_PARALLAX_JSON: &str =
+    include_str!("../../resources/editing-studio/video-skills/frame_design_parallax_studio.json");
+const SKILL_FRAME_DESIGN_PARALLAX_MD: &str =
+    include_str!("../../resources/editing-studio/video-skills/frame_design_parallax_studio.md");
+
 #[derive(Deserialize)]
 struct RawSkillJson {
     id: String,
@@ -116,6 +121,12 @@ pub(crate) fn video_montage_skills_catalog() -> Vec<MotionSkillItem> {
             "match_cut_transition.json",
             "match_cut_transition.md",
         ),
+        (
+            SKILL_FRAME_DESIGN_PARALLAX_JSON,
+            SKILL_FRAME_DESIGN_PARALLAX_MD,
+            "frame_design_parallax_studio.json",
+            "frame_design_parallax_studio.md",
+        ),
     ];
     let mut skills = Vec::new();
     for (json_str, md_str, json_name, md_name) in embedded {
@@ -180,7 +191,7 @@ mod video_montage_skills_tests {
     #[test]
     fn video_montage_skills_catalog_loads_all_skills() {
         let skills = video_montage_skills_catalog();
-        assert_eq!(skills.len(), 9);
+        assert_eq!(skills.len(), 10);
 
         let jump_cut = skills
             .iter()

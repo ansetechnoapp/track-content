@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/frame-studio-decompose.v1.schema.json",
+  "title": "FrameStudioDecomposeRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["docId"],
+  "properties": {
+    "docId": { "type": "string", "minLength": 1 },
+    "strategy": {
+      "type": "string",
+      "enum": ["native_rust", "google_flow_cef", "gemini_vision_free", "gemini_image_paid", "layered_rest"],
+      "default": "native_rust"
+    },
+    "nativeMode": {
+      "type": "string",
+      "enum": ["chroma_wand", "mask_box", "polygon"],
+      "default": "mask_box"
+    },
+    "chromaHex": { "type": "string" },
+    "tolerance": { "type": "number", "minimum": 0, "maximum": 255 },
+    "featherPx": { "type": "integer", "minimum": 0, "maximum": 64 },
+    "subjectBboxNorm": {
+      "type": "array",
+      "items": { "type": "number", "minimum": 0, "maximum": 1 },
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "polygonNorm": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": { "type": "number", "minimum": 0, "maximum": 1 },
+        "minItems": 2,
+        "maxItems": 2
+      }
+    },
+    "allowNativePreview": { "type": "boolean", "default": true },
+    "allowPaidImageApi": { "type": "boolean", "default": false },
+    "subjectLabel": { "type": "string" },
+    "dryRun": { "type": "boolean", "default": false }
+  }
+}

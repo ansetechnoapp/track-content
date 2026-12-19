@@ -108,8 +108,12 @@
 <div class="cr-drawer-backdrop" role="presentation" onclick={onClose}>
   <aside
     class="cr-drawer"
+    role="dialog"
+    aria-modal="true"
+    tabindex="-1"
     aria-label="Gestion Veille & Radar"
     onclick={(e) => e.stopPropagation()}
+    onkeydown={(e) => e.key === 'Escape' && onClose()}
   >
     <header class="cr-drawer-head">
       <div class="cr-drawer-tabs">

@@ -61,6 +61,47 @@ pub(super) fn evaluate_quality_check(
     check: &AutoCheckSpec,
 ) -> Option<PlanCheckResult> {
     match check.kind.as_str() {
+        "min_frame_studio_parallax_shots" => {
+            let conn = &store.database.connection;
+            let _ = crate::editing_studio::frame_studio::store::ensure_schema(conn);
+            let count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM studio_frame_documents WHERE project_id=?1 AND materialized_count >= 1 AND parallax_grid_verified = 1 AND overscan_safe = 1",
+                    rusqlite::params![plan.project_id],
+                    |row| row.get(0),
+                )
+                .unwrap_or(0);
+            let expected = check.value.as_f64().unwrap_or(1.0);
+            let passed = compare(count as f64, &check.operator, expected).unwrap_or(false);
+            Some(result(
+                check,
+                passed,
+                json!({ "verifiedParallaxShots": count, "threshold": expected }),
+                format!("{count} plan(s) parallaxe 2.5D matérialisé(s) et vérifié(s) (seuil {expected})."),
+            ))
+        }
+        "frame_studio_zero_uninspected_materializations" => {
+            let conn = &store.database.connection;
+            let _ = crate::editing_studio::frame_studio::store::ensure_schema(conn);
+            let bad: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM studio_frame_documents WHERE project_id=?1 AND materialized_count >= 1 AND (parallax_grid_verified = 0 OR overscan_safe = 0)",
+                    rusqlite::params![plan.project_id],
+                    |row| row.get(0),
+                )
+                .unwrap_or(0);
+            let passed = bad == 0;
+            Some(result(
+                check,
+                passed,
+                json!({ "uninspectedMaterializations": bad }),
+                if passed {
+                    "Aucun plan parallaxe matérialisé sans inspection 3 angles.".to_string()
+                } else {
+                    format!("{bad} plan(s) parallaxe matérialisé(s) sans vérification 3 angles ou overscan.")
+                },
+            ))
+        }
         "min_retention_score" => {
             let Some(comp) = composition else {
                 return Some(result(

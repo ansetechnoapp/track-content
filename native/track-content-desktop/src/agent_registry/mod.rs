@@ -4,6 +4,7 @@ pub mod catalog_cli_autopilot;
 pub mod catalog_cli_capability_lab;
 pub mod catalog_cli_channel_plan;
 pub mod catalog_cli_creators;
+pub mod catalog_cli_frame_studio;
 pub mod catalog_cli_niche_forge;
 pub mod catalog_cli_stage;
 pub mod catalog_cli_studio;
@@ -163,6 +164,7 @@ pub fn registry() -> &'static [CommandDescriptor] {
         .get_or_init(|| {
             let mut all = Vec::new();
             all.extend(catalog_cli::cli_commands());
+            all.extend(catalog_cli_frame_studio::cli_frame_studio_commands());
             all.extend(catalog_cli_tools::cli_tools_commands());
             all.extend(catalog_cli_voice::entries());
             all.extend(catalog_cli_workspace::cli_workspace_commands());

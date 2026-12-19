@@ -17,10 +17,12 @@
 
   let {
     sourceImageUrl = null,
+    sourceLocalPath = null,
     sourceLabel = '',
     onClose,
   }: {
     sourceImageUrl?: string | null;
+    sourceLocalPath?: string | null;
     sourceLabel?: string;
     onClose: () => void;
   } = $props();
@@ -374,9 +376,7 @@
         class="btn sm"
         disabled={studioX6.busy || !frameReview.projectId}
         onclick={async () => {
-          const srcPath =
-            (frameReview as unknown as { selectedFrame?: { path?: string } }).selectedFrame?.path ??
-            '';
+          const srcPath = sourceLocalPath?.trim() ?? '';
           if (!srcPath) {
             studioX6.lastError = 'Aucune frame source locale sélectionnée pour le détourage.';
             return;

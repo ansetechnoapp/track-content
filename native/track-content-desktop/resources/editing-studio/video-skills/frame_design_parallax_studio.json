@@ -1,0 +1,11 @@
+{
+  "id": "frame_design_parallax_studio",
+  "name_fr": "Frame & Design : Retouche Instant t & Parallaxe 2.5D",
+  "category_fr": "Montage vidéo",
+  "summary_fr": "Transforme un instant t ou une image plate en scène multi-calques parallaxe 2.5D sans bords noirs à 0 EUR et sans IA locale (API Gemini Free Vision + Google Flow CEF Nano Banana 3 ou Pur Rust).",
+  "intent_fr": "Concevoir, décomposer, retoucher et matérialiser un plan parallaxe 2.5D cinématographique depuis n'importe quel instant t de la timeline sans modèle IA local.",
+  "use_when_fr": "Plan héros (Hook 0-30 s, ouverture d'acte, démonstration documentaire), scène multi-calques ou image plate à transformer en plan parallaxe 2.5D sans bords noirs à 0 EUR et sans IA locale, retrait d'élément gênant, placement d'un titre ou d'un composant ChannelDna derrière un sujet.",
+  "not_when_fr": "Coupe simple de rushs parlés (jump_cut_silence), montage B-roll brut sans séparation de plans (broll_insert), export de miniature seule sans parallaxe timeline (thumbnail_studio_subject_cutout).",
+  "entry_command": "editing-studio frame-studio probe",
+  "prompt_template_fr": "Utilise le skill frame_design_parallax_studio (0 EUR · Zéro IA locale) : 1) `editing-studio frame-studio probe`, 2) `open --timecode <t>`, 3) `decompose` via `gemini_vision_free`, `google_flow_cef` + `import-layers` ou `native_rust`, 4) `patch` avec ancres `behind_subject` et composants ChannelDna, 5) `inspect <doc-id> --parallax-test-grid`, 6) `materialize`."
+}
