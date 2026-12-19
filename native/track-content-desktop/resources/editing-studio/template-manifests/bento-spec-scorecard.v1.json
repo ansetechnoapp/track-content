@@ -1,0 +1,65 @@
+{
+  "$schema": "../template-manifest.v1.schema.json",
+  "id": "bento-spec-scorecard",
+  "version": 1,
+  "category": "motion",
+  "name": "Fiche Bento / Specs & Verdict",
+  "description": "Présentation comparative structurée en carte produit avec points forts et note finale.",
+  "durationSecondsDefault": 6,
+  "durationSecondsRange": [3, 12],
+  "supportedAspectRatios": ["16:9", "9:16", "1:1"],
+  "parameters": [
+    { "key": "productTitle", "type": "text", "label": "Produit / Sujet", "default": "Modèle Pro 2026", "targetClipRole": "product_title", "maxChars": 70 },
+    { "key": "specSummary", "type": "text", "label": "Specs clés", "default": "Autonomie 18h · Poids 1,2 kg · Garantie 3 ans", "targetClipRole": "spec_summary", "maxChars": 120 },
+    { "key": "verdictScore", "type": "text", "label": "Note / Verdict", "default": "9.1 / 10", "targetClipRole": "verdict_score", "maxChars": 24 },
+    { "key": "accentColor", "type": "color_hex", "label": "Couleur accent", "default": "#22C55E", "targetClipRole": "verdict_score" },
+    { "key": "backgroundColor", "type": "color_hex", "label": "Fond", "default": "#090D16", "targetClipRole": "background" }
+  ],
+  "timelineRecipe": {
+    "tracks": [
+      { "name": "V_Fond", "kind": "video" },
+      { "name": "V_Bento", "kind": "video" }
+    ],
+    "clips": [
+      {
+        "role": "background",
+        "kind": "text",
+        "track": "V_Fond",
+        "offsetUs": 0,
+        "durationUs": 6000000,
+        "textTemplate": "",
+        "style": { "fontSizePx": 8, "align": "center", "xPercent": 50, "yPercent": 50, "colorHex": "#FFFFFF", "boxStyle": { "widthPercent": 100, "heightPercent": 100, "backgroundColorParameter": "backgroundColor" } }
+      },
+      {
+        "role": "product_title",
+        "kind": "text",
+        "track": "V_Bento",
+        "offsetUs": 0,
+        "durationUs": 6000000,
+        "parameterKey": "productTitle",
+        "textTemplate": "{{productTitle}}",
+        "style": { "fontSizePx": 44, "fontWeight": "bold", "align": "left", "xPercent": 10, "yPercent": 28, "colorHex": "#F8FAFC", "boxStyle": { "widthPercent": 60 } }
+      },
+      {
+        "role": "spec_summary",
+        "kind": "text",
+        "track": "V_Bento",
+        "offsetUs": 250000,
+        "durationUs": 5750000,
+        "parameterKey": "specSummary",
+        "textTemplate": "{{specSummary}}",
+        "style": { "fontSizePx": 24, "align": "left", "xPercent": 10, "yPercent": 52, "colorHex": "#CBD5E1", "boxStyle": { "widthPercent": 72 } }
+      },
+      {
+        "role": "verdict_score",
+        "kind": "text",
+        "track": "V_Bento",
+        "offsetUs": 600000,
+        "durationUs": 5400000,
+        "parameterKey": "verdictScore",
+        "textTemplate": "{{verdictScore}}",
+        "style": { "fontSizePx": 56, "fontWeight": "bold", "align": "right", "xPercent": 90, "yPercent": 72, "colorParameter": "accentColor", "boxStyle": { "widthPercent": 38 } }
+      }
+    ]
+  }
+}

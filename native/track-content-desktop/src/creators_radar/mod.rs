@@ -114,6 +114,8 @@ pub struct VideoPatternRecord {
     pub title: String,
     pub technique_notes: String,
     pub target_capability: String,
+    #[serde(default)]
+    pub visual_format_id: String,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
 }

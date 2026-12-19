@@ -1,12 +1,14 @@
 //! Forge de Niche (Lot F1) : import express de groupes de chaînes, style
-//! multi-créateurs, Niche Skills exécutables et Gabarit de Plan à 18 étapes.
+//! multi-créateurs, Niche Skills exécutables et Gabarit de Plan à 19 étapes.
 //!
 //! Tout est isolé par `(account_id, channel_id)` et respecte le verrou PIN du
 //! hub workspace. Aucun secret n'est persisté.
 
+pub mod bootstrap;
 pub mod compiler;
 pub mod store;
 pub mod store_skills;
+pub use bootstrap::NicheBootstrapReport;
 
 #[cfg(test)]
 mod tests;
@@ -17,13 +19,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 pub use store_skills::{
     AudioSignature, DEFAULT_REVIEW_INTERVAL_SEC, GLOBAL_REVIEW_POLICY_SETTING_KEY, HookFormula,
-    NarrativeArc, PacingRules, REVIEW_MODES, ReviewPolicy, StyleSourceCreator, ThumbnailFormula,
-    VisualGrammar,
+    NarrativeArc, PacingRules, REVIEW_MODES, ReviewPolicy, StyleSourceCreator, StyleVariation,
+    ThumbnailFormula, VisualGrammar,
 };
 
 pub const STYLE_STATUSES: [&str; 3] = ["draft", "ready", "needs_refresh"];
 pub const SFX_DENSITIES: [&str; 3] = ["low", "medium", "high"];
-pub const AUTO_CHECK_KINDS: [&str; 21] = [
+pub const AUTO_CHECK_KINDS: [&str; 23] = [
     "non_empty_artifact",
     "file_exists",
     "max_static_span_sec",
@@ -45,6 +47,8 @@ pub const AUTO_CHECK_KINDS: [&str; 21] = [
     "min_monetization_score",
     "zero_copyright_blockers",
     "synthetic_disclosure_checked",
+    "shot_list_format_diversity",
+    "shot_list_zero_cost_discipline",
 ];
 pub const AUTO_CHECK_OPERATORS: [&str; 5] = ["eq", "lte", "gte", "range", "exists"];
 pub const MAX_BATCH_ENTRIES: usize = 30;
@@ -78,9 +82,17 @@ pub struct NicheStyleProfile {
     pub avoid_rules: Vec<String>,
     #[serde(default)]
     pub review_policy: ReviewPolicy,
+    #[serde(default = "default_domain_archetype")]
+    pub domain_archetype: String,
+    #[serde(default)]
+    pub style_variations: Vec<StyleVariation>,
     pub synthesized_by_agent: String,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
+}
+
+fn default_domain_archetype() -> String {
+    "custom".to_owned()
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -807,9 +807,9 @@ fn unified_r1_r4_ssot_registry_parity_contract() {
     let active_planner = count_family("cli.active_planner.");
     let autopilot = count_family("cli.autopilot.");
 
-    assert_eq!(niche_forge, 12);
+    assert_eq!(niche_forge, 13);
     assert_eq!(channel_plan, 13);
     assert_eq!(active_planner, 21);
     assert_eq!(autopilot, 10);
-    assert_eq!(niche_forge + channel_plan + active_planner + autopilot, 56);
+    assert_eq!(niche_forge + channel_plan + active_planner + autopilot, 57);
 }

@@ -264,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn dry_run_reports_all_34_skills_without_writing_files() {
+    fn dry_run_reports_all_37_skills_without_writing_files() {
         let out_dir = temp_test_dir("dry_run");
         let catalogs = SkillCatalogsState::default();
         let soft_deleted = BTreeMap::new();
@@ -279,8 +279,8 @@ mod tests {
         .unwrap();
 
         assert!(report.dry_run);
-        assert_eq!(report.total_exported, 35);
-        assert_eq!(report.written, 35);
+        assert_eq!(report.total_exported, 37);
+        assert_eq!(report.written, 37);
         assert_eq!(report.unchanged, 0);
         assert!(!out_dir.exists());
     }
@@ -299,8 +299,8 @@ mod tests {
             &out_dir,
         )
         .unwrap();
-        assert_eq!(first.total_exported, 35);
-        assert_eq!(first.written, 35);
+        assert_eq!(first.total_exported, 37);
+        assert_eq!(first.written, 37);
         assert_eq!(first.unchanged, 0);
 
         let sample_md = std::fs::read_to_string(
@@ -322,9 +322,9 @@ mod tests {
             &out_dir,
         )
         .unwrap();
-        assert_eq!(second.total_exported, 35);
+        assert_eq!(second.total_exported, 37);
         assert_eq!(second.written, 0);
-        assert_eq!(second.unchanged, 35);
+        assert_eq!(second.unchanged, 37);
 
         let _ = std::fs::remove_dir_all(&out_dir);
     }
@@ -380,8 +380,8 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(report.total_exported, 4);
-        assert_eq!(report.written, 4);
+        assert_eq!(report.total_exported, 5);
+        assert_eq!(report.written, 5);
         assert!(out_dir.join("tc-thumbnail-studio-subject-cutout").join("SKILL.md").exists());
 
         let _ = std::fs::remove_dir_all(&out_dir);

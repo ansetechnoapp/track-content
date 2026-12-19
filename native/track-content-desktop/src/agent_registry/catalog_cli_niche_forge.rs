@@ -15,6 +15,8 @@ const KEYWORDS: &[&str] = &[
     "gabarit",
     "plan",
     "template",
+    "bootstrap",
+    "factory",
     "dna",
     "petit agent",
 ];
@@ -23,6 +25,7 @@ const BATCH: &str = "niche-forge-channels-batch.v1";
 const STYLE: &str = "niche-forge-style-request.v1";
 const SKILL: &str = "niche-forge-skill-request.v1";
 const TEMPLATE: &str = "niche-forge-template-request.v1";
+const BOOTSTRAP: &str = "niche-forge-bootstrap-request.v1";
 
 /// `(id, rpc, catégorie, titre, résumé, gabarit, alias, schéma, risque, idempotent, suite, exemple)`.
 type Row = (
@@ -53,7 +56,8 @@ fn rows() -> Vec<Row> {
         ("cli.niche_forge.skills.upsert", "niche_forge.skills.upsert", Manage, "Créer ou mettre à jour un Niche Skill", "Upsert idempotent par slug d'un skill borné pour petit agent.", "niche-forge skills upsert <request.json>", "niche-forge skills upsert", Some(SKILL), Write, true, "cli.niche_forge.template.compile", "track-content-desktop niche-forge skills upsert skill.json"),
         ("cli.niche_forge.skills.delete", "niche_forge.skills.delete", Manage, "Supprimer un Niche Skill", "Supprime un skill de la niche active.", "niche-forge skills delete <skill-id>", "niche-forge skills delete", None, Write, false, "cli.niche_forge.skills.list", "track-content-desktop niche-forge skills delete skl_id"),
         ("cli.niche_forge.template.get", "niche_forge.template.get", Inspect, "Lire le gabarit de plan", "Affiche le Gabarit de Plan compilé de la niche.", "niche-forge template get [--channel-id <id>]", "niche-forge template get", None, Read, true, "cli.niche_forge.template.compile", "track-content-desktop niche-forge template get"),
-        ("cli.niche_forge.template.compile", "niche_forge.template.compile", Manage, "Compiler le gabarit de plan", "Compile le plan à 18 étapes (auto) ou personnalisé lié aux skills et au style.", "niche-forge template compile [<request.json>]", "niche-forge template compile", Some(TEMPLATE), Write, false, "cli.niche_forge.pack.export", "track-content-desktop niche-forge template compile"),
+        ("cli.niche_forge.template.compile", "niche_forge.template.compile", Manage, "Compiler le gabarit de plan", "Compile le plan à 19 étapes (auto) ou personnalisé lié aux skills et au style.", "niche-forge template compile [<request.json>]", "niche-forge template compile", Some(TEMPLATE), Write, false, "cli.niche_forge.pack.export", "track-content-desktop niche-forge template compile"),
+        ("cli.niche_forge.bootstrap", "niche_forge.bootstrap", Manage, "Créer une niche complète", "Crée ou réutilise une chaîne, importe ses références et configure style, skills, gabarit et plan en une requête.", "niche-forge bootstrap <niche-pack.json>", "niche-forge bootstrap", Some(BOOTSTRAP), Write, true, "cli.niche_forge.summary", "track-content-desktop niche-forge bootstrap niche-pack.json"),
         ("cli.niche_forge.pack.export", "niche_forge.pack.export", Inspect, "Exporter le pack de niche", "Exporte style, skills et gabarit de la niche en un JSON.", "niche-forge pack export [--channel-id <id>]", "niche-forge pack export", None, Read, true, "cli.niche_forge.summary", "track-content-desktop niche-forge pack export"),
         ("cli.niche_forge.sync_dna", "niche_forge.sync_dna", Manage, "Synchroniser l'ADN de la niche", "Projette style et skills actifs dans l'ADN de la chaîne workspace.", "niche-forge sync-dna", "niche-forge sync-dna", None, Write, true, "cli.niche_forge.template.compile", "track-content-desktop niche-forge sync-dna"),
     ]
@@ -95,10 +99,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn niche_forge_catalog_matches_twelve_rpc_equivalents_and_schemas() {
+    fn niche_forge_catalog_matches_thirteen_rpc_equivalents_and_schemas() {
         let commands = cli_niche_forge_commands();
         let expected = rows();
-        assert_eq!(commands.len(), 12);
+        assert_eq!(commands.len(), 13);
         for (command, row) in commands.iter().zip(&expected) {
             assert_eq!(command.id, row.0);
             assert_eq!(command.ui_rpc_equivalents, vec![row.1.to_owned()]);
@@ -109,6 +113,6 @@ mod tests {
             assert!(KEYWORDS.iter().all(|word| command.keywords.iter().any(|k| k == word)));
         }
         let schemas: Vec<_> = commands.iter().filter_map(|c| c.schema_id.as_deref()).collect();
-        assert_eq!(schemas, [BATCH, STYLE, SKILL, TEMPLATE]);
+        assert_eq!(schemas, [BATCH, STYLE, SKILL, TEMPLATE, BOOTSTRAP]);
     }
 }

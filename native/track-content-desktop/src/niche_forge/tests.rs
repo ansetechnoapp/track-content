@@ -183,7 +183,7 @@ fn niche_skills_reject_invalid_phase_check_kind_or_overlong_rules() {
 }
 
 #[test]
-fn template_auto_compile_generates_18_ordered_steps_bound_to_niche_skills_and_style_thresholds() {
+fn template_auto_compile_generates_19_ordered_steps_bound_to_niche_skills_and_style_thresholds() {
     let (mut store, _root) = isolated();
     store.save_style(None, &style_payload(2, "ready")).expect("style");
     store.upsert_skill(None, &skill_payload("hook_draft", "script", 70)).expect("slug skill");
@@ -197,6 +197,18 @@ fn template_auto_compile_generates_18_ordered_steps_bound_to_niche_skills_and_st
     assert_eq!(phases.first(), Some(&"ideation"));
     assert_eq!(phases.last(), Some(&"delivery"));
     let step = |key: &str| template.steps.iter().find(|step| step.step_key == key).expect("step");
+    let visual_shot_list = step("visual_shot_list");
+    assert!(
+        visual_shot_list.allowed_commands.iter().any(|command| {
+            command == "editing-studio skills show visual_research visual_production_director"
+        })
+    );
+    assert!(
+        visual_shot_list
+            .allowed_commands
+            .iter()
+            .any(|command| command.starts_with("editing-studio visual-formats recommend "))
+    );
     assert_eq!(step("hook_draft").skill_slug.as_deref(), Some("hook_draft"));
     assert_eq!(step("script_full_draft").skill_slug.as_deref(), Some("hook_draft"));
     assert_eq!(step("timeline_rough_cut").skill_slug.as_deref(), Some("assembly-cuts"));
@@ -427,4 +439,254 @@ fn compiled_postmortem_step_has_four_postmortem_commands() {
             "benchmark gaps upsert <request.json>".to_owned(),
         ]
     );
+}
+
+#[test]
+fn style_profile_persists_domain_archetype_and_style_variations_with_guards() {
+    let (mut store, root) = isolated();
+    let mut payload = style_payload(2, "ready");
+    payload["domainArchetype"] = json!("product_review_comparison");
+    payload["styleVariations"] = json!([
+        {
+            "variationId": "clean-bench",
+            "title": "Banc de test clair",
+            "preferredFormatIds": ["spec_table_scorecard", "split_screen_ab"],
+            "avoidFormatIds": ["comic_manga_panel_flow"],
+            "whenToUse": "Comparatifs produits haut de gamme"
+        },
+        {
+            "variationId": "studio-dark",
+            "title": "Studio sombre tech",
+            "preferredFormatIds": ["bento_grid_focus"],
+            "avoidFormatIds": [],
+            "whenToUse": "Tests nocturnes et écrans"
+        }
+    ]);
+    let saved = store.save_style(None, &payload).expect("save style with variations");
+    assert_eq!(saved.domain_archetype, "product_review_comparison");
+    assert_eq!(saved.style_variations.len(), 2);
+
+    let loaded = store.style_get(None).expect("get style").expect("some style");
+    assert_eq!(loaded.domain_archetype, "product_review_comparison");
+    assert_eq!(loaded.style_variations.len(), 2);
+    assert_eq!(loaded.style_variations[0].variation_id, "clean-bench");
+    assert_eq!(loaded.style_variations[1].variation_id, "studio-dark");
+
+    // > 10 variations must fail
+    let mut too_many = payload.clone();
+    let eleven: Vec<Value> = (0..11)
+        .map(|i| json!({ "variationId": format!("var-{i:02}"), "title": format!("Var {i}") }))
+        .collect();
+    too_many["styleVariations"] = Value::Array(eleven);
+    assert!(store.save_style(None, &too_many).is_err());
+
+    // Duplicate variationId must fail
+    let mut dup = payload.clone();
+    dup["styleVariations"] = json!([
+        { "variationId": "same-id", "title": "First" },
+        { "variationId": "same-id", "title": "Second" }
+    ]);
+    assert!(store.save_style(None, &dup).is_err());
+
+    // Unknown domainArchetype must fail
+    let mut bad_domain = payload;
+    bad_domain["domainArchetype"] = json!("unknown_domain");
+    assert!(store.save_style(None, &bad_domain).is_err());
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn bootstrap_niche_creates_full_niche_idempotently_across_forge_and_channel_plan() {
+    let (mut store, root) = isolated();
+    let previous_channel = store
+        .hub
+        .bootstrap_summary()
+        .expect("workspace summary")
+        .active_channel
+        .channel_id;
+    let mut style = style_payload(2, "ready");
+    style["title"] = json!("BenchLab Comparatifs");
+    style["domainArchetype"] = json!("product_review_comparison");
+    style["visualGrammar"]["defaultWorldId"] = json!("benchlab_clean_test");
+    style["styleVariations"] = json!([
+        {
+            "variationId": "clean-bench",
+            "title": "Banc de test clair",
+            "preferredFormatIds": ["spec_table_scorecard"],
+            "avoidFormatIds": ["comic_manga_panel_flow"],
+            "whenToUse": "Comparaisons mesurées"
+        },
+        {
+            "variationId": "studio-dark",
+            "title": "Studio sombre",
+            "preferredFormatIds": ["split_screen_ab"],
+            "avoidFormatIds": [],
+            "whenToUse": "Tests en conditions nocturnes"
+        }
+    ]);
+    let request = json!({
+        "channel": {
+            "name": "BenchLab Bootstrap",
+            "slug": "benchlab-bootstrap",
+            "nicheTopic": "Comparatifs logiciels et outils IA"
+        },
+        "activate": true,
+        "restorePreviousChannel": true,
+        "style": style,
+        "skills": [
+            skill_payload("analysis", "script", 80),
+            skill_payload("visuals", "visuals", 90)
+        ],
+        "pillars": [
+            {
+                "slug": "software-tests",
+                "title": "Tests logiciels",
+                "targetSharePct": 60,
+                "defaultFormat": "comparison",
+                "priority": 80
+            },
+            {
+                "slug": "ai-workflows",
+                "title": "Workflows IA",
+                "targetSharePct": 40,
+                "defaultFormat": "deep_dive",
+                "priority": 60
+            }
+        ],
+        "items": [
+            {
+                "title": "Comparer deux éditeurs vidéo",
+                "pillarId": "software-tests",
+                "styleVariationId": "clean-bench"
+            },
+            {
+                "title": "Automatiser une veille avec l'IA",
+                "pillarId": "ai-workflows",
+                "styleVariationId": "studio-dark"
+            }
+        ]
+    });
+
+    let first = store.bootstrap_niche(&request).expect("first bootstrap");
+    assert!(first.created_channel);
+    assert_eq!(first.channel_slug, "benchlab-bootstrap");
+    assert_eq!(first.imported_creators_added, 0);
+    assert_eq!(first.imported_creators_existing, 0);
+    assert_eq!(first.imported_creators_failed, 0);
+    assert_eq!(first.stale_creators_pruned, 0);
+    assert_eq!(first.style_version, Some(1));
+    assert_eq!(first.style_status.as_deref(), Some("ready"));
+    assert_eq!(
+        first.domain_archetype.as_deref(),
+        Some("product_review_comparison")
+    );
+    assert_eq!(first.style_variation_count, 2);
+    assert_eq!(first.skills_upserted, 2);
+    assert_eq!(first.template_version, Some(1));
+    assert_eq!(first.template_step_count, 19);
+    assert_eq!(first.pillars_upserted, 2);
+    assert_eq!(first.items_upserted, 2);
+    assert!(first.warnings.is_empty());
+    assert_eq!(
+        store
+            .hub
+            .bootstrap_summary()
+            .expect("restored workspace")
+            .active_channel
+            .channel_id,
+        previous_channel
+    );
+
+    let plan = crate::channel_plan::store::ChannelPlanStore::from_path(&root)
+        .expect("isolated channel plan store");
+    let pillars = plan
+        .list_pillars(Some(&first.channel_id), false)
+        .expect("pillars");
+    let items = plan
+        .list_items(Some(&first.channel_id), None, Some("all"))
+        .expect("items");
+    assert_eq!(pillars.len(), 2);
+    assert_eq!(items.len(), 2);
+    assert_eq!(
+        items
+            .iter()
+            .find(|item| item.title == "Comparer deux éditeurs vidéo")
+            .expect("first item")
+            .style_variation_id,
+        "clean-bench"
+    );
+
+    let second = store.bootstrap_niche(&request).expect("second bootstrap");
+    assert!(!second.created_channel);
+    assert_eq!(second.channel_id, first.channel_id);
+    assert_eq!(
+        store
+            .hub
+            .list_channels(None, false)
+            .expect("channels")
+            .iter()
+            .filter(|channel| channel.slug == "benchlab-bootstrap")
+            .count(),
+        1
+    );
+    assert_eq!(
+        plan.list_pillars(Some(&first.channel_id), false)
+            .expect("idempotent pillars")
+            .len(),
+        2
+    );
+    assert_eq!(
+        plan.list_items(Some(&first.channel_id), None, Some("all"))
+            .expect("idempotent items")
+            .len(),
+        2
+    );
+    assert_eq!(
+        store
+            .skills_list(Some(&first.channel_id), None, false)
+            .expect("idempotent skills")
+            .len(),
+        2
+    );
+
+    drop(plan);
+    drop(store);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn bootstrap_niche_autopopulates_sources_and_downgrades_underpopulated_ready_style() {
+    let (mut store, root) = isolated();
+    let mut style = style_payload(0, "ready");
+    style["title"] = json!("Style source auto");
+    let request = json!({
+        "channel": {
+            "name": "Niche auto sources",
+            "slug": "niche-auto-sources"
+        },
+        "referenceBatches": [
+            { "urls": [channel_url("c")] }
+        ],
+        "style": style,
+        "compileTemplate": false
+    });
+
+    let report = store.bootstrap_niche(&request).expect("bootstrap sources");
+    assert_eq!(report.imported_creators_added, 1);
+    assert_eq!(report.style_status.as_deref(), Some("draft"));
+    let profile = store
+        .style_get(Some(&report.channel_id))
+        .expect("style read")
+        .expect("style profile");
+    let creators = store
+        .creators
+        .list_creators(Some(&report.channel_id))
+        .expect("imported creator");
+    assert_eq!(profile.source_creators.len(), 1);
+    assert_eq!(profile.source_creators[0].creator_id, creators[0].creator_id);
+    assert!(!profile.source_creators[0].adopted_strengths.is_empty());
+
+    drop(store);
+    let _ = std::fs::remove_dir_all(root);
 }

@@ -22,6 +22,11 @@ const SKILL_THUMBNAIL_STUDIO_JSON: &str =
 const SKILL_THUMBNAIL_STUDIO_MD: &str =
     include_str!("../../resources/editing-studio/workflow-skills/thumbnail_studio_subject_cutout.md");
 
+const SKILL_NICHE_BOOTSTRAP_FACTORY_JSON: &str =
+    include_str!("../../resources/editing-studio/workflow-skills/niche_bootstrap_factory.json");
+const SKILL_NICHE_BOOTSTRAP_FACTORY_MD: &str =
+    include_str!("../../resources/editing-studio/workflow-skills/niche_bootstrap_factory.md");
+
 #[derive(Deserialize)]
 struct RawSkillJson {
     id: String,
@@ -62,6 +67,12 @@ pub(crate) fn workflow_delivery_skills_catalog() -> Vec<MotionSkillItem> {
             SKILL_THUMBNAIL_STUDIO_MD,
             "thumbnail_studio_subject_cutout.json",
             "thumbnail_studio_subject_cutout.md",
+        ),
+        (
+            SKILL_NICHE_BOOTSTRAP_FACTORY_JSON,
+            SKILL_NICHE_BOOTSTRAP_FACTORY_MD,
+            "niche_bootstrap_factory.json",
+            "niche_bootstrap_factory.md",
         ),
     ];
     let mut skills = Vec::new();
@@ -118,4 +129,31 @@ pub(crate) fn workflow_delivery_skills_catalog() -> Vec<MotionSkillItem> {
         }
     }
     skills
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn niche_bootstrap_factory_is_the_fifth_workflow_delivery_skill() {
+        let workflow_skills = workflow_delivery_skills_catalog();
+        assert_eq!(workflow_skills.len(), 5);
+        let factory = workflow_skills
+            .iter()
+            .find(|skill| skill.id == "niche_bootstrap_factory")
+            .expect("niche bootstrap factory skill");
+        assert_eq!(
+            factory.entry_command,
+            "niche-forge bootstrap <niche-pack.json>"
+        );
+        assert!(factory.markdown_guide.len() >= 1_800);
+
+        let total = crate::editing_studio::motion_skills_catalog().len()
+            + crate::editing_studio::video_montage_skills_catalog().len()
+            + crate::editing_studio::audio_skills_catalog().len()
+            + crate::editing_studio::visual_research_skills_catalog().len()
+            + workflow_skills.len();
+        assert_eq!(total, 37);
+    }
 }

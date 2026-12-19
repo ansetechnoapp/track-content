@@ -29,6 +29,7 @@ struct ItemUpsertRequest {
     project_skill_seed: Option<TopicSkillSeed>,
     #[serde(default)]
     monetization_plan: Option<super::MonetizationPlan>,
+    style_variation_id: Option<String>,
     priority: Option<u32>,
     status: Option<String>,
     planned_publish_date: Option<String>,
@@ -330,6 +331,21 @@ impl super::store::ChannelPlanStore {
                 .map(|i| i.monetization_plan.clone())
                 .unwrap_or_default(),
         };
+        let style_variation_id = match request.style_variation_id {
+            Some(raw) => {
+                let value = raw.trim();
+                if value.chars().count() > 64 {
+                    return Err(PlanError::invalid(
+                        "styleVariationId accepte 64 caractères maximum.",
+                    ));
+                }
+                value.to_owned()
+            }
+            None => existing
+                .as_ref()
+                .map(|item| item.style_variation_id.clone())
+                .unwrap_or_default(),
+        };
         let record = ChannelPlanItemRecord {
             item_id: existing
                 .as_ref()
@@ -348,6 +364,7 @@ impl super::store::ChannelPlanStore {
             source_gap_ids,
             project_skill_seed,
             monetization_plan,
+            style_variation_id,
             priority,
             status,
             planned_publish_date,
@@ -595,8 +612,8 @@ impl super::store::ChannelPlanStore {
                   target_audience_promise,thumbnail_concept,target_duration_sec,
                   source_video_ids_json,source_gap_ids_json,project_skill_seed_json,priority,
                   status,planned_publish_date,linked_project_id,linked_decision_id,created_by,
-                  notes,created_at_ms,updated_at_ms,monetization_plan_json)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)
+                  notes,created_at_ms,updated_at_ms,monetization_plan_json,style_variation_id)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24)
                  ON CONFLICT(item_id) DO UPDATE SET
                    pillar_id=excluded.pillar_id,title=excluded.title,angle=excluded.angle,
                    hook_seed=excluded.hook_seed,
@@ -612,7 +629,8 @@ impl super::store::ChannelPlanStore {
                    linked_decision_id=excluded.linked_decision_id,
                    created_by=excluded.created_by,notes=excluded.notes,
                    updated_at_ms=excluded.updated_at_ms,
-                   monetization_plan_json=excluded.monetization_plan_json",
+                   monetization_plan_json=excluded.monetization_plan_json,
+                   style_variation_id=excluded.style_variation_id",
                 params![
                     record.item_id,
                     record.account_id,
@@ -636,7 +654,8 @@ impl super::store::ChannelPlanStore {
                     record.notes,
                     record.created_at_ms,
                     record.updated_at_ms,
-                    serde_json::to_string(&record.monetization_plan).unwrap_or_else(|_| "{}".to_owned())
+                    serde_json::to_string(&record.monetization_plan).unwrap_or_else(|_| "{}".to_owned()),
+                    record.style_variation_id
                 ],
             )
             .map_err(database_error)?;

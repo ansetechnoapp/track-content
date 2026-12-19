@@ -109,7 +109,7 @@ fn read_request(path: &str) -> Result<Value, String> {
     }
     let contents = std::fs::read_to_string(path)
         .map_err(|error| format!("Impossible de lire la requête {path} : {error}"))?;
-    serde_json::from_str(&contents)
+    serde_json::from_str(contents.trim_start_matches('\u{feff}'))
         .map_err(|error| format!("La requête JSON {path} est invalide : {error}"))
 }
 

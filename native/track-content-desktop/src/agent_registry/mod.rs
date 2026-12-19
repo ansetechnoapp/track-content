@@ -11,6 +11,7 @@ pub mod catalog_cli_studio;
 pub mod catalog_cli_studio_ext;
 pub mod tool_governance;
 pub mod catalog_cli_tools;
+pub mod catalog_cli_visual_formats;
 pub mod catalog_cli_voice;
 pub mod catalog_cli_workspace;
 pub mod catalog_live;
@@ -177,6 +178,7 @@ pub fn registry() -> &'static [CommandDescriptor] {
             all.extend(catalog_cli_studio::cli_studio_commands());
             all.extend(catalog_cli_studio_ext::cli_studio_ext_commands());
             all.extend(catalog_live::live_commands());
+            all.extend(catalog_cli_visual_formats::cli_visual_formats_commands());
             all.extend(catalog_scripts::script_and_skill_commands());
             all
         })

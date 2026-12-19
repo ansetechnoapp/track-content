@@ -1,0 +1,54 @@
+{
+  "$schema": "../template-manifest.v1.schema.json",
+  "id": "map-route-callout",
+  "version": 1,
+  "category": "motion",
+  "name": "Carte & trajet animé",
+  "description": "Met en évidence un itinéraire entre origine et destination avec distance ou date clé.",
+  "durationSecondsDefault": 5,
+  "durationSecondsRange": [3, 12],
+  "supportedAspectRatios": ["16:9", "9:16", "1:1"],
+  "parameters": [
+    { "key": "routeLabel", "type": "text", "label": "Trajet", "default": "PARIS → TOKYO", "targetClipRole": "route_label", "maxChars": 70 },
+    { "key": "routeMeta", "type": "text", "label": "Détail", "default": "9 710 km · 12h15", "targetClipRole": "route_meta", "maxChars": 80 },
+    { "key": "accentColor", "type": "color_hex", "label": "Couleur trajet", "default": "#38BDF8", "targetClipRole": "route_label" },
+    { "key": "backgroundColor", "type": "color_hex", "label": "Fond", "default": "#07111E", "targetClipRole": "background" }
+  ],
+  "timelineRecipe": {
+    "tracks": [
+      { "name": "V_Fond", "kind": "video" },
+      { "name": "V_Route", "kind": "video" }
+    ],
+    "clips": [
+      {
+        "role": "background",
+        "kind": "text",
+        "track": "V_Fond",
+        "offsetUs": 0,
+        "durationUs": 5000000,
+        "textTemplate": "",
+        "style": { "fontSizePx": 8, "align": "center", "xPercent": 50, "yPercent": 50, "colorHex": "#FFFFFF", "boxStyle": { "widthPercent": 100, "heightPercent": 100, "backgroundColorParameter": "backgroundColor" } }
+      },
+      {
+        "role": "route_label",
+        "kind": "text",
+        "track": "V_Route",
+        "offsetUs": 0,
+        "durationUs": 5000000,
+        "parameterKey": "routeLabel",
+        "textTemplate": "{{routeLabel}}",
+        "style": { "fontSizePx": 52, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 46, "colorParameter": "accentColor", "boxStyle": { "widthPercent": 84 } }
+      },
+      {
+        "role": "route_meta",
+        "kind": "text",
+        "track": "V_Route",
+        "offsetUs": 350000,
+        "durationUs": 4650000,
+        "parameterKey": "routeMeta",
+        "textTemplate": "{{routeMeta}}",
+        "style": { "fontSizePx": 26, "align": "center", "xPercent": 50, "yPercent": 62, "colorHex": "#CBD5E1", "boxStyle": { "widthPercent": 70 } }
+      }
+    ]
+  }
+}

@@ -13,6 +13,7 @@
     },
     "title": { "type": "string", "minLength": 1, "maxLength": 120 },
     "technique_notes": { "type": "string", "maxLength": 2000 },
-    "target_capability": { "type": "string", "maxLength": 120 }
+    "target_capability": { "type": "string", "maxLength": 120 },
+    "visual_format_id": { "type": "string", "maxLength": 80 }
   }
 }

@@ -17,6 +17,48 @@
       "type": "array", "maxItems": 20,
       "items": { "type": "string", "minLength": 1, "maxLength": 240 }
     },
+    "domainArchetype": {
+      "type": "string",
+      "enum": [
+        "documentary_investigation",
+        "education_tutorial",
+        "storytelling_fiction",
+        "entertainment_quiz_ranking",
+        "product_review_comparison",
+        "lifestyle_wellness_mindset",
+        "news_commentary_sports",
+        "short_form_vertical",
+        "custom"
+      ],
+      "default": "custom"
+    },
+    "styleVariations": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["variationId", "title"],
+        "properties": {
+          "variationId": { "type": "string", "minLength": 2, "maxLength": 64 },
+          "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "worldId": { "type": ["string", "null"], "maxLength": 120 },
+          "accentHex": { "type": "string", "maxLength": 16 },
+          "moodSummary": { "type": "string", "maxLength": 240 },
+          "preferredFormatIds": {
+            "type": "array",
+            "maxItems": 8,
+            "items": { "type": "string", "maxLength": 64 }
+          },
+          "avoidFormatIds": {
+            "type": "array",
+            "maxItems": 8,
+            "items": { "type": "string", "maxLength": 64 }
+          },
+          "whenToUse": { "type": "string", "maxLength": 200 }
+        }
+      }
+    },
     "reviewPolicy": {
       "type": "object",
       "additionalProperties": false,

@@ -156,6 +156,8 @@ pub struct ChannelPlanItemRecord {
     pub project_skill_seed: TopicSkillSeed,
     #[serde(default)]
     pub monetization_plan: MonetizationPlan,
+    #[serde(default)]
+    pub style_variation_id: String,
     pub priority: u32,
     pub status: String,
     pub planned_publish_date: Option<String>,

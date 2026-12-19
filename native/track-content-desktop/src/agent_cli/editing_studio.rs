@@ -22,6 +22,7 @@ mod script_visuals;
 mod skills;
 pub mod stage_director;
 pub mod frame_studio;
+pub mod visual_formats;
 mod template;
 mod text_audio;
 mod timeline;
@@ -226,6 +227,11 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio motion capabilities",
     "editing-studio motion validate <spec-or-request.json>",
     "editing-studio motion preview-frames <request.json>",
+    "editing-studio visual-formats list [--domain <d>] [--family <f>] [--intent <i>] [--maturity <m>]",
+    "editing-studio visual-formats show <format-id>",
+    "editing-studio visual-formats recommend --intent <i> [--domain <d>] [--aspect <16:9|9:16|1:1>] [--recent <id1,id2>] [--limit <n>] [--allow-ai]",
+    "editing-studio visual-formats upsert <request.json>",
+    "editing-studio visual-formats delete <format-id> --confirm",
 ];
 
 pub fn frame_review_thumbnail_export(

@@ -75,6 +75,7 @@ export interface ChannelPlanItemRecord {
   sourceVideoIds: string[];
   sourceGapIds: string[];
   monetizationPlan?: MonetizationPlan;
+  styleVariationId?: string;
   projectSkillSeed: TopicSkillSeed;
   priority: number;
   status: ChannelPlanItemStatus;

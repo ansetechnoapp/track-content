@@ -219,6 +219,9 @@
                   {#if item.monetizationPlan.offerName}· {item.monetizationPlan.offerName}{/if}
                 </span>
               {/if}
+              {#if item.styleVariationId}
+                <span class="pcp-tag">{item.styleVariationId}</span>
+              {/if}
               {#if item.targetDurationSec > 0}
                 <span class="pcp-meta">{Math.max(1, Math.round(item.targetDurationSec / 60))} min</span>
               {/if}

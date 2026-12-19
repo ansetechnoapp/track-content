@@ -4,7 +4,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-const USAGE: &str = "Commande niche-forge invalide. Consultez `niche-forge summary`, `study-pack`, `channels import-batch`, `style`, `skills`, `template`, `pack export` ou `sync-dna`.";
+const USAGE: &str = "Commande niche-forge invalide. Consultez `niche-forge summary`, `study-pack`, `channels import-batch`, `style`, `skills`, `template`, `bootstrap`, `pack export` ou `sync-dna`.";
 
 struct Arguments {
     positional: Vec<String>,
@@ -134,6 +134,20 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
             notify_updated(&store)?;
             print(&template)
         }
+        [action, rest @ ..] if action == "bootstrap" => {
+            let (_, request) = read_request(rest)?;
+            let report = store.bootstrap_niche(&request).map_err(display_error)?;
+            let summary = store
+                .summary_json(Some(&report.channel_id))
+                .map_err(display_error)?;
+            crate::ui_bridge::cli_notify::notify_event("niche_forge.updated", summary);
+            notify_workspace_changed()?;
+            let creators = CreatorsRadarStore::open()
+                .and_then(|radar| radar.summary_json(Some(&report.channel_id)))
+                .map_err(|error| error.to_string())?;
+            crate::ui_bridge::cli_notify::notify_event("creators.updated", creators);
+            print(&report)
+        }
         [section, action, rest @ ..] if section == "pack" && action == "export" => {
             let parsed = parse(rest, &channel, &[])?;
             parsed.expect(0)?;
@@ -194,7 +208,7 @@ fn read_request(args: &[String]) -> Result<(Option<String>, Value), String> {
     }
     let contents = std::fs::read_to_string(path)
         .map_err(|error| format!("Impossible de lire la requête {path} : {error}"))?;
-    let value: Value = serde_json::from_str(&contents)
+    let value: Value = serde_json::from_str(contents.trim_start_matches('\u{feff}'))
         .map_err(|error| format!("La requête JSON {path} est invalide : {error}"))?;
     split_channel_id(&value).map_err(display_error)
 }

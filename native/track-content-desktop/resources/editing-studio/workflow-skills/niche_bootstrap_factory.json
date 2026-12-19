@@ -1,0 +1,11 @@
+{
+  "id": "niche_bootstrap_factory",
+  "name_fr": "Usine de Création de Niche en 1 Commande",
+  "category_fr": "Gouvernance & livraison",
+  "summary_fr": "Prépare et configure une niche complète avec une unique requête déclarative native.",
+  "intent_fr": "Créer une nouvelle niche cohérente, reproductible et prête à être produite, sans script PowerShell.",
+  "use_when_fr": "Lorsqu'une chaîne éditoriale doit être créée ou reconstruite avec son style, ses Niche Skills, son gabarit et son plan de sujets.",
+  "not_when_fr": "Pour modifier isolément une niche existante, utilisez directement niche-forge style, skills, template ou channel-plan.",
+  "entry_command": "niche-forge bootstrap <niche-pack.json>",
+  "prompt_template_fr": "Prépare un seul fichier niche-pack.json conforme à niche-forge-bootstrap-request.v1.schema.json. Vérifie le domaine, le monde visuel et les variations, puis configure les skills, piliers et sujets utiles. Exécute `niche-forge bootstrap niche-pack.json` et contrôle le rapport retourné, sans créer de script PowerShell."
+}

@@ -53,6 +53,26 @@ fn read_synthetic_disclosure_flag(request: &CompleteStepRequest) -> bool {
         .unwrap_or(false)
 }
 
+fn load_shot_list_json(plan: &ActivePlanRecord, request: &CompleteStepRequest) -> Option<Value> {
+    if let Some(candidate) = request
+        .artifacts
+        .iter()
+        .find(|p| p.ends_with("shot-list.v1.json") || p.contains("shot-list"))
+        && let Ok(raw) = std::fs::read_to_string(candidate)
+        && let Ok(val) = serde_json::from_str::<Value>(&raw)
+    {
+        return Some(val);
+    }
+    let fallback = std::path::Path::new("docs").join("shot-list.v1.json");
+    if let Ok(raw) = std::fs::read_to_string(&fallback)
+        && let Ok(val) = serde_json::from_str::<Value>(&raw)
+    {
+        return Some(val);
+    }
+    let _ = plan;
+    None
+}
+
 pub(super) fn evaluate_quality_check(
     store: &ActivePlannerStore,
     plan: &ActivePlanRecord,
@@ -61,6 +81,165 @@ pub(super) fn evaluate_quality_check(
     check: &AutoCheckSpec,
 ) -> Option<PlanCheckResult> {
     match check.kind.as_str() {
+        "shot_list_format_diversity" => {
+            let shot_list = load_shot_list_json(plan, request);
+            let Some(doc) = shot_list else {
+                return Some(result(
+                    check,
+                    false,
+                    json!({ "error": "shot_list_missing" }),
+                    "Fichier shot-list.v1.json introuvable dans artifactPaths.",
+                ));
+            };
+            let domain = doc
+                .get("domainArchetype")
+                .and_then(Value::as_str)
+                .unwrap_or("custom");
+            let scenes = doc.get("scenes").and_then(Value::as_array);
+            let Some(scenes) = scenes.filter(|s| !s.is_empty()) else {
+                return Some(result(
+                    check,
+                    false,
+                    json!({ "error": "scenes_empty" }),
+                    "shot-list.v1.json doit contenir au moins une scène valide.",
+                ));
+            };
+            let mut distinct = std::collections::BTreeSet::new();
+            let mut max_run = 0usize;
+            let mut cur_run = 0usize;
+            let mut prev_fmt = "";
+            let mut bad_scene: Option<String> = None;
+            let mut all_contemplative = true;
+            for (idx, scene) in scenes.iter().enumerate() {
+                let sid = scene
+                    .get("sceneId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("?");
+                let fmt = scene
+                    .get("formatId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let intent = scene
+                    .get("sceneIntent")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let justif = scene
+                    .get("oneLineJustification")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let start_us = scene.get("startUs").and_then(Value::as_u64).unwrap_or(0);
+                let end_us = scene.get("endUs").and_then(Value::as_u64).unwrap_or(0);
+                if fmt.is_empty() || intent.is_empty() || justif.is_empty() || end_us <= start_us {
+                    bad_scene = Some(format!("scène #{idx} ({sid}) incomplète ou endUs <= startUs"));
+                    break;
+                }
+                if fmt != "contemplative_ambient_quote" {
+                    all_contemplative = false;
+                }
+                distinct.insert(fmt.to_owned());
+                if fmt == prev_fmt {
+                    cur_run += 1;
+                } else {
+                    cur_run = 1;
+                    prev_fmt = fmt;
+                }
+                if cur_run > max_run {
+                    max_run = cur_run;
+                }
+            }
+            if let Some(msg) = bad_scene {
+                return Some(result(check, false, json!({ "invalidScene": msg }), msg));
+            }
+            let min_required = check
+                .value
+                .as_f64()
+                .unwrap_or(3.0)
+                .min(scenes.len() as f64);
+            let max_allowed_run = if domain == "lifestyle_wellness_mindset" && all_contemplative {
+                4
+            } else {
+                2
+            };
+            let distinct_ok = compare(distinct.len() as f64, &check.operator, min_required)
+                .unwrap_or(false);
+            let run_ok = max_run <= max_allowed_run;
+            let passed = distinct_ok && run_ok;
+            Some(result(
+                check,
+                passed,
+                json!({
+                    "distinctFormats": distinct.len(),
+                    "minRequired": min_required,
+                    "maxConsecutiveSameFormat": max_run,
+                    "maxAllowedRun": max_allowed_run,
+                    "sceneCount": scenes.len()
+                }),
+                if passed {
+                    format!(
+                        "{} formats distincts sur {} scènes (max consécutif {max_run}/{max_allowed_run}).",
+                        distinct.len(),
+                        scenes.len()
+                    )
+                } else {
+                    format!(
+                        "Diversité insuffisante ({} formats, max consécutif {max_run}/{max_allowed_run}). Utilisez editing-studio visual-formats recommend --recent.",
+                        distinct.len()
+                    )
+                },
+            ))
+        }
+        "shot_list_zero_cost_discipline" => {
+            let shot_list = load_shot_list_json(plan, request);
+            let Some(doc) = shot_list else {
+                return Some(result(
+                    check,
+                    false,
+                    json!({ "error": "shot_list_missing" }),
+                    "Fichier shot-list.v1.json introuvable dans artifactPaths.",
+                ));
+            };
+            let domain = doc
+                .get("domainArchetype")
+                .and_then(Value::as_str)
+                .unwrap_or("custom");
+            let Some(scenes) = doc.get("scenes").and_then(Value::as_array).filter(|s| !s.is_empty())
+            else {
+                return Some(result(
+                    check,
+                    false,
+                    json!({ "error": "scenes_empty" }),
+                    "shot-list.v1.json ne contient aucune scène.",
+                ));
+            };
+            let ai_count = scenes
+                .iter()
+                .filter(|s| s.get("generationMethod").and_then(Value::as_str) == Some("ai_generative"))
+                .count();
+            let ai_pct = (ai_count as f64 * 100.0) / (scenes.len() as f64);
+            let threshold = check.value.as_f64().unwrap_or_else(|| {
+                if domain == "storytelling_fiction" {
+                    60.0
+                } else {
+                    25.0
+                }
+            });
+            let passed = compare(ai_pct, &check.operator, threshold).unwrap_or(false);
+            Some(result(
+                check,
+                passed,
+                json!({
+                    "aiSceneCount": ai_count,
+                    "sceneCount": scenes.len(),
+                    "aiPct": ai_pct,
+                    "threshold": threshold,
+                    "domainArchetype": domain
+                }),
+                format!(
+                    "{ai_count}/{} scènes IA ({ai_pct:.1}% vs seuil {threshold:.1}%).",
+                    scenes.len()
+                ),
+            ))
+        }
         "min_frame_studio_parallax_shots" => {
             let conn = &store.database.connection;
             let _ = crate::editing_studio::frame_studio::store::ensure_schema(conn);
@@ -462,6 +641,189 @@ mod tests {
             let enum_vals = find_kind_enum(&val)
                 .unwrap_or_else(|| panic!("missing enum in {f}"));
             assert_eq!(enum_vals, expected, "schema mismatch in {f}");
+        }
+    }
+
+    fn req_with_artifacts(artifacts: Vec<String>) -> CompleteStepRequest {
+        CompleteStepRequest {
+            agent_id: "test-agent".to_owned(),
+            summary: "ok".to_owned(),
+            artifacts,
+            metrics: json!({}),
+            flags: json!({}),
+            preview_meta: json!({}),
+            composition_id: None,
+        }
+    }
+
+    fn write_shot_list(tag: &str, domain: &str, items: &[(&str, &str)]) -> (std::path::PathBuf, String) {
+        let dir = std::env::temp_dir().join(format!(
+            "tc-ql-{tag}-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let scenes: Vec<Value> = items
+            .iter()
+            .enumerate()
+            .map(|(i, (fmt, method))| {
+                json!({
+                    "sceneId": format!("S{:02}", i + 1),
+                    "startUs": (i as u64) * 3_000_000,
+                    "endUs": ((i + 1) as u64) * 3_000_000,
+                    "narrationExcerpt": "Extrait",
+                    "sceneIntent": "explain_mechanism",
+                    "formatId": fmt,
+                    "generationMethod": method,
+                    "assetCount": 1,
+                    "oneLineJustification": "Justification claire."
+                })
+            })
+            .collect();
+        let path = dir.join("shot-list.v1.json");
+        let doc = json!({
+            "schemaVersion": 1,
+            "projectId": "proj-test",
+            "domainArchetype": domain,
+            "aspectRatio": "16:9",
+            "scenes": scenes
+        });
+        std::fs::write(&path, serde_json::to_string(&doc).unwrap()).unwrap();
+        (dir, path.to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn quality_checks_enforce_shot_list_format_diversity_pass_and_fail() {
+        let (dir_db, store, _plan) = temp_store_and_plan("div");
+        let check = AutoCheckSpec {
+            kind: "shot_list_format_diversity".to_owned(),
+            operator: "gte".to_owned(),
+            value: json!(3),
+            label: "Diversité".to_owned(),
+        };
+
+        // (a) PASS: 4 scenes / 3 distinct formats, max run 1
+        let (d1, p1) = write_shot_list(
+            "div-ok",
+            "documentary_investigation",
+            &[
+                ("press_clipping_highlight", "template_svg_html"),
+                ("kpi_counter_card", "template_svg_html"),
+                ("broll_atmospheric_real", "video_broll"),
+                ("press_clipping_highlight", "template_svg_html"),
+            ],
+        );
+        let r1 = evaluate_quality_check(&store, &_plan, &req_with_artifacts(vec![p1]), None, &check)
+            .expect("handled");
+        assert!(r1.passed, "{r1:?}");
+
+        // (b) FAIL: 3 consecutive identical formats
+        let (d2, p2) = write_shot_list(
+            "div-fail",
+            "documentary_investigation",
+            &[
+                ("kpi_counter_card", "template_svg_html"),
+                ("kpi_counter_card", "template_svg_html"),
+                ("kpi_counter_card", "template_svg_html"),
+                ("broll_atmospheric_real", "video_broll"),
+            ],
+        );
+        let r2 = evaluate_quality_check(&store, &_plan, &req_with_artifacts(vec![p2]), None, &check)
+            .expect("handled");
+        assert!(!r2.passed, "{r2:?}");
+        assert_eq!(r2.measured["maxConsecutiveSameFormat"], json!(3));
+
+        // (c) PASS: lifestyle_wellness_mindset with 3 contemplative_ambient_quote
+        let (d3, p3) = write_shot_list(
+            "div-cont",
+            "lifestyle_wellness_mindset",
+            &[
+                ("contemplative_ambient_quote", "template_svg_html"),
+                ("contemplative_ambient_quote", "template_svg_html"),
+                ("contemplative_ambient_quote", "template_svg_html"),
+            ],
+        );
+        let check_c = AutoCheckSpec {
+            kind: "shot_list_format_diversity".to_owned(),
+            operator: "gte".to_owned(),
+            value: json!(1),
+            label: "Contemplatif".to_owned(),
+        };
+        let r3 = evaluate_quality_check(&store, &_plan, &req_with_artifacts(vec![p3]), None, &check_c)
+            .expect("handled");
+        assert!(r3.passed, "{r3:?}");
+        assert_eq!(r3.measured["maxAllowedRun"], json!(4));
+
+        for d in [d1, d2, d3, dir_db] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    #[test]
+    fn quality_checks_enforce_shot_list_zero_cost_discipline_pass_and_fail() {
+        let (dir_db, store, plan) = temp_store_and_plan("zc");
+        let check = AutoCheckSpec {
+            kind: "shot_list_zero_cost_discipline".to_owned(),
+            operator: "lte".to_owned(),
+            value: json!(25),
+            label: "Quota IA".to_owned(),
+        };
+
+        // (a) PASS: 1/4 ai_generative (25% <= 25%)
+        let (d1, p1) = write_shot_list(
+            "zc-ok",
+            "documentary_investigation",
+            &[
+                ("cinematic_ai_hero_shot", "ai_generative"),
+                ("broll_atmospheric_real", "video_broll"),
+                ("kpi_counter_card", "template_svg_html"),
+                ("real_archive_clip", "reuse_archive"),
+            ],
+        );
+        let r1 = evaluate_quality_check(&store, &plan, &req_with_artifacts(vec![p1]), None, &check)
+            .expect("handled");
+        assert!(r1.passed, "{r1:?}");
+
+        // (b) FAIL: 2/4 ai_generative (50% > 25%)
+        let (d2, p2) = write_shot_list(
+            "zc-fail",
+            "documentary_investigation",
+            &[
+                ("cinematic_ai_hero_shot", "ai_generative"),
+                ("cinematic_ai_hero_shot", "ai_generative"),
+                ("kpi_counter_card", "template_svg_html"),
+                ("real_archive_clip", "reuse_archive"),
+            ],
+        );
+        let r2 = evaluate_quality_check(&store, &plan, &req_with_artifacts(vec![p2]), None, &check)
+            .expect("handled");
+        assert!(!r2.passed, "{r2:?}");
+
+        // (c) PASS: storytelling_fiction with Value::Null default threshold (60%)
+        let (d3, p3) = write_shot_list(
+            "zc-fic",
+            "storytelling_fiction",
+            &[
+                ("cinematic_ai_hero_shot", "ai_generative"),
+                ("cinematic_ai_hero_shot", "ai_generative"),
+                ("stage_25d_puppet_scene", "stage_25d"),
+                ("comic_manga_panel_flow", "template_svg_html"),
+            ],
+        );
+        let check_fic = AutoCheckSpec {
+            kind: "shot_list_zero_cost_discipline".to_owned(),
+            operator: "lte".to_owned(),
+            value: Value::Null,
+            label: "Quota IA fiction".to_owned(),
+        };
+        let r3 = evaluate_quality_check(&store, &plan, &req_with_artifacts(vec![p3]), None, &check_fic)
+            .expect("handled");
+        assert!(r3.passed, "{r3:?}");
+
+        for d in [d1, d2, d3, dir_db] {
+            let _ = std::fs::remove_dir_all(d);
         }
     }
 }

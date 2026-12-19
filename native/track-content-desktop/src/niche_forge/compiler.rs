@@ -160,6 +160,16 @@ const STEP_SEEDS: [StepSeed; 19] = [
 ];
 
 fn default_commands(step_key: &str, phase: &str) -> Vec<String> {
+    if step_key == "visual_shot_list" {
+        return [
+            "editing-studio skills show visual_research visual_production_director",
+            "editing-studio visual-formats recommend --intent <intent> --domain <domain>",
+            "editing-studio visual-formats list",
+        ]
+        .iter()
+        .map(|command| (*command).to_owned())
+        .collect();
+    }
     if step_key == "episode_postmortem_skill_upgrade" {
         return [
             "active-planner receipts <project-id>",

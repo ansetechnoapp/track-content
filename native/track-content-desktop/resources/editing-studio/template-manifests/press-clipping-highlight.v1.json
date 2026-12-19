@@ -1,0 +1,65 @@
+{
+  "$schema": "../template-manifest.v1.schema.json",
+  "id": "press-clipping-highlight",
+  "version": 1,
+  "category": "motion",
+  "name": "Coupure de presse surlignée",
+  "description": "Source article ou rapport avec en-tête, date, extrait et surlignage animé de la phrase pivot.",
+  "durationSecondsDefault": 5,
+  "durationSecondsRange": [3, 12],
+  "supportedAspectRatios": ["16:9", "9:16", "1:1"],
+  "parameters": [
+    { "key": "sourceName", "type": "text", "label": "Source", "default": "RAPPORT OFFICIEL · 2026", "targetClipRole": "source_badge", "maxChars": 60 },
+    { "key": "headline", "type": "text", "label": "Titre article", "default": "Une découverte majeure confirmée par l'étude", "targetClipRole": "headline", "maxChars": 110 },
+    { "key": "quoteText", "type": "text", "label": "Extrait surligné", "default": "Les données confirment une baisse de 42 % sur trois ans.", "targetClipRole": "quote_body", "maxChars": 200 },
+    { "key": "accentColor", "type": "color_hex", "label": "Couleur surlignage", "default": "#FACC15", "targetClipRole": "source_badge" },
+    { "key": "backgroundColor", "type": "color_hex", "label": "Fond", "default": "#0B0F19", "targetClipRole": "background" }
+  ],
+  "timelineRecipe": {
+    "tracks": [
+      { "name": "V_Fond", "kind": "video" },
+      { "name": "V_Carte_Presse", "kind": "video" }
+    ],
+    "clips": [
+      {
+        "role": "background",
+        "kind": "text",
+        "track": "V_Fond",
+        "offsetUs": 0,
+        "durationUs": 5000000,
+        "textTemplate": "",
+        "style": { "fontSizePx": 8, "align": "center", "xPercent": 50, "yPercent": 50, "colorHex": "#FFFFFF", "boxStyle": { "widthPercent": 100, "heightPercent": 100, "backgroundColorParameter": "backgroundColor" } }
+      },
+      {
+        "role": "source_badge",
+        "kind": "text",
+        "track": "V_Carte_Presse",
+        "offsetUs": 0,
+        "durationUs": 5000000,
+        "parameterKey": "sourceName",
+        "textTemplate": "{{sourceName}}",
+        "style": { "fontSizePx": 18, "fontWeight": "bold", "align": "left", "xPercent": 12, "yPercent": 24, "colorParameter": "accentColor", "boxStyle": { "widthPercent": 60 } }
+      },
+      {
+        "role": "headline",
+        "kind": "text",
+        "track": "V_Carte_Presse",
+        "offsetUs": 150000,
+        "durationUs": 4850000,
+        "parameterKey": "headline",
+        "textTemplate": "{{headline}}",
+        "style": { "fontSizePx": 38, "fontWeight": "bold", "align": "left", "xPercent": 12, "yPercent": 38, "colorHex": "#F8FAFC", "boxStyle": { "widthPercent": 76 } }
+      },
+      {
+        "role": "quote_body",
+        "kind": "text",
+        "track": "V_Carte_Presse",
+        "offsetUs": 400000,
+        "durationUs": 4600000,
+        "parameterKey": "quoteText",
+        "textTemplate": "{{quoteText}}",
+        "style": { "fontSizePx": 26, "align": "left", "xPercent": 12, "yPercent": 62, "colorHex": "#E2E8F0", "boxStyle": { "widthPercent": 76 } }
+      }
+    ]
+  }
+}

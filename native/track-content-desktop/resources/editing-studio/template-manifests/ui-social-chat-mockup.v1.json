@@ -1,0 +1,54 @@
+{
+  "$schema": "../template-manifest.v1.schema.json",
+  "id": "ui-social-chat-mockup",
+  "version": 1,
+  "category": "motion",
+  "name": "Carte Post / Chat / Lower-Third",
+  "description": "Reconstitue un message public, un commentaire ou un bandeau lower-third broadcast lisible.",
+  "durationSecondsDefault": 4,
+  "durationSecondsRange": [2, 10],
+  "supportedAspectRatios": ["16:9", "9:16", "1:1"],
+  "parameters": [
+    { "key": "authorHandle", "type": "text", "label": "Auteur / Rôle", "default": "@source_officielle", "targetClipRole": "author_handle", "maxChars": 50 },
+    { "key": "messageBody", "type": "text", "label": "Message", "default": "L'annonce vient d'être confirmée il y a quelques minutes.", "targetClipRole": "message_body", "maxChars": 180 },
+    { "key": "accentColor", "type": "color_hex", "label": "Couleur accent", "default": "#38BDF8", "targetClipRole": "author_handle" },
+    { "key": "backgroundColor", "type": "color_hex", "label": "Fond", "default": "#0A0F1A", "targetClipRole": "background" }
+  ],
+  "timelineRecipe": {
+    "tracks": [
+      { "name": "V_Fond", "kind": "video" },
+      { "name": "V_UI_Card", "kind": "video" }
+    ],
+    "clips": [
+      {
+        "role": "background",
+        "kind": "text",
+        "track": "V_Fond",
+        "offsetUs": 0,
+        "durationUs": 4000000,
+        "textTemplate": "",
+        "style": { "fontSizePx": 8, "align": "center", "xPercent": 50, "yPercent": 50, "colorHex": "#FFFFFF", "boxStyle": { "widthPercent": 100, "heightPercent": 100, "backgroundColorParameter": "backgroundColor" } }
+      },
+      {
+        "role": "author_handle",
+        "kind": "text",
+        "track": "V_UI_Card",
+        "offsetUs": 0,
+        "durationUs": 4000000,
+        "parameterKey": "authorHandle",
+        "textTemplate": "{{authorHandle}}",
+        "style": { "fontSizePx": 24, "fontWeight": "bold", "align": "left", "xPercent": 14, "yPercent": 36, "colorParameter": "accentColor", "boxStyle": { "widthPercent": 60 } }
+      },
+      {
+        "role": "message_body",
+        "kind": "text",
+        "track": "V_UI_Card",
+        "offsetUs": 200000,
+        "durationUs": 3800000,
+        "parameterKey": "messageBody",
+        "textTemplate": "{{messageBody}}",
+        "style": { "fontSizePx": 34, "align": "left", "xPercent": 14, "yPercent": 54, "colorHex": "#F8FAFC", "boxStyle": { "widthPercent": 72 } }
+      }
+    ]
+  }
+}

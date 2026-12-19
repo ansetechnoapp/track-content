@@ -94,6 +94,7 @@ mod timeline_recap_render;
 mod tts_catalog;
 pub mod vector_rig;
 pub mod video_capture;
+pub mod visual_formats;
 pub mod visual_fx_ir;
 mod video_montage_skills;
 mod visual_research_skills;

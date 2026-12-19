@@ -1,14 +1,21 @@
 use super::*;
 
 pub(super) fn validate_payload(payload: &Value, schema_raw: &str) -> HubResult<()> {
-    let schema: Value = serde_json::from_str(schema_raw).map_err(serialization_error)?;
-    if let Err(error) = validate_instance(&schema, &schema, payload, "$") {
-        return Err(HubError::new(
+    validate_json_schema_request(payload, schema_raw).map_err(|error| {
+        HubError::new(
             "invalid_request",
             format!("Requête workspace invalide : {error}"),
-        ));
-    }
-    Ok(())
+        )
+    })
+}
+
+pub(super) fn validate_json_schema_request(
+    payload: &Value,
+    schema_raw: &str,
+) -> Result<(), String> {
+    let schema: Value = serde_json::from_str(schema_raw)
+        .map_err(|error| format!("Schéma JSON invalide : {error}"))?;
+    validate_instance(&schema, &schema, payload, "$")
 }
 
 fn validate_instance(root: &Value, schema: &Value, value: &Value, path: &str) -> Result<(), String> {
@@ -110,13 +117,23 @@ fn validate_instance(root: &Value, schema: &Value, value: &Value, path: &str) ->
         }
     }
 
-    if let Some(array) = value.as_array()
-        && schema
-            .get("maxItems")
+    if let Some(array) = value.as_array() {
+        if schema
+            .get("minItems")
             .and_then(Value::as_u64)
-            .is_some_and(|maximum| array.len() > maximum as usize)
-    {
-        return Err(format!("{path}: trop d’éléments"));
+            .is_some_and(|minimum| array.len() < minimum as usize)
+            || schema
+                .get("maxItems")
+                .and_then(Value::as_u64)
+                .is_some_and(|maximum| array.len() > maximum as usize)
+        {
+            return Err(format!("{path}: nombre d’éléments hors limites"));
+        }
+        if schema.get("uniqueItems") == Some(&Value::Bool(true))
+            && array.iter().enumerate().any(|(index, item)| array[..index].contains(item))
+        {
+            return Err(format!("{path}: les éléments doivent être uniques"));
+        }
     }
 
     if let Some(number) = value.as_f64()
@@ -164,6 +181,24 @@ fn matches_pattern(value: &str, pattern: &str) -> bool {
                 || (value.len() == 7
                     && value.starts_with('#')
                     && value[1..].bytes().all(|byte| byte.is_ascii_hexdigit()))
+        }
+        "^[A-Za-z0-9_-]{2,64}$" => (2..=64).contains(&value.len())
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')),
+        "^[a-z0-9_-]{2,64}$" => (2..=64).contains(&value.len())
+            && value.bytes().all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
+            }),
+        "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" => {
+            value.len() == 10
+                && value
+                    .bytes()
+                    .enumerate()
+                    .all(|(index, byte)| match index {
+                        4 | 7 => byte == b'-',
+                        _ => byte.is_ascii_digit(),
+                    })
         }
         _ => false,
     }

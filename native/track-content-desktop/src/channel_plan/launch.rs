@@ -250,66 +250,158 @@ impl super::store::ChannelPlanStore {
                 .map_err(from_planner)?;
             contextualized_steps.push(step_key);
         }
-        let has_monetization = item.monetization_plan.mode != "adsense_only";
-        let topic_seed_skill = if item.project_skill_seed.is_empty() && !has_monetization {
-            None
-        } else {
-            let seed = &item.project_skill_seed;
-            let title = if seed.title.is_empty() {
-                "Topic seed"
+        let profile_meta: Option<(String, String)> = self
+            .database
+            .connection
+            .query_row(
+                "SELECT domain_archetype, style_variations_json
+                 FROM niche_style_profiles
+                 WHERE account_id=?1 AND channel_id=?2
+                 LIMIT 1",
+                rusqlite::params![context.account_id, context.channel_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .ok();
+        let (domain_archetype, style_variations): (String, Vec<crate::niche_forge::StyleVariation>) =
+            profile_meta
+                .map(|(domain, raw)| {
+                    let parsed = serde_json::from_str(&raw).unwrap_or_default();
+                    (domain, parsed)
+                })
+                .unwrap_or_else(|| ("custom".to_owned(), Vec::new()));
+        let selected_variation: Option<crate::niche_forge::StyleVariation> =
+            if style_variations.is_empty() {
+                None
+            } else if !item.style_variation_id.trim().is_empty()
+                && let Some(explicit) = style_variations
+                    .iter()
+                    .find(|v| v.variation_id == item.style_variation_id)
+            {
+                Some(explicit.clone())
             } else {
-                seed.title.as_str()
-            };
-            let mut rules_add = seed.rules_add.clone();
-            let mut allowed_commands_add = seed.allowed_commands_add.clone();
-            if has_monetization {
-                let slot = item.monetization_plan.target_slot_sec.unwrap_or(60).max(45);
-                let offer = if item.monetization_plan.offer_name.is_empty() {
-                    item.monetization_plan.mode.as_str()
+                let last_variation_id: Option<String> = self
+                    .database
+                    .connection
+                    .query_row(
+                        "SELECT style_variation_id
+                         FROM channel_plan_items
+                         WHERE account_id=?1 AND channel_id=?2
+                           AND linked_project_id IS NOT NULL
+                           AND style_variation_id <> ''
+                         ORDER BY updated_at_ms DESC
+                         LIMIT 1",
+                        rusqlite::params![context.account_id, context.channel_id],
+                        |row| row.get(0),
+                    )
+                    .ok();
+                if let Some(last_id) = last_variation_id.as_deref() {
+                    if let Some(idx) = style_variations
+                        .iter()
+                        .position(|v| v.variation_id == last_id)
+                    {
+                        Some(style_variations[(idx + 1) % style_variations.len()].clone())
+                    } else {
+                        Some(style_variations[0].clone())
+                    }
                 } else {
-                    item.monetization_plan.offer_name.as_str()
+                    Some(style_variations[0].clone())
+                }
+            };
+        let chosen_variation_id = selected_variation
+            .as_ref()
+            .map(|v| v.variation_id.clone())
+            .unwrap_or_else(|| item.style_variation_id.clone());
+
+        let has_monetization = item.monetization_plan.mode != "adsense_only";
+        let has_variation = selected_variation.is_some();
+        let topic_seed_skill =
+            if item.project_skill_seed.is_empty() && !has_monetization && !has_variation {
+                None
+            } else {
+                let seed = &item.project_skill_seed;
+                let title = if seed.title.is_empty() {
+                    "Topic seed"
+                } else {
+                    seed.title.as_str()
                 };
-                rules_add.push(format!(
-                    "Intégration organique '{offer}' (skill organic_affiliate_sponsor_slot) à t >= {slot} s (durée 15-25 s, jamais dans le Hook 0-30 s)."
-                ));
-                if !item.monetization_plan.disclosure_text.is_empty() {
+                let mut rules_add = seed.rules_add.clone();
+                let mut allowed_commands_add = seed.allowed_commands_add.clone();
+                let mut parameters_override = if seed.parameters_override.is_object() {
+                    seed.parameters_override.clone()
+                } else {
+                    json!({})
+                };
+                if let Some(variation) = &selected_variation {
                     rules_add.push(format!(
-                        "Divulgation obligatoire : {}",
-                        item.monetization_plan.disclosure_text
+                        "Domaine niche : {domain_archetype} · Déclinaison épisode : {} ({})",
+                        variation.title, variation.variation_id
+                    ));
+                    if !variation.preferred_format_ids.is_empty() {
+                        rules_add.push(format!(
+                            "Formats privilégiés : {}",
+                            variation.preferred_format_ids.join(", ")
+                        ));
+                    }
+                    if let Some(obj) = parameters_override.as_object_mut() {
+                        obj.insert("domainArchetype".to_owned(), json!(domain_archetype));
+                        obj.insert("styleVariationId".to_owned(), json!(variation.variation_id));
+                        if let Some(wid) = &variation.world_id {
+                            obj.insert("styleVariationWorldId".to_owned(), json!(wid));
+                        }
+                    }
+                    allowed_commands_add.push(format!(
+                        "editing-studio visual-formats recommend --intent <intent> --domain {domain_archetype}"
                     ));
                 }
-                allowed_commands_add.push("editing-studio skills show workflow_delivery organic_affiliate_sponsor_slot".to_owned());
-            }
-            let skill = self
-                .planner
-                .upsert_project_skill(
-                    &project_id,
-                    &json!({
-                        "slug": "topic-seed",
-                        "scopeKind": "project",
-                        "title": title,
-                        "objective": seed.objective,
-                        "rulesAdd": rules_add,
-                        "parametersOverride": seed.parameters_override,
-                        "allowedCommandsAdd": allowed_commands_add,
-                        "autoChecksOverride": seed.auto_checks_override,
-                        "origin": "topic_seed",
-                        "priority": 75,
-                        "enabled": true,
-                    }),
-                )
-                .map_err(from_planner)?;
-            Some(skill)
-        };
+                if has_monetization {
+                    let slot = item.monetization_plan.target_slot_sec.unwrap_or(60).max(45);
+                    let offer = if item.monetization_plan.offer_name.is_empty() {
+                        item.monetization_plan.mode.as_str()
+                    } else {
+                        item.monetization_plan.offer_name.as_str()
+                    };
+                    rules_add.push(format!(
+                        "Intégration organique '{offer}' (skill organic_affiliate_sponsor_slot) à t >= {slot} s (durée 15-25 s, jamais dans le Hook 0-30 s)."
+                    ));
+                    if !item.monetization_plan.disclosure_text.is_empty() {
+                        rules_add.push(format!(
+                            "Divulgation obligatoire : {}",
+                            item.monetization_plan.disclosure_text
+                        ));
+                    }
+                    allowed_commands_add.push("editing-studio skills show workflow_delivery organic_affiliate_sponsor_slot".to_owned());
+                }
+                let skill = self
+                    .planner
+                    .upsert_project_skill(
+                        &project_id,
+                        &json!({
+                            "slug": "topic-seed",
+                            "scopeKind": "project",
+                            "title": title,
+                            "objective": seed.objective,
+                            "rulesAdd": rules_add,
+                            "parametersOverride": parameters_override,
+                            "allowedCommandsAdd": allowed_commands_add,
+                            "autoChecksOverride": seed.auto_checks_override,
+                            "origin": "topic_seed",
+                            "priority": 75,
+                            "enabled": true,
+                        }),
+                    )
+                    .map_err(from_planner)?;
+                Some(skill)
+            };
         let now = now_ms();
         self.database
             .connection
             .execute(
                 "UPDATE channel_plan_items
-                 SET status='in_production', linked_project_id=?1, updated_at_ms=?2
-                 WHERE item_id=?3 AND account_id=?4 AND channel_id=?5",
+                 SET status='in_production', linked_project_id=?1, style_variation_id=?2, updated_at_ms=?3
+                 WHERE item_id=?4 AND account_id=?5 AND channel_id=?6",
                 rusqlite::params![
                     project_id,
+                    chosen_variation_id,
                     now,
                     item.item_id,
                     context.account_id,

@@ -158,6 +158,22 @@ impl NicheForgeStore {
                 )
                 .map_err(database_error)?;
         }
+        if !columns.iter().any(|column| column == "domain_archetype") {
+            self.database
+                .connection
+                .execute_batch(
+                    "ALTER TABLE niche_style_profiles ADD COLUMN domain_archetype TEXT NOT NULL DEFAULT 'custom';",
+                )
+                .map_err(database_error)?;
+        }
+        if !columns.iter().any(|column| column == "style_variations_json") {
+            self.database
+                .connection
+                .execute_batch(
+                    "ALTER TABLE niche_style_profiles ADD COLUMN style_variations_json TEXT NOT NULL DEFAULT '[]';",
+                )
+                .map_err(database_error)?;
+        }
         Ok(())
     }
 

@@ -648,3 +648,131 @@ fn monetization_plan_guards_hook_slot_and_seeds_launch_only_when_enabled() {
         .any(|c| c == "editing-studio skills show workflow_delivery organic_affiliate_sponsor_slot"));
     let _ = std::fs::remove_dir_all(&_root);
 }
+
+#[test]
+fn launch_rotates_style_variations_without_repeat_and_seeds_topic_skill() {
+    let root = std::env::temp_dir().join(format!(
+        "vd2_cp_rot_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut store = ChannelPlanStore::from_path(&root).unwrap();
+    store
+        .planner
+        .forge
+        .save_style(
+            None,
+            &json!({
+                "title": "Style Edu Dev",
+                "status": "draft",
+                "allowSingleCreator": true,
+                "domainArchetype": "education_tutorial",
+                "styleVariations": [
+                    { "variationId": "clean-code", "title": "Code clair", "preferredFormatIds": ["code_terminal_walkthrough"] },
+                    { "variationId": "whiteboard-lab", "title": "Tableau blanc", "preferredFormatIds": ["whiteboard_sketch_draw"] },
+                    { "variationId": "terminal-deep-dive", "title": "Terminal profond", "preferredFormatIds": ["screencast_ui_zoom"] }
+                ]
+            }),
+        )
+        .expect("save edu style");
+
+    let item1 = store
+        .upsert_item(
+            None,
+            &json!({ "title": "Episode 1", "status": "approved" }),
+        )
+        .expect("item1");
+    let item2 = store
+        .upsert_item(
+            None,
+            &json!({ "title": "Episode 2", "status": "approved" }),
+        )
+        .expect("item2");
+    let item3 = store
+        .upsert_item(
+            None,
+            &json!({
+                "title": "Episode 3",
+                "status": "approved",
+                "styleVariationId": "terminal-deep-dive"
+            }),
+        )
+        .expect("item3");
+
+    let rep1 = launch(&mut store, &item1.item_id, "proj-var-1");
+    assert_eq!(rep1.item.style_variation_id, "clean-code");
+    let seed1 = rep1.topic_seed_skill.expect("seed1");
+    assert_eq!(
+        seed1.parameters_override["domainArchetype"],
+        json!("education_tutorial")
+    );
+    assert_eq!(seed1.parameters_override["styleVariationId"], json!("clean-code"));
+    assert!(seed1.allowed_commands_add.iter().any(|c| {
+        c == "editing-studio visual-formats recommend --intent <intent> --domain education_tutorial"
+    }));
+
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let rep2 = launch(&mut store, &item2.item_id, "proj-var-2");
+    assert_eq!(rep2.item.style_variation_id, "whiteboard-lab");
+    let next_bytes = serde_json::to_vec(&store.planner.next_mission(Some("proj-var-2")).unwrap())
+        .unwrap()
+        .len();
+    assert!(next_bytes <= 6_000, "next_mission exceeded 6000 B: {next_bytes}");
+
+    let rep3 = launch(&mut store, &item3.item_id, "proj-var-3");
+    assert_eq!(rep3.item.style_variation_id, "terminal-deep-dive");
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn item_upsert_persists_style_variation_id_and_rejects_values_over_64_chars() {
+    let mut fixture = fixture();
+    let created = fixture
+        .store
+        .upsert_item(
+            None,
+            &json!({
+                "title": "Sujet avec variation",
+                "styleVariationId": "  clean-code  "
+            }),
+        )
+        .expect("item with style variation");
+    assert_eq!(created.style_variation_id, "clean-code");
+
+    let reloaded = fixture
+        .store
+        .get_item(None, &created.item_id)
+        .expect("item reloaded");
+    assert_eq!(reloaded.style_variation_id, "clean-code");
+
+    let preserved = fixture
+        .store
+        .upsert_item(
+            None,
+            &json!({ "itemId": created.item_id, "title": created.title }),
+        )
+        .expect("item updated without replacing variation");
+    assert_eq!(preserved.style_variation_id, "clean-code");
+
+    let error = fixture
+        .store
+        .upsert_item(
+            None,
+            &json!({
+                "title": "Variation trop longue",
+                "styleVariationId": "x".repeat(65)
+            }),
+        )
+        .expect_err("overlong style variation rejected");
+    assert_eq!(
+        error.message,
+        "styleVariationId accepte 64 caractères maximum."
+    );
+    fixture.cleanup();
+}

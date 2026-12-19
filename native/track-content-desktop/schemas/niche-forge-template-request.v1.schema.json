@@ -36,7 +36,7 @@
       "additionalProperties": false,
       "required": ["kind", "operator", "value", "label"],
       "properties": {
-        "kind": { "enum": ["non_empty_artifact", "file_exists", "max_static_span_sec", "target_lufs_range", "has_world_applied", "zero_clip_overlap", "min_clip_count", "min_audio_clip_count", "composition_exists", "min_word_count", "human_decision_resolved", "custom_receipt_flag", "min_distinct_visual_assets", "min_motion_animations", "min_audio_layers", "preview_contact_sheet_clean", "min_recent_niche_references", "min_retention_score", "min_monetization_score", "zero_copyright_blockers", "synthetic_disclosure_checked"] },
+        "kind": { "enum": ["non_empty_artifact", "file_exists", "max_static_span_sec", "target_lufs_range", "has_world_applied", "zero_clip_overlap", "min_clip_count", "min_audio_clip_count", "composition_exists", "min_word_count", "human_decision_resolved", "custom_receipt_flag", "min_distinct_visual_assets", "min_motion_animations", "min_audio_layers", "preview_contact_sheet_clean", "min_recent_niche_references", "min_retention_score", "min_monetization_score", "zero_copyright_blockers", "synthetic_disclosure_checked", "shot_list_format_diversity", "shot_list_zero_cost_discipline"] },
         "operator": { "enum": ["eq", "lte", "gte", "range", "exists"] },
         "value": {},
         "label": { "type": "string", "minLength": 1, "maxLength": 160 }

@@ -1,0 +1,65 @@
+{
+  "$schema": "../template-manifest.v1.schema.json",
+  "id": "ranking-comic-panel-flow",
+  "version": 1,
+  "category": "motion",
+  "name": "Podium Top-10 / Case BD",
+  "description": "Révèle un rang (#3, #2, #1) ou une vignette narrative pour divertissement, gaming et fiction.",
+  "durationSecondsDefault": 4,
+  "durationSecondsRange": [2, 10],
+  "supportedAspectRatios": ["16:9", "9:16", "1:1"],
+  "parameters": [
+    { "key": "rankLabel", "type": "text", "label": "Rang / Chapitre", "default": "#01", "targetClipRole": "rank_label", "maxChars": 20 },
+    { "key": "entryTitle", "type": "text", "label": "Titre", "default": "Le choix incontesté", "targetClipRole": "entry_title", "maxChars": 80 },
+    { "key": "entryNote", "type": "text", "label": "Raison courte", "default": "Meilleur équilibre entre impact et simplicité.", "targetClipRole": "entry_note", "maxChars": 120 },
+    { "key": "accentColor", "type": "color_hex", "label": "Couleur accent", "default": "#F97316", "targetClipRole": "rank_label" },
+    { "key": "backgroundColor", "type": "color_hex", "label": "Fond", "default": "#0D0B14", "targetClipRole": "background" }
+  ],
+  "timelineRecipe": {
+    "tracks": [
+      { "name": "V_Fond", "kind": "video" },
+      { "name": "V_Ranking", "kind": "video" }
+    ],
+    "clips": [
+      {
+        "role": "background",
+        "kind": "text",
+        "track": "V_Fond",
+        "offsetUs": 0,
+        "durationUs": 4000000,
+        "textTemplate": "",
+        "style": { "fontSizePx": 8, "align": "center", "xPercent": 50, "yPercent": 50, "colorHex": "#FFFFFF", "boxStyle": { "widthPercent": 100, "heightPercent": 100, "backgroundColorParameter": "backgroundColor" } }
+      },
+      {
+        "role": "rank_label",
+        "kind": "text",
+        "track": "V_Ranking",
+        "offsetUs": 0,
+        "durationUs": 4000000,
+        "parameterKey": "rankLabel",
+        "textTemplate": "{{rankLabel}}",
+        "style": { "fontSizePx": 110, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 34, "colorParameter": "accentColor", "boxStyle": { "widthPercent": 50 } }
+      },
+      {
+        "role": "entry_title",
+        "kind": "text",
+        "track": "V_Ranking",
+        "offsetUs": 200000,
+        "durationUs": 3800000,
+        "parameterKey": "entryTitle",
+        "textTemplate": "{{entryTitle}}",
+        "style": { "fontSizePx": 46, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 58, "colorHex": "#F8FAFC", "boxStyle": { "widthPercent": 80 } }
+      },
+      {
+        "role": "entry_note",
+        "kind": "text",
+        "track": "V_Ranking",
+        "offsetUs": 450000,
+        "durationUs": 3550000,
+        "parameterKey": "entryNote",
+        "textTemplate": "{{entryNote}}",
+        "style": { "fontSizePx": 24, "align": "center", "xPercent": 50, "yPercent": 72, "colorHex": "#CBD5E1", "boxStyle": { "widthPercent": 74 } }
+      }
+    ]
+  }
+}

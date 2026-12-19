@@ -109,6 +109,27 @@ fn handle(
             emit_updated(store, events)?;
             to_json(template)
         }
+        "niche_forge.bootstrap" => {
+            let outer_scope = optional_string(params, &["channelId", "channel_id"])?;
+            let (scope, body) = request_body(params)?;
+            if outer_scope.is_some() || scope.is_some() {
+                return Err((
+                    "invalid_params",
+                    "niche_forge.bootstrap cible la chaîne déclarée dans `channel`.".to_owned(),
+                ));
+            }
+            let report = store.bootstrap_niche(&body).map_err(rpc_error)?;
+            let summary = store
+                .summary_json(Some(&report.channel_id))
+                .map_err(rpc_error)?;
+            events.push(PushEvent::new("niche_forge.updated", summary));
+            emit_workspace_changed(events)?;
+            let creators = crate::creators_radar::store::CreatorsRadarStore::open()
+                .and_then(|radar| radar.summary_json(Some(&report.channel_id)))
+                .map_err(|error| (error.code, error.message))?;
+            events.push(PushEvent::new("creators.updated", creators));
+            to_json(report)
+        }
         "niche_forge.pack.export" => to_json(store.pack_export(channel).map_err(rpc_error)?),
         "niche_forge.sync_dna" => {
             let report = store.sync_dna(channel).map_err(rpc_error)?;

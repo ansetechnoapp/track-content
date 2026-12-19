@@ -85,7 +85,8 @@ impl SkillSection {
             "ypp_retention_anti_slop_audit"
             | "skill_postmortem_evolution"
             | "organic_affiliate_sponsor_slot"
-            | "thumbnail_studio_subject_cutout" => self == Self::WorkflowDelivery,
+            | "thumbnail_studio_subject_cutout"
+            | "niche_bootstrap_factory" => self == Self::WorkflowDelivery,
             _ => true,
         }
     }

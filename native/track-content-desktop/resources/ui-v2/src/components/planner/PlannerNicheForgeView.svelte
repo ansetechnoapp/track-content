@@ -195,6 +195,9 @@
         <h2 class="pnf-title">{style?.title || 'Style personnalisé multi-créateurs'}</h2>
       </div>
       {#if style}
+        {#if style.domainArchetype}
+          <span class="pnf-pill">Domaine : {style.domainArchetype}</span>
+        {/if}
         <span class="pnf-pill">v{style.version}</span>
         <span class="pnf-badge {statusTone(style.status)}">{style.status}</span>
       {/if}
@@ -202,6 +205,17 @@
 
     {#if style}
       <p class="pnf-note">{style.editorialIdentity || 'Identité éditoriale à préciser.'}</p>
+
+      {#if style.styleVariations && style.styleVariations.length > 0}
+        <div class="pnf-sources">
+          {#each style.styleVariations as variation (variation.variationId)}
+            <span class="pnf-source">
+              <b>{variation.title}</b>
+              <em>{variation.variationId}</em>
+            </span>
+          {/each}
+        </div>
+      {/if}
 
       <div class="pnf-sources">
         {#each style.sourceCreators as source (source.creatorId)}

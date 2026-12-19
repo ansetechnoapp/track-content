@@ -96,6 +96,8 @@ struct PatternRequest {
     technique_notes: String,
     #[serde(default, alias = "targetCapability")]
     target_capability: String,
+    #[serde(default, alias = "visualFormatId")]
+    visual_format_id: String,
 }
 
 pub struct CreatorsRadarStore {
@@ -204,6 +206,7 @@ impl CreatorsRadarStore {
                     title TEXT NOT NULL,
                     technique_notes TEXT NOT NULL DEFAULT '',
                     target_capability TEXT NOT NULL DEFAULT '',
+                    visual_format_id TEXT NOT NULL DEFAULT '',
                     created_at_ms INTEGER NOT NULL,
                     updated_at_ms INTEGER NOT NULL
                 );
@@ -211,7 +214,32 @@ impl CreatorsRadarStore {
                     ON radar_video_patterns(video_id, start_sec ASC);",
             )
             .map_err(database_error)?;
-        self.ensure_creator_tier_columns()
+        self.ensure_creator_tier_columns()?;
+        self.ensure_pattern_columns()
+    }
+
+    fn ensure_pattern_columns(&self) -> RadarResult<()> {
+        let mut statement = self
+            .database
+            .connection
+            .prepare("PRAGMA table_info(radar_video_patterns)")
+            .map_err(database_error)?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(database_error)?;
+        let mut existing = std::collections::HashSet::new();
+        for column in rows {
+            existing.insert(column.map_err(database_error)?);
+        }
+        if !existing.contains("visual_format_id") {
+            self.database
+                .connection
+                .execute_batch(
+                    "ALTER TABLE radar_video_patterns ADD COLUMN visual_format_id TEXT NOT NULL DEFAULT '';",
+                )
+                .map_err(database_error)?;
+        }
+        Ok(())
     }
 
     fn ensure_creator_tier_columns(&self) -> RadarResult<()> {
@@ -898,7 +926,7 @@ impl CreatorsRadarStore {
             .connection
             .prepare(
                 "SELECT pattern_id,account_id,channel_id,video_id,start_sec,end_sec,category,
-                        title,technique_notes,target_capability,created_at_ms,updated_at_ms
+                        title,technique_notes,target_capability,created_at_ms,updated_at_ms,visual_format_id
                  FROM radar_video_patterns
                  WHERE account_id=?1 AND channel_id=?2 AND video_id=?3
                  ORDER BY start_sec, created_at_ms",
@@ -969,6 +997,13 @@ impl CreatorsRadarStore {
                 "La capacité cible est limitée à 120 caractères.",
             ));
         }
+        let visual_format_id = request.visual_format_id.trim().to_owned();
+        if visual_format_id.chars().count() > 80 {
+            return Err(RadarError::new(
+                "invalid_request",
+                "visual_format_id est limité à 80 caractères.",
+            ));
+        }
         let pattern_id = format!("pat_{}", Uuid::new_v4().simple());
         let now = now_ms();
         self.database
@@ -976,8 +1011,8 @@ impl CreatorsRadarStore {
             .execute(
                 "INSERT INTO radar_video_patterns
                  (pattern_id,account_id,channel_id,video_id,start_sec,end_sec,category,title,
-                  technique_notes,target_capability,created_at_ms,updated_at_ms)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11)",
+                  technique_notes,target_capability,created_at_ms,updated_at_ms,visual_format_id)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11,?12)",
                 params![
                     pattern_id,
                     ctx.account_id,
@@ -989,7 +1024,8 @@ impl CreatorsRadarStore {
                     title,
                     technique_notes,
                     target_capability,
-                    now
+                    now,
+                    visual_format_id
                 ],
             )
             .map_err(database_error)?;
@@ -1030,7 +1066,7 @@ impl CreatorsRadarStore {
             .connection
             .query_row(
                 "SELECT pattern_id,account_id,channel_id,video_id,start_sec,end_sec,category,
-                        title,technique_notes,target_capability,created_at_ms,updated_at_ms
+                        title,technique_notes,target_capability,created_at_ms,updated_at_ms,visual_format_id
                  FROM radar_video_patterns
                  WHERE pattern_id=?1 AND account_id=?2 AND channel_id=?3",
                 params![pattern_id, context.account_id, context.channel_id],
@@ -1256,6 +1292,7 @@ fn pattern_from_row(row: &Row<'_>) -> rusqlite::Result<VideoPatternRecord> {
         title: row.get(7)?,
         technique_notes: row.get(8)?,
         target_capability: row.get(9)?,
+        visual_format_id: row.get(12).unwrap_or_default(),
         created_at_ms: row.get(10)?,
         updated_at_ms: row.get(11)?,
     })

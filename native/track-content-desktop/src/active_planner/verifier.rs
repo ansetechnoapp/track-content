@@ -104,6 +104,16 @@ pub(crate) fn validate_checks(checks: &[AutoCheckSpec]) -> PlannerResult<()> {
                         && matches!(check.operator.as_str(), "eq" | "lte" | "gte")
                 })
             }
+            "shot_list_format_diversity" => check.value.as_f64().is_some_and(|value| {
+                value.is_finite()
+                    && value >= 1.0
+                    && matches!(check.operator.as_str(), "eq" | "lte" | "gte")
+            }),
+            "shot_list_zero_cost_discipline" => check.value.as_f64().is_some_and(|value| {
+                value.is_finite()
+                    && (0.0..=100.0).contains(&value)
+                    && matches!(check.operator.as_str(), "eq" | "lte" | "gte")
+            }),
             "composition_exists"
             | "preview_contact_sheet_clean"
             | "zero_copyright_blockers"

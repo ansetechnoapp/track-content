@@ -25,6 +25,69 @@ pub struct StyleSourceCreator {
     pub adopted_strengths: Vec<String>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StyleVariation {
+    pub variation_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub world_id: Option<String>,
+    #[serde(default)]
+    pub accent_hex: String,
+    #[serde(default)]
+    pub mood_summary: String,
+    #[serde(default)]
+    pub preferred_format_ids: Vec<String>,
+    #[serde(default)]
+    pub avoid_format_ids: Vec<String>,
+    #[serde(default)]
+    pub when_to_use: String,
+}
+
+fn normalize_domain_archetype(raw: Option<String>) -> ForgeResult<String> {
+    let val = raw
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "custom".to_owned());
+    if crate::editing_studio::visual_formats::DOMAIN_ARCHETYPES.contains(&val.as_str()) {
+        Ok(val)
+    } else {
+        Err(ForgeError::invalid(format!(
+            "domainArchetype inconnu : {val}. Valeurs admises : {}.",
+            crate::editing_studio::visual_formats::DOMAIN_ARCHETYPES.join(", ")
+        )))
+    }
+}
+
+fn normalize_style_variations(items: Vec<StyleVariation>) -> ForgeResult<Vec<StyleVariation>> {
+    if items.len() > 10 {
+        return Err(ForgeError::invalid(
+            "styleVariations accepte au maximum 10 déclinaisons par niche.",
+        ));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::with_capacity(items.len());
+    for mut item in items {
+        item.variation_id = validate_slug(&item.variation_id, "styleVariations.variationId")?;
+        if !seen.insert(item.variation_id.clone()) {
+            return Err(ForgeError::invalid(format!(
+                "styleVariations.variationId dupliqué : {}.",
+                item.variation_id
+            )));
+        }
+        item.title = text_between(&item.title, 1, 80, "styleVariations.title")?;
+        item.accent_hex = free_text(&item.accent_hex, 16, "styleVariations.accentHex")?;
+        item.mood_summary = free_text(&item.mood_summary, 240, "styleVariations.moodSummary")?;
+        item.preferred_format_ids =
+            text_list(&item.preferred_format_ids, 8, 64, "styleVariations.preferredFormatIds")?;
+        item.avoid_format_ids =
+            text_list(&item.avoid_format_ids, 8, 64, "styleVariations.avoidFormatIds")?;
+        item.when_to_use = free_text(&item.when_to_use, 200, "styleVariations.whenToUse")?;
+        out.push(item);
+    }
+    Ok(out)
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct HookFormula {
@@ -255,6 +318,10 @@ struct StyleRequest {
     #[serde(default)]
     review_policy: Option<ReviewPolicy>,
     #[serde(default)]
+    domain_archetype: Option<String>,
+    #[serde(default)]
+    style_variations: Vec<StyleVariation>,
+    #[serde(default)]
     synthesized_by_agent: String,
     #[serde(default)]
     allow_single_creator: Option<bool>,
@@ -292,7 +359,8 @@ fn json_column<T: DeserializeOwned>(row: &Row<'_>, index: usize) -> rusqlite::Re
 pub(super) const STYLE_COLUMNS: &str = "profile_id,account_id,channel_id,version,status,title,\
     editorial_identity,source_creators_json,hook_formula_json,pacing_rules_json,\
     visual_grammar_json,audio_signature_json,narrative_arc_json,thumbnail_formula_json,\
-    avoid_rules_json,synthesized_by_agent,created_at_ms,updated_at_ms,review_policy_json";
+    avoid_rules_json,synthesized_by_agent,created_at_ms,updated_at_ms,review_policy_json,\
+    domain_archetype,style_variations_json";
 
 pub(super) fn style_from_row(row: &Row<'_>) -> rusqlite::Result<NicheStyleProfile> {
     let review_policy_raw: String = row.get(18).unwrap_or_else(|_| "{}".to_owned());
@@ -301,6 +369,10 @@ pub(super) fn style_from_row(row: &Row<'_>) -> rusqlite::Result<NicheStyleProfil
     } else {
         serde_json::from_str(&review_policy_raw).unwrap_or_default()
     };
+    let domain_archetype: String = row.get(19).unwrap_or_else(|_| "custom".to_owned());
+    let style_variations_raw: String = row.get(20).unwrap_or_else(|_| "[]".to_owned());
+    let style_variations: Vec<StyleVariation> =
+        serde_json::from_str(&style_variations_raw).unwrap_or_default();
     Ok(NicheStyleProfile {
         profile_id: row.get(0)?,
         account_id: row.get(1)?,
@@ -318,6 +390,8 @@ pub(super) fn style_from_row(row: &Row<'_>) -> rusqlite::Result<NicheStyleProfil
         thumbnail_formula: json_column(row, 13)?,
         avoid_rules: json_column(row, 14)?,
         review_policy,
+        domain_archetype,
+        style_variations,
         synthesized_by_agent: row.get(15)?,
         created_at_ms: row.get(16)?,
         updated_at_ms: row.get(17)?,
@@ -487,6 +561,8 @@ impl NicheForgeStore {
             to_json(&avoid)?,
         ];
         let review_policy_json = to_json(&request.review_policy.unwrap_or_default().normalize()?)?;
+        let domain_archetype = normalize_domain_archetype(request.domain_archetype)?;
+        let style_variations_json = to_json(&normalize_style_variations(request.style_variations)?)?;
         let now = now_ms();
         let updated = self
             .database
@@ -496,11 +572,13 @@ impl NicheForgeStore {
                      editorial_identity=?3,source_creators_json=?4,hook_formula_json=?5,
                      pacing_rules_json=?6,visual_grammar_json=?7,audio_signature_json=?8,
                      narrative_arc_json=?9,thumbnail_formula_json=?10,avoid_rules_json=?11,
-                     synthesized_by_agent=?12,updated_at_ms=?13,review_policy_json=?14
-                 WHERE account_id=?15 AND channel_id=?16",
+                     synthesized_by_agent=?12,updated_at_ms=?13,review_policy_json=?14,
+                     domain_archetype=?15,style_variations_json=?16
+                 WHERE account_id=?17 AND channel_id=?18",
                 params![
                     status, title, identity, columns[0], columns[1], columns[2], columns[3],
                     columns[4], columns[5], columns[6], columns[7], agent, now, review_policy_json,
+                    domain_archetype, style_variations_json,
                     context.account_id, context.channel_id
                 ],
             )
@@ -511,13 +589,14 @@ impl NicheForgeStore {
                 .execute(
                     &format!(
                         "INSERT INTO niche_style_profiles ({STYLE_COLUMNS})
-                         VALUES(?1,?2,?3,1,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?16,?17)"
+                         VALUES(?1,?2,?3,1,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?16,?17,?18,?19)"
                     ),
                     params![
                         format!("sty_{}", Uuid::new_v4().simple()),
                         context.account_id, context.channel_id, status, title, identity,
                         columns[0], columns[1], columns[2], columns[3], columns[4], columns[5],
-                        columns[6], columns[7], agent, now, review_policy_json
+                        columns[6], columns[7], agent, now, review_policy_json,
+                        domain_archetype, style_variations_json
                     ],
                 )
                 .map_err(database_error)?;

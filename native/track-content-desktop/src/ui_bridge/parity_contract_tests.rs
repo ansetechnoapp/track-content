@@ -73,6 +73,9 @@ mod tests {
     fn modularized_ui_bridge_and_ui_v2_submodules_remain_present() {
         let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let expected_paths = [
+            "src/editing_studio/visual_formats.rs",
+            "src/agent_cli/editing_studio/visual_formats.rs",
+            "src/agent_registry/catalog_cli_visual_formats.rs",
             "src/editing_studio/frame_studio/mod.rs",
             "src/editing_studio/frame_studio/store.rs",
             "src/editing_studio/frame_studio/decompose.rs",
@@ -239,6 +242,7 @@ mod tests {
             "src/agent_cli/benchmark.rs",
             "src/agent_cli/autopilot.rs",
             "src/niche_forge/mod.rs",
+            "src/niche_forge/bootstrap.rs",
             "src/niche_forge/store.rs",
             "src/niche_forge/store_skills.rs",
             "src/niche_forge/compiler.rs",
@@ -250,6 +254,9 @@ mod tests {
             "schemas/niche-forge-style-request.v1.schema.json",
             "schemas/niche-forge-skill-request.v1.schema.json",
             "schemas/niche-forge-template-request.v1.schema.json",
+            "schemas/niche-forge-bootstrap-request.v1.schema.json",
+            "resources/editing-studio/workflow-skills/niche_bootstrap_factory.json",
+            "resources/editing-studio/workflow-skills/niche_bootstrap_factory.md",
             "src/active_planner/mod.rs",
             "src/active_planner/mission.rs",
             "src/active_planner/plan_init.rs",

@@ -127,6 +127,17 @@ export interface NicheForgeSummary {
   templateStepCount: number;
 }
 
+export interface StyleVariation {
+  variationId: string;
+  title: string;
+  worldId?: string | null;
+  accentHex?: string;
+  moodSummary?: string;
+  preferredFormatIds?: string[];
+  avoidFormatIds?: string[];
+  whenToUse?: string;
+}
+
 export interface NicheStyleProfile {
   profileId: string;
   channelId: string;
@@ -134,6 +145,8 @@ export interface NicheStyleProfile {
   status: string;
   title: string;
   editorialIdentity: string;
+  domainArchetype?: string;
+  styleVariations?: StyleVariation[];
   sourceCreators: Array<{
     creatorId: string;
     creatorTitle: string;

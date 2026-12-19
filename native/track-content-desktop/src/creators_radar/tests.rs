@@ -872,3 +872,65 @@ fn list_videos_filters_by_reference_tier_and_published_within_days() {
     assert_eq!(us_only.len(), 1);
     assert_eq!(us_only[0].video_id, "v_us_recent");
 }
+
+#[test]
+fn video_pattern_persists_visual_format_id_and_enforces_length_guard() {
+    let (store, root) = isolated_store();
+    let video = add_offline_video(&store, "video000099");
+
+    let p1 = store
+        .add_pattern(
+            None,
+            &video.video_id,
+            &json!({
+                "start_sec": 0,
+                "end_sec": 6,
+                "category": "motion",
+                "title": "Planche manga animée",
+                "visual_format_id": "comic_manga_panel_flow"
+            }),
+        )
+        .expect("add pattern with visual_format_id");
+    assert_eq!(p1.visual_format_id, "comic_manga_panel_flow");
+
+    let p2 = store
+        .add_pattern(
+            None,
+            &video.video_id,
+            &json!({
+                "start_sec": 10,
+                "end_sec": 14,
+                "category": "hook",
+                "title": "Hook sans format"
+            }),
+        )
+        .expect("add pattern without visual_format_id");
+    assert_eq!(p2.visual_format_id, "");
+
+    let listed = store
+        .list_patterns(None, &video.video_id)
+        .expect("list patterns");
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].visual_format_id, "comic_manga_panel_flow");
+    assert_eq!(listed[1].visual_format_id, "");
+
+    let too_long = "a".repeat(81);
+    assert!(
+        store
+            .add_pattern(
+                None,
+                &video.video_id,
+                &json!({
+                    "start_sec": 20,
+                    "end_sec": 25,
+                    "category": "pacing",
+                    "title": "Trop long",
+                    "visual_format_id": too_long
+                }),
+            )
+            .is_err()
+    );
+
+    drop(store);
+    let _ = std::fs::remove_dir_all(root);
+}

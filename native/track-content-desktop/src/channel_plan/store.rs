@@ -72,7 +72,7 @@ target_share_pct,default_format,priority,archived,created_at_ms,updated_at_ms";
 pub(crate) const ITEM_COLUMNS: &str = "item_id,account_id,channel_id,pillar_id,title,angle,\
 hook_seed,target_audience_promise,thumbnail_concept,target_duration_sec,source_video_ids_json,\
 source_gap_ids_json,project_skill_seed_json,priority,status,planned_publish_date,\
-linked_project_id,linked_decision_id,created_by,notes,created_at_ms,updated_at_ms,monetization_plan_json";
+linked_project_id,linked_decision_id,created_by,notes,created_at_ms,updated_at_ms,monetization_plan_json,style_variation_id";
 
 #[derive(Clone)]
 pub(crate) struct PlanContext {
@@ -155,6 +155,14 @@ impl ChannelPlanStore {
                 .connection
                 .execute_batch(
                     "ALTER TABLE channel_plan_items ADD COLUMN monetization_plan_json TEXT NOT NULL DEFAULT '{}';",
+                )
+                .map_err(database_error)?;
+        }
+        if !columns.iter().any(|c| c == "style_variation_id") {
+            self.database
+                .connection
+                .execute_batch(
+                    "ALTER TABLE channel_plan_items ADD COLUMN style_variation_id TEXT NOT NULL DEFAULT '';",
                 )
                 .map_err(database_error)?;
         }
@@ -605,6 +613,7 @@ pub(crate) fn item_from_row(row: &Row<'_>) -> rusqlite::Result<ChannelPlanItemRe
         source_gap_ids: json_column(row, 11)?,
         project_skill_seed: json_column(row, 12)?,
         monetization_plan,
+        style_variation_id: row.get(23).unwrap_or_default(),
         priority: row.get::<_, i64>(13)?.try_into().unwrap_or(50),
         status: row.get(14)?,
         planned_publish_date: row.get(15)?,

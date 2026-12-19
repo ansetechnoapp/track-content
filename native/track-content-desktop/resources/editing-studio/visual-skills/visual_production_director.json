@@ -1,0 +1,11 @@
+{
+  "id": "visual_production_director",
+  "name_fr": "Directeur Visuel Universel & Découpage Scène par Scène",
+  "category_fr": "Direction visuelle",
+  "summary_fr": "Transforme un script ou audio minuté en shot-list.v1.json varié et économe (0 € d'abord), quel que soit le domaine de la chaîne.",
+  "intent_fr": "Choisir le meilleur format visuel du Registre Vivant (36+ formats) pour chaque scène selon son intention fonctionnelle, son domaine et l'anti-monotonie.",
+  "use_when_fr": "À l'étape 09 (visual_shot_list) de TOUT projet vidéo (documentaire, tutoriel/code, fiction, quiz/gaming, test produit, cuisine/fitness, actu/sport ou Short 9:16), avant tout sourcing ou montage.",
+  "not_when_fr": "Ne pas utiliser pour retoucher un seul clip isolé déjà monté (utiliser frame_design_parallax_studio ou stage_director_25d_worlds).",
+  "entry_command": "editing-studio visual-formats list",
+  "prompt_template_fr": "Agis comme Directeur Visuel Universel pour le projet {{project_id}} (domaine : {{domain_archetype}}, ratio : {{aspect_ratio}}, déclinaison : {{style_variation_id}}). Découpe la narration en scènes courtes (2 à 8 s, 1,5 à 3 s en 9:16), classe chaque scène dans l'une des 12 sceneIntent, interroge editing-studio visual-formats recommend --intent <intent> --domain <domain> --recent <n-1,n-2> en privilégiant les méthodes 0 €, et écris docs/shot-list.v1.json conforme à visual-shot-list.v1.schema.json."
+}

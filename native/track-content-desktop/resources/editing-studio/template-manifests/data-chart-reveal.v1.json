@@ -1,0 +1,65 @@
+{
+  "$schema": "../template-manifest.v1.schema.json",
+  "id": "data-chart-reveal",
+  "version": 1,
+  "category": "motion",
+  "name": "Graphique & compteur KPI animé",
+  "description": "Met en scène une métrique clé, sa variation et son contexte visuel pour finance, tech, sport et éducation.",
+  "durationSecondsDefault": 5,
+  "durationSecondsRange": [3, 12],
+  "supportedAspectRatios": ["16:9", "9:16", "1:1"],
+  "parameters": [
+    { "key": "chartTitle", "type": "text", "label": "Titre", "default": "Évolution annuelle", "targetClipRole": "chart_title", "maxChars": 70 },
+    { "key": "kpiValue", "type": "text", "label": "Valeur clé", "default": "+142 %", "targetClipRole": "kpi_value", "maxChars": 24 },
+    { "key": "kpiSubtitle", "type": "text", "label": "Contexte", "default": "Comparé à la moyenne du secteur", "targetClipRole": "kpi_subtitle", "maxChars": 90 },
+    { "key": "accentColor", "type": "color_hex", "label": "Couleur accent", "default": "#38BDF8", "targetClipRole": "kpi_value" },
+    { "key": "backgroundColor", "type": "color_hex", "label": "Fond", "default": "#060B14", "targetClipRole": "background" }
+  ],
+  "timelineRecipe": {
+    "tracks": [
+      { "name": "V_Fond", "kind": "video" },
+      { "name": "V_Data", "kind": "video" }
+    ],
+    "clips": [
+      {
+        "role": "background",
+        "kind": "text",
+        "track": "V_Fond",
+        "offsetUs": 0,
+        "durationUs": 5000000,
+        "textTemplate": "",
+        "style": { "fontSizePx": 8, "align": "center", "xPercent": 50, "yPercent": 50, "colorHex": "#FFFFFF", "boxStyle": { "widthPercent": 100, "heightPercent": 100, "backgroundColorParameter": "backgroundColor" } }
+      },
+      {
+        "role": "chart_title",
+        "kind": "text",
+        "track": "V_Data",
+        "offsetUs": 0,
+        "durationUs": 5000000,
+        "parameterKey": "chartTitle",
+        "textTemplate": "{{chartTitle}}",
+        "style": { "fontSizePx": 26, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 22, "colorHex": "#CBD5E1", "boxStyle": { "widthPercent": 80 } }
+      },
+      {
+        "role": "kpi_value",
+        "kind": "text",
+        "track": "V_Data",
+        "offsetUs": 200000,
+        "durationUs": 4800000,
+        "parameterKey": "kpiValue",
+        "textTemplate": "{{kpiValue}}",
+        "style": { "fontSizePx": 96, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 50, "colorParameter": "accentColor", "boxStyle": { "widthPercent": 80 } }
+      },
+      {
+        "role": "kpi_subtitle",
+        "kind": "text",
+        "track": "V_Data",
+        "offsetUs": 500000,
+        "durationUs": 4500000,
+        "parameterKey": "kpiSubtitle",
+        "textTemplate": "{{kpiSubtitle}}",
+        "style": { "fontSizePx": 22, "align": "center", "xPercent": 50, "yPercent": 72, "colorHex": "#94A3B8", "boxStyle": { "widthPercent": 74 } }
+      }
+    ]
+  }
+}

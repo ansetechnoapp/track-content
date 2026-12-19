@@ -67,7 +67,9 @@ pub(super) fn dispatch(
                 return None;
             }
         }
-        m if m.starts_with("studio.catalog.") || m.starts_with("studio.subprojects.") => {
+        m if m.starts_with("studio.catalog.")
+            || m.starts_with("studio.subprojects.")
+            || m.starts_with("studio.visual_formats.") => {
             if let Some(res) = studio_catalog::dispatch(m, pid, params, events) {
                 res
             } else {

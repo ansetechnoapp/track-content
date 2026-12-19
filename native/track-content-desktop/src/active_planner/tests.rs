@@ -154,7 +154,7 @@ fn auto_plan(store: &mut ActivePlannerStore, project_id: &str) {
 }
 
 #[test]
-fn init_plan_auto_compiles_missing_niche_template_creates_18_steps_and_is_idempotent() {
+fn init_plan_auto_compiles_missing_niche_template_creates_19_steps_and_is_idempotent() {
     let (mut store, _root) = isolated();
     let detail = store.init_plan("proj_init", None).expect("init");
     assert_eq!(detail.steps.len(), 19);

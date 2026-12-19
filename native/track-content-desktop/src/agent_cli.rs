@@ -87,6 +87,9 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         [command, group, sub, rest @ ..] if command == "editing-studio" && group == "frame-studio" => {
             editing_studio::frame_studio::run(sub, rest)
         }
+        [command, group, rest @ ..] if command == "editing-studio" && group == "visual-formats" => {
+            editing_studio::visual_formats::handle(rest)
+        }
         [command, rest @ ..] if command == "creators" => creators::dispatch(rest),
         [command, rest @ ..] if command == "autopilot" => autopilot::dispatch(rest),
         [command, rest @ ..] if command == "niche-forge" => niche_forge::dispatch(rest),

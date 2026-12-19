@@ -1,0 +1,462 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "niche-forge-bootstrap-request.v1",
+  "title": "Niche Forge atomic bootstrap request v1",
+  "description": "Requête déclarative stricte pour créer ou réutiliser une niche complète en un seul appel.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["channel"],
+  "properties": {
+    "channel": { "$ref": "#/$defs/channel" },
+    "activate": { "type": "boolean", "default": true },
+    "restorePreviousChannel": { "type": "boolean", "default": false },
+    "referenceBatches": {
+      "type": "array",
+      "maxItems": 6,
+      "default": [],
+      "items": { "$ref": "#/$defs/referenceBatch" }
+    },
+    "syncCreators": { "type": "boolean", "default": false },
+    "pruneStaleCreators": { "type": "boolean", "default": false },
+    "style": { "$ref": "#/$defs/style" },
+    "autoPopulateSourceCreators": { "type": "boolean", "default": true },
+    "skills": {
+      "type": "array",
+      "maxItems": 16,
+      "default": [],
+      "items": { "$ref": "#/$defs/skill" }
+    },
+    "compileTemplate": { "type": "boolean", "default": true },
+    "syncDna": { "type": "boolean", "default": true },
+    "pillars": {
+      "type": "array",
+      "maxItems": 12,
+      "default": [],
+      "items": { "$ref": "#/$defs/pillar" }
+    },
+    "items": {
+      "type": "array",
+      "maxItems": 20,
+      "default": [],
+      "items": { "$ref": "#/$defs/item" }
+    }
+  },
+  "$defs": {
+    "channel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "accountId": { "type": "string", "minLength": 1 },
+        "account_id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 48, "pattern": "^[A-Za-z0-9-]+$" },
+        "nicheTopic": { "type": "string", "maxLength": 240 },
+        "niche_topic": { "type": "string", "maxLength": 240 },
+        "language": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "targetFormat": { "enum": ["16:9", "9:16"] },
+        "target_format": { "enum": ["16:9", "9:16"] },
+        "description": { "type": "string", "maxLength": 2000 },
+        "accentColor": { "type": "string", "pattern": "^$|^#[A-Fa-f0-9]{6}$" },
+        "accent_color": { "type": "string", "pattern": "^$|^#[A-Fa-f0-9]{6}$" },
+        "dna": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "editorialPromise": { "type": "string", "maxLength": 2000 },
+            "targetAudience": { "type": "string", "maxLength": 2000 },
+            "targetDurationSec": { "type": "integer", "minimum": 0 },
+            "targetCutIntervalSec": { "type": "number" },
+            "targetLufs": { "type": "number" },
+            "defaultWorldId": { "type": ["string", "null"], "maxLength": 120 },
+            "defaultRecipeId": { "type": ["string", "null"], "maxLength": 120 },
+            "toneKeywords": {
+              "type": "array",
+              "maxItems": 12,
+              "items": { "type": "string", "minLength": 1, "maxLength": 80 }
+            },
+            "avoidRules": {
+              "type": "array",
+              "maxItems": 20,
+              "items": { "type": "string", "minLength": 1, "maxLength": 240 }
+            },
+            "preferredSkills": {
+              "type": "array",
+              "maxItems": 20,
+              "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+            },
+            "referenceNotes": { "type": "string", "maxLength": 4000 }
+          }
+        }
+      }
+    },
+    "referenceBatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [{ "required": ["urls"] }, { "required": ["rawText"] }],
+      "properties": {
+        "channelId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "urls": {
+          "type": "array",
+          "maxItems": 30,
+          "items": { "type": "string", "minLength": 1, "maxLength": 512 }
+        },
+        "rawText": { "type": "string", "maxLength": 16000 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "syncAfter": { "type": "boolean", "default": false },
+        "referenceTier": {
+          "enum": ["local_leaders", "us_vanguard", "rising_challengers"]
+        },
+        "marketLang": { "type": "string", "minLength": 2, "maxLength": 12 },
+        "cadenceTargetDays": { "type": "integer", "minimum": 1, "maximum": 90 }
+      }
+    },
+    "style": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title"],
+      "properties": {
+        "channelId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "enum": ["draft", "ready", "needs_refresh"], "default": "draft" },
+        "editorialIdentity": { "type": "string", "maxLength": 1000 },
+        "allowSingleCreator": { "type": "boolean" },
+        "synthesizedByAgent": { "type": "string", "maxLength": 120 },
+        "avoidRules": {
+          "type": "array",
+          "maxItems": 20,
+          "items": { "type": "string", "minLength": 1, "maxLength": 240 }
+        },
+        "domainArchetype": {
+          "enum": [
+            "documentary_investigation",
+            "education_tutorial",
+            "storytelling_fiction",
+            "entertainment_quiz_ranking",
+            "product_review_comparison",
+            "lifestyle_wellness_mindset",
+            "news_commentary_sports",
+            "short_form_vertical",
+            "custom"
+          ],
+          "default": "custom"
+        },
+        "styleVariations": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["variationId", "title"],
+            "properties": {
+              "variationId": { "type": "string", "minLength": 2, "maxLength": 64 },
+              "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+              "worldId": { "type": ["string", "null"], "maxLength": 120 },
+              "accentHex": { "type": "string", "maxLength": 16 },
+              "moodSummary": { "type": "string", "maxLength": 240 },
+              "preferredFormatIds": {
+                "type": "array",
+                "maxItems": 8,
+                "items": { "type": "string", "maxLength": 64 }
+              },
+              "avoidFormatIds": {
+                "type": "array",
+                "maxItems": 8,
+                "items": { "type": "string", "maxLength": 64 }
+              },
+              "whenToUse": { "type": "string", "maxLength": 200 }
+            }
+          }
+        },
+        "reviewPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": { "enum": ["every_5min", "custom_interval", "full_auto_end_review"] },
+            "intervalSec": { "type": "integer", "minimum": 60, "maximum": 1800 },
+            "fullAutoKeepInitialAngleGate": { "type": "boolean" },
+            "silentSelfAuditHook30s": { "type": "boolean" },
+            "keepFinalExportGate": { "type": "boolean" }
+          }
+        },
+        "sourceCreators": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["creatorId", "creatorTitle", "adoptedStrengths"],
+            "properties": {
+              "creatorId": { "type": "string", "minLength": 1, "maxLength": 120 },
+              "creatorTitle": { "type": "string", "minLength": 1, "maxLength": 200 },
+              "youtubeChannelId": { "type": "string", "maxLength": 64 },
+              "studiedVideoIds": {
+                "type": "array",
+                "maxItems": 50,
+                "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+              },
+              "adoptedStrengths": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 8,
+                "items": { "type": "string", "minLength": 1, "maxLength": 240 }
+              }
+            }
+          }
+        },
+        "hookFormula": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "targetDurationSec": { "type": "integer", "minimum": 3, "maximum": 90 },
+            "openingPattern": { "type": "string", "maxLength": 500 },
+            "retentionTriggers": {
+              "type": "array",
+              "maxItems": 10,
+              "items": { "type": "string", "maxLength": 240 }
+            },
+            "visualProofRule": { "type": "string", "maxLength": 400 }
+          }
+        },
+        "pacingRules": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "targetCutIntervalSec": { "type": "number", "minimum": 0.5, "maximum": 30 },
+            "maxStaticSpanSec": { "type": "number", "minimum": 1, "maximum": 30 },
+            "maxSilenceMs": { "type": "integer", "minimum": 50, "maximum": 3000 },
+            "chapterBeatIntervalSec": { "type": "integer", "minimum": 15, "maximum": 600 }
+          }
+        },
+        "visualGrammar": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "defaultWorldId": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "brollRatioPct": { "type": "integer", "minimum": 0, "maximum": 100 },
+            "motionRatioPct": { "type": "integer", "minimum": 0, "maximum": 100 },
+            "stage25dRatioPct": { "type": "integer", "minimum": 0, "maximum": 100 },
+            "typographyNotes": { "type": "string", "maxLength": 500 },
+            "transitionRules": {
+              "type": "array",
+              "maxItems": 12,
+              "items": { "type": "string", "maxLength": 240 }
+            }
+          }
+        },
+        "audioSignature": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "targetLufs": { "type": "number", "minimum": -24, "maximum": -8 },
+            "voiceCadenceNotes": { "type": "string", "maxLength": 500 },
+            "musicDuckingDb": { "type": "number", "minimum": -40, "maximum": 0 },
+            "sfxDensity": { "enum": ["low", "medium", "high"] },
+            "sfxPalette": {
+              "type": "array",
+              "maxItems": 15,
+              "items": { "type": "string", "maxLength": 120 }
+            }
+          }
+        },
+        "narrativeArc": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "actStructure": {
+              "type": "array",
+              "maxItems": 10,
+              "items": { "type": "string", "maxLength": 240 }
+            },
+            "rehookCadenceSec": { "type": "integer", "minimum": 20, "maximum": 300 },
+            "closingPattern": { "type": "string", "maxLength": 400 }
+          }
+        },
+        "thumbnailFormula": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maxWords": { "type": "integer", "minimum": 0, "maximum": 10 },
+            "compositionRule": { "type": "string", "maxLength": 400 },
+            "contrastPalette": {
+              "type": "array",
+              "maxItems": 8,
+              "items": { "type": "string", "maxLength": 60 }
+            },
+            "focalSubjectRule": { "type": "string", "maxLength": 400 }
+          }
+        }
+      }
+    },
+    "skill": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slug", "phase", "title", "objective", "rules"],
+      "properties": {
+        "channelId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "slug": { "type": "string", "pattern": "^[A-Za-z0-9_-]{2,64}$" },
+        "phase": {
+          "enum": ["ideation", "script", "audio", "visuals", "assembly", "benchmark_audit", "delivery"]
+        },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "objective": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "rules": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": { "type": "string", "minLength": 1, "maxLength": 240 }
+        },
+        "parameters": { "type": "object" },
+        "allowedCommands": {
+          "type": "array",
+          "maxItems": 10,
+          "items": { "type": "string", "minLength": 1, "maxLength": 240 }
+        },
+        "autoChecks": {
+          "type": "array",
+          "maxItems": 10,
+          "items": { "$ref": "#/$defs/autoCheck" }
+        },
+        "sourceCreatorIds": {
+          "type": "array",
+          "maxItems": 20,
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+        },
+        "extendsGlobalSkills": {
+          "type": "array",
+          "maxItems": 4,
+          "items": { "type": "string", "pattern": "^[A-Za-z0-9_-]{2,64}$" }
+        },
+        "priority": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 },
+        "enabled": { "type": "boolean", "default": true }
+      }
+    },
+    "pillar": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slug", "title"],
+      "properties": {
+        "channelId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "slug": { "type": "string", "pattern": "^[a-z0-9_-]{2,64}$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 500 },
+        "targetSharePct": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "defaultFormat": {
+          "enum": ["deep_dive", "case_study", "breakdown", "narrative", "comparison"]
+        },
+        "priority": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "archived": { "type": "boolean" }
+      }
+    },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title"],
+      "properties": {
+        "channelId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "pillarId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "clearPillar": { "type": "boolean" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "angle": { "type": "string", "maxLength": 600 },
+        "hookSeed": { "type": "string", "maxLength": 400 },
+        "targetAudiencePromise": { "type": "string", "maxLength": 400 },
+        "thumbnailConcept": { "type": "string", "maxLength": 400 },
+        "styleVariationId": { "type": "string", "maxLength": 64 },
+        "targetDurationSec": { "type": "integer", "minimum": 30, "maximum": 7200 },
+        "sourceVideoIds": {
+          "type": "array",
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+        },
+        "sourceGapIds": {
+          "type": "array",
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+        },
+        "projectSkillSeed": { "$ref": "#/$defs/projectSkillSeed" },
+        "monetizationPlan": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": { "enum": ["adsense_only", "adsense_plus_affiliate", "adsense_plus_sponsor"] },
+            "offerName": { "type": "string", "maxLength": 160 },
+            "affiliateUrlOrNote": { "type": "string", "maxLength": 400 },
+            "targetSlotSec": { "type": ["integer", "null"], "minimum": 45, "maximum": 3600 },
+            "disclosureText": { "type": "string", "maxLength": 300 }
+          }
+        },
+        "priority": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "status": {
+          "enum": ["idea", "proposed", "approved", "scheduled", "in_production", "ready_to_publish", "published", "dropped"]
+        },
+        "plannedPublishDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "createdBy": { "enum": ["agent", "human"] },
+        "notes": { "type": "string", "maxLength": 2000 }
+      }
+    },
+    "projectSkillSeed": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "title": { "type": "string", "maxLength": 100 },
+        "objective": { "type": "string", "maxLength": 300 },
+        "rulesAdd": {
+          "type": "array",
+          "maxItems": 10,
+          "items": { "type": "string", "minLength": 1, "maxLength": 240 }
+        },
+        "parametersOverride": { "type": "object" },
+        "allowedCommandsAdd": {
+          "type": "array",
+          "maxItems": 6,
+          "items": { "type": "string", "minLength": 1, "maxLength": 240 }
+        },
+        "autoChecksOverride": {
+          "type": "array",
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/autoCheck" }
+        }
+      }
+    },
+    "autoCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "operator", "value", "label"],
+      "properties": {
+        "kind": {
+          "enum": [
+            "non_empty_artifact",
+            "file_exists",
+            "max_static_span_sec",
+            "target_lufs_range",
+            "has_world_applied",
+            "zero_clip_overlap",
+            "min_clip_count",
+            "min_audio_clip_count",
+            "composition_exists",
+            "min_word_count",
+            "human_decision_resolved",
+            "custom_receipt_flag",
+            "min_distinct_visual_assets",
+            "min_motion_animations",
+            "min_audio_layers",
+            "preview_contact_sheet_clean",
+            "min_recent_niche_references",
+            "min_retention_score",
+            "min_monetization_score",
+            "zero_copyright_blockers",
+            "synthetic_disclosure_checked",
+            "shot_list_format_diversity",
+            "shot_list_zero_cost_discipline"
+          ]
+        },
+        "operator": { "enum": ["eq", "lte", "gte", "range", "exists"] },
+        "value": {},
+        "label": { "type": "string", "minLength": 1, "maxLength": 160 }
+      }
+    }
+  }
+}

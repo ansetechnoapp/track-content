@@ -1,0 +1,181 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/visual-format-upsert.v1.schema.json",
+  "title": "VisualFormatUpsertV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "formatId",
+    "nameFr",
+    "family",
+    "summaryFr",
+    "bestForIntents",
+    "domainAffinities",
+    "aspectRatios",
+    "generationMethod",
+    "engineTargets",
+    "trackContentRecipe",
+    "costTier",
+    "maturityStatus",
+    "recommendedDurationSec",
+    "baseRoiTier"
+  ],
+  "properties": {
+    "formatId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_]{1,63}$"
+    },
+    "nameFr": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "family": {
+      "type": "string",
+      "enum": [
+        "proof_archive",
+        "data_comparison",
+        "explainer_education",
+        "typography_ui",
+        "storytelling_craft",
+        "entertainment_interactive",
+        "cinema_atmosphere",
+        "spatial_3d",
+        "custom_discovered"
+      ]
+    },
+    "summaryFr": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 240
+    },
+    "bestForIntents": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": {
+        "type": "string",
+        "enum": [
+          "hook_attention",
+          "prove_fact_source",
+          "show_data_metric",
+          "compare_evaluate",
+          "explain_mechanism",
+          "demonstrate_howto",
+          "locate_journey",
+          "tell_story_character",
+          "entertain_gamify",
+          "showcase_product_object",
+          "evoke_emotion_breathe",
+          "transition_cta_chapter"
+        ]
+      }
+    },
+    "avoidForIntents": {
+      "type": "array",
+      "maxItems": 4,
+      "default": [],
+      "items": {
+        "type": "string",
+        "enum": [
+          "hook_attention",
+          "prove_fact_source",
+          "show_data_metric",
+          "compare_evaluate",
+          "explain_mechanism",
+          "demonstrate_howto",
+          "locate_journey",
+          "tell_story_character",
+          "entertain_gamify",
+          "showcase_product_object",
+          "evoke_emotion_breathe",
+          "transition_cta_chapter"
+        ]
+      }
+    },
+    "domainAffinities": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 9,
+      "items": {
+        "type": "string",
+        "enum": [
+          "documentary_investigation",
+          "education_tutorial",
+          "storytelling_fiction",
+          "entertainment_quiz_ranking",
+          "product_review_comparison",
+          "lifestyle_wellness_mindset",
+          "news_commentary_sports",
+          "short_form_vertical",
+          "custom"
+        ]
+      }
+    },
+    "aspectRatios": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "items": {
+        "type": "string",
+        "enum": ["16:9", "9:16", "1:1"]
+      }
+    },
+    "generationMethod": {
+      "type": "string",
+      "enum": [
+        "reuse_archive",
+        "template_svg_html",
+        "stage_25d",
+        "frame_parallax",
+        "video_broll",
+        "threejs_3d",
+        "ai_generative",
+        "hybrid"
+      ]
+    },
+    "engineTargets": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 6,
+      "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+    },
+    "trackContentRecipe": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": { "type": "string", "minLength": 1, "maxLength": 160 }
+    },
+    "costTier": {
+      "type": "string",
+      "enum": ["free_zero_eur", "free_quota_ai"]
+    },
+    "maturityStatus": {
+      "type": "string",
+      "enum": ["native_ready", "template_ready", "ai_hybrid", "software_gap"]
+    },
+    "recommendedDurationSec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min", "ideal", "max"],
+      "properties": {
+        "min": { "type": "number", "exclusiveMinimum": 0 },
+        "ideal": { "type": "number", "exclusiveMinimum": 0 },
+        "max": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "baseRoiTier": {
+      "type": "string",
+      "enum": ["S", "A", "B"]
+    },
+    "sourcePatternId": {
+      "type": "string",
+      "maxLength": 80,
+      "default": ""
+    },
+    "isCustom": {
+      "type": "boolean",
+      "default": true
+    }
+  }
+}
