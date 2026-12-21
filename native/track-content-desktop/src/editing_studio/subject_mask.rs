@@ -80,9 +80,9 @@ fn repo_root_candidates() -> Vec<PathBuf> {
             }
         }
     }
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    if let Some(p) = manifest.parent().and_then(|x| x.parent()) {
-        out.push(p.to_path_buf());
+    // Repository root (holds `tools/`): two levels above the desktop workspace.
+    if let Some(repo_root) = crate::workspace_root().parent().and_then(|p| p.parent()) {
+        out.push(repo_root.to_path_buf());
     }
     out
 }

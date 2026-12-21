@@ -28,7 +28,9 @@ struct PortProfile {
 }
 
 fn manifest_root() -> Option<PathBuf> {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    // Repository root (holds `.git`, `templates-hub/`, `tools/`): two levels above
+    // the desktop workspace, as before the crate split.
+    crate::workspace_root()
         .parent()?
         .parent()
         .map(Path::to_path_buf)
