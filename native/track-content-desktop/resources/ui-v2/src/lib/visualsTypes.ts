@@ -1,5 +1,17 @@
 export type VisualsSection = 'visuals' | 'script_passages' | 'skills';
-export type GalleryFilter = 'all' | 'media' | 'web_references' | 'agent' | 'user_submitted';
+export type GalleryFilter = 'all' | 'timeline' | 'media' | 'web_references' | 'agent' | 'user_submitted';
+
+export interface TimelineVisualClip {
+  clipId: string;
+  assetId: string;
+  trackId: string;
+  trackName: string;
+  name: string;
+  localPath: string;
+  kind: 'image' | 'video';
+  startUs: number;
+  durationUs: number;
+}
 
 export interface ScriptVisualPassage {
   passage_id: string;
@@ -76,6 +88,9 @@ export interface VisualsStatePayload {
   candidateCount: number;
   placementCount: number;
   toIllustrateCount: number;
+  passagesDerived?: boolean;
+  timelineVisualClips?: TimelineVisualClip[];
+  timelineVisualCount?: number;
 }
 
 export type ScriptVisualEdit =

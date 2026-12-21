@@ -118,6 +118,7 @@ mod tests {
             "resources/ui-v2/src/components/studio/BulkActionBar.svelte",
             "resources/ui-v2/src/components/studio/StudioRetentionDashboardCard.svelte",
             "src/editing_studio/subject_mask.rs",
+            "src/editing_studio/passage_sync.rs",
             "src/editing_studio/subject_fx.rs",
             "src/editing_studio/auto_reframe.rs",
             "src/ui_bridge/studio_x6_ops.rs",

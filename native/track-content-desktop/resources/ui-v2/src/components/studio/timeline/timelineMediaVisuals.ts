@@ -1,4 +1,5 @@
 import type { ExtendedComposition, UnifiedClipRef } from '../../../lib/studio.svelte';
+import { fetchNativeAudioPeaks } from '../audio/audioWaveformFast';
 
 const DEFAULT_WAVEFORM_HEIGHT = 28;
 const waveformCache = new Map<string, number[]>();
@@ -24,6 +25,7 @@ export function requestAudioWaveform(
   localPath: string,
   mediaUrl: string,
   onReady: (path: string, peaks: number[]) => void,
+  durationUs = 0,
 ): void {
   if (!localPath || !mediaUrl || waveformCache.has(localPath) || waveformInflight.has(localPath)) {
     return;
@@ -31,6 +33,12 @@ export function requestAudioWaveform(
   waveformInflight.add(localPath);
   void (async () => {
     try {
+      const nativePeaks = await fetchNativeAudioPeaks(localPath, 180, durationUs);
+      if (nativePeaks && nativePeaks.length > 0) {
+        waveformCache.set(localPath, nativePeaks);
+        onReady(localPath, nativePeaks);
+        return;
+      }
       const response = await fetch(mediaUrl);
       if (!response.ok) return;
       const arrayBuf = await response.arrayBuffer();

@@ -3,8 +3,40 @@
 /* Permet aux menus déroulants (Format, Cadrage, Panneaux) de s'afficher sans rognage */
 .stage-head {
   overflow: visible;
+  flex-wrap: nowrap;
+  min-width: 0;
   position: relative;
   z-index: 20;
+}
+
+.stage-head-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.stage-head.is-compact {
+  padding: 0 6px;
+  gap: 4px;
+}
+
+.stage-dropdown-right {
+  left: auto;
+  right: 0;
+}
+
+.stage-overflow-quality {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px 6px;
+}
+
+.stage-combo.active {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .stage-head.is-motion-compact {
@@ -312,22 +344,23 @@
 }
 
 @container (max-width: 640px) {
-  .stage-mon-pill {
+  .stage-mon-pill,
+  .stage-vu-meter {
     display: none;
   }
 }
 
 @container (max-width: 540px) {
-  .stage-vol-slider,
-  .stage-vu-meter,
-  .stage-tc-dur {
+  .stage-btn-secondary,
+  .stage-loop-btn,
+  .stage-tc-mode-btn,
+  .stage-transport-sep {
     display: none;
   }
 }
 
-@container (max-width: 470px) {
-  .stage-tc-mode-btn,
-  .stage-transport-sep {
+@container (max-width: 440px) {
+  .stage-vol-slider {
     display: none;
   }
 
@@ -347,9 +380,8 @@
   }
 }
 
-@container (max-width: 390px) {
-  .stage-btn-secondary,
-  .stage-loop-btn {
+@container (max-width: 340px) {
+  .stage-speed-btn {
     display: none;
   }
 }

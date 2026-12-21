@@ -19,6 +19,13 @@ use std::{
 
 const PROFILE_LOCK_WAIT: Duration = Duration::from_secs(30);
 
+fn should_purge_stale_session_record(record: &SessionRecord) -> bool {
+    record
+        .runtime_identity
+        .as_ref()
+        .is_some_and(|runtime| runtime.protocol_version != embed::protocol::PROTOCOL_VERSION)
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ProfileLockWait {
     Acquired,
@@ -274,6 +281,17 @@ pub(super) fn run_session_worker(
                     return;
                 }
             }
+        } else if should_purge_stale_session_record(&record) {
+            eprintln!(
+                "[cef-profile-identity] pid={} result=purged_stale_protocol protocol_version={:?} expected={}",
+                record.process_id,
+                record
+                    .runtime_identity
+                    .as_ref()
+                    .map(|runtime| runtime.protocol_version),
+                embed::protocol::PROTOCOL_VERSION
+            );
+            let _ = fs::remove_file(&record_path);
         }
     }
     match fs::remove_file(profile.join("DevToolsActivePort")) {
@@ -617,5 +635,37 @@ mod profile_lock_tests {
             wait_for_profile_lock_with(Duration::ZERO, || Ok(false), &|| false, |_| {}).unwrap();
 
         assert_eq!(result, ProfileLockWait::TimedOut);
+    }
+
+    #[test]
+    fn stale_protocol_session_record_is_marked_for_purge() {
+        use super::super::{SessionRecord, embed};
+        use std::path::PathBuf;
+
+        let mut record = SessionRecord {
+            schema_version: 5,
+            executable: PathBuf::from("track-content-browser.exe"),
+            runtime_identity: Some(embed::RuntimeIdentity {
+                root: PathBuf::from("runtime"),
+                cef: "cef".into(),
+                chromium: "chr".into(),
+                protocol_version: embed::protocol::PROTOCOL_VERSION.saturating_sub(1),
+                offscreen_renderer: false,
+                hashes: std::collections::BTreeMap::new(),
+            }),
+            process_id: 100,
+            process_created_at: 200,
+            window: None,
+            parent_window: 1,
+            parent_process_id: 2,
+            parent_process_created_at: 3,
+            controlled: true,
+            requested_bounds: None,
+        };
+        assert!(super::should_purge_stale_session_record(&record));
+
+        record.runtime_identity.as_mut().unwrap().protocol_version =
+            embed::protocol::PROTOCOL_VERSION;
+        assert!(!super::should_purge_stale_session_record(&record));
     }
 }

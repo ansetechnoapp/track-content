@@ -85,6 +85,7 @@ pub fn handle_home_summary(project_id: &str) -> Result<Value, (&'static str, Str
             "artifacts": [],
             "scriptRuns": script_runs,
             "scriptBridgeAvailable": true,
+            "studioSnapshot": Value::Null,
             "issues": [],
         }));
     }
@@ -209,6 +210,7 @@ pub fn handle_home_summary(project_id: &str) -> Result<Value, (&'static str, Str
         "artifacts": artifacts,
         "scriptRuns": script_runs,
         "scriptBridgeAvailable": true,
+        "studioSnapshot": super::home::build_studio_snapshot(project_id),
         "issues": issues,
     }))
 }

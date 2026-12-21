@@ -157,6 +157,46 @@ pub(super) fn clear(path: &Path) -> Result<(), String> {
     }
 }
 
+pub(super) fn is_blank_home_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    trimmed == "about:blank"
+        || trimmed == "https://www.google.com"
+        || trimmed == "https://www.google.com/"
+        || trimmed == super::flow_browser::BROWSER_HOME_URL
+}
+
+/// Deduplicate identical blank/home tabs within each session so restore never
+/// reopens 5 duplicate Google tabs in the same profile.
+pub(super) fn deduplicate_home_pages(
+    pages: Vec<PageState>,
+    active_index: usize,
+) -> (Vec<PageState>, usize) {
+    let mut seen_home_sessions = std::collections::HashSet::new();
+    let mut deduped = Vec::with_capacity(pages.len());
+    let mut new_active = 0usize;
+    for (idx, page) in pages.into_iter().enumerate() {
+        if is_blank_home_url(&page.url) && !seen_home_sessions.insert(page.session_id.clone()) {
+            if idx == active_index
+                && let Some(kept_idx) = deduped.iter().position(|existing: &PageState| {
+                    existing.session_id == page.session_id && is_blank_home_url(&existing.url)
+                })
+            {
+                new_active = kept_idx;
+            }
+            continue;
+        }
+        if idx == active_index {
+            new_active = deduped.len();
+        }
+        deduped.push(page);
+    }
+    if deduped.is_empty() {
+        return (deduped, 0);
+    }
+    let clamped_active = new_active.min(deduped.len() - 1);
+    (deduped, clamped_active)
+}
+
 pub(super) fn clear_validated(path: &Path, session_ids: &[String]) -> Result<(), String> {
     if let Some(snapshot) = load(path)?
         && snapshot
@@ -273,5 +313,37 @@ mod tests {
         assert!(clear_validated(&path, &allowed).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), unknown);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn deduplicate_home_pages_collapses_duplicates_per_session_and_remaps_active() {
+        let other = "e77b1d4e-e305-4cae-8ec4-0d76ba24aa11";
+        let pages = vec![
+            page("https://www.google.com/", DEFAULT_SESSION_ID),
+            page("https://www.google.com/", DEFAULT_SESSION_ID),
+            page("about:blank", DEFAULT_SESSION_ID),
+            page("https://example.org/work", DEFAULT_SESSION_ID),
+            page("https://www.google.com/", DEFAULT_SESSION_ID),
+            page("https://www.google.com/", other),
+            page("about:blank", other),
+        ];
+        let (deduped, active) = super::deduplicate_home_pages(pages, 3);
+        assert_eq!(deduped.len(), 3);
+        assert_eq!(deduped[0].url, "https://www.google.com/");
+        assert_eq!(deduped[0].session_id, DEFAULT_SESSION_ID);
+        assert_eq!(deduped[1].url, "https://example.org/work");
+        assert_eq!(deduped[2].session_id, other);
+        assert_eq!(active, 1);
+
+        let (deduped_home, active_home) = super::deduplicate_home_pages(
+            vec![
+                page("https://www.google.com/", DEFAULT_SESSION_ID),
+                page("https://www.google.com/", DEFAULT_SESSION_ID),
+                page("https://www.google.com/", DEFAULT_SESSION_ID),
+            ],
+            2,
+        );
+        assert_eq!(deduped_home.len(), 1);
+        assert_eq!(active_home, 0);
     }
 }

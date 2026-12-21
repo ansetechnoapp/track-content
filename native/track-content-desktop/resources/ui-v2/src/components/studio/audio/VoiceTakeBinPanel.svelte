@@ -126,9 +126,19 @@
   function providerBadge(session: VoiceSessionSummary): string {
     return session.provider === 'gemini'
       ? session.model.includes('lite')
-        ? 'Gemini Flash-Lite 3.8'
-        : 'Gemini Flash 3.8'
+        ? 'Gemini Flash-Lite'
+        : 'Gemini Flash'
       : 'Edge TTS';
+  }
+
+  function formatDurationClock(durationSec?: number | null): string {
+    if (durationSec === null || durationSec === undefined || !Number.isFinite(durationSec) || durationSec < 0) {
+      return '–';
+    }
+    const total = Math.floor(durationSec);
+    const min = Math.floor(total / 60);
+    const sec = total % 60;
+    return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
   }
 
   function excerpt(session: VoiceSessionSummary): string {
@@ -382,13 +392,13 @@
           {/if}
           <audio
             controls
-            preload="none"
+            preload="metadata"
             data-session={take.sessionId}
             src={take.outputWavPath ? bridge.mediaUrl(take.outputWavPath) : undefined}
             onplay={() => playExclusive(take.sessionId)}
           ></audio>
           <div class="vb-metrics">
-            <span>Durée : {take.durationSec?.toFixed(1) ?? '–'} s</span>
+            <span>Durée : {formatDurationClock(take.durationSec)}</span>
             <span>LUFS : {take.measuredLufs?.toFixed(1) ?? '–'}</span>
             <span>True Peak : {take.truePeakDb?.toFixed(1) ?? '–'} dBTP</span>
           </div>

@@ -1740,6 +1740,25 @@ impl Workspace {
                 }))
                 .collect::<Vec<_>>();
             let flow = self.flow_browser.diagnostic_state();
+            let bm = self.bookmarks_sync.snapshot();
+            let bookmark_items = bm
+                .tree
+                .as_ref()
+                .map(|tree| bookmarks::flatten_items(tree, 128))
+                .unwrap_or_default();
+            let footer_messages = self
+                .flow_browser
+                .retry_error_feedback_messages()
+                .into_iter()
+                .enumerate()
+                .map(|(idx, message)| {
+                    serde_json::json!({
+                        "source": "browser",
+                        "key": format!("browser-error-{idx}"),
+                        "message": message
+                    })
+                })
+                .collect::<Vec<_>>();
             serde_json::json!({
                 "surface": "navigator",
                 "railCollapsed": self.browser_workspace_rail_collapsed,
@@ -1755,16 +1774,17 @@ impl Workspace {
                 "activePageId": self.flow_browser.active_page_id(),
                 "flow": flow,
                 "bookmarks": {
-                    "state": "idle",
-                    "lastError": null,
-                    "retryAvailable": false,
+                    "state": bm.state,
+                    "lastError": bm.last_error,
+                    "retryAvailable": bm.state != "synchronized",
                     "migrationState": "idle",
                     "migrationTransferred": 0,
                     "migrationTotal": 0,
-                    "migrationError": null
+                    "migrationError": null,
+                    "items": bookmark_items
                 },
                 "footerErrors": {
-                    "messages": [],
+                    "messages": footer_messages,
                     "showRetryBrowser": self.flow_browser.can_retry_open()
                         || !self.flow_browser.retry_error_feedback_messages().is_empty()
                 },
@@ -1816,9 +1836,30 @@ impl Workspace {
                     "pendingImport": null,
                     "importReport": null
                 },
+                "bookmarks": {
+                    "state": "unavailable",
+                    "lastError": null,
+                    "retryAvailable": false,
+                    "migrationState": "idle",
+                    "migrationTransferred": 0,
+                    "migrationTotal": 0,
+                    "migrationError": null,
+                    "items": []
+                },
                 "footerErrors": {"messages": [], "showRetryBrowser": false},
                 "pendingSignals": {"openProjectSelector": false, "openProjectMedia": null, "switchToScreen": null}
             })
+        }
+    }
+
+    pub fn take_browser_state_push_pending(&mut self) -> bool {
+        #[cfg(windows)]
+        {
+            self.flow_browser.take_state_push_pending()
+        }
+        #[cfg(not(windows))]
+        {
+            false
         }
     }
 
@@ -1841,24 +1882,50 @@ impl Workspace {
             BrowserUiCommand::SessionSelect(view, session_id) => {
                 #[cfg(windows)]
                 {
-                    self.browser_principal_view = view == "principal";
-                    if view == "session"
+                    if view == "principal" {
+                        self.browser_principal_view = true;
+                        self.flow_browser.clear_pending_session_switch();
+                    } else if view == "session"
                         && let Some(session_id) = session_id
                     {
-                        let _ = self.flow_browser.switch_browser_session(&session_id);
+                        match self.flow_browser.switch_browser_session(&session_id) {
+                            Ok(()) => self.browser_principal_view = false,
+                            Err(error) => self.flow_browser.set_error_feedback(error),
+                        }
                     }
                 }
             }
             BrowserUiCommand::SessionCreate(name) => {
                 #[cfg(windows)]
                 {
-                    let _ = self.flow_browser.create_browser_session(&name, ctx);
+                    match self.flow_browser.create_browser_session(&name, ctx) {
+                        Ok(_) => self.browser_principal_view = false,
+                        Err(error) => self.flow_browser.set_error_feedback(error),
+                    }
                 }
             }
             BrowserUiCommand::SessionRename(session_id, name) => {
                 #[cfg(windows)]
                 {
-                    let _ = self.flow_browser.rename_browser_session(&session_id, &name, ctx);
+                    if let Err(error) = self
+                        .flow_browser
+                        .rename_browser_session(&session_id, &name, ctx)
+                    {
+                        self.flow_browser.set_error_feedback(error);
+                    }
+                }
+            }
+            BrowserUiCommand::SessionDelete(session_id) => {
+                #[cfg(windows)]
+                {
+                    match self.flow_browser.delete_browser_session(&session_id, ctx) {
+                        Ok(was_active) => {
+                            if was_active {
+                                self.browser_principal_view = true;
+                            }
+                        }
+                        Err(error) => self.flow_browser.set_error_feedback(error),
+                    }
                 }
             }
             BrowserUiCommand::SessionRetryCatalog => {
@@ -1918,7 +1985,7 @@ impl Workspace {
                 {
                     if action == "open_bookmarks" {
                         self.open_native_bookmark_manager();
-                    } else if action == "open_url"
+                    } else if (action == "open_url" || action == "navigate")
                         && let Some(url) = url
                     {
                         let _ = self.flow_browser.open(&url, false);
@@ -1926,6 +1993,9 @@ impl Workspace {
                         let _ = self.flow_browser.navigation(&action);
                     }
                 }
+            }
+            BrowserUiCommand::BookmarksRetry => {
+                self.bookmarks_sync.retry();
             }
             BrowserUiCommand::MediaTogglePicker => {
                 #[cfg(windows)]
@@ -1951,7 +2021,10 @@ impl Workspace {
                     let _ = self.flow_browser.retry_close_transition();
                 }
             }
-            BrowserUiCommand::ErrorsDismiss => {}
+            BrowserUiCommand::ErrorsDismiss => {
+                #[cfg(windows)]
+                self.flow_browser.clear_error_feedback();
+            }
             BrowserUiCommand::ErrorsRetry => {
                 #[cfg(windows)]
                 if self.flow_browser.can_retry_open() {

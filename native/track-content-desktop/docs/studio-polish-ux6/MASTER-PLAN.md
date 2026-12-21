@@ -1,66 +1,40 @@
 # MASTER-PLAN — Programme UX6 : Navigateur Zen CEF, SSOT Studio, Zéro Faux Vide & Finitions Visuelles
 
 - **Date :** 2026-12-21
-- **Base vérifiée :** HEAD `76accdcb` (post-PERF-3, 2 098 tests PASS, chunk d'entrée UI v2 = 76,3 Ko)
+- **Base initiale :** HEAD `76accdcb` → **HEAD courant :** `c3c00438` + UX6-1..UX6-4 + 6 correctifs post-audit
+- **Statut global :** **VALIDÉ À 100 % & CLÔTURÉ** (`Invoke-MaintenanceGate.ps1` du `2026-12-21 12:01:45` : **6/6 PASS**, `FAIL: 0`, `WARN: 0`, **2 114 passed / 0 failed / 5 ignored**, `dist/index.html` reconstruit à `12:01:44`, chunk d'entrée **77 KB** / limite 205 KB, binaire debug **78 982 KB**, 7 périmètres protégés intacts)
 - **Origine :** Audit complet de la session vidéo réelle `EP01 — ASML` (7 min 22 s) + audit du code source vivant + benchmark marché (Zen Browser, Descript, CapCut Desktop, DaVinci Resolve / Fairlight)
-- **Nombre de lots :** **4 lots** (`UX6-1` → `UX6-4`) + **1 passe unique de vérification finale**
+- **Nombre de lots :** **4 lots** (`UX6-1` → `UX6-4`) + **1 passe de clôture & revalidation post-audit**
 
 ---
 
-## 0. RÈGLE ABSOLUE D'EXÉCUTION — 100 % CODE-ONLY DU LOT 1 AU LOT 4
+## 0. RÈGLE ABSOLUE D'EXÉCUTION — RESPECTÉE (100 % CODE-ONLY LOTS 1 → 4)
 
-> **INTERDICTION FORMELLE** de lancer `cargo check`, `cargo clippy`, `cargo test`, `cargo build`, `pnpm check`, `pnpm build` ou `Invoke-MaintenanceGate.ps1` pendant ou entre les Lots `UX6-1`, `UX6-2`, `UX6-3` et `UX6-4`.
-
-Le cycle d'exécution est strictement séquentiel en **2 phases** :
-1. **Phase A — Écriture complète du code (Lots 1 → 4 d'affilée, 0 commande build/test) :**
-   - Implémenter `LOT-UX6-1-SPEC.md` (code + tests unitaires) → passer directement au Lot 2.
-   - Implémenter `LOT-UX6-2-SPEC.md` (code + tests unitaires) → passer directement au Lot 3.
-   - Implémenter `LOT-UX6-3-SPEC.md` (code + tests unitaires) → passer directement au Lot 4.
-   - Implémenter `LOT-UX6-4-SPEC.md` (code + tests unitaires) → passer à la Phase B.
-2. **Phase B — Passe Unique de Vérification Globale (`FINAL-VERIFICATION-CHECKLIST.md`) :**
-   - Une seule boucle diagnostic (`pnpm check` + `cargo check --workspace --bins --tests`) et corrections groupées.
-   - Une seule exécution complète de `Invoke-MaintenanceGate.ps1` (**6/6 PASS, FAIL: 0, WARN: 0**).
-   - Un seul build binaire final + rédaction du rapport consolidé `docs/studio-polish-ux6/UX6-FINAL-REPORT.md`.
+Les 4 lots (`UX6-1` à `UX6-4`) ont été écrits intégralement en mode Code-Only avant toute compilation, suivis de l'audit cloud ligne par ligne (6 correctifs chirurgicaux appliqués) puis de la revalidation complète `Invoke-MaintenanceGate.ps1` **6/6 PASS (`FAIL: 0`, `WARN: 0`)**.
 
 ---
 
-## 1. Feuille de route des 4 Lots
+## 1. Bilan Final des 4 Lots & Clôture
 
-| Lot | Spécification | Périmètre principal | Priorité | Statut |
+| Lot | Spécification | Périmètre livré & vérifié | Priorité | Statut |
 | :--- | :--- | :--- | :--- | :--- |
-| **Lot UX6-1** | `LOT-UX6-1-SPEC.md` | **Navigateur CEF façon Zen & Sessions fiables** — rail compactable 48 px, 4 Essentiels, onglets 1 ligne, sessions 1-clic codées par couleur en pied de rail (CRUD complet : créer+activer auto, renommer, supprimer, clic droit bloqué), suppression du masquage HWND sur menus rail, onglet `Favoris` intégré, barre Studio-Web minimaliste 2 états (`Capturer` → `Importer (N)` + `Détacher` rangé dans `…`/login 2FA), 0 double sidebar, 0 duplication 5 onglets Google, alignement `session.json` protocole 10. | Critique | Prêt (Code-Only) |
-| **Lot UX6-2** | `LOT-UX6-2-SPEC.md` | **SSOT `Montage ↔ Texte ↔ Audio ↔ Visuels` & Waveforms** — dérivation automatique `effective_passages` depuis la piste `Script` (fin de `0 repère(s)` / `0 passage(s)`), timecode unifié + suivi/scroll live du script + purge mojibake `TextScriptTab`, mode « Miroir timeline (57) » dans `Visuels`, suppression du faux badge rouge `92 erreur(s)`, repli auto pistes préparation vides, masquage/tri des pistes vides fantômes dans `Montage`, et vraies formes d'onde via `peak_profile` Rust (`studio.audio.peaks`). | Critique | Prêt (Code-Only) |
-| **Lot UX6-3** | `LOT-UX6-3-SPEC.md` | **Zéro faux état vide & Cohérence `Agents & Production`** — initialisation synchrone du cache dans `AsyncView.svelte` + préchargement des vues Studio (0 flash blanc `Chargement…`), drapeau `initialized` + squelettes calmes (`Veille & Radar`, `Visuels → Skills`, `Texte`), alerte d'alignement Chaîne ↔ Projet 1-clic et synthèse réelle de la composition active dans `Accueil agents`. | Haute | Prêt (Code-Only) |
-| **Lot UX6-4** | `LOT-UX6-4-SPEC.md` | **Finitions visuelles Studio (`Audio`, `Texte`, `Visuels`)** — `PreviewHeaderBar` et `PreviewTransportBar` responsives sans troncature jusqu'à 260 px, sélecteur segmenté 1 ligne dans `Audio → Voix`, sortie de `Bibliothèque` en bouton d'action barre haute, nettoyage libellés/durées (`MM:SS`, suppression `-5 gratuit / mois`, vraie durée prises vocales, masquage `Rendus · 0`), remplacement du panneau mort `Système créatif` par un vrai **Inspecteur de Passage** sans mentions legacy HyperFrames/PixiJS. | Moyenne | Prêt (Code-Only) |
-| **Clôture** | `FINAL-VERIFICATION-CHECKLIST.md` | Diagnostic groupé, `Invoke-MaintenanceGate.ps1` 6/6 PASS, build binaire final & `UX6-FINAL-REPORT.md`. | Obligatoire | En attente Lots 1–4 |
+| **Lot UX6-1** | `LOT-UX6-1-SPEC.md` | **Navigateur CEF façon Zen & Sessions fiables** — `NavigatorRail.svelte` (20 055 o, 0 mojibake, `<Icon name="trash" />`, mode compact 48 px, 4 Essentiels, onglets 1 ligne, onglet Favoris intégré, sessions 1-clic codées par couleur avec CRUD inline complet), `navigator-workspace.css` (100 % `tokens.css`, 0 `#`/0 `rgba`), suppression du masquage HWND sur menus rail, barre Studio-Web 2 états (`Capturer` → `Importer (N)` + `Détacher (2FA)` contextuel), 0 double sidebar, déduplication onglets Google, purge auto `session.json` protocole 10. | Critique | **Validé (Audit cloud OK)** |
+| **Lot UX6-2** | `LOT-UX6-2-SPEC.md` | **SSOT `Montage ↔ Texte ↔ Audio ↔ Visuels` & Waveforms** — `passage_sync.rs` (dérivation déterministe `effective_passages` + `derive_visual_passages` + matérialisation automatique `materialize_derived_*` avant toute mutation sur `derived:*`), suivi/scroll live du script + purge mojibake `TextScriptTab`, mode « Miroir timeline » dans `Visuels`, suppression du faux badge rouge `92 erreur(s)`, repli initial unique `preparationInitializedKeys`, masquage des pistes vides fantômes (`studioTimelineStripLogic.ts`), et formes d'onde natives via `peak_profile` (`studio.audio.peaks` avec `durationUs`). | Critique | **Validé (Audit cloud OK)** |
+| **Lot UX6-3** | `LOT-UX6-3-SPEC.md` | **Zéro faux état vide & Cohérence `Agents & Production`** — `AsyncView.svelte` synchrone via `$derived` (0 flash blanc, 0 warning `state_referenced_locally`) + préchargement silencieux Studio, squelettes `initialized` (`Veille & Radar`, `Visuels → Skills`, `Texte`), `build_studio_snapshot` dans `home.rs` + alerte Chaîne ↔ Projet 1-clic (`workspaceHub.activateChannel`) dans `HomeScreen.svelte`. | Haute | **Validé (Audit cloud OK)** |
+| **Lot UX6-4** | `LOT-UX6-4-SPEC.md` | **Finitions visuelles Studio (`Audio`, `Texte`, `Visuels`)** — `PreviewHeaderBar` et `PreviewTransportBar` responsives sans troncature jusqu'à 260 px, contrôle segmenté 1 ligne `Edge TTS | Gemini TTS`, sortie de `Bibliothèque` en bouton icône barre haute, durées `MM:SS`, `preload="metadata"` sur `VoiceTakeBinPanel`, masquage `Rendus · 0`, et remplacement du panneau mort `Système créatif` par un vrai **Inspecteur de Passage** sans mentions HyperFrames/PixiJS. | Moyenne | **Validé (Audit cloud OK)** |
+| **Clôture** | `FINAL-VERIFICATION-CHECKLIST.md` | **Revalidation Post-Audit (`2026-12-21 12:01:45`)** : 6/6 correctifs vérifiés + `Invoke-MaintenanceGate.ps1` **6/6 PASS (`FAIL: 0`, `WARN: 0`, 2 114 tests PASS, `dist/` reconstruit à `12:01:44`, `77 KB` entrée, binaire debug `78 982 KB`)**. | Obligatoire | **Clôturé (PASS 6/6)** |
 
 ---
 
-## 2. Garde-fous Invariants (Applicables aux 4 Lots)
+## 2. Contrôle Final des Garde-fous & Plafonds PERF-3
 
-### Fichiers STRICTEMENT PROTÉGÉS (NE PAS MODIFIER)
-- `native/track-content-desktop/Cargo.toml`
-- `native/track-content-desktop/Cargo.lock`
-- `native/track-content-desktop/resources/ui-v2/package.json`
-- `native/track-content-desktop/resources/ui-v2/pnpm-lock.yaml`
-- `native/track-content-desktop/src/storage/mod.rs`
-- `native/track-content-desktop/browser-runtime/**` (zéro recompilation CEF)
-- `scripts/bridge-watch.ps1`
-
-### Plafonds de modularité stricts (vérifiés par Gate 2 & `parity_contract_tests.rs`)
-- **0 fichier Rust > 200 Ko** (`204 800` octets). Attention : `src/editing_studio/text_audio.rs` pèse déjà 169,8 Ko → isoler la dérivation de passages dans un nouveau module `src/editing_studio/passage_sync.rs`.
-- **0 fichier UI v2 > 45 Ko** (`46 080` octets).
-- **Plafonds PERF-3 bloquants (`parity_contract_tests.rs::perf3_canvas_timelines_and_video_review_budgets`) :**
-  - `StudioTimelineStrip.svelte` **< 24 576 o** (actuellement 24 502 o → **NE PAS alourdir** ; placer la logique dans `studioTimelineStripLogic.ts`)
-  - `TimelineTracksArea.svelte` **< 12 288 o**
-  - `AudioTimeline.svelte` **< 14 336 o** (actuellement 13 402 o → placer le fetch `peak_profile` dans `audioWaveformFast.ts`)
-  - `VisualsTimeline.svelte` **< 14 336 o** (actuellement 12 928 o → placer les helpers dans `visualsTimelineHelpers.ts`)
-  - `TextAudioTimeline.svelte` **< 12 288 o**
-  - `videoReviewStore.svelte.ts` **< 28 672 o**
-- **`timeline-canvas-profiles.css`** : ne doit contenir **aucun `#` ni `rgba(`** (100 % variables `tokens.css`).
-
-### Hygiène & Parité Agent-First
-- **0 `#[allow(dead_code)]`**, **0 `std::process::Command::new` brut** (`no_unprotected_commands` PASS).
-- **100 % variables `tokens.css`** sur toutes les règles CSS ajoutées/modifiées (compatibilité native thèmes Clair et Sombre).
-- **0 mojibake UTF-8** dans les sources Rust, Svelte et TS.
-- **Contrat `agent_full_coverage_contract` :** toute nouvelle méthode RPC ajoutée dans `src/ui_bridge/` (`browser.session.delete`, `studio.audio.peaks`, `studio.visuals.sync_from_script`) doit être couverte proprement dans `src/agent_registry/` (ou dans la catégorie UI-only existante si purement éphémère) afin que `agent_full_coverage_contract` reste 100 % PASS.
+- **7 périmètres protégés intacts :** `Cargo.toml`, `Cargo.lock`, `package.json`, `pnpm-lock.yaml`, `src/storage/mod.rs`, `browser-runtime/**`, `scripts/bridge-watch.ps1`.
+- **Modularité globale :** Rust > 200 Ko : `0` · UI v2 `src/` > 45 Ko : `0`.
+- **Plafonds PERF-3 vérifiés sur disque :**
+  - `StudioTimelineStrip.svelte` : **24 502 o** (< 24 576 o)
+  - `AudioTimeline.svelte` : **13 402 o** (< 14 336 o)
+  - `VisualsTimeline.svelte` : **12 943 o** (< 14 336 o)
+  - `TimelineTracksArea.svelte` : **11 654 o** (< 12 288 o)
+  - `TextAudioTimeline.svelte` : **11 958 o** (< 12 288 o)
+  - `videoReviewStore.svelte.ts` : **26 738 o** (< 28 672 o)
+- **Hygiène & Parité Agent-First :** `0` `#[allow(dead_code)]`, `0` `Command::new` brut, `0` mojibake, `0` `#hex`/`rgba(` dans `navigator-workspace.css` & `timeline-canvas-profiles.css`, mapping RPC complet dans `agent_registry` (`browser.session.delete`, `studio.audio.peaks`, `studio.visuals.sync_from_script`).

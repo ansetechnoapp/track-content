@@ -273,6 +273,14 @@ pub fn cli_studio_ext_commands() -> Vec<CommandDescriptor> {
             "Enregistre une décision sur un résultat audio.",
             "editing-studio audio review-result <request.json>", &["audio review-result"], &["audio", "review"],
             None, R::Write, H::None, false, false, &[ActiveProject], &["cli.editing_studio.audio.results"], &[], "track-content-desktop --compact editing-studio audio review-result req.json"),
+        cli("cli.editing_studio.audio.peaks", AudioTts, Inspect, "Profil de Crêtes Audio",
+            "Extrait les crêtes normalisées (0..1) d'un fichier audio via peak_profile.",
+            "editing-studio audio peaks <request.json>", &["audio peaks", "waveform"], &["audio", "peaks", "waveform", "onde"],
+            None, R::Read, H::None, true, false, &[ActiveProject], &[], &[], "track-content-desktop --compact editing-studio audio peaks req.json"),
+        cli("cli.editing_studio.visuals.sync_from_script", Timeline, Edit, "Synchroniser Visuels depuis Script",
+            "Matérialise les passages dérivés de la piste Script dans le document Visuels.",
+            "editing-studio visuals sync-from-script <request.json>", &["visuals sync"], &["visuals", "script", "passages", "sync"],
+            None, R::Write, H::None, false, false, &[ActiveProject, CompositionLoaded], &[], &[], "track-content-desktop --compact editing-studio visuals sync-from-script req.json"),
         cli("cli.editing_studio.catalog.search", Timeline, Inspect, "Rechercher StudioCatalog",
             "Recherche unifiée dans les styles texte, effets, filtres, modèles et sous-projets.",
             "editing-studio catalog search [--domain <d>] [--query <q>] [--for-niche]", &["catalog search"], &["catalog", "search", "niche"],
@@ -395,5 +403,18 @@ pub fn cli_studio_ext_commands() -> Vec<CommandDescriptor> {
             Some("studio-retention-audit-request.v1.schema.json"), R::Read, H::None, true, false, &[ActiveProject, CompositionLoaded], &[], &["cli.editing_studio.transitions.set"], "track-content-desktop --compact editing-studio retention audit"),
     ];
     cmds.extend(super::catalog_cli_stage::cli_stage_commands());
+    // Équivalents RPC du pont UI v2 : chaque commande CLI porte le nom RPC réellement
+    // routé par `ui_bridge::handlers::studio_dispatch`.
+    for (command_id, rpc) in [
+        ("cli.editing_studio.audio.peaks", "studio.audio.peaks"),
+        (
+            "cli.editing_studio.visuals.sync_from_script",
+            "studio.visuals.sync_from_script",
+        ),
+    ] {
+        if let Some(command) = cmds.iter_mut().find(|command| command.id == command_id) {
+            command.ui_rpc_equivalents.push(rpc.to_owned());
+        }
+    }
     cmds
 }

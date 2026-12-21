@@ -36,6 +36,7 @@ pub enum BrowserUiCommand {
     SessionSelect(String, Option<String>),
     SessionCreate(String),
     SessionRename(String, String),
+    SessionDelete(String),
     SessionRetryCatalog,
     PageCreate,
     PageActivate(i32),
@@ -104,7 +105,8 @@ pub fn initial_snapshot() -> Value {
             "migrationState": "idle",
             "migrationTransferred": 0,
             "migrationTotal": 0,
-            "migrationError": null
+            "migrationError": null,
+            "items": []
         },
         "footerErrors": {
             "messages": [],

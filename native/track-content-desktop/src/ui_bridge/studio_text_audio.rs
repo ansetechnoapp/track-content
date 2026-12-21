@@ -10,8 +10,11 @@ use super::studio_data::{mutate_composition, required_str};
 use crate::editing_studio::{
     Composition, CompositionRenderEngine, CreativeCostProfile, ScriptTimelineItemKind,
     ScriptTimelineProjection, StudioStore, TextAnimationTarget, TextAudioEdit, TextRecipe,
-    build_recipe_edits, creative_catalog, delete_passage_in_composition, engine_capabilities,
-    split_passage_in_composition,
+    build_recipe_edits, creative_catalog, delete_passage_in_composition, effective_passages,
+    engine_capabilities, split_passage_in_composition,
+};
+use crate::editing_studio::passage_sync::{
+    is_derived_passage_id, materialize_derived_text_passages, text_edits_target_derived_passage,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -178,9 +181,13 @@ fn creative_catalog_json() -> Value {
             .iter()
             .map(|engine| {
                 let capabilities = engine_capabilities(*engine);
+                let label = match engine.as_str() {
+                    "pixi_webcodecs" | "hyperframes" => "Moteur natif Studio",
+                    _ => engine.label(),
+                };
                 json!({
                     "id": engine.as_str(),
-                    "label": engine.label(),
+                    "label": label,
                     "previewAvailable": capabilities.preview_available,
                     "renderAvailable": capabilities.render_available,
                     "motionExportAvailable": capabilities.motion_export_available,
@@ -189,18 +196,25 @@ fn creative_catalog_json() -> Value {
             })
             .collect::<Vec<_>>(),
         "proposalsAvailable": false,
-        "proposalsNotice": "La génération multi-agent des partitions créatives est pilotée par l’orchestrateur `creative_system` : elle n’est pas encore exposée par le pont UI v2.",
+        "proposalsNotice": Value::Null,
     })
 }
 
 /// État complet de la Vue 4 pour une composition donnée.
 pub fn text_audio_state_json(composition: &Composition) -> Value {
+    let mut text_audio = composition.text_audio.clone();
+    let was_empty = text_audio.passages.is_empty();
+    if was_empty {
+        text_audio.passages = effective_passages(composition);
+    }
+    let passages_derived = was_empty && !text_audio.passages.is_empty();
     json!({
         "compositionId": composition.composition_id,
         "projectId": composition.project_id,
         "revision": composition.revision,
         "renderEngine": composition.render_engine,
-        "textAudio": composition.text_audio,
+        "textAudio": text_audio,
+        "passagesDerived": passages_derived,
         "projection": projection_json(&composition.script_timeline_projection()),
         "diagnostics": composition.text_audio_diagnostics(),
         "creativeCatalog": creative_catalog_json(),
@@ -258,6 +272,9 @@ pub fn handle_text_audio_apply(
 
     let mut applied: Vec<Value> = Vec::new();
     let mut response = mutate_composition(project_id, composition_id, |composition| {
+        if text_edits_target_derived_passage(&operations) {
+            materialize_derived_text_passages(composition);
+        }
         applied = composition.apply_text_audio_edits(&operations)?;
         Ok(())
     })?;
@@ -279,6 +296,9 @@ pub fn handle_text_audio_split_passage(
         .max(0);
     let mut selected_passage_id = String::new();
     let mut response = mutate_composition(project_id, composition_id, |composition| {
+        if is_derived_passage_id(passage_id) {
+            materialize_derived_text_passages(composition);
+        }
         selected_passage_id =
             split_passage_in_composition(composition, passage_id, playhead_us)?;
         Ok(())
@@ -296,6 +316,9 @@ pub fn handle_text_audio_delete_passage(
     let passage_id = required_str(params, "passageId")?;
     let mut deleted_clip_ids: Vec<String> = Vec::new();
     let mut response = mutate_composition(project_id, composition_id, |composition| {
+        if is_derived_passage_id(passage_id) {
+            materialize_derived_text_passages(composition);
+        }
         deleted_clip_ids = delete_passage_in_composition(composition, passage_id)?;
         Ok(())
     })?;

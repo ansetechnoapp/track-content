@@ -488,20 +488,26 @@ impl UiV2HostApp {
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = cef_lifecycle;
         }
 
+        let browser_state_dirty = self.sites_workspace.take_browser_state_push_pending();
         if (browser_surface_active
             || active_screen == "browser"
             || had_browser_commands
-            || sites_phase_changed)
+            || sites_phase_changed
+            || browser_state_dirty)
             && should_refresh_host_snapshot(
                 self.last_browser_snapshot_at,
-                screen_changed || project_changed || had_browser_commands || sites_phase_changed,
+                screen_changed
+                    || project_changed
+                    || had_browser_commands
+                    || sites_phase_changed
+                    || browser_state_dirty,
                 now,
                 HOST_SNAPSHOT_SYNC_INTERVAL,
             )
         {
             let snapshot = self.sites_workspace.browser_snapshot();
             self.bridge.update_browser_snapshot(snapshot.clone());
-            if sites_phase_changed {
+            if sites_phase_changed || had_browser_commands || browser_state_dirty {
                 self.bridge
                     .hub()
                     .broadcast(&PushEvent::new("browser.state.updated", snapshot));

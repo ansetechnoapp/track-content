@@ -6,7 +6,7 @@
 
 use crate::editing_studio::{
     ScriptVisualDocument, ScriptVisualEdit, StudioStore, apply_script_visual_edits_for_composition,
-    cancel_script_visual_transfer_operation, evaluate_script_visuals,
+    cancel_script_visual_transfer_operation, derive_visual_passages, evaluate_script_visuals,
     reconcile_script_visual_transfer_operation, resume_script_visual_transfer_operation,
     snap_script_visual_time_to_frame, transfer_script_visual_placement,
     undo_script_visual_transfer, ScriptVisualTransferRequest,
@@ -89,6 +89,88 @@ pub fn handle_visuals_state(
 
     let mut document_value =
         serde_json::to_value(&document).map_err(|error| ("serialization_failed", error.to_string()))?;
+    let mut passages_derived = false;
+    let derived_passages_count = if document.passages.is_empty()
+        && let Some(comp) = active_composition
+    {
+        let derived = derive_visual_passages(comp);
+        if !derived.is_empty() {
+            document_value["passages"] = serde_json::to_value(&derived)
+                .map_err(|error| ("serialization_failed", error.to_string()))?;
+            passages_derived = true;
+        }
+        derived.len()
+    } else {
+        document.passages.len()
+    };
+    let timeline_visual_clips: Vec<Value> = if let Some(comp) = active_composition {
+        let mut items: Vec<(i64, Value)> = Vec::new();
+        for clip in &comp.image_clips {
+            let asset = comp.assets.iter().find(|a| a.asset_id == clip.asset_id);
+            let track_name = comp
+                .tracks
+                .iter()
+                .find(|t| t.track_id == clip.track_id)
+                .map(|t| t.name.as_str())
+                .unwrap_or("Visuels");
+            items.push((
+                clip.start_us,
+                json!({
+                    "clipId": clip.clip_id,
+                    "assetId": clip.asset_id,
+                    "trackId": clip.track_id,
+                    "trackName": track_name,
+                    "name": asset.map(|a| a.name.as_str()).unwrap_or(&clip.clip_id),
+                    "localPath": asset.map(|a| a.path.as_str()).unwrap_or(""),
+                    "kind": "image",
+                    "startUs": clip.start_us,
+                    "durationUs": clip.duration_us,
+                }),
+            ));
+        }
+        for clip in &comp.video_clips {
+            let asset = comp.assets.iter().find(|a| a.asset_id == clip.asset_id);
+            let track_name = comp
+                .tracks
+                .iter()
+                .find(|t| t.track_id == clip.track_id)
+                .map(|t| t.name.as_str())
+                .unwrap_or("Vidéo");
+            items.push((
+                clip.start_us,
+                json!({
+                    "clipId": clip.clip_id,
+                    "assetId": clip.asset_id,
+                    "trackId": clip.track_id,
+                    "trackName": track_name,
+                    "name": asset.map(|a| a.name.as_str()).unwrap_or(&clip.clip_id),
+                    "localPath": asset.map(|a| a.path.as_str()).unwrap_or(""),
+                    "kind": "video",
+                    "startUs": clip.start_us,
+                    "durationUs": clip.duration_us,
+                }),
+            ));
+        }
+        items.sort_by_key(|(start_us, _)| *start_us);
+        items.into_iter().map(|(_, value)| value).collect()
+    } else {
+        Vec::new()
+    };
+    let timeline_visual_count = timeline_visual_clips.len();
+    let to_illustrate_count = if passages_derived {
+        derived_passages_count
+    } else {
+        document
+            .passages
+            .iter()
+            .filter(|passage| {
+                !document
+                    .placements
+                    .iter()
+                    .any(|placement| placement.passage_ids.contains(&passage.passage_id))
+            })
+            .count()
+    };
     if let Some(candidates) = document_value
         .get_mut("candidates")
         .and_then(Value::as_array_mut)
@@ -139,12 +221,45 @@ pub fn handle_visuals_state(
         "check": check,
         "candidateCount": document.candidates.len(),
         "placementCount": document.placements.len(),
-        "toIllustrateCount": document.passages.iter()
-            .filter(|passage| !document.placements.iter().any(|placement| {
-                placement.passage_ids.contains(&passage.passage_id)
-            }))
-            .count(),
+        "toIllustrateCount": to_illustrate_count,
+        "passagesDerived": passages_derived,
+        "timelineVisualClips": timeline_visual_clips,
+        "timelineVisualCount": timeline_visual_count,
     }))
+}
+
+/// Matérialise explicitement dans `ScriptVisualDocument` les passages dérivés
+/// depuis la timeline (`effective_passages`) et sauvegarde en base.
+pub fn handle_visuals_sync_from_script(
+    project_id: &str,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let mut store = StudioStore::open().map_err(|error| ("store_open_failed", error))?;
+    let composition_id = composition_param(params);
+    let mut document = load_or_create_document(&mut store, project_id, composition_id)?;
+    let compositions = store
+        .list_compositions(project_id)
+        .map_err(|error| ("compositions_load_failed", error))?;
+    let active_composition = composition_id
+        .and_then(|id| compositions.iter().find(|item| item.composition_id == id))
+        .or_else(|| compositions.first())
+        .ok_or((
+            "composition_not_found",
+            "Aucune composition active pour synchroniser les passages.".to_owned(),
+        ))?;
+    let derived = derive_visual_passages(active_composition);
+    let synced_count = derived.len();
+    if synced_count > 0 {
+        document.passages = derived;
+        store
+            .save_script_visual_document(&document)
+            .map_err(|error| ("document_save_failed", error))?;
+    }
+    let mut state = handle_visuals_state(project_id, params)?;
+    if let Some(obj) = state.as_object_mut() {
+        obj.insert("syncedCount".to_owned(), json!(synced_count));
+    }
+    Ok(state)
 }
 
 pub fn handle_visuals_apply(

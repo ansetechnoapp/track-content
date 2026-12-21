@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../Icon.svelte';
   import TabSkills from '../TabSkills.svelte';
   import AudioSourcesTab from './AudioSourcesTab.svelte';
   import AudioAudacityTab from './AudioAudacityTab.svelte';
@@ -19,8 +20,7 @@
     { id: 'audacity', label: 'Audacity', tooltip: 'Liaison du projet .aup3 et écriture des prises' },
     { id: 'cues', label: 'Repères', tooltip: 'Passages du script et ancrage temporel des SFX' },
     { id: 'skills', label: 'Skills', tooltip: 'Catalogue des skills audio & voix' },
-    { id: 'library', label: 'Bibliothèque', tooltip: 'Bibliothèque média du projet (audio)' },
-    { id: 'voice', label: 'Voix', tooltip: 'Générateur vocal Edge TTS et Google Gemini' },
+    { id: 'voice', label: 'Voix', tooltip: 'Générateur vocal Edge TTS et Gemini TTS' },
   ];
 
   const projectAvailable = $derived((studio.data?.projectId ?? '').trim() !== '');
@@ -30,22 +30,23 @@
   {#each TABS as tab (tab.id)}
     <button
       class="studio-tab"
-      class:active={tab.id === 'library'
-        ? studio.libraryDrawerOpen
-        : !studio.libraryDrawerOpen && audio.leftTab === tab.id}
+      class:active={audio.leftTab === tab.id}
       title={tab.tooltip}
-      onclick={() => {
-        if (tab.id === 'library') {
-          studio.libraryDrawerOpen = !studio.libraryDrawerOpen;
-          return;
-        }
-        audio.setLeftTab(tab.id);
-        if (studio.libraryDrawerOpen) studio.libraryDrawerOpen = false;
-      }}
+      onclick={() => audio.setLeftTab(tab.id)}
     >
       {tab.label}
     </button>
   {/each}
+  <button
+    type="button"
+    class="studio-tab aa-lib-btn"
+    class:active={studio.libraryDrawerOpen}
+    title="Ouvrir la bibliothèque média du projet (tiroir droit)"
+    aria-label="Ouvrir la bibliothèque média du projet"
+    onclick={() => (studio.libraryDrawerOpen = !studio.libraryDrawerOpen)}
+  >
+    <Icon name="folder" size={13} />
+  </button>
 </div>
 
 <div class="studio-island-body aa-panel-body">
@@ -59,10 +60,6 @@
     <TabSkills section="audio" />
   {:else if audio.leftTab === 'voice'}
     <AudioVoiceGeneratorTab />
-  {:else if audio.leftTab === 'library'}
-    <div class="aa-library-hint muted">
-      La bibliothèque média du projet est ouverte dans le tiroir latéral.
-    </div>
   {/if}
 </div>
 
@@ -78,6 +75,13 @@
     align-items: center;
     flex-wrap: wrap;
     row-gap: 4px;
+  }
+  .aa-lib-btn {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px 7px;
   }
   .aa-panel-body {
     flex: 1 1 auto;

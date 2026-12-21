@@ -3,7 +3,7 @@ import { audioKindKey } from '../../../lib/audio.svelte';
 import type { AudioClipFull, AudioMeterSnapshot, AudioTreatment } from '../../../lib/audioTypes';
 import type { Composition } from '../../../lib/types';
 import type { CanvasHitTarget, CanvasTimelineClip, CanvasTimelineTrack } from '../timeline/timelineCanvasTypes';
-import { extractFastWaveformPeaks } from './audioWaveformFast';
+import { extractFastWaveformPeaks, fetchNativeAudioPeaks } from './audioWaveformFast';
 
 export const AUDIO_REF_HEIGHT = 28;
 export const AUDIO_CUES_HEIGHT = 32;
@@ -103,7 +103,9 @@ export function computeSnappedAudioDeltaUs(drag: AudioDragState, clientX: number
   return Math.round(deltaUs);
 }
 
-export async function decodeAudioWaveformPeaks(localPath: string): Promise<number[] | null> {
+export async function decodeAudioWaveformPeaks(localPath: string, durationUs = 0): Promise<number[] | null> {
+  const nativePeaks = await fetchNativeAudioPeaks(localPath, WAVEFORM_BINS, durationUs);
+  if (nativePeaks && nativePeaks.length > 0) return nativePeaks;
   try {
     const res = await fetch(bridge.mediaUrl(localPath));
     if (!res.ok) return null;

@@ -75,6 +75,18 @@ impl Catalog {
         Ok(())
     }
 
+    pub fn delete(&mut self, id: &str) -> Result<(), String> {
+        if id == DEFAULT_SESSION_ID {
+            return Err("La session principale par défaut ne peut pas être supprimée.".into());
+        }
+        let before = self.sessions.len();
+        self.sessions.retain(|session| session.id != id);
+        if self.sessions.len() == before {
+            return Err("Session navigateur inconnue.".into());
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.schema_version != SCHEMA_VERSION
             || self.sessions.is_empty()
@@ -305,5 +317,26 @@ mod tests {
         assert!(error.contains("une autre fenêtre"));
         assert_eq!(load(&path).unwrap(), first);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn delete_custom_session_keeps_valid_catalog() {
+        let mut catalog = Catalog::default();
+        let created = catalog.create("Recherche B-roll").unwrap();
+        assert_eq!(catalog.sessions().len(), 2);
+        catalog.delete(&created.id).unwrap();
+        assert_eq!(catalog.sessions().len(), 1);
+        assert!(!catalog.contains(&created.id));
+        assert!(catalog.validate().is_ok());
+        assert!(catalog.delete(&created.id).is_err());
+    }
+
+    #[test]
+    fn delete_default_session_is_rejected() {
+        let mut catalog = Catalog::default();
+        let error = catalog.delete(DEFAULT_SESSION_ID).unwrap_err();
+        assert!(error.contains("principale par défaut"));
+        assert!(catalog.contains(DEFAULT_SESSION_ID));
+        assert!(catalog.validate().is_ok());
     }
 }

@@ -14,7 +14,7 @@
   import { studio } from '../../../lib/studio.svelte';
   import ZoneLockShield from '../ZoneLockShield.svelte';
   import { bridge } from '../../../lib/ipc';
-  import type { ScriptVisualCandidate } from '../../../lib/visualsTypes';
+  import type { ScriptVisualCandidate, TimelineVisualClip } from '../../../lib/visualsTypes';
 
   let rootEl = $state<HTMLElement | null>(null);
   let rootWidth = $state(1200);
@@ -51,7 +51,16 @@
   const candidates = $derived(document?.candidates ?? []);
   const passages = $derived(document?.passages ?? []);
   const placements = $derived(document?.placements ?? []);
+  const timelineVisualClips = $derived(visuals.state?.timelineVisualClips ?? []);
+  const timelineVisualCount = $derived(visuals.state?.timelineVisualCount ?? timelineVisualClips.length);
+  const directMontageMode = $derived(placements.length === 0 && timelineVisualCount > 0);
+  const showQualityError = $derived(
+    !directMontageMode &&
+      (placements.length > 0 || candidates.length > 0) &&
+      !visuals.state?.check.passed,
+  );
   const selectedCandidate = $derived(candidates.find((item) => item.candidate_id === visuals.selectedCandidateId) ?? null);
+  const selectedTimelineClip = $derived(timelineVisualClips.find((item) => item.clipId === visuals.selectedTimelineClipId) ?? null);
   const selectedPassage = $derived(passages.find((item) => item.passage_id === visuals.selectedPassageId) ?? null);
   const selectedPlacement = $derived(placements.find((item) => item.placement_id === visuals.selectedPlacementId) ?? null);
 
@@ -95,6 +104,17 @@
   function formatSec(us: number | null | undefined): string {
     const sec = Math.max(0, us ?? 0) / 1_000_000;
     return `${sec.toFixed(1)}s`;
+  }
+
+  function formatClock(us: number | null | undefined): string {
+    const total = Math.max(0, Math.floor((us ?? 0) / 1_000_000));
+    const min = Math.floor(total / 60);
+    const sec = total % 60;
+    return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+  }
+
+  function timelineClipThumb(clip: TimelineVisualClip): string {
+    return clip.localPath ? bridge.mediaUrl(clip.localPath) : '';
   }
 
   function placeCandidateOnTimeline(candidate: ScriptVisualCandidate): void {
@@ -161,13 +181,26 @@
     <div class="visuals-counts">
       {visuals.state?.candidateCount ?? 0} propositions · {visuals.state?.placementCount ?? 0} placements · {visuals.state?.toIllustrateCount ?? 0} à illustrer
     </div>
-    <div
-      class="quality-badge"
-      class:bad={!visuals.state?.check.passed}
-      title={visuals.state?.check.errors.map((item) => item.message).join('\n') ?? 'Contrôle qualité'}
-    >
-      Contrôle qualité{visuals.state?.check.errors?.length ? ` : ${visuals.state.check.errors.length} erreur(s)` : ''}
-    </div>
+    {#if directMontageMode}
+      <div class="quality-badge neutral">
+        Montage direct · {timelineVisualCount} visuels
+        {#if passages.length === 0 || visuals.state?.passagesDerived}
+          <button
+            class="btn xs sync-inline-btn"
+            disabled={visuals.busy}
+            onclick={() => void visuals.syncFromScript()}
+          >Synchroniser</button>
+        {/if}
+      </div>
+    {:else}
+      <div
+        class="quality-badge"
+        class:bad={showQualityError}
+        title={visuals.state?.check.errors.map((item) => item.message).join('\n') ?? 'Contrôle qualité'}
+      >
+        Contrôle qualité{showQualityError && visuals.state?.check.errors?.length ? ` : ${visuals.state.check.errors.length} erreur(s)` : ' · OK'}
+      </div>
+    {/if}
   </header>
 
   {#if visuals.externalRevisionPending}
@@ -212,9 +245,15 @@
           resourceId={app.activeProject.projectId || '*'}
           zoneLabel="Galerie Visuels"
         />
-        <div class="panel-title">Galerie visuelle <span class="count-sub">{candidates.length} visuel(s)</span></div>
+        <div class="panel-title">
+          Galerie visuelle
+          <span class="count-sub">
+            {visuals.galleryFilter === 'timeline' ? `${timelineVisualCount} sur timeline` : `${candidates.length} visuel(s)`}
+          </span>
+        </div>
         <div class="gallery-filters">
           {#each [
+            ...(timelineVisualCount > 0 ? [{ id: 'timeline', label: `Sur la timeline (${timelineVisualCount})` }] : []),
             { id: 'all', label: `Tout ${candidates.length}` },
             { id: 'media', label: 'Médias' },
             { id: 'web_references', label: 'Réf. web' },
@@ -237,57 +276,88 @@
           </div>
         </div>
         <div class="gallery-cards">
-          {#each candidates.filter((candidate) => candidateFilter(candidate) && candidate.label.toLowerCase().includes(visuals.gallerySearch.toLowerCase())) as candidate (candidate.candidate_id)}
-            {@const thumbUrl = candidatePreviewUrl(candidate)}
-            <div
-              class="candidate-card"
-              class:selected={visuals.selectedCandidateId === candidate.candidate_id}
-              role="button"
-              tabindex="0"
-              draggable="true"
-              ondragstart={(e) => {
-                if (!e.dataTransfer) return;
-                e.dataTransfer.effectAllowed = 'copy';
-                e.dataTransfer.setData(
-                  'application/x-tc-visual-candidate',
-                  JSON.stringify({
-                    candidateId: candidate.candidate_id,
-                    label: candidate.label,
-                    kind: candidate.kind,
-                    localPath: candidateMediaPath(candidate),
-                  }),
-                );
-              }}
-              onclick={() => (visuals.selectedCandidateId = candidate.candidate_id)}
-              onkeydown={(e) => e.key === 'Enter' && (visuals.selectedCandidateId = candidate.candidate_id)}
-            >
-              <div class="candidate-thumb">
-                {#if thumbUrl && candidate.kind === 'video'}
-                  <video src={thumbUrl} muted preload="metadata" draggable="false"></video>
-                {:else if thumbUrl}
-                  <img src={thumbUrl} alt={candidate.label} loading="lazy" draggable="false" />
-                {:else}
-                  <span class="thumb-fallback">{candidate.kind}</span>
-                {/if}
+          {#if visuals.galleryFilter === 'timeline'}
+            {#each timelineVisualClips.filter((clip) => clip.name.toLowerCase().includes(visuals.gallerySearch.toLowerCase()) || clip.trackName.toLowerCase().includes(visuals.gallerySearch.toLowerCase())) as clip (clip.clipId)}
+              {@const thumbUrl = timelineClipThumb(clip)}
+              <div
+                class="candidate-card"
+                class:selected={visuals.selectedTimelineClipId === clip.clipId}
+                role="button"
+                tabindex="0"
+                onclick={() => visuals.selectTimelineClip(clip.clipId)}
+                onkeydown={(e) => e.key === 'Enter' && visuals.selectTimelineClip(clip.clipId)}
+              >
+                <div class="candidate-thumb">
+                  {#if thumbUrl && clip.kind === 'video'}
+                    <video src={thumbUrl} muted preload="metadata" draggable="false"></video>
+                  {:else if thumbUrl}
+                    <img src={thumbUrl} alt={clip.name} loading="lazy" draggable="false" />
+                  {:else}
+                    <span class="thumb-fallback">{clip.kind}</span>
+                  {/if}
+                </div>
+                <div class="candidate-body">
+                  <strong class="candidate-title" title={clip.name}>{clip.name}</strong>
+                  <small class="candidate-origin">{clip.trackName} · {formatClock(clip.startUs)} ({formatClock(clip.durationUs)})</small>
+                </div>
               </div>
-              <div class="candidate-body">
-                <strong class="candidate-title" title={candidate.label}>{candidate.label}</strong>
-                <small class="candidate-origin">{originLabel(candidate.origin)}</small>
-                <button
-                  class="btn xs place-btn"
-                  disabled={visuals.busy || passages.length === 0}
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    placeCandidateOnTimeline(candidate);
-                  }}
-                >
-                  Placer sur la timeline
-                </button>
+            {/each}
+            {#if timelineVisualClips.length === 0}
+              <div class="empty-state">Aucun visuel sur la timeline.</div>
+            {/if}
+          {:else}
+            {#each candidates.filter((candidate) => candidateFilter(candidate) && candidate.label.toLowerCase().includes(visuals.gallerySearch.toLowerCase())) as candidate (candidate.candidate_id)}
+              {@const thumbUrl = candidatePreviewUrl(candidate)}
+              <div
+                class="candidate-card"
+                class:selected={visuals.selectedCandidateId === candidate.candidate_id}
+                role="button"
+                tabindex="0"
+                draggable="true"
+                ondragstart={(e) => {
+                  if (!e.dataTransfer) return;
+                  e.dataTransfer.effectAllowed = 'copy';
+                  e.dataTransfer.setData(
+                    'application/x-tc-visual-candidate',
+                    JSON.stringify({
+                      candidateId: candidate.candidate_id,
+                      label: candidate.label,
+                      kind: candidate.kind,
+                      localPath: candidateMediaPath(candidate),
+                    }),
+                  );
+                }}
+                onclick={() => (visuals.selectedCandidateId = candidate.candidate_id)}
+                onkeydown={(e) => e.key === 'Enter' && (visuals.selectedCandidateId = candidate.candidate_id)}
+              >
+                <div class="candidate-thumb">
+                  {#if thumbUrl && candidate.kind === 'video'}
+                    <video src={thumbUrl} muted preload="metadata" draggable="false"></video>
+                  {:else if thumbUrl}
+                    <img src={thumbUrl} alt={candidate.label} loading="lazy" draggable="false" />
+                  {:else}
+                    <span class="thumb-fallback">{candidate.kind}</span>
+                  {/if}
+                </div>
+                <div class="candidate-body">
+                  <strong class="candidate-title" title={candidate.label}>{candidate.label}</strong>
+                  <small class="candidate-origin">{originLabel(candidate.origin)}</small>
+                  <button
+                    class="btn xs place-btn"
+                    disabled={visuals.busy || passages.length === 0}
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      placeCandidateOnTimeline(candidate);
+                    }}
+                  >
+                    Placer sur la timeline
+                  </button>
+                </div>
               </div>
-            </div>
-          {/each}
-          {#if candidates.length === 0}
-            <div class="empty-state">Aucun candidat visuel.</div>
+            {/each}
+            {#if candidates.length === 0}
+              <div class="empty-state">Aucun candidat visuel.</div>
+            {/if}
           {/if}
         </div>
       </section>
@@ -298,7 +368,35 @@
 
       <section class="studio-island inspector" class:hidden-pane={compact && visuals.compactPanel !== 'inspector'}>
         <div class="panel-title">Détails du visuel</div>
-        {#if selectedCandidate}
+        {#if visuals.galleryFilter === 'timeline' && selectedTimelineClip}
+          {@const clipUrl = timelineClipThumb(selectedTimelineClip)}
+          <div class="inspect-block">
+            <div class="panel-eyebrow">Clip sur la timeline</div>
+            {#if clipUrl && selectedTimelineClip.kind === 'video'}
+              <!-- svelte-ignore a11y_media_has_caption -->
+              <video class="inspector-media" src={clipUrl} controls preload="metadata"></video>
+            {:else if clipUrl}
+              <img class="inspector-media" src={clipUrl} alt={selectedTimelineClip.name} />
+            {/if}
+            <strong class="inspect-name">{selectedTimelineClip.name}</strong>
+            <div class="sec">Piste : {selectedTimelineClip.trackName}</div>
+            <div class="sec">Timecode : {formatClock(selectedTimelineClip.startUs)} · Durée : {formatClock(selectedTimelineClip.durationUs)}</div>
+            {#if selectedTimelineClip.localPath}
+              <div class="inspect-path mono" title={selectedTimelineClip.localPath}>{selectedTimelineClip.localPath}</div>
+            {/if}
+            <button
+              class="btn sm primary"
+              style="margin-top:8px;"
+              onclick={() => {
+                studio.selectClip(selectedTimelineClip.clipId);
+                studio.seek(selectedTimelineClip.startUs);
+                app.openStudioView('montage_video');
+              }}
+            >
+              Voir dans Montage
+            </button>
+          </div>
+        {:else if selectedCandidate}
           {@const inspUrl = candidatePreviewUrl(selectedCandidate)}
           {@const localPath = candidateMediaPath(selectedCandidate)}
           <div class="inspect-block">
@@ -433,8 +531,10 @@
   .visuals-tabs button,.compact-tabs button { border:0; background:transparent; color:var(--text-secondary); padding:8px 10px; border-radius:6px; cursor:pointer; }
   .visuals-tabs button.active,.compact-tabs button.active { color:var(--accent); background:var(--bg-selection); font-weight:600; }
   .visuals-counts { margin-left:auto; font-size:12px; color:var(--text-secondary); }
-  .quality-badge { border-radius:999px; padding:5px 9px; background:color-mix(in srgb, var(--success) 16%, transparent); color:var(--success); font-size:11px; font-weight:600; }
+  .quality-badge { display:inline-flex; align-items:center; gap:6px; border-radius:999px; padding:5px 9px; background:color-mix(in srgb, var(--success) 16%, transparent); color:var(--success); font-size:11px; font-weight:600; }
+  .quality-badge.neutral { background:var(--bg-surface); color:var(--text-secondary); border:1px solid var(--border); }
   .quality-badge.bad { background:var(--error-soft); color:var(--error); }
+  .sync-inline-btn { margin-left:4px; }
   .revision-banner { grid-row:1; grid-column:1/-1; position:absolute; z-index:20; left:16px; right:16px; top:58px; background:var(--bg-panel); border:1px solid var(--border); border-radius:8px; padding:8px 10px; }
   .visuals-columns { display:grid; grid-template-columns:minmax(310px,.36fr) minmax(260px,1fr) minmax(300px,.30fr); gap:8px; flex:1 1 auto; min-height:0; }
   .visuals-columns.compact { grid-template-columns:minmax(0,1fr); }

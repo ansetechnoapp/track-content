@@ -259,7 +259,17 @@
     </form>
   {/if}
 
-  {#if filteredVideos.length === 0}
+  {#if !creatorsRadar.initialized || (creatorsRadar.loading && creatorsRadar.videos.length === 0)}
+    <div class="cr-skeleton-grid" aria-busy="true" aria-label="Chargement des vidéos de veille">
+      {#each [0, 1, 2, 3, 4, 5] as i (i)}
+        <div class="cr-skeleton-card">
+          <div class="cr-skeleton-thumb"></div>
+          <div class="cr-skeleton-line long"></div>
+          <div class="cr-skeleton-line short"></div>
+        </div>
+      {/each}
+    </div>
+  {:else if filteredVideos.length === 0}
     <div class="cr-empty">
       Aucune vidéo pour ces critères. Ajoutez une chaîne ou lancez une synchronisation.
     </div>

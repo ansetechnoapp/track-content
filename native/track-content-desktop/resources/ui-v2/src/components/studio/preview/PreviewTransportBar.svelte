@@ -22,7 +22,28 @@
   let tcDraft = $state('');
   let panelMenuOpen = $state(false);
   let panelAnchorEl = $state<HTMLElement | null>(null);
+  let footerEl = $state<HTMLElement | null>(null);
+  let footerWidth = $state(640);
   let vuLevel = $state(0);
+
+  $effect(() => {
+    if (!footerEl) return;
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width;
+      if (w && w > 0) footerWidth = w;
+    });
+    ro.observe(footerEl);
+    return () => ro.disconnect();
+  });
+
+  function formatCompactClock(us: number): string {
+    const total = Math.max(0, Math.floor(us / 1_000_000));
+    const min = Math.floor(total / 60);
+    const sec = total % 60;
+    return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+  }
+
+  const compactTc = $derived(footerWidth < 420 && studio.timecodeDisplayMode === 'timecode');
 
   const PANEL_MENU_ITEMS = [
     { tab: 'Médias', label: 'Médias', hint: 'Afficher ou masquer les médias de la composition' },
@@ -115,7 +136,7 @@
 
 <svelte:window onpointerdown={handleWindowPointerDown} onkeydown={handleWindowKeydown} />
 
-<footer class="stage-transport" class:is-compact={compactMode}>
+<footer class="stage-transport" class:is-compact={compactMode} bind:this={footerEl}>
   <div class="stage-transport-inner">
     <div class="transport-controls stage-tc-group">
       {#if editingTc}
@@ -143,7 +164,9 @@
           title="Cliquer pour saisir un timecode"
           onclick={startEditTc}
         >
-          {formatTimecodeDisplay(studio.playheadUs, fps, studio.timecodeDisplayMode)}
+          {compactTc
+            ? formatCompactClock(studio.playheadUs)
+            : formatTimecodeDisplay(studio.playheadUs, fps, studio.timecodeDisplayMode)}
         </button>
       {/if}
       <button
@@ -155,7 +178,9 @@
         {studio.timecodeDisplayMode === 'timecode' ? 'TC' : 'Img'}
       </button>
       <span class="stage-tc-dur mono muted">
-        / {formatTimecodeDisplay(studio.durationUs, fps, studio.timecodeDisplayMode)}
+        / {compactTc
+          ? formatCompactClock(studio.durationUs)
+          : formatTimecodeDisplay(studio.durationUs, fps, studio.timecodeDisplayMode)}
       </span>
     </div>
 

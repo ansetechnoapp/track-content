@@ -10,6 +10,64 @@ use std::path::Path;
 
 const TEXT_PREVIEW_LIMIT: usize = 512 * 1024;
 
+/// Synthèse lecture seule légère du montage actif et de la chaîne propriétaire
+/// pour l'écran `Accueil agents`. Retourne `Null` si aucun projet actif ou en cas
+/// d'erreur non bloquante.
+pub fn build_studio_snapshot(project_id: &str) -> Value {
+    let pid = project_id.trim();
+    if pid.is_empty() {
+        return Value::Null;
+    }
+    let compositions = crate::editing_studio::StudioStore::open()
+        .and_then(|store| store.list_compositions(pid))
+        .unwrap_or_default();
+    let (composition_count, timeline_clip_count, visual_clip_count, audio_clip_count, text_clip_count) =
+        if let Some(comp) = compositions.first() {
+            let visual = comp.video_clips.len() + comp.image_clips.len();
+            let audio = comp.audio_clips.len();
+            let text = comp.text_clips.len();
+            let total = visual + audio + text + comp.graphic_clips.len() + comp.quiz_clips.len();
+            (compositions.len(), total, visual, audio, text)
+        } else {
+            (compositions.len(), 0, 0, 0, 0)
+        };
+
+    let (owning_channel_id, owning_channel_name) = crate::workspace_hub::bootstrap_summary_json()
+        .ok()
+        .and_then(|summary| {
+            let channel_id = summary
+                .get("projectChannelMap")
+                .and_then(|map| map.get(pid))
+                .and_then(|entry| entry.get("channelId"))
+                .and_then(Value::as_str)?
+                .to_owned();
+            let channel_name = summary
+                .get("channels")
+                .and_then(Value::as_array)
+                .and_then(|channels| {
+                    channels.iter().find(|ch| {
+                        ch.get("channelId").and_then(Value::as_str) == Some(channel_id.as_str())
+                    })
+                })
+                .and_then(|ch| ch.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            Some((Some(channel_id), Some(channel_name)))
+        })
+        .unwrap_or((None, None));
+
+    json!({
+        "compositionCount": composition_count,
+        "timelineClipCount": timeline_clip_count,
+        "visualClipCount": visual_clip_count,
+        "audioClipCount": audio_clip_count,
+        "textClipCount": text_clip_count,
+        "owningChannelId": owning_channel_id,
+        "owningChannelName": owning_channel_name,
+    })
+}
+
 pub fn handle_artifact_export(params: &Value) -> Result<Value, (&'static str, String)> {
     let storage_ref = params
         .get("storageRef")

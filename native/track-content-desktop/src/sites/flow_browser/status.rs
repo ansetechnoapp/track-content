@@ -15,7 +15,8 @@ pub(super) fn status() -> Value {
             "bookmarks":super::super::bookmarks::diagnostic_status(),
             "runtime_identity":Value::Null,
             "endpoint":Value::Null,"websocket_endpoint":Value::Null});
-        let Some(record) = read_record(&profile.join("session.json"))? else {
+        let record_path = profile.join("session.json");
+        let Some(record) = read_record(&record_path)? else {
             value["connection_status"] = json!("browser_not_started");
             return Ok(value);
         };
@@ -23,18 +24,11 @@ pub(super) fn status() -> Value {
         // that proof with the process identity. `browser cdp` runs as a fresh
         // short-lived CLI process; re-hashing libcef.dll here would add tens of
         // seconds to a read-only status check.
+        let protocol_mismatch = record
+            .runtime_identity
+            .as_ref()
+            .is_some_and(|runtime| runtime.protocol_version != embed::protocol::PROTOCOL_VERSION);
         let executable = if let Some(runtime) = &record.runtime_identity {
-            if runtime.protocol_version != embed::protocol::PROTOCOL_VERSION {
-                value["connection_status"] = json!("runtime_protocol_mismatch");
-                value["runtime_identity"] = json!({
-                    "root": runtime.root,
-                    "cef": runtime.cef,
-                    "chromium": runtime.chromium,
-                    "protocol_version": runtime.protocol_version,
-                    "files": runtime.hashes
-                });
-                return Ok(value);
-            }
             value["runtime_identity"] = json!({
                 "root": runtime.root,
                 "cef": runtime.cef,
@@ -51,12 +45,24 @@ pub(super) fn status() -> Value {
             record.executable.clone()
         };
         let process = BrowserProcess::open(record.process_id, &executable)?;
-        if record.executable != executable
-            || process
+        let process_alive = record.executable == executable
+            && process
                 .as_ref()
-                .is_none_or(|p| p.created_at != record.process_created_at)
-        {
-            value["connection_status"] = json!("browser_not_running");
+                .is_some_and(|p| p.created_at == record.process_created_at);
+        if !process_alive {
+            if protocol_mismatch {
+                // Purge stale session.json left by an older runtime protocol so
+                // status/UI stops reporting runtime_protocol_mismatch forever.
+                let _ = std::fs::remove_file(&record_path);
+                value["runtime_identity"] = Value::Null;
+                value["connection_status"] = json!("browser_not_started");
+            } else {
+                value["connection_status"] = json!("browser_not_running");
+            }
+            return Ok(value);
+        }
+        if protocol_mismatch {
+            value["connection_status"] = json!("runtime_protocol_mismatch");
             return Ok(value);
         }
         if let Some(window) = record.window {

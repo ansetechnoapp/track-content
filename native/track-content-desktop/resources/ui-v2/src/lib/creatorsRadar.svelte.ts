@@ -110,6 +110,7 @@ class CreatorsRadarStore {
   syncing = $state(false);
   discovering = $state(false);
   loading = $state(false);
+  initialized = $state(false);
   error = $state('');
   notice = $state('');
   activePlayerVideo = $state<RadarVideo | null>(null);
@@ -124,6 +125,7 @@ class CreatorsRadarStore {
   private videoLoadSequence = 0;
   private patternLoadSequence = 0;
   private activeChannelId = '';
+  private initializedChannelId = '';
 
   private switchChannel(channelId: string): void {
     if (!channelId || channelId === this.activeChannelId) return;
@@ -150,6 +152,9 @@ class CreatorsRadarStore {
     const channelId = workspaceHub.activeChannel?.channelId ?? this.summary?.channelId;
     const params = channelId ? { channelId } : {};
     this.switchChannel(channelId ?? '');
+    if (channelId && channelId !== this.initializedChannelId) {
+      this.initialized = false;
+    }
     const sequence = ++this.loadSequence;
     const quiet = options?.quiet === true;
     if (!quiet) {
@@ -178,7 +183,11 @@ class CreatorsRadarStore {
         this.error = error instanceof Error ? error.message : String(error);
       }
     } finally {
-      if (sequence === this.loadSequence && !quiet) this.loading = false;
+      if (sequence === this.loadSequence) {
+        this.initialized = true;
+        if (channelId) this.initializedChannelId = channelId;
+        if (!quiet) this.loading = false;
+      }
     }
   }
 

@@ -4325,6 +4325,11 @@ pub fn split_passage_in_composition(
             .partition(|token| token.start_us < playhead_us);
         first.tokens = tokens_first;
         second.tokens = tokens_second;
+        // Un segment à cheval sur le curseur reste dans le premier passage : il doit
+        // être tronqué à la borne de fin de ce passage, sinon la validation le rejette.
+        for token in &mut first.tokens {
+            token.end_us = token.end_us.min(playhead_us);
+        }
         if !first.tokens.is_empty() {
             first.text = first
                 .tokens

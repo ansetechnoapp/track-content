@@ -87,9 +87,31 @@ pub(super) fn dispatch(
             let name = params
                 .get("name")
                 .and_then(Value::as_str)
-                .unwrap_or("Nouvelle session")
+                .unwrap_or_default()
+                .trim()
                 .to_owned();
+            if name.is_empty() {
+                return Some(Err(("invalid_params", "Saisis un nom de session.".to_owned())));
+            }
             let _ = context.browser_tx.send(BrowserUiCommand::SessionCreate(name));
+            Ok(json!({"ok": true}))
+        }
+        "browser.session.delete" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            if session_id.is_empty() {
+                return Some(Err((
+                    "invalid_params",
+                    "Identifiant de session manquant.".to_owned(),
+                )));
+            }
+            let _ = context
+                .browser_tx
+                .send(BrowserUiCommand::SessionDelete(session_id));
             Ok(json!({"ok": true}))
         }
         "browser.session.rename" => {

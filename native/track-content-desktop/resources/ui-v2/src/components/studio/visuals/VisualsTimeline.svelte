@@ -64,7 +64,7 @@
       if (!vc.path) continue;
       const c = getCachedWaveform(vc.path);
       if (c && !waveformMap[vc.path]) waveformMap = { ...waveformMap, [vc.path]: c };
-      else if (!c) requestAudioWaveform(vc.path, bridge.mediaUrl(vc.path), (p, peaks) => { waveformMap = { ...waveformMap, [p]: peaks }; });
+      else if (!c) requestAudioWaveform(vc.path, bridge.mediaUrl(vc.path), (p, peaks) => { waveformMap = { ...waveformMap, [p]: peaks }; }, vc.durationUs);
     }
   });
 

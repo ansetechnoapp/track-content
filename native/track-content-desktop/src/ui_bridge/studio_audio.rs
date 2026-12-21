@@ -14,7 +14,7 @@ use std::thread;
 use crate::editing_studio::{
     AudioAnchor, AudioClipKind, AudioTreatment, Composition, GainPoint, ProjectAudioResult,
     StudioStore, TextAudioEdit, VoiceoverCandidateStatus, build_track_ducking_edits,
-    load_project_audio_results, record_project_audio_decision,
+    effective_passages, load_project_audio_results, peak_profile, record_project_audio_decision,
 };
 use serde_json::{Value, json};
 
@@ -142,7 +142,7 @@ fn audio_state_json(context: &BridgeContext, composition: &Composition) -> Value
         "revision": composition.revision,
         "buses": composition.text_audio.buses,
         "treatments": composition.text_audio.audio,
-        "passages": composition.text_audio.passages.iter().map(|passage| json!({
+        "passages": effective_passages(composition).iter().map(|passage| json!({
             "passageId": passage.passage_id,
             "text": passage.text,
             "startUs": passage.start_us,
@@ -235,6 +235,186 @@ pub fn handle_audio_state(
         "composition": composition,
         "audioState": audio_state_json(context, &composition),
     }))
+}
+
+fn downsample_peaks(peaks: &[f32], buckets: usize) -> Vec<f32> {
+    if peaks.is_empty() || buckets == 0 {
+        return Vec::new();
+    }
+    let out_len = buckets.min(peaks.len());
+    let mut reduced = Vec::with_capacity(out_len);
+    let mut max_peak = 0.001_f32;
+    for i in 0..out_len {
+        let start = (i * peaks.len()) / out_len;
+        let end = (((i + 1) * peaks.len()) / out_len).max(start + 1).min(peaks.len());
+        let mut peak = 0.0_f32;
+        for sample in &peaks[start..end] {
+            if sample.is_finite() {
+                peak = peak.max(sample.abs());
+            }
+        }
+        reduced.push(peak);
+        max_peak = max_peak.max(peak);
+    }
+    reduced
+        .into_iter()
+        .map(|v| (v / max_peak).clamp(0.04, 1.0))
+        .collect()
+}
+
+fn read_wav_peaks_streaming(path: &std::path::Path, buckets: usize) -> Option<(Vec<f32>, i64)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let file_len = file.metadata().ok()?.len();
+    if file_len < 44 {
+        return None;
+    }
+    let mut header = [0u8; 12];
+    file.read_exact(&mut header).ok()?;
+    if &header[0..4] != b"RIFF" || &header[8..12] != b"WAVE" {
+        return None;
+    }
+    let mut offset = 12_u64;
+    let mut format = 0_u16;
+    let mut channels = 0_u16;
+    let mut sample_rate = 0_u32;
+    let mut block_align = 0_u16;
+    let mut bits_per_sample = 0_u16;
+    let mut data_offset = None;
+    let mut data_size = 0_u64;
+    while offset + 8 <= file_len {
+        file.seek(SeekFrom::Start(offset)).ok()?;
+        let mut chunk_hdr = [0u8; 8];
+        file.read_exact(&mut chunk_hdr).ok()?;
+        let tag = &chunk_hdr[0..4];
+        let size = u32::from_le_bytes(chunk_hdr[4..8].try_into().ok()?) as u64;
+        let start = offset + 8;
+        if tag == b"fmt " && size >= 16 {
+            let mut fmt = [0u8; 16];
+            file.read_exact(&mut fmt).ok()?;
+            format = u16::from_le_bytes([fmt[0], fmt[1]]);
+            channels = u16::from_le_bytes([fmt[2], fmt[3]]);
+            sample_rate = u32::from_le_bytes([fmt[4], fmt[5], fmt[6], fmt[7]]);
+            block_align = u16::from_le_bytes([fmt[12], fmt[13]]);
+            bits_per_sample = u16::from_le_bytes([fmt[14], fmt[15]]);
+        } else if tag == b"data" {
+            data_offset = Some(start);
+            data_size = size.min(file_len.saturating_sub(start));
+            break;
+        }
+        offset = start.saturating_add(size).saturating_add(size & 1);
+    }
+    let is_pcm16 = format == 1 && bits_per_sample == 16;
+    let is_float32 = format == 3 && bits_per_sample == 32;
+    let data_offset = data_offset?;
+    if (!is_pcm16 && !is_float32) || channels == 0 || sample_rate == 0 || block_align == 0 {
+        return None;
+    }
+    let frame_size = block_align as u64;
+    let total_frames = data_size / frame_size;
+    if total_frames == 0 {
+        return None;
+    }
+    let bytes_per_sample = (bits_per_sample / 8) as usize;
+    let mut raw_peaks = Vec::with_capacity(buckets);
+    let mut max_peak = 0.001_f32;
+    let mut frame_buf = vec![0u8; block_align as usize];
+    for bin in 0..buckets {
+        let first = (bin as u64 * total_frames) / buckets as u64;
+        let last = (((bin + 1) as u64 * total_frames) / buckets as u64)
+            .max(first + 1)
+            .min(total_frames);
+        let span = last - first;
+        let samples_to_read = span.min(96);
+        let step = (span / samples_to_read).max(1);
+        let mut peak = 0.0_f32;
+        let mut frame = first;
+        while frame < last {
+            file.seek(SeekFrom::Start(data_offset + frame * frame_size)).ok()?;
+            if file.read_exact(&mut frame_buf).is_err() {
+                break;
+            }
+            for ch in 0..channels as usize {
+                let s_off = ch * bytes_per_sample;
+                if s_off + bytes_per_sample > frame_buf.len() {
+                    break;
+                }
+                let sample = if is_pcm16 {
+                    i16::from_le_bytes([frame_buf[s_off], frame_buf[s_off + 1]]) as f32 / 32768.0
+                } else {
+                    f32::from_le_bytes([
+                        frame_buf[s_off],
+                        frame_buf[s_off + 1],
+                        frame_buf[s_off + 2],
+                        frame_buf[s_off + 3],
+                    ])
+                };
+                if sample.is_finite() {
+                    peak = peak.max(sample.abs());
+                }
+            }
+            frame = frame.saturating_add(step);
+        }
+        raw_peaks.push(peak);
+        max_peak = max_peak.max(peak);
+    }
+    let normalized = raw_peaks
+        .into_iter()
+        .map(|p| (p / max_peak).clamp(0.04, 1.0))
+        .collect();
+    let duration_us = ((total_frames as f64 / sample_rate as f64) * 1_000_000.0).round() as i64;
+    Some((normalized, duration_us))
+}
+
+/// Retourne une enveloppe de crêtes audio normalisée (`0.0..=1.0`) calculée
+/// côté Rust via `peak_profile` (ou lecture streaming WAV pour les fichiers longs).
+pub fn handle_audio_peaks(params: &Value) -> RpcResult {
+    let raw_path = required_str(params, "path")?;
+    let buckets = params
+        .get("buckets")
+        .and_then(Value::as_u64)
+        .map(|v| v as usize)
+        .unwrap_or(180)
+        .clamp(32, 512);
+    let duration_hint_us = params
+        .get("durationUs")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let media_path = std::path::PathBuf::from(raw_path);
+    if !media_path.is_file() {
+        return Err(("media_not_found", "Fichier audio introuvable.".to_owned()));
+    }
+
+    let cache = peak_profile::cache_path(&media_path);
+    if let Ok(profile) = peak_profile::PeakProfile::read(&cache) {
+        let duration_us = (profile.peaks.len() as i64).saturating_mul(profile.bucket_us);
+        return Ok(json!({
+            "peaks": downsample_peaks(&profile.peaks, buckets),
+            "durationUs": duration_us,
+        }));
+    }
+
+    if duration_hint_us > 0
+        && let Ok(profile) = peak_profile::load_or_build(&media_path, duration_hint_us)
+    {
+        let duration_us = (profile.peaks.len() as i64).saturating_mul(profile.bucket_us);
+        return Ok(json!({
+            "peaks": downsample_peaks(&profile.peaks, buckets),
+            "durationUs": duration_us,
+        }));
+    }
+
+    if let Some((peaks, duration_us)) = read_wav_peaks_streaming(&media_path, buckets) {
+        return Ok(json!({
+            "peaks": peaks,
+            "durationUs": duration_us,
+        }));
+    }
+
+    Err((
+        "peaks_unavailable",
+        "Profil de crêtes indisponible pour ce média.".to_owned(),
+    ))
 }
 
 pub fn handle_audio_monitor(
@@ -1002,5 +1182,14 @@ mod tests {
         assert_eq!(parse_kind("voice").unwrap(), AudioClipKind::Voiceover);
         assert_eq!(parse_kind("effects").unwrap(), AudioClipKind::Effect);
         assert!(parse_kind("midi").is_err());
+    }
+
+    #[test]
+    fn downsample_peaks_normalizes_and_bounds_length() {
+        let raw = vec![0.0, 0.25, 0.5, 0.1, 1.0, 0.0];
+        let reduced = super::downsample_peaks(&raw, 3);
+        assert_eq!(reduced.len(), 3);
+        assert!(reduced.iter().all(|v| (0.04..=1.0).contains(v)));
+        assert!((reduced[2] - 1.0).abs() < 1e-6);
     }
 }

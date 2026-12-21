@@ -11,6 +11,30 @@
   const sync = $derived(textAudio.textAudio?.script_timeline_sync ?? false);
   const selected = $derived(textAudio.selectedPassage);
   const hasClips = $derived((studio.activeComp?.text_clips.length ?? 0) > 0);
+  let passagesListEl = $state<HTMLDivElement | null>(null);
+  let lastScrolledPassageId = '';
+
+  const activeLivePassage = $derived(
+    passages.find((passage) => playheadInside(passage)) ?? null,
+  );
+
+  function formatClock(us: number): string {
+    const total = Math.max(0, Math.floor(us / 1_000_000));
+    const min = Math.floor(total / 60);
+    const sec = total % 60;
+    return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+  }
+
+  $effect(() => {
+    const id = activeLivePassage?.passage_id ?? '';
+    if (!id || id === lastScrolledPassageId || !passagesListEl) return;
+    lastScrolledPassageId = id;
+    const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(id) : id.replace(/"/g, '\\"');
+    const card = passagesListEl.querySelector(`[data-passage-id="${escaped}"]`);
+    if (card instanceof HTMLElement) {
+      card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  });
 
   function passageDiagnostics(passage: ScriptPassage) {
     const ids = new Set(passage.linked_clip_ids);
@@ -50,6 +74,15 @@
 </script>
 
 <div class="script-wrap">
+  {#if !textAudio.dataInitialized && textAudio.loading}
+    <div class="script-skeleton" aria-busy="true" aria-label="Chargement du script">
+      <div class="ts-skel-bar short"></div>
+      <div class="ts-skel-editor"></div>
+      <div class="ts-skel-card"></div>
+      <div class="ts-skel-card"></div>
+      <div class="ts-skel-card"></div>
+    </div>
+  {:else}
   <div class="script-header">
     <span class="script-count">{textAudio.wordsCount} mot(s) · {passages.length} élément(s)</span>
     <span class="script-save-pill" class:pending={textAudio.scriptSyncPending}>
@@ -66,6 +99,18 @@
       {sync ? '⚡ Synchro active · modifiable' : '⚡ Modifiable'}
     </button>
   </div>
+
+  {#if activeLivePassage}
+    <button
+      type="button"
+      class="live-phrase-banner"
+      onclick={() => textAudio.selectPassage(activeLivePassage.passage_id)}
+    >
+      <span class="live-dot"></span>
+      <span class="mono">{formatClock(activeLivePassage.start_us)}</span>
+      <span class="live-phrase-text">Lecture en cours · « {activeLivePassage.text} »</span>
+    </button>
+  {/if}
 
   <textarea
     class="text-area script-editor"
@@ -108,10 +153,11 @@
     </ul>
   {/if}
 
-  <div class="script-passages">
+  <div class="script-passages" bind:this={passagesListEl}>
     {#each passages as passage (passage.passage_id)}
       <div
         class="passage-card"
+        data-passage-id={passage.passage_id}
         class:selected={textAudio.selectedPassageId === passage.passage_id}
         class:live={playheadInside(passage)}
       >
@@ -163,18 +209,19 @@
         ✂ Scinder
       </button>
       <button class="btn xs" title="Supprimer ce passage (Suppr)" onclick={() => void textAudio.deleteSelectedPassage()}>
-        🗑 Supprimer
+        Supprimer
       </button>
       <button class="btn xs" title="Aller au début du passage" onclick={() => textAudio.seek(selected.start_us)}>
-        ⏮ Début
+        Début
       </button>
       <button class="btn xs" title="Illustrer ce passage (Vue Visuels)" onclick={() => illustrate(selected)}>
-        🖼 Illustrer
+        Illustrer
       </button>
       <button class="btn xs" title="Caler un son sur ce passage (Vue Audio)" onclick={() => anchorSound(selected)}>
-        🔊 Caler un son
+        Caler un son
       </button>
     </div>
+  {/if}
   {/if}
 </div>
 
@@ -215,6 +262,34 @@
     font-size: 12.5px;
     line-height: 1.5;
     min-height: 130px;
+  }
+  .live-phrase-banner {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 5px 8px;
+    border-radius: 7px;
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+    background: var(--accent-soft);
+    color: var(--text-primary);
+    font-size: 11px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .live-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    flex-shrink: 0;
+  }
+  .live-phrase-text {
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .script-row {
     display: flex;
@@ -343,5 +418,38 @@
     gap: 5px;
     border-top: 1px solid var(--border-subtle);
     padding-top: 8px;
+  }
+  .script-skeleton {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .ts-skel-bar {
+    height: 14px;
+    width: 60%;
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    animation: ts-skel-pulse 1.2s ease-in-out infinite alternate;
+  }
+  .ts-skel-bar.short {
+    width: 38%;
+  }
+  .ts-skel-editor {
+    height: 130px;
+    border-radius: 8px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    animation: ts-skel-pulse 1.2s ease-in-out infinite alternate;
+  }
+  .ts-skel-card {
+    height: 44px;
+    border-radius: 8px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    animation: ts-skel-pulse 1.2s ease-in-out infinite alternate;
+  }
+  @keyframes ts-skel-pulse {
+    from { opacity: 0.45; }
+    to { opacity: 0.9; }
   }
 </style>

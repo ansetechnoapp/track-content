@@ -450,6 +450,74 @@ fn bookmark_node_count(document: &Value) -> usize {
         .unwrap_or(0)
 }
 
+/// Flattens Chromium's persisted bookmark tree into lightweight rail entries
+/// (`{ id, title, url, folder }`), capped at `limit`, read-only and safe.
+pub fn flatten_items(document: &Value, limit: usize) -> Vec<Value> {
+    fn walk(node: &Value, folder: &str, out: &mut Vec<Value>, limit: usize) {
+        if out.len() >= limit {
+            return;
+        }
+        let kind = node.get("type").and_then(Value::as_str).unwrap_or("");
+        if kind == "url" {
+            let Some(url) = node.get("url").and_then(Value::as_str).map(str::trim) else {
+                return;
+            };
+            if !url.starts_with("https://") && !url.starts_with("http://") {
+                return;
+            }
+            let id = node
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("bm-{}", out.len()));
+            let title = node
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .unwrap_or(url);
+            let mut item = json!({
+                "id": id,
+                "title": title,
+                "url": url,
+            });
+            if !folder.is_empty() {
+                item["folder"] = Value::String(folder.to_owned());
+            }
+            out.push(item);
+            return;
+        }
+        let next_folder = node
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(folder);
+        if let Some(children) = node.get("children").and_then(Value::as_array) {
+            for child in children {
+                walk(child, next_folder, out, limit);
+                if out.len() >= limit {
+                    return;
+                }
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    let Some(roots) = document.get("roots").and_then(Value::as_object) else {
+        return out;
+    };
+    for root_name in ["bookmark_bar", "other", "synced", "mobile"] {
+        if let Some(root) = roots.get(root_name) {
+            walk(root, "", &mut out, limit);
+            if out.len() >= limit {
+                break;
+            }
+        }
+    }
+    out
+}
+
 #[cfg(not(test))]
 fn unix_time_ms() -> i64 {
     SystemTime::now()
@@ -1384,5 +1452,27 @@ mod tests {
     fn accepts_local_host_shortcuts_and_rejects_unsafe_schemes() {
         assert!(normalize_navigation_url("localhost:3000").is_ok());
         assert!(normalize_navigation_url("javascript:alert(1)").is_err());
+    }
+
+    #[test]
+    fn flatten_items_extracts_nested_urls_and_respects_limit() {
+        let mut tree = fixture();
+        tree["roots"]["other"]["children"] = json!([{
+            "id": "10",
+            "type": "folder",
+            "name": "site content",
+            "children": [
+                {"id": "11", "type": "url", "name": "Flow", "url": "https://flow.google.com/"},
+                {"id": "12", "type": "url", "name": "Bad", "url": "javascript:alert(1)"},
+                {"id": "13", "type": "url", "name": "Pixabay", "url": "https://pixabay.com/fr/"}
+            ]
+        }]);
+        let all = super::flatten_items(&tree, 128);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0]["title"], "Flow");
+        assert_eq!(all[0]["folder"], "site content");
+        assert_eq!(all[1]["url"], "https://pixabay.com/fr/");
+        let capped = super::flatten_items(&tree, 1);
+        assert_eq!(capped.len(), 1);
     }
 }

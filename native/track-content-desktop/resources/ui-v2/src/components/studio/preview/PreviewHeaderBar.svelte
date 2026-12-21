@@ -54,6 +54,7 @@
   let headerWidthPx = $state(640);
   let framingOpen = $state(false);
   let formatOpen = $state(false);
+  let overflowOpen = $state(false);
   let solidColor = $state('#0b2030');
   let customW = $state(1920);
   let customH = $state(1080);
@@ -96,9 +97,11 @@
   });
 
   const effectiveBarWidth = $derived(headerWidthPx || stageWidthPx);
+  const isNarrowBar = $derived(!expandedMode && effectiveBarWidth < 620);
+  const isCompactBar = $derived(!expandedMode && effectiveBarWidth < 460);
 
   const showResolutionBadge = $derived(
-    Boolean(comp) && (expandedMode || effectiveBarWidth >= 540),
+    Boolean(comp) && !isNarrowBar && (expandedMode || effectiveBarWidth >= 620),
   );
 
   const formatTooltip = $derived(
@@ -183,19 +186,38 @@
     }
   }
 
+  function openInstantDesign(): void {
+    if (studio.playing) studio.togglePlay();
+    const pid = app.activeProject.projectId;
+    const cid = studio.activeCompId || 'main';
+    if (pid) {
+      void frameDesign.openAtTimecode(pid, cid, studio.playheadUs / 1_000_000);
+    }
+    frameReview.designMode = true;
+    overflowOpen = false;
+    app.openStudioView('frame_review');
+  }
+
   function handleWindowKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Escape' && (formatOpen || framingOpen)) {
+    if (event.key === 'Escape' && (formatOpen || framingOpen || overflowOpen)) {
       formatOpen = false;
       framingOpen = false;
+      overflowOpen = false;
     }
   }
 </script>
 
 <svelte:window onkeydown={handleWindowKeydown} />
 
-<header class="stage-head" class:is-motion-compact={motionWorkspaceMode && !expandedMode} bind:this={headerEl}>
+<header
+  class="stage-head"
+  class:is-motion-compact={motionWorkspaceMode && !expandedMode}
+  class:is-narrow={isNarrowBar}
+  class:is-compact={isCompactBar}
+  bind:this={headerEl}
+>
   <div class="stage-head-group">
-    {#if !motionWorkspaceMode || expandedMode}
+    {#if (!motionWorkspaceMode || expandedMode) && !isNarrowBar}
       <span class="stage-title" title={previewTitle}>{previewTitle}</span>
     {/if}
     {#if comp && showResolutionBadge}
@@ -265,23 +287,16 @@
       {/if}
     </div>
 
-    <button
-      type="button"
-      class="stage-combo"
-      title="Figer l'instant t courant et ouvrir Frame & Design"
-      onclick={() => {
-        if (studio.playing) studio.togglePlay();
-        const pid = app.activeProject.projectId;
-        const cid = studio.activeCompId || 'main';
-        if (pid) {
-          void frameDesign.openAtTimecode(pid, cid, studio.playheadUs / 1_000_000);
-        }
-        frameReview.designMode = true;
-        app.openStudioView('frame_review');
-      }}
-    >
-      Instant t → Design
-    </button>
+    {#if !isCompactBar}
+      <button
+        type="button"
+        class="stage-combo"
+        title="Figer l'instant t courant et ouvrir Frame & Design"
+        onclick={openInstantDesign}
+      >
+        {isNarrowBar ? 'Design' : 'Instant t → Design'}
+      </button>
+    {/if}
 
     <div class="stage-pop-anchor">
       <button
@@ -360,7 +375,7 @@
       />
     {/if}
 
-    {#if !compactMode}
+    {#if !compactMode && !isCompactBar}
       <button
         type="button"
         class="stage-follow-btn"
@@ -372,7 +387,7 @@
           : 'Activer le suivi automatique des modifications de l’agent'}
         onclick={() => studioLiveSync.toggleFollow()}
       >
-        ◎ Suivre l’agent
+        {isNarrowBar ? '◎' : '◎ Suivre l’agent'}
       </button>
       <div
         class="stage-quality-wrap"
@@ -391,14 +406,92 @@
       </div>
     {/if}
 
-    <button
-      type="button"
-      class="icon-btn"
-      disabled={!comp}
-      title="Capturer l’image courante en PNG"
-      onclick={onSnapshot}
-    >
-      <Icon name="camera" size={14} />
-    </button>
+    {#if isCompactBar}
+      <div class="stage-pop-anchor">
+        <button
+          type="button"
+          class="icon-btn"
+          aria-label="Plus d’actions d’aperçu"
+          title="Design, Suivi agent, Qualité et Capture"
+          onclick={() => {
+            overflowOpen = !overflowOpen;
+            formatOpen = false;
+            framingOpen = false;
+          }}
+        >
+          <Icon name="moreHorizontal" size={14} />
+        </button>
+        {#if overflowOpen}
+          <button type="button" class="popover-backdrop" aria-label="Fermer" onclick={() => (overflowOpen = false)}></button>
+          <div class="stage-dropdown stage-dropdown-right" style="width:210px;">
+            <button type="button" class="menu-item" onclick={openInstantDesign}>
+              <span>Design (Instant t)</span>
+            </button>
+            <button
+              type="button"
+              class="menu-item"
+              class:active={studioLiveSync.isActivelyFollowing}
+              onclick={() => {
+                studioLiveSync.toggleFollow();
+                overflowOpen = false;
+              }}
+            >
+              <span>{studioLiveSync.isActivelyFollowing ? '◎ Suivi agent actif' : '◎ Suivre l’agent'}</span>
+            </button>
+            <div class="menu-sep"></div>
+            <div class="menu-section-label">Qualité d’aperçu</div>
+            <div class="stage-overflow-quality">
+              {#each [
+                { id: 'full', label: '100%' },
+                { id: 'half', label: '1/2' },
+                { id: 'quarter', label: '1/4' },
+              ] as q (q.id)}
+                <button
+                  type="button"
+                  class="stage-combo"
+                  class:active={studio.previewQuality === q.id}
+                  onclick={() => {
+                    studio.previewQuality = q.id as 'full' | 'half' | 'quarter';
+                    overflowOpen = false;
+                  }}
+                >{q.label}</button>
+              {/each}
+            </div>
+            <div class="menu-sep"></div>
+            <button
+              type="button"
+              class="menu-item"
+              disabled={!comp}
+              onclick={() => {
+                overflowOpen = false;
+                onSnapshot();
+              }}
+            >
+              <span>Capture PNG</span>
+            </button>
+          </div>
+        {/if}
+      </div>
+      <button
+        type="button"
+        class="icon-btn"
+        disabled={!comp}
+        title={expandedMode ? 'Quitter l’aperçu agrandi' : 'Agrandir l’aperçu'}
+        aria-label={expandedMode ? 'Quitter l’aperçu agrandi' : 'Agrandir l’aperçu'}
+        onclick={() => (studio.expandedPreviewOpen = !studio.expandedPreviewOpen)}
+      >
+        <Icon name="expand" size={14} />
+      </button>
+    {:else}
+      <button
+        type="button"
+        class="icon-btn"
+        disabled={!comp}
+        title="Capturer l’image courante en PNG"
+        onclick={onSnapshot}
+      >
+        <Icon name="camera" size={14} />
+      </button>
+    {/if}
   </div>
 </header>

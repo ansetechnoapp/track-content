@@ -16,6 +16,7 @@
   let deletedNotice = $state<{ id: string; name: string } | null>(null);
   let gridEl = $state<HTMLElement | null>(null);
   let colCount = $state(2);
+  let loadedOnce = $state(false);
 
   /** `video_montage` (Vue 1), `text_motion` (Vue 4), `audio` (Vue 5), `visual_research` (Vue 3) ou `workflow_delivery` — même composant, même CRUD. */
   let { section = 'video_montage' }: {
@@ -73,7 +74,12 @@
 
   let observer: ResizeObserver | null = null;
   onMount(() => {
-    void studio.loadSkillsSection(section);
+    if (payload !== null) {
+      loadedOnce = true;
+    }
+    void studio.loadSkillsSection(section).finally(() => {
+      loadedOnce = true;
+    });
     if (!gridEl) return;
     const updateCols = (width: number) => {
       if (width >= 560) colCount = 3;
@@ -225,7 +231,11 @@
 
   <!-- Sélecteur de catégorie avec compteurs -->
   <select class="text-select sk-cat-select" bind:value={selectedCategory}>
-    <option value="__all__">Catégorie · Toutes ({allActive.length})</option>
+    <option value="__all__">
+      {!loadedOnce && allActive.length === 0
+        ? 'Catégorie · Chargement…'
+        : `Catégorie · Toutes (${allActive.length})`}
+    </option>
     {#each categories as cat (cat.name)}
       <option value={cat.name}>{formatCategoryDisplay(cat.name)} ({cat.count})</option>
     {/each}
@@ -254,7 +264,15 @@
     bind:this={gridEl}
     style="grid-template-columns: repeat({colCount}, minmax(0, 1fr));"
   >
-    {#if visibleItems.length === 0}
+    {#if !loadedOnce && allActive.length === 0}
+      {#each [0, 1, 2, 3] as i (i)}
+        <div class="skill-skeleton-card" aria-hidden="true">
+          <div class="sk-skel-line short"></div>
+          <div class="sk-skel-line"></div>
+          <div class="sk-skel-line mid"></div>
+        </div>
+      {/each}
+    {:else if visibleItems.length === 0}
       <div class="empty-box" style="grid-column: 1 / -1;">
         Aucun skill dans cette catégorie.
       </div>
@@ -685,5 +703,33 @@
     color: var(--text-primary);
     max-height: 220px;
     overflow-y: auto;
+  }
+  .skill-skeleton-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    min-height: 82px;
+  }
+  .sk-skel-line {
+    height: 11px;
+    width: 82%;
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+    animation: sk-skel-pulse 1.2s ease-in-out infinite alternate;
+  }
+  .sk-skel-line.short {
+    width: 44%;
+    height: 9px;
+  }
+  .sk-skel-line.mid {
+    width: 60%;
+  }
+  @keyframes sk-skel-pulse {
+    from { opacity: 0.45; }
+    to { opacity: 0.9; }
   }
 </style>

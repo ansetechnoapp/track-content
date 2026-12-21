@@ -350,6 +350,7 @@ enum CatalogIoOperation {
 #[derive(Clone)]
 enum CatalogAction {
     Create(String),
+    Delete(String),
 }
 
 struct CatalogIoResult {
@@ -415,6 +416,8 @@ pub(super) struct FlowBrowser {
     catalog_io_task: Option<super::jobs_poll::Task<CatalogIoResult>>,
     catalog_io_operation: Option<CatalogIoOperation>,
     catalog_write_blocked: bool,
+    pending_activate_session_id: Option<String>,
+    state_push_pending: bool,
     snapshot_write_blocked: bool,
     active_page_id: Option<PageId>,
     startup_pages: Vec<PageState>,
@@ -477,6 +480,8 @@ impl Default for FlowBrowser {
             catalog_io_task: None,
             catalog_io_operation: None,
             catalog_write_blocked: false,
+            pending_activate_session_id: None,
+            state_push_pending: false,
             snapshot_write_blocked: false,
             active_page_id: None,
             startup_pages: Vec::new(),
@@ -578,6 +583,7 @@ impl FlowBrowser {
                                 } else {
                                     self.session_catalog = Some(catalog);
                                 }
+                                self.state_push_pending = true;
                             }
                             Err(error) => {
                                 self.catalog_write_blocked = true;
@@ -587,17 +593,105 @@ impl FlowBrowser {
                         CatalogIoOperation::Save { action } => match result.result {
                             Ok(saved) => {
                                 self.session_catalog = Some(saved);
+                                self.state_push_pending = true;
                                 if let Some(action) = action {
-                                    let CatalogAction::Create(session_id) = action;
-                                    if let Some(session) = &self.session
-                                        && let Err(error) =
-                                            session.component.register_session(&session_id)
-                                    {
-                                        self.set_error_feedback(error);
+                                    match action {
+                                        CatalogAction::Create(session_id) => {
+                                            let mut registration_ok = true;
+                                            if let Some(session) = &self.session
+                                                && let Err(error) =
+                                                    session.component.register_session(&session_id)
+                                            {
+                                                registration_ok = false;
+                                                if self.pending_activate_session_id.as_deref()
+                                                    == Some(session_id.as_str())
+                                                {
+                                                    self.pending_activate_session_id = None;
+                                                }
+                                                self.set_error_feedback(error);
+                                            }
+                                            if registration_ok
+                                                && self.pending_activate_session_id.as_deref()
+                                                    == Some(session_id.as_str())
+                                            {
+                                                let switch_res =
+                                                    if let Some(session) = self.session.as_mut() {
+                                                        session.component.open_url_in_session(
+                                                            BROWSER_HOME_URL,
+                                                            &session_id,
+                                                        )
+                                                    } else {
+                                                        self.reopen_cached_page_in_session(
+                                                            BROWSER_HOME_URL,
+                                                            &session_id,
+                                                        )
+                                                    };
+                                                if let Err(error) = switch_res {
+                                                    self.pending_activate_session_id = None;
+                                                    self.set_error_feedback(error);
+                                                }
+                                            }
+                                        }
+                                        CatalogAction::Delete(session_id) => {
+                                            self.last_page_by_session.remove(&session_id);
+                                            let victim_ids: Vec<PageId> = self
+                                                .pages
+                                                .iter()
+                                                .filter(|page| page.session_id == session_id)
+                                                .map(|page| page.id)
+                                                .collect();
+                                            let active_was_deleted = self
+                                                .active_page_id
+                                                .is_some_and(|id| victim_ids.contains(&id))
+                                                || self.pending_activate_session_id.as_deref()
+                                                    == Some(session_id.as_str())
+                                                || (!self.pages.is_empty()
+                                                    && victim_ids.len() == self.pages.len());
+                                            if active_was_deleted {
+                                                let fallback_page_id = self
+                                                    .pages
+                                                    .iter()
+                                                    .rev()
+                                                    .find(|page| {
+                                                        page.session_id == DEFAULT_SESSION_ID
+                                                    })
+                                                    .map(|page| page.id);
+                                                self.pending_activate_session_id =
+                                                    Some(DEFAULT_SESSION_ID.to_owned());
+                                                if let Some(session) = self.session.as_mut() {
+                                                    if let Some(fallback_id) = fallback_page_id {
+                                                        let _ = session
+                                                            .component
+                                                            .activate_page(fallback_id);
+                                                    } else {
+                                                        let _ = session
+                                                            .component
+                                                            .open_url_in_session(
+                                                                BROWSER_HOME_URL,
+                                                                DEFAULT_SESSION_ID,
+                                                            );
+                                                    }
+                                                } else if fallback_page_id.is_none() {
+                                                    let _ = self.reopen_cached_page_in_session(
+                                                        BROWSER_HOME_URL,
+                                                        DEFAULT_SESSION_ID,
+                                                    );
+                                                }
+                                            }
+                                            if let Some(session) = self.session.as_mut() {
+                                                for page_id in victim_ids {
+                                                    let _ = session.component.close_page(page_id);
+                                                }
+                                            } else {
+                                                self.pages
+                                                    .retain(|page| page.session_id != session_id);
+                                            }
+                                        }
                                     }
                                 }
                             }
                             Err(error) => {
+                                self.pending_activate_session_id = None;
                                 if error.starts_with("Le catalogue a changé dans une autre fenêtre")
                                 {
                                     self.catalog_write_blocked = true;
@@ -702,12 +796,17 @@ impl FlowBrowser {
         let mut catalog = expected.clone();
         let session = catalog.create(name)?;
         let id = session.id.clone();
-        self.schedule_catalog_save(
+        self.pending_activate_session_id = Some(id.clone());
+        self.state_push_pending = true;
+        if let Err(error) = self.schedule_catalog_save(
             expected,
             catalog,
             Some(CatalogAction::Create(id.clone())),
             ctx,
-        )?;
+        ) {
+            self.pending_activate_session_id = None;
+            return Err(error);
+        }
         Ok(id)
     }
 
@@ -723,12 +822,39 @@ impl FlowBrowser {
             .ok_or("Chargement du catalogue de sessions en cours.")?;
         let mut catalog = expected.clone();
         catalog.rename(id, name)?;
+        self.schedule_catalog_save(expected, catalog, None, ctx)
+    }
+
+    pub fn delete_browser_session(
+        &mut self,
+        id: &str,
+        ctx: &HostWakeup,
+    ) -> Result<bool, String> {
+        let expected = self
+            .session_catalog
+            .clone()
+            .ok_or("Chargement du catalogue de sessions en cours.")?;
+        let mut catalog = expected.clone();
+        catalog.delete(id)?;
+        let was_active = self.active_session_id() == Some(id)
+            || self.pending_activate_session_id.as_deref() == Some(id);
         self.schedule_catalog_save(
             expected,
             catalog,
-            None,
+            Some(CatalogAction::Delete(id.to_owned())),
             ctx,
-        )
+        )?;
+        self.state_push_pending = true;
+        Ok(was_active)
+    }
+
+    pub(in crate::sites) fn take_state_push_pending(&mut self) -> bool {
+        std::mem::take(&mut self.state_push_pending)
+    }
+
+    pub(in crate::sites) fn clear_pending_session_switch(&mut self) {
+        self.pending_activate_session_id = None;
+        self.state_push_pending = true;
     }
 
     pub fn retry_browser_sessions_catalog(&mut self) {
@@ -762,6 +888,9 @@ impl FlowBrowser {
     }
 
     pub fn active_session_id(&self) -> Option<&str> {
+        if let Some(pending) = self.pending_activate_session_id.as_deref() {
+            return Some(pending);
+        }
         let active = self.active_page_id?;
         self.page_session_id(active)
     }
@@ -786,7 +915,7 @@ impl FlowBrowser {
                     .iter()
                     .any(|page| page.id == *page_id && page.session_id == session_id)
             });
-        if let Some(page_id) = last_used.or_else(|| {
+        let result = if let Some(page_id) = last_used.or_else(|| {
             self.pages
                 .iter()
                 .rev()
@@ -795,14 +924,19 @@ impl FlowBrowser {
         }) {
             self.last_page_by_session
                 .insert(session_id.to_owned(), page_id);
-            return self.activate_page(page_id);
-        }
-        if let Some(session) = self.session.as_mut() {
-            return session
+            self.activate_page(page_id)
+        } else if let Some(session) = self.session.as_mut() {
+            session
                 .component
-                .open_url_in_session(BROWSER_HOME_URL, session_id);
+                .open_url_in_session(BROWSER_HOME_URL, session_id)
+        } else {
+            self.reopen_cached_page_in_session(BROWSER_HOME_URL, session_id)
+        };
+        if result.is_ok() {
+            self.pending_activate_session_id = Some(session_id.to_owned());
+            self.state_push_pending = true;
         }
-        self.reopen_cached_page_in_session(BROWSER_HOME_URL, session_id)
+        result
     }
 
     pub fn open_page_in_session(&mut self, url: &str, session_id: &str) -> Result<(), String> {
@@ -847,6 +981,7 @@ impl FlowBrowser {
         let error = error.into();
         self.status = error.clone();
         self.error_feedback = Some(error);
+        self.state_push_pending = true;
     }
 
     fn set_status(&mut self, status: impl Into<String>) {
@@ -854,8 +989,9 @@ impl FlowBrowser {
         self.error_feedback = None;
     }
 
-    fn clear_error_feedback(&mut self) {
+    pub(in crate::sites) fn clear_error_feedback(&mut self) {
         self.error_feedback = None;
+        self.state_push_pending = true;
     }
 
     fn schedule_startup_retry(&mut self) -> bool {
@@ -1427,7 +1563,7 @@ impl FlowBrowser {
                             self.set_error_feedback("Le snapshot référence une session absente du catalogue; sauvegarde conservée et restauration refusée.");
                             return;
                         }
-                        self.startup_pages = snapshot
+                        let normalized_pages: Vec<PageState> = snapshot
                             .pages
                             .iter()
                             .map(|page| PageState {
@@ -1439,7 +1575,13 @@ impl FlowBrowser {
                                 session_id: page.session_id.clone(),
                             })
                             .collect();
-                        self.startup_active_index = snapshot.active_index;
+                        let (deduped_pages, deduped_active_index) =
+                            browser_tabs::deduplicate_home_pages(
+                                normalized_pages,
+                                snapshot.active_index,
+                            );
+                        self.startup_pages = deduped_pages;
+                        self.startup_active_index = deduped_active_index;
                         self.requested_url = self
                             .startup_pages
                             .first()
@@ -1447,6 +1589,7 @@ impl FlowBrowser {
                             .unwrap_or_else(|| BROWSER_HOME_URL.to_owned());
                         self.last_saved_snapshot = Some(snapshot);
                         self.pending_snapshot = None;
+                        self.state_push_pending = true;
                         self.set_status("Restauration des onglets du Navigateur…");
                     }
                     Ok(None) => {}
@@ -2615,6 +2758,10 @@ impl FlowBrowser {
             .active_page_id
             .and_then(|id| self.pages.iter().find(|page| page.id == id))
         {
+            if self.pending_activate_session_id.as_deref() == Some(active.session_id.as_str()) {
+                self.pending_activate_session_id = None;
+                self.state_push_pending = true;
+            }
             self.last_page_by_session
                 .insert(active.session_id.clone(), active.id);
         }

@@ -1,3 +1,51 @@
+import { bridge } from '../../../lib/ipc';
+
+const nativePeaksCache = new Map<string, number[]>();
+const nativePeaksInflight = new Map<string, Promise<number[] | null>>();
+
+/**
+ * Interroge le calcul natif Rust (`studio.audio.peaks` / `peak_profile.rs`) en
+ * priorité avec cache mémoire et déduplication `inFlight`.
+ * `durationUs` (durée du clip) est transmise pour que le calcul fonctionne aussi
+ * sur MP3/M4A non encore en cache ; sans durée, seuls les caches et WAV répondent.
+ */
+export function fetchNativeAudioPeaks(
+  localPath: string,
+  buckets = 180,
+  durationUs = 0,
+): Promise<number[] | null> {
+  const key = localPath.trim();
+  if (!key) return Promise.resolve(null);
+  const cached = nativePeaksCache.get(key);
+  if (cached) return Promise.resolve(cached);
+  const pending = nativePeaksInflight.get(key);
+  if (pending) return pending;
+
+  const task = bridge
+    .call<{ peaks?: number[] }>('studio.audio.peaks', {
+      path: key,
+      buckets: Math.max(32, Math.min(512, Math.round(buckets))),
+      ...(Number.isFinite(durationUs) && durationUs > 0 ? { durationUs: Math.round(durationUs) } : {}),
+    })
+    .then((res) => {
+      if (Array.isArray(res?.peaks) && res.peaks.length > 0) {
+        const normalized = res.peaks.map((v) =>
+          Number.isFinite(v) ? Math.max(0.04, Math.min(1, Math.abs(v))) : 0.04,
+        );
+        nativePeaksCache.set(key, normalized);
+        return normalized;
+      }
+      return null;
+    })
+    .catch(() => null)
+    .finally(() => {
+      nativePeaksInflight.delete(key);
+    });
+
+  nativePeaksInflight.set(key, task);
+  return task;
+}
+
 function readTag(view: DataView, offset: number): string {
   return String.fromCharCode(
     view.getUint8(offset),

@@ -35,6 +35,8 @@ pub mod motion_template_builder;
 pub mod native_motion_scene;
 pub mod native_playback;
 pub use native_playback::{AudioMeterReadout, NativePlaybackEngine};
+pub mod passage_sync;
+pub use passage_sync::{derive_visual_passages, effective_passages};
 pub mod peak_profile;
 pub mod preview_capture;
 #[allow(unused_imports)]

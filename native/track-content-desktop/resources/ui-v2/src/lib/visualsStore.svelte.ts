@@ -48,6 +48,7 @@ export class VisualsStore {
   gallerySearch = $state('');
   importUrlDraft = $state('');
   selectedCandidateId = $state<string | null>(null);
+  selectedTimelineClipId = $state<string | null>(null);
   selectedPassageId = $state<string | null>(null);
   selectedPlacementId = $state<string | null>(null);
   externalRevisionPending = $state(false);
@@ -91,6 +92,8 @@ export class VisualsStore {
     });
   }
   private activeKey = '';
+  /** Compositions dont la préparation a déjà reçu son repli automatique initial. */
+  private preparationInitializedKeys = new Set<string>();
   private inFlightKey: string | null = null;
   private inFlightPromise: Promise<void> | null = null;
 
@@ -100,6 +103,36 @@ export class VisualsStore {
 
   private hydrateResponse(response: VisualsStatePayload): void {
     this.state = response;
+    const timelineClips = response.timelineVisualClips ?? [];
+    if (response.document.candidates.length === 0 && timelineClips.length > 0 && this.galleryFilter === 'all') {
+      this.galleryFilter = 'timeline';
+    }
+    if (
+      this.selectedTimelineClipId &&
+      !timelineClips.some((clip) => clip.clipId === this.selectedTimelineClipId)
+    ) {
+      this.selectedTimelineClipId = null;
+    }
+    if (!this.selectedTimelineClipId && timelineClips.length > 0) {
+      this.selectedTimelineClipId = timelineClips[0].clipId;
+    }
+    // Repli automatique une seule fois par composition : à la première hydratation,
+    // on replie la préparation si rien n'est placé et qu'aucun passage n'est écrit
+    // (ou qu'ils sont dérivés de la timeline). Les hydratations suivantes ne ré-écrasent
+    // jamais le choix de l'utilisateur, même s'il a déplié la section manuellement.
+    const preparationKey = this.cacheKey(
+      app.activeProject.projectId,
+      response.activeCompositionId ?? studio.activeCompId ?? '',
+    );
+    if (!this.preparationInitializedKeys.has(preparationKey)) {
+      this.preparationInitializedKeys.add(preparationKey);
+      if (
+        response.document.placements.length === 0 &&
+        (response.document.passages.length === 0 || Boolean(response.passagesDerived))
+      ) {
+        this.preparationExpanded = false;
+      }
+    }
     if (
       this.selectedCandidateId &&
       !response.document.candidates.some((c) => c.candidate_id === this.selectedCandidateId)
@@ -205,6 +238,33 @@ export class VisualsStore {
 
   async refresh(): Promise<void> {
     await this.ensureLoaded(app.activeProject.projectId, studio.activeCompId, true);
+  }
+
+  selectTimelineClip(clipId: string | null): void {
+    this.selectedTimelineClipId = clipId;
+    if (!clipId) return;
+    studio.selectClip(clipId);
+    const clip = (this.state?.timelineVisualClips ?? []).find((item) => item.clipId === clipId);
+    if (clip) studio.seek(clip.startUs);
+  }
+
+  async syncFromScript(): Promise<void> {
+    const projectId = app.activeProject.projectId;
+    if (!projectId) return;
+    this.busy = true;
+    this.error = null;
+    try {
+      const response = await bridge.call<VisualsStatePayload>('studio.visuals.sync_from_script', {
+        projectId,
+        compositionId: studio.activeCompId || undefined,
+      });
+      this.hydrateResponse(response);
+      app.notify('success', 'Passages synchronisés depuis la piste Script.');
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : String(error);
+    } finally {
+      this.busy = false;
+    }
   }
 
   async apply(operations: ScriptVisualEdit[]): Promise<void> {

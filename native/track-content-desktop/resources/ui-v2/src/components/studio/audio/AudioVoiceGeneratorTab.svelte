@@ -216,30 +216,38 @@
 <div class="vg-root">
   <div class="vg-scroll">
     <div class="vg-engines">
-      <div class="vg-engine-grid">
+      <div class="vg-engine-seg" role="tablist" aria-label="Moteur vocal">
         <button
           type="button"
+          role="tab"
+          aria-selected={provider === 'edge_tts'}
           class="vg-engine-btn"
           class:active={provider === 'edge_tts'}
           onclick={() => switchProvider('edge_tts')}
         >
           <span class="vg-dot" class:ok={voiceStudio.status.edgeAvailable}></span>
-          Edge TTS · Gratuit illimité
+          <span>Edge TTS</span>
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={provider === 'gemini'}
           class="vg-engine-btn"
           class:active={provider === 'gemini'}
           onclick={() => switchProvider('gemini')}
         >
           <span class="vg-dot" class:ok={voiceStudio.status.geminiKeyConfigured}></span>
-          Google Gemini 3.8 · Gratuit AI Studio
+          <span>Gemini TTS</span>
         </button>
       </div>
       <div class="vg-engine-meta">
-        <span class="vg-quota-badge">{voiceStudio.status.dailyGeminiRequests} req · 0 €</span>
+        <span class="vg-quota-badge">
+          {provider === 'edge_tts'
+            ? 'Gratuit illimité'
+            : `${Math.max(0, voiceStudio.status.dailyGeminiRequests ?? 0)} req aujourd’hui · 0 €`}
+        </span>
         <button type="button" class="vg-lab-btn" onclick={() => (voiceStudio.labOpen = true)}>
-          Studio Voix (2 000+ & Créer)
+          Studio Voix
         </button>
       </div>
     </div>
@@ -283,8 +291,8 @@
       <label class="vg-field">
         <span>Modèle</span>
         <select bind:value={geminiModel}>
-          <option value="gemini-3.8-flash-tts">Flash 3.8</option>
-          <option value="gemini-3.8-flash-lite-tts">Flash-Lite 3.8</option>
+          <option value="gemini-3.8-flash-tts">Gemini Flash (Recommandé)</option>
+          <option value="gemini-3.8-flash-lite-tts">Gemini Flash-Lite (Rapide)</option>
         </select>
       </label>
     {:else}
@@ -519,12 +527,23 @@
     color: var(--text-secondary);
     font-size: 0.72rem;
   }
-  .vg-engine-grid,
-  .vg-engine-meta {
+  .vg-engine-seg {
     display: grid;
     width: 100%;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    padding: 2px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+  }
+  .vg-engine-meta {
+    display: flex;
+    width: 100%;
+    justify-content: space-between;
+    align-items: center;
     gap: 6px;
+    flex-wrap: wrap;
   }
   .vg-engines {
     display: flex;
@@ -535,17 +554,19 @@
   .vg-engine-btn {
     justify-content: center;
     min-width: 0;
-    padding: 6px 5px;
+    padding: 5px 6px;
     text-align: center;
-  }
-  .vg-engine-meta {
-    align-items: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .vg-engine-meta .vg-quota-badge {
     margin: 0;
   }
   .vg-engine-meta .vg-lab-btn {
-    justify-content: center;
+    padding: 4px 8px;
+    font-size: 0.76rem;
+    white-space: nowrap;
   }
   .vg-steps {
     display: grid;

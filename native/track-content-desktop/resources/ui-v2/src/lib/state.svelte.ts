@@ -400,6 +400,12 @@ export class AppState {
       this.data = snapshot;
       const initialScreen = snapshot.navigation?.activeScreen ?? 'editing_studio';
       this.screen = isScreenId(initialScreen) ? initialScreen : 'editing_studio';
+      if (this.screen === 'browser') {
+        this.cancelSidebarHoverClose();
+        this.sidebarOpen = false;
+        this.sidebarHoverOpen = false;
+        this.sidebarHoverSuppressed = true;
+      }
       this.studioView = snapshot.navigation?.activeStudioView || 'montage_video';
       if (!this.openTabs.includes(this.screen)) {
         this.openTabs = [...this.openTabs, this.screen];
@@ -496,7 +502,13 @@ export class AppState {
       this.openProjectsTab('import');
       return;
     }
-    if (screen === 'browser' && this.screen !== 'browser') this.browserReturnScreen = this.screen;
+    if (screen === 'browser') {
+      if (this.screen !== 'browser') this.browserReturnScreen = this.screen;
+      this.cancelSidebarHoverClose();
+      this.sidebarOpen = false;
+      this.sidebarHoverOpen = false;
+      this.sidebarHoverSuppressed = true;
+    }
     if (screen !== 'browser' && screen !== 'editing_studio') {
       this.lastNativeScreen = screen;
     }

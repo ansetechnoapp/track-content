@@ -58,72 +58,74 @@
 </script>
 
 <div class="src-tab">
-  <section class="src-results">
-    <button
-      class="src-head"
-      onclick={() => {
-        if (audio.projectResults.length > 0) {
-          audio.productionResultsOpen = !audio.productionResultsOpen;
-        } else {
-          emptyResultsOpen = !emptyResultsOpen;
-        }
-      }}
-    >
-      {resultsOpen ? '▾' : '▸'} Rendus de production · {audio.projectResults.length}
-      <span class="src-head-actions">
-        <span
-          class="btn xs"
-          role="button"
-          tabindex="0"
-          onclick={(event) => {
-            event.stopPropagation();
-            void audio.refreshProjectResults();
-          }}
-          onkeydown={(event) => {
-            if (event.key === 'Enter') void audio.refreshProjectResults();
-          }}
-        >Actualiser</span>
-      </span>
-    </button>
-    {#if resultsOpen}
-      {#if audio.projectResults.length === 0}
-        <div class="src-empty muted">
-          Aucun rendu audio du projet n’attend de revue.
-          {#if audio.state?.projectResultsError}
-            <div class="src-error">{audio.state.projectResultsError}</div>
-          {/if}
-        </div>
-      {:else}
-        {#each audio.projectResults as result (result.requestId)}
-          <div class="result-card">
-            <div class="result-top">
-              <strong class="result-title">{result.title}</strong>
-              <span class="badge" class:ok={result.reviewStatus === 'approved' || result.reviewStatus === 'inserted'}>
-                {RESULT_LABELS[result.reviewStatus ?? 'pending'] ?? result.reviewStatus}
-              </span>
-            </div>
-            <div class="result-meta muted">
-              {result.engine} · {result.audio.durationSeconds.toFixed(1)}s · {result.turnCount} tours
-              · {result.voices.map((voice) => voice.voiceLabel).join(' + ')}
-            </div>
-            {#if audio.mediaUrlForResult(result)}
-              <audio controls preload="none" src={audio.mediaUrlForResult(result)}></audio>
+  {#if audio.projectResults.length > 0 || Boolean(audio.state?.projectResultsError)}
+    <section class="src-results">
+      <button
+        class="src-head"
+        onclick={() => {
+          if (audio.projectResults.length > 0) {
+            audio.productionResultsOpen = !audio.productionResultsOpen;
+          } else {
+            emptyResultsOpen = !emptyResultsOpen;
+          }
+        }}
+      >
+        {resultsOpen ? '▾' : '▸'} Rendus de production · {audio.projectResults.length}
+        <span class="src-head-actions">
+          <span
+            class="btn xs"
+            role="button"
+            tabindex="0"
+            onclick={(event) => {
+              event.stopPropagation();
+              void audio.refreshProjectResults();
+            }}
+            onkeydown={(event) => {
+              if (event.key === 'Enter') void audio.refreshProjectResults();
+            }}
+          >Actualiser</span>
+        </span>
+      </button>
+      {#if resultsOpen || Boolean(audio.state?.projectResultsError)}
+        {#if audio.projectResults.length === 0}
+          <div class="src-empty muted">
+            Aucun rendu audio du projet n’attend de revue.
+            {#if audio.state?.projectResultsError}
+              <div class="src-error">{audio.state.projectResultsError}</div>
             {/if}
-            <div class="result-actions">
-              <button
-                class="btn xs"
-                onclick={() => void audio.reviewProjectResult(result, 'approved')}
-              >Approuver</button>
-              <button
-                class="btn xs"
-                onclick={() => void audio.reviewProjectResult(result, 'rejected')}
-              >Rejeter</button>
-            </div>
           </div>
-        {/each}
+        {:else}
+          {#each audio.projectResults as result (result.requestId)}
+            <div class="result-card">
+              <div class="result-top">
+                <strong class="result-title">{result.title}</strong>
+                <span class="badge" class:ok={result.reviewStatus === 'approved' || result.reviewStatus === 'inserted'}>
+                  {RESULT_LABELS[result.reviewStatus ?? 'pending'] ?? result.reviewStatus}
+                </span>
+              </div>
+              <div class="result-meta muted">
+                {result.engine} · {formatDurationClock(result.audio.durationSeconds * 1_000_000)} · {result.turnCount} tours
+                · {result.voices.map((voice) => voice.voiceLabel).join(' + ')}
+              </div>
+              {#if audio.mediaUrlForResult(result)}
+                <audio controls preload="metadata" src={audio.mediaUrlForResult(result)}></audio>
+              {/if}
+              <div class="result-actions">
+                <button
+                  class="btn xs"
+                  onclick={() => void audio.reviewProjectResult(result, 'approved')}
+                >Approuver</button>
+                <button
+                  class="btn xs"
+                  onclick={() => void audio.reviewProjectResult(result, 'rejected')}
+                >Rejeter</button>
+              </div>
+            </div>
+          {/each}
+        {/if}
       {/if}
-    {/if}
-  </section>
+    </section>
+  {/if}
 
   <div class="src-search">
     <input
@@ -140,6 +142,15 @@
         <option value={option.id as AudioSortOption}>{option.label}</option>
       {/each}
     </select>
+    {#if audio.projectResults.length === 0 && !audio.state?.projectResultsError}
+      <button
+        type="button"
+        class="btn xs"
+        title="Actualiser les rendus de production"
+        aria-label="Actualiser les rendus"
+        onclick={() => void audio.refreshProjectResults()}
+      >↻</button>
+    {/if}
     <button class="btn xs" onclick={() => void studio.pickImportMedia()}>+ Importer</button>
   </div>
 
@@ -309,9 +320,14 @@
     border-color: currentColor;
   }
   .src-search {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     gap: 6px;
+  }
+  .src-search .text-input:first-child {
+    flex: 1 1 120px;
+    min-width: 0;
   }
   .src-filters {
     display: flex;

@@ -394,9 +394,20 @@ export interface HomeUnifiedHistoryRow {
   raw: unknown;
 }
 
+export interface HomeStudioSnapshot {
+  compositionCount: number;
+  timelineClipCount: number;
+  visualClipCount: number;
+  audioClipCount: number;
+  textClipCount: number;
+  owningChannelId: string | null;
+  owningChannelName: string | null;
+}
+
 export interface HomeSummary {
   projectId: string;
   projectContext?: HomeProjectContext;
+  studioSnapshot?: HomeStudioSnapshot | null;
   counts: {
     operationsTotal: number;
     artifactsTotal: number;
@@ -473,6 +484,13 @@ export interface BrowserViewportRect {
   height: number;
 }
 
+export interface BrowserBookmarkItem {
+  id: string;
+  title: string;
+  url: string;
+  folder?: string;
+}
+
 export interface BrowserSnapshot {
   surface: BrowserSurfaceKind;
   railCollapsed: boolean;
@@ -521,6 +539,7 @@ export interface BrowserSnapshot {
     migrationTransferred: number;
     migrationTotal: number;
     migrationError: string | null;
+    items?: BrowserBookmarkItem[];
   };
   footerErrors: {
     messages: Array<{ source: string; key: string; message: string }>;

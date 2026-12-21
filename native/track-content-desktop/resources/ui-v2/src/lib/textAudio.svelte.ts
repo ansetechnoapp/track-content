@@ -198,6 +198,12 @@ export class TextAudioStore {
   private scriptDraftCompositionId = '';
   private scriptApplyTimer: number | null = null;
   private initialized = false;
+  private initializedKey = $state('');
+
+  get dataInitialized(): boolean {
+    const key = `${app.activeProject.projectId}::${studio.activeCompId}`;
+    return Boolean(this.state && this.state.compositionId === studio.activeCompId) || (key !== '::' && this.initializedKey === key);
+  }
 
   init(): void {
     if (this.initialized) return;
@@ -439,6 +445,7 @@ export class TextAudioStore {
     } catch (err) {
       this.error = err instanceof Error ? err.message : 'Chargement de l’atelier Texte impossible.';
     } finally {
+      this.initializedKey = `${app.activeProject.projectId}::${compositionId}`;
       this.loading = false;
     }
   }

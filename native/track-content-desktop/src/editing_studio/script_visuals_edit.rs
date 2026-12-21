@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use std::collections::HashSet;
 
+use super::passage_sync::{
+    materialize_derived_visual_passages, visual_edits_target_derived_passage,
+};
 use super::{
     Composition, ScriptVisualDocument, ScriptVisualPassage, ScriptVisualPlacement,
     ScriptVisualPlacementReviewState, ScriptVisualRecommendationRole, StudioStore,
@@ -249,13 +252,15 @@ pub fn apply_script_visual_edits_for_composition(
             document.revision
         ));
     }
-    let needs_composition = edits.iter().any(|edit| {
-        matches!(
-            edit,
-            ScriptVisualEdit::SyncPassagesWithComposition { .. }
-                | ScriptVisualEdit::RefreshVoiceReference { .. }
-        )
-    });
+    let targets_derived = visual_edits_target_derived_passage(edits);
+    let needs_composition = targets_derived
+        || edits.iter().any(|edit| {
+            matches!(
+                edit,
+                ScriptVisualEdit::SyncPassagesWithComposition { .. }
+                    | ScriptVisualEdit::RefreshVoiceReference { .. }
+            )
+        });
     let compositions = if needs_composition {
         store.list_compositions(project_id)?
     } else {
@@ -278,6 +283,16 @@ pub fn apply_script_visual_edits_for_composition(
     }
 
     let mut candidate = document.clone();
+    if targets_derived {
+        let bound_id = composition_id.or(document.composition_id.as_deref());
+        if let Some(bound) = bound_id.and_then(|id| {
+            compositions
+                .iter()
+                .find(|composition| composition.composition_id == id)
+        }) {
+            materialize_derived_visual_passages(&mut candidate, bound);
+        }
+    }
     for edit in edits {
         let composition = match edit {
             ScriptVisualEdit::SyncPassagesWithComposition { composition_id }

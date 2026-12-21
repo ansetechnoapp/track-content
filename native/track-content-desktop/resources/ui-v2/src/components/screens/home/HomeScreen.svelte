@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { app } from '../../../lib/state.svelte';
   import { homeStore } from '../../../lib/home.svelte';
+  import { workspaceHub } from '../../../lib/workspaceHub.svelte';
   import HomeAgentsPanel from './HomeAgentsPanel.svelte';
   import HomeSitesPanel from './HomeSitesPanel.svelte';
   import HomeOperationsPanel from './HomeOperationsPanel.svelte';
@@ -35,6 +36,14 @@
   const scriptsTotal = $derived(summary?.counts.scriptsTotal ?? 0);
   const activeScripts = $derived(summary?.counts.activeScripts ?? 0);
   const unresolvedIssues = $derived(summary?.counts.unresolvedIssues ?? 0);
+  const studioSnapshot = $derived(summary?.studioSnapshot ?? null);
+  const channelMismatch = $derived(
+    Boolean(
+      studioSnapshot?.owningChannelId &&
+        workspaceHub.activeChannel?.channelId &&
+        studioSnapshot.owningChannelId !== workspaceHub.activeChannel.channelId,
+    ),
+  );
 
   const isWide3Col = $derived(containerWidth >= 1500);
   const isMid2Col = $derived(containerWidth >= 820 && containerWidth < 1500);
@@ -107,6 +116,31 @@
           <span>projectId · {summary?.projectContext?.projectId || app.activeProject.projectId}</span>
           <span>draftId CapCut · {summary?.projectContext?.draftId || app.activeProject.draftId || 'aucune liaison'}</span>
         </div>
+        {#if studioSnapshot && studioSnapshot.timelineClipCount > 0}
+          <div class="ribbon-studio-row">
+            <span class="ribbon-stat-pill">
+              {studioSnapshot.timelineClipCount} éléments timeline · {studioSnapshot.visualClipCount} visuels · {studioSnapshot.audioClipCount} pistes audio
+            </span>
+            <button
+              type="button"
+              class="btn xs"
+              onclick={() => app.openStudioView('montage_video')}
+            >Ouvrir dans le Studio</button>
+          </div>
+        {/if}
+        {#if channelMismatch && studioSnapshot?.owningChannelId}
+          <div class="home-channel-alert" role="status">
+            <span>
+              Ce projet appartient à la chaîne « {studioSnapshot.owningChannelName || studioSnapshot.owningChannelId} »
+              (chaîne active : « {workspaceHub.activeChannel?.name || 'inconnue'} »).
+            </span>
+            <button
+              type="button"
+              class="btn xs"
+              onclick={() => void workspaceHub.activateChannel(studioSnapshot.owningChannelId!)}
+            >Basculer sur {studioSnapshot.owningChannelName || 'la chaîne'}</button>
+          </div>
+        {/if}
       {:else if projectKind === 'registry_only'}
         <div class="ribbon-title">{summary?.projectContext?.title || app.activeProject.title}</div>
         <div class="home-warn-text">
@@ -136,7 +170,11 @@
       <div class="metric-label">PLANS RÉCENTS</div>
       <div class="metric-val-row">
         <span class="metric-val">{recentPlansCount}</span>
-        <span class="metric-detail">liés au projet actif</span>
+        <span class="metric-detail">
+          {recentPlansCount === 0 && (studioSnapshot?.timelineClipCount ?? 0) > 0
+            ? 'Montage déjà actif · aucun plan agent rattaché'
+            : 'liés au projet actif'}
+        </span>
       </div>
     </div>
     <div class="metric-card">

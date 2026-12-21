@@ -128,6 +128,12 @@
 
   onMount(() => {
     void loadStudioMontage().catch((error: unknown) => console.error('Préchargement du montage impossible.', error));
+    const prewarmTimer = window.setTimeout(() => {
+      void loadStudioAudio().catch(() => undefined);
+      void loadStudioTextAudio().catch(() => undefined);
+      void loadStudioVisuals().catch(() => undefined);
+      void loadProductionScreen().catch(() => undefined);
+    }, 1500);
     app.init();
     studio.init();
     let unlistenAgentControl = () => {};
@@ -231,6 +237,7 @@
     window.addEventListener('creators-radar-produce', onCreatorsRadarProduce);
     return () => {
       disposed = true;
+      window.clearTimeout(prewarmTimer);
       unlistenAgentControl();
       disposeUiStateSync();
       window.removeEventListener('keydown', onKeydown);

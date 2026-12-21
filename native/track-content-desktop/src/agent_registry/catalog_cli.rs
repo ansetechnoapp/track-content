@@ -168,6 +168,11 @@ pub fn cli_commands() -> Vec<CommandDescriptor> {
             "browser page reattach <page_id>", &["browser reattach"], &["browser", "page", "reattach", "ancrer"],
             None, R::Write, H::None, true, false, &[DesktopLive], &["desktop.status"],
             &["cli.browser.page.detach"], "track-content-desktop --compact browser page reattach 123"),
+        cli("cli.browser.session.delete", Window, Manage, "Supprimer une Session Navigateur",
+            "Supprime une session isolée du navigateur et ferme ses onglets ouverts.",
+            "browser session delete <session_id>", &["browser session delete"], &["browser", "session", "delete", "supprimer"],
+            None, R::Write, H::None, true, false, &[DesktopLive], &["desktop.status"],
+            &[], "track-content-desktop --compact browser session delete <session_id>"),
 
         // --- Projects & Dossiers ---
         cli("cli.projects.list", Projects, Inspect, "Lister les Projets",
@@ -407,6 +412,7 @@ pub fn cli_commands() -> Vec<CommandDescriptor> {
         ("cli.browser.page.discard", "browser.page.discard"),
         ("cli.browser.page.detach", "browser.page.detach"),
         ("cli.browser.page.reattach", "browser.page.reattach"),
+        ("cli.browser.session.delete", "browser.session.delete"),
     ] {
         if let Some(command) = commands.iter_mut().find(|command| command.id == command_id) {
             command.ui_rpc_equivalents.push(rpc.to_owned());

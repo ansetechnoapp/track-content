@@ -1,6 +1,6 @@
 import { flushSync } from 'svelte';
 import { bridge } from '../../../lib/ipc';
-import type { ExtendedComposition, UnifiedClipRef } from '../../../lib/studio.svelte';
+import { studio, type ExtendedComposition, type UnifiedClipRef } from '../../../lib/studio.svelte';
 import { TIMELINE_MAX_PX_PER_SEC, TIMELINE_MIN_PX_PER_SEC } from '../../../lib/studio/timelineViewport.svelte';
 import { computeWheelZoomFactor, isZoomWheelGesture, normalizeWheelDelta } from '../../../lib/timelineWheel';
 import { clipOverlapsRange } from './timelineHelpers';
@@ -39,7 +39,7 @@ export function prefetchClipMediaVisuals(params: {
     if (clip.kind === 'audio') {
       const cached = getCachedWaveform(path);
       if (cached && !audioWaveforms[path]) onWaveform(path, cached);
-      else if (!cached) requestAudioWaveform(path, bridge.mediaUrl(path), onWaveform);
+      else if (!cached) requestAudioWaveform(path, bridge.mediaUrl(path), onWaveform, clip.durationUs);
     } else if (clip.kind === 'video') {
       const cached = getCachedVideoThumb(path);
       if (cached && !videoThumbs[path]) onThumb(path, cached);
@@ -278,7 +278,7 @@ export function computeHiddenTrackIds(params: {
   hideShyTracks: boolean;
   shyTrackIds: string[];
   isolationTrackIds: string[] | null;
-  tracks: Array<{ track_id: string }>;
+  tracks: Array<{ track_id: string; name?: string; locked?: boolean }>;
 }): Set<string> {
   const m = new Set(params.foldedIds);
   if (params.motionMode && params.hideShyTracks) {
@@ -287,6 +287,32 @@ export function computeHiddenTrackIds(params: {
   if (params.motionMode && params.isolationTrackIds) {
     const ok = new Set(params.isolationTrackIds);
     for (const tr of params.tracks) if (!ok.has(tr.track_id)) m.add(tr.track_id);
+  }
+  // Hide empty default ghost tracks ("Piste 1..4", duplicate empty "Voix off")
+  // only when at least one track is populated and no drag is currently targeting tracks.
+  const comp = studio.activeComp;
+  if (comp && !studio.timelineDragActive && params.tracks.length > 1) {
+    const populated = new Set<string>();
+    for (const c of comp.video_clips ?? []) populated.add(c.track_id);
+    for (const c of comp.image_clips ?? []) populated.add(c.track_id);
+    for (const c of comp.audio_clips ?? []) populated.add(c.track_id);
+    for (const c of comp.text_clips ?? []) populated.add(c.track_id);
+    for (const c of comp.graphic_clips ?? []) populated.add(c.track_id);
+    for (const c of comp.quiz_clips ?? []) populated.add(c.track_id);
+    if (populated.size > 0) {
+      const hasPopulatedVoiceTrack = params.tracks.some(
+        (tr) => populated.has(tr.track_id) && (tr.name ?? '').toLowerCase().includes('voix'),
+      );
+      for (const tr of params.tracks) {
+        if (tr.locked || populated.has(tr.track_id)) continue;
+        const norm = (tr.name ?? '').trim().toLowerCase();
+        const isDefaultEmpty = /^piste\s*[1-4]$/.test(norm);
+        const isDuplicateEmptyVoice = norm === 'voix off' && hasPopulatedVoiceTrack;
+        if (isDefaultEmpty || isDuplicateEmptyVoice) {
+          m.add(tr.track_id);
+        }
+      }
+    }
   }
   return m;
 }

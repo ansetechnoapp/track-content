@@ -429,8 +429,12 @@ pub(super) fn dispatch(
             studio_visuals::handle_visuals_pick_local_media(pid, params)
         }
         "studio.visuals.import_url" => studio_visuals::handle_visuals_import_url(pid, params),
+        "studio.visuals.sync_from_script" => {
+            studio_visuals::handle_visuals_sync_from_script(pid, params)
+        }
         // Atelier Audio (`audio_workshop`)
         "studio.audio.state" => studio_audio::handle_audio_state(context, pid, params),
+        "studio.audio.peaks" => studio_audio::handle_audio_peaks(params),
         "studio.audio.monitor" => studio_audio::handle_audio_monitor(context, pid, params),
         "studio.audio.duck_track" => studio_audio::handle_audio_duck_track(context, pid, params),
         "studio.audio.track_flags" => studio_audio::handle_audio_track_flags(context, pid, params),
