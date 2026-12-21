@@ -114,6 +114,15 @@ pub(crate) fn validate_checks(checks: &[AutoCheckSpec]) -> PlannerResult<()> {
                     && (0.0..=100.0).contains(&value)
                     && matches!(check.operator.as_str(), "eq" | "lte" | "gte")
             }),
+            "packaging_audit_ready" => {
+                matches!(&check.value, Value::Bool(true))
+                    || check.operator == "exists"
+                    || check.value.as_f64().is_some_and(|value| {
+                        value.is_finite()
+                            && (0.0..=100.0).contains(&value)
+                            && matches!(check.operator.as_str(), "eq" | "lte" | "gte")
+                    })
+            }
             "composition_exists"
             | "preview_contact_sheet_clean"
             | "zero_copyright_blockers"

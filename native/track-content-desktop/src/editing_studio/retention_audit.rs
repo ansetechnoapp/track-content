@@ -7,6 +7,11 @@ use super::copyright_audit::audit_composition_copyright;
 
 pub const DEFAULT_RETENTION_MAX_STATIC_SPAN_SEC: f64 = 4.5;
 pub const DEFAULT_RETENTION_HOOK_WINDOW_SEC: f64 = 30.0;
+/// Fenêtre d'ouverture contrôlée (0–5 s) : un visuel doit démarrer tôt et ne pas rester figé.
+pub const EARLY_HOOK_WINDOW_SEC: f64 = 5.0;
+/// Un visuel doit démarrer au plus tard à cet instant pour ouvrir le montage.
+const OPENING_VISUAL_START_LIMIT_US: i64 = 1_500_000;
+const SLOW_OPENING_HOOK_PENALTY: u8 = 10;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -133,6 +138,81 @@ fn collect_effective_static_image_spans(
         }
     }
     spans
+}
+
+/// Détecte une ouverture lente dans `EARLY_HOOK_WINDOW_SEC` : aucun visuel ne démarre
+/// dans les 1,5 s initiales, ou un seul plan media couvre toute la fenêtre sans
+/// keyframe, effet ni texte. Chaque cas retire `SLOW_OPENING_HOOK_PENALTY` au hook.
+fn detect_slow_opening(
+    comp: &Composition,
+    visible_tracks: &HashSet<&str>,
+    hotspots: &mut Vec<RetentionHotspot>,
+    hook_score: &mut u8,
+) {
+    let window_us = (EARLY_HOOK_WINDOW_SEC * 1_000_000.0) as i64;
+    let live = |track: &str, clip: &str| {
+        visible_tracks.contains(track) && !comp.disabled_clip_ids.contains(clip)
+    };
+    // (clip_id, début, fin, plan média simple : vidéo ou image)
+    let mut visuals: Vec<(&str, i64, i64, bool)> = Vec::new();
+    for c in &comp.video_clips {
+        if live(c.track_id.as_str(), c.clip_id.as_str()) {
+            visuals.push((c.clip_id.as_str(), c.start_us, c.start_us + c.duration_us, true));
+        }
+    }
+    for c in &comp.image_clips {
+        if live(c.track_id.as_str(), c.clip_id.as_str()) {
+            visuals.push((c.clip_id.as_str(), c.start_us, c.start_us + c.duration_us, true));
+        }
+    }
+    for c in &comp.graphic_clips {
+        if live(c.track_id.as_str(), c.clip_id.as_str()) {
+            visuals.push((c.clip_id.as_str(), c.start_us, c.start_us + c.duration_us, false));
+        }
+    }
+    for c in &comp.text_clips {
+        if live(c.track_id.as_str(), c.clip_id.as_str()) {
+            visuals.push((c.clip_id.as_str(), c.start_us, c.start_us + c.duration_us, false));
+        }
+    }
+
+    let opening_visual = visuals
+        .iter()
+        .any(|(_, start, _, _)| *start <= OPENING_VISUAL_START_LIMIT_US);
+    if !opening_visual {
+        hotspots.push(RetentionHotspot {
+            code: "SLOW_OPENING_HOOK".to_string(),
+            severity: "warning".to_string(),
+            start_us: 0,
+            duration_us: window_us,
+            message: "Aucun visuel ne démarre dans les 1,5 premières secondes : ouvrez le montage sur une image forte.".to_string(),
+            suggested_command: "editing-studio timeline insert-media <request.json>".to_string(),
+        });
+        *hook_score = hook_score.saturating_sub(SLOW_OPENING_HOOK_PENALTY);
+        return;
+    }
+
+    // Un seul visuel qui chevauche la fenêtre : tout texte, graphisme ou second plan l'annule.
+    let overlapping: Vec<_> = visuals
+        .iter()
+        .filter(|(_, start, end, _)| *start < window_us && *end > 0)
+        .collect();
+    if let [(clip_id, start, end, is_media)] = overlapping.as_slice()
+        && *is_media
+        && *start <= 0
+        && *end >= window_us
+        && !has_clip_motion_or_fx(comp, clip_id)
+    {
+        hotspots.push(RetentionHotspot {
+            code: "SLOW_OPENING_HOOK".to_string(),
+            severity: "warning".to_string(),
+            start_us: 0,
+            duration_us: window_us,
+            message: "Un seul plan statique couvre les 5 premières secondes sans keyframe, effet ni texte : ouvrez sur un mouvement ou une coupe.".to_string(),
+            suggested_command: "editing-studio subject-fx apply --kind polaroid_popout".to_string(),
+        });
+        *hook_score = hook_score.saturating_sub(SLOW_OPENING_HOOK_PENALTY);
+    }
 }
 
 #[cfg(test)]
@@ -263,6 +343,10 @@ pub fn audit_composition_retention_with_config(
             message: format!("Hook 0-{hook_window_sec:.0} s pauvre en événements visuels/sonores."),
             suggested_command: "editing-studio transitions set --kind cross_dissolve".to_string(),
         });
+    }
+
+    if total_us > (EARLY_HOOK_WINDOW_SEC * 1_000_000.0) as i64 {
+        detect_slow_opening(comp, &visible_tracks, &mut hotspots, &mut hook_score);
     }
 
     let mut static_count = 0usize;
@@ -442,6 +526,37 @@ mod tests {
             hook_window_sec: 30.0,
         });
         assert!(rep_fail.hotspots.iter().any(|h| h.code == "STATIC_HOLD_TOO_LONG"));
+    }
+
+    #[test]
+    fn retention_audit_flags_slow_opening_hook_in_first_5_seconds() {
+        // Cas 1 : premier visuel à 2 s, rien ne démarre dans les 1,5 s initiales.
+        let mut late = Composition::blank("proj_late_open", "LateOpen");
+        let track_id = late.tracks[0].track_id.clone();
+        late.video_clips.push(serde_json::from_value(serde_json::json!({
+            "clip_id": "v_late", "track_id": track_id, "asset_id": "a1",
+            "start_us": 2_000_000, "duration_us": 8_000_000, "source_in_us": 0
+        })).unwrap());
+        let rep = audit_composition_retention(&late);
+        assert!(rep.hotspots.iter().any(|h| h.code == "SLOW_OPENING_HOOK"));
+
+        // Cas 2 : un plan vidéo statique couvre 0–8 s sans keyframe ni effet.
+        let mut frozen = Composition::blank("proj_static_open", "StaticOpen");
+        let track_id = frozen.tracks[0].track_id.clone();
+        frozen.video_clips.push(serde_json::from_value(serde_json::json!({
+            "clip_id": "v_static", "track_id": track_id, "asset_id": "a1",
+            "start_us": 0, "duration_us": 8_000_000, "source_in_us": 0
+        })).unwrap());
+        let rep = audit_composition_retention(&frozen);
+        assert!(rep.hotspots.iter().any(|h| h.code == "SLOW_OPENING_HOOK"));
+
+        // Cas 3 : le même plan avec un keyframe dans la fenêtre n'est plus statique.
+        frozen.keyframes.push(serde_json::from_value(serde_json::json!({
+            "keyframe_id": "kf_open", "clip_id": "v_static", "property": "scale_x",
+            "frame": 30, "value": 1.1, "interpolation": { "kind": "linear" }
+        })).unwrap());
+        let rep = audit_composition_retention(&frozen);
+        assert!(!rep.hotspots.iter().any(|h| h.code == "SLOW_OPENING_HOOK"));
     }
 
     #[test]

@@ -3,6 +3,7 @@ use serde_json::json;
 use crate::agent_cli::print_json;
 use crate::editing_studio::StudioStore;
 use crate::editing_studio::intelli_search::run_intellisearch as exec_intellisearch;
+use crate::editing_studio::packaging_audit::{PackagingDraft, audit_packaging_request};
 use crate::editing_studio::retention_audit::{
     audit_composition_retention_with_config, load_channel_retention_config_from_db,
 };
@@ -120,5 +121,34 @@ pub fn run_retention(subcommand: &str, args: &[String]) -> Result<(), String> {
             print_json(&val)
         }
         _ => Err(format!("Sous-commande retention inconnue : {subcommand}")),
+    }
+}
+
+pub fn run_packaging(subcommand: &str, args: &[String]) -> Result<(), String> {
+    match subcommand {
+        "audit" => {
+            let project_id = resolve_project_id(args).ok();
+            let max_words = take_flag(args, "--max-words")
+                .map(|raw| {
+                    raw.parse::<usize>()
+                        .map_err(|_| format!("Valeur --max-words invalide : {raw}"))
+                })
+                .transpose()?;
+            let draft = PackagingDraft {
+                title: take_flag(args, "--title").unwrap_or_default(),
+                thumbnail_headline: take_flag(args, "--thumbnail-headline").unwrap_or_default(),
+                badge: take_flag(args, "--badge").unwrap_or_default(),
+                max_words,
+            };
+            let channel_hint = take_flag(args, "--channel-id");
+            let report = audit_packaging_request(
+                project_id.as_deref(),
+                channel_hint.as_deref(),
+                &draft,
+            )?;
+            let val = serde_json::to_value(report).map_err(|e| e.to_string())?;
+            print_json(&val)
+        }
+        _ => Err(format!("Sous-commande packaging inconnue : {subcommand}")),
     }
 }

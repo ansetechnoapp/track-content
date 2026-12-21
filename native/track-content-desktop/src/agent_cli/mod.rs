@@ -237,6 +237,9 @@ fn dispatch(args: &[String], host: &dyn DesktopCommandHost) -> Result<(), String
         [command, group, sub, rest @ ..] if command == "editing-studio" && group == "retention" => {
             editing_studio::supervision::run_retention(sub, rest)
         }
+        [command, group, sub, rest @ ..] if command == "editing-studio" && group == "packaging" => {
+            editing_studio::supervision::run_packaging(sub, rest)
+        }
         [command, group, rest @ ..] if command == "editing-studio" && group == "subprojects" => {
             editing_studio::catalog::handle_subprojects_cli(rest)
         }

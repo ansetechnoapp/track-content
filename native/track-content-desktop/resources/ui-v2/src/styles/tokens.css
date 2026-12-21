@@ -140,6 +140,26 @@
   --preview-vignette: rgba(0, 0, 0, 0.82);
 }
 
+/* Aperçu Feed YouTube simulé : thème propre au simulateur, indépendant du thème de l'application. */
+:root {
+  --yt-light-bg: #ffffff;
+  --yt-light-text: #0f0f0f;
+  --yt-light-muted: #606060;
+  --yt-light-chip: #f2f2f2;
+  --yt-light-ph-a: #d9d9d9;
+  --yt-light-ph-b: #b5b5b5;
+  --yt-light-duration-bg: rgba(0, 0, 0, 0.8);
+  --yt-light-duration-text: #ffffff;
+  --yt-dark-bg: #0f0f0f;
+  --yt-dark-text: #f1f1f1;
+  --yt-dark-muted: #aaaaaa;
+  --yt-dark-chip: #272727;
+  --yt-dark-ph-a: #3a3a3a;
+  --yt-dark-ph-b: #1c1c1c;
+  --yt-dark-duration-bg: rgba(0, 0, 0, 0.85);
+  --yt-dark-duration-text: #ffffff;
+}
+
 [data-density="compact"] {
   --outer-pad-x: 6px;
   --outer-pad-y: 6px;

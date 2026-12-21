@@ -59,7 +59,8 @@ pub(super) fn dispatch(
         }
         m if m.starts_with("studio.timeline_diff.")
             || m.starts_with("studio.intellisearch.")
-            || m.starts_with("studio.retention.") =>
+            || m.starts_with("studio.retention.")
+            || m.starts_with("studio.packaging.") =>
         {
             if let Some(res) = studio_x7_ops::dispatch(m, pid, params, events) {
                 res

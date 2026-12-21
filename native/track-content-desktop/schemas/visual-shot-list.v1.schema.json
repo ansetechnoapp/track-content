@@ -55,6 +55,7 @@
           "sceneId": { "type": "string", "minLength": 1, "maxLength": 32 },
           "startUs": { "type": "integer", "minimum": 0 },
           "endUs": { "type": "integer", "minimum": 1 },
+          "transitionOut": { "type": "string", "maxLength": 64 },
           "narrationExcerpt": { "type": "string", "minLength": 1, "maxLength": 300 },
           "sceneIntent": {
             "type": "string",

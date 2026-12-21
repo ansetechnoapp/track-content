@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 
 use crate::editing_studio::StudioStore;
 use crate::editing_studio::intelli_search::run_intellisearch;
+use crate::editing_studio::packaging_audit::{PackagingDraft, audit_packaging_request};
 use crate::editing_studio::timeline_diff::{
     inspect_agent_checkpoint_diff, resolve_agent_checkpoint_diff,
 };
@@ -102,6 +103,23 @@ pub(super) fn dispatch(
                 cfg.hook_window_sec = v;
             }
             let report = crate::editing_studio::retention_audit::audit_composition_retention_with_config(&comp, &cfg);
+            serde_json::to_value(report).map_err(|e| e.to_string())
+        })(),
+        "studio.packaging.audit" => (|| {
+            let project_id = opt_str(params, "projectId", "project_id").unwrap_or_else(|| pid.to_string());
+            let draft = PackagingDraft {
+                title: opt_str(params, "title", "title").unwrap_or_default(),
+                thumbnail_headline: opt_str(params, "thumbnailHeadline", "thumbnail_headline")
+                    .unwrap_or_default(),
+                badge: opt_str(params, "badge", "badge").unwrap_or_default(),
+                max_words: params
+                    .get("maxWords")
+                    .or_else(|| params.get("max_words"))
+                    .and_then(Value::as_u64)
+                    .map(|n| n as usize),
+            };
+            let channel_hint = opt_str(params, "channelId", "channel_id");
+            let report = audit_packaging_request(Some(project_id.as_str()), channel_hint.as_deref(), &draft)?;
             serde_json::to_value(report).map_err(|e| e.to_string())
         })(),
         _ => return None,

@@ -136,6 +136,7 @@ fn preview_report_matches_request(
 }
 
 pub const COMMANDS: &[&str] = &[
+    "editing-studio packaging audit [--project <id>] [--channel-id <id>] [--title \"<titre>\"] [--thumbnail-headline \"<texte>\"] [--badge \"<badge>\"] [--max-words <n>]",
     "editing-studio renders <project-id> <offset> <limit>",
     "editing-studio versions <project-id> <render-id> <offset> <limit>",
     "editing-studio frames <project-id> <version-id> <offset> <limit>",

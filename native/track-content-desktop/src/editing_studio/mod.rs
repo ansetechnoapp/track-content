@@ -56,6 +56,7 @@ pub mod skills_edit;
 pub mod skills_export;
 pub use skills_export::sync_agent_standard_skills;
 pub mod intelli_search;
+pub mod packaging_audit;
 pub mod retention_audit;
 pub mod review_live;
 pub mod stage_director;

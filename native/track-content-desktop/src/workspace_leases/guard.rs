@@ -88,6 +88,7 @@ fn is_read_only(method: &str) -> bool {
         "studio.timeline_diff.inspect",
         "studio.intellisearch.query",
         "studio.retention.audit",
+        "studio.packaging.audit",
         "studio.media.proxies.status",
         "studio.audio.voice.preview_sample",
         "studio.audio.voice.sessions.list",

@@ -5,6 +5,9 @@ use super::super::{ActivePlanRecord, PlanCheckResult};
 use super::{CompleteStepRequest, compare, result};
 use crate::editing_studio::Composition;
 use crate::editing_studio::copyright_audit::audit_composition_copyright;
+use crate::editing_studio::packaging_audit::{
+    PACKAGING_READY_DEFAULT_THRESHOLD, PackagingDraft, audit_packaging_from_db,
+};
 use crate::editing_studio::retention_audit::{
     DEFAULT_RETENTION_HOOK_WINDOW_SEC, DEFAULT_RETENTION_MAX_STATIC_SPAN_SEC, RetentionAuditConfig,
     audit_composition_retention_with_config,
@@ -34,6 +37,21 @@ pub(super) fn resolve_niche_retention_config(
         max_static_span_sec,
         hook_window_sec: DEFAULT_RETENTION_HOOK_WINDOW_SEC,
     }
+}
+
+/// Premier texte non vide trouvé sous l'une des clés, dans `flags` puis `metrics`.
+fn request_text(request: &CompleteStepRequest, keys: &[&str]) -> String {
+    keys.iter()
+        .find_map(|key| {
+            request
+                .flags
+                .get(*key)
+                .or_else(|| request.metrics.get(*key))
+                .and_then(Value::as_str)
+        })
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
 }
 
 fn read_synthetic_disclosure_flag(request: &CompleteStepRequest) -> bool {
@@ -413,6 +431,52 @@ pub(super) fn evaluate_quality_check(
                 detail,
             ))
         }
+        "packaging_audit_ready" => {
+            let draft = PackagingDraft {
+                title: request_text(request, &["title"]),
+                thumbnail_headline: request_text(request, &["thumbnailHeadline", "thumbnail_headline"]),
+                badge: request_text(request, &["badge"]),
+                max_words: None,
+            };
+            let threshold = check
+                .value
+                .as_f64()
+                .unwrap_or(PACKAGING_READY_DEFAULT_THRESHOLD);
+            match audit_packaging_from_db(
+                &store.database.connection,
+                Some(plan.project_id.as_str()),
+                Some(plan.channel_id.as_str()),
+                &draft,
+            ) {
+                Ok(report) => {
+                    let passed = report.blocker_count == 0
+                        && f64::from(report.packaging_score) >= threshold;
+                    let detail = format!(
+                        "Packaging {}/100 (seuil {threshold}), {} blocage(s) : {}.",
+                        report.packaging_score, report.blocker_count, report.verdict
+                    );
+                    Some(result(
+                        check,
+                        passed,
+                        json!({
+                            "packagingScore": report.packaging_score,
+                            "threshold": threshold,
+                            "blockerCount": report.blocker_count,
+                            "warningCount": report.warning_count,
+                            "verdict": report.verdict,
+                            "findings": report.findings,
+                        }),
+                        detail,
+                    ))
+                }
+                Err(error) => Some(result(
+                    check,
+                    false,
+                    json!({ "error": error }),
+                    format!("Audit packaging impossible : {error}"),
+                )),
+            }
+        }
         _ => None,
     }
 }
@@ -642,6 +706,42 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing enum in {f}"));
             assert_eq!(enum_vals, expected, "schema mismatch in {f}");
         }
+    }
+
+    #[test]
+    fn quality_checks_enforce_packaging_audit_ready_pass_and_fail() {
+        let (dir, store, plan) = temp_store_and_plan("packaging");
+        let comp = Composition::blank("proj-qrm1", "Packaging");
+        let check = spec("packaging_audit_ready", "gte", json!(75.0));
+
+        let clean = req_with_flags(
+            json!({
+                "title": "n8n vs Make vs Zapier : le test sur 10 000 taches",
+                "thumbnailHeadline": "10x MOINS CHER"
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+        );
+        let pass = evaluate_quality_check(&store, &plan, &clean, Some(&comp), &check).unwrap();
+        assert!(pass.passed);
+
+        let overloaded = req_with_flags(
+            json!({
+                "title": "Pourquoi cette automatisation ruine votre budget marketing en 2026 pour toutes les PME",
+                "thumbnailHeadline": "budget marketing ruine automatisation PME toutes ici maintenant"
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+        );
+        let fail = evaluate_quality_check(&store, &plan, &overloaded, Some(&comp), &check).unwrap();
+        assert!(!fail.passed);
+
+        let untitled = req_with_flags(serde_json::Map::new());
+        let empty = evaluate_quality_check(&store, &plan, &untitled, Some(&comp), &check).unwrap();
+        assert!(!empty.passed);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn req_with_artifacts(artifacts: Vec<String>) -> CompleteStepRequest {

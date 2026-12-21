@@ -2,10 +2,11 @@
   import { onMount } from 'svelte';
   import { app } from '../../../lib/state.svelte';
   import { studio } from '../../../lib/studio.svelte';
-  import { bridge } from '../../../lib/ipc';
+  import { bridge, rpc } from '../../../lib/ipc';
   import { studioX6 } from '../../../lib/studio/studioX6.svelte';
   import { frameReview } from '../../../lib/frameReviewStore.svelte';
   import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
+  import { workspaceHub } from '../../../lib/workspaceHub.svelte';
   import {
     THUMBNAIL_PRESETS,
     applyThumbnailPreset,
@@ -14,6 +15,22 @@
     type ThumbnailComposerState,
     type ThumbnailPresetId,
   } from './thumbnailComposerHelpers';
+  import FrameReviewFeedSimulatorModal from './FrameReviewFeedSimulatorModal.svelte';
+
+  interface PackagingFinding {
+    code: string;
+    severity: string;
+    message: string;
+    suggestion: string;
+  }
+  interface PackagingAuditReport {
+    ok: boolean;
+    packagingScore: number;
+    verdict: string;
+    blockerCount: number;
+    warningCount: number;
+    findings: PackagingFinding[];
+  }
 
   let {
     sourceImageUrl = null,
@@ -45,6 +62,40 @@
 
   let cutoutImage = $state<HTMLImageElement | null>(null);
   let cutoutBackend = $state<string | null>(null);
+
+  let feedOpen = $state(false);
+  let feedDataUrl = $state<string | null>(null);
+  let auditBusy = $state(false);
+  let auditReport = $state<PackagingAuditReport | null>(null);
+  let auditError = $state<string | null>(null);
+  const feedDurationLabel = $derived.by(() => {
+    const sec = Math.round(studio.durationUs / 1_000_000);
+    return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+  });
+
+  function openFeedSimulator(): void {
+    feedDataUrl = previewCanvas?.toDataURL('image/png') ?? null;
+    feedOpen = true;
+  }
+
+  async function runPackagingAudit(): Promise<void> {
+    auditBusy = true;
+    auditError = null;
+    try {
+      auditReport = await rpc<PackagingAuditReport>('studio.packaging.audit', {
+        projectId: frameReview.projectId,
+        channelId: workspaceHub.activeChannel?.channelId,
+        title: app.activeProject.title,
+        thumbnailHeadline: config.headline.trim(),
+        badge: config.badge.trim(),
+      });
+    } catch (err) {
+      auditReport = null;
+      auditError = err instanceof Error ? err.message : String(err);
+    } finally {
+      auditBusy = false;
+    }
+  }
 
   onMount(() => {
     void motionWorkspace.loadStageWorldCatalog();
@@ -182,6 +233,24 @@
         >
           {capturingStage ? 'Capture…' : 'Capturer montage'}
         </button>
+        <button
+          type="button"
+          class="btn sm"
+          title="Voir la miniature dans un flux YouTube simulé (mobile, accueil, suggestions)"
+          disabled={!previewCanvas}
+          onclick={openFeedSimulator}
+        >
+          Aperçu Feed
+        </button>
+        <button
+          type="button"
+          class="btn sm"
+          title="Auditer titre, texte de miniature et badge contre la niche"
+          disabled={auditBusy}
+          onclick={() => void runPackagingAudit()}
+        >
+          {auditBusy ? 'Audit…' : 'Audit Packaging'}
+        </button>
         {#if capturedDataUrl}
           <button
             type="button"
@@ -206,6 +275,40 @@
         aria-label="Aperçu miniature YouTube 1280 par 720"
       ></canvas>
     </div>
+
+    {#if auditReport || auditError}
+      <div
+        class="thumb-audit-strip"
+        class:is-ok={auditReport?.ok === true}
+        class:is-blocked={(auditReport?.blockerCount ?? 0) > 0}
+        role="status"
+      >
+        {#if auditError}
+          <span>Audit indisponible : {auditError}</span>
+        {:else if auditReport}
+          <strong>Score {auditReport.packagingScore}/100 · {auditReport.verdict}</strong>
+          {#if auditReport.findings.length > 0}
+            <ul class="thumb-audit-list">
+              {#each auditReport.findings.slice(0, 3) as finding (finding.code)}
+                <li title={finding.suggestion}>{finding.message}</li>
+              {/each}
+            </ul>
+          {:else}
+            <span>Aucun blocage ni avertissement.</span>
+          {/if}
+        {/if}
+        <button
+          type="button"
+          class="btn sm"
+          onclick={() => {
+            auditReport = null;
+            auditError = null;
+          }}
+        >
+          Masquer
+        </button>
+      </div>
+    {/if}
 
     {#if frameReview.lastThumbnailExport}
       {@const exp = frameReview.lastThumbnailExport}
@@ -419,6 +522,15 @@
   </aside>
 </div>
 
+<FrameReviewFeedSimulatorModal
+  open={feedOpen}
+  thumbnailDataUrl={feedDataUrl}
+  videoTitle={app.activeProject.title}
+  channelName={workspaceHub.activeChannel?.name ?? ''}
+  durationLabel={feedDurationLabel}
+  onClose={() => (feedOpen = false)}
+/>
+
 <style>
   .thumb-composer-root {
     flex: 1;
@@ -611,5 +723,33 @@
     width: 100%;
     height: 32px;
     font-weight: 700;
+  }
+  .thumb-audit-strip {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 8px 12px;
+    border-top: 1px solid var(--separator);
+    background: var(--warning-soft);
+    font-size: 11.5px;
+    color: var(--text-primary);
+  }
+  .thumb-audit-strip.is-ok {
+    background: var(--success-soft);
+  }
+  .thumb-audit-strip.is-blocked {
+    background: var(--error-soft);
+  }
+  .thumb-audit-strip > span,
+  .thumb-audit-strip > strong {
+    flex: 1;
+    min-width: 0;
+  }
+  .thumb-audit-list {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    padding-left: 16px;
+    color: var(--text-secondary);
   }
 </style>

@@ -10,6 +10,7 @@ Ce skill encadre la création de miniatures YouTube 1280×720 natives à fort ta
 track-content-desktop --compact editing-studio frame-review thumbnail-export --project <id> --composition <id> --out <chemin_png>
 track-content-desktop --compact editing-studio subject-mask probe --project <id> --composition <id> --clip <clip_id>
 track-content-desktop --compact editing-studio preview capture --project <id> --composition <id>
+track-content-desktop --compact editing-studio packaging audit --project <id> --title "<titre>" --thumbnail-headline "<texte>" [--badge "<badge>"] [--max-words <n>]
 ```
 
 ## Procédure étape par étape
@@ -18,9 +19,13 @@ track-content-desktop --compact editing-studio preview capture --project <id> --
 2. **Détourer le sujet si nécessaire** : vérifier la qualité du détourage avec `editing-studio subject-mask probe` pour détacher le sujet d'un fond chargé.
 3. **Composer la miniature 1280×720** : limiter le texte à **3 ou 4 mots maximum** en très gros corps, contraste fort (blanc/jaune sur fond sombre ou contour net), sans répéter le titre de la vidéo.
 4. **Exporter et comparer A/B/C** : générer 2 à 3 variantes via `editing-studio frame-review thumbnail-export`, puis les inspecter en taille réduite (simulation mobile) pour valider la lisibilité immédiate.
+5. **Simuler le feed YouTube** : dans le Studio miniature, le bouton **Aperçu Feed** insère la miniature en cours et le titre de l'épisode au milieu des vignettes réelles de la niche (`creators.videos.list`, repli hors-ligne sur 5 cartes neutres). Comparer les trois mises en page (Mobile 360 px, Accueil Desktop, Suggestions) en thème clair puis sombre.
+6. **Passer le Squint Test** : activer **Squint Test (flou 4 px)** dans l'aperçu feed. La miniature doit garder une silhouette et un contraste lisibles en une seconde ; si le sujet disparaît, renforcer le contraste ou agrandir le sujet.
+7. **Auditer le packaging** : le bouton **Audit Packaging** (ou `editing-studio packaging audit`) contrôle le titre (100 car. max, 65 car. mobile), le nombre de mots de la miniature contre `maxWords` de la niche, la redondance titre ↔ miniature (≥ 75 % de mots communs) et la répétition face aux derniers titres et concepts de la chaîne. Viser un score ≥ 75 sans blocage avant publication.
 
 ## Pièges à éviter & critères de vérification
 
 - **Ne jamais surcharger de texte** : au-delà de 4 mots, la miniature devient illisible sur smartphone.
 - **Éviter le coin inférieur droit** pour les éléments clés : YouTube y affiche le badge de durée de la vidéo.
-- **Critère de validation** : export 1280×720 net, message compris en moins d'une seconde, contraste validé sur mobile.
+- **Ne jamais répéter le titre dans la miniature** : la miniature doit ajouter une tension ou une conséquence absente du titre (l'audit signale un chevauchement ≥ 75 %).
+- **Critère de validation** : export 1280×720 net, message compris en moins d'une seconde, contraste validé sur mobile, squint test passé, audit packaging sans blocage.

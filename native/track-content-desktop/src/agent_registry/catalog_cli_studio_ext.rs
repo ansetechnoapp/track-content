@@ -401,6 +401,10 @@ pub fn cli_studio_ext_commands() -> Vec<CommandDescriptor> {
             "Évalue hook 0-30 s, rythme, audio/SFX, légendes et droits d'auteur sur 100.",
             "editing-studio retention audit [--project <id>] [--composition <id>] [--max-static-span-sec <n>] [--hook-window-sec <n>]", &["retention audit"], &["score", "retention", "hook", "pacing", "audit"],
             Some("studio-retention-audit-request.v1.schema.json"), R::Read, H::None, true, false, &[ActiveProject, CompositionLoaded], &[], &["cli.editing_studio.transitions.set"], "track-content-desktop --compact editing-studio retention audit"),
+        cli("cli.editing_studio.packaging.audit", VideoReview, Inspect, "Auditer Packaging Titre & Miniature",
+            "Contrôle titre, texte de miniature, badge et anti-répétition face aux derniers sujets de la chaîne (score /100, déterministe).",
+            "editing-studio packaging audit [--project <id>] [--channel-id <id>] [--title \"<titre>\"] [--thumbnail-headline \"<texte>\"] [--badge \"<badge>\"] [--max-words <n>]", &["packaging audit"], &["packaging", "miniature", "titre", "thumbnail", "audit", "repetition", "répétition", "feed"],
+            Some("studio-packaging-audit-request.v1.schema.json"), R::Read, H::None, true, false, &[], &[], &["cli.editing_studio.retention.audit"], "track-content-desktop --compact editing-studio packaging audit --title \"n8n vs Make vs Zapier : le test sur 10 000 taches\" --thumbnail-headline \"10x MOINS CHER\""),
     ];
     cmds.extend(super::catalog_cli_stage::cli_stage_commands());
     // Équivalents RPC du pont UI v2 : chaque commande CLI porte le nom RPC réellement
@@ -410,6 +414,10 @@ pub fn cli_studio_ext_commands() -> Vec<CommandDescriptor> {
         (
             "cli.editing_studio.visuals.sync_from_script",
             "studio.visuals.sync_from_script",
+        ),
+        (
+            "cli.editing_studio.packaging.audit",
+            "studio.packaging.audit",
         ),
     ] {
         if let Some(command) = cmds.iter_mut().find(|command| command.id == command_id) {
