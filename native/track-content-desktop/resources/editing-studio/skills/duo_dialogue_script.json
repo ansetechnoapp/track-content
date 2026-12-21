@@ -1,0 +1,41 @@
+{
+  "id": "duo_dialogue_script",
+  "name_fr": "Script Duo asymétrique",
+  "category_fr": "Texte & Voix",
+  "summary_fr": "Écrit un dialogue à deux voix Gemini 3.8 qui sert une démonstration (duel, enquête, explication) au lieu d'imiter un podcast bavard : tours asymétriques, plafond de mots, rebond lexical, Hook Duo court.",
+  "intent_fr": "Donner à chaque locuteur un rôle éditorial distinct selon l'archétype de la niche, appliquer sept lois mécaniques contre le ping-pong complaisant, et produire un texte `Locuteur 1:` / `Locuteur 2:` prêt pour `mode: duo`, accompagné des micro-événements visuels à reporter dans shot-list.v1.",
+  "use_when_fr": "Script destiné à deux voix (comparatif en duel, enquête en tandem, explication par un questionneur curieux) sur une chaîne dont le moteur voix est Gemini 3.8; préparation d'un Hook Duo ou d'un épisode complet en dialogue.",
+  "files": {
+    "json": "duo_dialogue_script.json",
+    "md": "duo_dialogue_script.md"
+  },
+  "architectures": {
+    "bench_duel": {
+      "archetype": "product_review_comparison",
+      "roles": "Analyste (chiffres, preuves) contre Pragmatique (usage réel, coût)",
+      "split": "60/40"
+    },
+    "investigation_tandem": {
+      "archetype": "documentary_investigation",
+      "roles": "Enquêteur (faits, chronologie) et Contradicteur (doutes, sources)",
+      "split": "70/30"
+    },
+    "explainer_curious": {
+      "archetype": "education_tutorial",
+      "roles": "Expert (explication courte) et Curieux (questions concrètes, reformulation)",
+      "split": "65/35"
+    }
+  },
+  "laws": [
+    "asymetrie_des_tours",
+    "plafond_75_mots",
+    "liste_noire_beni_oui_oui",
+    "rebond_lexical",
+    "hook_duo_48_mots_19_s",
+    "micro_evenement_visuel_shot_list",
+    "syntaxe_locuteur_deux_voix_gemini"
+  ],
+  "prompt_template_fr": "Applique le skill « Script Duo asymétrique ». Choisis d'abord l'architecture selon l'archétype de la niche (bench_duel, investigation_tandem ou explainer_curious) et refuse le format podcast bavard ou NotebookLM. Écris en syntaxe `Locuteur 1:` / `Locuteur 2:`, une réplique par ligne. Respecte les sept lois : tours asymétriques (réplique brève de 4 à 12 mots contre réplique longue de 20 à 55 mots), plafond de 75 mots par tour, aucun tic complaisant (« excellente question », « tout à fait », « c'est fascinant », « absolument »), chaque réplique reprend un mot ou un chiffre de la précédente pour le contredire, le préciser ou le chiffrer, Hook Duo de 3 à 4 répliques (48 mots et 19 s au plus, durée vérifiée par `editing-studio audio voice plan`), un micro-événement visuel par changement de locuteur dans shot-list.v1 (champ `timingCues`), et deux voix préconstruites Gemini 3.8 (`voiceId`, `secondaryVoiceId`, `mode: duo`) avec `masteringProfile` `podcast_close` ou `documentary_warm`. Lis `oralAudit.warnings` après `voice plan` et corrige chaque avertissement Duo avant l'audition. Fais valider l'audition par un humain avant `full_narration`.",
+  "not_when_fr": "Ne pas utiliser pour une narration à voix unique (utiliser human_voice_direction) ni pour un échange libre sans thèse de type podcast ou NotebookLM; ne règle pas le mixage (utiliser audio_normalization_lufs).",
+  "entry_command": "editing-studio text-audio"
+}

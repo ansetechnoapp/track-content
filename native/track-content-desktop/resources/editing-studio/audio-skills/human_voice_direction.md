@@ -4,22 +4,22 @@
 
 Vise environ **150 mots par minute** comme repère de rédaction, pas comme mesure de lecture garantie. Lis les phrases à voix haute : une idée principale par phrase, des noms propres faciles à articuler, des nombres écrits dans leur forme parlée lorsque nécessaire. Les phrases de plus de 32 mots méritent une coupe ou une respiration. Utilise `oralAudit` dans le plan comme diagnostic, puis vérifie le rendu à l'écoute; le score ne remplace jamais le jugement humain.
 
-## Choisir le moteur
+## Choisir le moteur (hiérarchie officielle)
 
-- **Gemini 3.8** convient à une voix expressive, à un style de narration distinct ou au mode Duo avec des tours attribués à `Locuteur 1` et `Locuteur 2`. Il utilise la clé AI Studio configurée et les quotas du compte; ne présume pas qu'une requête est gratuite si Google indique une facturation ou un Tier 1.
-- **Edge TTS** est le choix local gratuit lorsque la disponibilité, la cadence et la reprise prosodique par paragraphes sont prioritaires. Le texte ne doit contenir aucune syntaxe SSML ou balise d'acteur.
+1. **Gemini 3.8 TTS (`gemini-3.8-flash-tts`) — moteur n°1 par défaut** dès que `editing-studio audio voice status` renvoie `geminiKeyConfigured: true`. Ses voix sont nettement plus naturelles et humaines qu'Edge TTS. Les chaînes publiques Track Content disposent d'une autorisation permanente (`userAuthorization: "permission-explicite"`) sur le Free Tier AI Studio (`0 €`). Ne présume jamais qu'une requête est gratuite si Google indique une facturation ou un Tier 1. Pour un script client confidentiel non publié, avertis l'utilisateur avant envoi.
+2. **Edge TTS — moteur n°2 (repli explicite uniquement)** : uniquement si aucune clé Gemini n'est configurée, si le quota Free Tier est épuisé (`HTTP 429` bloquant après `batch-resume`), ou sur demande explicite. Voix par défaut FR : `fr-FR-VivienneMultilingualNeural` (`female`, `isDefault: true`). Attention : `edge-tts-local` est un wrapper local gratuit sans clé API, **pas** une synthèse hors ligne (le texte transite par `speech.platform.bing.com`).
 - Le clonage `replicated` reste différé et bloqué. N'utilise jamais `texttospeech.googleapis.com`.
 
 ## Protocole Gemini 3.8 sans dérive
 
 Commence par le style vide (**Naturel pur**). Si une direction est réellement nécessaire, ajoute une consigne courte et constante de 3 à 6 mots en anglais; évite les consignes longues et les mots comme `quiet`, `flat`, `monotone`, `careful` ou `no rush`. Le protocole du moteur filtre les anciennes didascalies entre crochets et les balises non prises en charge. Pour le Duo, écris les préfixes `Locuteur 1:` / `Locuteur 2:` sur des lignes dédiées : les préfixes sont retirés avant synthèse et les métadonnées identifient le locuteur.
 
-## Audition obligatoire avant narration complète
+## Audition obligatoire avant narration complète (2 régimes)
 
-1. Prépare un **Hook d'environ 20 secondes** et lance une génération avec `purpose: "audition"`.
-2. Examine `oralAudit`, écoute la prise entière et valide manuellement timbre, prononciation, rythme et intention.
-3. Corrige le texte ou le style si nécessaire, puis seulement lance `purpose: "full_narration"` avec la même direction validée.
-4. Garde chaque prise candidate en attente d'une validation humaine avant insertion éditoriale.
+1. Vérifie d'abord `editing-studio audio voice status` (`geminiKeyConfigured`, `activeChannelVoiceId`) puis exécute **`plan`** sur un **Hook de 15 à 20 secondes (~40–45 mots parlés en français)** pour examiner `oralAudit` et `estimatedDurationSec`.
+2. **Nouvelle chaîne / voix absente (`activeChannelVoiceId == null`)** : lance **`generate-batch`** en **`gemini-3.8-flash-tts`**, `purpose: "audition"`, `masteringProfile: "documentary_warm"` (défaut), `style: ""`, `skipDuplicates: true`, avec **6 voix Gemini contrastées par défaut** (extensible jusqu'à **10 voix max** si demandé). Présente un tableau comparatif (voix, genre, registre, durée, `oralAudit`) pour écoute dans **Studio → Audio → Voix**, puis verrouille la voix retenue (`set-default`).
+3. **Chaîne avec voix déjà verrouillée (`activeChannelVoiceId != null`)** : génère **1 à 2 prises de calibration** sur la voix verrouillée (`Naturel pur` vs 1 consigne courte 3–6 mots en anglais si utile).
+4. Écoute / validation humaine obligatoire avant `purpose: "full_narration"` avec la même direction validée. Garde chaque prise candidate en attente d'une validation humaine avant insertion éditoriale.
 
 ## Mastering et retouche
 
@@ -31,3 +31,7 @@ Choisis `masteringProfile` explicitement lorsqu'un rendu l'exige; `documentary_w
 - `raw` : aucun EQ, compression, tapis de room tone ni normalisation forcée; seuls les traitements de silence demandés restent actifs.
 
 Après écoute, corrige chirurgicalement le segment qui pose problème, puis compare-le au contexte avant de remplacer la prise. Ne régénère pas toute une narration pour une faute isolée. Les réglages de traitement ne réparent ni une phrase confuse ni une mauvaise prononciation source.
+
+## Dialogue à deux voix
+
+Pour un script Duo (`Locuteur 1:` / `Locuteur 2:`), écrire d'abord le texte avec le skill **`duo_dialogue_script`** (section `text_motion`) : architecture par niche, tours asymétriques et Hook Duo court.

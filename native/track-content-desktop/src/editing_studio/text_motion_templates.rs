@@ -50,6 +50,11 @@ const SKILL_AUTO_CAPTIONS_JSON: &str =
 const SKILL_AUTO_CAPTIONS_MD: &str =
     include_str!("../../resources/editing-studio/skills/auto_captions_transcript_edit.md");
 
+const SKILL_DUO_DIALOGUE_SCRIPT_JSON: &str =
+    include_str!("../../resources/editing-studio/skills/duo_dialogue_script.json");
+const SKILL_DUO_DIALOGUE_SCRIPT_MD: &str =
+    include_str!("../../resources/editing-studio/skills/duo_dialogue_script.md");
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct MotionSkillItem {
     pub id: String,
@@ -128,6 +133,12 @@ pub fn motion_skills_catalog() -> Vec<MotionSkillItem> {
             SKILL_AUTO_CAPTIONS_MD,
             "auto_captions_transcript_edit.json",
             "auto_captions_transcript_edit.md",
+        ),
+        (
+            SKILL_DUO_DIALOGUE_SCRIPT_JSON,
+            SKILL_DUO_DIALOGUE_SCRIPT_MD,
+            "duo_dialogue_script.json",
+            "duo_dialogue_script.md",
         ),
     ];
     let mut skills = Vec::new();
@@ -1053,7 +1064,7 @@ mod motion_skills_catalog_tests {
     #[test]
     fn motion_skills_catalog_loads_all_skills_with_md_and_json() {
         let skills = motion_skills_catalog();
-        assert_eq!(skills.len(), 7);
+        assert_eq!(skills.len(), 8);
 
         let kinetic = skills
             .iter()
@@ -1093,5 +1104,28 @@ mod motion_skills_catalog_tests {
             .expect("split_screen_title skill missing");
         assert_eq!(split.name_fr, "Titre cinématique");
         assert!(!skills.iter().any(|s| s.id == "technical_kinetic_reel"));
+
+        let duo = skills
+            .iter()
+            .find(|s| s.id == "duo_dialogue_script")
+            .expect("duo_dialogue_script skill missing");
+        assert_eq!(duo.name_fr, "Script Duo asymétrique");
+        assert_eq!(duo.entry_command, "editing-studio text-audio");
+        assert!(!duo.not_when_fr.trim().is_empty());
+        assert!(
+            duo.markdown_guide.len() >= 2_500,
+            "duo guide too short: {} bytes",
+            duo.markdown_guide.len()
+        );
+        for needle in [
+            "bench_duel",
+            "investigation_tandem",
+            "explainer_curious",
+            "Locuteur 1:",
+            "podcast_close",
+            "timingCues",
+        ] {
+            assert!(duo.markdown_guide.contains(needle), "missing `{needle}`");
+        }
     }
 }

@@ -419,7 +419,9 @@ fn small_agent_e2e_niche_forge_to_verified_18_step_completion() {
     assert_eq!(detail.plan.completed_steps, 19);
     assert_eq!(detail.steps.len(), 19);
     assert!(detail.steps.iter().all(|step| step.status == "done"));
-    assert_eq!(human_resolutions, 4);
+    // 5 décisions humaines, une par étape `decision_kind` de STEP_SEEDS : angle (01),
+    // voix après audition (06), revue de segment, miniatures, verrou d'export final.
+    assert_eq!(human_resolutions, 5);
     let receipts = store.list_receipts(project_id, None, 64).expect("receipts");
     assert_eq!(
         receipts

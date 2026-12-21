@@ -95,15 +95,17 @@ impl ActivePlannerStore {
                 }
             }
         }
-        let niche_skill_slots = base_niche
-            .as_ref()
-            .map_or(0, |base| base.extends_global_skills.len());
-        if step.step_key == "voice_generation_or_import"
-            && niche_skill_slots < 4
-            && !global_hints.iter().any(|hint| hint.id == "human_voice_direction")
-            && let Some(hint) = find_global_skill_hint("human_voice_direction")
-        {
-            global_hints.push(global_skill_digest("human_voice_direction", hint));
+        if step.step_key == "voice_generation_or_import" {
+            for voice_skill_id in ["human_voice_direction", "gemini_tts_voice"] {
+                if global_hints.len() >= 4 {
+                    break;
+                }
+                if !global_hints.iter().any(|hint| hint.id == voice_skill_id)
+                    && let Some(hint) = find_global_skill_hint(voice_skill_id)
+                {
+                    global_hints.push(global_skill_digest(voice_skill_id, hint));
+                }
+            }
         }
 
         // Couche 2 (Projet)

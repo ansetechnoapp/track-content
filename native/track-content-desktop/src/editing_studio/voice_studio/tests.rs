@@ -857,6 +857,51 @@ fn oral_audit_ignores_markdown_links_and_normalized_pause_markers() {
     assert_eq!(audit.stripped_incompatible_tags, 1);
 }
 
+fn duo_warnings(text: &str) -> Vec<String> {
+    audit_text_for_voice(text, None, VoiceProvider::Gemini)
+        .warnings
+        .into_iter()
+        .filter(|warning| warning.starts_with("Duo :"))
+        .collect()
+}
+
+#[test]
+fn oral_audit_duo_clean_script_and_solo_text_raise_no_duo_warning() {
+    let clean = "Locuteur 1: Dix mille tâches : n8n coûte combien ?\n\
+Locuteur 2: n8n affiche vingt-quatre euros par mois pour deux mille cinq cents exécutions, et le plan communautaire reste gratuit si vous hébergez le serveur vous-même.\n\
+Locuteur 1: Le serveur coûte quelques euros par mois chez un hébergeur, mais il ajoute surtout du temps de maintenance que la page de tarifs ne chiffre pas du tout.\n\
+Locuteur 2: Donc le vrai prix, c'est quoi ?\n\
+Locuteur 1: Le vrai prix, c'est le serveur plus vos heures de maintenance : comptez deux heures par mois, et la facture change de nature.\n\
+Locuteur 2: Sauf si vous comptez vos heures.";
+    assert!(duo_warnings(clean).is_empty(), "{:?}", duo_warnings(clean));
+
+    // Un texte solo n'est jamais audité comme un Duo, même avec un tic listé.
+    assert!(duo_warnings("Absolument. Tout à fait. C'est fascinant.").is_empty());
+    // Un seul des deux locuteurs ne constitue pas un Duo.
+    assert!(duo_warnings("Locuteur 1: Absolument.\nLocuteur 1: Tout à fait.").is_empty());
+}
+
+#[test]
+fn oral_audit_duo_robotic_script_raises_four_non_blocking_warnings() {
+    let long_turn = vec!["mot"; 100].join(" ");
+    let robotic = format!(
+        "Locuteur 1: {long_turn}\nLocuteur 2: Tout à fait.\nLocuteur 1: Absolument.\nLocuteur 2: Excellente question !\nLocuteur 1: C'est fascinant.\nLocuteur 2: Oui."
+    );
+    let audit = audit_text_for_voice(&robotic, None, VoiceProvider::Gemini);
+    let duo = duo_warnings(&robotic);
+    assert_eq!(duo.len(), 4, "{duo:?}");
+    assert!(duo.iter().any(|w| w.contains("75 mots")));
+    assert!(duo.iter().any(|w| w.contains("« tout à fait »")
+        && w.contains("« absolument »")
+        && w.contains("« excellente question »")
+        && w.contains("« c'est fascinant »")));
+    assert!(duo.iter().any(|w| w.contains("ping-pong monotone")));
+    assert!(duo.iter().any(|w| w.contains("déséquilibre")));
+    // Non bloquant : le score et le décompte des phrases longues restent ceux du texte brut.
+    assert!(audit.score > 0);
+    assert!(!audit.style_drift_risk);
+}
+
 #[test]
 fn gemini_design_payload_matches_v1beta_voices_nested_schema_for_prompted_and_remixed() {
     let prompted = GeminiVoiceDesignRequest {

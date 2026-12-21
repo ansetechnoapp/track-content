@@ -26,6 +26,9 @@
   let confirmDelete = $state(false);
   let compareOpen = $state(false);
   let rootEl = $state<HTMLElement | null>(null);
+  let mediaErrors = $state<
+    Record<string, { path: string; state: 'missing' | 'inaccessible' | 'error' }>
+  >({});
 
   const effectiveProjectId = $derived(projectId || '');
   const effectiveCompositionId = $derived(compositionId || '');
@@ -81,6 +84,52 @@
       if (element.dataset.session !== id) element.pause();
     });
     voiceStudio.playingSessionId = id;
+  }
+
+  function takeMediaState(take: VoiceSessionSummary): 'ok' | 'missing' | 'inaccessible' | 'error' {
+    if (!take.outputWavPath || take.outputFileExists === false) return 'missing';
+    const recorded = mediaErrors[take.sessionId];
+    if (recorded && recorded.path === take.outputWavPath) return recorded.state;
+    return 'ok';
+  }
+
+  function setMediaError(
+    take: VoiceSessionSummary,
+    state: 'missing' | 'inaccessible' | 'error',
+  ) {
+    if (!take.outputWavPath) return;
+    mediaErrors = {
+      ...mediaErrors,
+      [take.sessionId]: { path: take.outputWavPath, state },
+    };
+  }
+
+  async function onAudioError(take: VoiceSessionSummary) {
+    const path = take.outputWavPath;
+    if (!path) {
+      setMediaError(take, 'missing');
+      return;
+    }
+    try {
+      const response = await fetch(bridge.mediaUrl(path), {
+        headers: { Range: 'bytes=0-0' },
+      });
+      if (response.status === 404) {
+        await voiceStudio.loadSessions();
+        const refreshed = voiceStudio.sessions.find((item) => item.sessionId === take.sessionId);
+        if (refreshed?.outputFileExists === true) {
+          setMediaError(refreshed, 'inaccessible');
+        } else {
+          setMediaError(take, 'missing');
+        }
+        return;
+      }
+      if (!response.ok) {
+        setMediaError(take, 'error');
+      }
+    } catch {
+      setMediaError(take, 'error');
+    }
   }
 
   function playTake(id: string) {
@@ -360,6 +409,7 @@
 
     <ul class="vb-takes">
       {#each takes as take (take.sessionId)}
+        {@const mediaState = takeMediaState(take)}
         <li class="vb-card" class:selected={voiceStudio.selectedSessionIds.includes(take.sessionId)}>
           <header class="vb-card-head">
             <input
@@ -390,20 +440,35 @@
           {#if take.style}
             <p class="vb-style">{take.style}</p>
           {/if}
-          <audio
-            controls
-            preload="metadata"
-            data-session={take.sessionId}
-            src={take.outputWavPath ? bridge.mediaUrl(take.outputWavPath) : undefined}
-            onplay={() => playExclusive(take.sessionId)}
-          ></audio>
+          {#if mediaState === 'missing'}
+            <p class="vb-missing" role="alert">Fichier audio introuvable</p>
+          {:else if mediaState === 'inaccessible'}
+            <p class="vb-missing" role="alert">Fichier audio inaccessible</p>
+          {:else if mediaState === 'error'}
+            <p class="vb-missing" role="alert">Lecture audio impossible</p>
+          {:else}
+            <audio
+              controls
+              preload="metadata"
+              data-session={take.sessionId}
+              src={take.outputWavPath ? bridge.mediaUrl(take.outputWavPath) : undefined}
+              onplay={() => playExclusive(take.sessionId)}
+              onerror={() => void onAudioError(take)}
+            ></audio>
+          {/if}
           <div class="vb-metrics">
             <span>Durée : {formatDurationClock(take.durationSec)}</span>
             <span>LUFS : {take.measuredLufs?.toFixed(1) ?? '–'}</span>
             <span>True Peak : {take.truePeakDb?.toFixed(1) ?? '–'} dBTP</span>
           </div>
           <div class="vb-card-actions">
-            <button type="button" disabled={busy === take.sessionId} onclick={() => insertOne(take)}>Insérer</button>
+            <button
+              type="button"
+              disabled={busy === take.sessionId || mediaState === 'missing'}
+              onclick={() => insertOne(take)}
+            >
+              Insérer
+            </button>
             <button type="button" onclick={() => onReuseParams(take)}>Réutiliser</button>
             <button
               type="button"
@@ -651,6 +716,16 @@
   .vb-card audio {
     width: 100%;
     height: 30px;
+  }
+  .vb-missing {
+    margin: 0;
+    padding: 6px 8px;
+    border: 1px solid var(--error);
+    border-radius: var(--radius-sm);
+    background: var(--error-soft);
+    color: var(--error);
+    font-size: 0.76rem;
+    font-weight: 500;
   }
   .vb-metrics {
     color: var(--text-muted);

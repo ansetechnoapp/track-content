@@ -2,9 +2,11 @@
 
 Moteur natif intégré dans **Studio → Audio → Voix** et en CLI (`track-content-desktop editing-studio audio voice ...`).
 
-## Modèles autorisés (0 € / Free Tier AI Studio)
-- `gemini-3.8-flash-tts` (défaut narration & expressivité)
-- `gemini-3.8-flash-lite-tts` (auditions rapides & économie de quota)
+## Modèles autorisés (0 € / Free Tier AI Studio — moteur n°1 prioritaire)
+- `gemini-3.8-flash-tts` (**défaut auditions ET narration finale** pour garantir le même timbre)
+- `gemini-3.8-flash-lite-tts` (option rapide & économie de quota si besoin)
+
+Dès que `editing-studio audio voice status` renvoie `geminiKeyConfigured: true`, Gemini 3.8 TTS est **prioritaire sur Edge TTS** (qualité humaine supérieure). Les chaînes publiques Track Content disposent d'une autorisation permanente `permission-explicite` ; un script client confidentiel exige un accord préalable.
 
 Les anciens modèles `gemini-2.5-*` et `gemini-3.1-*` sont rejetés. Le clonage `replicated` reste
 bloqué (`FEATURE_DEFERRED_TIER1`). Aucun appel vers `texttospeech.googleapis.com`.
@@ -88,3 +90,7 @@ Cache permanent dans `voice-previews/`. Un fichier de plus de 1 024 octets est r
 ## Préparation expressive du script (lien `audio_expressive_tags`)
 
 Avant de lancer la génération vocale Gemini TTS, préparer le texte de narration avec le skill **`audio_expressive_tags`** (section `text_motion`) afin d'adapter la ponctuation, les pauses et les balises expressives au moteur choisi.
+
+## Script Duo
+
+Pour un dialogue à deux voix (`mode: duo`, `voiceId` et `secondaryVoiceId`), rédiger le texte avec le skill **`duo_dialogue_script`** (section `text_motion`) avant `voice plan` : ses avertissements `oralAudit` signalent les tours trop longs et le ping-pong monotone.

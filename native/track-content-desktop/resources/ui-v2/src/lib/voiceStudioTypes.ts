@@ -81,6 +81,7 @@ export interface VoiceSessionSummary {
   totalChunks: number;
   completedChunks: number;
   outputWavPath?: string | null;
+  outputFileExists?: boolean;
   durationSec?: number | null;
   measuredLufs?: number | null;
   truePeakDb?: number | null;

@@ -1,6 +1,6 @@
 ---
 name: google-gemini-tts
-description: Générer une voix off française avec les voix Gemini de Google dans Track Content, par trois accès distincts — panneau natif Gemini de Studio → Audio → Sources, API Gemini (clé AI Studio, free tier) via tools/gemini-tts-runner.mjs, ou page de démonstration Cloud pilotée en CEF via tools/gemini-tts-demo.mjs. Utiliser sur demande explicite Google/Gemini. Ne remplace jamais Edge TTS automatiquement et ne fusionne pas Gemini avec sa modale.
+description: Générer une voix off française avec les voix Gemini 3.8 de Google dans Track Content (moteur n°1 prioritaire pour la qualité humaine sur les chaînes publiques lorsque la clé Free Tier est configurée). Trois accès distincts : Voice Studio natif (editing-studio audio voice / Studio → Audio → Voix), API Gemini via tools/gemini-tts-runner.mjs, ou démo Cloud en CEF via tools/gemini-tts-demo.mjs.
 ---
 
 # Voix Google Gemini dans Track Content
@@ -13,7 +13,8 @@ Appliquer le budget du fichier [02](../../../memory/agents/02-budget-automatisat
 
 ## Frontières de ce parcours
 
-- **Il ne remplace pas Edge TTS.** Edge reste le moteur par défaut du modal. Ce parcours s'ouvre seulement sur demande explicite de l'utilisateur pour une voix Google ou une consigne de style. Une panne Edge TTS n'est pas une autorisation.
+- **Priorité n°1 pour la qualité humaine (politique du 21 décembre 2026).** Dès que `editing-studio audio voice status` renvoie `geminiKeyConfigured: true`, **Gemini 3.8 TTS (`gemini-3.8-flash-tts`)** est le moteur prioritaire sur les chaînes publiques Track Content (autorisation permanente `permission-explicite`). Edge TTS devient le **repli n°2** (absence de clé, HTTP 429 bloquant, ou demande explicite). Un script client non publié / confidentiel exige toujours un signalement et un accord préalable avant envoi sur le Free Tier.
+- **Casting initial (nouvelle chaîne, `activeChannelVoiceId == null`).** Lancer `editing-studio audio voice plan` puis `generate-batch` sur **6 voix Gemini 3.8 contrastées par défaut** (extensible jusqu’à 10 voix max), `purpose: "audition"`, `masteringProfile: "documentary_warm"`, `style: ""`. Ne pas proposer une voix Edge isolée quand Gemini est disponible.
 - **La modale native Gemini est distincte de la modale Edge et de `audio.tts-generate`.** Gemini TTS ne renvoie aucun repère mot à mot ; l'audit strict de `tools/native-tts-runner.mjs` refuserait donc le résultat. Le livrable est un WAV autonome importé par l'import officiel du Studio.
 - **Il ne produit pas de sous-titres mot à mot.** Aucun outil de transcription n'est branché ici. Si la timeline exige un calage phrase à phrase, le produire par une étape séparée et le dire avant de générer.
 - **Aucun argent.** Free tier uniquement. Si la page ou le service réclame une carte, un abonnement ou un crédit, arrêter et signaler, sans contourner.

@@ -63,8 +63,8 @@ const STEP_SEEDS: [StepSeed; 19] = [
         "voice_generation_or_import",
         "audio",
         "Générer ou importer la voix",
-        "Lancer purpose: audition (Hook 20 s), vérifier oralAudit et documentary_warm, valider humainement, puis purpose: full_narration.",
-        None,
+        "Lancer audio voice status puis plan (oralAudit, Hook 15-20 s). Prioriser Gemini 3.8 TTS (`gemini-3.8-flash-tts`) si disponible : si voix chaîne absente, generate-batch 6 voix (max 10) en documentary_warm pour choix humain, puis purpose: full_narration.",
+        Some("choice"),
     ),
     (
         "audio_silence_cleanup",
@@ -183,9 +183,11 @@ fn default_commands(step_key: &str, phase: &str) -> Vec<String> {
     }
     if step_key == "voice_generation_or_import" {
         return [
+            "editing-studio audio voice status",
+            "editing-studio audio voice plan <request.json>",
+            "editing-studio audio voice generate-batch <request.json>",
             "editing-studio skills show audio human_voice_direction",
-            "editing-studio timeline preview <request.json>",
-            "autopilot run advance <project-id> <request.json>",
+            "editing-studio skills show audio gemini_tts_voice",
         ]
         .iter()
         .map(|command| (*command).to_owned())

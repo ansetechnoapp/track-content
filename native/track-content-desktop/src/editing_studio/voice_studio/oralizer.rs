@@ -245,6 +245,159 @@ fn count_angle_tags(text: &str) -> usize {
     count
 }
 
+/// Plafond de mots par tour de parole d'un script Duo.
+const DUO_MAX_TURN_WORDS: usize = 75;
+/// Tics de complaisance interdits entre locuteurs d'un script Duo.
+const DUO_FORBIDDEN_TICS: [&str; 4] = [
+    "excellente question",
+    "tout à fait",
+    "c'est fascinant",
+    "absolument",
+];
+/// Nombre de tours consécutifs de longueur voisine qui forme un ping-pong monotone.
+const DUO_MONOTONE_RUN_TURNS: usize = 5;
+/// Écart de longueur (en mots) sous lequel deux tours voisins sont jugés équivalents.
+const DUO_MONOTONE_MAX_GAP_WORDS: usize = 5;
+/// Part de parole maximale (en %) d'un seul locuteur.
+const DUO_MAX_SPEAKER_SHARE_PERCENT: usize = 85;
+
+struct DuoTurn {
+    speaker: usize,
+    words: usize,
+    text: String,
+}
+
+fn spoken_word_count(text: &str) -> usize {
+    text.split_whitespace()
+        .filter(|word| word.chars().any(char::is_alphanumeric))
+        .count()
+}
+
+/// Découpe un script Duo en tours. Renvoie `None` sauf si `Locuteur 1:` et
+/// `Locuteur 2:` (ou `Speaker 1:` / `Speaker 2:`) apparaissent tous les deux.
+fn parse_duo_turns(raw_text: &str) -> Option<Vec<DuoTurn>> {
+    let mut turns: Vec<DuoTurn> = Vec::new();
+    let mut seen = [false; 2];
+    for line in raw_text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        let labelled = [
+            ("locuteur 1:", 0),
+            ("speaker 1:", 0),
+            ("locuteur 2:", 1),
+            ("speaker 2:", 1),
+        ]
+        .into_iter()
+        .find_map(|(prefix, speaker)| {
+            lower
+                .strip_prefix(prefix)
+                .map(|rest| (speaker, trimmed[trimmed.len() - rest.len()..].trim()))
+        });
+        match labelled {
+            Some((speaker, spoken)) => {
+                seen[speaker] = true;
+                turns.push(DuoTurn {
+                    speaker,
+                    words: 0,
+                    text: spoken.to_owned(),
+                });
+            }
+            None => match turns.last_mut() {
+                Some(turn) => {
+                    turn.text.push(' ');
+                    turn.text.push_str(trimmed);
+                }
+                None => turns.push(DuoTurn {
+                    speaker: 0,
+                    words: 0,
+                    text: trimmed.to_owned(),
+                }),
+            },
+        }
+    }
+    if !(seen[0] && seen[1]) {
+        return None;
+    }
+    for turn in &mut turns {
+        turn.words = spoken_word_count(&turn.text);
+    }
+    turns.retain(|turn| turn.words > 0);
+    Some(turns)
+}
+
+/// Avertissements non bloquants propres aux scripts Duo; vide pour un texte solo.
+fn duo_dialogue_warnings(raw_text: &str) -> Vec<String> {
+    let Some(turns) = parse_duo_turns(raw_text) else {
+        return Vec::new();
+    };
+    let mut warnings = Vec::new();
+
+    let long_turns = turns
+        .iter()
+        .filter(|turn| turn.words > DUO_MAX_TURN_WORDS)
+        .count();
+    if long_turns > 0 {
+        warnings.push(format!(
+            "Duo : {long_turns} tour(s) dépassent {DUO_MAX_TURN_WORDS} mots; scinde-les avec une relance de l'autre locuteur."
+        ));
+    }
+
+    let mut tics: Vec<&str> = Vec::new();
+    for turn in &turns {
+        let lowered = turn.text.to_lowercase().replace('\u{2019}', "'");
+        for tic in DUO_FORBIDDEN_TICS {
+            if lowered.contains(tic) && !tics.contains(&tic) {
+                tics.push(tic);
+            }
+        }
+    }
+    if !tics.is_empty() {
+        warnings.push(format!(
+            "Duo : tic(s) de complaisance à supprimer ({}); prouve l'accord par un fait ajouté.",
+            tics.iter()
+                .map(|tic| format!("« {tic} »"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+
+    let mut run = 1_usize;
+    let mut longest_run = 1_usize;
+    for pair in turns.windows(2) {
+        if pair[0].words.abs_diff(pair[1].words) <= DUO_MONOTONE_MAX_GAP_WORDS {
+            run += 1;
+            longest_run = longest_run.max(run);
+        } else {
+            run = 1;
+        }
+    }
+    if longest_run >= DUO_MONOTONE_RUN_TURNS {
+        warnings.push(format!(
+            "Duo : ping-pong monotone, {longest_run} tours consécutifs de longueur voisine (écart de {DUO_MONOTONE_MAX_GAP_WORDS} mots ou moins); alterne réplique brève et réplique longue."
+        ));
+    }
+
+    let mut words_by_speaker = [0_usize; 2];
+    for turn in &turns {
+        words_by_speaker[turn.speaker] += turn.words;
+    }
+    let total_words = words_by_speaker[0] + words_by_speaker[1];
+    let dominant_words = words_by_speaker[0].max(words_by_speaker[1]);
+    if total_words > 0 && dominant_words * 100 > DUO_MAX_SPEAKER_SHARE_PERCENT * total_words {
+        warnings.push(format!(
+            "Duo : déséquilibre {}/{} entre les locuteurs (plafond {}/{}); redistribue la parole.",
+            dominant_words * 100 / total_words,
+            100 - dominant_words * 100 / total_words,
+            DUO_MAX_SPEAKER_SHARE_PERCENT,
+            100 - DUO_MAX_SPEAKER_SHARE_PERCENT
+        ));
+    }
+    warnings
+}
+
 pub fn audit_text_for_voice(
     raw_text: &str,
     style: Option<&str>,
@@ -332,6 +485,7 @@ pub fn audit_text_for_voice(
             );
         }
     }
+    warnings.extend(duo_dialogue_warnings(raw_text));
     VoiceOralAudit {
         score,
         long_sentence_count,

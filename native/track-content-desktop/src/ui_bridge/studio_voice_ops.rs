@@ -8,7 +8,8 @@ use crate::editing_studio::voice_studio::{
     pipeline::{self, VoiceBatchInsertRequest},
     queue, retention,
     store::{
-        SessionListFilter, VoiceProfileRecord, VoiceStudioStore, now_ms, voice_studio_media_root,
+        SessionListFilter, VoiceProfileRecord, VoiceSessionRecord, VoiceStudioStore, now_ms,
+        voice_studio_media_root,
     },
 };
 use serde_json::{Value, json};
@@ -20,11 +21,39 @@ pub fn map_err(err: VoiceError) -> (&'static str, String) {
     (err.code, err.message)
 }
 
+fn session_output_file_exists(session: &VoiceSessionRecord) -> bool {
+    session.output_wav_path.as_deref().is_some_and(|raw| {
+        let trimmed = raw.trim();
+        !trimmed.is_empty()
+            && crate::project_media_paths::resolve_existing_media_path(trimmed).is_file()
+    })
+}
+
+fn session_to_json(session: VoiceSessionRecord) -> Value {
+    let output_file_exists = session_output_file_exists(&session);
+    let source_text = serde_json::from_str::<Vec<Value>>(&session.chunks_json)
+        .ok()
+        .map(|chunks| {
+            chunks
+                .iter()
+                .filter_map(|c| c.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        })
+        .filter(|s| !s.trim().is_empty());
+    let mut val = json!(session);
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert("outputFileExists".to_owned(), json!(output_file_exists));
+        obj.insert("sourceText".to_owned(), json!(source_text));
+    }
+    val
+}
+
 pub fn handle_status() -> RpcResult {
     voice_studio::recover_orphaned_sessions_once();
     let account_id = voice_studio::active_account_id();
     let mut summary = voice_studio::status_summary_json();
-    let mut recent_sessions = Vec::new();
+    let mut recent_sessions: Vec<Value> = Vec::new();
     let mut recent_batches = Vec::new();
     let mut storage_stats = Value::Null;
     let mut retention_policy = Value::Null;
@@ -46,7 +75,7 @@ pub fn handle_status() -> RpcResult {
                     let _ = store.upsert_session(session);
                 }
             }
-            recent_sessions = sessions;
+            recent_sessions = sessions.into_iter().map(session_to_json).collect();
         }
         if let Ok(batches) = store.list_recent_batches(10) {
             recent_batches = batches;
@@ -334,26 +363,7 @@ pub fn handle_sessions_list(params: &Value) -> RpcResult {
     let store = VoiceStudioStore::open().map_err(map_err)?;
     let sessions = store.list_sessions_filtered(&filter).map_err(map_err)?;
     let count = sessions.len();
-    let sessions_json: Vec<Value> = sessions
-        .into_iter()
-        .map(|session| {
-            let source_text = serde_json::from_str::<Vec<Value>>(&session.chunks_json)
-                .ok()
-                .map(|chunks| {
-                    chunks
-                        .iter()
-                        .filter_map(|c| c.get("text").and_then(Value::as_str))
-                        .collect::<Vec<_>>()
-                        .join("\n\n")
-                })
-                .filter(|s| !s.trim().is_empty());
-            let mut val = json!(session);
-            if let Some(obj) = val.as_object_mut() {
-                obj.insert("sourceText".to_owned(), json!(source_text));
-            }
-            val
-        })
-        .collect();
+    let sessions_json: Vec<Value> = sessions.into_iter().map(session_to_json).collect();
     Ok(json!({ "ok": true, "count": count, "sessions": sessions_json }))
 }
 
@@ -510,4 +520,62 @@ pub fn handle_insert_candidate(
         json!({ "projectId": project_id, "compositionId": res["compositionId"] }),
     ));
     Ok(res)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_record(path: Option<String>) -> VoiceSessionRecord {
+        VoiceSessionRecord {
+            session_id: "vs_test".to_owned(),
+            project_id: "proj_test".to_owned(),
+            composition_id: "comp_test".to_owned(),
+            provider: "edge_tts".to_owned(),
+            model: "edge".to_owned(),
+            voice_id: "fr-FR-RemyMultilingualNeural".to_owned(),
+            style: None,
+            status: "completed".to_owned(),
+            total_chunks: 1,
+            completed_chunks: 1,
+            chunks_json: r#"[{"text":"Bonjour"}]"#.to_owned(),
+            options_json: "{}".to_owned(),
+            output_wav_path: path,
+            duration_sec: Some(1.0),
+            measured_lufs: Some(-14.0),
+            true_peak_db: Some(-1.5),
+            last_error: None,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+            batch_id: None,
+            purpose: "audition".to_owned(),
+            pinned: false,
+            inserted_count: 0,
+            fingerprint: None,
+            display_label: None,
+        }
+    }
+
+    #[test]
+    fn session_to_json_reports_real_output_file_existence() {
+        let dir =
+            std::env::temp_dir().join(format!("tc_voice_exists_{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let existing = dir.join("final_voice.wav");
+        std::fs::write(&existing, b"RIFF").unwrap();
+        let missing = dir.join("missing.wav");
+
+        let ok_json = session_to_json(sample_record(Some(existing.to_string_lossy().into_owned())));
+        assert_eq!(ok_json["outputFileExists"], json!(true));
+        assert_eq!(ok_json["sourceText"], json!("Bonjour"));
+
+        let missing_json =
+            session_to_json(sample_record(Some(missing.to_string_lossy().into_owned())));
+        assert_eq!(missing_json["outputFileExists"], json!(false));
+
+        let empty_json = session_to_json(sample_record(None));
+        assert_eq!(empty_json["outputFileExists"], json!(false));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

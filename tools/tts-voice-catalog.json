@@ -2,18 +2,6 @@
   "schemaVersion": 1,
   "voices": [
     {
-      "key": "male",
-      "id": "fr-FR-RemyMultilingualNeural",
-      "name": "Rémy",
-      "label": "Voix masculine · Rémy",
-      "language": "fr",
-      "languageLabel": "Français",
-      "locale": "fr-FR",
-      "region": "France",
-      "gender": "Masculine",
-      "isDefault": false
-    },
-    {
       "key": "female",
       "id": "fr-FR-VivienneMultilingualNeural",
       "name": "Vivienne",
@@ -24,6 +12,18 @@
       "region": "France",
       "gender": "Féminine",
       "isDefault": true
+    },
+    {
+      "key": "male",
+      "id": "fr-FR-RemyMultilingualNeural",
+      "name": "Rémy",
+      "label": "Voix masculine · Rémy",
+      "language": "fr",
+      "languageLabel": "Français",
+      "locale": "fr-FR",
+      "region": "France",
+      "gender": "Masculine",
+      "isDefault": false
     },
     {
       "key": "denise",

@@ -290,8 +290,8 @@ fn registry_aggregates_real_studio_skills_across_five_sections() {
         .filter(|c| c.surface == Surface::Skill)
         .collect();
     assert!(
-        skills.len() >= 38,
-        "expected >= 38 real Studio skills, got {}",
+        skills.len() >= 39,
+        "expected >= 39 real Studio skills, got {}",
         skills.len()
     );
     assert!(
@@ -341,7 +341,7 @@ fn all_builtin_studio_skills_have_complete_metadata_and_valid_entry_commands() {
         crate::editing_studio::workflow_delivery_skills_catalog(),
     ];
     let total: usize = all_catalogs.iter().map(|c| c.len()).sum();
-    assert_eq!(total, 38, "expected 38 built-in Studio skills, got {total}");
+    assert_eq!(total, 39, "expected 39 built-in Studio skills, got {total}");
 
     for catalog in all_catalogs {
         for skill in catalog {
